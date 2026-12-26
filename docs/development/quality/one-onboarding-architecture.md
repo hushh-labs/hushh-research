@@ -257,8 +257,8 @@ therefore resumes the existing feature body without replaying the introduction.
 Do not add a second wizard, route-local intro, or durable completion marker for
 presentation alone.
 
-Calendar enters its feature body directly, without a cinematic introduction.
-Its connection illustration appears only during unfinished root onboarding,
+Calendar and Mail enter their feature bodies directly, without a cinematic
+introduction. Calendar's connection illustration appears only during unfinished root onboarding,
 while Calendar is absent from the existing durable `setupCapabilityIds` and
 its verified connection status is `disconnected`. Completed setup, normal
 workspace visits, and reauthorization use the compact Calendar body. A deliberate

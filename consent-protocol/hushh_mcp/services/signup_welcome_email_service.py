@@ -35,7 +35,10 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
     account_deletion_user_hash,
 )
-from hushh_mcp.services.one_email_collection_templates import render_collection_email
+from hushh_mcp.services.one_email_collection_templates import (
+    attach_rendered_email_bodies,
+    render_collection_email,
+)
 from hushh_mcp.services.plg_read_secrets import secret_in_use
 from hushh_mcp.services.support_email_service import (
     SupportEmailConfig,
@@ -603,13 +606,17 @@ class SignupWelcomeEmailService:
 
         msg = EmailMessage()
         msg["To"] = envelope_to
-        msg["From"] = f"Hussh One <{_ONE_SENDER_EMAIL}>"
+        msg["From"] = f"hussh One <{_ONE_SENDER_EMAIL}>"
         msg["Reply-To"] = _ONE_SENDER_EMAIL
         msg["Subject"] = rendered.subject
         msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-        msg.set_content(rendered.text_body)
-        msg.add_alternative(rendered.html_body, subtype="html")
+        attach_rendered_email_bodies(
+            msg,
+            text_body=rendered.text_body,
+            html_body=rendered.html_body,
+            inline_assets=rendered.inline_assets,
+        )
         return msg
 
     def prepare_delivery(

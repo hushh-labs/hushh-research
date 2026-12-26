@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 507,
-  "expected_schema_head": 507,
+  "expected_migration_version": 508,
+  "expected_schema_head": 508,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -104,6 +104,7 @@
     "erase_live_memory_source_journal_on_root_delete",
     "erase_one_attempt_email",
     "erase_one_marketing_preference",
+    "erase_mixed_writer_owner_rows",
     "erase_tombstoned_push_registrations",
     "erasure_mail_resource_state",
     "erasure_mail_resources_deleted",

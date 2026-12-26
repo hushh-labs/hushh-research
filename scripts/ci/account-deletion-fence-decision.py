@@ -22,6 +22,11 @@ LIFECYCLE_PREFIXES = (
     "consent-protocol/hushh_mcp/services/account_deletion_",
     "consent-protocol/db/migrations/",
 )
+# Bind the 508 replay adapter to this train without rewriting historical lifecycle reports.
+ERASURE_ADOPTION_FILES = {
+    "consent-protocol/db/private_agent_adoption.py",
+    "consent-protocol/db/mixed_writer_erasure_adoption.py",
+}
 LIFECYCLE_FILES = {
     "consent-protocol/config/account-deletion-authority.json",
     "consent-protocol/api/routes/account.py",
@@ -50,15 +55,13 @@ SAFE_CIRCLE_MIGRATION_FILES = {
 SAFE_CIRCLE_CHANGE_SET = {*SAFE_CIRCLE_MIGRATION_FILES, MIGRATION_MANIFEST}
 
 
-DARK_STAGE_504_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
+DARK_STAGE_508_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
 # After reviewing the frozen train, run this script with
-# --print-dark-stage-504-digest <full-main-sha> and review both
+# --print-dark-stage-508-digest <full-main-sha> and review both
 # this pin and the classifier hash in review_dark_lifecycle.py.
 # No runtime input may set this pin. Empty keeps the exception disabled.
-REVIEWED_DARK_STAGE_504_SHA256 = (
-    "a539ef46e8fc066334f11e33cb787dec178d598a4af9a01709b43abfd4858260"
-)
-DARK_STAGE_504_MIGRATIONS = (
+REVIEWED_DARK_STAGE_508_SHA256 = ""
+DARK_STAGE_508_MIGRATIONS = (
     "495_gmail_mailbox_portrait",
     "496_calendar_booking_short_links",
     "497_gmail_request_monitor_grant",
@@ -69,20 +72,27 @@ DARK_STAGE_504_MIGRATIONS = (
     "502_consent_history_cleared_at",
     "503_gmail_request_monitor_expand",
     "504_omnichannel_push_preferences_and_telemetry",
+    "505_connection_request_budgets",
+    "506_one_owner_preference_budget",
+    "507_information_subscriptions",
+    "508_mixed_writer_erasure_hooks",
 )
-DARK_STAGE_504_FILES = {
+DARK_STAGE_508_FILES = {
+    # Both new cleanup paths are lifecycle changes. Include the entire blob in the pin.
+    "consent-protocol/hushh_mcp/services/account_service.py",
     MIGRATION_MANIFEST,
     "consent-protocol/db/migration_authority.py",
+    *ERASURE_ADOPTION_FILES,
     "consent-protocol/db/contracts/dev_minimum_schema.json",
     "consent-protocol/db/contracts/prod_core_schema.json",
     "consent-protocol/db/contracts/uat_integrated_schema.json",
     *(
         f"consent-protocol/db/migrations/{name}.sql"
-        for name in DARK_STAGE_504_MIGRATIONS
+        for name in DARK_STAGE_508_MIGRATIONS
     ),
     *(
         f"consent-protocol/db/migrations/rollback/{name}.rollback.sql"
-        for name in DARK_STAGE_504_MIGRATIONS
+        for name in DARK_STAGE_508_MIGRATIONS
     ),
 }
 # 26.12.12 wraps two string arguments of the Puppy grant in type labels, which have
@@ -185,9 +195,9 @@ def raw_changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
     return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
 
 
-def dark_stage_504_digest(base_sha: str, target_sha: str) -> str | None:
+def dark_stage_508_digest(base_sha: str, target_sha: str) -> str | None:
     """Bind the unfiltered lifecycle and contract delta to regular target blobs."""
-    if base_sha != DARK_STAGE_504_BASE:
+    if base_sha != DARK_STAGE_508_BASE:
         return None
     paths = raw_changed_paths(base_sha, target_sha)
     if paths is None:
@@ -196,9 +206,10 @@ def dark_stage_504_digest(base_sha: str, target_sha: str) -> str | None:
         path
         for path in paths
         if changes_lifecycle_boundary(path)
+        or path in ERASURE_ADOPTION_FILES
         or path.startswith("consent-protocol/db/contracts/")
     }
-    if selected - {REVIEWED_ACCOUNT_ROUTE} != DARK_STAGE_504_FILES:
+    if selected - {REVIEWED_ACCOUNT_ROUTE} != DARK_STAGE_508_FILES:
         return None
     tree = subprocess.run(  # noqa: S603 - validated SHA and exact path allowlist
         ["git", "ls-tree", "-z", target_sha, "--", *sorted(selected)],
@@ -236,12 +247,12 @@ def dark_stage_504_digest(base_sha: str, target_sha: str) -> str | None:
     return digest.hexdigest()
 
 
-def eligible_for_dark_stage_504(
+def eligible_for_dark_stage_508(
     revisions: object, base_sha: str, target_sha: str
 ) -> bool:
     """Static candidate only. The protected workflow owns approval and live checks."""
     if (
-        not REVIEWED_DARK_STAGE_504_SHA256
+        not REVIEWED_DARK_STAGE_508_SHA256
         or not revision_contracts_are_v201(revisions)
         or os.getenv("TRAFFIC_POSTURE") != "stage_dark"
         or os.getenv("PHONE_DEPLOY_PHASE") != "standard"
@@ -271,8 +282,8 @@ def eligible_for_dark_stage_504(
         isinstance(inputs, dict)
         and required.items() <= inputs.items()
         and all(inputs.get(key, "") == "" for key in must_be_empty)
-        and dark_stage_504_digest(base_sha, target_sha)
-        == REVIEWED_DARK_STAGE_504_SHA256
+        and dark_stage_508_digest(base_sha, target_sha)
+        == REVIEWED_DARK_STAGE_508_SHA256
     )
 
 
@@ -297,20 +308,20 @@ def eligible_for_unfenced_release(revisions: object, paths: list[str] | None) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    if sys.argv[1:2] == ["--print-dark-stage-504-digest"]:
+    if sys.argv[1:2] == ["--print-dark-stage-508-digest"]:
         parser.add_argument(
-            "--print-dark-stage-504-digest", required=True, metavar="MAIN_SHA"
+            "--print-dark-stage-508-digest", required=True, metavar="APPLICATION_SHA"
         )
-        digest = dark_stage_504_digest(
-            DARK_STAGE_504_BASE, parser.parse_args().print_dark_stage_504_digest
+        digest = dark_stage_508_digest(
+            DARK_STAGE_508_BASE, parser.parse_args().print_dark_stage_508_digest
         )
         if digest is None:
             parser.error(
-                "expected exact 495-504 lifecycle and contract delta from serving base"
+                "expected exact 495-508 lifecycle and contract delta from serving base"
             )
         print(digest)
         return
-    parser.add_argument("--dark-stage-504", action="store_true")
+    parser.add_argument("--dark-stage-508", action="store_true")
     parser.add_argument("--revisions-json", type=Path, required=True)
     parser.add_argument("--backend-base-sha", required=True)
     parser.add_argument("--target-sha", required=True)
@@ -321,8 +332,8 @@ def main() -> None:
         revisions = json.loads(args.revisions_json.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         revisions = None
-    if args.dark_stage_504:
-        eligible = eligible_for_dark_stage_504(
+    if args.dark_stage_508:
+        eligible = eligible_for_dark_stage_508(
             revisions, args.backend_base_sha, args.target_sha
         )
     else:

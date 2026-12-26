@@ -433,7 +433,8 @@
     "504_omnichannel_push_preferences_and_telemetry.sql",
     "505_connection_request_budgets.sql",
     "506_one_owner_preference_budget.sql",
-    "507_information_subscriptions.sql"
+    "507_information_subscriptions.sql",
+    "508_mixed_writer_erasure_hooks.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -624,7 +625,8 @@
       "501_one_signup_campaign_attributions_erasure_safe.sql",
       "504_omnichannel_push_preferences_and_telemetry.sql",
       "505_connection_request_budgets.sql",
-      "506_one_owner_preference_budget.sql"
+      "506_one_owner_preference_budget.sql",
+      "508_mixed_writer_erasure_hooks.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -939,6 +941,7 @@
     "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql",
     "505_connection_request_budgets.sql": "rollback/505_connection_request_budgets.rollback.sql",
     "506_one_owner_preference_budget.sql": "rollback/506_one_owner_preference_budget.rollback.sql",
-    "507_information_subscriptions.sql": "rollback/507_information_subscriptions.rollback.sql"
+    "507_information_subscriptions.sql": "rollback/507_information_subscriptions.rollback.sql",
+    "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql"
   }
 }

@@ -16,7 +16,6 @@ import { parseNoticeResponse } from '@/lib/mail/receipt-notice';
 import { useOneConversationSession } from '@/lib/agent/one-conversation-session';
 import GmailReceiptsPage from '@/components/gmail/gmail-receipts-page';
 import { GmailWorkspaceSkeleton } from '@/components/gmail/gmail-workspace-skeleton';
-import { CapabilityCinematicIntroGate } from '@/components/onboarding/setup/capability-cinematic-intro';
 import ProfileGmailOAuthReturnPageClient from '@/app/profile/gmail/oauth/return/page-client';
 import { AppTopShell } from '@/components/app-ui/top-app-bar';
 import { resolveTopShellRouteProfile } from '@/components/app-ui/top-shell-metrics';
@@ -143,9 +142,9 @@ primeCachedGmailReceipts({ userId: 'synthetic-owner', accountKey: 'synthetic-acc
 // data-push-notice="1": the shell's notifications notice sits above the page, as providers.tsx mounts it.
 function Fixture() {
  const [notice, setNotice] = useState(document.documentElement.dataset.pushNotice === '1');
- const workspace = (document.documentElement.dataset.workspace || 'overview') as 'overview'|'inbox'|'followups'|'kyc'|'receipts'|'setup'|'intro'|'skeleton'|'skeleton-hidden'|'callback'|'callback-loading'|'callback-cloud-loading';
+ const workspace = (document.documentElement.dataset.workspace || 'overview') as 'overview'|'inbox'|'followups'|'kyc'|'receipts'|'setup'|'skeleton'|'skeleton-hidden'|'callback'|'callback-loading'|'callback-cloud-loading';
  const reference = document.documentElement.dataset.reference === 'location';
- const route = reference ? '/one/location' : workspace === 'setup' || workspace === 'intro' ? '/one/setup/gmail' : workspace.startsWith('callback') ? '/one/profile/gmail/oauth/return' : workspace === 'kyc' ? '/one/kyc' : '/one/gmail';
+ const route = reference ? '/one/location' : workspace === 'setup' ? '/one/setup/gmail' : workspace.startsWith('callback') ? '/one/profile/gmail/oauth/return' : workspace === 'kyc' ? '/one/kyc' : '/one/gmail';
  const style = {...resolveSignedInShellContentOffset({shellVisible:true, routeLayoutMode:'standard', localOffset: resolveAppRouteLayout(route, 'web').pageTopLocalOffset}).style,...resolveTopShellGeometryStyle({hasTabs:false})} as React.CSSProperties;
  const inlineMeasure = document.documentElement.dataset.dockWidthProof === '1'
   ? resolveAppRouteLayout(route, 'web').inlineMeasure
@@ -159,8 +158,6 @@ function Fixture() {
      <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden"><TopShellTabs tabSet={{...TOP_SHELL_TAB_REGISTRY.location, activeValue: 'now'}}/><LocationPrimaryShareCard onClick={() => {}}/></AppPageContentRegion>
     </AppPageShell> : workspace === 'skeleton' || workspace === 'skeleton-hidden' ? <GmailWorkspaceSkeleton titleVisuallyHidden={workspace === 'skeleton-hidden'} /> : workspace.startsWith('callback')
     ? <ProfileGmailOAuthReturnPageClient initialCode="" initialState={workspace === 'callback-cloud-loading' ? 'byoc.synthetic' : ''} initialError={workspace === 'callback' ? 'access_denied' : ''} initialErrorDescription={workspace === 'callback' ? 'Google sign-in was cancelled.' : ''} />
-    : workspace === 'intro'
-    ? <CapabilityCinematicIntroGate capabilityId="gmail"><GmailReceiptsPage journeyVariant="onboarding" onFinishSetup={() => {}} onSkipSetup={() => {}} /></CapabilityCinematicIntroGate>
     : workspace === 'setup'
     ? <GmailReceiptsPage journeyVariant="onboarding" onFinishSetup={() => {}} onSkipSetup={() => {}} />
     : workspace === 'kyc'

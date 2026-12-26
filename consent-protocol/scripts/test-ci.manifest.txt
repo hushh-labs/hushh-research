@@ -225,6 +225,7 @@ tests/services/test_drive_live_query_lifecycle.py
 tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
+tests/services/test_mail_card_copy.py
 tests/services/test_mail_found_answer.py
 tests/services/test_mail_hard_intelligence.py
 tests/services/test_mail_saved_brief.py
@@ -1044,6 +1045,7 @@ tests/test_one_agent_chat_ingress.py
 
 tests/test_pod_server.py
 tests/test_pod_chat_goals_read.py
+tests/test_goal_follow_ups.py
 tests/test_goal_intake_engine.py
 tests/test_pod_chat_inspection.py
 tests/test_pod_chat_tasks.py
@@ -2054,3 +2056,4 @@ tests/services/test_pkm_preparation_batch_contract.py
 # expired reads, deletion on both sides and the subscriber deletion guard.
 tests/test_information_subscriptions.py
 tests/test_information_subscriptions_postgres.py
+tests/test_mixed_writer_erasure_postgres.py

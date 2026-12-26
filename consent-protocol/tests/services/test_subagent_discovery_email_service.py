@@ -89,7 +89,7 @@ def test_build_subagent_email_message_renders_real_pdf_template_for_uat_and_prod
             owner_id="acct_0123456789abcdef0123456789abcdef",
             issued_at=1_700_000_000,
         )
-        assert msg["From"] == "Hussh One <one@hushh.ai>"
+        assert msg["From"] == "hussh One <one@hushh.ai>"
         assert msg["To"] == "member@hushh.ai"
         assert msg["Subject"] == "Your money, a little clearer."
         assert "[TEST]" not in msg["Subject"]

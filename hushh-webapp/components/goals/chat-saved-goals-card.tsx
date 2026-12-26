@@ -1,10 +1,11 @@
 "use client";
 
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
-import { differenceInCalendarDays, parseISO } from "date-fns";
+import { differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@hushh/morphy/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Progress } from "@/components/ui/progress";
 import { approvalTier } from "@/lib/agent/approval-policy";
 import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
@@ -27,22 +28,31 @@ function isGoal(item: SavedItem): item is Goal {
   return "taskIds" in item;
 }
 
+function formatDetailDate(isoDate: string | null | undefined): string | null {
+  if (!isoDate) return null;
+  const parsed = parseISO(isoDate);
+  return isValid(parsed) ? format(parsed, "MMM d, yyyy") : isoDate;
+}
+
 function itemDetail(item: SavedItem): string | null {
   const status = isGoal(item)
     ? { active: "Active", completed: "Completed", archived: "Archived", deleted: null }[item.status]
     : item.status === "done" ? "Completed" : null;
-  return [status, isGoal(item) ? item.targetDate : item.date].filter(Boolean).join(" · ") || null;
+  const dateLabel = formatDetailDate(isGoal(item) ? item.targetDate : item.date);
+  return [status, dateLabel].filter(Boolean).join(" · ") || null;
 }
 
 function GoalProgress({
   goal,
   tasks,
-  busy,
+  busy = false,
+  nested = false,
   onCompleteStep,
 }: {
   goal: Goal;
   tasks: TodoItem[];
   busy?: boolean;
+  nested?: boolean;
   onCompleteStep?: (task: TodoItem) => void;
 }) {
   // Keep plan order even when the task store sorts by the last edit.
@@ -70,46 +80,94 @@ function GoalProgress({
       pace = "On track";
     }
   }
+  const progressPct = linked.length > 0 ? Math.round((done / linked.length) * 100) : 0;
+  // Concentric geometry: outer 24px - 16px inset = 8px; nested 14px - 12px inset = 6px.
+  const stepContainerRadius = nested ? "rounded-[6px]" : "rounded-[8px]";
   return (
-    <div className="space-y-1.5 text-one-body">
-      <p>{!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
-        linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
-        {days !== null && Number.isFinite(days) && (
-          <span> · {pace && `${pace} · `}{days === 0 ? "Due today" :
-            `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
-        )}
-      </p>
+    <div className="space-y-3 text-one-body">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-one-caption text-[color:var(--app-secondary-label)]">
+          <p className="font-medium text-foreground/85">
+            {!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
+              linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
+            {days !== null && Number.isFinite(days) && (
+              <span className="font-normal text-[color:var(--app-secondary-label)]"> · {pace && `${pace} · `}{days === 0 ? "Due today" :
+                `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
+            )}
+          </p>
+          {complete && linked.length > 0 ? (
+            <span className="shrink-0 tabular-nums font-semibold text-[color:var(--app-secondary-label)]">
+              {progressPct}%
+            </span>
+          ) : null}
+        </div>
+        {complete && linked.length > 0 ? (
+          <Progress
+            value={progressPct}
+            aria-label="Goal progress"
+            className="h-1.5 bg-foreground/[0.08]"
+            indicatorClassName="bg-[color:var(--app-accent)]"
+          />
+        ) : null}
+      </div>
       {overdueTasks.length > 0 ? (
-        <p role="note" data-one-type-role="caption" className="text-one-caption font-medium text-amber-600 dark:text-amber-400">
+        <p role="note" data-one-type-role="caption" className="rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-one-caption font-medium text-amber-800 dark:text-amber-300">
           {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
         </p>
       ) : null}
-      {next && <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">Tap Done on a step, or tell me in chat. I keep the count.</p>}
       {linked.length > 0 && (
-        <ol aria-label="Linked tasks" className="list-decimal space-y-1.5 pl-5 text-one-body">
-          {linked.map(task => (
-            <li key={task.id} className="leading-snug">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  {task === next && <strong>Next · </strong>}
-                  {task.title}{task.status === "done" ? " · Done" : ""}
-                </span>
-                {task.status === "pending" && goal.status === "active" && onCompleteStep ? (
-                  <Button
-                    type="button"
-                    size="compact"
-                    variant="plain"
-                    disabled={busy}
-                    aria-label={`Done: ${task.title}`}
-                    onClick={() => onCompleteStep(task)}
-                  >
-                    Done
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ol>
+        <div className={`${stepContainerRadius} border border-border/65 bg-background/70 px-3.5 py-3`}>
+          <ol aria-label="Linked tasks" className="space-y-2.5 text-one-body">
+            {linked.map((task, index) => {
+              const isNext = task === next;
+              const isDone = task.status === "done";
+              return (
+                <li key={task.id} className="flex items-center justify-between gap-3 leading-snug">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      data-one-type-role="caption"
+                      className={
+                        isNext
+                          ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-one-caption font-semibold text-[color:color-mix(in_oklab,var(--app-accent-deep)_60%,var(--foreground))]"
+                          : "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-one-caption font-semibold text-foreground/80"
+                      }
+                    >
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1 break-words">
+                      {isNext ? (
+                        <span data-one-type-role="caption" className="mr-1.5 inline-flex items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 align-middle text-one-caption font-semibold text-[color:color-mix(in_oklab,var(--app-accent-deep)_60%,var(--foreground))]">
+                          Next
+                        </span>
+                      ) : null}
+                      <span className={isDone ? "text-foreground/75" : "text-foreground"}>
+                        {task.title}
+                      </span>
+                    </div>
+                  </div>
+                  {isDone ? (
+                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-one-caption font-medium text-emerald-800 dark:text-emerald-300">
+                      Done
+                    </span>
+                  ) : goal.status === "active" && onCompleteStep ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="plain"
+                      disabled={busy}
+                      aria-label={`Done: ${task.title}`}
+                      className="h-9 min-h-9 [@media(pointer:coarse)]:min-h-11 shrink-0 rounded-full border border-border/80 bg-background px-3 text-one-caption font-medium text-foreground shadow-xs hover:bg-muted"
+                      onClick={() => onCompleteStep(task)}
+                    >
+                      Done
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
     </div>
   );
@@ -327,14 +385,29 @@ export function ChatSavedGoalsCard({
   if (!active) return null;
 
   return (
-    <section aria-label={heading} data-one-type-scale="16-14-12" className="my-3 max-w-xl space-y-3">
-      <h3 data-one-type-role="title" className="break-words text-one-title font-semibold">
-        {editor ? editor.goal.title : selected && status === "ready" ? selected.title : heading}
-      </h3>
-      {message && <p role="status" className="text-one-body">{message}</p>}
-      {status === "loading" && <p role="status" data-one-type-role="caption" className="text-one-caption text-muted-foreground">Loading saved items…</p>}
+    <section
+      aria-label={heading}
+      data-one-type-scale="16-14-12"
+      className="my-3 max-w-xl space-y-3 rounded-[24px] border border-border/75 bg-card/95 p-4 shadow-sm"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 data-one-type-role="title" className="min-w-0 flex-1 break-words text-one-title font-semibold tracking-tight text-foreground">
+          {editor ? editor.goal.title : selected && status === "ready" ? selected.title : heading}
+        </h3>
+        {!editor && selected && status === "ready" && itemDetail(selected) ? (
+          <span data-one-type-role="caption" className="shrink-0 rounded-full border border-border/70 bg-foreground/[0.04] px-2.5 py-0.5 text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+            {itemDetail(selected)}
+          </span>
+        ) : null}
+      </div>
+      {message && (
+        <p role="status" className="rounded-[8px] bg-foreground/[0.04] px-3 py-2 text-one-body text-foreground/90">
+          {message}
+        </p>
+      )}
+      {status === "loading" && <p role="status" data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">Loading saved items…</p>}
       {status === "reload" && (
-        <Button className="min-h-11" type="button" variant="plain" onClick={() => {
+        <Button className="min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted" type="button" variant="plain" onClick={() => {
           setMessage("");
           void reload();
         }}>Refresh saved items</Button>
@@ -358,13 +431,14 @@ export function ChatSavedGoalsCard({
               setSelectedId("");
               setMessage("");
             }}
-            className="min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-one-body" />}
+            className="min-h-11 w-full rounded-[8px] border border-border bg-background px-3.5 py-2 text-one-body" />}
           {selected ? (
-            <div className="space-y-2 break-words">
-              {itemDetail(selected) && <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">{itemDetail(selected)}</p>}
+            <div className="space-y-3 break-words">
               {isGoal(selected) && (
                 <>
-                  <p className="text-one-body">{selected.outcome}</p>
+                  {selected.outcome ? (
+                    <p className="text-one-body leading-relaxed text-foreground/85">{selected.outcome}</p>
+                  ) : null}
                   <GoalProgress
                     goal={selected}
                     tasks={workspace?.tasks ?? []}
@@ -374,47 +448,85 @@ export function ChatSavedGoalsCard({
                 </>
               )}
               {linkedGoal && (
-                <>
-                  <p data-one-type-role="label" className="text-one-label font-medium">{linkedGoal.title}</p>
-                  <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} />
-                </>
+                <div className="space-y-2 rounded-[8px] border border-border/65 bg-background/60 p-3">
+                  <p data-one-type-role="label" className="text-one-label font-medium text-foreground">{linkedGoal.title}</p>
+                  <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} nested />
+                </div>
               )}
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                 {isGoal(selected) && offer.intent !== "complete" && (
-                  <Button className="min-h-11" type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
+                  <Button
+                    className={
+                      offerSteps
+                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
+                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                    }
+                    type="button"
+                    variant={offerSteps ? undefined : "plain"}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       if (isCurrent()) {
                         setEditor({ goal: selected, matchReview: beginGoalTaskReview(credentials.userId) });
                       }
-                    }}>{offerSteps ? "Add steps" : "Edit goal"}</Button>
+                    }}
+                  >
+                    {offerSteps ? "Add steps" : "Edit goal"}
+                  </Button>
                 )}
                 {(selected.status === "active" || selected.status === "pending") && (
-                  <Button className="min-h-11" type="button" variant={offerSteps ? "plain" : undefined} disabled={controlsDisabled}
-                    onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
+                  <Button
+                    className={
+                      offerSteps
+                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
+                    }
+                    type="button"
+                    variant={offerSteps ? "plain" : undefined}
+                    disabled={controlsDisabled}
+                    onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}
+                  >
+                    {saving ? "Saving…" : completeLabel}
+                  </Button>
                 )}
                 {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
-                  <Button className="min-h-11" type="button" variant="plain" disabled={controlsDisabled}
-                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}>Undo</Button>
+                  <Button
+                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={controlsDisabled}
+                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}
+                  >
+                    Undo
+                  </Button>
                 )}
                 {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
-                  <Button className="min-h-11" type="button" variant="plain" disabled={saving}
-                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}>Choose another item</Button>
+                  <Button
+                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={saving}
+                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}
+                  >
+                    Choose another item
+                  </Button>
                 )}
               </div>
             </div>
           ) : matches.length > 0 ? (
-            <div role="group" aria-label="Matching items" className="max-h-64 space-y-1 overflow-auto">
+            <div role="group" aria-label="Matching items" className="max-h-64 space-y-1.5 overflow-auto">
               {matches.map(item => (
                 <Button key={item.id} type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
-                  className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-left"
+                  className="h-auto min-h-11 w-full rounded-[8px] border border-border/65 bg-background/70 px-3.5 py-2.5 whitespace-normal break-words text-left hover:bg-muted/60 [&>span]:w-full"
                   onClick={() => { setSelectedId(item.id); setSearching(false); }}>
-                  <span>{item.title}</span>
-                  {itemDetail(item) && <span className="text-muted-foreground">{itemDetail(item)}</span>}
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 font-medium text-foreground">{item.title}</span>
+                    {itemDetail(item) && <span data-one-type-role="caption" className="shrink-0 text-one-caption text-foreground/75">{itemDetail(item)}</span>}
+                  </span>
                 </Button>
               ))}
             </div>
           ) : (
-            <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
+            <p data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">
               {receiptGoalId ? "This goal is no longer available." : query.trim() ? "No saved items match that search." : `No saved ${offer.target === "goal" ? "goals" : "tasks"} yet.`}
             </p>
           )}

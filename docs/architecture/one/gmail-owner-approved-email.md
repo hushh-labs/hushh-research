@@ -28,8 +28,8 @@ flowchart LR
 
 ## Connection and onboarding
 
-- `/one/setup/gmail` preserves the Gmail cinematic introduction, then requires
-  the Gmail vault prerequisite before the setup workspace mounts.
+- `/one/setup/gmail` requires the Gmail vault prerequisite, then opens on
+  the connection itself, with no introduction before it.
 - `/one/gmail` requires the same prerequisite before the workspace mounts.
   A vault key and `VAULT_OWNER` token are process-memory-only. Reloading or a
   cold OAuth return therefore requires a fresh vault unlock; the existing

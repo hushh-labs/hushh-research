@@ -217,8 +217,12 @@ class _CorrectingModel(BaseLlm):
 
     script: list
     seen: list = []
+    offered: list = []
 
     async def generate_content_async(self, llm_request, stream=False):
+        self.offered.append(
+            [d.name for t in llm_request.config.tools or [] for d in t.function_declarations or []]
+        )
         self.seen.append([p.text for c in llm_request.contents for p in c.parts or [] if p.text])
         part = self.script.pop(0)
         yield LlmResponse(content=types.Content(role="model", parts=[part]), turn_complete=True)
@@ -228,7 +232,7 @@ async def _ask_with_retry(script: list):
     from hushh_mcp.one_adk.empty_reply_retry import empty_reply_retry_plugins
 
     store = SealedReadbackService()
-    model = _CorrectingModel(model="synthetic", script=script, seen=[])
+    model = _CorrectingModel(model="synthetic", script=script, seen=[], offered=[])
     agent = _agent(store, model, plugins=empty_reply_retry_plugins())
     user = UserMessage(id="client-user-fix", role="user", content=QUESTION)
     events = [event async for event in agent.run(run_input("fix-a", [user]))]
@@ -254,10 +258,20 @@ async def test_a_refused_receipt_call_can_be_answered_in_words():
     assert not session.state.get(STATE_RECEIPT_PENDING)
 
 
-async def test_a_twice_refused_receipt_call_still_fails_closed():
-    kinds, model, session = await _ask_with_retry([_call({}), _call({}), _call(dict(QUERY))])
+async def test_a_twice_refused_receipt_call_is_answered_another_way():
+    # UAT 26 Dec, item 13: a second refusal ended a payroll question in the error box.
+    words = types.Part(text="I could not read your receipts for that.")
+    kinds, model, session = await _ask_with_retry([_call({}), _call({}), words])
+    assert "RUN_ERROR" not in kinds and not any(kind.startswith("TOOL_CALL") for kind in kinds)
+    assert NAME in model.offered[1] and NAME not in model.offered[2]
+    # The refused read itself still never ran.
+    assert not session.state.get(STATE_RECEIPT_PENDING)
+
+
+async def test_a_receipt_call_refused_every_time_still_fails_closed():
+    kinds, model, session = await _ask_with_retry([_call({}), _call({}), _call({})])
     assert "RUN_ERROR" in kinds and not any(kind.startswith("TOOL_CALL") for kind in kinds)
-    assert len(model.seen) == 2
+    assert len(model.seen) == 3
     assert not session.state.get(STATE_RECEIPT_PENDING)
 
 
@@ -272,6 +286,15 @@ def test_an_invalid_receipt_call_alone_fails_the_turn_closed(beside):
         with pytest.raises(ValueError, match="Receipt request is invalid"):
             receipt_after_model(SimpleNamespace(state=state), response)
     assert STATE_RECEIPT_PENDING not in state
+
+
+def test_a_fifth_receipt_call_in_one_step_is_dropped_not_fatal():
+    calls = [_call(dict(QUERY)) for _ in range(5)]
+    for number, part in enumerate(calls):
+        part.function_call.id = f"month-{number}"
+    response = LlmResponse(content=types.Content(role="model", parts=calls))
+    receipt_after_model(SimpleNamespace(state=dict(STATE)), response)
+    assert len(response.content.parts) == 4
 
 
 @pytest.mark.parametrize(

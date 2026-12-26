@@ -104,7 +104,7 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
         variant="welcome_option_a",
     )
 
-    assert msg_a["From"] == "Hussh One <one@hushh.ai>"
+    assert msg_a["From"] == "hussh One <one@hushh.ai>"
     assert msg_a["Reply-To"] == "one@hushh.ai"
     assert msg_a["To"] == "teammate@hushh.ai"
     assert msg_a["Subject"] == "Welcome to One. We're glad you're here."
@@ -135,17 +135,28 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     assert "Open One" in html_a
     assert "Start with a question." in html_a
     assert "&ldquo;Help me reply to an email.&rdquo;" in html_a
-    assert "Join us on Discord" in html_a
-    assert "You&rsquo;re receiving this because you signed up for One." in html_a
-    for asset_path in (
-        "/brand/hushh-mark.png",
-        "/brand/welcome/pose-01-orbit-welcome.png",
-        "/brand/welcome/icon-discord.png",
-        "/brand/welcome/icon-x.png",
-        "/brand/welcome/icon-linkedin.png",
-        "/brand/welcome/icon-instagram.png",
+    assert "Join Discord" in html_a
+    assert "Sent because you opted in to One updates." in html_a
+    assert "Every person owns their information." in html_a
+    assert "Hussh" not in html_a
+    assert "Hussh" not in plain_a
+    for cid_name in (
+        "one-hushh-mark@hussh.ai",
+        "one-pose-01-orbit-welcome@hussh.ai",
+        "one-icon-discord@hussh.ai",
+        "one-icon-x-slate@hussh.ai",
+        "one-icon-x-light@hussh.ai",
+        "one-icon-linkedin@hussh.ai",
+        "one-icon-instagram@hussh.ai",
     ):
-        assert f"https://one.hussh.ai{asset_path}" in html_a
+        assert f"cid:{cid_name}" in html_a
+    attached_cids = {
+        str(part["Content-ID"] or "").strip("<>")
+        for part in parsed_a.walk()
+        if part.get_content_type() == "image/png"
+    }
+    assert "one-hushh-mark@hussh.ai" in attached_cids
+    assert "one-pose-01-orbit-welcome@hussh.ai" in attached_cids
     assert "https://one.hussh.ai/privacy" in html_a
     assert "metrics.hussh" not in html_a
     assert "metrics.hussh" not in plain_a
@@ -173,7 +184,7 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     assert "Ask for help with an email or a money question." in html_b
     assert "Happy to have you with us," in html_b
     assert "The One team" in html_b
-    assert "https://one.hussh.ai/brand/welcome/pose-02-sincere.png" in html_b
+    assert "cid:one-pose-02-sincere@hussh.ai" in html_b
 
     for _name, _cta, url in SOCIAL_LINKS:
         assert url in plain_a and url in html_a
