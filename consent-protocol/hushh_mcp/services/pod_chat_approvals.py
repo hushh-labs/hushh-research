@@ -70,10 +70,14 @@ async def change(owner: Any, revision: int, category: str, enabled: bool) -> dic
 
 async def admit(owner: Any, state: dict[str, Any]) -> None:
     """Never promote a legacy device hint. Unavailable storage leaves the card manual."""
-    screen = state["hussh:voice_context"]
-    settings = screen.setdefault("voice_settings", {})
-    settings.pop("always_allow", None)
     state["temp:one_verified_approvals"] = []
+    screen = state.get("hussh:voice_context")
+    if not isinstance(screen, dict):
+        return
+    settings = screen.get("voice_settings", {})
+    if not isinstance(settings, dict):
+        return
+    settings.pop("always_allow", None)
     if settings.get("require_tap_confirmation") is True:
         return
     try:
