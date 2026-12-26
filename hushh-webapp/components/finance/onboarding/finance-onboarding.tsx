@@ -294,7 +294,6 @@ export function FinanceSourcePicker({
             {plaidAvailable ? (
               <div
                 className={styles.primaryCard}
-                data-source="plaid"
                 data-testid="finance-source-plaid-card"
               >
                 <div className={styles.primaryMeta}>

@@ -591,9 +591,9 @@ test("desktop Portfolio opens the downside fallback and rotates reported insight
   await mount(page, 1024);
   const overview = page.getByTestId("portfolio-overview");
   const review = overview.getByTestId("portfolio-briefing");
-  await expect(review.getByRole("heading", { name: "Largest stock down 20%" })).toBeVisible();
-  await expect(review.getByText("−18.4%", { exact: true })).toBeVisible();
-  const assumption = review.getByText("estimate if other holdings stay flat", { exact: true });
+  await expect(review.getByRole("heading", { name: "Hypothetical check (not an actual loss)" })).toBeVisible();
+  await expect(review.getByText("18.4%", { exact: true })).toBeVisible();
+  const assumption = review.getByText(/while cash stayed steady/);
   await review.scrollIntoViewIfNeeded();
   await expect(assumption).toBeInViewport({ ratio: 1 });
   await expect(review.getByRole("button", { name: "Takeaway" })).toHaveCount(0);
@@ -614,7 +614,7 @@ test("desktop Portfolio opens the downside fallback and rotates reported insight
   const track = review.locator("[data-portfolio-review-track]");
   expect(await track.evaluate(el => getComputedStyle(el).transitionProperty)).toBe("transform");
   await review.getByRole("button", { name: "Stress check", exact: true }).click();
-  await expect(review.getByText("−18.4%", { exact: true })).toBeVisible();
+  await expect(review.getByText("18.4%", { exact: true })).toBeVisible();
   expect((await summary.boundingBox())!.height).toBeCloseTo(height);
 });
 
@@ -731,33 +731,26 @@ test("mobile Portfolio keeps a single downside slide compact and fully visible",
   await mount(page, 320);
   const review = page.getByTestId("portfolio-overview").getByTestId("portfolio-briefing");
   await review.scrollIntoViewIfNeeded();
-  const headline = review.getByRole("heading", { name: "Largest stock down 20%" });
+  const headline = review.getByRole("heading", { name: "Hypothetical check (not an actual loss)" });
   const openReview = review.getByRole("button", { name: "View analysis" });
   await expect(headline).toBeVisible();
   const assumption = review.getByText(/while cash stayed steady/);
   await expect(assumption).toBeInViewport({ ratio: 1 });
-  await expect(review.getByText("30% drop", { exact: true })).toBeInViewport({ ratio: 1 });
-  const [copy, chartStart, chartEnd] = await Promise.all([
-    assumption.boundingBox(),
-    review.getByText("0% drop", { exact: true }).boundingBox(),
-    review.getByText("30% drop", { exact: true }).boundingBox(),
-  ]);
-  expect(chartStart!.x).toBeGreaterThan(copy!.x + copy!.width);
-  expect(chartEnd!.x).toBeGreaterThan(chartStart!.x + chartStart!.width);
-  expect(chartStart!.y).toBeCloseTo(chartEnd!.y);
+  await expect(review.getByText("18.4%", { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(review.getByRole("group", { name: "Portfolio review views" })).toHaveCount(0);
   expect((await openReview.boundingBox())!.x).toBeCloseTo((await headline.boundingBox())!.x);
   await expect(headline).toHaveCSS("font-size", "14px");
+  expect(await review.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 393, height: 852 });
   expect(await headline.evaluate(element => {
     const text = document.createRange();
     text.selectNodeContents(element);
     return text.getClientRects().length;
   })).toBe(1);
-  await page.setViewportSize({ width: 393, height: 852 });
   expect((await review.boundingBox())!.height).toBeLessThan(210);
   const [slideBox, contentBox] = await Promise.all([
     review.locator("[data-portfolio-review-track]").boundingBox(),
-    headline.locator("../..").boundingBox(),
+    headline.locator("..").boundingBox(),
   ]);
   const topSpace = contentBox!.y - slideBox!.y;
   const bottomSpace = slideBox!.y + slideBox!.height - contentBox!.y - contentBox!.height;

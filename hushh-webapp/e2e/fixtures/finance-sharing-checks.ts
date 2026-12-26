@@ -190,7 +190,11 @@ for (const width of [393, 1440]) for (const theme of ["light", "dark"]) {
     await edit.getByRole("checkbox", { name: /Sample connection/ }).check();
     await edit.getByRole("button", { name: "Continue", exact: true }).click();
     await edit.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(edit.getByRole("option", { name: "Always", exact: true })).toHaveCount(1);
+    const accessEnds = edit.getByRole("combobox", { name: "Access ends" });
+    await accessEnds.click();
+    await expect(page.getByRole("option", { name: "Always", exact: true })).toHaveCount(1);
+    await expect(page.getByRole("option", { name: "Always", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
     await edit.getByRole("button", { name: "Preview", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "Review before sharing", exact: true });
     await expect(page.locator("body")).not.toHaveAttribute("data-finance-publishes");
@@ -237,12 +241,13 @@ for (const width of [393, 1440]) test(`Finance update access uses latest choices
   await expect(page.locator('[role="dialog"][data-state="open"]')).toHaveCount(1);
   await update.getByRole("checkbox", { name: "Performance", exact: true }).uncheck();
   await update.getByRole("button", { name: "Continue", exact: true }).click();
-  await update.getByLabel("Access ends").selectOption("custom");
+  await update.getByRole("combobox", { name: "Access ends" }).click();
+  await page.getByRole("option", { name: "Custom duration", exact: true }).click();
   const amount = update.getByLabel("Duration amount");
   await amount.fill("");
   await amount.pressSequentially("3");
   await expect(amount).toHaveValue("3");
-  const unit = update.getByLabel("Duration unit");
+  const unit = update.getByRole("combobox", { name: "Duration unit" });
   await amount.press("Tab");
   await expect(unit).toBeFocused();
   const focusedFieldStyle = async (field: Element) => {
@@ -257,7 +262,8 @@ for (const width of [393, 1440]) test(`Finance update access uses latest choices
   expect(await amount.evaluate(focusedFieldStyle)).toEqual(unitStyle);
   expect(unitStyle.boxShadow).not.toBe("none");
   expect(unitStyle.outlineStyle).toBe("none");
-  await unit.selectOption("3600");
+  await unit.click();
+  await page.getByRole("option", { name: "Hours", exact: true }).click();
   await expect(amount).toHaveValue("3");
   await update.getByRole("button", { name: "Preview", exact: true }).click();
   const review = page.getByRole("dialog", { name: "Review before sharing", exact: true });

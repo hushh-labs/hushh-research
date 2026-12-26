@@ -230,7 +230,7 @@ export function FinanceShareEditor({
               </label>
               <MorphyCombobox
                 id={accessEndsId}
-                className="mt-2"
+                className="mt-2 h-10 border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-[color:var(--app-focus-ring)]"
                 value={durationChoice}
                 onValueChange={setDurationChoice}
                 options={accessEndOptions}
@@ -252,7 +252,7 @@ export function FinanceShareEditor({
                   />
                   <MorphyCombobox
                     aria-label="Duration unit"
-                    className="w-auto min-w-[7.5rem] shrink-0"
+                    className="h-10 w-auto min-w-[7.5rem] shrink-0 border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-[color:var(--app-focus-ring)]"
                     value={String(customUnit)}
                     onValueChange={(next) => setCustomUnit(Number(next))}
                     options={CUSTOM_DURATION_UNIT_OPTIONS}
