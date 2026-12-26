@@ -237,6 +237,11 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(vaultList.getByText(/•••• 0000 ·/)).toBeVisible();
       const filters = vaultList.getByRole("group", { name: "Filter Vault" });
       await expect(filters.getByRole("button")).toHaveCount(4);
+      // Phones and touch screens get 44px targets. Wider mouse screens keep the small 32px controls.
+      const touchSized = device === "iphone" || await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+      const targetHeight = touchSized ? 44 : 32;
+      for (const control of [...await filters.getByRole("button").all(), vaultList.getByRole("button", { name: "More website login options" })])
+        expect((await control.boundingBox())!.height).toBe(targetHeight);
       const search = page.getByTestId("vault-search-input");
       const [stripBox, searchBox, addBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
@@ -253,6 +258,8 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(vaultList.getByText("Synthetic card")).toHaveCount(0);
       await page.getByTestId("vault-add-secret-button").click();
       await expect(page.getByRole("menuitem")).toHaveCount(4);
+      if (touchSized) await expect.poll(async () => Math.min(...await page.getByRole("menuitem")
+        .evaluateAll((items) => items.map((item) => (item as HTMLElement).offsetHeight)))).toBeGreaterThanOrEqual(44);
       const picker = page.waitForEvent("filechooser");
       await page.getByTestId("website-login-import-csv").click();
       await (await picker).setFiles([]);
