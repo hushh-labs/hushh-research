@@ -113,12 +113,20 @@ def test_paying_off_a_card_is_not_counted_as_spending(sender, subject, snippet):
     assert summary["paid_count"] == 0 and summary["totals_by_currency"] == {}
 
 
-def test_a_bill_paid_by_card_is_still_spending():
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "You paid $80.00 by credit card. It has been posted to your account.",
+        "Your payment to Power Co with credit card ending 1234 was successful. Total paid: $80.00",
+        "Your payment to Power Co using your credit card was successful. Total paid: $80.00",
+    ],
+)
+def test_a_bill_paid_by_card_is_still_spending(snippet):
     out = extract_receipt_record(
         {
             "sender": "Power Co <a@power.example>",
             "subject": "Payment received",
-            "snippet": "You paid $80.00 by credit card. It has been posted to your account.",
+            "snippet": snippet,
         },
         ordinal=1,
     )

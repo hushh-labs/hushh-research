@@ -232,8 +232,9 @@ _THRESHOLD_AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 # Paying off a card is not a purchase: what the card bought is already counted.
+# "Payment to City of Austin with credit card" is a purchase, so the card must be who was paid.
 _CARD_PAYMENT_RE = re.compile(
-    r"\bpayment\s+to\s+[^.\n]{0,40}\bcredit\s+card\b|"
+    r"\bpayment\s+to\s+(?:(?!\b(?:with|using|by|via|from|on|through)\b)[^.\n]){0,40}\bcredit\s+card\b|"
     r"\b(?:applied|posted)\s+to\s+your\s+[^.\n]{0,40}\bcredit\s+card\s+account\b",
     re.IGNORECASE,
 )
