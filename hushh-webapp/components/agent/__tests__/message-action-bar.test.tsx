@@ -216,4 +216,22 @@ describe("AgentBubble user and assistant message affordances", () => {
     fireEvent.click(inlineRow.querySelector('[aria-label="Regenerate response"]')!);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["", "One couldn't complete that response."])("deletes a failed reply in one tap with no dialog (%j)", (text) => {
+    const onDelete = vi.fn();
+    render(
+      <AgentBubble
+        message={{
+          id: "failed-1", role: "assistant", text, timestamp: "09:17", status: "error",
+          errorNotice: "One couldn't complete that response.",
+        }}
+        conversationId="conv-1"
+        onRetry={() => undefined}
+        onDeleteMessage={onDelete}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete message" }));
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith("failed-1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   ownerToken: "owner-capability" as string | null,
-  link: { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } } as { state: string; device: { id: string; name?: string } } | null,
+  link: { state: "live", device: { id: "device-1", name: "MacBook Pro" } } as { state: string; device: { id: string; name?: string } } | null,
   streamPuppyPodTurn: vi.fn(),
   getPuppyRelayStatus: vi.fn(),
   getPersonalAgentStatus: vi.fn(),
@@ -19,9 +19,11 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/lib/hermes/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link,
 }));
-vi.mock("@/lib/services/puppy-one-service", () => ({
+vi.mock("@/lib/services/puppy-one-service", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/services/puppy-one-service")>(),
   refreshPuppyLink: mocks.refreshPuppyLink,
   fetchPuppyResources: async () => null,
+  fetchPuppyJobs: async () => null,
 }));
 vi.mock("@/lib/services/api-service", () => ({
   PUPPY_TURN_DEADLINE_MS: 205_000,
@@ -37,7 +39,7 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
   pendingRevocations: mocks.pendingRevocations,
 }));
 vi.mock("@/components/agent/pod-memory-consent-row", () => ({
-  PodMemoryConsentRow: () => null,
+  PodMemoryConsentRow: () => <span data-testid="memory-consent">Provider memory</span>,
 }));
 vi.mock("@/components/agent/puppy-remote-model-picker", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/components/agent/puppy-remote-model-picker")>(),
@@ -56,9 +58,9 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) if (vi.isMockFunction(mock)) mock.mockReset();
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
   mocks.ownerToken = "owner-capability";
-  mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
+  mocks.link = { state: "live", device: { id: "device-1", name: "MacBook Pro" } };
   mocks.pendingRevocations.mockResolvedValue([]);
-  mocks.refreshPuppyLink.mockResolvedValue({ state: "quiet", device: { id: "device-1" } });
+  mocks.refreshPuppyLink.mockResolvedValue({ state: "live", device: { id: "device-1" } });
   mocks.getPersonalAgentStatus.mockResolvedValue({
     hostingMode: "byoc",
     state: "active",
@@ -85,6 +87,32 @@ async function ask(question = "A synthetic question") {
 }
 
 describe("private Puppy relay", () => {
+  it("keeps consent outside the inline picker until the owner opens machine settings", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = render(<PrivatePuppyInferencePanel active pickerHost={host} />);
+    try {
+      const trigger = await screen.findByRole("button", { name: "This machine" });
+      expect(host).toContainElement(trigger);
+      expect(screen.queryByTestId("memory-consent")).toBeNull();
+      fireEvent.click(trigger);
+      expect(await screen.findByRole("dialog")).toContainElement(screen.getByTestId("memory-consent"));
+      expect(host).not.toContainElement(screen.getByTestId("memory-consent"));
+    } finally {
+      view.unmount();
+      host.remove();
+    }
+  });
+
+  it("keeps revocation reachable through machine settings without a linked computer", async () => {
+    mocks.link = { state: "unlinked", device: null };
+    render(<PrivatePuppyInferencePanel active />);
+    const trigger = await screen.findByRole("button", { name: "Machine settings" });
+    expect(screen.queryByTestId("memory-consent")).toBeNull();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("dialog")).toContainElement(screen.getByTestId("memory-consent"));
+  });
+
   it("keeps the remote Puppy draft in the shared dock across mode switches", async () => {
     let native: ReturnType<typeof useNativeDockPorts> = null;
     function DockObserver() {
@@ -115,6 +143,19 @@ describe("private Puppy relay", () => {
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBe(input);
     expect(input).toHaveValue("Retained Puppy draft");
     expect([input.selectionStart, input.selectionEnd]).toEqual([2, 7]);
+    mocks.link = { state: "quiet", device: { id: "device-1" } };
+    view.rerender(<Shell active />);
+    expect(native!.get("text")?.projection).toMatchObject({
+      placeholder: "Puppy One is offline — viewing saved chats", editable: false, sendEnabled: false,
+    });
+    expect(input).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await act(async () => { await native!.get("text")!.onAction({ action: "send", text: "Offline draft" } as DockEvent); });
+    expect(mocks.refreshPuppyLink).not.toHaveBeenCalled();
+    mocks.link = { state: "live", device: { id: "device-1" } };
+    view.rerender(<Shell active />);
+    expect(input).toBeEnabled();
+    expect(input).toHaveValue("Retained Puppy draft");
     await act(async () => { await native!.get("text")!.onAction({ action: "send", text: "Committed native draft" } as DockEvent); });
     expect(await screen.findByText("Puppy answered")).toBeInTheDocument();
     expect(mocks.streamPuppyPodTurn).toHaveBeenCalledWith(expect.objectContaining({ message: "Committed native draft" }));
@@ -152,7 +193,7 @@ describe("private Puppy relay", () => {
     expect(mocks.streamPuppyPodTurn).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the approved quiet device wake through the owner pod", async () => {
+  it("confirms a live device through the owner pod before the initial poll resolves", async () => {
     mocks.link = null; // The background device poll has not resolved yet.
     render(<PrivatePuppyInferencePanel />);
     await ask();
@@ -165,6 +206,14 @@ describe("private Puppy relay", () => {
       puppyDeviceId: "device-1",
       signal: expect.any(AbortSignal),
     }));
+  });
+
+  it("refuses dispatch when a live device goes quiet during the send check", async () => {
+    mocks.refreshPuppyLink.mockResolvedValue({ state: "quiet", device: { id: "device-1" } });
+    render(<PrivatePuppyInferencePanel />);
+    await ask();
+    expect(await screen.findByText(/Puppy isn't answering on your Mac/)).toBeInTheDocument();
+    expect(mocks.streamPuppyPodTurn).not.toHaveBeenCalled();
   });
 
   it("refuses a turn without the owner's unlock capability", async () => {
@@ -260,7 +309,7 @@ describe("private Puppy relay", () => {
       expect(screen.getByText("Hussh took too long to check Agent One. Try again in a moment.")).toBeInTheDocument();
       expect(mocks.streamPuppyPodTurn).not.toHaveBeenCalled();
 
-      await act(async () => { finishLink({ state: "quiet", device: { id: "device-1" } }); });
+      await act(async () => { finishLink({ state: "live", device: { id: "device-1" } }); });
       expect(mocks.streamPuppyPodTurn).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -342,10 +391,16 @@ describe("private Puppy relay", () => {
 
   it("keeps a failed question in place and retries it once, without a duplicate", async () => {
     mocks.streamPuppyPodTurn.mockRejectedValueOnce(new Error("PUPPY_BUSY"));
-    render(<PrivatePuppyInferencePanel />);
+    const view = render(<PrivatePuppyInferencePanel />);
     await ask();
     expect(await screen.findByText("Your Mac is still on another answer. Try again in a moment.")).toBeInTheDocument();
 
+    mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
+    view.rerender(<PrivatePuppyInferencePanel />);
+    expect(screen.getByText("A synthetic question")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    mocks.link = { state: "live", device: { id: "device-1", name: "MacBook Pro" } };
+    view.rerender(<PrivatePuppyInferencePanel />);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Puppy answered")).toBeInTheDocument();
     expect(screen.getAllByText("A synthetic question")).toHaveLength(1);
@@ -441,7 +496,7 @@ describe("private Puppy relay", () => {
   });
 
   it("says your computer when the linked device has no name", async () => {
-    mocks.link = { state: "quiet", device: { id: "device-1" } };
+    mocks.link = { state: "live", device: { id: "device-1" } };
     render(<PrivatePuppyInferencePanel />);
     expect(screen.getByText(/I answer with the model on your computer/)).toBeInTheDocument();
   });
@@ -506,8 +561,11 @@ it("hydrates the selected thread and its single header model together before the
   document.body.append(header);
   const saved = vi.fn();
   try {
-    const view = render(<SavedPuppyPanel active conversationId={row.id} row={row} owner={owner}
-      pickerHost={header} modelMenu={modelMenu} onSaved={saved} refresh={vi.fn()} />);
+    mocks.link = { state: "quiet", device: { id: "device-1" } };
+    const refresh = vi.fn();
+    const panel = () => <SavedPuppyPanel active conversationId={row.id} row={row} owner={owner}
+      pickerHost={header} modelMenu={modelMenu} onSaved={saved} refresh={refresh} />;
+    const view = render(panel());
     await screen.findByText("Old message");
     expect(modelMenu.get().offer?.selected).toBe("prior");
     expect(view.container.querySelector('[data-testid="model-slot"]')).toBeNull();
@@ -516,7 +574,12 @@ it("hydrates the selected thread and its single header model together before the
     act(() => resolve({ conversation, before:null, turns:[{ id:"b", role:"assistant", text:"Latest reply" }] }));
     await screen.findByText("Latest reply");
     expect(screen.queryByText("Old message")).toBeNull();
-    expect(modelMenu.get().offer?.selected).toBe("qwen");
+    expect(modelMenu.get().offer).toMatchObject({ selected: "qwen", locked: true });
+    expect(screen.getByPlaceholderText("Puppy One is offline — viewing saved chats")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to Puppy One" })).toBeDisabled();
+    mocks.link = { state: "live", device: { id: "device-1" } };
+    view.rerender(panel());
+    expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeEnabled();
     mocks.streamPuppyPodTurn.mockImplementationOnce(async ({onToken}) => {
       onToken("Done");
       return { model:"qwen", modelReported:true, conversation:{...conversation, revision:3} };

@@ -45,6 +45,21 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
 }
 
 describe("AgentHistorySidebar", () => {
+  it("keeps saved Puppy conversations selectable without write controls when offline", () => {
+    const props = { surface: "puppy" as const, conversations, readOnly: true };
+    renderSidebar({ ...props, createNewDisabled: true });
+    expect(screen.getByRole("button", { name: "Create new chat" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^What needs a reply today/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Open actions for/ })).toBeNull();
+    const projection = nativeHistoryProjection({ ...props, owner: "synthetic-owner", vaultEpoch: 1,
+      ready: true, open: true, createDisabled: true, selected: "conv_1", pending: null, loading: false,
+      create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    const row = projection.sections.flatMap(section => section.rows).find(item => item.selected)!;
+    expect(projection.actions.rows.has(row.id)).toBe(true);
+    expect(row.renameActionId).toBeUndefined();
+    expect(row.deleteActionId).toBeUndefined();
+  });
+
   it("keeps conflicting Main roles readable by ID without choosing or mutating either row", async () => {
     const select = vi.fn(), selectMain = vi.fn();
     const rows = ["older", "newer"].map(id => ({ ...conversations[0], id, title: id, is_main_chat: true }));

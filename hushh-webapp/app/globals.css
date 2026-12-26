@@ -8629,6 +8629,44 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   padding: 0.625rem 0.25rem;
   line-height: 1.5rem;
 }
+/* The breakpoint belongs to layout, not a restored draft. A wide editor
+   paints both rows even before hydration. Keep one field and one action rail. */
+[data-one-editor] {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 4px 6px 6px;
+}
+[data-one-editor] .agent-chat-composer-field {
+  field-sizing: content;
+  min-height: 44px;
+  max-height: min(32dvh, 220px);
+  padding-inline: 12px;
+  font-size: 16px;
+}
+[data-one-editor] .agent-chat-composer-actions {
+  min-height: 44px;
+}
+[data-one-editor] [data-agent-composer-action="send-immediately"] {
+  order: -1;
+  margin-right: auto;
+}
+@media (width < 640px) {
+  [data-one-editor="idle"]:not(:has(textarea:focus)) {
+    flex-direction: row;
+    align-items: center;
+    padding-block: 1px;
+  }
+  [data-one-editor="idle"]:not(:has(textarea:focus)) .agent-chat-composer-actions:has(.one-editor-mic) .one-editor-send,
+  [data-one-editor="idle"]:not(:has(textarea:focus)) .agent-chat-composer-actions:has([data-agent-composer-action="stop"]) .one-editor-mic {
+    display: none;
+  }
+  [data-one-editor="idle"]:not(:has(textarea:focus)) [data-agent-composer-action="mic"]:not([data-voice-unavailable]) {
+    color: var(--app-accent-fg);
+  }
+  [data-one-editor="idle"]:not(:has(textarea:focus)) [data-agent-composer-action="mic"]:not([data-voice-unavailable])::before {
+    background: var(--app-accent);
+  }
+}
 .agent-chat-composer-actions .shell-action-surface {
   width: 2.75rem;
   height: 2.75rem;
@@ -12960,6 +12998,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
   width: var(--one-header-artwork-size);
   height: var(--one-header-artwork-size);
+}
+/* The laptop shifts the working pose's visual center to x=139 on a 256px
+   canvas. Offset only that layer so the trigger and crossfade stay centered. */
+.agent-chat-header[data-one-centered-header="true"] [data-one-presence-artwork="working"] {
+  translate: -4% 0;
 }
 .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] p,
 .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-identity-pill] > p {

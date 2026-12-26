@@ -39,6 +39,9 @@ vi.mock("@/lib/agent/one-conversation-session", () => ({
 import {
   buildReplyExcerpt,
   deleteAgentChatMessage,
+  exchangeIds,
+  pairedExchange,
+  restoreMessages,
   formatReplyDraftText,
   saveChatCardAnswered,
 } from "@/lib/services/agent-chat-message-actions";
@@ -68,15 +71,67 @@ describe("agent-chat-message-actions", () => {
 
   it("calls the Private Pod per-message DELETE endpoint and validates receipt", async () => {
     ownerPodRequestMock.mockResolvedValueOnce(
-      Response.json({ conversation_id: "conv_42", message_id: "msg_7", deleted: true }, { status: 200 }),
+      Response.json({
+        conversation_id: "conv_42", message_id: "msg_7", deleted: true, deleted_message_ids: ["msg_6", "msg_7"],
+      }, { status: 200 }),
     );
 
     const result = await deleteAgentChatMessage("conv_42", "msg_7");
-    expect(result).toEqual({ deleted: true });
+    expect(result).toEqual({ deleted: true, messageIds: ["msg_6", "msg_7"] });
     expect(ownerPodRequestMock).toHaveBeenCalledWith(
       "agent-chat/conversations/conv_42/messages/msg_7",
       { method: "DELETE" },
     );
+  });
+
+  it("sends the chat key, and reads an older agent's shorter receipt", async () => {
+    ownerPodRequestMock.mockResolvedValueOnce(Response.json({ deleted: true }));
+    expect(await deleteAgentChatMessage("conv_42", "msg_7", { vaultKey: "ab".repeat(32) }))
+      .toEqual({ deleted: true, messageIds: [] });
+    const sent = ownerPodRequestMock.mock.calls[0]![1] as { headers?: Record<string, string> };
+    expect(Object.keys(sent.headers ?? {})).toHaveLength(1);
+  });
+
+  it("treats a failed reply the agent never saved as already deleted", async () => {
+    ownerPodRequestMock.mockImplementation(async () => Response.json({ detail: "Conversation not found." }, { status: 404 }));
+    expect(await deleteAgentChatMessage("conv_1", "run_1", { mayBeUnsaved: true })).toEqual({ deleted: true, messageIds: [] });
+    await expect(deleteAgentChatMessage("conv_1", "run_1")).rejects.toThrow("Conversation not found.");
+  });
+
+  describe("whole exchanges", () => {
+    const chat = [
+      { id: "u1", role: "user" as const }, { id: "a1", role: "assistant" as const },
+      { id: "u2", role: "user" as const, turnRunIds: ["run-2"] }, { id: "n", role: "assistant" as const, ephemeral: true },
+      { id: "a2", role: "assistant" as const, serverMessageId: "saved-a2", turnRunIds: ["run-2"] },
+      { id: "u3", role: "user" as const },
+    ];
+    const ids = (items: ReadonlyArray<{ id: string }>) => items.map((item) => item.id);
+
+    it("pairs either side with the other", () => {
+      expect(ids(pairedExchange(chat, "u2"))).toEqual(["u2", "n", "a2"]);
+      expect(ids(pairedExchange(chat, "saved-a2"))).toEqual(["u2", "n", "a2"]);
+      expect(ids(pairedExchange(chat, "u3"))).toEqual(["u3"]);
+      expect(pairedExchange(chat, "missing")).toEqual([]);
+    });
+
+    it("keeps messages that were sent together with their one reply", () => {
+      const together = [{ id: "u0", role: "user" as const },
+        ...["q1", "q2"].map((id) => ({ id, role: "user" as const, turnRunIds: ["run-9"] })),
+        { id: "a9", role: "assistant" as const, turnRunIds: ["run-9"] }];
+      expect(ids(pairedExchange(together, "a9"))).toEqual(["q1", "q2", "a9"]);
+      expect(ids(pairedExchange(together, "q1"))).toEqual(["q1", "q2", "a9"]);
+    });
+
+    it("names a turn by ids the agent saved, not by the id on screen", () => {
+      expect(exchangeIds(pairedExchange(chat, "u2"))).toEqual(["saved-a2", "run-2"]);
+      expect(exchangeIds(pairedExchange(chat, "u1"))).toEqual(["u1"]);
+    });
+
+    it("puts messages back in place around anything that arrived meanwhile", () => {
+      const removed = pairedExchange(chat, "u2");
+      const now = [...chat.filter((item) => !removed.includes(item)), { id: "new", role: "assistant" as const }];
+      expect(ids(restoreMessages(now, chat, removed))).toEqual(["u1", "a1", "u2", "n", "a2", "u3", "new"]);
+    });
   });
 
   it("rejects empty ids and surfaces pod failure responses cleanly", async () => {

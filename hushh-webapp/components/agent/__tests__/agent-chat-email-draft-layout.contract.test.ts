@@ -514,9 +514,11 @@ describe("Agent Chat email draft layout contract", () => {
     );
   });
 
-  it("reserves the expanded editor's full action rail on phones", () => {
-    expect(source).toContain("pb-14 pt-4");
-    expect(source).toContain('canInterruptAndSend && canSend ? "pr-44 sm:pr-48" : "pr-32 sm:pr-36"');
+  it("reserves the expanded editor's full action rail on phones without overlapping text", () => {
+    expect(source).toContain(
+      '"agent-chat-composer-actions flex shrink-0 items-center justify-end gap-1.5"',
+    );
+    expect(source).not.toContain("absolute bottom-3 right-3");
   });
 });
 

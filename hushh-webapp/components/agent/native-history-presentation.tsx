@@ -15,6 +15,7 @@ export type HistoryPort = {
   ready: boolean;
   disabled?: boolean;
   createDisabled?: boolean;
+  readOnly?: boolean;
   open: boolean;
   surface: "one" | "puppy";
   conversations: readonly AgentChatConversation[];
@@ -111,8 +112,8 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
       if (!id) { id = `chat-${crypto.randomUUID()}`; handles.set(key, id); }
       const renameActionId = `${id}-rename`, deleteActionId = `${id}-delete`;
       callbacks.set(id, () => port.select(conversation.id));
-      const editable = port.surface === "puppy" ||
-        (conversation.is_main_chat === false && conversation.id !== pinned?.id);
+      const editable = !port.readOnly && (port.surface === "puppy" ||
+        (conversation.is_main_chat === false && conversation.id !== pinned?.id));
       if (editable) callbacks.set(renameActionId, choice => {
         const title = normalizeTitle(choice.text ?? "");
         if (!title || title.length > 160) return;

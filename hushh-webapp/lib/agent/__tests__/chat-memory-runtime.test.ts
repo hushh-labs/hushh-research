@@ -155,6 +155,26 @@ describe("incremental owner chat memory", () => {
     expect(rewrite).toHaveBeenCalledOnce();
   });
 
+  it("never reads a message deleted while waiting or mid-rewrite, and accepts the same words typed again", async () => {
+    const { runtime, rewrite } = create();
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a"), source("b")] });
+    await runtime.withdrawSources("chat", ["a"]);
+    expect(durable).toMatchObject({ messages: [{ id: "b" }] });
+
+    let release!: (value: { markdown: string }) => void;
+    rewrite.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const running = runtime.trigger("switch");
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledOnce());
+    await runtime.withdrawSources("chat", ["b"]);
+    release({ markdown: "- Late result with b\n" });
+    expect(await running).toBe(false);
+    expect(mocks.replace).not.toHaveBeenCalled();
+
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await runtime.trigger("remember");
+    expect(memory.chatMemoryCheckpoint.conversations.chat).toEqual(["a"]);
+  });
+
   it("does not persist grant-derived messages or credentials, and refuses late effects after lock", async () => {
     let release!: (value: { markdown: string }) => void;
     const { runtime, rewrite } = create(vi.fn(() => new Promise<{ markdown: string }>(resolve => { release = resolve; })));

@@ -272,6 +272,8 @@ export function createChatMemoryRuntime(deps: {
   /** What the current run has picked up. Null until it has, so it will still see everything waiting. */
   let pickedUp: Set<string> | null = null;
   const withdrawnConversations = new Set<string>();
+  /** Single messages deleted while a rewrite holding them may still be running. */
+  const deletedSources = new Set<string>();
   /** The change on screen waiting for the owner. Its messages stay in the encrypted queue. */
   let held: { ids: Set<string>; base: string; markdown: string; changedPages: readonly string[]; approved: boolean; dismiss: () => void } | null = null;
   const isHeld = (message: ChatMemoryMessage) => held !== null && !held.approved && held.ids.has(key(message));
@@ -414,7 +416,7 @@ export function createChatMemoryRuntime(deps: {
         if (!content) continue;
         for (const part of sourceParts(message, content)) {
           if (seen.has(key(part)) || checkpoint.conversations[part.conversationId]?.includes(part.id)) continue;
-          messages.push(part); seen.add(key(part));
+          messages.push(part); seen.add(key(part)); deletedSources.delete(key(part));
         }
       }
       if (held && !held.approved && messages.reduce((sum, message) => sum + message.content.length, 0) > MAX_PENDING_CHARS) {
@@ -483,6 +485,32 @@ export function createChatMemoryRuntime(deps: {
       if (deps.onWithdrawn && current()) {
         await deps.onWithdrawn({ conversationId }).catch(() => undefined);
       }
+    });
+  }
+
+  /**
+   * Messages the owner deleted before memory read them are never read. Saved memory is not touched,
+   * and typing the same words again later is a new message, so nothing is barred for good.
+   */
+  async function withdrawSources(conversationId: string, ids: readonly string[]): Promise<void> {
+    if (!conversationId || !ids.length || disposed) return;
+    const isDeleted = (message: ChatMemoryMessage) => message.conversationId === conversationId &&
+      ids.some(id => message.id === id || message.id.startsWith(`${id}:part:`));
+    const drop = () => {
+      const deleted = pending.messages.filter(isDeleted);
+      if (deleted.some(message => held?.ids.has(key(message)))) dropHeld();
+      deleted.forEach(message => deletedSources.add(key(message)));
+      pending.messages = pending.messages.filter(message => !isDeleted(message));
+      return deleted.length > 0;
+    };
+    if (drop() && inFlightConversations.has(conversationId)) {
+      rerun = pending.messages.length > 0;
+      rewriteAbort?.abort();
+    }
+    await enqueue(async () => {
+      await initialize();
+      drop();
+      await writePending();
     });
   }
 
@@ -698,7 +726,7 @@ export function createChatMemoryRuntime(deps: {
         if (handledDirect === "pending") return false;
         if (handledDirect) {
           await assertCurrent();
-          if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {
+          if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId) || deletedSources.has(key(message)))) {
             continue;
           }
           await enqueue(async () => {
@@ -729,7 +757,7 @@ export function createChatMemoryRuntime(deps: {
         inFlightConversations = new Set();
       }
       await assertCurrent();
-      if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {
+      if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId) || deletedSources.has(key(message)))) {
         continue;
       }
       if (!proposed || typeof proposed.markdown !== "string" || !proposed.markdown.trim())
@@ -979,6 +1007,6 @@ export function createChatMemoryRuntime(deps: {
     if (timer) clearTimeout(timer);
     timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
-  return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
+  return { registerSnapshot, withdrawConversation, withdrawSources, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
     applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit, awaitSettled };
 }

@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { CheckIcon, ChevronDown, Cloud, Laptop } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
@@ -31,11 +33,11 @@ type Props = {
 };
 
 const linkLabels = {
-  live: "Ready", quiet: "Paired", unlinked: "Not paired",
+  live: "Live", quiet: "Offline", unlinked: "Not paired",
   revoked: "Not paired", unavailable: "Unavailable",
 } satisfies Record<PuppyLinkState, string>;
 
-const row = "flex w-full min-h-11 items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary disabled:opacity-50";
+const row = "w-full min-h-11 whitespace-normal gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary";
 const heading = "px-3 py-2 text-xs font-medium text-muted-foreground";
 const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-medium text-muted-foreground";
 
@@ -61,7 +63,12 @@ export function ModelRuntimeCombobox({
   const unpaired = puppyLive && (puppyState === "unlinked" || puppyState === "revoked");
   const offered = usePuppyModelMenu(puppyLive ? puppyModels : undefined).offer;
   const offer = unpaired ? null : offered;
-  const local = offer?.models ?? [];
+  // A retained catalog can outlive the heartbeat. Offline, offer the saved chats only.
+  const offline = puppyLive && puppyState === "quiet";
+  const local = offline ? [] : offer?.models ?? [];
+  const puppyDetail = offline
+    ? (offer?.note ? null : "Open Puppy on your computer to reconnect.")
+    : offer?.selected;
   const puppyName = unpaired ? "Connect your Puppy" : "Puppy One";
   const searchable = choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
   const shown = choices.filter(choice => matchesModel(query, choice.label, choice.model_id));
@@ -72,13 +79,12 @@ export function ModelRuntimeCombobox({
   function changeOpen(next: boolean) {
     setOpen(next);
     if (next) setQuery("");
-    puppyModels?.setOpen(next);
     onOpenChange?.(next);
   }
 
   function select(next: Surface, model?: string) {
     changeOpen(false);
-    if (next === "one") puppyModels?.pick(null);
+    if (next === "one" || offline) puppyModels?.pick(null);
     if (surface !== next) onSurfaceChange(next);
     if (model && model !== effective && !saving) onModelChange(model);
   }
@@ -104,12 +110,15 @@ export function ModelRuntimeCombobox({
     if (focusSelected()) event.preventDefault();
   }
 
-  // The workspace subscribes on open, so the closed picker can have no state
-  // even when the store has a cached unpaired result.
+  // Watch for pairing only while the menu is visible and the link is unresolved or absent.
   const pairingOpen = open && puppyLive && (puppyState === null || unpaired);
   useEffect(() => (pairingOpen ? watchPuppyPairing() : undefined), [pairingOpen]);
 
-  useEffect(() => () => puppyModels?.setOpen(false), [puppyModels]);
+  useEffect(() => {
+    if (!open || offline || !puppyModels) return;
+    puppyModels.setOpen(true);
+    return () => puppyModels.setOpen(false);
+  }, [open, offline, puppyModels]);
 
   // Models can arrive after the menu opened and replace the row that held the
   // focus. Put it back, unless the person has moved on in the menu.
@@ -152,13 +161,16 @@ export function ModelRuntimeCombobox({
           changeOpen(true);
         }
       }}
-      className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center w-[96px] max-sm:gap-1 max-sm:px-2 max-[380px]:w-11 sm:w-[120px] lg:w-[168px] xl:w-[192px]")}>
-      {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
-        effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
-        <Cloud aria-hidden className="size-4 shrink-0" />}
-      <span className="hidden truncate lg:block">{label}</span>
-      <span className="truncate max-[380px]:hidden lg:hidden">{puppy ? "Puppy" : label.replace(/^Gemini (?:4 )?/, "")}</span>
-      <ChevronDown aria-hidden className="size-3 shrink-0 max-[380px]:hidden" />
+      className="agent-chat-model-picker group inline-flex min-h-11 w-auto min-w-11 max-w-[108px] shrink-0 items-center justify-center rounded-full sm:max-w-[132px] lg:max-w-[192px]">
+      <span className={CHAT_MODEL_PICKER_CLASSNAME}>
+        {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
+          effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
+          <Cloud aria-hidden className="size-4 shrink-0" />}
+        <span className="hidden truncate lg:block">{label}</span>
+        <span className="truncate max-[380px]:hidden lg:hidden">{puppy ? "Puppy" : label.replace(/^Gemini (?:4 )?/, "")}</span>
+        <ChevronDown aria-hidden className="size-3 shrink-0 max-sm:hidden" />
+        <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover />
+      </span>
     </button>
   );
 
@@ -174,24 +186,24 @@ export function ModelRuntimeCombobox({
         {(cloudShown || shown.length > 0) && <div role="group" aria-label="Cloud">
           <div className={heading}>Cloud</div>
           {cloudShown && (
-            <button type="button" role="option" aria-selected={!puppy} tabIndex={puppy ? -1 : 0} className={row} onClick={() => select("one")}>
+            <Button variant="bare" size={null} role="option" aria-selected={!puppy} tabIndex={puppy ? -1 : 0} className={row} onClick={() => select("one")}>
               <Cloud aria-hidden className="size-4" />
               <span className="flex-1 truncate">{cloudLabel}</span>
               {!puppy && <CheckIcon aria-hidden className="size-4" />}
-            </button>
+            </Button>
           )}
           {shown.map(choice => {
             const active = !puppy && choice === current;
             return (
-              <button key={choice.model_id} type="button" role="option" aria-selected={active} tabIndex={active ? 0 : -1}
-                disabled={choice !== current && (saving || preference?.verification === "unverified")} className={row}
+              <Button key={choice.model_id} variant="bare" size={null} role="option" aria-selected={active} tabIndex={active ? 0 : -1}
+                disabled={choice !== current && saving} className={row}
                 onClick={() => select("one", choice.model_id)}>
                 <OneModelProviderIcon modelId={choice.model_id} providerKey={choice === current ? preference?.effective_provider : undefined} />
                 <span className="min-w-0 flex-1 break-words">{choice.label}</span>
                 {active && choice.is_default && preference?.verification !== "unverified" &&
                   <span className={pill}>Default</span>}
                 {active && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-              </button>
+              </Button>
             );
           })}
         </div>}
@@ -202,23 +214,23 @@ export function ModelRuntimeCombobox({
           {local.length ? localShown.map(id => {
             const active = puppy && id === offer?.selected;
             return (
-              <button key={id} type="button" role="option" data-local-model aria-selected={active} tabIndex={active ? 0 : -1}
+              <Button key={id} variant="bare" size={null} role="option" data-local-model aria-selected={active} tabIndex={active ? 0 : -1}
                 disabled={puppy && offer?.locked} className={row} onClick={() => selectLocal(id)}>
                 <Laptop aria-hidden className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{id}</span>
                 {active && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-              </button>
+              </Button>
             );
           }) : (
-            <button type="button" role="option" aria-selected={puppy} tabIndex={puppy ? 0 : -1} className={row} onClick={() => select("puppy")}>
+            <Button variant="bare" size={null} role="option" aria-selected={puppy} tabIndex={puppy ? 0 : -1} className={row} onClick={() => select("puppy")}>
               <Laptop aria-hidden className="size-4 shrink-0" />
               <span className="min-w-0 flex-1">
                 {puppyName}
-                {offer?.selected && <span className="block truncate text-xs font-normal text-muted-foreground">{offer.selected}</span>}
+                {puppyDetail && <span className="block text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">{puppyDetail}</span>}
               </span>
               {statusPill}
               {puppy && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-            </button>
+            </Button>
           )}
         </div>}
       </div>
@@ -226,7 +238,7 @@ export function ModelRuntimeCombobox({
       {offer && (offer.note || offer.loading) && (
         <div className="px-3 py-2 text-xs leading-5 text-muted-foreground">
           <p role="status">{offer.note || "Checking your computer for models."}</p>
-          {offer.retry && <button type="button" className="min-h-11 font-medium text-primary" onClick={offer.retry}>Try again</button>}
+          {offer.retry && <Button variant="bare" size={null} className="min-h-11 px-2 font-medium text-primary" onClick={offer.retry}>Try again</Button>}
         </div>
       )}
       {puppy && puppyLive && <div data-puppy-inline-picker ref={onPuppyHost} className="min-w-0 empty:hidden" />}

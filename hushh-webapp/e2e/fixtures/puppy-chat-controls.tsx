@@ -42,7 +42,7 @@ function MainChat() {
           preference={location.hash.includes("from=one") ? cloud : null}
           saving={false}
           puppyLive
-          puppyState={location.hash === "#pairing" ? "unlinked" : "live"}
+          puppyState={location.hash === "#pairing" ? "unlinked" : location.hash.includes("offline=1") ? "quiet" : "live"}
           onSurfaceChange={setSurface}
           onModelChange={() => {}}
           onPuppyHost={setHost}
