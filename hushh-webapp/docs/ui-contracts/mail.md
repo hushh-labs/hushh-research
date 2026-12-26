@@ -133,8 +133,10 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   Trash for drafts, so it asks once: "Delete this draft? You can't get it back." When
   the answer is lost, One looks for the draft and says what it found. Deleting a draft
   kept on a card leaves the card without a draft to review.
-- To and Subject of a reply stay on one line, so nothing moves when they arrive. The
-  whole text is still there to read.
+- To, Cc and Bcc look and work the same: one chip for each person. A typed name offers
+  people from mail, each with their address, read only once a name is typed and kept in
+  memory only. The owner always chooses the person, also when only one fits, and the
+  list says when two share a name. A long subject takes more lines and is never cut off.
 - **Reply** on an email opens the same window, empty, wherever its conversation is
   shown: the Inbox, **Why this?**, Follow-ups and **Track a conversation**. The
   conversation stays open under it.

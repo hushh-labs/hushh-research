@@ -19,10 +19,11 @@ import { MailFollowupsService, ReplyRefused, type DraftObligation, type DraftPro
 import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
+import { MailAddressField, parseAddresses, useKnownPeople } from "./mail-address-field";
 import { localInput, whenLabel } from "./mail-brief-menu";
 import styles from "./mail-composer.module.css";
 import { MailDraftAttachments } from "./mail-draft-attachments";
-import { MailDraftRecipients, parseAddresses } from "./mail-draft-recipients";
+import { MailDraftRecipients } from "./mail-draft-recipients";
 import { draftStageLine } from "./mail-draft-wait";
 import { MailSmartReplies } from "./mail-smart-replies";
 import mailStyles from "./mail-workspace.module.css";
@@ -141,7 +142,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
   const [box, setBox] = useState(request.box);
   // A message the owner sent names the owner as its sender: who it goes to is then read from the email.
-  const [to, setTo] = useState(card?.draft ? card.draft.to : reply?.to && reply.to.toLowerCase() !== request.box.address.toLowerCase() ? reply.to : prefill?.to ?? held?.kept.to ?? "");
+  const [setIn, setTo] = useState(card?.draft ? card.draft.to : reply?.to && reply.to.toLowerCase() !== request.box.address.toLowerCase() ? reply.to : prefill?.to ?? held?.kept.to ?? "");
+  /** Typed in To and not a chip yet. It counts as a recipient, so nothing typed is left out. */
+  const [typedTo, setTypedTo] = useState("");
+  const to = [setIn, typedTo.trim()].filter(Boolean).join(", ");
+  const known = useKnownPeople(boxes);
   const [words, setWords] = useState<Words>(card?.draft ? { subject: card.draft.subject, body: card.draft.body }
     : prefill ? { subject: prefill.subject, body: prefill.body }
     : held ? { subject: held.kept.subject, body: held.kept.body }
@@ -152,7 +157,6 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [replyAllCc, setReplyAllCc] = useState<string[]>([]);
   const [unfinished, setUnfinished] = useState(false);
   const [attaching, setAttaching] = useState(false);
-  const [toLeft, setToLeft] = useState(false);
 
   /** The draft as it is in Gmail, once it was read. */
   const [kept, setKept] = useState<SavedDraft | null>(held?.kept ?? null);
@@ -256,6 +260,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   useEffect(() => start(), []);
 
   const people = parseAddresses(to);
+  // An address that came in wrong is shown as typed text, so the owner can mend it.
+  const chips = parseAddresses(setIn);
+  const setChips = (addresses: readonly string[]) => setTo(addresses.join(", "));
   const files = extra.attachments ?? [];
   const everyone = [...people.addresses, ...(extra.cc ?? []), ...(extra.bcc ?? [])].join();
   /** A reply is bound to its conversation. A message for someone else is an email of its own. */
@@ -361,6 +368,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   function openGmailVersion() {
     letFilesGo();
     setKept(null);
+    setTypedTo("");
     setTried([]);
     setWritten(null);
     setAsked("");
@@ -599,8 +607,6 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       <Trash2 size={18} aria-hidden="true" />
     </button>
   ) : null;
-  /** Text the owner cannot change, on one line: a long address never moves the message. All of it can be read. */
-  const fixed = (field: string, value: string) => <input id={field} type="text" readOnly value={value} title={value} />;
   const who = (
     <>
       {boxes.length > 1 || showSender ? (
@@ -614,21 +620,18 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           )}
         </div>
       ) : null}
-      <div className={`${styles.line} ${styles.to}`}>
-        <label htmlFor={`${id}-to`}>To</label>
-        {bound ? (
-          to ? fixed(`${id}-to`, to) : <output id={`${id}-to`}>
-            {reading || writing ? "Reading the email…" : refused || (
-              <>Not found. <button type="button" className={styles.link} onClick={() => { setReading(true); setReadAgain((count) => count + 1); }}>Try again</button></>
-            )}
-          </output>
-        ) : (
-          <input ref={firstField} id={`${id}-to`} type="text" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false}
-            value={to} readOnly={still}
-            aria-invalid={toLeft && Boolean(people.problem)} aria-describedby={toLeft && people.problem ? `${id}-to-problem` : undefined}
-            onChange={(event) => { setTo(event.target.value); setToLeft(false); }} onBlur={() => setToLeft(true)} />
-        )}
-      </div>
+      {bound || readOnly ? (
+        <MailAddressField label="To" locked people={known} text="" addresses={to ? [to] : []}>
+          {readOnly ? "No one yet" : reading || writing ? "Reading the email…" : refused || (
+            <>Not found. <button type="button" className={styles.link} onClick={() => { setReading(true); setReadAgain((count) => count + 1); }}>Try again</button></>
+          )}
+        </MailAddressField>
+      ) : (
+        <MailAddressField label="To" field={firstField} disabled={still} people={known} addresses={chips.addresses} text={chips.problem ? to : typedTo}
+          onText={(text) => { if (chips.problem) setTo((now) => (parseAddresses(now).problem ? "" : now)); setTypedTo(text); }}
+          onAdd={(found) => setChips([...new Set([...chips.addresses, ...found])])}
+          onRemove={(address) => setChips(chips.addresses.filter((one) => one !== address))} />
+      )}
     </>
   );
   const message = (
@@ -759,19 +762,21 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         <MailDraftRecipients
           draft={{ ...draft, cc: extra.cc, bcc: extra.bcc }}
           replyAllCc={replyAllCc}
+          people={known}
           onUnfinished={setUnfinished}
           onChange={({ cc, bcc, replyAll }) => setExtra((now) => ({ ...now, cc, bcc, replyAll }))}
         >
           {who}
         </MailDraftRecipients>
       )}
-      {toLeft && people.problem ? <p id={`${id}-to-problem`} role="alert" className={styles.error}>{people.problem}</p> : null}
       <div className={styles.line}>
         <label htmlFor={`${id}-subject`}>Subject</label>
-        {inThread ? fixed(`${id}-subject`, words.subject) : (
-          <input id={`${id}-subject`} type="text" maxLength={998} value={words.subject} readOnly={still}
-            onChange={(event) => change({ subject: event.target.value })} />
-        )}
+        {/* As many lines as it needs. A subject itself never holds a line break. */}
+        <div className={styles.subject} data-value={words.subject}>
+          <textarea id={`${id}-subject`} rows={1} maxLength={998} value={words.subject} readOnly={still || inThread}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }}
+            onChange={(event) => change({ subject: event.target.value.replace(/\s*[\r\n]+\s*/g, " ") })} />
+        </div>
       </div>
       {readOnly ? (
         <>

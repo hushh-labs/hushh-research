@@ -19,12 +19,14 @@ const mail = vi.hoisted(() => ({
 }));
 const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), findSavedDraft: vi.fn() }));
+const inbox = vi.hoisted(() => ({ page: vi.fn(async (..._: unknown[]) => ({ items: [] as unknown[] })) }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }));
 const pod = vi.hoisted(() => ({ later: false }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
 }));
 vi.mock("@/lib/services/email-delivery-service", () => ({ EmailDeliveryService: delivery }));
+vi.mock("@/lib/services/mail-inbox-service", () => ({ MailInboxService: inbox }));
 vi.mock("@/lib/mail/mail-saved-drafts", async (original) => ({ ...await original<typeof import("@/lib/mail/mail-saved-drafts")>(), ...drafts }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: toast }));
 vi.mock("@/hooks/use-auth", () => {
@@ -49,6 +51,8 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const ready = () => waitFor(() => expect(button("Confirm and send")).toBeEnabled());
+/** The people in To, as chips. */
+const goesTo = () => within(screen.getByRole("list", { name: "To recipients" })).getAllByRole("listitem").map((chip) => chip.querySelector("span:not([data-slot])")!.textContent);
 const close = () => fireEvent.click(button("Close detail panel"));
 /** The 30 seconds before an email goes out are over at once, unless a test is about them. */
 const hold: { waits: boolean; over?: () => void } = { waits: false };
@@ -92,12 +96,11 @@ describe("a reply", () => {
 
   it("opens with its recipient and subject, an empty message ready to type in, and asks no model", async () => {
     show();
-    // One line each, with the whole text in them: nothing below moves when a long one arrives.
-    for (const [name, value] of [["To", "ada@example.test"], ["Subject", "Re: Venue"]] as const) {
-      expect(field(name)).toHaveValue(value);
-      expect(field(name)).toHaveAttribute("readonly");
-      expect(field(name)).toHaveAttribute("title", value);
-    }
+    // The person is a chip as in Cc, without a way to take them off.
+    expect(goesTo()).toEqual(["ada@example.test"]);
+    expect(screen.queryByRole("button", { name: "Remove ada@example.test from To" })).toBeNull();
+    expect(field("Subject")).toHaveValue("Re: Venue");
+    expect(field("Subject")).toHaveAttribute("readonly");
     expect(field("Message")).toHaveValue("");
     await waitFor(() => expect(field("Message")).toHaveFocus());
     await ready();
@@ -121,14 +124,14 @@ describe("a reply", () => {
     mail.blankReply.mockResolvedValue({ to: "desk@example.test", subject: "Re: Venue", replyAllCc: [] });
     show({ ...reply, to: "work@example.test" });
     expect(field("To")).toHaveTextContent("Reading the email…");
-    await waitFor(() => expect(field("To")).toHaveValue("desk@example.test"));
+    await waitFor(() => expect(goesTo()).toEqual(["desk@example.test"]));
   });
 
   it("keeps what the Inbox showed when an older agent cannot say, and cannot send without a recipient", async () => {
     mail.blankReply.mockRejectedValue(new Error("older pod"));
     show();
     await ready();
-    expect(field("To")).toHaveValue("ada@example.test");
+    expect(goesTo()).toEqual(["ada@example.test"]);
     cleanup();
     show({ ...reply, to: null });
     expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
@@ -248,7 +251,7 @@ describe("the 30 seconds before an email goes out", () => {
     view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
     undo();
     await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall."));
-    expect(field("To")).toHaveValue("ada@example.test, max@example.test");
+    expect(goesTo()).toEqual(["ada@example.test", "max@example.test"]);
     expect(field("Subject")).toHaveValue("Venue");
     expect(screen.getByText("lee@example.test")).toBeVisible();
     await act(async () => hold.over!());
@@ -407,6 +410,56 @@ describe("what is asked before an email goes out", () => {
     for (const [name, value] of [["Add Cc", "max@"], ["Add Bcc", "lee@"]] as const) { type(name, value); fireEvent.blur(field(name)); }
     expect(field("Add Cc")).toHaveAccessibleDescription("“max@” is not an email address.");
     expect(field("Add Bcc")).toHaveAccessibleDescription("“lee@” is not an email address.");
+  });
+});
+
+describe("finding a person by name", () => {
+  const mailFrom = (name: string, address: string) => ({ sender: name, sender_address: address });
+  const alexes = [mailFrom("Alex Example", "alex.example@example.com"), mailFrom("Alex Example", "alex@other.example"), mailFrom("Sam Rivera", "sam@example.com")];
+  const twins = async (box = "To") => {
+    inbox.page.mockResolvedValue({ items: alexes });
+    show(fresh);
+    await waitFor(() => expect(field("To")).toHaveFocus());
+    if (box !== "To") fireEvent.click(button("Cc Bcc"));
+    type(box, "alex");
+    return within(await screen.findByRole("listbox", { name: "People" })).getAllByRole("option");
+  };
+
+  it("asks which one when two people share a name, and never chooses for the owner", async () => {
+    const options = await twins();
+    expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["Alex Example, alex.example@example.com", "Alex Example, alex@other.example"]);
+    expect(screen.getByText("More than one person has this name. Check the address.")).toBeVisible();
+    fireEvent.keyDown(field("To"), { key: "Enter" });
+    expect(field("To")).toHaveAccessibleDescription("Choose a person from the list, or type the full email address.");
+    expect(button("Confirm and send")).toBeDisabled();
+    fireEvent.keyDown(field("To"), { key: "ArrowDown" });
+    fireEvent.keyDown(field("To"), { key: "ArrowDown" });
+    fireEvent.keyDown(field("To"), { key: "Enter" });
+    expect(goesTo()).toEqual(["Alex Example alex@other.example"]);
+    expect(field("To")).toHaveValue("");
+    fireEvent.click(button("Remove alex@other.example from To"));
+    expect(screen.queryByRole("list", { name: "To recipients" })).toBeNull();
+  });
+
+  it.each(["Add Cc", "Add Bcc"])("works the same in %s", async (box) => {
+    const options = await twins(box);
+    fireEvent.click(options[0]!);
+    expect(screen.getByRole("list", { name: `${box.slice(4)} recipients` })).toHaveTextContent("alex.example@example.com");
+  });
+
+  it("closes the list on Escape, and not the email", async () => {
+    await twins();
+    fireEvent.keyDown(field("To"), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Close this email" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("reads no mail for an address, or before anything is typed", async () => {
+    show(fresh);
+    type("To", "ada@example.test");
+    await new Promise((done) => realTimeout(done, 300));
+    expect(inbox.page).not.toHaveBeenCalled();
   });
 });
 
@@ -627,7 +680,7 @@ const open = async (more: Partial<SavedDraft> = {}) => {
 describe("a draft", () => {
   it("opens filled in, and closes without a question when nothing changed", async () => {
     await open();
-    expect(field("To")).toHaveValue("ada@example.test");
+    expect(goesTo()).toEqual(["ada@example.test"]);
     expect(field("Subject")).toHaveValue("Venue");
     expect(screen.getByText("lee@example.test")).toBeVisible();
     expect(screen.getByText("plan.pdf")).toBeVisible();
@@ -824,7 +877,7 @@ describe("a reply asked for on a card", () => {
   it("is written at once from what was asked, once, and nothing is sent or kept by itself", async () => {
     render(<StrictMode><MailComposer request={asked()} boxes={[work]} onClose={onClose} /></StrictMode>);
     await waitFor(() => expect(field("Message")).toHaveValue(words));
-    expect(field("To")).toHaveValue("ada@example.test");
+    expect(goesTo()).toEqual(["ada@example.test"]);
     expect(field("Subject")).toHaveValue("Re: Venue");
     expect(mail.draft).toHaveBeenLastCalledWith(work, source, ask.expectation, expect.any(AbortSignal), expect.objectContaining({ obligations: [], writing: ask.writing, fresh: false, signer: "Sam Rivera" }));
     expect(mail.draft.mock.lastCall![4]).not.toHaveProperty("direct");
@@ -862,7 +915,7 @@ describe("a reply asked for on a card", () => {
     mail.draft.mockRejectedValue(new Error("offline"));
     show(asked());
     expect(await screen.findByRole("alert")).toHaveTextContent("One could not write this");
-    await waitFor(() => expect(field("To")).toHaveValue("ada@example.test"));
+    await waitFor(() => expect(goesTo()).toEqual(["ada@example.test"]));
     type("Message", "The small hall.");
     await ready();
   });
@@ -872,7 +925,7 @@ describe("a reply asked for on a card", () => {
     show(asked({ canWait: true }));
     await ready();
     expect(screen.getByRole("dialog", { name: "New email" })).toBeVisible();
-    expect(field("To")).toHaveValue("raj@example.test");
+    expect(goesTo()).toEqual(["raj@example.test"]);
     expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent. This request stays open until you have what you need."));

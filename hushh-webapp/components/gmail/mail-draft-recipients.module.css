@@ -24,7 +24,9 @@
 .toggle { display: flex; min-height: 44px; align-items: flex-start; gap: 10px; padding-block: 11px; border-bottom: 1px solid var(--app-separator); color: var(--app-label); font-size: var(--one-type-caption-size); line-height: 22px; }
 .toggle input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--app-accent); }
 .toggleNote { display: block; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: anywhere; }
-.row { display: flex; min-width: 0; min-height: 44px; flex-flow: row wrap; align-items: center; gap: 4px 8px; border-bottom: 1px solid var(--app-separator); }
+.row { position: relative; display: flex; min-width: 0; min-height: 44px; flex-flow: row wrap; align-items: center; gap: 4px 8px; border-bottom: 1px solid var(--app-separator); }
+/* Room for the Cc Bcc control beside the To line. */
+.head:has(> .reveal) .row { padding-inline-end: 68px; }
 .label { width: 56px; flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 550; }
 .input {
   min-width: 0;
@@ -38,21 +40,37 @@
   font: inherit;
   font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
-.input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 6px 0; list-style: none; }
+/* Under its own line, over what follows it. */
+.found {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 5;
+  padding: 8px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: var(--mail-radius);
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.16);
+}
+.none { min-width: 0; flex: 1; padding-block: 12px; color: var(--app-label); font-size: var(--mail-input-size, var(--one-type-caption-size)); line-height: 20px; overflow-wrap: anywhere; }
+.input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
+/* Beside its label, however long an address is. */
+.chips { display: flex; min-width: 0; max-width: calc(100% - 64px); flex-wrap: wrap; gap: 6px; margin: 0; padding: 6px 0; list-style: none; }
 .chip {
   display: inline-flex;
   max-width: 100%;
   min-height: 32px;
   align-items: center;
   gap: 6px;
-  padding: 0 6px 0 12px;
+  padding: 0 6px;
   border-radius: var(--mail-radius-button, var(--app-radius-pill));
   background: var(--app-accent-tint);
   color: var(--app-accent-deep, var(--app-accent));
   font-size: var(--one-type-caption-size);
 }
-.chip span { min-width: 0; overflow-wrap: anywhere; }
+[data-locked] .chip { padding-inline-end: 12px; }
+.chip span:not([data-slot]) { min-width: 0; overflow-wrap: anywhere; }
+.chip b { font-weight: 600; }
+.face { width: 22px; height: 22px; flex: none; border: 0; }
 .chip button {
   width: 24px;
   height: 24px;

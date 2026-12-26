@@ -17,9 +17,14 @@
   font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .line > output { min-height: 0; padding-block: 12px; line-height: 20px; overflow-wrap: anywhere; }
-.line > input[readonly] { text-overflow: ellipsis; }
 .line > select { text-overflow: ellipsis; cursor: pointer; }
-.to { padding-inline-end: 68px; }
+/* The hidden copy is as tall as the words, and the field takes its height. */
+.subject { display: grid; min-width: 0; flex: 1; color: var(--app-label); font-size: var(--mail-input-size, var(--one-type-caption-size)); line-height: 20px; }
+.subject::after { visibility: hidden; content: attr(data-value) " "; }
+.subject > textarea { overflow: hidden; border: 0; border-radius: var(--mail-radius-inner); background: transparent; color: inherit; font: inherit; resize: none; }
+.subject::after, .subject > textarea { width: 100%; min-width: 0; margin: 0; padding: 12px 0; grid-area: 1 / 1; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Touch screens hold every field at 16px, so the copy has to as well. */
+@media (max-width: 767px), (any-pointer: coarse) { .subject { font-size: 16px; } }
 .body {
   width: 100%;
   min-height: 200px;
@@ -95,7 +100,7 @@
 :global(.dark) :is(.tool, .link) { color: #8cbaff; }
 :is(.send, .danger, .bin, .tool, .link):active:not(:disabled) { opacity: 0.75; }
 :is(.send, .danger, .bin, .tool, .link):disabled { opacity: 0.45; cursor: default; }
-:is(.send, .danger, .bin, .tool, .link, .body, .ask textarea, .when input, .line input, .line select):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+:is(.send, .danger, .bin, .tool, .link, .body, .ask textarea, .subject textarea, .when input, .line input, .line select):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
 /* Inside the field, where the scrolling window cannot cut it off. */
-.line > :is(input, select):focus-visible { outline-offset: -2px; }
+.line > :is(input, select):focus-visible, .subject > textarea:focus-visible { outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { :is(.send, .danger, .bin, .tool, .link) { transition: none; } }
