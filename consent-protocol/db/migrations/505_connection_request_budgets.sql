@@ -11,3 +11,6 @@ CREATE INDEX IF NOT EXISTS connection_request_budgets_owner
     ON connection_request_budgets (user_id);
 CREATE INDEX IF NOT EXISTS connection_request_budgets_expiry
     ON connection_request_budgets (window_start);
+
+-- Refuse late counter writes for accounts that have already been deleted.
+SELECT public.install_account_deletion_write_guards();
