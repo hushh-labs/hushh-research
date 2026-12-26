@@ -2214,7 +2214,7 @@ export function SaveLocationModal({
         }}
         className={cn(
           surfaceZClassName,
-          "rounded-[20px] border",
+          compactOnboarding ? "rounded-[24px] border" : "rounded-[20px] border",
           DIALOG_SURFACE_CLASSNAME,
           unifiedOnboarding &&
             (compactOnboarding

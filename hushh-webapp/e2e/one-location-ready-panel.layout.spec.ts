@@ -11,14 +11,19 @@ function readFrame(frame: Locator) {
 
 test.beforeAll(buildOnboardingFixture);
 for (const viewport of [
-  { width: 320, height: 568 }, { width: 375, height: 667 },
-  { width: 390, height: 844 }, { width: 430, height: 932 },
-  { width: 640, height: 560 },
-  { width: 768, height: 1024 }, { width: 1440, height: 900 },
+  { width: 320, height: 568, dark: false },
+  { width: 375, height: 667, dark: false },
+  { width: 390, height: 844, dark: false },
+  { width: 430, height: 932, dark: true },
+  { width: 640, height: 560, dark: false },
+  { width: 768, height: 1024, dark: false },
+  { width: 1280, height: 800, dark: false },
+  { width: 1280, height: 800, dark: true },
+  { width: 1440, height: 900, dark: false },
 ]) {
-  test(`matches the place frame and fits circle actions at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport);
-    await openFixture(page, { dark: viewport.width === 430 });
+  test(`matches the focused portrait place frame and fits circle actions at ${viewport.width}x${viewport.height}${viewport.dark ? " (dark)" : ""}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await openFixture(page, { dark: viewport.dark });
     const placeFrame = await readFrame(page.getByTestId("save-location-modal"));
     const placeScreen = page.getByTestId("one-location-onboarding-place-screen");
     const placeBackground = await placeScreen.evaluate(node => getComputedStyle(node).backgroundColor);
@@ -41,6 +46,12 @@ for (const viewport of [
     expect(await readFrame(circleFrame)).toEqual(placeFrame);
     expect(await circleFrame.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(placeBackground);
     const bounds = (await circleFrame.boundingBox())!;
+    if (viewport.width >= 640) {
+      expect(bounds.width).toBeLessThanOrEqual(465);
+      expect(bounds.width).toBeCloseTo(Math.min(464, viewport.width - 48), 0);
+    } else {
+      expect(bounds.width).toBeCloseTo(viewport.width, 0);
+    }
     expect(Math.abs(bounds.x + (bounds.width - viewport.width) / 2)).toBeLessThanOrEqual(1);
     expect(Math.abs(bounds.y + (bounds.height - viewport.height) / 2)).toBeLessThanOrEqual(1);
 
@@ -51,8 +62,11 @@ for (const viewport of [
     expect(mapFrame.width).toBeCloseTo(codeFrame.width, 0);
     const complete = page.getByRole("button", { name: "Open One Location", exact: true });
     await expect(complete).toBeInViewport({ ratio: 1 });
-    await expect(complete).toHaveCSS("border-radius", "9px");
-    expect((await complete.boundingBox())!.width).toBeCloseTo(244, 0);
+    const completeRadius = await complete.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+    expect(completeRadius).toBeGreaterThanOrEqual(20);
+    const completeBox = (await complete.boundingBox())!;
+    expect(completeBox.width).toBeGreaterThanOrEqual(codeFrame.width - 1);
+    expect(completeBox.width).toBeLessThanOrEqual(bounds.width);
 
     const code = page.getByTestId("one-location-onboarding-invite-code");
     await expect(code).toHaveText("ABCD-EFGH-JKLM");
