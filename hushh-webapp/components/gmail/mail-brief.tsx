@@ -240,7 +240,7 @@ export function AttentionCard({
         {/* One thing to do, and everything else behind the dots. */}
         <div className={styles.cardActions}>
           {readFirst && !busy ? (
-            <button type="button" className={list.action} aria-label={`View email: ${item.title}`} aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} data-testid="attention-view">View email</button>
+            <button type="button" className={list.action} aria-label={`View email: ${item.title}`} aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} data-testid="attention-action">View email</button>
           ) : draftButton}
           {onMore ? moreButton : null}
         </div>
