@@ -115,3 +115,7 @@
 .calendarTypography :global([data-slot="dialog-description"]) { font-size: var(--profile-type-description-size, 14px); line-height: var(--profile-type-description-line, 20px); }
 .holdOption { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .holdOption input { width: 20px; height: 20px; flex: none; accent-color: var(--morphy-primary, currentColor); }
+
+.detailCard .attendees { display: grid; gap: 10px; }
+.detailCard .attendees > li { display: grid; grid-template-columns: 32px minmax(0,1fr) auto; max-width: none; min-width: 0; text-align: start; gap: 8px; overflow-wrap: anywhere; }
+.detailCard .attendees .declineReason { grid-column: 2 / -1; }

@@ -179,6 +179,7 @@ export type AgentChatMessage = {
     } | null;
     structuredExperienceId?: string | null;
     structuredExperiences?: Array<{ id: string; activityType: string; content: unknown }>;
+    calendarReplyLookup?: unknown;
     connectorRead?: ConnectorReadExperience | null;
     /** Bound history descriptor for the turn's Activity rows (enums and opaque ids only). */
     turnActivity?: { activityType?: string; content?: unknown } | null;
@@ -5157,6 +5158,7 @@ export async function getAgentChatHistory(input: {
     conversation_id?: unknown;
     messages?: Array<Omit<AgentChatMessage, "metadata"> & {
       metadata?: {
+        calendarReplyLookup?: unknown;
         kind?: string;
         display?: string;
         locationChatProposal?: unknown;
@@ -5306,6 +5308,7 @@ export async function getAgentChatHistory(input: {
                 ? { consentBundleId: message.metadata.consentBundleId } : {}),
               ...(message.metadata.consentAccessEnded === true ? { consentAccessEnded: true } : {}),
               ...(consentAccess ? { consentAccess } : {}),
+              calendarReplyLookup: message.role === "assistant" ? message.metadata.calendarReplyLookup : undefined,
               connectorRead:
                 message.role === "assistant"
                   ? parseConnectorReadReceipt(message.metadata.specialist_read)
