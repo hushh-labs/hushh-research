@@ -50,8 +50,8 @@
   resize: vertical;
 }
 .footer { display: grid; width: 100%; gap: 8px; }
-/* Above the phone's home bar, unless the keyboard already covers it. */
-@media (max-width: 767px) { .footer { padding-bottom: max(0px, var(--app-safe-area-bottom-effective, 0px) - var(--kb-height, 0px)); } }
+/* Above the phone's home bar, unless the keyboard already covers it. A centred dialog never reaches the bar. */
+@media (max-width: 767px) { .footer:not([data-centred]) { padding-bottom: max(0px, var(--app-safe-area-bottom-effective, 0px) - var(--kb-height, 0px)); } }
 .question { display: grid; gap: 8px; }
 .question p, .note p, .note, .error { margin: 0; font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 .note { color: var(--app-secondary-label); }
@@ -84,7 +84,7 @@
   font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 120ms ease;
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 .send { min-width: 112px; padding-inline: 20px; background: var(--app-accent); color: var(--app-accent-fg, #fff); }
 .danger:first-child { margin-inline-start: -8px; }

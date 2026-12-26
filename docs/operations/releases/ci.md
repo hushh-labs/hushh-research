@@ -7,9 +7,9 @@
 Dispatch Dev, UAT and Production deployments from `main`. Application sources remain
 isolated: qualified protected `dev`, protected `uat`, and approved Main content respectively.
 Run names identify the application branch and SHA; the Actions Main badge identifies
-execution authority. Merges never deploy. UAT needs no prior Dev deployment; production
+execution authority. Dev and UAT can opt into the Main dispatcher below. UAT needs no prior Dev deployment. Production
 requires qualified protected Main, compatibility and rollback without a preceding
-UAT deployment. Source merges never publish an application or change serving traffic.
+UAT deployment. Main merges never change serving traffic.
 
 Current access comes only from the live GitHub teams: ordinary review/self-service uses
 `allowed-maintainers-to-approve`; environments use their `deploy-*` team; protected CI,
@@ -19,8 +19,8 @@ operation. An organization-owner role does not replace deployment-team membershi
 
 Protected PR jobs classify affected authority without receiving membership credentials.
 Native Team review and the trusted Main merge decision enforce approval. The queue requests
-current permission at admission and completion through the existing Main broker; no PR
-observer or recurring security-alert workflow runs. Explicit Main-origin deployments use
+current permission at admission and completion through the existing Main broker.
+Automatic review requests carry no approval or release authority. Explicit Main-origin deployments use
 the protected security job directly in the same run, without a second branch broker run. Current mutation boundaries also request a bounded Main-owned
 permission recheck, so revoked actors cannot keep using an earlier clearance. These
 explicit operation checks do not scan alerts or observe ordinary PR events.
@@ -298,7 +298,7 @@ Production WIF principal remains deployment-capable; this mode constrains its
 commands to fixed Cloud Run reads and public HTTP GETs.
 
 The coding agent completes reviewed Main → UAT/Dev and UAT → Dev source syncs
-as part of each merge task, following the [downstream completion procedure](../../../.agents/skills/repo-operations/references/maintainer-branch-freshness.md). No sync bot, scheduled release cadence or automatic application dispatch is installed. The standalone CI Security Alerts workflow is retired; source secret
+as part of each merge task, following the [downstream completion procedure](../../../.agents/skills/repo-operations/references/maintainer-branch-freshness.md). There is no sync bot or scheduled release cadence. The standalone CI Security Alerts workflow is retired; source secret
 scanning remains in PR validation and privileged unresolved-secret clearance runs
 only in an explicit Main-owned deployment's protected job.
 
@@ -387,7 +387,7 @@ Never rename required job/check contexts for cosmetic consistency.
 | Family | Workflow files | Purpose / trigger |
 | --- | --- | --- |
 | Validation | `ci.yml`, `queue-validation.yml`, `main-post-merge-smoke.yml` | PR checks; identical-tree queue reuse; landed-main smoke. No duplicate full suite in the queue |
-| Deployment | `deploy-dev.yml`, `deploy-uat.yml`, `deploy-production.yml` | Governed manual exact-SHA deployment through existing shared build/provenance helpers |
+| Deployment | `deploy-dev.yml`, `deploy-uat.yml`, `deploy-production.yml` | Governed Main dispatch for an exact SHA. Production remains manual |
 | Native releases | `ship-ios-testflight.yml`, `release-ios-appstore.yml`, `ship-android-playstore-v1.yml` | Explicit release or continuation of a known upload; recovery does not rebuild/upload again |
 | Device qualification | `ios-voice-device.yml` | Internal reusable physical-device evidence, selected by the native release; no standalone dispatch |
 | Capacity | `capacity-maintenance-clock.yml`, `capacity-maintenance.yml` | Due-work controller, authenticated bounded cleanup; timer wait occurs before runner assignment |
@@ -433,9 +433,49 @@ release authority. GitHub history and artifacts remain intact.
 
 ## Explicit releases and retired cadence
 
-UAT and production release only through governed manual dispatch. Commits, Main
-merges and completed workflows do not dispatch a release. The UAT Release Cadence
-workflow and automatic actor authority are retired. Its state branch and existing
+PR Review Routing reads only the protected target SHA and GitHub file metadata.
+It runs on pull_request for branches in this repository. Public repositories refuse
+pull_request_target by default, and forks receive a read-only token, so route
+fork PRs with the manual review-route command.
+It requests the applicable team for ready PRs, keeps existing requests and treats
+semantic manifests conservatively as protected. The job token needs pull request
+write permission. If GitHub refuses the team request from that token, the job warns
+and names the manual command. The workflow file comes from the PR, so a repository
+writer could edit it, but gains no permission they lack. The membership App key stays in the Main broker. Check routing
+latency from event to visible request, including runner queue time. Use the
+manual review-route command if the job is disabled or the inventory is incomplete.
+
+### Optional Dev and UAT dispatch
+
+The ring dispatcher is off by default. Land the controller, caller contracts
+and inspection artifact on Main first. A protected push to dev or uat starts
+a permissionless signal unless all changes match the documentation exclusions.
+The Main workflow_run job verifies that signal's origin, successful job and
+protected tip. It checks out only Main. The push actor gains no release authority.
+
+Before enabling a ring, restrict its auto-deploy-dev or auto-deploy-uat GitHub
+environment to protected Main. Provision RING_DISPATCH_TOKEN **only** there
+through an approved, expiring, single-repository user credential with Actions
+write and Contents read. Never use a repository secret or a production credential.
+The issuer must satisfy the CLI operator check and live deploy-team checks.
+If that isolation cannot be guaranteed, leave the switch off and dispatch manually.
+The Actions bot and membership App cannot represent a deployment team member.
+Enable AUTO_DEPLOY_DEV or AUTO_DEPLOY_UAT by setting that repository variable
+to true after review. Clear it to stop new requests. Inspect in-flight run IDs
+and any uncertain POST before attempting another dispatch.
+
+One dispatcher runs per ring with one pending replacement. The controller waits
+on exact child run IDs, which consumes a Linux runner during qualification.
+Stale candidates stop before the next dispatch. Main drift requires reinspection.
+Shared Dev uses scope auto and the existing protected SHA gate. Shared UAT reads
+an allowlisted inspection artifact, waits for in-flight qualification or requests
+one exact full CI run against the serving base, then checks the pins again.
+Source-only UAT updates require no deployment. Failed qualification stops the
+chain. Each existing deployment caller retains its security, scope, rollback,
+and Release Control Center sync jobs. Verify live serving receipts separately.
+Production, mobile upload and TestFlight remain manual founder operations.
+
+The UAT Release Cadence workflow and automatic actor authority are retired. Its state branch and existing
 receipts remain historical evidence; do not reset or delete them. Shared receipt,
 retention and native-resume helpers remain supported independently of the observer.
 The retained CLI supports `wait-production` for an already approved exact run;

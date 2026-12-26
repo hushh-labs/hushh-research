@@ -119,7 +119,7 @@ def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]
     comes back for the newest reply only, so an old button can never reach someone the
     owner has just left out.
     """
-    from hushh_mcp.one_adk.native_chat_output import client_directives
+    from hushh_mcp.one_adk.native_chat_output import client_directives, unshown_card
 
     held: dict[str, dict[str, Any]] = {}
     for event in events:
@@ -154,6 +154,12 @@ def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]
             for directive in client_directives(event):
                 if app := _app_card(directive):
                     held["app"] = app
+            if "app" not in held and unshown_card(event) == APP_ACTION_CARD:
+                held["app"] = {
+                    "id": action_card_id(None, getattr(event, "id", None), APP_ACTION_CARD),
+                    "tool": APP_ACTION_CARD,
+                    "payload": None,
+                }
     return list(held.values())
 
 

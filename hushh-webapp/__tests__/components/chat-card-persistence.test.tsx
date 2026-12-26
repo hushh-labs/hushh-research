@@ -11,18 +11,23 @@ import {
   renewActiveAgentTurnSession,
 } from "@/lib/agent/active-agent-turn-session";
 import { clearAgentChatHistoryCache, peekAgentChatConversationMessages } from "@/lib/agent/agent-chat-history-cache";
-import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
+import { forgetChatCardLedger, isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import * as keptDraft from "@/lib/chat/kept-email-draft";
 import { setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
+import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import { notifyPrivateGoogleConnectorChanged } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const google = vi.hoisted(() => ({ accounts: vi.fn() }));
+const google = vi.hoisted(() => ({ accounts: vi.fn(), connect: vi.fn() }));
+vi.mock("@/lib/one/google-native-connect", async original => ({
+  ...await original<object>(), connectGoogleConnector: google.connect,
+}));
 vi.mock("@/lib/services/private-google-connections", async original => ({
   ...await original<object>(), privateGoogleAccounts: google.accounts,
 }));
@@ -33,7 +38,8 @@ vi.mock("@/lib/services/private-google-connections", async original => ({
  * the connection the way a phone does.
  */
 type Card = { id: string; tool: string; payload: unknown };
-type Turn = { say: string; frames?: string[]; card?: Card; drops?: true; renews?: true; locks?: true; file?: true;
+type Step = { label: string; prompt: string; kind: string };
+type Turn = { say: string; frames?: string[]; card?: Card; steps?: Step[]; drops?: true; renews?: true; locks?: true; file?: true;
   metadata?: unknown;
   /** The reply stays open after its cards until this settles, then ends as usual. */
   until?: Promise<void>;
@@ -108,6 +114,8 @@ function pod(script: Turn[]) {
     const opening = [frame("start", { sessionId: body.threadId, turnId: crypto.randomUUID() }), ...(turn.frames ?? [])];
     const ending = turn.drops ? [] : turn.fails ? [frame("error", { code: "MODEL_UNAVAILABLE" })] : [
       frame("message", { id: `a${asked.length}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
+      ...(turn.steps ? [toolFrame({ id: `steps-${asked.length}`, tool: "suggest_follow_ups",
+        payload: { status: "shown", suggestions: turn.steps.map(({ label }) => label), nextActions: turn.steps } })] : []),
       ...(turn.closesEarly ? [] : [frame("done", {})]),
     ];
     const headers = { "Content-Type": "text/event-stream" };
@@ -133,7 +141,8 @@ function pod(script: Turn[]) {
         { ...row, id: `a${index}`, role: "assistant", content: turn.say,
           // The server returns every goal draft, and any other card for the newest reply only.
           metadata: turn.card && (turn.card.tool === "propose_goal_plan" || index === asked.length - 1)
-            ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true } : turn.metadata ?? null }];
+            ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true }
+              : turn.steps && index === asked.length - 1 ? { nextActions: turn.steps } : turn.metadata ?? null }];
     }),
   }));
   return asked;
@@ -188,6 +197,7 @@ beforeEach(() => {
   answered = [];
   podKeepsAnswers = true;
   google.accounts.mockReset().mockResolvedValue([]);
+  google.connect.mockReset();
   fixture.milestone.mockClear();
   resetCalendarChatFixture();
   ownerToken = "test-owner-token";
@@ -335,6 +345,15 @@ describe("a card One mentions but cannot show", { timeout: 20000 }, () => {
     await waitFor(() => expect(asked).toHaveLength(2));
   });
 
+  it.each(["app_action", "mail_draft"])("offers it again at once when the Pod could not make the %s card", async (tool) => {
+    const missing = { id: "missing-1", tool, payload: null };
+    const asked = pod([{ say: "She is on Hussh, but her card isn't open.", card: missing, frames: [toolFrame(missing)] }]);
+    render(ui());
+    await ask("connect with Menasri", /her card isn't open/);
+    fireEvent.click(await screen.findByRole("button", { name: "Show it again" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+  });
+
   it("stays out of the way when nothing was offered", async () => {
     pod([{ say: "Paris is the capital of France." }]);
     render(ui());
@@ -355,6 +374,55 @@ describe("a card One mentions but cannot show", { timeout: 20000 }, () => {
     await screen.findByRole("button", { name: "Show it again" });
     expect(document.body.textContent).not.toContain("private words");
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("an email draft that a reload reopens", { timeout: 20000 }, () => {
+  it("is the card itself, and does not come back once it is dismissed", async () => {
+    let kept: object | null = { draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
+      instruction: "Email Maya", options: {} };
+    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async () => kept as never);
+    pod([{ say: "Review the draft on the card.", card: { id: "mail-1", tool: "mail_draft", payload: null } }]);
+    const view = render(ui());
+    await ask("email maya", "Review the draft on the card.");
+    const next = await reload(view);
+    await screen.findByTestId("one-email-draft-message");
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+    kept = null;
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss draft" }));
+    await waitFor(() => expect(screen.queryByTestId("one-email-draft-message")).toBeNull());
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+    await reload(next);
+    await screen.findByText("Review the draft on the card.");
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+  });
+
+  it("leaves a newer draft on offer when it is scheduled", async () => {
+    const read = vi.spyOn(keptDraft, "readKeptEmailDraft").mockResolvedValue({ instruction: "Email Maya",
+      draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
+      options: { primaryAction: "schedule", scheduledSendAt: "2099-12-05T03:30:00Z" } } as never);
+    vi.spyOn(EmailDeliveryService, "scheduleSend").mockRejectedValue(new TypeError("network"));
+    const status = vi.spyOn(EmailDeliveryService, "sendStatus").mockRejectedValue(new TypeError("network"));
+    const opened = { id: "mail-2", tool: "mail_draft", payload: { status: "draft_opened", gmail_send: "ready",
+      envelope: { to: "sam@example.test", cc: "", bcc: "" },
+      draft: { to: "sam@example.test", cc: "", bcc: "", subject: "Hi", body: "Newer words", instruction: "Email Sam" } } };
+    pod([{ say: "Review the draft on the card.", card: { id: "mail-1", tool: "mail_draft", payload: null } },
+      { say: "Another draft is ready.", card: { ...opened, payload: null }, frames: [toolFrame(opened, "open_gmail_email_draft")] }]);
+    const view = render(ui());
+    await ask("email maya", "Review the draft on the card.");
+    await reload(view);
+    fireEvent.click(await screen.findByTestId("one-email-draft-schedule-confirm"));
+    const check = await screen.findByRole("button", { name: "Check again" });
+    await ask("email sam", "Another draft is ready.");
+    read.mockResolvedValue(null);
+    status.mockResolvedValue({ state: "scheduled" } as never);
+    fireEvent.click(check);
+    await screen.findByTestId("one-email-draft-scheduled-card");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss draft" }));
+    await waitFor(() => expect(screen.queryByTestId("one-email-draft-message")).toBeNull());
+    expect(isChatCardAnswered("owner", "mail-1")).toBe(true);
+    expect(isChatCardAnswered("owner", "mail-2")).toBe(false);
+    expect(screen.getByTestId("chat-card-recovery")).toBeInTheDocument();
   });
 });
 
@@ -517,6 +585,59 @@ describe("a Gmail card built by the server", { timeout: 20000 }, () => {
   });
 });
 
+describe("a Drive offer under an email answer", { timeout: 20000 }, () => {
+  // The server's own card for a missing account, for Drive instead of Gmail.
+  const forDrive = <T,>(value: T): T => JSON.parse(JSON.stringify(value)
+    .replaceAll("Connect Gmail", "Connect Google Drive").replaceAll("gmail", "drive"));
+  const steps = ["Reply to Neelam", "Show my other mail"].map(label => ({ label, prompt: label, kind: "reply" }));
+  const offer: Turn = { say: "Connect Drive and I'll summarize it here.", steps,
+    frames: [forDrive(`event: message\n${connectorCard.live}`)], metadata: forDrive(connectorCard.messages[0]!.metadata) };
+  const linked = { accountId: "first", email: "first@example.test", displayName: null, isDefault: true, status: "connected",
+    grantedScopes: [], capabilities: { read: true, manage: true }, updatedAt: null };
+
+  it("keeps the steps beside the card, then reads on in the same chat once connected", async () => {
+    google.connect.mockImplementation(async () => {
+      google.accounts.mockResolvedValue([linked]);
+      notifyPrivateGoogleConnectorChanged("drive", "changed");
+      return { ok: true };
+    });
+    const asked = pod([offer, { say: "The launch moves to 27 December." }]);
+    const view = render(ui());
+    await ask("what does neelam's email say", offer.say);
+    const connect = await screen.findByRole("button", { name: "Connect Google Drive" });
+    for (const { label } of steps) expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    expect(asked).toHaveLength(1);
+
+    fireEvent.click(connect);
+    await screen.findByText("The launch moves to 27 December.");
+    await quiet();
+    const [first, second] = asked.map(body => JSON.parse(body));
+    expect(asked).toHaveLength(2);
+    expect(second.threadId).toBe(first.threadId);
+    expect(second.forwardedProps.connectorContinuation).toMatchObject({ provider: "drive", hidden: true });
+    // The app's own message to One is not something the person said.
+    expect(screen.queryByText(/access is now updated/i)).toBeNull();
+    await screen.findByText("Connected");
+
+    await reload(view);
+    await screen.findByText("Connected");
+    expect(screen.queryByRole("button", { name: "Connect Google Drive" })).toBeNull();
+    expect(asked).toHaveLength(2);
+  });
+
+  it("sends nothing when the person closes Google's window", async () => {
+    google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+    const asked = pod([offer]);
+    render(ui());
+    await ask("what does neelam's email say", offer.say);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
+    await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(1));
+    await quiet();
+    expect(asked).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeTruthy();
+  });
+});
+
 const task = (id: string, title: string) => ({ id, title, type: "manual", date: null, time: null, status: "pending",
   sourceAgent: null, sourceId: null, link: null, notes: null, revision: 1, createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z", completedAt: null, deletedAt: null });
@@ -624,10 +745,11 @@ describe("a task One may finish by itself", { timeout: 20000 }, () => {
     await ask("I finished the agenda", SAY);
     await ask("what is the weather", "It is sunny.");
     load.mockResolvedValue(oneMatch);
-    for (const newest of ["It is sunny.", "what is the weather"]) {
-      fireEvent.click(screen.getAllByRole("button", { name: "Delete message" }).at(-1)!);
-      await waitFor(() => expect(screen.queryByText(newest)).toBeNull());
-    }
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete message" }).at(-1)!);
+    await waitFor(() => {
+      expect(screen.queryByText("It is sunny.")).toBeNull();
+      expect(screen.queryByText("what is the weather")).toBeNull();
+    });
     expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
     await quiet();
     expect(setStatus).not.toHaveBeenCalled();
@@ -868,5 +990,73 @@ describe("a goal that was already saved", { timeout: 20000 }, () => {
     await reload(view);
     await screen.findByText("Goal saved");
     expect(fixture.milestone).toHaveBeenCalledOnce();
+  });
+});
+
+describe("next steps under a reply", { timeout: 20000 }, () => {
+  const step = (label: string, prompt = label, kind = "reply"): Step => ({ label, prompt, kind });
+  const group = () => screen.queryByRole("group", { name: "Suggested follow-ups" });
+  const labels = () => [...(group()?.querySelectorAll("button") ?? [])].map(button => button.textContent);
+  const times = [step("Today, 4:00 to 4:30 PM IST with Asha", undefined, "time"),
+    step("Ask Asha for free times", "Ask Asha for free times, 30 minutes this week", "ask")];
+
+  it("sends the step as the person's own message, then goes away", async () => {
+    const asked = pod([{ say: "Asha's calendar is private.", steps: times }, { say: "Your request is ready." }]);
+    render(ui());
+    await ask("find time with asha", "Asha's calendar is private.");
+    expect(labels()).toEqual(times.map(({ label }) => label));
+
+    fireEvent.click(screen.getByRole("button", { name: "Ask Asha for free times" }));
+    await screen.findByText("Your request is ready.");
+    await quiet();
+
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain("Ask Asha for free times, 30 minutes this week");
+    expect(group()).toBeNull();
+  });
+
+  it("comes back after a reload for the newest reply only", async () => {
+    pod([{ say: "Two times are open.", steps: times }]);
+    const view = render(ui());
+    await ask("find time with asha", "Two times are open.");
+    await reload(view);
+    await waitFor(() => expect(labels()).toEqual(times.map(({ label }) => label)));
+
+    await ask("never mind", "Reply 2");
+    expect(group()).toBeNull();
+  });
+
+  it("sits under a draft without touching the draft's own buttons", async () => {
+    const drafted = goalTurn(1, "Finish my project");
+    const asked = pod([{ ...drafted, steps: [step("Make it two weeks"), step("Leave it for now")] }, { say: "Left it." }]);
+    render(ui());
+    await ask("finish my project", /Drafted Finish my project/);
+    expect(saves()).toHaveLength(1);
+    expect(labels()).toEqual(["Make it two weeks", "Leave it for now"]);
+    // Below the draft: never between the reply and the card it talks about.
+    expect(saves()[0]!.compareDocumentPosition(group()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave it for now" }));
+    await screen.findByText("Left it.");
+    expect(asked).toHaveLength(2);
+    expect(screen.queryByText("Goal saved")).toBeNull();
+  });
+
+  it("never stands in for a connection card's own tap", async () => {
+    pod([{ ...connectTurn(), steps: [step("Yes"), step("Find someone else"), step("Tell me about Menasri")] }]);
+    render(ui());
+    await ask("find menasri", "Menasri Vale is on Hussh.");
+    expect(labels()).not.toContain("Yes");
+  });
+
+  it("shows no steps while a card that typed words can answer is waiting", async () => {
+    const asked = pod([connectTurn(), { say: "Which one?", steps: [step("seri, pannunga"), step("Look again")] }, { say: "Done." }]);
+    render(ui());
+    await ask("find menasri", "Menasri Vale is on Hussh.");
+    await ask("tell me about her", "Which one?");
+    expect(group()).toBeNull();
+    // Only the owner's typed words are read against the card.
+    await ask("seri, pannunga", "Done.");
+    expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeTruthy();
   });
 });

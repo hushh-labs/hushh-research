@@ -283,9 +283,10 @@ Owners: [methods panel](../../components/profile/vault-methods-panel.tsx),
 The incoming `/one/profile/security/devices/authorize` page implements
 **Approve device** → backend authorization → optional passkey handoff →
 returned redirect. It disables incomplete/unowned/busy requests and retains
-failure recovery. That suffix is not recognized by the web pane mapper and is
-normally proxy-shadowed to Profile root. This is a native/no-proxy entry
-implementation, not proof of ordinary web reachability.
+failure recovery. A signed-out person signs in and returns to the same
+approval while the computer keeps waiting. An incomplete link offers no
+sign-in and says to start again from Puppy One. Unfinished account setup still ends
+the attempt. `proxy.ts` serves this page directly, outside the Profile pane.
 
 ## Help, invitations, and Legal
 

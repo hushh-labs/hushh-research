@@ -7,6 +7,8 @@ import importlib.util
 import copy
 import json
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -415,21 +417,23 @@ class ExplicitOperationTeamTest(unittest.TestCase):
         with patch.object(deployment_security, "verify_run", return_value=producer), \
              patch.object(team, "team_reader", return_value=object()), \
              patch.object(team, "read_teams", return_value=teams):
-            result = team.produce_operation_request({}, read, request)
+            with self.assertRaisesRegex(team.Refused, "Owner/production team authority exceeds committed ceiling"):
+                team.produce_operation_request({}, read, request)
+            result = team.produce_operation_request({}, read, request, policy={})
             self.assertEqual(result["request"], request)
             self.assertNotIn("teams", result)
             protected = {**request, "protected": True}
-            self.assertEqual(team.produce_operation_request({}, read, protected)["request"], protected)
+            self.assertEqual(team.produce_operation_request({}, read, protected, policy={})["request"], protected)
             teams["pipeline-editors"] = []
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, protected)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, protected, policy={})
             teams["pipeline-editors"] = ["synthetic-operator"]
             teams["deploy-production"] = ["replacement-operator"]
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request, policy={})
             teams["deploy-production"] = ["synthetic-operator"]
             run["triggering_actor"] = {"login": "outsider", "type": "User", "id": 101}
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request, policy={})
             run["head_branch"] = "dev"
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request, policy={})
 
 
     def test_explicit_broker_binds_attempt_and_never_replays_uncertain_dispatch(self):
@@ -861,6 +865,127 @@ class LiveTeamPolicyTest(unittest.TestCase):
             with self.assertRaisesRegex(self.team.Refused, 'Main-owned'):
                 self.team.local_policy({}, actor='principal', read=self.read)
 
+    def test_committed_policy_enforces_exact_dual_key_owner_ring_ceiling(self):
+        committed = json.loads(
+            (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
+        )
+        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5'}
+        auth = committed.get('authorization', {})
+        self.assertTrue(auth.get('native_teams'))
+        self.assertEqual(set(auth.get('owner_ring_ceiling_users', [])), expected_ceiling)
+        self.assertEqual(len(auth.get('owner_ring_ceiling_users', [])), 2)
+        self.assertEqual(auth.get('owner_ring_teams'), ['pipeline-editors', 'deploy-production'])
+
+        maintainers = sorted([*expected_ceiling, 'RGlodAkshat', 'imsharukhan', 'DamriaNeelesh'])
+        owner_ring = sorted(expected_ceiling)
+        teams = {
+            'allowed-maintainers-to-approve': maintainers,
+            'deploy-dev': maintainers,
+            'deploy-uat': maintainers,
+            'pipeline-editors': owner_ring,
+            'deploy-production': owner_ring,
+        }
+        self.team.require_team_invariants(teams, policy=committed)
+        projected = self.team.project_policy(committed, teams)
+        self.assertEqual(set(projected['main']['protected_pipeline_edit_users']), expected_ceiling)
+        self.assertEqual(set(projected['main']['merge_users']), expected_ceiling)
+        self.assertEqual(projected['pr_train']['review_bypass_users'], maintainers)
+
+    def test_unapproved_user_in_owner_or_production_ring_fails_closed_immediately(self):
+        committed = json.loads(
+            (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
+        )
+        expected_ceiling = ['ankitkumarsingh1702', 'kushaltrivedi5']
+        maintainers = sorted([*expected_ceiling, 'msainani', 'RGlodAkshat', 'extra-engineer'])
+        for protected_slug in ('pipeline-editors', 'deploy-production'):
+            for unapproved in ('msainani', 'RGlodAkshat', 'extra-engineer'):
+                with self.subTest(team=protected_slug, unapproved=unapproved):
+                    teams = {
+                        'allowed-maintainers-to-approve': maintainers,
+                        'deploy-dev': maintainers,
+                        'deploy-uat': maintainers,
+                        'pipeline-editors': list(expected_ceiling),
+                        'deploy-production': list(expected_ceiling),
+                    }
+                    teams[protected_slug] = sorted([*expected_ceiling, unapproved])
+                    with self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.require_team_invariants(teams, policy=committed)
+                    with self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.project_policy(committed, teams)
+
+                    def read_drifted(path, roster=teams):
+                        if path == 'user':
+                            return {'type': 'User', 'login': 'kushaltrivedi5'}
+                        slug = path.split('/')[3]
+                        if '/members?' not in path:
+                            return {'slug': slug, 'id': self.team.TEAM_IDS[slug], 'parent': None}
+                        return [
+                            {'type': 'User', 'login': login, 'id': idx + 1}
+                            for idx, login in enumerate(roster[slug])
+                        ]
+
+                    with self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.read_teams(read_drifted, policy=committed)
+                    with patch.dict('os.environ', {'GITHUB_ACTIONS': 'false'}), self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.local_policy(committed, actor='kushaltrivedi5', read=read_drifted)
+
+        valid_teams = {
+            'allowed-maintainers-to-approve': maintainers,
+            'deploy-dev': maintainers,
+            'deploy-uat': maintainers,
+            'pipeline-editors': list(expected_ceiling),
+            'deploy-production': list(expected_ceiling),
+        }
+        for bad_auth in (
+            {'native_teams': True, 'owner_ring_ceiling_users': []},
+            {'native_teams': True, 'owner_ring_ceiling_users': ['kushaltrivedi5', 'KUSHALTRIVEDI5']},
+            {'native_teams': True, 'owner_ring_ceiling_users': ['bad login!']},
+            {
+                'native_teams': True,
+                'owner_ring_ceiling_users': expected_ceiling,
+                'owner_ring_teams': ['pipeline-editors'],
+            },
+            {
+                'native_teams': True,
+                'owner_ring_ceiling_users': expected_ceiling,
+                'owner_ring_teams': ['pipeline-editors', 'deploy-production', 'unknown-team'],
+            },
+        ):
+            with self.subTest(bad_auth=bad_auth), self.assertRaises(self.team.Refused):
+                self.team.project_policy({**committed, 'authorization': bad_auth}, valid_teams)
+
+    def test_committed_policy_local_policy_passes_against_live_github(self):
+        import os
+        import shutil
+        import subprocess
+
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            self.skipTest('Hosted GITHUB_ACTIONS runs enforce Main broker authority rather than human CLI local_policy')
+        if not shutil.which('gh'):
+            self.skipTest('gh CLI unavailable in offline environment')
+        auth_check = subprocess.run(['gh', 'auth', 'status'], capture_output=True, text=True, timeout=15)
+        if auth_check.returncode != 0:
+            self.skipTest('gh CLI is not authenticated for live GitHub verification')
+
+        committed = json.loads(
+            (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
+        )
+        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5'}
+        projected = self.team.local_policy(committed)
+        self.assertTrue(projected['main']['protected_pipeline_edit_users'])
+        self.assertTrue(projected['main']['merge_users'])
+        self.assertTrue(set(projected['main']['protected_pipeline_edit_users']) <= expected_ceiling)
+        self.assertTrue(set(projected['main']['merge_users']) <= expected_ceiling)
+        self.assertTrue(set(projected['production']['manual_dispatch_users']) <= expected_ceiling)
+
 class MainTeamPublisherTest(unittest.TestCase):
 
     def fixture(self):
@@ -914,18 +1039,84 @@ class MainTeamPublisherTest(unittest.TestCase):
         team, run, env, read = self.fixture()
         fixture = LiveTeamPolicyTest()
         fixture.setUp()
+        synthetic_policy = {
+            'authorization': {'native_teams': True},
+            **{name: {} for name in ('main', 'pr_train', 'uat_merge', 'dev', 'uat', 'production')},
+        }
         with tempfile.TemporaryDirectory() as folder:
             event = Path(folder, 'event.json')
             env.update(GITHUB_EVENT_PATH=str(event), RUNNER_TEMP=folder)
             event.write_text(json.dumps({'action': 'completed', 'workflow_run': run}))
             with patch.object(team, 'authorize_pr', return_value={'number': 1}) as authorize:
-                result = team.publish_main(env, read=read, memberships=fixture.read, publish=lambda p: 1)
+                unapproved = team.publish_main(env, read=read, memberships=fixture.read, publish=lambda p: 1)
+                self.assertEqual(unapproved['state'], 'failure')
+                self.assertIn('Owner/production team authority exceeds committed ceiling', unapproved['reason'])
+                authorize.assert_not_called()
+
+                result = team.publish_main(
+                    env, read=read, memberships=fixture.read, publish=lambda p: 1, policy=synthetic_policy
+                )
                 self.assertEqual(result['state'], 'success')
                 self.assertEqual(authorize.call_args.args[2]['main']['protected_pipeline_edit_users'], ['principal'])
             env['GITHUB_REF'] = 'refs/heads/dev'
             with self.assertRaisesRegex(team.Refused, 'Main-owned'):
-                team.publish_main(env, read=read, memberships=fixture.read)
+                team.publish_main(env, read=read, memberships=fixture.read, policy=synthetic_policy)
 
+
+    def _fetch(self, *outcomes):
+        import github_team_authority as team
+        with patch.object(team.subprocess, "run", side_effect=outcomes) as run, patch("sys.stderr"):
+            try:
+                return team.fetch_objects(HEAD, "b" * 40, HEAD), run
+            except team.Refused as error:
+                return error, run
+
+    def test_object_download_recovers_once_from_a_timeout_or_transport_failure(self):
+        for failure in (subprocess.TimeoutExpired("git", 90), subprocess.CalledProcessError(128, "git")):
+            with self.subTest(type(failure).__name__):
+                result, run = self._fetch(failure, None)
+                self.assertIsNone(result)
+                self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+                self.assertEqual(run.call_args.args[0], ["git", "fetch", "--no-tags", "origin", HEAD, "b" * 40])
+
+    def test_object_download_succeeds_without_a_second_attempt(self):
+        result, run = self._fetch(None)
+        self.assertIsNone(result)
+        self.assertEqual(run.call_count, 1)
+
+    def test_object_download_refuses_when_both_attempts_fail(self):
+        for failure in (subprocess.TimeoutExpired("git", 90), subprocess.CalledProcessError(128, "git")):
+            with self.subTest(type(failure).__name__):
+                result, run = self._fetch(failure, failure, None)
+                self.assertIn("2 times", str(result))
+                self.assertEqual(run.call_count, 2)
+
+    def test_object_download_never_starts_for_an_unsafe_name(self):
+        import github_team_authority as team
+        for names in ((), ("--upload-pack=x",), (HEAD, "main")):
+            with self.subTest(names), patch.object(team.subprocess, "run") as run:
+                with self.assertRaises(team.Refused):
+                    team.fetch_objects(*names)
+                run.assert_not_called()
+
+    def test_a_refused_download_authorizes_nothing(self):
+        import github_team_authority as team
+        import queue_combined_result as queue
+        ref = "gh-readonly-queue/dev/pr-42"
+        run = {"head_sha": HEAD, "head_branch": ref}
+        def read(path):
+            return {"object": {"sha": HEAD if path.endswith(ref) else "b" * 40}}
+        with patch.object(queue, "queue_entries", return_value=[]), patch.object(queue, "authorize") as authorize, \
+             patch.object(team.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 90)), patch("sys.stderr"):
+            with self.assertRaisesRegex(team.Refused, "timed out 2 times"):
+                team.authorize_queue(read, run, {})
+        authorize.assert_not_called()
+
+    def test_both_download_attempts_leave_time_inside_the_job_limit(self):
+        import github_team_authority as team
+        workflow = (Path(__file__).resolve().parents[2] / team.WORKFLOW).read_text(encoding="utf-8")
+        minutes = int(re.search(r"timeout-minutes: (\d+)", workflow)[1])
+        self.assertLessEqual(team.FETCH_ATTEMPTS * team.FETCH_TIMEOUT_SECONDS, minutes * 60 - 90)
 
     def test_run_pr_association_cannot_be_replaced_by_another_pr_sharing_its_sha(self):
         import github_team_authority as team
@@ -1032,6 +1223,154 @@ class MainTeamPublisherTest(unittest.TestCase):
                     self.assertEqual(gate.main(), 1)
                 self.assertEqual(stdout.getvalue().strip(), f"Deployment security refused: {expected_reason}")
                 self.assertNotIn("sensitive-internal-detail", stdout.getvalue())
+
+    def test_produce_queue_request_accepts_active_runner_gap_and_refuses_terminal_or_mutated_runs(self):
+        import deployment_security as gate
+        import github_team_authority as team
+
+        request = {
+            "kind": "queue",
+            "phase": "admission",
+            "id": 4201,
+            "run_attempt": 1,
+            "head_sha": HEAD,
+        }
+        producer = {
+            "repository": team.REPOSITORY,
+            "run_id": 9901,
+            "attempt": 1,
+            "workflow_path": team.WORKFLOW,
+            "workflow_sha": "b" * 40,
+        }
+        # Exercise status transitions with a valid roster under the real dual-key ceiling.
+        policy = json.loads(team.POLICY_PATH.read_text(encoding="utf-8"))
+        owners = policy["authorization"]["owner_ring_ceiling_users"]
+        teams = {slug: list(owners) for slug in team.TEAM_IDS}
+        decision = {"repository": team.REPOSITORY, "branch": "dev", "head": HEAD, "members": []}
+        env = {"CI_TEAM_MEMBERS_TOKEN": "synthetic-members-token"}
+
+        def make_source(**overrides):
+            base = {
+                "id": 4201,
+                "run_attempt": 1,
+                "head_sha": HEAD,
+                "head_branch": f"gh-readonly-queue/dev/pr-11856-{HEAD}",
+                "event": "merge_group",
+                "name": "Queue Validation",
+                "path": ".github/workflows/queue-validation.yml",
+                "workflow_id": 20,
+                "repository": {"full_name": team.REPOSITORY},
+                "status": "in_progress",
+                "conclusion": None,
+                "run_started_at": "2026-12-24T13:00:00Z",
+                "updated_at": "2026-12-24T13:00:10Z",
+            }
+            base.update(overrides)
+            return base
+
+        # 1. Every active non-terminal merge_group status passes (including the
+        # runner-acquisition gap between request-admission and admission).
+        for status in ("in_progress", "queued", "waiting", "pending", "requested"):
+            with self.subTest(initial_status=status):
+                source = make_source(status=status)
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", return_value=copy.deepcopy(source)), \
+                     patch.object(team, "team_reader", return_value=lambda _: []), \
+                     patch.object(team, "read_teams", return_value=copy.deepcopy(teams)) as membership, \
+                     patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)) as authz:
+                    receipt = team.produce_queue_request(env, self.fail, request)
+                self.assertEqual(receipt["schema_version"], 1)
+                self.assertEqual(receipt["request"], request)
+                self.assertEqual(receipt["producer"], producer)
+                self.assertEqual(receipt["decision"], decision)
+                authz.assert_called_once()
+                self.assertEqual(
+                    [call.kwargs.get("policy") for call in membership.call_args_list],
+                    [policy, policy],
+                )
+
+        # 2. Benign status & updated_at transitions across runner handoffs during
+        # authorize_queue pass while keeping every identity field identical.
+        for before_status, after_status in (
+            ("queued", "in_progress"),
+            ("waiting", "in_progress"),
+            ("in_progress", "queued"),
+        ):
+            with self.subTest(transition=f"{before_status}->{after_status}"):
+                before = make_source(status=before_status, updated_at="2026-12-24T13:00:10Z")
+                after = make_source(status=after_status, updated_at="2026-12-24T13:01:08Z")
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", side_effect=[before, after]), \
+                     patch.object(team, "team_reader", return_value=lambda _: []), \
+                     patch.object(team, "read_teams", return_value=copy.deepcopy(teams)), \
+                     patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)):
+                    receipt = team.produce_queue_request(env, self.fail, request)
+                self.assertEqual(receipt["decision"], decision)
+
+        # 3. Fail closed before reading teams or authorizing on terminal,
+        # non-active, concluded, or non-merge_group source runs.
+        for label, overrides in (
+            ("completed_success", {"status": "completed", "conclusion": "success"}),
+            ("completed_failure", {"status": "completed", "conclusion": "failure"}),
+            ("completed_cancelled", {"status": "completed", "conclusion": "cancelled"}),
+            ("completed_none", {"status": "completed", "conclusion": None}),
+            ("action_required", {"status": "action_required", "conclusion": None}),
+            ("stale", {"status": "stale", "conclusion": None}),
+            ("empty_status", {"status": "", "conclusion": None}),
+            ("missing_status", {"status": None, "conclusion": None}),
+            ("queued_with_conclusion", {"status": "queued", "conclusion": "cancelled"}),
+            ("in_progress_with_conclusion", {"status": "in_progress", "conclusion": "failure"}),
+            ("wrong_event_in_progress", {"event": "pull_request", "status": "in_progress"}),
+            ("wrong_event_queued", {"event": "pull_request", "status": "queued"}),
+        ):
+            with self.subTest(refused_initial=label):
+                source = make_source(**overrides)
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", return_value=source), \
+                     patch.object(team, "team_reader", side_effect=AssertionError("team_reader reached")), \
+                     patch.object(team, "authorize_queue", side_effect=AssertionError("authorize_queue reached")):
+                    with self.assertRaisesRegex(
+                        team.Refused, "Merge authorization needs the current running queue attempt"
+                    ):
+                        team.produce_queue_request(env, self.fail, request)
+
+        # 4. Fail closed if the queue run becomes terminal or mutates identity
+        # fields while authorize_queue is executing.
+        for label, after_overrides in (
+            ("cancelled_mid_auth", {"status": "completed", "conclusion": "cancelled"}),
+            ("failed_mid_auth", {"status": "completed", "conclusion": "failure"}),
+            ("completed_mid_auth", {"status": "completed", "conclusion": "success"}),
+            ("concluded_while_queued", {"status": "queued", "conclusion": "cancelled"}),
+            ("branch_mutated", {"status": "in_progress", "head_branch": f"gh-readonly-queue/main/pr-11856-{HEAD}"}),
+            ("started_at_mutated", {"status": "in_progress", "run_started_at": "2026-12-24T13:05:00Z"}),
+        ):
+            with self.subTest(refused_after=label):
+                before = make_source(status="queued", updated_at="2026-12-24T13:00:10Z")
+                after = make_source(updated_at="2026-12-24T13:01:08Z", **after_overrides)
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", side_effect=[before, after]), \
+                     patch.object(team, "team_reader", return_value=lambda _: []), \
+                     patch.object(team, "read_teams", return_value=copy.deepcopy(teams)), \
+                     patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)):
+                    with self.assertRaisesRegex(
+                        team.Refused, "Queue or membership changed during authorization"
+                    ):
+                        team.produce_queue_request(env, self.fail, request)
+
+        # 5. Membership drift during authorization still fails closed.
+        before = make_source(status="queued")
+        after = make_source(status="in_progress", updated_at="2026-12-24T13:01:08Z")
+        mutated_teams = copy.deepcopy(teams)
+        mutated_teams["deploy-dev"].append("intruder")
+        with patch.object(gate, "verify_run", return_value=producer), \
+             patch.object(team, "source_identity", side_effect=[before, after]), \
+             patch.object(team, "team_reader", return_value=lambda _: []), \
+             patch.object(team, "read_teams", side_effect=[copy.deepcopy(teams), mutated_teams]), \
+             patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)):
+            with self.assertRaisesRegex(
+                team.Refused, "Queue or membership changed during authorization"
+            ):
+                team.produce_queue_request(env, self.fail, request)
 
 
 class TeamCheckLifecycleTest(unittest.TestCase):

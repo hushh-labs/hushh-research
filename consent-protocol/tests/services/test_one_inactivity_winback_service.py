@@ -103,7 +103,7 @@ def test_winback_subagent_benefit_pitch_rotation_and_weekly_return_route():
         last_pitched_subagent=None,
     )
     assert sub1 == "connect"
-    assert "Connect" in title1
+    assert "Circle" in title1 and len(title1) <= 28
     assert link1 == "/one/connect?tab=circles"
     assert "kai" not in body1.lower() and "nav" not in body1.lower()
 

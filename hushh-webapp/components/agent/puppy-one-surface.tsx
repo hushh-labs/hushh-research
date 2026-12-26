@@ -7,12 +7,15 @@ import { HermesChatPanel } from "@/components/agent/hermes-chat-panel";
 import { PuppyComposer } from "@/components/agent/puppy-chat-controls";
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
 import { CHAT_WELCOME_COPY_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { PuppyMenuModels } from "@/components/agent/puppy-menu-models";
 import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { isLocalHost } from "@/lib/hermes/local-host";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
+import { puppyMachineNoun } from "@/lib/agent/puppy-turn-copy";
+import type { PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import type { usePuppyConversations } from "@/lib/agent/puppy-conversations";
 import { SavedPuppyPanel } from "./saved-puppy-panel";
 import { AgentDockExtrasPortal, AgentDockPortal } from "@/components/agent/agent-dock";
@@ -38,6 +41,8 @@ type PuppySurfaceProps = {
   className?: string;
   conversations?: AgentChatConversation[];
   pickerHost?: HTMLDivElement | null;
+  /** The chat header's model menu, which lists this computer's models. */
+  modelMenu?: PuppyModelMenu;
   onReturnToCloud?: () => void;
   history?: ReturnType<typeof usePuppyConversations>;
   activeConversationId?: string | null;
@@ -153,7 +158,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
         <p role="status">Couldn’t check your agent.</p>
         <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
       </div>}
-      <PuppyChatSurface key={status.hushhId} {...props} ownerId={ownerId} sandbox={status.hostingMode === "hussh_pods"}
+      <PuppyChatSurface key={status.hushhId} hushhId={status.hushhId} {...props} ownerId={ownerId} sandbox={status.hostingMode === "hussh_pods"}
         composerDisabled={props.composerDisabled || checking || failed} />
     </>;
   }
@@ -196,7 +201,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
  * strip whether or not anything is open, see `PuppyMachineSheet`.
  */
 function PuppyChatSurface({
-  sandbox, pickerHost, onReturnToCloud, history,
+  sandbox, hushhId, pickerHost, modelMenu, onReturnToCloud, history,
   className,
   active = true,
   sharedDock = false,
@@ -214,7 +219,7 @@ function PuppyChatSurface({
   onRemoveReferenceAttachment,
   onClearReferenceAttachments,
   onRequireVault,
-}: PuppySurfaceProps & { sandbox: boolean; ownerId?: string }) {
+}: PuppySurfaceProps & { sandbox: boolean; hushhId: string; ownerId?: string }) {
   const link = usePuppyLink();
   // A deployed frontend's loopback is its Cloud Run container, never the
   // owner's Mac. Resolve after hydration so server and client render agree.
@@ -222,6 +227,7 @@ function PuppyChatSurface({
   useEffect(() => setLocalhost(isLocalHost()), []);
   // A sandbox approval grants inference through the pod, never local desktop chat.
   const localBridge = sandbox || history?.owner ? false : localhost;
+  const relayOffline = localBridge === false && link?.state === "quiet";
   const [running, setRunning] = useState<string[]>([]);
   const onBusy = useCallback((id: string, busy: boolean) => {
     setRunning(ids => ids.includes(id) === busy ? ids : busy ? [...ids, id] : ids.filter(value => value !== id));
@@ -261,8 +267,7 @@ function PuppyChatSurface({
         active={activePanel}
         sharedDock={sharedDock}
         className={panelClassName}
-        pickerHost={pickerHost} onReturnToCloud={onReturnToCloud}
-        accessory={sheet}
+        pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud}
         composerDisabled={composerDisabled || !activePanel}
         referenceAttachments={readyReferenceAttachments}
         onClearReferenceAttachments={onClearReferenceAttachments}
@@ -291,6 +296,13 @@ function PuppyChatSurface({
       inert={!active}
       data-agent-surface="puppy"
     >
+      {/* While One is on screen no Puppy chat owns the list, so it is read here. */}
+      {modelMenu && !active && localBridge === false ? (
+        <PuppyMenuModels menu={modelMenu} onScreen={false} hushhId={hushhId} deviceId={link?.device?.id ?? null}
+          vaultOwnerToken={vaultOwnerToken} lastKnownModel={link?.device?.heartbeat?.current_model ?? null}
+          machine={puppyMachineNoun(link?.device?.name)}
+          machineState={link?.state === "live" || link?.state === "quiet" ? link.state : "unavailable"} />
+      ) : null}
       {/* The measure lives on an INNER wrapper, because One puts its gutters
           outside the 768px column and merging the measure onto the padded
           outer div would leave Puppy narrower than One at the same
@@ -322,7 +334,7 @@ function PuppyChatSurface({
           >{null}</AgentDockPortal>
           {history?.error ? <div data-puppy-chat-notice={sharedDock || undefined} role="status" className="p-4 text-sm">{history.error}
             <Button variant="ghost" onClick={history.refresh}>Try again</Button></div> : null}
-          {active && pendingReferenceAttachments.length > 0 && onRemoveReferenceAttachment ? (
+          {active && !relayOffline && pendingReferenceAttachments.length > 0 && onRemoveReferenceAttachment ? (
             <AgentDockExtrasPortal enabled={sharedDock} active={active}>
               <AgentAttachmentDraftTray
                 attachments={pendingReferenceAttachments}
@@ -338,12 +350,12 @@ function PuppyChatSurface({
               referenceAttachments={readyReferenceAttachments}
               onClearReferenceAttachments={onClearReferenceAttachments}
               leadingControls={wikiAttachControls}
-              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
+              pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
           }) : conversations === undefined ? panel(active) : (
             <>
               {conversations.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center p-4">
-                  <Button disabled={composerDisabled || !active} onClick={onCreateConversation}>Start a Puppy chat</Button>
+                  <Button disabled={composerDisabled || !active || relayOffline} onClick={onCreateConversation}>Start a Puppy chat</Button>
                 </div>
               ) : null}
               {conversations.map((conversation) => localBridge === null ? null : localBridge ? (
@@ -360,7 +372,7 @@ function PuppyChatSurface({
                 />
               ) : (
                 <PrivatePuppyInferencePanel
-                  pickerHost={pickerHost} onReturnToCloud={onReturnToCloud}
+                  pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud}
                   key={conversation.id}
                   conversationId={conversation.id}
                   active={active && activeConversationId === conversation.id}
@@ -369,7 +381,6 @@ function PuppyChatSurface({
                   referenceAttachments={readyReferenceAttachments}
                   onClearReferenceAttachments={onClearReferenceAttachments}
                   leadingControls={wikiAttachControls}
-                  accessory={activeConversationId === conversation.id ? sheet : undefined}
                   className={cn(activeConversationId !== conversation.id && "hidden")}
                 />
               ))}

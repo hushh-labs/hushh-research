@@ -1,3 +1,4 @@
+import { readOnlyReviewerBridge } from '@/lib/testing/native-test';
 import { ApiService } from './api-service';
 import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from '@/lib/auth/session-owner';
 import { isFilesWakingError } from '@/lib/files/local-error';
@@ -95,10 +96,13 @@ export async function ownerPodConnectorGetWithWake(path: string, signal?: AbortS
 
 /** Caller must supply an idempotent read. Never replay provider writes. */
 export async function readOwnerConnectorWithWake(read: () => Promise<Response>, signal?: AbortSignal, retryServiceUnavailable = false): Promise<Response> {
+  // A sleeping Pod is missing evidence. Do not turn its refusal into a wake or a retry.
+  if (readOnlyReviewerBridge()) return read();
   let wokeOnce = false;
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await read();
+      if (readOnlyReviewerBridge()) return response;
       const waking = isWakingGatewayResponse(response);
       if (!waking && !(retryServiceUnavailable && [502, 503, 504].includes(response.status) && attempt < 2)) return response;
       const delay = retryServiceUnavailable && attempt >= 2 ? undefined : POD_CONNECTOR_WAKE_DELAYS_MS[attempt];
@@ -111,7 +115,7 @@ export async function readOwnerConnectorWithWake(read: () => Promise<Response>, 
       }
       await waitWithSignal(waitMs, signal);
     } catch (error) {
-      if (signal?.aborted || !isFilesWakingError(error)) throw error;
+      if (readOnlyReviewerBridge() || signal?.aborted || !isFilesWakingError(error)) throw error;
       const delay = retryServiceUnavailable && attempt >= 2 ? undefined : POD_CONNECTOR_WAKE_DELAYS_MS[attempt];
       if (delay === undefined) throw error;
       if (!wokeOnce && typeof ApiService.wakePod === 'function') {

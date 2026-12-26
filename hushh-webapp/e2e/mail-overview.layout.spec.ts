@@ -702,6 +702,39 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
   await expect(page.getByTestId("top-app-bar-breadcrumb-trail")).toHaveText("Mail");
 });
 
+for (const theme of ["light", "dark"] as const) for (const width of [390, 1280]) {
+  test(`KYC monitoring turned off for the owner explains itself, ${width}px ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
+    // The fixture has no agent backend; answer its status read so any other failed load still counts.
+    await page.route("http://localhost/api/one/personal-agent/status", route => route.fulfill({ json: {} }));
+    await page.route("http://localhost/mail-kyc-restart", route => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><html class="${theme}" data-workspace="kyc" data-queue="1" data-kyc-restart="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    }));
+    await page.goto("http://localhost/mail-kyc-restart");
+    const reason = page.getByText("We turned KYC monitoring off because we couldn’t confirm it was for this Gmail account. Start it again to keep checking.");
+    const start = page.getByRole("button", { name: "Start monitoring" });
+    await expect(start).toBeEnabled();
+    await awaitProductFont(page);
+    const [text, button] = [(await reason.boundingBox())!, (await start.boundingBox())!];
+    expect(button.y).toBeGreaterThan(text.y + text.height);
+    expect(text.x + text.width / 2).toBeCloseTo(button.x + button.width / 2, 0);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator("select")).toHaveCount(0);
+    await testInfo.attach("geometry", { body: JSON.stringify({ width, theme, text, button }), contentType: "application/json" });
+    await page.screenshot({ path: testInfo.outputPath(`kyc-restart-${width}-${theme}.png`) });
+    await start.click();
+    await expect(page.getByRole("alertdialog", { name: "Start monitoring?" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
 test("Mail KYC cold check keeps its readable section heading", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 852 });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });

@@ -14,8 +14,12 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { Check, Copy, KycAgentIcon, LockedRowIcon, WalletAgentIcon } from "@/components/icons";
+import { Check, Copy, KycAgentIcon, LockedRowIcon, MoreHorizontal, WalletAgentIcon } from "@/components/icons";
+import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { SecretItemSummary } from "@/lib/pkm/secrets-vault-service";
+import { normalizeVaultGovernance, vaultCategoryForSecretKind, type VaultItemGovernance } from "@/lib/pkm/vault-governance";
 import type { SecretOffer } from "@/lib/pkm/secret-span-guard";
 import { cn } from "@/lib/utils";
 
@@ -40,7 +44,15 @@ export type SecretPanelItem = {
 export type SecretItemsPanelProps = {
   testId: string;
   title: string;
-  description: string;
+  description?: string;
+  /** Only the Vault list owns editing and access policies. Chat keeps the capture card. */
+  vault?: {
+    summaries: readonly Pick<SecretItemSummary, "id" | "kind" | "governance">[];
+    busyId: string | null;
+    onEdit: (id: string) => void;
+    onUpdate: (id: string, patch: Partial<VaultItemGovernance>) => void;
+    testId?: string;
+  };
   items: readonly SecretPanelItem[];
   /** Values the host decrypted after unlock, by item id. Memory only. */
   revealed: Readonly<Record<string, string>>;
@@ -130,7 +142,7 @@ function RevealedValue({ label, value, onHide, onRemove }: {
           <Button
             type="button"
             variant="secondary"
-            size="compact"
+            size="action"
             onClick={() => void copy()}
             data-testid="secret-copy"
             data-copy-state={copyState}
@@ -138,7 +150,7 @@ function RevealedValue({ label, value, onHide, onRemove }: {
             {copyState === "copied" ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
             {copyState === "confirm" ? "Tap to confirm" : copyState === "copied" ? "Copied" : "Copy"}
           </Button>
-          <Button type="button" variant="secondary" size="compact" onClick={onHide} data-testid="secret-hide">
+          <Button type="button" variant="secondary" size="action" onClick={onHide} data-testid="secret-hide">
             Hide
           </Button>
         </span>
@@ -149,7 +161,7 @@ function RevealedValue({ label, value, onHide, onRemove }: {
         <Button
           type="button"
           variant="ghost"
-          size="compact"
+          size="action"
           // Text optically aligned with the label and value above it.
           className="-ml-4 self-start text-[color:var(--app-destructive)]"
           onClick={onRemove}
@@ -177,6 +189,7 @@ export function SecretItemsPanel({
   testId,
   title,
   description,
+  vault,
   items,
   revealed,
   locked,
@@ -187,7 +200,155 @@ export function SecretItemsPanel({
   onOffer,
   onRemove,
 }: SecretItemsPanelProps) {
-  const offers = onOffer ? items.filter((item) => item.offer && !item.filedLabel) : [];
+  const offers = onOffer && !(vault && locked) ? items.filter((item) => item.offer && !item.filedLabel) : [];
+  const offerButtons = offers.length ? (
+    <div className="flex flex-col gap-2" data-testid="secret-offers">
+      {offers.map((item) => (
+        <Button
+          key={item.id}
+          type="button"
+          variant="secondary"
+          size="action"
+          // The label wraps rather than truncates: "Add passport to
+          // Identity documents" must read whole at 320 px.
+          className="h-auto w-full justify-start gap-3 whitespace-normal py-3 text-left"
+          onClick={() => onOffer?.(item)}
+          data-testid="secret-offer"
+        >
+          <OfferIcon offer={item.offer!} />
+          <span className="min-w-0">{item.offer!.actionLabel}</span>
+        </Button>
+      ))}
+    </div>
+  ) : null;
+
+  const summaries = new Map(vault?.summaries.map((summary) => [summary.id, summary]));
+  const rows = items.map((item, index) => {
+    const value = locked ? undefined : revealed[item.id];
+    const hint = item.filedLabel ?? item.kindLabel;
+    const viewing = locked ? (
+      <Button type="button" variant="secondary" size="action" onClick={onUnlock} data-testid="secret-unlock">
+        Unlock
+      </Button>
+    ) : value ? null : (
+      <Button
+        type="button"
+        variant={vault ? "ghost" : "secondary"}
+        size="action"
+        aria-label={vault ? `View ${item.label}` : undefined}
+        onClick={() => onReveal(item.id)}
+        isLoading={busyId === item.id}
+        disabled={busyId === item.id}
+        data-testid="secret-reveal"
+      >
+        {vault ? "View" : "Reveal"}
+      </Button>
+    );
+    const detail = value ? (
+      <RevealedValue
+        label={item.label}
+        value={value}
+        onHide={() => onHide(item.id)}
+        onRemove={!vault && onRemove ? () => onRemove(item) : undefined}
+      />
+    ) : null;
+    if (vault) {
+      const summary = summaries.get(item.id);
+      const policy = !locked && summary
+        ? normalizeVaultGovernance(summary.governance, vaultCategoryForSecretKind(summary.kind))
+        : null;
+      const protectedFill = policy?.agentAccess === "blind_broker_only";
+      return (
+        <li key={item.id} data-testid="secret-row">
+          <SettingsRow
+            title={<span data-testid="secret-label">{item.label}</span>}
+            textOverflow="truncate"
+            description={policy ? [
+              hint,
+              protectedFill ? "Protected fill" : "Vault-only",
+              policy.shareable ? "Consent opt-in" : "Private",
+            ].join(" · ") : hint}
+            trailingInteractive
+            trailing={
+              <span className="flex shrink-0 items-center gap-1">
+                {viewing}
+                {policy ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-touch"
+                        className="size-11 rounded-full p-0"
+                        disabled={vault.busyId !== null || busyId === item.id}
+                        aria-label={`Manage ${item.label}`}
+                      >
+                        <MoreHorizontal className="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => vault.onEdit(item.id)}>
+                        Edit value or note
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => value ? onHide(item.id) : onReveal(item.id)}>
+                        {value ? "Hide" : "Reveal"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => vault.onUpdate(item.id, {
+                        agentAccess: protectedFill ? "never" : "blind_broker_only",
+                      })}>
+                        {protectedFill ? "Set to Vault-only (never)" : "Allow protected fill"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => vault.onUpdate(item.id, { shareable: !policy.shareable })}>
+                        {policy.shareable ? "Turn off Consent sharing" : "Allow revocable Consent sharing"}
+                      </DropdownMenuItem>
+                      {onRemove ? (
+                        <DropdownMenuItem variant="destructive" data-testid="secret-remove" onSelect={() => onRemove(item)}>
+                          Remove from Secrets
+                        </DropdownMenuItem>
+                      ) : null}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </span>
+            }
+          />
+          {detail}
+        </li>
+      );
+    }
+    return (
+      <li key={item.id} className="relative" data-testid="secret-row">
+        {index > 0 ? (
+          <span aria-hidden="true" className="pointer-events-none absolute left-4 right-0 top-0 h-px bg-[color:var(--app-separator)]" />
+        ) : null}
+        <div className="flex min-h-14 items-center gap-3 px-4 py-2">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]" data-testid="secret-label">{item.label}</span>
+            <span className="break-words text-xs leading-4 text-muted-foreground">{hint}</span>
+          </span>
+          {viewing}
+        </div>
+        {detail}
+      </li>
+    );
+  });
+
+  if (vault) {
+    return (
+      <section aria-label={title} data-testid={testId} className="space-y-3">
+        <SettingsGroup title={title} density="compact" testId={vault.testId}>
+          {rows.length ? (
+            <ul className="m-0 list-none divide-y divide-[color:var(--app-separator)] p-0" data-testid="secret-rows">
+              {rows}
+            </ul>
+          ) : (
+            <SettingsRow title="No matching keys, IDs, or notes" />
+          )}
+        </SettingsGroup>
+        {offerButtons}
+      </section>
+    );
+  }
   return (
     <section aria-label={title} className={cn(SURFACE, "motion-step-enter flex flex-col gap-3")} data-testid={testId}>
       <header className="flex h-6 items-center gap-2">
@@ -197,84 +358,20 @@ export function SecretItemsPanel({
         </p>
       </header>
       <p className="text-xs leading-4 text-muted-foreground">{description}</p>
-
-      {items.length === 0 ? (
+      {rows.length ? (
+        <ul className={cn(INSET, "m-0 list-none p-0")} data-testid="secret-rows">{rows}</ul>
+      ) : (
         <p className="rounded-xl bg-[color:var(--app-neutral-fill)]/55 px-4 py-4 text-xs leading-5 text-muted-foreground">
           No saved keys or ID numbers yet. When you share a sensitive key or document ID in chat, One offers to lock it here.
         </p>
-      ) : (
-      <ul className={cn(INSET, "m-0 list-none p-0")} data-testid="secret-rows">
-        {items.map((item, index) => {
-          const value = revealed[item.id];
-          return (
-            <li key={item.id} className="relative" data-testid="secret-row">
-              {index > 0 ? (
-                <span aria-hidden="true" className="pointer-events-none absolute left-4 right-0 top-0 h-px bg-[color:var(--app-separator)]" />
-              ) : null}
-              <div className="flex min-h-14 items-center gap-3 px-4 py-2">
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere]" data-testid="secret-label">
-                    {item.label}
-                  </span>
-                  <span className="break-words text-xs leading-4 text-muted-foreground">{item.filedLabel ?? item.kindLabel}</span>
-                </span>
-                {locked ? (
-                  <Button type="button" variant="secondary" size="compact" onClick={onUnlock} data-testid="secret-unlock">
-                    Unlock
-                  </Button>
-                ) : value ? null : (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="compact"
-                    onClick={() => onReveal(item.id)}
-                    isLoading={busyId === item.id}
-                    disabled={busyId === item.id}
-                    data-testid="secret-reveal"
-                  >
-                    Reveal
-                  </Button>
-                )}
-              </div>
-              {value && !locked ? (
-                <RevealedValue
-                  label={item.label}
-                  value={value}
-                  onHide={() => onHide(item.id)}
-                  onRemove={onRemove ? () => onRemove(item) : undefined}
-                />
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
       )}
-
-      {offers.length ? (
-        <div className="flex flex-col gap-2" data-testid="secret-offers">
-          {offers.map((item) => (
-            <Button
-              key={item.id}
-              type="button"
-              variant="secondary"
-              size="compact"
-              // The label wraps rather than truncates: "Add passport to
-              // Identity documents" must read whole at 320 px.
-              className="h-auto w-full justify-start gap-3 whitespace-normal py-3 text-left"
-              onClick={() => onOffer?.(item)}
-              data-testid="secret-offer"
-            >
-              <OfferIcon offer={item.offer!} />
-              <span className="min-w-0">{item.offer!.actionLabel}</span>
-            </Button>
-          ))}
-        </div>
-      ) : null}
+      {offerButtons}
     </section>
   );
 }
 
 export const SECRET_KIND_LABELS: Readonly<Record<string, string>> = {
+  api_key: "API key",
   credential: "Key, token or password",
   card_number: "Card number",
   card_security_code: "Card code",

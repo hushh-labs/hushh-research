@@ -134,7 +134,7 @@ export function createSourceBoundEmailReply(input: {
         const prepared = await EmailDeliveryService.prepare({ firebaseIdToken, vaultOwnerToken,
           draft: sourceBoundDraft, idempotencyKey });
         if (!prepared.actionId) throw new Error("Mail could not be prepared for sending.");
-        onPrepared?.(prepared.actionId);
+        await onPrepared?.(prepared.actionId);
         onSendRequestStarted?.();
         const sent = await EmailDeliveryService.send({ firebaseIdToken, vaultOwnerToken,
           actionId: prepared.actionId, senderToken: prepared.senderToken, draft: sourceBoundDraft });

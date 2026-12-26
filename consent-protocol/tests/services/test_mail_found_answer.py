@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+from hushh_mcp.adk_bridge.email_agent import _email_result
 from hushh_mcp.one_adk.external_read_projection import redacted_read_receipt
 from hushh_mcp.one_adk.native_chat_output import project_post_tool_a2ui_surfaces
 from hushh_mcp.services.email_delegated_read import make_mail_read_offer, run_delegated_mail_read
@@ -359,6 +360,21 @@ async def test_a_link_in_the_answer_is_shown_in_full():
     result, _ = await _ask(_Mailbox(ROWS, ("m1", "m2")), PLAN, answer)
     said = f"Join {url}. {url} {url} Or **https://b.example/x**."
     assert result["response"].startswith(said + "\n\n"), result["response"]
+
+
+async def test_only_a_file_linked_in_an_email_the_answer_uses_is_passed_on():
+    """The other email in the same read may link to anything; the answer is not about it."""
+    drive = "https://docs.google.com/document/d/1VetRecordsAbCdEfGhIjKlMnOpQrSt"
+    rows = [
+        {**ROWS[0], "extracted_links": [{"text": "Order sheet", "url": drive + "A/edit"}]},
+        {**ROWS[1], "extracted_links": [{"text": "Visit notes", "url": drive + "B/edit"}]},
+    ]
+    visit = {**ANSWER, "source_refs": ["mail:2"]}
+    result, _ = await _ask(_Mailbox(rows, ("m1", "m2")), {**PLAN, "also_find": []}, visit)
+    [file] = result["drive_links"]
+    assert (file["title"], file["file_id"][-1]) == ("Visit notes", "B")
+    turn = _email_result(SimpleNamespace(conversation_id="chat", user_id="owner"), result)
+    assert turn.drive_links == [file]
 
 
 def test_ordinary_answer_text_is_left_alone():

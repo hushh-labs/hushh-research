@@ -24,7 +24,7 @@ export const CONNECT_SEARCH_PLACEHOLDER = "Name, email or phone";
 
 /** Left inset clears the search glyph; the right one is conditional. */
 export const CONNECT_SEARCH_INPUT_CLASSNAME =
-  "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 shadow-none [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] sm:[--connect-input-size:12px]";
+  "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 shadow-none [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] [--type-input-value-line:var(--one-type-body-line)] md:[@media(pointer:fine)]:[--connect-input-size:var(--one-type-body-size)]";
 
 /** Added only while the clear button is actually in the gutter. */
 export const CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME = "pr-11";

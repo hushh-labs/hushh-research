@@ -790,6 +790,8 @@ await emit(
     `<?xml version="1.0" encoding="utf-8"?>\n` +
       `<resources>\n` +
       `    <color name="splash_background">${LIGHT_SPLASH_BACKGROUND.toUpperCase()}</color>\n` +
+      // Named by AndroidManifest.xml as the notification colour.
+      `    <color name="notification_accent">#111827</color>\n` +
       `</resources>\n`,
   ),
 );

@@ -318,7 +318,28 @@ def _normalize_origin(raw: str) -> str:
 
 def hydrate_runtime_environment() -> None:
     config = _json_object_from_env(BACKEND_RUNTIME_CONFIG_JSON_ENV)
+    # The retained JSON keys are lane-specific. Only project the selected lane,
+    # never let another lane's default false mask the intended activity gate.
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", config.get("google_cloud_project"))
+    activity_key = (
+        {
+            "hushh-pda-dev": "one_plg_dev_export_enabled",
+            "hushh-pda-uat": "one_plg_uat_export_enabled",
+        }.get(project)
+        if isinstance(project, str)
+        else None
+    )
     for key, env_name in _BACKEND_RUNTIME_ENV_MAP.items():
+        if key in {"one_plg_dev_export_enabled", "one_plg_uat_export_enabled"}:
+            if key != activity_key or env_name in os.environ:
+                continue
+            env_name = "ONE_PLG_ACTIVITY_EXPORT_ENABLED"
+        elif key == "one_metrics_uat_feature_observations_binding_json":
+            if project != "hushh-pda-uat" or env_name in os.environ:
+                continue
+            env_name = "ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON"
+        elif key == "one_metrics_feature_observations_binding_json" and project == "hushh-pda-uat":
+            continue
         value = config.get(key)
         if value is None:
             continue

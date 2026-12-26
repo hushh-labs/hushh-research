@@ -105,7 +105,7 @@ it("uses a non-streaming summary and sends the older boundary only on an explici
     uncoveredGaps: [{ from: 820, to: 840 }], mayBePartial: true,
   });
   expect(requests()).toEqual([{ ...selected, summary_only: true }, { ...selected, extend_since: 200 }]);
-  expect(pod.mock.calls[0][1].headers.Accept).toBeUndefined();
+  expect(pod.mock.calls[0]![1].headers.Accept).toBeUndefined();
   pod.mockResolvedValueOnce(Response.json({ ...snapshot, account: "other" }));
   await expect(MailFollowupsService.overviewBanner(mailbox, signal())).rejects.toThrow();
 });
@@ -128,4 +128,43 @@ it("keeps only lifetime drafts on older pods and accepts scoped Inbox counts wit
   expect(await MailFollowupsService.folderCounts(mailbox, signal())).toEqual({ inbox: null, drafts: 2 });
   expect(await MailFollowupsService.folderCounts(mailbox, signal())).toEqual(scoped);
   expect(requests()).toEqual(Array(2).fill({ ...selected, folder_counts: true }));
+});
+
+describe("Brief selection rejected before a scan", () => {
+  const refused = (code = "INVALID_MAIL_REQUEST") => Response.json({ detail: { code } }, { status: 422 });
+
+  it("omits only an unavailable summary without falling back to a scan", async () => {
+    pod.mockResolvedValueOnce(refused()).mockResolvedValueOnce(refused("OTHER"));
+    await expect(MailFollowupsService.overviewBanner(mailbox, signal())).resolves.toBeNull();
+    await expect(MailFollowupsService.overviewBanner(mailbox, signal())).rejects.toThrow("load this email");
+    expect(requests()).toEqual(Array(2).fill({ ...selected, summary_only: true }));
+  });
+
+  it.each([
+    [200, undefined, { extend_since: 200 }],
+    [{ days: 30 }, undefined, { history_days: 30 }],
+    [{ since: 200 }, undefined, { history_since: 200 }],
+    [undefined, { background: true }, { background: true }],
+    [undefined, { readNow: true }, { read_now: true }],
+  ] as const)("never drops a rejected option (%#)", async (history, options, fields) => {
+    const verified = vi.fn();
+    pod.mockResolvedValueOnce(refused());
+    await expect(MailFollowupsService.brief(mailbox, signal(), verified, history, options))
+      .rejects.toThrow("mail options");
+    expect(verified).not.toHaveBeenCalled();
+    expect(requests()).toEqual([{ ...selected, ...fields }]);
+  });
+
+  it("does not treat an invalid base request as unsupported options", async () => {
+    pod.mockResolvedValueOnce(refused());
+    await expect(MailFollowupsService.brief(mailbox, signal())).rejects.toThrow("load this email");
+    expect(requests()).toEqual([selected]);
+  });
+
+  it("never chooses a scan window for a background check", async () => {
+    pod.mockResolvedValueOnce(stream(legacyGate));
+    await expect(MailFollowupsService.brief(mailbox, signal(), undefined, undefined, { background: true }))
+      .rejects.toThrow("could not start");
+    expect(requests()).toEqual([{ ...selected, background: true }]);
+  });
 });

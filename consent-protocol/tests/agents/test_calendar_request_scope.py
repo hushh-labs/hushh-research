@@ -272,9 +272,9 @@ async def test_exact_free_slot_prompt_uses_all_included_calendars(
         assert result["coverage_complete"] is True and result["suggestions_limited"] is True
         starts = [slot["start_at"] for slot in result["openings"]]
         assert starts == (
-            ["2026-11-06T04:00:00Z", "2026-11-06T04:30:00Z", "2026-11-06T05:00:00Z"]
+            ["2026-11-06T04:00:00Z", "2026-11-06T05:00:00Z", "2026-11-06T06:00:00Z"]
             if secondary_busy
-            else ["2026-11-06T03:30:00Z", "2026-11-06T04:00:00Z", "2026-11-06T04:30:00Z"]
+            else ["2026-11-06T03:30:00Z", "2026-11-06T04:30:00Z", "2026-11-06T05:30:00Z"]
         )
         assert session.state["hussh:calendar_opening_read_offer"]["window"]["calendar_ids"] == [
             "primary",

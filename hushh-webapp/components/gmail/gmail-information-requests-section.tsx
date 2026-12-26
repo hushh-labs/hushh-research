@@ -1195,6 +1195,11 @@ function GmailInformationRequestsWorkspace({
   if (!isConnected || privatePodCustody) return null;
 
   const enabled = preference?.monitoring_enabled === true;
+  const intro = enabled
+    ? "Review requests and approve every reply before it sends."
+    : preference?.needs_restart
+      ? "We turned KYC monitoring off because we couldn’t confirm it was for this Gmail account. Start it again to keep checking."
+      : "One checks emails for KYC requests. You approve before sending.";
   const isInitialWorkspaceLoading = preference === null && loading;
   const visibleRequestCount = Math.max(totalCount, workflows.length);
   const selectedWorkflow = workflows.find(
@@ -1260,9 +1265,7 @@ function GmailInformationRequestsWorkspace({
         <div className="space-y-1">
           <h2 className={`${mailStyles.sectionTitle} text-foreground`}>KYC requests</h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            {enabled
-              ? "Review requests and approve every reply before it sends."
-              : "One checks emails for KYC requests. You approve before sending."}
+            {intro}
           </p>
         </div>
         {enabled ? (
@@ -1550,7 +1553,7 @@ function GmailInformationRequestsWorkspace({
   );
   if (!nativeActive || !active) return fallback;
   const nativeSections: MailNativeSection[] = [{ key: "kyc-intro", rows: [{ key: "kyc", label: "KYC requests",
-    detail: enabled ? "Review requests and approve every reply before it sends." : "One checks emails for KYC requests. You approve before sending." }] }];
+    detail: intro }] }];
   if (isInitialWorkspaceLoading) nativeSections.push({ key: "kyc-loading", rows: [{ key: "loading", label: "Getting your KYC workspace ready.", pending: true }] });
   else {
     const monitoring: MailNativeRow[] = enabled ? [

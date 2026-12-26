@@ -443,6 +443,9 @@ def _deliver(db, event: dict) -> str:
             if push_allowed
             else []
         )
+        from hushh_mcp.services.chat_notification_state import alert_badge_count
+
+        badge_count = str(alert_badge_count(user, conn=conn))
         data = {
             **{k: str(v) for k, v in payload["data"].items() if v is not None},
             "type": payload["notification_type"],
@@ -451,6 +454,7 @@ def _deliver(db, event: dict) -> str:
             "request_url": payload["request_url"],
             "notification_tag": payload["notification_tag"],
             "notification_presentation": "alert",
+            "badge_count": badge_count,
         }
         if event["source_kind"] in {"calendar_email_followup", NOTICE_KIND}:
             # Queue NOTIFY in the same transaction as the source/grant locks.

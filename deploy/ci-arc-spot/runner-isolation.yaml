@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 Hussh
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ci-arc-burst
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: arc-burst
+  namespace: ci-arc-burst
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-isolation
+  namespace: ci-arc-burst
+spec:
+  podSelector:
+    matchLabels:
+      ci.hussh.ai/role: burst-runner
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  # Enforce on a private Dataplane V2 cluster. Never add a broad allow policy.
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ci-services
+          podSelector:
+            matchLabels:
+              app: ci-egress
+      ports:
+        - {protocol: TCP, port: 3128}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ci-services
+          podSelector:
+            matchLabels:
+              app: ci-cache
+      ports:
+        - {protocol: TCP, port: 443}

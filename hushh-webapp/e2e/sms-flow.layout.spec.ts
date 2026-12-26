@@ -301,7 +301,7 @@ for (const dark of [false, true]) {
       await awaitProductFont(page);
       expect(errors).toEqual([]);
       const summary = page.getByTestId("sos-recipient-summary");
-      await expect(summary).toHaveText("Contact 1 and 19 more will get a Save My Soul (SMS) alert with your message.");
+      await expect(summary).toHaveText("Your SMS circle will receive an alert");
       const edit = page.getByRole("button", { name: "Edit emergency contacts" });
       const geometry = await summary.evaluate(node => {
         const box = node.getBoundingClientRect();

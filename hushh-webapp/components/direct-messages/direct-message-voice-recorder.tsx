@@ -221,7 +221,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     <Mic className="h-5 w-5" aria-hidden="true" />
   </button> : <div className={styles.recordingControls} role="group" aria-label="Voice recording">
     <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : `${formatVoiceDuration(elapsed)}${phase === "paused" ? " · Paused" : ""}`}</span>
-    {phase !== "recording" && <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>}
+    <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>
     <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
       disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
       onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>

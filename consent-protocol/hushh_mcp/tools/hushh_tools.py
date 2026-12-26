@@ -9,7 +9,7 @@ while enforcing:
 
 import functools
 import logging
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from hushh_mcp.consent.token import validate_token
 from hushh_mcp.hushh_adk.context import HushhContext
@@ -66,9 +66,10 @@ def hushh_tool(scope: str, name: Optional[str] = None):
                 raise e
 
         # Attach metadata for ADK compatibility
-        wrapper._hushh_tool = True
-        wrapper._scope = scope
-        wrapper._name = tool_name
+        wrapper_meta: Any = wrapper
+        wrapper_meta._hushh_tool = True
+        wrapper_meta._scope = scope
+        wrapper_meta._name = tool_name
 
         return wrapper
 

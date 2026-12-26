@@ -1112,6 +1112,10 @@ async def test_email_alias_verification_flow_returns_code_only_in_uat_review_pat
 
     monkeypatch.setattr(actor_identity_service, "get_pool", fake_get_pool)
     monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("APP_RUNTIME_PROFILE", "uat")
+    monkeypatch.setenv("APP_REVIEW_MODE", "true")
+    monkeypatch.setenv("REVIEWER_UID", "firebase-user-123456789012")
 
     requested = await service.request_email_alias_verification(
         user_id="firebase-user-123456789012",

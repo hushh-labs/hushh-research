@@ -1,6 +1,8 @@
 // Only machine I/O is replaced. Render the actual sheet, notices and Radix controls.
 export const isLocalHost = () => true;
-export const usePuppyLink = () => location.hash === "#pairing" ? { state: "unlinked", device: null, activeCount: 0 } : null;
+export const usePuppyLink = () => location.hash === "#pairing" ? { state: "unlinked", device: null, activeCount: 0 }
+  : location.hash.includes("offline=1") ? { state: "quiet", device: { id: "layout-device" }, activeCount: 1 }
+  : location.hash.includes("?more=") ? { state: "live", device: { id: "layout-device" }, activeCount: 1 } : null;
 export async function fetchPuppyResources() {
   return { configured: true, reachable: true,
     agent: { model: "google/gemma-4-12b", on_device: true, on_device_gate: true },

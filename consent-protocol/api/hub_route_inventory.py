@@ -143,6 +143,7 @@ POST /api/connectors/registrations
 
 NETWORK_INVENTORY = """
 [NETWORK]
+POST /api/one/calendar/people/connections
 GET,PUT /api/one/area-discovery/me
 POST /api/one/area-discovery/search
 DELETE /api/one/location/circle-types

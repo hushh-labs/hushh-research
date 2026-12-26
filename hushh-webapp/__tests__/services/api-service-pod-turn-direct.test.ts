@@ -457,6 +457,21 @@ describe("ApiService owner-direct pod path", () => {
     expect(probe.mock.calls[0][4]).toBe(PIN.hushhId);
   });
 
+  it("lists models in a read-only review without asking the device to wake", async () => {
+    const offline = { status: "offline", defaultModel: "", models: [], observedAt: null, receivedAt: null, catalogVersion: "" };
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async () => json(offline));
+    const wake = vi.spyOn(ApiService, "activatePuppyWhenIdle").mockRejectedValue(new Error("PUPPY_OFFLINE"));
+    window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true, reviewerMutationPolicy: "read_only" };
+    try {
+      await expect(ApiService.getPuppyDirectModels(PIN.hushhId, "tdv_mac_1", "owner")).resolves.toMatchObject({ status: "offline" });
+      expect(wake).not.toHaveBeenCalled();
+    } finally {
+      window.__HUSHH_NATIVE_TEST__ = undefined;
+    }
+    await expect(ApiService.getPuppyDirectModels(PIN.hushhId, "tdv_mac_1", "owner")).rejects.toThrow("PUPPY_OFFLINE");
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
   it("discovers a verified BYOC endpoint before the first direct turn", async () => {
     vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({
       hostingMode: "byoc", state: "active", hushhId: "ha1_owner",

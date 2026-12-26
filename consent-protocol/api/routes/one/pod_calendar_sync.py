@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import _failure
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
@@ -127,6 +128,7 @@ async def _body(request: Request) -> CalendarSync:
 
 
 @router.post("/calendar/sync")
+@limiter.limit("120/minute")
 async def calendar_sync_route(
     request: Request,
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),

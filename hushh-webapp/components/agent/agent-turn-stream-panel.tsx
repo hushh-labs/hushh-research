@@ -47,6 +47,7 @@ export type AgentActivityIcon = keyof typeof ACTIVITY_ICONS;
 // Presentation only: exact app-owned identities, never a label, URL or a
 // provider-authored description. This table grants no action authority.
 const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
+  read_my_day: "action",
   inspect_private_connectors: "connectors",
   probe_private_connector: "connectors",
   discover_workspace_tools: "connectors",

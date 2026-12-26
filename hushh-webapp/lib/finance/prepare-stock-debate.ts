@@ -807,20 +807,22 @@ export async function prepareStockDebate({
   }
 
   if (portfolioContext) {
-    // Only treat risk_profile as an explicit user choice when the user actually
-    // answered risk preference questions or explicitly selected a risk profile;
-    // otherwise align Stock Analysis with Portfolio's inferred holdings persona.
+    // Align Stock Analysis 100% with Portfolio's getEffectiveInvestingPersona:
+    // use explicit stated persona answers when present (mapping growth->aggressive,
+    // careful->conservative, balanced->balanced), and otherwise infer directly from
+    // real portfolio behavior rather than falling back to a stale schema default.
     const statedPersona = profile ? getInvestingPersona(profile.preferences) : null;
-    const hasExplicitPersonaChoice = Boolean(
-      profile &&
-        ((statedPersona && statedPersona.kind !== "exploring") ||
-          Boolean(profile.preferences?.risk_profile_selected_at)),
-    );
-    if (
-      !hasExplicitPersonaChoice &&
-      (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced")
-    ) {
-      effectiveRiskProfile = inferRiskProfileFromPortfolioContext(portfolioContext, effectiveRiskProfile);
+    if (statedPersona && statedPersona.kind === "growth") {
+      effectiveRiskProfile = "aggressive";
+    } else if (statedPersona && statedPersona.kind === "careful") {
+      effectiveRiskProfile = "conservative";
+    } else if (statedPersona && statedPersona.kind === "balanced") {
+      effectiveRiskProfile = "balanced";
+    } else if (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced") {
+      effectiveRiskProfile = inferRiskProfileFromPortfolioContext(
+        portfolioContext,
+        effectiveRiskProfile,
+      );
     }
     const sourceTag =
       portfolioSource ||
@@ -835,8 +837,18 @@ export async function prepareStockDebate({
         : effectiveRiskProfile === "conservative"
           ? "Careful"
           : "Balanced";
+    const syncedPreferences =
+      context?.preferences &&
+      typeof context.preferences === "object" &&
+      !Array.isArray(context.preferences)
+        ? {
+            ...(context.preferences as Record<string, unknown>),
+            risk_profile: effectiveRiskProfile,
+          }
+        : undefined;
     context = {
       ...(context || {}),
+      ...(syncedPreferences ? { preferences: syncedPreferences } : {}),
       ...portfolioContext,
       portfolio_source: sourceTag,
       investor_persona_label: investorPersonaLabel,

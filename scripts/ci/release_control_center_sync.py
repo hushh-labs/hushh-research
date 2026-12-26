@@ -8,7 +8,7 @@ Two commands, both read-only against Cloud Run and every database:
 ``collect``
     Reads one lane's serving Cloud Run revisions (and the production ``stage``
     tag) with ``gcloud run services|revisions describe``, the text model and
-    payment modes on the serving API revision, and the private agent image and
+    payment modes on the serving and staged API revisions, and the private agent image and
     standby count from the sandbox cluster. Writes a small JSON fact file. It
     never deploys, never changes traffic and never reads a database.
 
@@ -20,8 +20,8 @@ Two commands, both read-only against Cloud Run and every database:
     only when the rendered state differs. Operator prose (the notice block,
     store notes, plans and rehearsal text) is carried over unchanged.
 
-Every failure degrades to "keep the previous value"; a lane that cannot be read
-is reported, never guessed.
+Unreadable live facts retain previous values. Dark runtime settings and traffic
+require current evidence, so a missing observation cannot imply cold readiness.
 """
 
 from __future__ import annotations
@@ -102,6 +102,7 @@ DERIVED_STATUSES = frozenset(
         "SPLIT_SERVICE",
         "DARK_STAGE_COLD_READY",
         "DARK_STAGE_WARM",
+        "DARK_STAGE_UNVERIFIED",
     }
 )
 SYNCED_RING_FIELDS = (
@@ -133,6 +134,20 @@ SANDBOX_API = "apis/extensions.agents.x-k8s.io/v1beta1/namespaces"
 IMAGE_DIGEST_RE = re.compile(r"@(sha256:[0-9a-f]{64})$")
 IMAGE_TAG_RE = re.compile(r":([0-9a-f]{40})$")
 
+# Same tag grammar and route as scripts/deploy/dark_sandbox_route.py.
+DARK_EDGE_URL = re.compile(
+    r"https://(dark-([1-9][0-9]{0,14})-[1-9][0-9]{0,3})"
+    r"---sandbox-edge-gateway-[a-z0-9-]+\.a\.run\.app"
+)
+READ_ERRORS = (
+    OSError,
+    subprocess.SubprocessError,
+    ValueError,
+    LookupError,
+    TypeError,
+    AttributeError,
+)
+
 PLAY_TRACKS = frozenset({"internal", "internalsharing", "production"})
 
 Describe = Callable[[str, str, str], "dict[str, Any] | None"]
@@ -155,6 +170,16 @@ def _default_describe(project: str, region: str, service: str) -> dict[str, Any]
     env["CLOUDSDK_CORE_DISABLE_PROMPTS"] = "1"
     return rtp._describe_cloud_run_service(
         project=project, region=region, service=service, env=env
+    )
+
+
+def _default_revision(project: str, region: str, name: str) -> dict[str, Any] | None:
+    return rtp._describe_cloud_run_resource(
+        project=project,
+        region=region,
+        kind="revisions",
+        name=name,
+        env={**os.environ, "CLOUDSDK_CORE_DISABLE_PROMPTS": "1"},
     )
 
 
@@ -207,20 +232,39 @@ def _image_id(reference: str) -> str:
     raise ValueError("agent image is not pinned to a digest or commit")
 
 
-def read_private_agents(get: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
+def read_private_agents(
+    get: Callable[[str], dict[str, Any]], *, dark_tag: str | None = None
+) -> dict[str, Any]:
     """Read the standby count and the image new private agents start from."""
     base = f"{SANDBOX_API}/{SANDBOX_NAMESPACE}"
-    pool = get(f"{base}/sandboxwarmpools/{SANDBOX_POOL}")["spec"]
+    pool_name = f"one-{dark_tag}" if dark_tag else SANDBOX_POOL
+
+    def resource(kind: str, name: str) -> dict[str, Any]:
+        doc = get(f"{base}/{kind}/{name}")
+        if dark_tag:
+            metadata = doc["metadata"]
+            if (
+                metadata["name"] != name
+                or metadata["namespace"] != SANDBOX_NAMESPACE
+                or metadata.get("deletionTimestamp")
+            ):
+                raise ValueError("dark sandbox identity mismatch")
+        return doc["spec"]
+
+    pool = resource("sandboxwarmpools", pool_name)
     # An omitted count is unknown, not zero.
     replicas = pool["replicas"]
     if type(replicas) is not int or replicas < 0:
         raise ValueError("invalid standby count")
-    template = get(f"{base}/sandboxtemplates/{pool['sandboxTemplateRef']['name']}")
-    containers = template["spec"]["podTemplate"]["spec"]["containers"]
-    images = {_image_id(str(item["image"])) for item in containers}
+    template_name = pool["sandboxTemplateRef"]["name"]
+    if dark_tag and template_name != f"pod-{dark_tag}":
+        raise ValueError("dark pool points to a different template")
+    template = resource("sandboxtemplates", template_name)
+    containers = template["podTemplate"]["spec"]["containers"]
+    images = {item["image"] for item in containers}
     if len(images) != 1:
         raise ValueError("agent containers use different images")
-    return {"warm_pods": replicas, "image": images.pop()}
+    return {"warm_pods": replicas, "image": _image_id(images.pop())}
 
 
 def _public_settings(revision: Mapping[str, Any]) -> dict[str, Any]:
@@ -242,10 +286,40 @@ def _public_settings(revision: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _collect_stage_backend(
+    stage: dict[str, Any], cfg: Mapping[str, str], describe_revision: Describe
+) -> str:
+    """Bind settings and pool selection to the same immutable backend revision."""
+    name = stage["revision"]
+    revision = describe_revision(cfg["project"], cfg["region"], name)
+    if (
+        not revision
+        or revision["metadata"]["name"] != name
+        or not SHA40_RE.fullmatch(stage["sha"])
+        or rtp._deploy_sha(revision) != stage["sha"]
+    ):
+        raise ValueError("stage backend identity mismatch")
+    env = revision["spec"]["containers"][0]["env"]
+    if not isinstance(env, list):
+        raise ValueError("invalid stage environment")
+    stage["settings"] = _public_settings(revision)
+    urls = [
+        item.get("value")
+        for item in env
+        if item.get("name") == "HUSSH_SANDBOX_EDGE_PUBLIC_URL"
+    ]
+    match = DARK_EDGE_URL.fullmatch(urls[0]) if len(urls) == 1 else None
+    run_id = revision["metadata"]["labels"].get("github-run-id")
+    if not match or (run_id and run_id != match[2]):
+        raise ValueError("unverified dark edge route")
+    return match[1]
+
+
 def collect_lane(
     lane: str,
     *,
     describe: Describe | None = None,
+    describe_revision: Describe | None = None,
     read_sandbox: ReadSandbox | None = None,
     now: str | None = None,
 ) -> dict[str, Any]:
@@ -275,28 +349,44 @@ def collect_lane(
             entry["stage"] = {
                 "revision": str(stage.get("revision") or ""),
                 "sha": str(stage.get("commit_sha") or ""),
-                "percent": int(stage.get("percent") or 0),
+                "percent": stage.get("percent"),
             }
         if key == "backend":
             entry["settings"] = _public_settings(live_template)
         services[key] = entry
-    private_agents: dict[str, Any] | None = None
-    try:
-        private_agents = read_private_agents(
-            (read_sandbox or _default_read_sandbox)(
-                cfg["project"], cfg["region"], cfg["cluster"]
+    dark_tag = None
+    backend = services.get("backend") or {}
+    stage = backend.get("stage")
+    if (
+        lane == "production"
+        and stage
+        and type(stage["percent"]) is int
+        and stage["percent"] == 0
+    ):
+        try:
+            if stage["revision"] == backend["revision"]:
+                raise ValueError("stage is serving live traffic")
+            dark_tag = _collect_stage_backend(
+                stage, cfg, describe_revision or _default_revision
             )
+        except READ_ERRORS as exc:
+            errors.append(f"stage backend or route: unavailable ({type(exc).__name__})")
+
+    private_agents = None
+    get = None
+    try:
+        get = (read_sandbox or _default_read_sandbox)(
+            cfg["project"], cfg["region"], cfg["cluster"]
         )
-    except (
-        OSError,
-        subprocess.SubprocessError,
-        ValueError,
-        LookupError,
-        TypeError,
-        AttributeError,
-    ) as exc:
+        private_agents = read_private_agents(get)
+    except READ_ERRORS as exc:
         # Type only. A cluster error can carry an address or a response body.
         errors.append(f"private agents: unavailable ({type(exc).__name__})")
+    if dark_tag and get and stage:
+        try:
+            stage["private_agents"] = read_private_agents(get, dark_tag=dark_tag)
+        except READ_ERRORS as exc:
+            errors.append(f"stage private agents: unavailable ({type(exc).__name__})")
     return {
         "schema": LANE_SCHEMA,
         "lane": lane,
@@ -410,46 +500,37 @@ def _short(sha: str) -> str:
 
 
 def _ring_facts(
-    ring_env: str, lanes: Mapping[str, Mapping[str, Any]]
-) -> dict[str, Any] | None:
-    """Return {web, backend} revision facts for a ring, or None when not fully readable."""
-    source = RING_SOURCES.get(ring_env)
-    if not source:
-        return None
-    lane, slot = source
-    state = lanes.get(lane)
-    if not state:
-        return None
-    services = state.get("services") or {}
+    services: Mapping[str, Any], slot: str
+) -> dict[str, Any]:
+    """A backend-only dark deployment can have no matching frontend tag."""
     facts: dict[str, Any] = {}
     for key in ("web", "backend"):
-        entry = services.get(key)
-        if not entry:
-            return None
+        entry = services.get(key) or {}
         target = entry.get("stage") if slot == "stage" else entry
         if (
             not target
             or not target.get("revision")
+            or (slot == "stage" and target["revision"] == entry.get("revision"))
             or not SHA40_RE.fullmatch(str(target.get("sha") or ""))
         ):
-            return None
+            continue
         facts[key] = target
     return facts
 
 
 def _merge_runtime_facts(
-    ring: dict[str, Any], lane: Mapping[str, Any], notes: list[str]
+    ring: dict[str, Any],
+    backend: Mapping[str, Any],
+    agents: Mapping[str, Any] | None,
+    notes: list[str],
 ) -> None:
-    """Copy agent, model and payment facts for a live ring. Unknown keeps the old value."""
-    agents = lane.get("private_agents")
+    """Apply the selected slot's agent and allowlisted backend facts."""
     if agents:
         ring["warm_pods"] = agents["warm_pods"]
         ring["pod_image"] = agents["image"]
     else:
-        notes.append(
-            f"{ring.get('name')}: private agent state unavailable, kept previous values"
-        )
-    settings = ((lane.get("services") or {}).get("backend") or {}).get("settings") or {}
+        notes.append(f"{ring.get('name')}: private agent state unavailable")
+    settings = backend.get("settings") or {}
     if settings.get("text_model"):
         ring["text_model"] = settings["text_model"]
     if settings.get("payment_modes"):
@@ -483,7 +564,7 @@ def merge_live_state(
     play: Mapping[str, str] | None = None,
     recorded: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Return (updated snapshot, notes). Unreadable facts keep their previous value."""
+    """Merge current observations, clearing unverified dark runtime facts."""
     new = copy.deepcopy(dict(snapshot))
     notes: list[str] = []
     rings: list[dict[str, Any]] = new.get("rings") or []
@@ -493,35 +574,60 @@ def merge_live_state(
         if not source:
             continue
         lane, slot = source
-        # The collector reads the live revision and pool only, never the stage ones.
-        if slot == "live" and lane in lanes:
-            _merge_runtime_facts(ring, lanes[lane], notes)
-        facts = _ring_facts(ring_env, lanes)
-        if facts is None:
-            notes.append(
-                f"{ring.get('name', ring_env)}: live Cloud Run state unavailable, kept previous values"
+        state = lanes.get(lane) or {}
+        services = state.get("services") or {}
+        facts = _ring_facts(services, slot)
+        if slot == "stage":
+            # Never reuse the previous train's settings or infer zero from absence.
+            for field in (
+                "warm_pods",
+                "pod_image",
+                "text_model",
+                "payment_modes",
+                "public_traffic_percent",
+            ):
+                ring.pop(field, None)
+            backend = facts.get("backend") or {}
+            percent = backend.get("percent")
+            if type(percent) is int and 0 <= percent <= 100:
+                web_percent = (facts.get("web") or {}).get("percent")
+                if type(web_percent) is int and web_percent == percent:
+                    ring["public_traffic_percent"] = percent
+                if percent == 0:
+                    _merge_runtime_facts(
+                        ring, backend, backend.get("private_agents"), notes
+                    )
+            if "public_traffic_percent" not in ring:
+                notes.append(f"{ring.get('name')}: stage traffic unverified")
+        elif lane in lanes:
+            _merge_runtime_facts(
+                ring, services.get("backend") or {}, state.get("private_agents"), notes
             )
-            continue
+        if len(facts) != 2:
+            notes.append(
+                f"{ring.get('name', ring_env)}: Cloud Run state unavailable, kept previous revisions for missing services"
+            )
+            if slot != "stage":
+                continue
         before = {
             field: ring.get(field) for field in ("web_revision", "backend_revision")
         }
-        web_sha = str(facts["web"]["sha"])
-        backend_sha = str(facts["backend"]["sha"])
-        ring["web_revision"] = facts["web"]["revision"]
-        ring["backend_revision"] = facts["backend"]["revision"]
-        ring["web_sha"] = _short(web_sha)
-        ring["backend_sha"] = _short(backend_sha)
-        if ring_env == "stage_dark":
-            ring["public_traffic_percent"] = int(facts["web"].get("percent") or 0)
-        head = git.branch_head(LANES[lane]["branch"])
-        if head:
-            ring["branch_sha"] = _short(head)
-        version = git.version_at(web_sha)
-        if version:
-            ring["version"] = f"{version} ({_short(web_sha)})"
-        schema = git.schema_at(backend_sha)
-        if schema is not None:
-            ring["db_schema"] = schema
+        for service, target in facts.items():
+            ring[f"{service}_revision"] = target["revision"]
+            ring[f"{service}_sha"] = _short(target["sha"])
+        if facts:
+            head = git.branch_head(LANES[lane]["branch"])
+            if head:
+                ring["branch_sha"] = _short(head)
+        if "web" in facts:
+            web_sha = facts["web"]["sha"]
+            version = git.version_at(web_sha)
+            if version:
+                ring["version"] = f"{version} ({_short(web_sha)})"
+        if "backend" in facts:
+            schema = git.schema_at(facts["backend"]["sha"])
+            if schema is not None:
+                ring["db_schema"] = schema
         revisions_changed = before != {field: ring.get(field) for field in before}
         prior_status = str(ring.get("status") or "")
         if revisions_changed or not prior_status or prior_status in DERIVED_STATUSES:

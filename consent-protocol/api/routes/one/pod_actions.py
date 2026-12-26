@@ -37,6 +37,7 @@ from pydantic import (
     model_validator,
 )
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
 from hushh_mcp.services.pod_connector_credentials import read_login
@@ -151,6 +152,8 @@ class CalendarCreateProposal(BaseModel):
     end_at: str | None = Field(default=None, min_length=20, max_length=40)
     time_zone: str = Field(min_length=1, max_length=128)
     attendees: list[str] = Field(default_factory=list, max_length=50)
+    add_attendees: list[str] | None = Field(default=None, max_length=50)
+    remove_attendees: list[str] | None = Field(default=None, max_length=50)
     description: str = Field(default="", max_length=8000)
     location: str = Field(default="", max_length=512)
     meeting_type: Literal["google_meet", "external_link", "in_person", "phone"] = "google_meet"
@@ -181,7 +184,20 @@ class CalendarCreateProposal(BaseModel):
         elif self.action == "cancel":
             valid = bool(self.event_ref and self.event_date and self.cancel_reason)
         elif self.action == "reschedule":
-            valid = bool(self.event_ref and self.event_date and self.start_at and self.end_at)
+            # A move names both times. An edit that keeps the time names neither, only what changed.
+            timed = bool(self.start_at and self.end_at)
+            edited = not (self.start_at or self.end_at) and bool(
+                self.model_fields_set
+                & {
+                    "title",
+                    "description",
+                    "location",
+                    "attendees",
+                    "add_attendees",
+                    "remove_attendees",
+                }
+            )
+            valid = bool(self.event_ref and self.event_date and (timed or edited))
         else:
             valid = bool(self.title and self.start_at and self.end_at and not self.event_ref)
         if not valid or (self.action is None and self.account_id != "default"):
@@ -223,6 +239,19 @@ async def _calendar_terms(payload: CalendarCreateProposal, calendar: Any, owner:
             raise _refused(404, "CALENDAR_EVENT_NOT_FOUND")
         if (item.get("organizer") or {}).get("self") is not True:
             raise _refused(409, "CALENDAR_EVENT_NOT_MANAGEABLE")
+        # An edit changes only what the owner sent: an unnamed field stays as Calendar has it.
+        edited = {
+            name: getattr(payload, name)
+            for name in (
+                "title",
+                "description",
+                "location",
+                "attendees",
+                "add_attendees",
+                "remove_attendees",
+            )
+            if name in payload.model_fields_set and getattr(payload, name) is not None
+        }
         terms = {
             "account_id": payload.account_id,
             "event_id": item["id"],
@@ -232,10 +261,18 @@ async def _calendar_terms(payload: CalendarCreateProposal, calendar: Any, owner:
             **(
                 {"cancel_reason": payload.cancel_reason}
                 if action == "cancel"
-                else {"start_at": payload.start_at, "end_at": payload.end_at}
+                else {
+                    **(
+                        {"start_at": payload.start_at, "end_at": payload.end_at}
+                        if payload.start_at
+                        else {}
+                    ),
+                    **edited,
+                }
             ),
         }
-    if payload.action and action != "cancel":
+    # A time is checked against the owner's calendars. Changing only the words needs no such check.
+    if payload.action and action != "cancel" and (action == "create" or payload.start_at):
         try:
             start = datetime.fromisoformat(payload.start_at or "")
             if start.tzinfo is None:
@@ -510,6 +547,7 @@ async def run_gmail_proposal(
 
 
 @router.post("/actions/gmail/proposals")
+@limiter.limit("30/minute")
 async def pod_gmail_proposal_route(
     request: Request,
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
@@ -830,6 +868,7 @@ async def run_calendar_proposal(
 
 
 @router.post("/actions/calendar/proposals")
+@limiter.limit("30/minute")
 async def pod_calendar_proposal_route(
     request: Request,
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
@@ -1127,6 +1166,7 @@ async def pod_email_send_status_route(
 
 
 @router.post("/actions/{proposal_id}/confirm")
+@limiter.limit("60/minute")
 async def pod_action_confirm_route(
     proposal_id: str,
     request: Request,

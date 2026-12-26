@@ -353,9 +353,11 @@ PLAID_SEC_FILE="${WORK_DIR}/plaid-sec"
 PLAID_SANDBOX_SEC_FILE="${WORK_DIR}/plaid-sandbox-sec"
 PLAID_PROD_SEC_FILE="${WORK_DIR}/plaid-prod-sec"
 read_secret_optional "PLAID_CLIENT_ID" "${PLAID_CID_FILE}"
-read_secret_optional "PLAID_SECRET" "${PLAID_SEC_FILE}"
 read_secret_optional "PLAID_SANDBOX_SECRET" "${PLAID_SANDBOX_SEC_FILE}"
-read_secret_optional "PLAID_PRODUCTION_SECRET" "${PLAID_PROD_SEC_FILE}"
+if [[ "${DEPLOY_ENV}" == production ]]; then
+  read_secret_optional "PLAID_SECRET" "${PLAID_SEC_FILE}"
+  read_secret_optional "PLAID_PRODUCTION_SECRET" "${PLAID_PROD_SEC_FILE}"
+fi
 
 SECRET_ARGS=(
   "--from-file=audit-hmac-key=${AUDIT_HMAC_FILE}"
@@ -990,6 +992,8 @@ fi
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   EDGE_CPU="2"
   EDGE_MEMORY="2Gi"
+  # A Puppy relay socket is one request. Let it outlive the 600s idle lease.
+  EDGE_TIMEOUT=1000
 fi
 
 echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${EDGE_IMAGE_REF}..."

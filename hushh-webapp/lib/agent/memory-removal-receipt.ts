@@ -116,6 +116,7 @@ export function memoryRemovalForAgent(conversationId: string | null): string {
 
 const WHY = {
   offline: "This device couldn't reach your private agent. Check your internet connection.",
+  agent_update: "Your private agent needs an update to save this memory format.",
   agent_unreachable: "Your private agent didn't answer.",
   ai_key_refused: "Your AI provider refused your key. Check it in your AI settings.",
   ai_quota: "Your AI provider says your key is out of quota for now.",
@@ -129,6 +130,7 @@ const WHY = {
 
 function whyNot(code: string): keyof typeof WHY {
   if (code === "POD_DEVICE_OFFLINE" || !isNetworkOnline()) return "offline";
+  if (code === "POD_MEMORY_FORMAT_UNSUPPORTED") return "agent_update";
   if (code === "OWNER_AI_KEY_REFUSED") return "ai_key_refused";
   if (code === "OWNER_AI_QUOTA_EXCEEDED") return "ai_quota";
   if (code === "MEMORY_REWRITE_UNAVAILABLE" || /^MEMORY_REWRITE_FAILED_5/.test(code)) return "ai_no_answer";
@@ -161,9 +163,10 @@ export async function reportMemoryRemoval(
     toastText = "One couldn't update your memory.";
     const why = whyNot(result.failure?.code ?? "");
     console.warn(`[ChatMemory] removal_failed reason=${why}`);
+    const retry = why === "agent_update" ? "I'll try again later, or" : "I'll try again soon, or";
     // "Delete my address" may not have been about memory.
     say = (that) => `I couldn't ${result.clear ? `remove ${that}` : "update your memory"}. ${WHY[why]} ` +
-      `${result.failure?.retrying ? "I'll try again soon, or" : "I've stopped trying, but"} you can ` +
+      `${result.failure?.retrying ? retry : "I've stopped trying, but"} you can ` +
       `${result.clear ? "remove" : "change"} it yourself in Memory.`;
   } else {
     const went = whatWent({ ...result, markdown: result.markdown });

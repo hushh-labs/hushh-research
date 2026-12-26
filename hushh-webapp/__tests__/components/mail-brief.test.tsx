@@ -349,6 +349,14 @@ describe("honest states for the brief", () => {
     expect(screen.queryByText(/More messages match/)).toBeNull();
   });
 
+  it("never says that nothing changed while mail is still unread", () => {
+    const brief = briefOf([], [], 24);
+    brief.coverage.mayBePartial = true;
+    render(<MailBriefSections {...props({ brief: part(brief) })} />);
+    expect(screen.queryByText("No changes to report.")).toBeNull();
+    expect(screen.queryByText("No action found.")).toBeNull();
+  });
+
   it("says there is no recent mail to check when the mailbox window was empty", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([], [], 0)) })} />);
     expect(screen.getByText("No recent mail to check yet.")).toBeVisible();

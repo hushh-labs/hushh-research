@@ -5461,4 +5461,87 @@ describe("LocationImmersiveMap reported map defects", () => {
       animate: true,
     });
   });
+
+  it("opens consented Your Map centered on cached device position without snapping back to world view while GPS refreshes", async () => {
+    experienceHarness.demoMode = false;
+    platformHarness.native = false;
+    seedConsentedRenderer();
+    writeLocationWorkspaceMemory("test-user", {
+      myLocationPoint: {
+        latitude: 25.1833,
+        longitude: 75.8728,
+        accuracyM: 18,
+        capturedAt: "2026-12-25T12:00:00.000Z",
+        sourcePlatform: "web",
+      },
+      decryptedPoints: {},
+    });
+    // Fresh GPS is still slow/pending when the user enters Your Map.
+    serviceHarness.captureCurrentPosition.mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    serviceHarness.getMapState.mockResolvedValue({
+      markers: [],
+      preferences: { presenceMode: "ghost", rendererConsentVersion: "google-maps-renderer-v1" },
+    });
+
+    render(<LocationImmersiveMap />);
+    await waitFor(() => {
+      expect(screen.getByTestId("one-location-map")).toHaveAttribute(
+        "data-map-ready",
+        "true",
+      );
+    });
+
+    // Once server consent confirms, the cached device point centers the map
+    // immediately without waiting on a slow fresh GPS fix.
+    await waitFor(() => {
+      expect(mapHarness.map.setCamera).toHaveBeenCalledWith(
+        expect.objectContaining({
+          coordinate: { lat: 25.1833, lng: 75.8728 },
+        }),
+      );
+    });
+    // Resize while GPS is still pending must NOT snap the map back to neutral world view.
+    mapHarness.map.setCamera.mockClear();
+    fireEvent(window, new Event("resize"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    const neutralWorld = neutralWorldCamera({ width: 1440, height: 900 });
+    expect(mapHarness.map.setCamera).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        coordinate: neutralWorld.center,
+        zoom: neutralWorld.zoom,
+      }),
+    );
+  });
+
+  it("anchors the nearby legend below the measured header stack so it never collides with 56px controls or a 2-row phone Sharing row", async () => {
+    experienceHarness.demoMode = false;
+    experienceHarness.nearbyAvailable = true;
+    platformHarness.native = false;
+    seedConsentedRenderer();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.tagName === "CAPACITOR-GOOGLE-MAP") {
+        return { x: 0, y: 0, top: 0, left: 0, width: 390, height: 844, right: 390, bottom: 844, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.tagName === "HEADER") {
+        // Two-row mobile header: 16px safe top + 56px Row 1 + 8px gap + 32px Sharing row + 16px bottom padding = 128px.
+        return { x: 0, y: 0, top: 0, left: 0, width: 390, height: 128, right: 390, bottom: 128, toJSON: () => ({}) } as DOMRect;
+      }
+      return { x: 0, y: 0, top: 0, left: 0, width: 0, height: 0, right: 0, bottom: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    render(<LocationImmersiveMap surface="check-in" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("one-location-map")).toHaveAttribute("data-map-ready", "true");
+    });
+
+    fireEvent.click(screen.getByTestId("publish-nearby-search-area"));
+    const legend = await screen.findByTestId("one-location-nearby-search-area-legend");
+    await waitFor(() => {
+      expect(legend.style.top).toBe("128px");
+    });
+  });
 });

@@ -152,6 +152,7 @@ import {
   isForeignSmsSystemCircle,
   resolveOwnSmsSystemCircleId,
 } from "@/lib/one-location/system-circles";
+import { formatPublicInviteDisplayUrl } from "@/lib/one-location/public-invite-url";
 
 import {
   Avatar,
@@ -782,7 +783,6 @@ export type LocationHubViewModel = {
   sosActive: boolean;
   sosDispatchStatus?: SosDispatchStatus;
   sosBusy: boolean;
-  sosStartedAtLabel: string | null;
   sosEmergency: EmergencyInfo | null;
   sosEmergencyStatus: EmergencyNumberLookupStatus;
   onResolveSosLocation: (options?: { allowPermissionPrompt?: boolean }) => void;
@@ -5537,20 +5537,6 @@ const LOCATION_TEXT_CTA_CLASSNAME =
 const LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME =
   "ui-text-button-label inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-1 text-[14px] font-medium text-[color:var(--app-destructive)] transition-opacity hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60";
 
-function formatPublicLinkDisplay(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return "";
-  const viewMatch = trimmed.match(/^(https?:\/\/[^?#]+\/view\/)([^/?#]+)/i);
-  if (viewMatch) {
-    const prefix = viewMatch[1]!;
-    const slug = viewMatch[2]!;
-    const dotIndex = slug.indexOf(".");
-    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
-    return `${prefix}${visibleSlug}..`;
-  }
-  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
-}
-
 /** One active-link row: shared grouped row · title · subtitle · unified text CTAs. */
 function ActiveInviteLinkCard({
   subtitle,
@@ -5746,7 +5732,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
                     data-testid="one-location-links-live-url"
                     className="block truncate rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] font-medium text-[color:var(--app-accent)] underline-offset-2 hover:underline"
                   >
-                    {formatPublicLinkDisplay(vm.publicInviteUrl)}
+                    {formatPublicInviteDisplayUrl(vm.publicInviteUrl)}
                   </a>
                 </div>
               ) : null}

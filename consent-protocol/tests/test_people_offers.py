@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from google.adk.events import Event, EventActions
 
+from hushh_mcp.consent import token_signing
 from hushh_mcp.one_adk import (
     action_tools,
     email_draft_tool,
@@ -24,10 +30,11 @@ from hushh_mcp.one_adk.connector_continuation import (
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
 from hushh_mcp.one_adk.state_keys import STATE_VOICE_CONTEXT
-from hushh_mcp.services import pod_command_reads
+from hushh_mcp.services import pod_command_reads, pod_owner_feed_envelope
 from hushh_mcp.services.connect_person_ref import (
     TTL_SECONDS,
     ConnectRefError,
+    card_read,
     chat_digest,
     open_connect_person,
     seal_connect_person,
@@ -68,7 +75,17 @@ HUSSH = [
 
 @pytest.fixture
 def chat(monkeypatch):
-    """A typed chat whose people search runs the hub's own projection over synthetic people."""
+    """A typed chat whose people search is read, signed and sealed by the hub, then opened here.
+
+    Only the account rows are synthetic. Card details once vanished while the hub signed, and a
+    test that stopped before the signature never saw it.
+    """
+    seed = base64.b64encode(Ed25519PrivateKey.generate().private_bytes_raw()).decode()
+    monkeypatch.setenv("OWNER_FEED_ED25519_PRIVATE_KEY", seed)
+    monkeypatch.delenv("OWNER_FEED_ED25519_PUBLIC_KEYS", raising=False)
+    token_signing.reset_caches()
+    agent_key = X25519PrivateKey.generate()
+    bound = {"hushh_id": "ha1_synthetic", "pod_key_id": "pod-synthetic"}
     chat = Chat(monkeypatch)
     chat.hussh = [dict(row) for row in HUSSH]
 
@@ -85,10 +102,27 @@ def chat(monkeypatch):
             circles=SimpleNamespace(),
             location=SimpleNamespace(),
         )
-        value = reads._read("directory", options.query, "", 1, options.limit)
-        reads._chat, reads._query = options.reference, options.query
-        projection = reads._project("directory", value, 1, options.limit)
-        return {"projection": projection, "observations": reads.observations()}
+        projection = asyncio.run(reads.read(**options.model_dump()))
+        now_ms = int(time.time() * 1000)
+        signed = pod_owner_feed_envelope.sign_feed(
+            kind="command",
+            owner_id=owner,
+            hushh_id=bound["hushh_id"],
+            projection={"projection": projection, "observations": reads.observations()},
+            issued_at_ms=now_ms,
+        )
+        sealed = pod_owner_feed_envelope.seal_feed(
+            signed,
+            pod_public_key_raw=agent_key.public_key().public_bytes_raw(),
+            pod_key_id=bound["pod_key_id"],
+        )
+        return pod_owner_feed_envelope.open_feed(
+            json.loads(json.dumps(sealed)),
+            pod_private_key=agent_key,
+            kind="command",
+            now_ms=now_ms,
+            **bound,
+        )["projection"]
 
     monkeypatch.setattr(
         "hushh_mcp.services.pod_information_discovery.private_information_discovery",
@@ -99,7 +133,9 @@ def chat(monkeypatch):
     monkeypatch.setattr(
         action_tools, "_information_read_user_id", AsyncMock(return_value=("owner", None))
     )
-    return chat
+    chat.read = read
+    yield chat
+    token_signing.reset_caches()
 
 
 def cards(chat):
@@ -142,6 +178,56 @@ async def test_one_person_gets_a_card_with_public_facts_only(chat, ask):
     # The model reads names and public hints. No account, address or reference reaches it.
     assert result["profile_card"]["shown_for"] == ["Menasri Vale"]
     assert not private(result)
+
+
+async def test_a_card_that_could_not_be_made_is_never_claimed(chat, monkeypatch):
+    def refuse(**_kwargs):
+        raise ConnectRefError("no key")
+
+    monkeypatch.setattr(pod_command_reads, "seal_connect_person", refuse)
+    context = chat.context("connect with Menasri")
+    result = await action_tools.run_app_action(
+        "connect.send_request", {"person": "Menasri"}, context
+    )
+    # The person is still found, and One is told plainly that there is no card.
+    assert result["people"][0]["directory_matches"][0]["name"] == "Menasri Vale"
+    assert result["no_card_for"]["names"] == ["Menasri Vale"] and "profile_card" not in result
+    prepared = {people_offers.CONNECT_DIRECTIVE: chat.state[people_offers.CONNECT_DIRECTIVE]}
+    event = Event(author="one", invocation_id="t", actions=EventActions(state_delta=prepared))
+    sent = native_chat_output.encode_native_chat_output(event).decode()
+    assert '"app_action"' in sent and '"card_unavailable"' in sent
+    assert "client_directive" not in sent
+
+
+async def test_an_agent_built_before_card_details_gets_the_answer_it_knows(chat):
+    async def ask(reference):
+        command = {"kind": "directory", "query": "menasri", "reference": reference, "limit": 8}
+        return await asyncio.to_thread(chat.read, "command", "owner", command=command)
+
+    for reference in ("", CHAT):
+        read = await ask(reference)
+        [row] = read["projection"]["items"]
+        assert set(row) == {"reference", "name", "relationship", "role"}
+    read = await ask(card_read(CHAT))
+    [row] = read["projection"]["items"]
+    assert row["mutualConnections"] == 2 and row["connect"]["ref"].startswith("cp1.")
+
+
+async def test_an_address_and_a_profile_never_share_or_miss_a_number(chat, monkeypatch):
+    held = {"name": "Menasri", "email": "menasri@old.example", "source": "past_meeting"}
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.people_context.past_addresses",
+        AsyncMock(side_effect=lambda _c, _o, names: {name: [held] for name in names}),
+    )
+    fields = {name: "" for name in email_draft_tool._FIELD_LIMITS}
+    fields["recipient_names"] = "Menasri"
+    chat.state[STATE_EMAIL_DRAFT_ENVELOPE] = True
+    for said in ("email Menasri about lunch", "what were the choices for Menasri"):
+        result = await email_draft_tool.resolve_draft("owner", dict(fields), chat.context(said))
+        [person] = result["people"]
+        assert [row["number"] for row in person["past_addresses"]] == [1]
+        assert [row["number"] for row in person["directory_matches"]] == [2]
+        assert "old.example" not in json.dumps({**person, "past_addresses": []})
 
 
 async def test_a_waiting_request_is_shown_as_waiting(chat):
