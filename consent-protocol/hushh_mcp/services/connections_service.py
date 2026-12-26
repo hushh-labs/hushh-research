@@ -3297,15 +3297,14 @@ class ConnectionsService:
         *,
         direction: str,
         include_resolved: bool = False,
-        limit: int = 101,
+        limit: int | None = None,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         """List one participant's requests without exposing capability values.
 
-        The default remains the existing pending-inbox behavior. The consent
-        review surface can opt into the bounded lifecycle history so it can
-        render an explicit proposal as pending, active, or previous without
-        falling back to advisor/investor relationship metadata.
+        Consent Center needs the full history, including pending requests
+        older than any resolved page. PostgreSQL LIMIT NULL keeps that read
+        complete. Chat and paged routes pass an explicit bound.
         """
         user_id = (user_id or "").strip()
         if direction == "incoming":
@@ -3344,7 +3343,11 @@ class ConnectionsService:
             ORDER BY cr.created_at DESC, cr.id DESC
             LIMIT :limit OFFSET :offset
             """,  # nosec B608
-            {"user_id": user_id, "limit": max(1, min(201, limit)), "offset": max(0, offset)},
+            {
+                "user_id": user_id,
+                "limit": None if limit is None else max(1, min(201, limit)),
+                "offset": max(0, offset),
+            },
         )
         scopes: dict[str, list[dict[str, Any]]] = {}
         if rows:

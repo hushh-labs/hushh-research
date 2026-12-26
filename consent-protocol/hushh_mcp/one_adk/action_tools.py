@@ -1586,7 +1586,9 @@ async def _execute_backend_direct_mutation(
             # request id resolves, so matching against connections here would
             # silently answer the wrong question (only settled connections,
             # never pending outgoing asks). List outgoing requests instead.
-            outgoing = connections_service.list_requests(user_id=user_id, direction="outgoing")
+            outgoing = connections_service.list_requests(
+                user_id=user_id, direction="outgoing", limit=101
+            )
             if len(outgoing) > 100:
                 raise ConnectionsError("INCOMPLETE_REQUEST_LIST", "Please narrow the search.")
             name_of = lambda r: str(r.get("counterpartDisplayName") or "")  # noqa: E731
@@ -1638,7 +1640,9 @@ async def _execute_backend_direct_mutation(
         # here too, matching against settled connections would silently
         # answer the wrong question for a request that has not been
         # accepted yet.
-        incoming = connections_service.list_requests(user_id=user_id, direction="incoming")
+        incoming = connections_service.list_requests(
+            user_id=user_id, direction="incoming", limit=101
+        )
         if len(incoming) > 100:
             raise ConnectionsError("INCOMPLETE_REQUEST_LIST", "Please narrow the search.")
         name_of = lambda r: str(r.get("counterpartDisplayName") or "")  # noqa: E731
@@ -5469,7 +5473,9 @@ async def list_pending_connection_requests(
         result = await _read_tool_result(
             "your pending connection requests",
             "requests",
-            lambda: ConnectionsService().list_requests(user_id=user_id, direction=direction),
+            lambda: ConnectionsService().list_requests(
+                user_id=user_id, direction=direction, limit=101
+            ),
         )
     if result.get("status") == "ok":
         # No photo/masked-contact field on a connection-request row (see

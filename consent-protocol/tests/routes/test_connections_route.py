@@ -475,7 +475,9 @@ def test_request_page_never_claims_a_partial_page_is_complete():
         assert response.status_code == 200
         assert len(response.json()["items"]) == 100
         assert response.json()["hasMore"] is True
-        service.list_requests.assert_called_once_with("user-a", direction="outgoing", offset=100)
+        service.list_requests.assert_called_once_with(
+            "user-a", direction="outgoing", limit=101, offset=100
+        )
 
 
 def test_timed_out_admission_does_not_mutate():
@@ -505,3 +507,20 @@ def test_pending_card_lookup_is_an_owner_scoped_uncached_read():
             "user-a", chat=chat_digest("chat"), write=False
         )
         service.pending_from_ref.assert_called_once_with("user-a", "sealed", "chat")
+
+
+@pytest.mark.asyncio
+async def test_bounded_connection_route_uses_anyio_and_propagates_the_deadline():
+    import anyio.to_thread
+
+    from api.routes.one.connections import _bounded
+    from hushh_mcp.services.connection_budget import deadline
+
+    @_bounded
+    def read(*, value):
+        return value, deadline.get()
+
+    with patch("anyio.to_thread.run_sync", wraps=anyio.to_thread.run_sync) as worker:
+        value, expires = await read(value="ok")
+    assert value == "ok" and expires is not None and deadline.get() is None
+    assert worker.call_args.kwargs["abandon_on_cancel"] is True

@@ -1001,6 +1001,7 @@
     ],
     "connection_request_budgets": [
       "bucket",
+      "user_id",
       "window_start",
       "used"
     ],

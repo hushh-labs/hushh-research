@@ -3687,7 +3687,11 @@ def test_connection_budget_enforces_both_windows_with_no_local_fallback():
     with pytest.raises(ConnectionsError) as limited:
         admit(db, "owner", "chat", "write")
     assert limited.value.status_code == 429
-    assert "owner" not in db.calls[0][1].values()
+    params = db.calls[0][1]
+    assert params["user_id"] == "owner"
+    assert params["owner"] != params["chat"]
+    for key in ("owner", "chat"):
+        assert len(bytes.fromhex(params[key])) == 32
     with pytest.raises(ConnectionsError) as unavailable:
         admit(db, "owner", "chat", "read")
     assert unavailable.value.status_code == 503
@@ -3720,3 +3724,33 @@ def test_expired_connection_worker_cannot_start_a_write():
             database.assert_not_called()
     finally:
         deadline.reset(token)
+
+
+def test_consent_history_keeps_an_older_pending_request_after_101_resolutions():
+    history = [{"id": str(i), "status": "accepted"} for i in range(101)]
+    history.append({"id": "older", "status": "pending"})
+
+    def query(sql, params):
+        if "FROM connection_requests" in sql:
+            return history[: params["limit"]]
+        assert "older" in params["ids"]
+        return [{"connection_request_id": "older", "scope_handle": "profile"}]
+
+    service = _svc()
+    with patch.object(service, "_execute_many", side_effect=query):
+        rows = service.list_requests("owner", direction="incoming", include_resolved=True)
+    assert [(row["id"], len(row["scopes"])) for row in rows if row["status"] == "pending"] == [
+        ("older", 1)
+    ]
+
+
+@pytest.mark.parametrize(("operation", "cap"), [("read", 120), ("write", 30)])
+def test_standalone_connect_charges_only_the_owner(operation, cap):
+    from hushh_mcp.services.connection_budget import admit
+
+    db = _RecordingDB([[{"used": count, "is_owner": True}] for count in (cap, cap + 1)])
+    admit(db, "owner", "", operation)
+    assert db.calls[0][1]["chat"] is None
+    with pytest.raises(ConnectionsError) as limited:
+        admit(db, "owner", "", operation)
+    assert limited.value.status_code == 429

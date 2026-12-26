@@ -5002,7 +5002,11 @@ class TestBackendDirectConnectionReadTools:
         ):
             result = await list_pending_connection_requests(_tool_context(state))
         assert result["status"] == "ok"
-        assert requests_mock.call_args.kwargs == {"user_id": "user_1", "direction": "incoming"}
+        assert requests_mock.call_args.kwargs == {
+            "user_id": "user_1",
+            "direction": "incoming",
+            "limit": 101,
+        }
 
     @pytest.mark.asyncio
     async def test_list_pending_connection_requests_accepts_outgoing(self):
@@ -5015,7 +5019,11 @@ class TestBackendDirectConnectionReadTools:
         ):
             result = await list_pending_connection_requests(_tool_context(state), "outgoing")
         assert result["status"] == "ok"
-        assert requests_mock.call_args.kwargs == {"user_id": "user_1", "direction": "outgoing"}
+        assert requests_mock.call_args.kwargs == {
+            "user_id": "user_1",
+            "direction": "outgoing",
+            "limit": 101,
+        }
 
     @pytest.mark.asyncio
     async def test_list_pending_connection_requests_parks_a_trace_with_a_direction_matched_heading(

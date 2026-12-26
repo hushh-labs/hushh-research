@@ -428,9 +428,9 @@ class FakeConnectionsService:
     def list_connections(self, user_id: str):
         return [dict(r) for r in self.connections]
 
-    def list_requests(self, user_id: str, direction: str = "incoming"):
+    def list_requests(self, user_id: str, direction: str = "incoming", *, limit: int | None = None):
         rows = self.incoming if direction == "incoming" else self.outgoing
-        return [dict(r) for r in rows]
+        return [dict(r) for r in rows[:limit]]
 
     def search_directory(
         self,

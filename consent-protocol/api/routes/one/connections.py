@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from functools import wraps
+from functools import partial, wraps
 from time import monotonic
 from typing import Any, Literal
 from uuid import UUID
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool, model_validator, validator
@@ -44,7 +45,12 @@ def _bounded(function):
 
         token = deadline.set(monotonic() + 7)
         try:
-            return await asyncio.wait_for(asyncio.to_thread(function, *args, **kwargs), 8)
+            return await asyncio.wait_for(
+                anyio.to_thread.run_sync(
+                    partial(function, *args, **kwargs), abandon_on_cancel=True
+                ),
+                8,
+            )
         except TimeoutError:
             raise HTTPException(504, "Check the request and try again.") from None
         finally:
@@ -518,7 +524,7 @@ def list_connection_requests(
 ):
     try:
         rows = _admitted(firebase_uid, chat, write=False).list_requests(
-            firebase_uid, direction=direction, offset=offset
+            firebase_uid, direction=direction, limit=101, offset=offset
         )
         return {"items": rows[:100], "hasMore": len(rows) > 100}
     except Exception as exc:  # noqa: BLE001

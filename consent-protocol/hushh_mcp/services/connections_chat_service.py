@@ -322,7 +322,8 @@ class ConnectionsChatService:
         def list_pending_requests(direction: str = "incoming") -> dict:
             """Read pending incoming or outgoing requests. Use returned request ids for proposals."""
             direction = "outgoing" if str(direction).lower() == "outgoing" else "incoming"
-            return {"items": service.list_requests(user_id, direction=direction)}
+            rows = service.list_requests(user_id, direction=direction, limit=101)
+            return {"items": rows[:100], "hasMore": len(rows) > 100}
 
         def find_people(query: str) -> dict:
             """Search the owner directory by name. Resolve a real person before proposing a request; ambiguous names require request_person_choice."""
