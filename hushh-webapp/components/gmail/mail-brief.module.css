@@ -168,14 +168,10 @@
 .section { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; }
 .head .link { white-space: nowrap; }
-.titled { display: grid; min-width: 0; justify-items: start; }
-/* Whose mail this is, under the heading: a line of text inside a full touch target. */
-.mailbox { position: relative; display: inline-flex; max-width: min(60vw, 280px); align-items: center; gap: 4px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; cursor: pointer; }
-.mailbox::after { position: absolute; inset: -4px -12px -22px; content: ""; }
-.mailbox span { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
-.mailbox svg { flex: none; width: 12px; height: 12px; }
-.mailbox:disabled { opacity: 0.6; cursor: default; }
-.mailbox:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+/* Whose mail this is, in the top bar. On a phone it leaves room for the back button and the name of the screen. */
+.mailbox.mailbox { font-size: var(--one-type-label-size, 14px); line-height: 20px; }
+.mailbox > .address { font-weight: inherit; line-height: inherit; }
+@media (max-width: 620px) { .mailbox.mailbox { max-width: min(220px, calc(100vw - 184px)); } }
 /* A list drawn while the first check still runs has the space of a full one, so what is found next moves nothing.
    A full list: five 57px rows and the line under them, or four cards with a title of two lines. */
 .section { --full: 331px; }
@@ -578,7 +574,6 @@
 }
 
 .brief button { min-height: 44px; }
-.brief .mailbox { min-height: 0; }
 .brief .h2 {--foundation-title2-size:16px;font-size:16px;line-height:22px}
 .brief .cardTitle {--foundation-title3-size:14px;--foundation-title3-line:20px;font-size:14px;line-height:20px;--foundation-headline-size:14px;font-weight:600}
 .brief .fact, .brief .link {font-size:12px;line-height:18px}

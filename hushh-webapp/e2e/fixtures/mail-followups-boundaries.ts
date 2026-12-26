@@ -125,6 +125,7 @@ async function change(task: TodoItem, to: Partial<TodoItem>) {
   return { success: true };
 }
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
+export const readTodoListState = () => ({ tasks: [] });
 export const TodoListPkmService = {
   load: async () => ({ tasks }),
   // The Tasks soft delete: the row stays as a tombstone and every reader leaves it out.

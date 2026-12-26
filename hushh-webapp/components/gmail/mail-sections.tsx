@@ -52,7 +52,8 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
   onCheck?: () => void;
 }) {
   const [banner] = useMailBanner();
-  const mailboxes = useMailboxMenu(unreadIn);
+  const all = useMailboxMenu(unreadIn);
+  const mailboxes = all?.several ? all : null;
   const only = mailboxes?.narrowed ? mailboxes.label : null;
   const Open = value ? ICONS[value] : Search;
   const label = inboxMenu.find((list) => list.value === value)?.label ?? "Results";
