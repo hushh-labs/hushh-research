@@ -512,6 +512,37 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
   });
 
+  it("retains Change time and Add reminder actions on dated non-buying drafts", () => {
+    const onAnswer = vi.fn();
+    render(
+      <ChatGoalDraft
+        plan={{
+          title: "Save for watch",
+          outcome: "Save 10,000 rupees by next month",
+          category: "Money & Finance",
+          targetDate: "2027-01-25",
+          taskIds: [],
+          steps: ["Set aside 2,500 rupees weekly"],
+        }}
+        controls={{
+          selection: "",
+          disabled: false,
+          choose: vi.fn(),
+          onAnswer,
+          save: vi.fn(),
+          edit: vi.fn(),
+          error: null,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Jan 25, 2027")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change time" }));
+    expect(onAnswer).toHaveBeenCalledWith("Change the target date for Save for watch.");
+    fireEvent.click(screen.getByRole("button", { name: "Add reminder" }));
+    expect(onAnswer).toHaveBeenCalledWith("Add a reminder for Save for watch.");
+  });
+
   function renderIntake(title: string, props: Partial<Parameters<typeof GoalsIntakeSheet>[0]> = {}) {
     const onSave = vi.fn();
     const all = { open: true, existingGoals: [], saving: false, onSave, onClose: vi.fn(), ...props };

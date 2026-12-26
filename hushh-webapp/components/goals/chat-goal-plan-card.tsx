@@ -50,7 +50,7 @@ export function ChatGoalDraft({ plan, controls }: {
     <section
       aria-label={controls ? "Draft goal" : "Earlier goal draft"}
       data-one-type-scale="16-14-12"
-      className="my-3 max-w-xl space-y-3 rounded-[20px] border border-border/75 bg-card/95 p-4 shadow-sm"
+      className="my-3 max-w-xl space-y-3 rounded-[24px] border border-border/75 bg-card/95 p-4 shadow-sm"
     >
       <div className="min-w-0 space-y-1.5 break-words">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -86,7 +86,7 @@ export function ChatGoalDraft({ plan, controls }: {
       {(!approaches || controls?.selection) && hasStages && stages ? (
         <div aria-label="Goal stages" className="space-y-2.5">
           {stages.map((stage, stageIndex) => (
-            <div key={`${stage.name}-${stageIndex}`} className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+            <div key={`${stage.name}-${stageIndex}`} className="rounded-[8px] border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
               <p data-one-type-role="caption" className="text-one-caption font-semibold text-foreground/90">
                 {`Stage ${stageIndex + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
               </p>
@@ -104,7 +104,7 @@ export function ChatGoalDraft({ plan, controls }: {
           ))}
         </div>
       ) : (!approaches || controls?.selection) && Boolean(plan.steps?.length) ? (
-        <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+        <div className="rounded-[8px] border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
           <p data-one-type-role="caption" className="text-one-caption font-semibold text-foreground/90">Plan steps</p>
           <ul aria-label="Proposed tasks" className="mt-1.5 space-y-1.5 text-one-body">
             {plan.steps?.map(step => (
@@ -155,6 +155,27 @@ export function ChatGoalDraft({ plan, controls }: {
             >
               Compare prices now
             </Button>
+          ) : plan.targetDate && onAnswer ? (
+            <>
+              <Button
+                type="button"
+                variant="plain"
+                className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                disabled={disabled}
+                onClick={() => onAnswer(`Change the target date for ${plan.title}.`)}
+              >
+                Change time
+              </Button>
+              <Button
+                type="button"
+                variant="plain"
+                className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                disabled={disabled}
+                onClick={() => onAnswer(`Add a reminder for ${plan.title}.`)}
+              >
+                Add reminder
+              </Button>
+            </>
           ) : null}
           <Button
             type="button"

@@ -38,11 +38,15 @@ function itemDetail(item: SavedItem): string | null {
 function GoalProgress({
   goal,
   tasks,
+  busy = false,
   nested = false,
+  onCompleteStep,
 }: {
   goal: Goal;
   tasks: TodoItem[];
+  busy?: boolean;
   nested?: boolean;
+  onCompleteStep?: (task: TodoItem) => void;
 }) {
   // Keep plan order even when the task store sorts by the last edit.
   const byId = new Map(tasks.filter(task => task.status !== "deleted").map(task => [task.id, task]));
@@ -70,7 +74,8 @@ function GoalProgress({
     }
   }
   const progressPct = linked.length > 0 ? Math.round((done / linked.length) * 100) : 0;
-  const stepContainerRadius = nested ? "rounded-[6px]" : "rounded-[14px]";
+  // Concentric geometry: outer 24px - 16px inset = 8px; nested 14px - 12px inset = 6px.
+  const stepContainerRadius = nested ? "rounded-[6px]" : "rounded-[8px]";
   return (
     <div className="space-y-3 text-one-body">
       <div className="space-y-1.5">
@@ -110,34 +115,46 @@ function GoalProgress({
               const isNext = task === next;
               const isDone = task.status === "done";
               return (
-                <li key={task.id} className="flex items-start gap-2.5 leading-snug">
-                  <span
-                    aria-hidden="true"
-                    className={
-                      isDone
-                        ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
-                        : isNext
+                <li key={task.id} className="flex items-center justify-between gap-3 leading-snug">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className={
+                        isNext
                           ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[11px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
                           : "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[11px] font-semibold text-muted-foreground"
-                    }
-                  >
-                    {isDone ? "✓" : index + 1}
-                  </span>
-                  <div className="min-w-0 flex-1 break-words">
-                    {isNext ? (
-                      <span className="mr-1.5 inline-flex items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 align-middle text-[11px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
-                        Next
-                      </span>
-                    ) : null}
-                    <span className={isDone ? "text-muted-foreground line-through" : "text-foreground"}>
-                      {task.title}
+                      }
+                    >
+                      {index + 1}
                     </span>
-                    {isDone ? (
-                      <span className="ml-1.5 inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 align-middle text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                        Done
+                    <div className="min-w-0 flex-1 break-words">
+                      {isNext ? (
+                        <span className="mr-1.5 inline-flex items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 align-middle text-[11px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                          Next
+                        </span>
+                      ) : null}
+                      <span className={isDone ? "text-muted-foreground" : "text-foreground"}>
+                        {task.title}
                       </span>
-                    ) : null}
+                    </div>
                   </div>
+                  {isDone ? (
+                    <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                      Done
+                    </span>
+                  ) : goal.status === "active" && onCompleteStep ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="plain"
+                      disabled={busy}
+                      aria-label={`Done: ${task.title}`}
+                      className="h-8 min-h-8 shrink-0 rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-xs hover:bg-muted"
+                      onClick={() => onCompleteStep(task)}
+                    >
+                      Done
+                    </Button>
+                  ) : null}
                 </li>
               );
             })}
@@ -302,6 +319,21 @@ export function ChatSavedGoalsCard({
     }), "Goal marked complete.", item.id);
   }
 
+  function completeLinkedStep(goalId: string, task: TodoItem) {
+    void confirm(
+      () =>
+        TodoListPkmService.setStatus({
+          ...credentials,
+          isCurrent,
+          task,
+          expectedRevision: task.revision,
+          status: "done",
+        }),
+      `Step completed: ${task.title}.`,
+      goalId,
+    );
+  }
+
   const items = offer.target === "goal" ? workspace?.goals : workspace?.tasks;
   const terms = query.trim().toLocaleLowerCase().split(/\s+/u);
   // Receipt IDs come only from this client's verified save, never the model.
@@ -348,7 +380,7 @@ export function ChatSavedGoalsCard({
     <section
       aria-label={heading}
       data-one-type-scale="16-14-12"
-      className="my-3 max-w-xl space-y-3 rounded-[20px] border border-border/75 bg-card/95 p-4 shadow-sm"
+      className="my-3 max-w-xl space-y-3 rounded-[24px] border border-border/75 bg-card/95 p-4 shadow-sm"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h3 data-one-type-role="title" className="min-w-0 flex-1 break-words text-one-title font-semibold tracking-tight text-foreground">
@@ -402,11 +434,13 @@ export function ChatSavedGoalsCard({
                   <GoalProgress
                     goal={selected}
                     tasks={workspace?.tasks ?? []}
+                    busy={controlsDisabled}
+                    onCompleteStep={(task) => completeLinkedStep(selected.id, task)}
                   />
                 </>
               )}
               {linkedGoal && (
-                <div className="space-y-2 rounded-[14px] border border-border/65 bg-background/60 p-3">
+                <div className="space-y-2 rounded-[8px] border border-border/65 bg-background/60 p-3">
                   <p data-one-type-role="label" className="text-one-label font-medium text-foreground">{linkedGoal.title}</p>
                   <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} nested />
                 </div>
