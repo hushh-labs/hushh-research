@@ -10,6 +10,7 @@ import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments
 import { draftAge } from "@/lib/mail/mail-card-record";
 import type { FollowupMailbox, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 import { holdSend, isHeld, keepForSending, reopened, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, greetingDoubt } from "@/lib/mail/mail-send-doubts";
@@ -547,6 +548,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         after = { subject: words.subject.trim() ? words.subject : answer.subject, body: answer.body };
       }
       signal.throwIfAborted();
+      // An empty greeting gets the name of the one person this goes to, or goes.
+      const [reader, ...more] = sentTo.split(",").filter(Boolean);
+      const greet = (body: string) => namedGreeting(body, reader && !more.length ? known.at(reader) : undefined);
+      after = { ...after, body: greet(after.body) };
+      suggestions = suggestions.map((item) => ({ ...item, body: greet(item.body) }));
       // Written again without a change in between: Undo still goes back to the owner's own words.
       const again = written && written.after.body === words.body && written.after.subject === words.subject;
       setWritten({ before: again ? written.before : words, after, people: sentTo, notes, suggestions });

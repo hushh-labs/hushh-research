@@ -529,12 +529,24 @@ describe("Write it for me", () => {
     type("Subject", "Hall");
     type("What should this email say?", "Ask if the hall is free");
     fireEvent.click(button("Write it"));
-    await waitFor(() => expect(field("Message")).toHaveValue("Hi,\n\nIs the hall free?"));
+    await waitFor(() => expect(field("Message")).toHaveValue("Is the hall free?"));
     expect(delivery.draft.mock.calls[0]![0]).toMatchObject({ instruction: "Ask if the hall is free\n\nSubject: Hall", plain: { signer: "Sam Rivera" } });
     expect(field("Subject")).toHaveValue("Hall");
     expect(field("To")).toHaveValue("");
     expect(screen.getByText("The time is not stated.")).toBeVisible();
   });
+});
+
+it("greets the one person a new email goes to by name", async () => {
+  inbox.page.mockResolvedValue({ items: [{ sender: "Alex Example", sender_address: "alex.example@example.com" }] });
+  delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Hall", body: "Hello,\n\nIs the hall free?", missingDetails: [] });
+  show(fresh);
+  type("To", "alex");
+  fireEvent.click(await screen.findByRole("option", { name: /^Alex Example/ }));
+  fireEvent.click(button("Write it for me"));
+  type("What should this email say?", "Ask if the hall is free");
+  fireEvent.click(button("Write it"));
+  await waitFor(() => expect(field("Message")).toHaveValue("Hello Alex,\n\nIs the hall free?"));
 });
 
 describe("a new email", () => {
