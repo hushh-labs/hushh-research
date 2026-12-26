@@ -45,16 +45,17 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   (an address, **All mailboxes** or **2 mailboxes**). With several, it opens the same switches. Any mix can be
   on and one always is. **Add account** is under them while fewer than three are connected. Mail follows each switch at once and the menu stays open. What was already read
   is not asked for again. A long address is shortened before the @. The Inbox's menu button is blue while one is off.
-- The month's total in **Receipts** has **View recurring costs** above **See the math**. Each opens a
+- The month's total in **Receipts** has **View recurring costs** above **See what’s counted**. Each opens a
   window, so the emails stay right under the total. The total says **Some receipts weren’t read.** when
-  that is so. How many receipts are in it, and which are unclear, is in **See the math**.
+  that is so. With receipts that are not in the sum the button says **See why 3 aren’t counted**, and they come first
+  in its window. A month with only those says **3 receipts, none counted**, never that there is nothing.
 - **Recurring costs** lists payments that repeat at one shop, found by fixed rules in the past year of
   receipts, with no AI call. An arrow and the difference say when a payment went up. The color changes
   above 20% over its usual amount, and those come first. A payment opens its past payments and **Not
-  recurring**, which moves it to **Taken off** under the others with **Undo**. One lists the same payments in private
+  recurring**, which moves it to a **Not recurring** list under the others with **Undo**. One lists the same payments in private
   chat. A next date is an estimate. Nothing is paid or cancelled here.
 - **Add a cost** in the same window keeps a payment that sends no receipt. It counts in the total once its day has
-  come, on its own line in **See the math**. A receipt for the same payment is counted instead of it. When only the
+  come, on its own line in the window behind the total. A receipt for the same payment is counted instead of it. When only the
   amount matches, **Same payment** or **Count both** is asked, and it is not counted until then. A change or a removal
   leaves earlier months as they were.
 - A recurring payment has **Remind me**, one reminder kept with the others on Overview, and **Change date**.

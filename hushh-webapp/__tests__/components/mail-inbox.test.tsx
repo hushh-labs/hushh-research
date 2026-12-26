@@ -323,7 +323,7 @@ describe("Places in Mail", () => {
       const now = new Date();
       for (let back = 1; back <= 11; back++) {
         fireEvent.click(go("Previous month"));
-        await waitFor(() => expect(total()).toHaveTextContent(/spendingNothing$/));
+        await waitFor(() => expect(total()).toHaveTextContent(/spendingNo payments found$/));
         const [, since, , before] = mail.receiptsSince.mock.lastCall!;
         expect([since, before]).toEqual([new Date(now.getFullYear(), now.getMonth() - back, 1), new Date(now.getFullYear(), now.getMonth() - back + 1, 1)]);
       }
@@ -349,7 +349,7 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "45.00" }], counted: 3, not_counted: 2, partial: false, rows: [
         row("Cafe", "5.00", 9), row("Books", "50.00", 3, { emails: 2 }), row("Lamp", "-10.00", 6), row("Studio", null, 7, { not_counted: "amount" }), row("Hotel", "80.00", 8, { not_counted: "cancelled" })] });
       render(<Sections start="receipts" />);
-      fireEvent.click(await screen.findByRole("button", { name: "See the math" }));
+      fireEvent.click(await screen.findByRole("button", { name: "See why 2 aren’t counted" }));
       const math = await screen.findByRole("dialog", { name: `${month} spending` });
       expect(within(math).getByLabelText("How it adds up")).toHaveTextContent("2 purchases$551 refund−$10Total$45");
       const shops = (name: string) => within(within(math).getByRole("list", { name })).getAllByRole("button").map((button) => button.querySelector("b")!.textContent);
@@ -367,7 +367,7 @@ describe("Places in Mail", () => {
       // The email opens in the same window, and going back finds the same order.
       expect(within(math).getByRole("heading", { name: "Mail from Lamp" })).toBeVisible();
       expect(within(math).getByLabelText("How it adds up")).not.toBeVisible();
-      fireEvent.click(within(math).getByRole("button", { name: "Back to the math" }));
+      fireEvent.click(within(math).getByRole("button", { name: "Back to the list" }));
       expect(within(math).getByRole("button", { name: "Sort: Oldest. Change" })).toBeVisible();
       await waitFor(() => expect(within(math).getByRole("button", { name: /Lamp/ })).toHaveFocus());
     });
@@ -380,7 +380,7 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "15.00" }], counted: 2, not_counted: 0, partial: false, rows: [row("Cafe", "5.00"), row("Lamp", "10.00")] });
       const answers = { read: vi.fn(async () => ({})), save: vi.fn(async () => undefined) };
       render(<Sections start="receipts" answers={answers} />);
-      fireEvent.click(await screen.findByRole("button", { name: "See the math" }));
+      fireEvent.click(await screen.findByRole("button", { name: "See what’s counted" }));
       const math = await screen.findByRole("dialog", { name: `${month} spending` });
       fireEvent.click(within(math).getByRole("button", { name: /Lamp/ }));
       fireEvent.click(within(math).getByRole("button", { name: "Remove this cost" }));
@@ -402,7 +402,7 @@ describe("Places in Mail", () => {
       const answers = { read: vi.fn(async () => ({ "Hotel-source-reference": { paid: false, money: null, at: new Date().toISOString() } })), save: vi.fn(async () => undefined) };
       render(<Sections start="receipts" answers={answers} />);
       await waitFor(() => expect(total()).toHaveTextContent("$10"));
-      fireEvent.click(screen.getByRole("button", { name: "See the math" }));
+      fireEvent.click(screen.getByRole("button", { name: "See why 2 aren’t counted" }));
       const math = await screen.findByRole("dialog");
       const ask = (shop: string) => within(within(math).getByRole("group", { name: `${shop}, Mail from ${shop}` }));
       const sum = () => within(math).getByLabelText("How it adds up");
@@ -453,7 +453,7 @@ describe("Places in Mail", () => {
       expect(screen.queryByText(/\$9/)).toBeNull();
       mail.receiptsSince.mockResolvedValue({ net: [], counted: 0, not_counted: 0, partial: false, rows: [] });
       fireEvent.click(within(alert.parentElement!).getByRole("button", { name: "Try again" }));
-      await waitFor(() => expect(total()).toHaveTextContent("Nothing yet"));
+      await waitFor(() => expect(total()).toHaveTextContent("No payments found"));
     });
 
     it("says nothing about a total an older agent cannot give", async () => {
