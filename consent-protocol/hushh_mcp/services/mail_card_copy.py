@@ -27,6 +27,7 @@ _AMOUNT = re.compile(
     rf"(?<![\w$€£₹])(?:{_CURRENCY_BEFORE}\s?{_FIGURE}|{_FIGURE}\s?(?:usd|inr|eur|gbp|aed|dollars|rupees))(?![\w])",
     re.IGNORECASE,
 )
+_ADDRESS = re.compile(r"[^\s@]+@[^\s@]+")
 _DIGITS = re.compile(r"\d+(?:\.\d+)?")
 
 # Words that make a sentence true only on the day it was written. A brief is read days later, so a
@@ -342,7 +343,12 @@ def compose_summary(
 
 def compose_reason(*, person: str, kind: str, asked_on: date, due_label: str | None) -> str:
     """A reason with absolute dates only, for when the model's says "today" or "overdue"."""
-    who = " ".join(without_honorific(person).split())[:40] or "Someone"
+    # Chat hides an address as "an email address", which names nobody.
+    who = (
+        "The sender"
+        if _ADDRESS.fullmatch(person.strip())
+        else " ".join(without_honorific(person).split())[:40] or "Someone"
+    )
     verb = "promised you this" if kind == "follow_up" else "asked you this"
     line = f"{who} {verb} on {day_label(asked_on)}."
     if due_label:
@@ -442,6 +448,10 @@ def _finish_one(row: dict[str, Any], *, person: str) -> dict[str, Any]:
         if isinstance(rows, list) and rows and isinstance(rows[0], dict)
         else None
     )
+    # A reason saved before may still open with the sender's address.
+    opening, _, rest = reason.partition(" ")
+    if rest and _ADDRESS.fullmatch(person.strip()) and person.strip().startswith(opening):
+        out["reason"] = f"The sender {rest}"
     if asked is not None and has_relative_day(reason):
         out["reason"] = compose_reason(person=person, kind=kind, asked_on=asked, due_label=label)
     return out

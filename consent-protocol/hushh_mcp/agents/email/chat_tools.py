@@ -87,6 +87,11 @@ _HARD_NEEDS_REPLY_ERROR_CODES = frozenset(
         "invalid_argument",
     }
 )
+_NOTHING_WAITING_NOTE = (
+    "Checked up to 25 recent inbox conversations per mailbox, from the last 30 days, without "
+    "Gmail's Promotions, Social, Updates and Forums. In none of them is a person's message the "
+    "latest. Say that much, not that nothing is pending."
+)
 _NEEDS_REPLY_FALLBACK_NOTE = (
     "Checked recent inbox messages for emails likely waiting on your reply; "
     "open a thread to confirm whether you have already responded."
@@ -1322,7 +1327,11 @@ async def gmail_read_thread(
     referring to messages already returned in this conversation — the server
     resolves exact provider IDs securely from ``STATE_MAIL_READ_OFFER``.
     Use ``query`` when starting a direct thread read without a prior list.
-    Pass ``include_headers=True`` to inspect full email metadata, attachment
+    ``to`` and ``cc`` say who each message was sent to, and a request belongs to
+    the people it names: never give someone else's task to the owner. ``draft``
+    marks a message that was never sent. Answer first in a sentence or two, give
+    each email its link and time, and mention left-out mail once, only when
+    ``coverage`` says so. Pass ``include_headers=True`` to inspect full email metadata, attachment
     sizes/MIME types, ``List-Unsubscribe``, SPF/DKIM/DMARC authentication,
     Reply-To/Return-Path fraud checks, and TLS/S-MIME encryption headers.
     """
@@ -1413,6 +1422,7 @@ async def gmail_read_thread(
                     mailbox=offer.mailbox,
                     whole_thread=bool(whole_thread),
                     include_headers=bool(include_headers),
+                    long_thread=True,
                 )
             except GmailMetadataError as exc:
                 return _error_payload(
@@ -1543,6 +1553,7 @@ async def gmail_read_thread(
             mailbox=target_mailbox if pinned else "inbox",
             whole_thread=bool(whole_thread),
             include_headers=bool(include_headers),
+            long_thread=True,
         )
     except GmailMetadataError as exc:
         return _error_payload(exc.code, tool_context)
@@ -1583,9 +1594,11 @@ async def gmail_read_thread(
     return out_payload
 
 
+# Gmail's own purchase label, or money words in the subject. In the body, those words match most
+# newsletters, which used up the scan limit within a few weeks of mail.
 _DEFAULT_RECEIPT_QUERY = (
-    "(receipt OR invoice OR bill OR payment OR paid OR refund OR order OR "
-    "transaction OR charged OR debited OR subscription OR booking OR statement) "
+    "{category:purchases subject:(receipt OR invoice OR bill OR payment OR paid OR refund OR order OR "
+    "purchase OR transaction OR charged OR debited OR subscription OR booking OR statement)} "
     "-in:spam -in:trash"
 )
 _INVOICE_FOCUSED_QUERY = (
@@ -1737,7 +1750,7 @@ async def gmail_scan_receipts(
                 max_pages=max_pages,
                 max_messages=max_messages,
                 hydrate_selector=needs_hydration,
-                max_body_hydrations=35,
+                max_body_hydrations=120,
             )
             resolved_primary = resolve_owner_gmail_address(user_id) or primary_email_hint
             if resolved_primary:
@@ -1809,7 +1822,7 @@ async def gmail_scan_receipts(
                     max_pages=max_pages,
                     max_messages=max_messages,
                     hydrate_selector=needs_hydration,
-                    max_body_hydrations=35,
+                    max_body_hydrations=120,
                 )
                 for _, _, r in extra_tasks
             ),
@@ -1940,15 +1953,24 @@ async def gmail_scan_receipts(
         )
 
     summary = aggregate_receipt_scan(extracted_records)
+
     # Keep tool output comfortably bounded while preserving exact server-computed totals
-    compact_items = [
-        {
-            k: v
-            for k, v in item.items()
-            if k not in {"needs_body_hydration", "amount_quote"} and v not in (None, [], "")
-        }
-        for item in summary["items"][:60]
-    ]
+    def compact(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # A quarter of receipts goes to the model at once, so each fact is sent one time.
+        shown = ("source_ref", "kind", "merchant", "subject", "date_local", "amount", "currency")
+        shown += ("payment_method", "due_date", "tax_amount", "attachments", "amount_candidates")
+        shown += ("account_email",)
+        return [
+            {
+                k: item[k]
+                for k in (*shown, *(() if item.get("amount") else ("snippet",)))
+                if item.get(k) not in (None, [], "")
+            }
+            for item in items
+        ]
+
+    # Emails with an amount first, so the limit never drops one for an email without.
+    compact_items = compact(sorted(summary["items"], key=lambda r: not r.get("amount"))[:150])
     live_cards = _live_source_cards(
         [
             {
@@ -1998,8 +2020,8 @@ async def gmail_scan_receipts(
             "shown_items": len(compact_items),
             "total_financial_items": len(summary["items"]),
         },
-        "pending_invoices": summary["pending_invoices"],
-        "inward_credits_excluded": summary["inward_credits"],
+        "pending_invoices": compact(summary["pending_invoices"]),
+        "inward_credits_excluded": compact(summary["inward_credits"]),
         "by_merchant": summary["by_merchant"],
         "by_month": summary["by_month"],
         "by_category": summary["by_category"],
@@ -2963,10 +2985,13 @@ async def gmail_list_needs_reply(
 ) -> dict[str, Any]:
     """List recent inbound Gmail conversations that likely need the owner's reply.
 
-    This is a bounded heuristic over recent primary inbox threads (not proof of
-    obligation). Pass ``min_age_days`` (e.g. ``3``) to filter to threads waiting
-    at least that many days. Mints ``STATE_MAIL_READ_OFFER`` so the owner can
-    immediately say "read the second one" or "reply to the first one".
+    This is a bounded heuristic over recent inbox threads outside Gmail's Promotions,
+    Social, Updates and Forums (not proof of obligation). ``to`` and ``cc`` say who a message was sent to: when it asks
+    someone else, say so and never give it to the owner. Pass ``min_age_days``
+    only when the owner asks for mail that has waited that long; it leaves out
+    newer mail. An empty list means only what ``coverage_note`` says. Mints
+    ``STATE_MAIL_READ_OFFER`` so the owner can immediately say "read the second
+    one" or "reply to the first one".
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -3152,12 +3177,22 @@ async def gmail_list_needs_reply(
         coverage["returned"] = len(items)
         coverage["coverage_note"] = _NEEDS_REPLY_FALLBACK_NOTE
 
+    note = _NEEDS_REPLY_FALLBACK_NOTE if fallback_used else None
+    if not items and not fallback_used:
+        note = _NOTHING_WAITING_NOTE
+        if bounded_age:
+            note = (
+                "Checked up to 25 recent inbox conversations per mailbox, from the last 30 days, "
+                f"for ones that have waited {bounded_age} days or more. None were found. Newer "
+                "ones were left out, so do not say that nobody is waiting."
+            )
+
     response_payload: dict[str, Any] = {
         "status": "ok",
         "mailbox": "inbox",
         "untrusted_external_content": items,
         "coverage": coverage,
-        **({"coverage_note": _NEEDS_REPLY_FALLBACK_NOTE} if fallback_used else {}),
+        **({"coverage_note": note} if note else {}),
         "live_sources": _live_source_cards(items),
         "structured": _build_structured(
             status="ok",

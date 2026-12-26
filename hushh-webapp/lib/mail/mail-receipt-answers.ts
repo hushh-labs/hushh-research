@@ -6,7 +6,7 @@ import type { FollowupMailbox } from "./mail-followup-model";
 import type { Money, ReceiptMonthTotal } from "./mail-receipt-month";
 import type { ReceiptStoreSession } from "./receipt-store";
 
-/** What the owner says about an email the rules could not read: they paid this much, or it is not a cost. */
+/** What the owner says about an email: they paid this much, or it is not a cost. */
 const answerSchema = z.object({
   paid: z.boolean(),
   money: z.object({ currency: z.string().min(1).max(3), minor: z.number().int().safe() }).nullable(),
@@ -65,7 +65,7 @@ export function receiptAnswerStore(session: ReceiptStoreSession): ReceiptAnswerS
   };
 }
 
-/** The month with the owner's answers in it. An answer speaks only for an email the rules left open. */
+/** The month with the owner's answers in it. "Paid" speaks only for an email the rules left open. "Not a cost" speaks for any. */
 export function applyAnswers(month: ReceiptMonthTotal, answers: ReceiptAnswers): ReceiptMonthTotal {
   const net = new Map(month.net.map(({ currency, minor }) => [currency, minor]));
   // "$" and US dollars look the same on screen, so they are one line.
@@ -75,8 +75,14 @@ export function applyAnswers(month: ReceiptMonthTotal, answers: ReceiptAnswers):
   };
   let { counted, not_counted } = month;
   const rows = month.rows.map((row) => {
-    const answer = row.not_counted ? answers[row.source] : undefined;
-    if (!answer || (answer.paid && !answer.money)) return row;
+    const answer = answers[row.source];
+    if (!answer || (answer.paid && (!answer.money || !row.not_counted))) return row;
+    if (!row.not_counted) {
+      const { currency, minor } = row.money!;
+      net.set(currency, (net.get(currency) ?? 0) - minor);
+      counted -= 1;
+      return { ...row, not_counted: "removed" as const, answer: "left_out" as const };
+    }
     not_counted -= 1;
     if (!answer.paid) return { ...row, answer: "left_out" as const };
     const money: Money = { currency: same(answer.money!.currency), minor: answer.money!.minor };

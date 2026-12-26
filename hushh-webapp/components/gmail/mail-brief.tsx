@@ -40,7 +40,6 @@ import list from "./mail-list.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars, MailRowFace } from "./mail-card-avatars";
 import { MailOverviewBanner, type OverviewBannerProps } from "./mail-overview-banner";
-import { MailboxSwitch } from "./mail-header";
 import { MailHero } from "./mail-hero";
 import { MailReviewDialog } from "./mail-review-dialog";
 import { MailDraftGuidance } from "./mail-draft-guidance";
@@ -521,12 +520,9 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
   return (
     <section className={`${styles.section} ${styles.needs}`} aria-labelledby="brief-attention-title">
       <div className={styles.head}>
-        <div className={styles.titled}>
-          <h2 id="brief-attention-title" ref={heading} tabIndex={-1} className={`${styles.h2} ${styles.focusHeading}`}>
-            Needs your attention
-          </h2>
-          <MailboxSwitch />
-        </div>
+        <h2 id="brief-attention-title" ref={heading} tabIndex={-1} className={`${styles.h2} ${styles.focusHeading}`}>
+          Needs your attention
+        </h2>
         {tools}
       </div>
       {briefLoading || (brief.data?.scanInProgress && !briefFailure && !rows.length) ? (
@@ -564,12 +560,9 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
   return (
     <section className={`${styles.section} ${styles.needs} ${styles.waits}`} aria-labelledby="brief-followups-title" data-testid="mail-followups">
       <div className={`${styles.head} ${board.board} ${board.head}`}>
-        <div className={styles.titled}>
-          <h2 id="brief-followups-title" ref={heading} tabIndex={-1} className={`${styles.h2} ${styles.focusHeading}`}>
-            Follow-ups
-          </h2>
-          <MailboxSwitch />
-        </div>
+        <h2 id="brief-followups-title" ref={heading} tabIndex={-1} className={`${styles.h2} ${styles.focusHeading}`}>
+          Follow-ups
+        </h2>
         {followups?.track}
       </div>
       {/* While the first check runs this has the height it will have, so nothing below it moves. */}

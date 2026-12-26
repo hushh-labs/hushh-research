@@ -915,6 +915,8 @@ class TestListPending:
             result = await list_pending_information_requests(_ctx(_state()))
         assert result["pendingRequestIds"] == []
         assert "Nothing is waiting" in result["nextStep"]
+        # Saying nobody is waiting, without looking at mail, was a wrong answer.
+        assert "not email" in result["nextStep"]
 
 
 def _waiting(*pending: dict):

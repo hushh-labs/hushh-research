@@ -81,3 +81,57 @@ def test_amounts_without_a_confirmed_payment_are_reported_not_added():
 def test_decimal_math_stays_exact():
     out = record("Paid.\nSubtotal: $0.10\nTax: $0.20\nTotal: $0.30")
     assert Decimal(out["amount"]) == Decimal("0.30")
+
+
+def test_a_limit_in_a_tax_notice_is_not_an_amount_paid():
+    out = record("If you paid more than $600 in interest during 2026, we will send a form.")
+    assert out["amount"] is None
+
+
+@pytest.mark.parametrize(
+    "sender,subject,snippet",
+    [
+        ("Pay <a@pay.example>", "Receipt for your payment to Pay Credit Card", "You paid $100.00"),
+        (
+            "Pay Credit Card <a@bank.example>",
+            "Payment Confirmation",
+            "You paid $100.00. Your payment has been applied to your Pay Credit Card account balance.",
+        ),
+        (
+            "Shop Card Support <a@card.example>",
+            "Your payment has been received",
+            "We've received a payment of $100.00. This payment has been applied to your account already.",
+        ),
+    ],
+)
+def test_paying_off_a_card_is_not_counted_as_spending(sender, subject, snippet):
+    out = extract_receipt_record(
+        {"sender": sender, "subject": subject, "snippet": snippet}, ordinal=1
+    )
+    assert out is not None and out["kind"] == "card_payment"
+    summary = aggregate_receipt_scan([out])
+    assert summary["paid_count"] == 0 and summary["totals_by_currency"] == {}
+
+
+@pytest.mark.parametrize(
+    "snippet,total",
+    [
+        ("You paid $80.00 by credit card. It has been posted to your account.", "80.00"),
+        ("Your payment to Power Co with credit card ending 1234 is done. Paid: $80.00", "80.00"),
+        ("You paid $42.00. Payment to Netflix with your credit card was successful.", "42.00"),
+        ("Payment to Acme Inc by credit card. Amount paid $25.00", "25.00"),
+    ],
+)
+def test_a_bill_paid_by_card_is_still_spending(snippet, total):
+    out = extract_receipt_record(
+        {
+            "sender": "Power Co <a@power.example>",
+            "subject": "Payment received",
+            "snippet": snippet,
+        },
+        ordinal=1,
+    )
+    assert out is not None and out["kind"] == "paid_receipt"
+    summary = aggregate_receipt_scan([out])
+    assert summary["paid_count"] == 1
+    assert summary["totals_by_currency"]["USD"]["net_spend"] == total

@@ -26,7 +26,7 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
     validate_portfolio_context_result,
 )
 from hushh_mcp.one_adk.queued_input import registry
-from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
+from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RESULT_SECONDS, STATE_RECEIPT_RESULT
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
 
 logger = logging.getLogger(__name__)
@@ -463,7 +463,7 @@ class NativePortfolioContext:
                     ],
                 }
             ),
-            ttl_seconds=60,
+            ttl_seconds=PRIVATE_RESULT_SECONDS,
         )
         tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
         optimizer_call_id: str | None = None
@@ -571,7 +571,7 @@ class NativePortfolioContext:
                         ],
                     }
                 ),
-                ttl_seconds=60,
+                ttl_seconds=PRIVATE_RESULT_SECONDS,
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
             device_optimizer_call_id: str | None = None

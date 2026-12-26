@@ -1698,7 +1698,11 @@ async def run_delegated_mail_read(
                 matches_cut = bool(metadata["metadata_only"])
                 text_cut = not metadata["metadata_only"]
             if matches_cut:
-                text += "\n\nThis is a bounded inbox result; some matches were left out."
+                text += (
+                    "\n\nThe oldest messages in this conversation were left out."
+                    if operation == "read_thread"
+                    else "\n\nMore mail may match; some was left out."
+                )
             if text_cut:
                 text += (
                     "\n\nSome text was shortened to fit; open the email in Gmail for the "

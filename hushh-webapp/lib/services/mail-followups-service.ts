@@ -236,6 +236,12 @@ export type MailConversationPage = z.infer<typeof conversationSchema>;
 export type MailEvidence = z.infer<typeof evidenceSchema>;
 
 class MailAccessChanged extends Error {}
+/** The email itself cannot be answered from here, so asking again would not help. Its message says why. */
+export class ReplyRefused extends Error {}
+const REPLY_REFUSALS: Record<string, string> = {
+  REPLY_TARGET_IS_OWNER: "This email is from you. Write a new email instead.",
+  REPLY_TARGET_AMBIGUOUS: "One can’t tell who this should go to. Reply in Gmail.",
+};
 const QUIET_RETRY_MS = 400;
 const conversationKey = (box: FollowupMailbox, source: string) => JSON.stringify([box.account, box.connection, source]);
 
@@ -288,6 +294,7 @@ function mailFollowupsClient() {
         throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
       if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
         throw new Error("The AI service couldn’t authorize this draft. Try again.");
+      if (path === "draft" && REPLY_REFUSALS[code]) throw new ReplyRefused(REPLY_REFUSALS[code]);
       if (path === "draft")
         throw new Error("Couldn’t prepare this draft. Try again.");
       if (path === "check" || path === "track")
