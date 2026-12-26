@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ApiService } from "@/lib/services/api-service";
+import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { attachmentSchema, type FollowupMailbox, type MailFollowup } from "./mail-followup-model";
 
 type Draft = NonNullable<MailFollowup["draft"]>;
@@ -70,11 +71,11 @@ export class DraftRefused extends Error {
   }
 }
 
-/** The answer to a save was lost. `content` lets the next save find that draft instead of making a second. */
+/** What became of a save is not known here. `content` lets the next save find that draft instead of making a second. */
 export class SaveUnconfirmed extends Error {
   readonly content: string;
-  constructor(content: string) {
-    super(SAVE_LOST);
+  constructor(content: string, message = SAVE_LOST) {
+    super(message);
     this.content = content;
   }
 }
@@ -109,7 +110,8 @@ export async function openSavedDraft(box: FollowupMailbox, source: string, signa
 
 /**
  * Saves the mail window as one Gmail draft: the one it was opened from, or a new one, in the thread of
- * `answering` when it is a reply. Resolves only when Gmail confirmed it.
+ * `answering` when it is a reply. Resolves only when Gmail confirmed it, with the mark that finds this
+ * same draft again.
  */
 export async function saveMailDraft(box: FollowupMailbox, { owner, draft, saved, answering, tried, allowed }: {
   owner: string;
@@ -119,7 +121,7 @@ export async function saveMailDraft(box: FollowupMailbox, { owner, draft, saved,
   tried: readonly string[];
   /** False once the vault was locked. Nothing is saved then. */
   allowed: () => boolean;
-}, signal: AbortSignal): Promise<void> {
+}, signal: AbortSignal): Promise<string> {
   const prepared = await post("actions/gmail/proposals", {
     action: "save_draft",
     mailbox: { owner, account: box.account, connection: box.connection, address: box.address },
@@ -128,7 +130,7 @@ export async function saveMailDraft(box: FollowupMailbox, { owner, draft, saved,
       attachments: (draft.attachments ?? []).map(({ id, sha256, size }) => ({ id, sha256, size })),
     },
     saved: { ...(saved ? { draft: saved.draft, source: saved.source } : {}), tried },
-    ...(answering ? { reply: { account: box.account, connection: box.connection, source: answering } } : {}),
+    ...(answering ? { reply: { account: box.account, connection: box.connection, source: answering, ...(draft.handOver ? { hand_over: true } : {}) } } : {}),
   }, signal).catch(() => { throw new Error(NOT_SAVED); });
   if (!prepared.ok) throw refusal(REFUSALS, await codeOf(prepared), NOT_SAVED);
   const review = await prepared.json().catch(() => null);
@@ -147,6 +149,41 @@ export async function saveMailDraft(box: FollowupMailbox, { owner, draft, saved,
     throw refusal(REFUSALS, code, NOT_SAVED);
   }
   if ((await done.json().catch(() => null))?.result?.status !== "saved") throw lost();
+  return review.content;
+}
+
+/** Gmail can take a moment to list a draft that was just saved. */
+const FIND_PAUSES_MS = [0, 1000, 2000, 3000];
+const people = (addresses: string | readonly string[] | undefined) =>
+  (typeof addresses === "string" ? addresses.split(",") : addresses ?? []).map((address) => address.trim().toLowerCase()).filter(Boolean).sort().join();
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+const holds = (found: SavedDraft, draft: Draft) =>
+  people(found.to) === people(draft.to) && people(found.cc) === people(draft.cc) && people(found.bcc) === people(draft.bcc) &&
+  plain(found.subject) === plain(draft.subject) && plain(found.body) === plain(draft.body) &&
+  found.attachments.map((file) => `${file.name} ${file.size}`).join() === (draft.attachments ?? []).map((file) => `${file.name} ${file.size}`).join();
+
+/**
+ * The Gmail draft that was just saved with these words. A new one is looked for, as the save does not name
+ * it. Null when it cannot be found.
+ */
+export async function findSavedDraft(
+  box: FollowupMailbox, draft: Draft, { answering, saved }: { answering?: string; saved: SavedDraft | null }, signal: AbortSignal,
+): Promise<SavedDraft | null> {
+  for (const [round, pause] of FIND_PAUSES_MS.entries()) {
+    if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
+    signal.throwIfAborted();
+    // A reply's draft is found by the email it answers, unless that conversation holds another draft too.
+    const sources = saved ? [saved.source] : answering && !round ? [answering]
+      : await MailInboxService.page(box, { folder: "all", query: "in:drafts", limit: 5 }, signal)
+        .then((page) => page.items.slice(0, 3).map((row) => row.source), () => []);
+    for (const source of sources) {
+      const found = await openSavedDraft(box, source, signal, saved?.draft).catch(() => null);
+      if (found && holds(found, draft)) return found;
+      const held = found && !found.read_only ? found.attachments.map((file) => file.id) : [];
+      if (held.length) void post("actions/gmail/attachments/discard", { ids: held }).catch(() => undefined);
+    }
+  }
+  return null;
 }
 
 /**

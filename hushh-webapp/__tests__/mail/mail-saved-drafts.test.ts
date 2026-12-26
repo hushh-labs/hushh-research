@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { replyReviewHash } from "@/lib/mail/mail-attachments";
-import { deleteMailDraft, openSavedDraft, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { deleteMailDraft, findSavedDraft, openSavedDraft, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 
 const ask = vi.hoisted(() => vi.fn());
@@ -37,6 +37,12 @@ describe("saving", () => {
     expect(ask.mock.calls[1]![0]).toBe(`actions/${id}/confirm`);
   });
 
+  it("tells the agent when the reply goes to the person who is waiting", async () => {
+    ask.mockResolvedValueOnce(json(prepared)).mockResolvedValueOnce(json({ result: { status: "saved" } }));
+    await save({ saved: null, answering: "ms1.answered", draft: { ...draft, handOver: true } });
+    expect(sent()).toMatchObject({ reply: { source: "ms1.answered", hand_over: true } });
+  });
+
   it("does not call a lost answer saved, or not saved", async () => {
     ask.mockResolvedValueOnce(json(prepared)).mockRejectedValueOnce(new Error("offline"));
     await expect(save()).rejects.toMatchObject({ content });
@@ -50,6 +56,38 @@ describe("saving", () => {
     ask.mockResolvedValueOnce(json(prepared));
     await expect(save({ allowed: () => false })).rejects.toThrow("could not be saved");
     expect(ask).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("finding what was just saved", () => {
+  const find = (over: { answering?: string; saved?: SavedDraft } = {}) => findSavedDraft(box, draft, { saved: null, ...over }, new AbortController().signal);
+  const mine = { ...kept, body: `${draft.body}\n` };
+  const row = (source: string) => ({ source, thread_ref: source, subject: "Venue", sender: "", preview: "", received_at: null, unread: false, starred: false, has_attachment: true, message_count: 1 });
+
+  it("reads the newest drafts until one holds these words, and lets the files of others go", async () => {
+    const other = { ...kept, body: "Another email." };
+    ask.mockImplementation(async (path: string, { body }: { body: string }) => {
+      if (path.endsWith("inbox")) return json({ items: [row("other-draft-source"), row("mine-draft-source")], next_cursor: null, total: null });
+      return path.endsWith("discard") ? json({}) : json(JSON.parse(body).source === "mine-draft-source" ? mine : other);
+    });
+    await expect(find()).resolves.toEqual(mine);
+    expect(ask.mock.calls.filter(([path]) => path === "actions/gmail/attachments/discard")).toHaveLength(1);
+  });
+
+  it("finds a reply's draft by the email it answers, and a known draft by its own name", async () => {
+    ask.mockImplementation(async () => json(mine));
+    await expect(find({ answering: "ms1.answered" })).resolves.toEqual(mine);
+    expect(sent()).toMatchObject({ source: "ms1.answered" });
+    await find({ saved: kept });
+    expect(sent(1)).toMatchObject({ source: kept.source, draft: kept.draft });
+  });
+
+  it("does not take a draft with other words for it", async () => {
+    vi.useFakeTimers();
+    ask.mockImplementation(async (path: string) => json(path.endsWith("inbox") ? { items: [], next_cursor: null, total: null } : { ...kept, body: "Another email." }));
+    const found = find({ answering: "ms1.answered" });
+    await vi.runAllTimersAsync();
+    await expect(found).resolves.toBeNull();
   });
 });
 

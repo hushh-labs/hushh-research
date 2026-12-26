@@ -8,7 +8,9 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailComposer, type MailComposerRequest, type MailReplyCard } from "@/components/gmail/mail-composer";
+import { HOLD_MS } from "@/lib/mail/mail-held-sends";
 import { DraftRefused, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ReplyRefused, SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 const mail = vi.hoisted(() => ({
@@ -16,8 +18,8 @@ const mail = vi.hoisted(() => ({
   attach: vi.fn(), discardAttachments: vi.fn(async () => {}), forgetDrafts: vi.fn(),
 }));
 const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
-const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn() }));
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }));
+const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), findSavedDraft: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }));
 const pod = vi.hoisted(() => ({ later: false }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
@@ -48,6 +50,15 @@ const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const ready = () => waitFor(() => expect(button("Confirm and send")).toBeEnabled());
 const close = () => fireEvent.click(button("Close detail panel"));
+/** The 30 seconds before an email goes out are over at once, unless a test is about them. */
+const hold: { waits: boolean; over?: () => void } = { waits: false };
+const realTimeout = globalThis.setTimeout;
+type MailDraft = Parameters<MailReplyCard["keep"]>[0];
+const notice = (says: string | RegExp) => waitFor(() => {
+  const found = toast.noticeText.mock.calls.findLast(([text]) => (typeof says === "string" ? text === says : says.test(text)));
+  expect(found).toBeDefined();
+  return found![1] as { action: { label: string; onClick: () => void } };
+});
 const sentDraft = () => mail.sendReply.mock.calls[0]![1].draft;
 
 beforeEach(() => {
@@ -55,8 +66,20 @@ beforeEach(() => {
   mail.sendReply.mockResolvedValue({ proposalId: "gmod_1", source: null });
   mail.discardAttachments.mockResolvedValue(undefined);
   pod.later = false;
+  drafts.saveMailDraft.mockResolvedValue("c".repeat(64));
+  drafts.findSavedDraft.mockImplementation(async (_box: unknown, draft: MailDraft, { answering }: { answering?: string }) => ({
+    ...kept, to: draft.to, cc: (draft.cc ?? []).join(", "), bcc: (draft.bcc ?? []).join(", "), subject: draft.subject, body: draft.body,
+    attachments: draft.attachments ?? [], reply: Boolean(answering), answers: answering ?? null,
+  }));
+  hold.waits = false;
+  hold.over = undefined;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+    if (ms !== HOLD_MS) return realTimeout(run, ms);
+    hold.over = run;
+    return hold.waits ? 0 : realTimeout(run, 0);
+  }) as typeof setTimeout);
 });
-afterEach(() => { cleanup(); for (const mock of [...Object.values(mail), ...Object.values(delivery), ...Object.values(drafts)]) mock.mockReset(); vi.clearAllMocks(); window.sessionStorage.clear(); });
+afterEach(() => { cleanup(); for (const mock of [...Object.values(mail), ...Object.values(delivery), ...Object.values(drafts)]) mock.mockReset(); vi.restoreAllMocks(); vi.clearAllMocks(); window.sessionStorage.clear(); });
 
 describe("a reply", () => {
   it("names the sending address for one mailbox only when asked to", () => {
@@ -123,7 +146,7 @@ describe("a reply", () => {
 
   it("is sent once on a double press, to its own email with the Cc the owner chose", async () => {
     let finish = (_: unknown) => {};
-    mail.sendReply.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    drafts.saveMailDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     show();
     await ready();
     type("Message", "The small hall.");
@@ -133,14 +156,16 @@ describe("a reply", () => {
     const send = button("Confirm and send");
     fireEvent.click(send);
     fireEvent.click(send);
-    await waitFor(() => expect(mail.sendReply).toHaveBeenCalled());
-    fireEvent.click(button("Sending…"));
-    await act(async () => finish({ proposalId: "gmod_1", source: null }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sending…" }));
+    await act(async () => finish("c".repeat(64)));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(drafts.saveMailDraft).toHaveBeenCalledTimes(1);
     expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ owner: "owner", source });
     expect(sentDraft()).toMatchObject({ to: "ada@example.test", subject: "Re: Venue", body: "The small hall.", cc: ["max@example.test"] });
-    expect(sentDraft()).not.toHaveProperty("delegate");
-    expect(toast).toHaveBeenCalledWith("Sent.");
+    // It goes out as the draft it was saved as, in its conversation.
+    expect(drafts.saveMailDraft.mock.calls[0]![1]).toMatchObject({ answering: source });
+    expect(sentDraft()).toMatchObject({ saved: { draft: kept.draft, source: kept.source } });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -159,31 +184,157 @@ describe("a reply", () => {
   it("says to check Gmail when the answer is lost, keeps the words, and settles before it could send again", async () => {
     mail.sendReply.mockImplementation(async (_box: unknown, { onPrepared }: { onPrepared: (id: string) => void }) => { onPrepared("gmod_1"); throw new SendUnconfirmed("lost"); });
     mail.settleSend.mockResolvedValue({ state: "open" });
-    show();
+    const view = show();
     await ready();
     type("Message", "The small hall.");
     fireEvent.click(button("Confirm and send"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("We could not confirm this email was sent. Check Gmail before you send it again.");
-    expect(field("Message")).toHaveValue("The small hall.");
+    const lost = await notice("We could not confirm this email was sent. Check Gmail before you send it again.");
     expect(toast).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-    await ready();
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    act(() => lost.action.onClick());
+    await waitFor(() => expect(field("Message")).toHaveValue("The small hall."));
+    expect(screen.getByRole("alert")).toHaveTextContent("Check Gmail before you send it again.");
     mail.settleSend.mockResolvedValue({ state: "sent", source: null });
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    // The draft may be on its way out, so it is not written over.
+    expect(drafts.saveMailDraft).toHaveBeenCalledTimes(1);
   });
 
   it("says nothing was sent when it was refused, and can be sent again", async () => {
     mail.sendReply.mockRejectedValueOnce(new SendRefused("Gmail did not accept this email. Review it and try again."));
-    show();
+    const view = show();
     await ready();
     type("Message", "Yes.");
     fireEvent.click(button("Confirm and send"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Gmail did not accept this email.");
+    const refused = await notice(/^Gmail did not accept this email\./);
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    act(() => refused.action.onClick());
     await ready();
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
+    expect(drafts.saveMailDraft.mock.lastCall![1]).toMatchObject({ saved: { draft: kept.draft } });
+  });
+});
+
+describe("the 30 seconds before an email goes out", () => {
+  const onItsWay = async (request: MailComposerRequest = fresh) => {
+    hold.waits = true;
+    const view = show(request);
+    if (request === fresh) { type("To", "ada@example.test, max@example.test"); type("Subject", "Venue"); }
+    else await ready();
+    fireEvent.click(button("Cc Bcc"));
+    type("Add Bcc", "lee@example.test");
+    fireEvent.keyDown(field("Add Bcc"), { key: "Enter" });
+    type("Message", "Hi Ada,\n\nThe small hall.");
+    fireEvent.click(button("Confirm and send"));
+    const waiting = await notice("Sending in 30 seconds.");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    return { view, undo: () => act(() => waiting.action.onClick()) };
+  };
+
+  it("keeps the email in Gmail Drafts first, and sends nothing until they are over", async () => {
+    await onItsWay();
+    expect(drafts.saveMailDraft).toHaveBeenCalledTimes(1);
+    expect(mail.sendReply).not.toHaveBeenCalled();
+    await act(async () => hold.over!());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings back every word, recipient and file on Undo, and that email is not sent", async () => {
+    const { view, undo } = await onItsWay();
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    undo();
+    await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall."));
+    expect(field("To")).toHaveValue("ada@example.test, max@example.test");
+    expect(field("Subject")).toHaveValue("Venue");
+    expect(screen.getByText("lee@example.test")).toBeVisible();
+    await act(async () => hold.over!());
+    expect(mail.sendReply).not.toHaveBeenCalled();
+    expect(mail.discardAttachments).not.toHaveBeenCalled();
+    // Nothing changed since, so closing asks nothing: the draft is in Gmail.
+    close();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the files of an email that is taken back", async () => {
+    hold.waits = true;
+    drafts.openSavedDraft.mockResolvedValue(kept);
+    const view = show({ kind: "draft", box: work, source, subject: "Venue" });
+    await screen.findByText("plan.pdf");
+    fireEvent.click(button("Confirm and send"));
+    const waiting = await notice("Sending in 30 seconds.");
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => waiting.action.onClick());
+    expect(await screen.findByText("plan.pdf")).toBeVisible();
+    expect(mail.discardAttachments).not.toHaveBeenCalled();
+    close();
+  });
+
+  it("sends once when the owner moved to another screen, and Undo opens in the window there", async () => {
+    const { view, undo } = await onItsWay(reply);
+    view.unmount();
+    undo();
+    render(<MailComposer request={null} boxes={[home]} onClose={onClose} />);
+    await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall."));
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(drafts.saveMailDraft).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(toast.noticeText).toHaveBeenCalledTimes(2));
+    cleanup();
+    await act(async () => hold.over!());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(mail.sendReply.mock.calls[0]![0]).toEqual(work);
+  });
+
+  it("does not send once the vault is locked, and says where the email is", async () => {
+    await onItsWay();
+    act(() => advanceVaultSessionEpoch({ renewal: true }));
+    expect(toast).not.toHaveBeenCalled();
+    act(() => advanceVaultSessionEpoch());
+    expect(toast).toHaveBeenCalledWith("Your email was not sent. It is in your Gmail Drafts.");
+    await act(async () => hold.over!());
+    expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  it("does not send long after the wait, when the device was asleep", async () => {
+    await onItsWay();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+    await act(async () => hold.over!());
+    await notice("Your email was not sent while the app was asleep. It is in your Gmail Drafts.");
+    expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the email could not be kept as a draft, and a retry finds that draft", async () => {
+    drafts.findSavedDraft.mockResolvedValueOnce(null);
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "The small hall.");
+    fireEvent.click(button("Confirm and send"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was sent.");
+    expect(onClose).not.toHaveBeenCalled();
+    await ready();
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+    expect(drafts.saveMailDraft.mock.lastCall![1]).toMatchObject({ tried: ["c".repeat(64)] });
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a second reply to the same email out behind the first", async () => {
+    const { view, undo } = await onItsWay(reply);
+    view.unmount();
+    show();
+    await ready();
+    type("Message", "Again.");
+    fireEvent.click(button("Confirm and send"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This email is already waiting to go out.");
+    cleanup();
+    undo();
+    act(() => advanceVaultSessionEpoch());
   });
 });
 
@@ -285,12 +436,13 @@ describe("a new email", () => {
     expect(button("Confirm and send")).toBeDisabled();
   });
 
-  it("asks once about an empty subject or message, and a double press is not the answer", async () => {
+  it("asks once about an empty subject, and a double press is not the answer", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     show(fresh);
     type("To", "ada@example.test");
+    type("Message", "Shall we meet?");
     fireEvent.click(button("Confirm and send"));
-    expect(screen.getByRole("alert")).toHaveTextContent("There is no subject or message. Send it anyway?");
+    expect(screen.getByRole("alert")).toHaveTextContent("There is no subject. Send it anyway?");
     fireEvent.click(button("Confirm and send"));
     expect(mail.sendReply).not.toHaveBeenCalled();
     clock.mockReturnValue(1_002_000);
@@ -412,7 +564,8 @@ describe("a draft", () => {
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
     expect(sentDraft()).toMatchObject({ delegate: true, saved: { draft: kept.draft, source: kept.source, tried: [] }, cc: ["lee@example.test"], attachments: [file] });
-    expect(onDrafts).toHaveBeenCalledTimes(2);
+    // Saved, saved again to be sent, and gone from Drafts.
+    await waitFor(() => expect(onDrafts).toHaveBeenCalledTimes(3));
   });
 
   it("warns once, before changed words lose their formatting", async () => {
@@ -555,7 +708,7 @@ describe("a draft that was changed in Gmail", () => {
   });
 
   it("is not sent over either", async () => {
-    mail.sendReply.mockRejectedValueOnce(new SendRefused("This draft changed in Gmail after you opened it. Nothing was sent.", "GMAIL_DRAFT_CHANGED"));
+    drafts.saveMailDraft.mockRejectedValueOnce(changed);
     await open();
     fireEvent.click(button("Confirm and send"));
     await both();
@@ -563,7 +716,8 @@ describe("a draft that was changed in Gmail", () => {
     drafts.openSavedDraft.mockResolvedValue(newer);
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
-    expect(mail.sendReply.mock.lastCall![1].draft).toMatchObject({ body: "Which hall?", saved: { draft: kept.draft, source: newer.source } });
+    expect(drafts.saveMailDraft.mock.lastCall![1]).toMatchObject({ draft: { body: "Which hall?" }, saved: { draft: kept.draft, source: newer.source } });
+    expect(mail.sendReply.mock.lastCall![1].draft).toMatchObject({ body: "Which hall?", saved: { draft: kept.draft } });
   });
 });
 
@@ -642,12 +796,14 @@ describe("a reply asked for on a card", () => {
   });
 
   it("goes to the person waiting when the owner takes over, with the people already on it", async () => {
-    mail.draft.mockResolvedValue({ ...answer, to: "lee@example.test", cc: ["max@example.test"], handOver: true });
+    mail.draft.mockResolvedValue({ ...answer, body: "Hi Lee", to: "lee@example.test", cc: ["max@example.test"], handOver: true });
     show(asked());
     await ready();
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalled());
-    expect(sentDraft()).toMatchObject({ to: "lee@example.test", cc: ["max@example.test"], handOver: true });
+    // The draft has to know it too, or it would go back to the sender.
+    expect(drafts.saveMailDraft.mock.calls[0]![1].draft).toMatchObject({ to: "lee@example.test", handOver: true });
+    expect(sentDraft()).toMatchObject({ to: "lee@example.test", cc: ["max@example.test"] });
   });
 
   it("opens the draft its card kept as it was left, says its age, and closes without a question", async () => {
