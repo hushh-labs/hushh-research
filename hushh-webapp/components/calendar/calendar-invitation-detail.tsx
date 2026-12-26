@@ -14,7 +14,10 @@ export function invitationDescription(value?: string | null) {
   // Provider HTML is untrusted. Render text only; never mount its DOM or links.
   const text = (value || "").replace(/<br\s*\/?\s*>/gi, "\n").replace(/<\/p\s*>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
   // Calendar also uses paragraph boundaries to separate provider notes.
-  return text.replace(/\S+/g, word => word.includes("@") ? "" : word).trim();
+  return text
+    .replace(/&#(?:0*64|x0*40);/gi, "@")
+    .replace(/[\p{L}\p{N}_.!#$%&'*+=?^~{|}-]{1,128}@(?:[\p{L}\p{N}_-]+\.)+\p{L}{2,}(?![\p{L}\p{N}_])/gu, "")
+    .trim();
 }
 
 export function invitationDateParts(event: CalendarInvitation, zone: string) {

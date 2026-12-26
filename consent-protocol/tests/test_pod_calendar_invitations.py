@@ -246,6 +246,35 @@ def test_the_list_names_invitations_by_digest_and_carries_only_allowlisted_field
     assert all("email" not in guest for guest in first["attendees"])
 
 
+def test_private_invitation_preserves_agenda_links_and_at_signs(served, monkeypatch):
+    original = served.schedule.invitations
+    maps = "https://www.google.com/maps/place/Square/@37.776,-122.427,15z"
+
+    async def invitations(**kwargs):
+        result = await original(**kwargs)
+        result["events"][0].update(
+            title="Dinner@8 with Sam",
+            location=maps,
+            description=(
+                'Ask <a href="mailto:sam@example.test">Sam</a> first. '
+                "Please bring the signed contract and the deck today<br>"
+                "Monday &amp; Tuesday\nNext steps: sam+notes&#64;example.test"
+            ),
+        )
+        return result
+
+    monkeypatch.setattr(served.schedule, "invitations", invitations)
+    response = _post(served, LIST, WINDOW)
+    assert response.status_code == 200
+    first = response.json()["events"][0]
+    assert first["title"] == "Dinner@8 with Sam"
+    assert first["location"] == maps
+    assert first["description"] == (
+        "Ask Sam first. Please bring the signed contract and the deck today\n"
+        "Monday & Tuesday\nNext steps:"
+    )
+
+
 def test_every_door_needs_the_owners_own_session(served):
     for path, body in (
         (LIST, WINDOW),

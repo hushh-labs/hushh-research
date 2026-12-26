@@ -246,7 +246,9 @@ def _invitation(item: dict[str, Any], owner: str, account: str) -> dict[str, Any
     shaped["response_status"] = status if status in _RESPONSES else "needsAction"
     shaped["can_respond"] = item.get("can_respond") is True
     description, location = item.get("description"), item.get("location")
-    shaped["description"] = display(description, 4000) if isinstance(description, str) else None
+    shaped["description"] = (
+        display(description, 4000, markup=True) if isinstance(description, str) else None
+    )
     shaped["location"] = display(location, 500) if isinstance(location, str) else None
     name = item.get("conference_name")
     shaped["conference_name"] = name[:120] if isinstance(name, str) else None

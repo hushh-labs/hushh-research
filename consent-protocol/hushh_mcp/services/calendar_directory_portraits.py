@@ -6,6 +6,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from hushh_mcp.services.directory_identity_service import verified_directory_emails
 from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
@@ -54,18 +55,34 @@ def _portrait_emails(events: object, account_emails: Sequence[str] = ()) -> list
     return sorted(emails)
 
 
+def _portrait_url(value: object) -> str | None:
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return None
+    try:
+        url = urlsplit(value)
+        if (
+            url.hostname
+            and url.username is None
+            and url.password is None
+            and not any(c.isspace() for c in value)
+        ):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
 def _profile(row: dict[str, Any]) -> dict[str, str | None] | None:
     """The same name and photo Connect shows; either may be absent, never both."""
     name = row.get("displayName")
-    photo = row.get("photoUrl")
     display_name = name.strip() if isinstance(name, str) else ""
-    photo_url = photo if isinstance(photo, str) else ""
+    photo_url = _portrait_url(row.get("photoUrl"))
     if not display_name and not photo_url:
         return None
     return {
         "userId": str(row["userId"]),
         "displayName": display_name or None,
-        "photoUrl": photo_url or None,
+        "photoUrl": photo_url,
     }
 
 
@@ -158,7 +175,7 @@ async def invitation_response_with_portraits(
         for event in result.get("events") or []:
             host = event.get("organizer") or {}
             event["title"] = display(event.get("title")) or "Invitation"
-            event["description"] = display(event.get("description"), 4000)
+            event["description"] = display(event.get("description"), 4000, markup=True)
             event["location"] = display(event.get("location"), 500)
             event["attendees"] = people(event)
             event["organizer"] = {"displayName": person_name(host)}

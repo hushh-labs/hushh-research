@@ -18,7 +18,7 @@ class Suggestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ordinal: int
     decision: Literal["accepted", "declined", "tentative"]
-    reason: str = Field(min_length=1, max_length=130)
+    reason: str = Field(min_length=1, max_length=110)
     scope: Literal["series", "instance"]
 
 
@@ -42,7 +42,7 @@ async def recommend(context, facts):
             ),
             user_id=context.state["hussh:user_id"],
             consent_token=resolve_request_secret(context.state.get("hussh:consent_token")),
-            timeout_seconds=12,
+            timeout_seconds=7,
         )
         items = Advice.model_validate(output).suggestions
         if sorted(i.ordinal for i in items) != list(range(1, len(facts) + 1)):

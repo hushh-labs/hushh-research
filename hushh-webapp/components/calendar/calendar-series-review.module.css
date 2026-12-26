@@ -50,7 +50,7 @@
 }
 .pair button {
   flex: 1;
-  min-height: 42px;
+  min-height: 44px;
   border-radius: 10px;
 }
 .pair button[aria-pressed="true"] {

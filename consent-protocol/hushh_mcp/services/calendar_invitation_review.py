@@ -10,12 +10,19 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from hushh_mcp.services.calendar_invitations import event_bounds, own_attendee
+from hushh_mcp.services.gmail_message_text import _html_to_text, _normalize
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
+# Preserve handles and coordinates. A bare @ does not identify a mailbox.
+_ADDRESS = re.compile(r"[\w.!#$%&'*+=?^_~{|}-]{1,128}@(?:[\w-]+\.)+[^\W\d_]{2,}\b")
 
-def display(value, limit=200):
-    words = str(value or "").split()
-    return " ".join(word for word in words if "@" not in word)[:limit]
+
+def display(value, limit=200, *, markup=False):
+    text = str(value or "")
+    if markup:
+        # Read the visible anchor label before redacting any inline address.
+        text = _html_to_text(text)
+    return _normalize(_ADDRESS.sub("", text))[:limit]
 
 
 def person_name(person):
@@ -113,22 +120,11 @@ def when(event, zone):
 async def mark_daily_blocks(schedule, events, user_id, binding, email):
     groups = {}
     for event in events:
+        event.pop("_daily_block", None)
         series = event.get("recurring_event_id")
         if series and event["start"].get("date"):
             groups.setdefault((event["calendar_id"], series), []).append(event)
     await load_masters(schedule, list(groups.values()), user_id, binding, email)
-    for rows in groups.values():
-        rules = rows[0].get("recurrence") or []
-        if any(
-            "FREQ=DAILY" in rule.removeprefix("RRULE:").split(";")
-            and all(
-                part in ("INTERVAL=1",) or not part.startswith(("INTERVAL=", "BY"))
-                for part in rule.split(";")
-            )
-            for rule in rules
-        ):
-            for event in rows:
-                event["_daily_block"] = True
 
 
 async def review_invitations(schedule, snapshot, user_id, binding):
@@ -261,7 +257,17 @@ async def load_masters(schedule, recurring, user_id, binding, email):
         ):
             return
         mine = own_attendee(master, email)
+        # Only a fresh, unconditional daily rule establishes clutter. COUNT,
+        # UNTIL, exceptions and unfamiliar patterns remain busy.
+        rules = master["recurrence"]
+        unbounded = rules in (
+            ["RRULE:FREQ=DAILY"],
+            ["RRULE:FREQ=DAILY;INTERVAL=1"],
+            ["RRULE:INTERVAL=1;FREQ=DAILY"],
+        )
         for occurrence in items:
+            if unbounded and occurrence["start"].get("date"):
+                occurrence["_daily_block"] = True
             occurrence["recurrence"] = master["recurrence"]
             if mine and mine.get("response_status") == "needsAction" and master.get("etag"):
                 occurrence["master_revision"] = digest(master["etag"])

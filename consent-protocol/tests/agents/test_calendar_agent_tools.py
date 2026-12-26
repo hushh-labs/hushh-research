@@ -1114,6 +1114,8 @@ def _list_invitations(monkeypatch, count: int, **selected):
 
 def test_invitation_list_is_short_and_keeps_true_counts(monkeypatch):
     _, result, _ = _list_invitations(monkeypatch, 1)
+    assert result["rsvps_sent"] == 0 and result["requires_owner_tap"] is True
+    assert "Nothing RSVPed yet." not in result["message"]
     event = result["events"][0]
     assert (event["id"], event["calendar_id"], event["ordinal"]) == ("event-0", "primary", 1)
     assert event["can_respond"] is False

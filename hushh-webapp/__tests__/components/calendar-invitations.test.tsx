@@ -571,6 +571,12 @@ it("rejects a decline email if the organizer changed since the form opened", asy
   expect(mutations()).toHaveLength(0);
 });
 
+it("preserves non-address at signs and mailto link text in invitation agendas", () => {
+  const maps = "https://maps.google.com/@37.78,-122.4,16z";
+  const body = 'Dinner@8 with <a href="mailto:sam@example.test">Sam</a><br>' + maps + "\nAgenda: guest+tag@example.test";
+  expect(invitationDescription(body)).toBe("Dinner@8 with Sam\n" + maps + "\nAgenda:");
+});
+
 it("keeps provider note boundaries while removing inline guest addresses", () => {
   const text = invitationDescription("Agenda\nPlanning<br>Contact <b>guest@example.test</b>\nNext steps");
   expect(text.split("\n").map(line => line.trim())).toEqual(["Agenda", "Planning", "Contact", "Next steps"]);
@@ -616,9 +622,12 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   };
   render(<CalendarSeriesReview session={session} events={events} complete getIdToken={async()=>"test"} onBusyChange={replay}/>);
   expect(screen.getAllByText("Overlaps Growth")).toHaveLength(4);
+  expect(screen.getByText("Nothing RSVPed yet.")).toBeVisible();
+  expect(screen.getByText(/Calendar notifies the organiser and may email other guests/)).toBeVisible();
   fireEvent.click(screen.getByRole("button",{name:"Open invitation: Standup"}));
   const dialog=within(screen.getByRole("dialog"));
   expect(dialog.getByText("Overlaps Growth")).toBeVisible();
+  expect(dialog.getByText(/organiser receives your reply and any note/)).toBeVisible();
   expect(dialog.queryByText("Join meeting")).toBeNull();
   fireEvent.click(dialog.getByRole("button",{name:"This one"}));
   fireEvent.keyDown(document,{key:"Escape"});
@@ -626,6 +635,7 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   const apply=screen.getByRole("button",{name:"Apply 4 replies"});
   fireEvent.click(apply);fireEvent.click(apply);
   expect(await screen.findByText("3 replies confirmed")).toBeVisible();
+  expect(screen.queryByText("Nothing RSVPed yet.")).toBeNull();
   expect(requests).toHaveLength(1);
   expect(requests[0]!.map(i=>i.scope)).toEqual(["series","series","series","instance"]);
   fireEvent.click(screen.getByRole("button",{name:/Retry decline/}));

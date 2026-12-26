@@ -560,3 +560,49 @@ async def test_all_day_exception_before_pending_does_not_lose_series_identity():
     master["recurrence"] = ["RRULE:FREQ=DAILY;INTERVAL=2"]
     await mark_daily_blocks(service, events, "person", ("bound",), "owner@example.test")
     assert all(not e.get("_daily_block") for e in events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("recurrence", "busy"),
+    [
+        (["RRULE:FREQ=DAILY;COUNT=5"], True),
+        (["RRULE:UNTIL=20300105;FREQ=DAILY"], True),
+        (["RRULE:FREQ=DAILY;BYDAY=MO"], True),
+        (["RRULE:FREQ=DAILY", "EXDATE;VALUE=DATE:20300105"], True),
+        (["RRULE:FREQ=DAILY;INTERVAL=1"], False),
+        (["RRULE:FREQ=DAILY"], False),
+        ([], True),
+    ],
+)
+async def test_only_unbounded_daily_blocks_can_hide_a_busy_overlap(recurrence, busy):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.calendar_invitation_review import mark_daily_blocks
+    from hushh_mcp.services.calendar_invitations import conflicts_for
+
+    leave = {
+        "calendar_id": "primary",
+        "id": "leave-1",
+        # An old read must not hide leave when the fresh master is unavailable.
+        "_daily_block": True,
+        "recurrence": ["RRULE:FREQ=DAILY"],
+        "title": "Annual leave",
+        "recurring_event_id": "leave",
+        "start": {"date": "2030-01-01"},
+        "end": {"date": "2030-01-02"},
+    }
+    invite = {
+        "id": "review",
+        "calendar_id": "primary",
+        "start": {"dateTime": "2030-01-01T10:00:00Z"},
+        "end": {"dateTime": "2030-01-01T11:00:00Z"},
+    }
+    get = AsyncMock(return_value={"id": "leave", "recurrence": recurrence})
+    service = SimpleNamespace(calendar=SimpleNamespace(get_event=get))
+    events = [invite, leave]
+    await mark_daily_blocks(service, events, "person", ("bound",), "owner@example.test")
+    conflicts = conflicts_for(invite, events, "owner@example.test", "UTC")
+    assert [c["title"] for c in conflicts] == (["Annual leave"] if busy else [])
+    assert bool(conflicts_for(leave, events, "owner@example.test", "UTC")) is busy

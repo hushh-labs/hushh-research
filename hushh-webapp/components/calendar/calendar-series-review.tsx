@@ -201,8 +201,12 @@ export function CalendarSeriesReview({
           ))}
         </div>
       )}
-      {pending.length > 0 && !settled.length && !pending.some((r) => r.result) && (
-        <p className={styles.info}>Tap a title to adjust your reply.</p>
+      {pending.some((r) => r.canAct) && (
+        <p className={styles.info}>
+          {!busy && !rows.some((r) => r.result) && <strong>Nothing RSVPed yet. </strong>}
+          Tap a title to adjust your reply. Calendar notifies the organiser and may email other guests.
+          Any note goes with your reply.
+        </p>
       )}
       {rows.map((r) => (
         <article key={r.ref} className={styles.card} aria-label={r.event.title}>
@@ -349,7 +353,9 @@ export function CalendarSeriesReview({
                       ))}
                     </fieldset>
                   )}
-                  <p className={styles.info}>Reply now · {scopes[selected.choice.scope]}</p>
+                  <p className={styles.info}>
+                    Reply now · {scopes[selected.choice.scope]} · The organiser receives your reply and any note.
+                  </p>
                   {buttons(selected)}
                   <Button variant="ghost" disabled={busy} onClick={() => apply(selected, "tentative")}>
                     Tentative
