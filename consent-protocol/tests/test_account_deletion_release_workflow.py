@@ -431,7 +431,7 @@ def _release_git_fixture(tmp_path: Path, monkeypatch):
     return git, write
 
 
-def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
+def test_dark_stage_508_requires_exact_raw_delta_and_reviewed_pin(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     decision = _fence_decision_module()
@@ -441,9 +441,20 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     git("add", ".")
     git("commit", "-qm", "serving")
     base = git("rev-parse", "HEAD")
-    monkeypatch.setattr(decision, "DARK_STAGE_504_BASE", base)
-    files = sorted(decision.DARK_STAGE_504_FILES)
-    assert len(files) == 25
+    monkeypatch.setattr(decision, "DARK_STAGE_508_BASE", base)
+    files = sorted(decision.DARK_STAGE_508_FILES)
+    assert len(files) == 36
+    assert decision.ERASURE_ADOPTION_FILES <= set(files)
+    service = "consent-protocol/hushh_mcp/services/account_service.py"
+    assert service in files
+    for migration in (
+        "505_connection_request_budgets",
+        "506_one_owner_preference_budget",
+        "507_information_subscriptions",
+        "508_mixed_writer_erasure_hooks",
+    ):
+        assert f"consent-protocol/db/migrations/{migration}.sql" in files
+        assert f"consent-protocol/db/migrations/rollback/{migration}.rollback.sql" in files
     push = "consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql"
     assert push in files
     assert (
@@ -455,12 +466,12 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     git("add", ".")
     git("commit", "-qm", "frozen train")
     target = git("rev-parse", "HEAD")
-    assert decision.dark_stage_504_digest(target, target) is None
-    assert decision.dark_stage_504_digest(base, target[:10]) is None
+    assert decision.dark_stage_508_digest(target, target) is None
+    assert decision.dark_stage_508_digest(base, target[:10]) is None
     pin = hashlib.sha256(
         b"".join(f"{p}\0{hashlib.sha256(p.encode()).hexdigest()}\n".encode() for p in files)
     ).hexdigest()
-    monkeypatch.setattr(sys, "argv", ["decision", "--print-dark-stage-504-digest", target])
+    monkeypatch.setattr(sys, "argv", ["decision", "--print-dark-stage-508-digest", target])
     decision.main()
     assert capsys.readouterr().out == pin + "\n"
     v201 = [{"metadata": {"labels": {"account-deletion-contract": "v201"}}}]
@@ -481,12 +492,12 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     monkeypatch.setenv("PHONE_DEPLOY_PHASE", "standard")
     monkeypatch.setenv("HELD_REVIEW", "")
     monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(inputs))
-    eligible = decision.eligible_for_dark_stage_504
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_504_SHA256", "")
+    eligible = decision.eligible_for_dark_stage_508
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_508_SHA256", "")
     assert not eligible(v201, base, target)
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_504_SHA256", "0" * 64)
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_508_SHA256", "0" * 64)
     assert not eligible(v201, base, target)
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_504_SHA256", pin)
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_508_SHA256", pin)
     revisions = tmp_path / "revisions.json"
     revisions.write_text(json.dumps(v201))
     output = tmp_path / "output"
@@ -503,7 +514,7 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     ]
     monkeypatch.setattr(sys, "argv", argv)
     decision.main()
-    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-504"])
+    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-508"])
     decision.main()
     assert capsys.readouterr().out.splitlines() == ["fence_required", "unfenced_candidate"]
     assert output.read_text().splitlines() == [
@@ -538,7 +549,7 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
         monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(omitted_payload))
         assert eligible(v201, base, target)
     monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(github_actions_serialized_inputs))
-    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-504"])
+    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-508"])
     decision.main()
     assert capsys.readouterr().out.splitlines() == ["unfenced_candidate"]
     for key in omitted_empty_inputs:
@@ -554,7 +565,7 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
                 json.dumps({**github_actions_serialized_inputs, key: invalid_value}),
             )
             assert not eligible(v201, base, target)
-            monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-504"])
+            monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-508"])
             decision.main()
             assert capsys.readouterr().out.splitlines() == ["fence_required"]
     for key in inputs:
@@ -570,25 +581,26 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
             context.setenv(key, value)
             assert not eligible(v201, base, target)
 
-    git("rm", "-q", push)
-    git("commit", "-qm", "missing 504")
-    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
-    git("restore", "--source", target, "--staged", "--worktree", push)
+    for missing in (push, *(path for path in files if "/508_" in path)):
+        git("rm", "-q", missing)
+        git("commit", "-qm", f"missing {missing}")
+        assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
+        git("restore", "--source", target, "--staged", "--worktree", missing)
     authority = "consent-protocol/db/migration_authority.py"
     git("update-index", "--chmod=+x", authority)
     git("commit", "-qm", "changed mode")
-    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
+    assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
     git("update-index", "--chmod=-x", authority)
     write(decision.MIGRATION_MANIFEST, b"unexpected change")
     git("add", decision.MIGRATION_MANIFEST)
     git("commit", "-qm", "manifest drift")
     drift = git("rev-parse", "HEAD")
-    assert decision.dark_stage_504_digest(base, drift) not in (pin, None)
+    assert decision.dark_stage_508_digest(base, drift) not in (pin, None)
     git("restore", "--source", target, "--staged", "--worktree", decision.MIGRATION_MANIFEST)
     write(decision.READ_ONLY_VERIFIER, (ROOT / decision.READ_ONLY_VERIFIER).read_bytes())
     git("add", decision.READ_ONLY_VERIFIER)
     git("commit", "-qm", "normally exempt verifier")
-    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
+    assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
 
     # 26.12.12: the one reviewed account route may ride along. Nothing else may.
     git("checkout", "-q", target)
@@ -601,19 +613,27 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     git("add", route)
     git("commit", "-qm", "reviewed route")
     routed = git("rev-parse", "HEAD")
-    assert decision.dark_stage_504_digest(base, routed) == pin
+    assert decision.dark_stage_508_digest(base, routed) == pin
     monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, "sha": routed}))
     assert eligible(v201, base, routed)
     assert not decision.eligible_for_unfenced_release(v201, decision.changed_paths(base, routed))
     git("update-index", "--chmod=+x", route)
     git("commit", "-qm", "route mode")
-    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
-    for path in (route, "consent-protocol/hushh_mcp/services/account_service.py"):
+    assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
+    git("checkout", "-qf", routed)
+    write(service, b"unreviewed erasure change")
+    git("add", service)
+    git("commit", "-qm", "changed cleanup")
+    updated = git("rev-parse", "HEAD")
+    assert decision.dark_stage_508_digest(base, updated) not in (None, pin)
+    monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, "sha": updated}))
+    assert not eligible(v201, base, updated)
+    for path in (route, "consent-protocol/config/account-deletion-authority.json"):
         git("checkout", "-qf", routed)
         write(path, reviewed + b" and more")
         git("add", path)
         git("commit", "-qm", "unreviewed lifecycle edit")
-        assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
+        assert decision.dark_stage_508_digest(base, git("rev-parse", "HEAD")) is None
 
 
 def test_reviewed_circle_migration_does_not_pause_deletion(tmp_path: Path, monkeypatch) -> None:

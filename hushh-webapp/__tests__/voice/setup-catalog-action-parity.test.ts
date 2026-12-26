@@ -2,7 +2,7 @@ import gateway from "@/contracts/kai/kai-action-gateway.vnext.json";
 import { mailDisplayLabel } from "@/lib/copy/mail-terminology";
 import gmailSetupContract from "@/app/one/setup/gmail/page.voice-action-contract.json";
 import calendarSetupContract from "@/app/one/setup/calendar/page.voice-action-contract.json";
-import hubContract from "@/components/onboarding/setup/one-setup-hub.voice-action-contract.json";
+import hubContract from "@/components/onboarding/protected-chat-entry.voice-action-contract.json";
 import routeLayoutContract from "@/lib/navigation/app-route-layout.contract.json";
 import {
   ONE_SETUP_CAPABILITIES,
@@ -79,7 +79,8 @@ describe("setup catalog voice parity", () => {
         path: "route",
         target: buildOneSetupCapabilityRoute(capability.id),
       });
-      expect(action?.control_ids).toContain(capability.setupControlId);
+      expect(action?.control_ids).toEqual([]);
+      expect(action?.reachability.hidden_navigable).toBe(true);
     }
   });
 
@@ -100,15 +101,8 @@ describe("setup catalog voice parity", () => {
     const setupRoute = routeLayoutContract.find(
       (entry) => entry.route === "/one/setup",
     );
-    // Hosting is set up quietly in the background, so the guide leads a new
-    // person to finish. Point it back at hosting and this fails.
-    expect(setupRoute?.voicePlaybook?.primaryActionId).toBe("setup.hub_continue");
-    expect(setupRoute?.voicePlaybook?.happyPathActionIds).toEqual([
-      ...orderedHubActionIds,
-      "setup.memory_import_skip",
-      "setup.hub_continue",
-      "setup.hub_master_ack",
-    ]);
+    expect(setupRoute?.mode).toBe("redirect");
+    expect(setupRoute?.voicePlaybook?.happyPathActionIds).toEqual([]);
 
     const gmailConnectAction = gmailSetupContract.actions.find(
       (action) => action.action_id === "setup.connect_gmail",

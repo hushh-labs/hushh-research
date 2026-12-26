@@ -60,11 +60,11 @@ it.each([false, true, null])("rechecks unknown identity during explicit reviewer
   refreshIdentity.mockClear();
   refreshIdentity.mockResolvedValue(verified === null ? null : { phone_verified: verified });
   const request = { userId: "synthetic-owner", hostname: "preview.example.com" };
-  await expect(PostAuthRouteService.resolveAfterLogin(request)).resolves.toBe("/one/setup");
+  await expect(PostAuthRouteService.resolveAfterLogin(request)).resolves.toBe("/");
   expect(refreshIdentity).not.toHaveBeenCalled();
   const explicit = PostAuthRouteService.resolveAfterLogin({ ...request, allowNativeRouteAuditBypass: false });
   if (verified === null) await expect(explicit).rejects.toThrow("Unable to verify account onboarding");
-  else await expect(explicit).resolves.toBe(verified ? "/one/setup" : "/register-phone?redirect=%2Fone%2Fsetup");
+  else await expect(explicit).resolves.toBe(verified ? "/" : "/register-phone?redirect=%2F");
   expect(refreshIdentity).toHaveBeenCalledWith("synthetic-owner", "synthetic-token");
 });
 

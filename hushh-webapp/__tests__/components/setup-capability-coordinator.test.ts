@@ -44,7 +44,7 @@ describe("setup capability journey settlement", () => {
         journeyMode: "root",
         hasExplicitIncompleteSetup: true,
       }),
-    ).toBe("/one/setup");
+    ).toBe("/");
     expect(
       resolveSetupCapabilityReturnTarget({
         capabilityId: "finance",
@@ -56,7 +56,7 @@ describe("setup capability journey settlement", () => {
 
   it("keeps a finished Location setup on the hub while overall setup is still incomplete", () => {
     // The master "Finish setup" (which requires Connections) is not done yet,
-    // so finishing Location must return the user to /one/setup — not jump
+    // so finishing Location must return the user to chat — not jump
     // straight into the Location workspace.
     expect(
       resolveSetupCapabilityTerminalTarget({
@@ -65,7 +65,7 @@ describe("setup capability journey settlement", () => {
         hasExplicitIncompleteSetup: true,
         kind: "finish",
       }),
-    ).toBe("/one/setup");
+    ).toBe("/");
     expect(
       resolveSetupCapabilityTerminalTarget({
         capabilityId: "location",
@@ -73,7 +73,7 @@ describe("setup capability journey settlement", () => {
         hasExplicitIncompleteSetup: true,
         kind: "skip",
       }),
-    ).toBe("/one/setup");
+    ).toBe("/");
   });
 
   it("lands a finished Location setup on its workspace once overall setup is resolved", () => {
@@ -107,8 +107,8 @@ describe("setup capability journey settlement", () => {
     expect(resolveSetupCapabilityTerminalScreen("/one/location")).toBe(
       "one_location",
     );
-    expect(resolveSetupCapabilityTerminalScreen("/one/setup")).toBe(
-      "one_setup_hub",
+    expect(resolveSetupCapabilityTerminalScreen("/")).toBe(
+      "chat",
     );
   });
 
@@ -129,7 +129,7 @@ describe("setup capability journey settlement", () => {
     expect(resolveSetupCapabilityTerminalScreen(ROUTES.KAI_HOME)).toBeDefined();
   });
 
-  it("keeps a first-run Finance terminal on the setup hub", () => {
+  it("keeps a first-run Finance terminal in protected chat", () => {
     // The master "Finish setup" is still outstanding, so the Finance workspace
     // is not reachable yet; the hub remains the only safe destination.
     for (const kind of ["finish", "skip"] as const) {
@@ -140,7 +140,7 @@ describe("setup capability journey settlement", () => {
           hasExplicitIncompleteSetup: true,
           kind,
         }),
-      ).toBe(ROUTES.ONE_SETUP);
+      ).toBe(ROUTES.HOME);
     }
   });
 
@@ -157,7 +157,7 @@ describe("setup capability journey settlement", () => {
       expect(resolveSetupCapabilityTerminalTarget({
         capabilityId: "finance", journeyMode: "root",
         hasExplicitIncompleteSetup: true, kind, returnTo: invite,
-      })).toBe(ROUTES.ONE_SETUP);
+      })).toBe("/?return_to=" + encodeURIComponent(invite));
     }
     for (const unsafe of ["https://outside.example/", "//outside.example/", "javascript:alert(1)", ROUTES.ONE_SETUP]) {
       expect(buildOneSetupFinanceImportRoute(unsafe)).toBe(ROUTES.ONE_SETUP_FINANCE_IMPORT);

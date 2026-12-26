@@ -4,7 +4,6 @@ import {
   setOnboardingFlowActiveCookie,
   setOnboardingRequiredCookie,
 } from "@/lib/services/onboarding-route-cookie";
-import { OneSetupGateService } from "@/lib/services/one-setup-gate-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 
@@ -31,7 +30,6 @@ export function primeOneSetupResolved(params: {
   writeOneSetupCompletionHint(params.userId, true);
   setOnboardingRequiredCookie(false);
   setOnboardingFlowActiveCookie(false);
-  OneSetupGateService.markSeen(params.userId);
   PreVaultUserStateService.primeSetupResolved({
     userId: params.userId,
     skipped: params.skipped,

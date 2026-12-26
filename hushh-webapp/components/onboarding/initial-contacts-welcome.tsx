@@ -28,7 +28,6 @@ import { ROUTES, initialContactsWelcomeDestination } from "@/lib/navigation/rout
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
-import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import type { InvitationShare } from "@/lib/services/contact-invitations-service";
 
 export function InitialContactsWelcome() {
@@ -71,7 +70,6 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
   const invitations = useContactInvitationSession(userId, snapshot.attemptId ?? "initial-welcome");
   const { beginSync: beginInvitationSync, clear: clearInvitations } = invitations;
   const actions = useMemo(() => createConnectCircleActions({ vaultOwnerToken }), [vaultOwnerToken]);
-  const queueEntryWelcome = useOneConversationSession((state) => state.queueEntryWelcome);
   const destination = useMemo(() => initialContactsWelcomeDestination(query.get("return_to")), [query]);
   const circleId = snapshot.ownerId === userId ? snapshot.circle?.circleId : null;
 
@@ -125,9 +123,8 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
     // Acknowledgment clears the initial session. Validate the AuthProvider
     // owner separately before routing an asynchronous completed action.
     if (!isValidatedAuthSessionOwnerCurrent(owner)) return;
-    queueEntryWelcome(userId);
     router.replace(destination);
-  }, [continuing, destination, clearInvitations, queueEntryWelcome, router, user, userId]);
+  }, [continuing, destination, clearInvitations, router, user, userId]);
 
   useBackLayer(ROUTES.ONE_WELCOME, 1, () => { void continueToOne(); return true; });
   useBackLayer(ROUTES.ONE_WELCOME, 2, () => {

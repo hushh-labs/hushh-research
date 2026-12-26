@@ -135,6 +135,7 @@ def normalize_one_chat_onboarding(value: Any) -> dict[str, Any] | None:
     ]
     return {
         "version": 1,
+        **({"firstChat": True} if value.get("firstChat") is True else {}),
         "status": status,
         "answered": answered,
         "skipped": skipped,

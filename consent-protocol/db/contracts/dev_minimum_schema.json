@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 505,
-  "expected_schema_head": 505,
+  "expected_migration_version": 508,
+  "expected_schema_head": 508,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -104,6 +104,7 @@
     "erase_live_memory_source_journal_on_root_delete",
     "erase_one_attempt_email",
     "erase_one_marketing_preference",
+    "erase_mixed_writer_owner_rows",
     "erase_tombstoned_push_registrations",
     "erasure_mail_resource_state",
     "erasure_mail_resources_deleted",
@@ -2671,6 +2672,25 @@
       "wiped_at",
       "wrapped_key_b64"
     ],
+    "information_subscriptions": [
+      "cadence",
+      "consent_request_id",
+      "consent_token",
+      "created_at",
+      "expired_at",
+      "owner_user_id",
+      "piece_ref",
+      "price_amount_cents",
+      "price_currency",
+      "revoked_at",
+      "scope",
+      "status",
+      "subscriber_id",
+      "subscription_id",
+      "term_ends_at",
+      "term_starts_at",
+      "updated_at"
+    ],
     "investor_profiles": [
       "admission_status",
       "aum_billions",
@@ -4860,6 +4880,8 @@
       "one_hosting_legacy_shared_at",
       "one_magic_intelligence_saved",
       "one_runtime_setup_choice",
+      "one_write_count",
+      "one_write_minute",
       "primary_method",
       "primary_wrapper_id",
       "recovery_encrypted_vault_key",

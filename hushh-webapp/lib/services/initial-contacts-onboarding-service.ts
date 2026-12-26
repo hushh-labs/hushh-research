@@ -82,22 +82,22 @@ export class InitialContactsOnboardingService {
     this.listeners.forEach((listener) => listener());
   }
 
-  static async begin(result: AuthResult, provider: "google" | "apple", attemptId: string, findContacts: boolean): Promise<void> {
+  static async begin(result: AuthResult, provider: "google" | "apple", attemptId: string, findContacts: boolean): Promise<boolean> {
     const sequence = ++this.beginSequence;
     const owner = snapshotValidatedAuthSessionPrincipal();
-    if (!owner || owner.firebaseUid !== result.user.uid) { delete result.contactsGrant; return; }
+    if (!owner || owner.firebaseUid !== result.user.uid) { delete result.contactsGrant; return false; }
     const state = await PreVaultUserStateService.bootstrapState(owner.ownerId, { idToken: result.idToken });
-    if (sequence !== this.beginSequence || !isValidatedAuthSessionOwnerCurrent(owner)) { delete result.contactsGrant; return; }
+    if (sequence !== this.beginSequence || !isValidatedAuthSessionOwnerCurrent(owner)) { delete result.contactsGrant; return false; }
     if (state.setupCompleted !== false || state.initialContactsWelcomeAcknowledged === true) {
       delete result.contactsGrant;
-      return;
+      return false;
     }
     // First enrollment needs positive new-account evidence. Older native
     // shells can omit this field; missing evidence must not enroll a legacy
     // incomplete account. A previously enrolled signup may still resume.
     if (result.isNewUser !== true && state.initialContactsWelcomeAcknowledged !== false) {
       delete result.contactsGrant;
-      return;
+      return false;
     }
     this.clear();
     const source = initialContactSource(provider, Capacitor.isNativePlatform());
@@ -114,6 +114,7 @@ export class InitialContactsOnboardingService {
       this.captureRead(session, googlePeopleContactSource(grant.accessToken, session.controller.signal)({ limit: 10_000 }));
     }
     if (this.active(session) && state.initialContactsWelcomeAcknowledged !== false) await PreVaultUserStateService.updatePreVaultState(owner.ownerId, { initialContactsSource: source }, { idToken: result.idToken });
+    return findContacts && this.active(session);
   }
 
   static async restore(user: User, state: PreVaultUserState) {

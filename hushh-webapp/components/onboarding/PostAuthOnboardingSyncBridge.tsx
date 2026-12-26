@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/hooks/use-auth";
+import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { PostUnlockSyncService } from "@/lib/services/post-unlock-sync-service";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { PkmStoreDomainError } from "@/lib/services/pkm-store-domain-error";
@@ -67,11 +68,9 @@ export function PostAuthOnboardingSyncBridge() {
       return;
     }
 
-    // Finish setup owns the first durable commit. Running this background
-    // bridge while the setup hub is finalizing would create duplicate PKM
-    // revisions and could clear a volatile draft before the hub can report a
-    // retryable failure.
-    if (pathname.startsWith("/one/setup")) {
+    // The protected entry owns the first encrypted commit and its retry.
+    if (pathname.startsWith("/one/setup") ||
+        (pathname === "/" && PreVaultUserStateService.getCachedBootstrapState(userId)?.setupCompleted === false)) {
       eligibleSignatureRef.current = null;
       pendingRef.current = null;
       cancelScheduledRetry();

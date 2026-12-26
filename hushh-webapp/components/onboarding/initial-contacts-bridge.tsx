@@ -29,7 +29,7 @@ export function InitialContactsBridge() {
     }
   }, [state.source]);
   useEffect(() => {
-    if (loading || sessionVerificationRequired) return;
+    if (loading || sessionVerificationRequired || pathname !== "/one/welcome") return;
     if (!user || !userId) return;
     let active = true;
     void PreVaultUserStateService.bootstrapState(userId).then((bootstrap) => {

@@ -427,8 +427,8 @@ ${script.slice(boundary)}`], {
     expect(gmailSetup).toContain("!isOneCapabilityEnabled(\"gmail\")");
     expect(gmailSetup).toContain("router.replace(ROUTES.ONE_SETUP)");
     expect(route).toMatchObject({
-      expectedMarker: "native-route-one-setup",
-      expectedRoute: "/one/setup",
+      expectedMarker: "native-route-home",
+      expectedRoute: "/",
     });
   });
 

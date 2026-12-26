@@ -1136,6 +1136,7 @@ tests/test_dco_history_sync.py
 tests/test_debug_route_is_local_only.py
 tests/test_deprovision_routes_by_the_row.py
 tests/test_dev_migration_lane.py
+tests/test_dark_stage_schema.py
 tests/test_dev_simulation_guard.py
 tests/test_firebase_auth_contract.py
 tests/test_fleet_sweep_lock.py
@@ -2040,6 +2041,7 @@ tests/test_message_save_beside_model.py
 tests/test_one_account_status.py
 tests/test_one_closing_line.py
 tests/test_one_prompt_budget.py
+tests/test_one_preference_budget.py
 tests/test_one_tool_next_steps.py
 tests/test_people_fuzzy_match_and_attendee_freebusy.py
 tests/test_wave6_nse_quotes_and_compound_location.py
@@ -2049,3 +2051,9 @@ tests/test_memory_ryow_and_tasks_reminders.py
 
 # How many facts one Memory preparation answers for, and how it says some were left out.
 tests/services/test_pkm_preparation_batch_contract.py
+
+# Information Subscriptions: revoke during a flow, term limits, Dev-only issuing,
+# expired reads, deletion on both sides and the subscriber deletion guard.
+tests/test_information_subscriptions.py
+tests/test_information_subscriptions_postgres.py
+tests/test_mixed_writer_erasure_postgres.py

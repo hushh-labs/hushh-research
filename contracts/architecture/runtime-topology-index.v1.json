@@ -1629,6 +1629,16 @@
       "primary_access_path": "One Information Marketplace access-request inbox: a buyer files a request for owner-approved access to a published data-slice safe projection; the owner lists, approves, or denies server-side from the marketplace surface or via Agent One over A2A."
     },
     {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "information_subscriptions"
+      ],
+      "id": "information_subscriptions",
+      "lifecycle_status": "current",
+      "owner": "iam-consent-governance",
+      "primary_access_path": "Owner-granted per-piece subscriptions: create, renew, revoke and the expiry sweep through InformationSubscriptionService, and flow authorization against the live row; every transition and flow is appended to consent_audit."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "kai_analyze_runs",
@@ -2782,6 +2792,15 @@
           "chat.switch_to_one",
           "chat.switch_to_puppy",
           "onboarding.claim_one",
+          "setup.open_calendar",
+          "setup.open_cloud",
+          "setup.open_connected_systems",
+          "setup.open_connections",
+          "setup.open_email",
+          "setup.open_finance",
+          "setup.open_gmail",
+          "setup.open_location",
+          "setup.open_ria",
           "wallet.add",
           "wallet.list",
           "wallet.reveal"
@@ -6824,36 +6843,23 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "unknown"
         ]
       },
       "implementation_override": null,
       "lifecycle": "canonical",
-      "native_surface_id": "native-route-one-setup",
+      "native_surface_id": "native-route-home",
       "page_file": "app/one/setup/page.tsx",
       "pathname": "/one/setup",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "setup.hub_continue",
-          "setup.hub_master_ack",
-          "setup.memory_import_skip",
-          "setup.open_calendar",
-          "setup.open_cloud",
-          "setup.open_connected_systems",
-          "setup.open_connections",
-          "setup.open_email",
-          "setup.open_finance",
-          "setup.open_gmail",
-          "setup.open_location",
-          "setup.open_ria"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
-        "playbook_id": "route.one.setup"
+        "playbook_id": "route.one.setup.compatibility"
       }
     },
     {
@@ -7113,7 +7119,7 @@
       },
       "implementation_override": null,
       "lifecycle": "canonical",
-      "native_surface_id": "native-route-one-setup",
+      "native_surface_id": "native-route-home",
       "page_file": "app/one/setup/gmail/page.tsx",
       "pathname": "/one/setup/gmail",
       "route_mode": "standard",
@@ -8093,21 +8099,21 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "463068cc6f661989877c581f3876a42a9fa41907f178ce7a35bc9241763e24ef",
-    "agent_registry": "67daeb8428f1076f3115f4ad6a4912ec51b032f62bc2381e830d9544d888cb7a",
-    "cache_manifest": "272225065a97e9ca9e5ac928baab65726400394b292f7d50858da903a5b35708",
-    "data_plane": "30bd7fdf563772c435d45d93acc7f5d747ee241422e598193a1479aee86f5373",
+    "action_gateway": "6b89559bff06d1e3e7c96e0a9fbbbb419a3a5ffe236765bb13229d88c1f16e4d",
+    "agent_registry": "22451dbc238bc6d8a6a7a8c636ae128ec5473a087293bb50686aa577b3bfa3d5",
+    "cache_manifest": "81c1882b922de7dbee929811503561f3754cd24b76fa29d2edaf5f92f71d117f",
+    "data_plane": "9e79713d2b3e084e105e379ee00abe16681f7edb9e883e3e015fc362b8db302e",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "0d2119adc9900478a374a03779dff932caf7f6baa4a4a2266a7929ddb788b42f",
-    "route_index": "98b40647dd7e72d0662e61dae63786e88338ee1af60711d703febd16adb55c49",
-    "route_layout": "d9a56c22a1390daa679fcfff5dcd16d05afebeb36059e35b0370ce9ad2dfb504",
-    "surface_map": "f3440c37310e6c790dc2dfdc65cded0b981a8314a166a7a93148f61cfea672ab",
+    "one_specialist_tools": "beccc4d8677148a270c03a2089cccb81f40a50151135fe01ac9b4d6024ac0eaa",
+    "route_index": "0fc1c3f164791d745db8f4348e7c1e464ff425393ba266c19347ea123afe6f66",
+    "route_layout": "824ffcebe1bc8303a0198250e66a19f990bfae7c539e78a26c312e94109d50a5",
+    "surface_map": "4aa9776a55f395b8c927352963d3fe5e1dbbb1771b745f69e4d296b62a493dbb",
     "topology_contract": "5802b6a77c34e09cb0badca660609fb4c6f252a0ee88b6f51f111371eb6bdd3c",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 378,
+    "actions": 375,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
@@ -8115,6 +8121,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 183,
     "semantic_routes": 20,
-    "table_families": 154
+    "table_families": 155
   }
 }

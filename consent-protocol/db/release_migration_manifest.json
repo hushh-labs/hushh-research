@@ -431,7 +431,10 @@
     "502_consent_history_cleared_at.sql",
     "503_gmail_request_monitor_expand.sql",
     "504_omnichannel_push_preferences_and_telemetry.sql",
-    "505_connection_request_budgets.sql"
+    "505_connection_request_budgets.sql",
+    "506_one_owner_preference_budget.sql",
+    "507_information_subscriptions.sql",
+    "508_mixed_writer_erasure_hooks.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -621,7 +624,9 @@
       "500_one_signup_campaign_attributions.sql",
       "501_one_signup_campaign_attributions_erasure_safe.sql",
       "504_omnichannel_push_preferences_and_telemetry.sql",
-      "505_connection_request_budgets.sql"
+      "505_connection_request_budgets.sql",
+      "506_one_owner_preference_budget.sql",
+      "508_mixed_writer_erasure_hooks.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -656,7 +661,8 @@
       "475_open_ended_negotiation_escrow_and_push.sql",
       "476_open_ended_answer_revocation_and_disposal.sql",
       "477_unified_shared_ciphertext_envelopes.sql",
-      "478_live_file_grants.sql"
+      "478_live_file_grants.sql",
+      "507_information_subscriptions.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -933,6 +939,9 @@
     "502_consent_history_cleared_at.sql": "rollback/502_consent_history_cleared_at.rollback.sql",
     "503_gmail_request_monitor_expand.sql": "rollback/503_gmail_request_monitor_expand.rollback.sql",
     "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql",
-    "505_connection_request_budgets.sql": "rollback/505_connection_request_budgets.rollback.sql"
+    "505_connection_request_budgets.sql": "rollback/505_connection_request_budgets.rollback.sql",
+    "506_one_owner_preference_budget.sql": "rollback/506_one_owner_preference_budget.rollback.sql",
+    "507_information_subscriptions.sql": "rollback/507_information_subscriptions.rollback.sql",
+    "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql"
   }
 }

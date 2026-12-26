@@ -11,9 +11,9 @@ describe("agent welcome prompts", () => {
   it("leads Set 0 with the four core first-run prompts and rotates without immediate repeats", () => {
     expect(getWelcomePrompts(0)).toEqual([
       "Where can you help me?",
-      "Connect my mail",
+      "Which emails need a reply?",
       "Set a goal",
-      "Share my location with family",
+      "What do you remember about me?",
     ]);
 
     const first = getWelcomePromptSetIndex(null, 0.5);
@@ -26,9 +26,9 @@ describe("agent welcome prompts", () => {
   it("offers grounded curiosity and everyday prompts across the deck", () => {
     expect(ALL_WELCOME_PROMPTS).toEqual([
       "Where can you help me?",
-      "Connect my mail",
+      "Which emails need a reply?",
       "Set a goal",
-      "Share my location with family",
+      "What do you remember about me?",
       "What's on my calendar this week?",
       "Which emails need a reply?",
       "Find 30 free minutes tomorrow afternoon",

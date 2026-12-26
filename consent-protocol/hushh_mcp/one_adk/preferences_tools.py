@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any, Literal
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -185,11 +186,15 @@ async def set_agent_name(
             "message": str(exc),
         }
     clean_name = str(validated.get("agent_name") or "").strip()
-    if not clean_name:
+    if (
+        len(clean_name.encode("utf-16-le")) > 32
+        or not any(c.isalpha() for c in clean_name)
+        or any(unicodedata.category(c)[0] not in "LMN" and c not in " .’'-" for c in clean_name)
+    ):
         return {
             "status": "invalid_argument",
-            "code": "AGENT_NAME_REQUIRED",
-            "message": "Provide a non-empty agent name (at most 40 characters).",
+            "code": "AGENT_NAME_INVALID",
+            "message": "Choose an agent name of up to 16 characters.",
         }
     current_style = resolve_owner_style(tool_context.state.get)
     previous = str(current_style.get("agent_name") or "One").strip() or "One"
@@ -219,7 +224,7 @@ async def set_agent_name(
         "previous_agent_name": previous,
         "undo_receipt": undo_receipt,
         "directive": directive,
-        "message": f"Updated your agent name to {clean_name}.",
+        "message": "The device will confirm the save. Do not claim it has been saved.",
     }
 
 

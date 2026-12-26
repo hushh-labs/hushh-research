@@ -47,6 +47,15 @@ INITIAL_CONTACTS_COLUMNS = {
 }
 
 
+# Only insertions can opt into the single-question greeting. The two
+# retired questions are already skipped, including for older clients.
+_FIRST_CHAT = json.dumps(
+    normalize_one_chat_onboarding(
+        {"version": 1, "firstChat": True, "status": "in_progress", "skipped": ["focus", "tone"]}
+    )
+)
+
+
 class VaultKeysService:
     """Service layer for multi-wrapper vault key operations."""
 
@@ -414,6 +423,7 @@ class VaultKeysService:
                 # Only a newly inserted account has an authoritative incomplete
                 # root setup fact. Never backfill legacy nullable rows.
                 "setup_completed": False,
+                "one_chat_onboarding": _FIRST_CHAT,
                 "vault_key_hash": None,
                 "primary_method": "passphrase",
                 "primary_wrapper_id": "default",
@@ -668,38 +678,21 @@ class VaultKeysService:
                 raise ValueError("finish setup before acknowledging the initial welcome")
             if current.get("initialContactsWelcomeAcknowledged") is not None:
                 update_payload["initial_contacts_welcome_acknowledged"] = True
-        if (
-            initial_contacts_source is not None or initial_contacts_welcome_acknowledged is not None
-        ) and all(
-            value is None
-            for value in (
-                setup_completed,
-                setup_skipped,
-                setup_completed_at,
-                nav_setup_completed_at,
-                nav_setup_skipped_at,
-                setup_capability_ids,
-                setup_capability_declined_ids,
-                one_chat_onboarding,
-                one_runtime_setup_choice,
-                onboarding_journey_version,
-                onboarding_phase,
-                onboarding_active_capability,
-                onboarding_resume_route,
-                onboarding_callback_state,
-                onboarding_callback_attempt_id,
-            )
+        # A stale preference/callback update must never write back a
+        # snapshot of completion or regress a concurrent vault handoff.
+        for column, supplied in (
+            ("setup_completed", setup_completed),
+            ("setup_skipped", setup_skipped),
+            ("setup_completed_at", setup_completed_at),
+            ("nav_setup_completed_at", nav_setup_completed_at),
+            ("nav_setup_skipped_at", nav_setup_skipped_at),
         ):
-            # An optional signup callback cannot race Finish and overwrite its
-            # newer root completion with the snapshot read at callback start.
-            for key in (
-                "setup_completed",
-                "setup_skipped",
-                "setup_completed_at",
-                "nav_setup_completed_at",
-                "nav_setup_skipped_at",
-            ):
-                update_payload.pop(key, None)
+            if supplied is None:
+                update_payload.pop(column, None)
+        completing = setup_completed is True and current["setupCompleted"] is not True
+        if current["setupCompleted"] is True or setup_completed is False:
+            for column in ("setup_completed", "setup_skipped", "setup_completed_at"):
+                update_payload.pop(column, None)
         # Persist the setup capability set only when the caller supplies one
         # (None leaves the existing value untouched). Normalize to a de-duped,
         # sorted JSON array so the stored shape is stable and tamper-resistant.
@@ -724,7 +717,27 @@ class VaultKeysService:
             normalized_chat_onboarding = normalize_one_chat_onboarding(one_chat_onboarding)
             if normalized_chat_onboarding is None:
                 raise ValueError("invalid one chat onboarding state")
-            update_payload["one_chat_onboarding"] = json.dumps(normalized_chat_onboarding)
+            previous = current["oneChatOnboarding"]
+            # Clients can settle an issued greeting but cannot mint one.
+            normalized_chat_onboarding.pop("firstChat", None)
+            if (
+                previous
+                and previous.get("firstChat")
+                and normalized_chat_onboarding["status"] == "in_progress"
+            ):
+                normalized_chat_onboarding["firstChat"] = True
+            if previous and previous["status"] == "completed":
+                # Only tip dismissal can change after settlement. A stale
+                # second device cannot reopen naming or replace the answer.
+                tip = normalized_chat_onboarding["tipDismissedOn"]
+                normalized_chat_onboarding = {
+                    **previous,
+                    "tipDismissedOn": max(
+                        filter(None, [previous["tipDismissedOn"], tip]), default=None
+                    ),
+                }
+            if previous is not None and normalized_chat_onboarding != previous:
+                update_payload["one_chat_onboarding"] = json.dumps(normalized_chat_onboarding)
         if one_runtime_setup_choice is not None:
             normalized_runtime_choice = self._normalize_one_runtime_setup_choice(
                 one_runtime_setup_choice
@@ -793,7 +806,19 @@ class VaultKeysService:
                     "onboarding_journey_updated_at": now_ms,
                 }
             )
+        if set(update_payload) <= {"updated_at", "setup_state_updated_at"}:
+            return current
         update_query = db.table("vault_keys").update(update_payload).eq("user_id", user_id_clean)
+        if completing:
+            update_query = (
+                update_query.is_("setup_completed", None)
+                if current["setupCompleted"] is None
+                else update_query.eq("setup_completed", False)
+            )
+        if "one_chat_onboarding" in update_payload:
+            update_query = update_query.eq(
+                "one_chat_onboarding", json.dumps(current["oneChatOnboarding"])
+            )
         if enroll_initial_contacts:
             update_query = update_query.eq("setup_completed", False).is_(
                 "initial_contacts_welcome_acknowledged", None
@@ -825,9 +850,17 @@ class VaultKeysService:
                 or expected_onboarding_callback_attempt_id is not None
             ):
                 raise ValueError("stale onboarding journey")
+            if completing or "one_chat_onboarding" in update_payload:
+                latest = self._get_pre_vault_state_sync(user_id_clean)
+                if (not completing or latest["setupCompleted"]) and (
+                    "one_chat_onboarding" not in update_payload
+                    or (latest["oneChatOnboarding"] or {}).get("status") == "completed"
+                ):
+                    return latest
+                raise ValueError("stale first chat progress")
             raise RuntimeError("Failed to update pre-vault state")
         result = self._serialize_user_entry(updated.data[0])
-        if next_completed is True:
+        if completing:
             self._sync_referral_qualification(user_id_clean)
         return result
 
@@ -1253,6 +1286,7 @@ class VaultKeysService:
         now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
 
         key_data = {
+            "first_chat": _FIRST_CHAT,
             "user_id": user_id_clean,
             "vault_status": "active",
             "vault_key_hash": vault_key_hash_clean,
@@ -1399,6 +1433,7 @@ class VaultKeysService:
                 text(
                     """
                     INSERT INTO vault_keys (
+                        one_chat_onboarding, setup_completed,
                         user_id,
                         vault_status,
                         vault_key_hash,
@@ -1414,6 +1449,7 @@ class VaultKeysService:
                         updated_at
                     )
                     VALUES (
+                        :first_chat, FALSE,
                         :user_id,
                         :vault_status,
                         :vault_key_hash,

@@ -177,48 +177,29 @@
   },
   {
     "route": "/one/setup",
-    "mode": "standard",
-    "shellVerification": {
-      "file": "components/onboarding/setup/one-setup-hub.tsx",
-      "includes": [
-        "AppPageShell",
-        "AppPageHeaderRegion",
-        "AppPageContentRegion",
-        "PageHeader"
-      ]
-    },
+    "mode": "redirect",
+    "exemptionReason": "Compatibility-only redirect to the canonical root Chat workspace.",
     "voicePlaybook": {
-      "playbookId": "route.one.setup",
-      "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
-      "screen": "one_setup_hub",
-      "entryCue": "Name your agent, connect what helps today, pick a style, then finish setup.",
-      "proactivity": "on_entry",
-      "primaryActionId": "setup.hub_continue",
-      "happyPathActionIds": [
-        "setup.open_cloud",
-        "setup.open_gmail",
-        "setup.open_calendar",
-        "setup.open_location",
-        "setup.open_email",
-        "setup.open_finance",
-        "setup.open_ria",
-        "setup.memory_import_skip",
-        "setup.hub_continue",
-        "setup.hub_master_ack"
-      ],
+      "playbookId": "route.one.setup.compatibility",
+      "purpose": "Redirect legacy setup links to the canonical Chat workspace.",
+      "screen": "compatibility_redirect",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
       "requiredInputs": [],
       "recoveries": {
-        "blocked": "Explain the current guard and retain the goal.",
+        "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
         "cancelled": "Respect the cancellation and retain a safe next step.",
-        "failed": "Acknowledge the failure without claiming completion.",
+        "failed": "Acknowledge the redirect failure without claiming completion.",
         "timeout": "Retain the goal and offer one safe retry.",
-        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "callbackError": "Return to the verified root Chat route without claiming success.",
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
-      "completionBoundary": "Continue opens optional memory import. Finish setup or Skip retains the required vault and setup-save boundaries; a submitted import runs through the shared Chat memory writer in the background after completion.",
+      "completionBoundary": "The redirect completes only after the browser settles at the root Chat route.",
       "nextRoute": "/",
       "returnPolicy": "resolve_root",
-      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      "outOfScopeBehavior": "Do not render the removed legacy setup surface."
     },
     "backVerification": {
       "cases": [
@@ -227,8 +208,8 @@
           "expected": null
         }
       ],
-      "kind": "root",
-      "reason": "Setup cannot retrace into completed phone verification. The memory import is a local Back layer that returns to the setup checklist and discards its unsubmitted draft."
+      "kind": "redirect",
+      "reason": "Compatibility-only redirect to the canonical root Chat workspace."
     }
   },
   {

@@ -79,7 +79,7 @@ const REGRESSION_ASSERTIONS = [
     law: "law 2 (one primary action): the extracted AI key controls inherit the first-run action hierarchy",
   },
   {
-    path: "components/onboarding/setup/one-setup-hub.tsx",
+    path: "components/onboarding/protected-chat-entry.tsx",
     absent: "takeoverHeading",
     law: "law 1 (one title per screen): the setup hub's two-title takeover path (a PageHeader stacked over a story screen) must not return",
   },

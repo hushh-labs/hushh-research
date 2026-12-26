@@ -15,6 +15,16 @@ import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-own
 import { OneModelConnection } from "../../components/agent/one-model-connection";
 import { ApiService } from "../../lib/services/api-service";
 
+import { PreVaultUserStateService, type PreVaultUserState } from "../../lib/services/pre-vault-user-state-service";
+
+const firstChat = new URLSearchParams(location.search).has("firstChat");
+PreVaultUserStateService.getCachedBootstrapState = () => ({
+  setupCompleted: true, setupCapabilityIds: [],
+  oneChatOnboarding: firstChat
+    ? { firstChat: true, version: 1, status: "in_progress", skipped: ["focus", "tone"], answered: [] }
+    : null,
+} as PreVaultUserState);
+
 const typingProof = new URLSearchParams(location.search).has("typing");
 if (typingProof) {
   // The typing fixture represents a synthetic owner with a loopback runtime.

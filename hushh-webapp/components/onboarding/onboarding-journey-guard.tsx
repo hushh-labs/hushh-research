@@ -2,7 +2,7 @@
 
 import { hasExplicitIncompleteSetup } from "@/lib/onboarding/onboarding-journey-phase";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Capacitor } from "@capacitor/core";
 
@@ -11,18 +11,17 @@ import { SessionVerificationRecovery } from "@/components/auth/session-verificat
 import { useAuth } from "@/hooks/use-auth";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import {
-  buildOneSetupRoute,
+  buildOneChatEntry,
   isOneSetupCapabilityRoute,
   isCapabilityOnboardingRoute,
   isOnboardingAdmissionExemptRoute,
   isOneSetupNavigationRoute,
-  isOneSetupRoute,
   isOneSetupSurfaceRoute,
   normalizeStaticExportPathname,
   normalizeInvitationReturnTo,
   resolveOneSetupCompletionTarget,
   ROUTES,
-  buildInitialContactsWelcomeRoute,
+
 } from "@/lib/navigation/routes";
 import { isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 import {
@@ -32,7 +31,6 @@ import {
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
-import { InitialContactsOnboardingService as InitialContacts } from "@/lib/services/initial-contacts-onboarding-service";
 import { safeWorldModelInvitationReturnPath } from "@/lib/world-model/invitation-handoff";
 
 const SETUP_REDIRECT_RETRY_MS = 1200;
@@ -103,12 +101,7 @@ function admissionAllowsCurrentRoute(params: {
   setupSurface: boolean;
 }): boolean {
   const { pathname, setupSurface, state } = params;
-  // Product routes (including the Location workspace at /one/location) stay
-  // gated until the overall first-run setup is resolved via the master
-  // "Finish setup" action, which requires the Connections step. Completing an
-  // individual capability like Location is NOT sufficient on its own — the
-  // user must still return to /one/setup and finish setup before any main
-  // workspace becomes reachable.
+  // Explicitly unfinished owners complete protected entry at the chat root.
   return (
     !hasExplicitIncompleteSetup(state) ||
     setupSurface ||
@@ -140,7 +133,6 @@ export function OnboardingJourneyGuard({
     loading: authLoading,
     sessionVerificationRequired,
   } = hydrating ? pendingSession : auth;
-  const initialContacts = useSyncExternalStore(InitialContacts.subscribe, InitialContacts.getSnapshot, InitialContacts.getServerSnapshot);
   const exempt = isOnboardingAdmissionExemptRoute(pathname);
   const setupSurface = isOneSetupSurfaceRoute(pathname);
   const [checking, setChecking] = useState(true);
@@ -174,15 +166,7 @@ export function OnboardingJourneyGuard({
   const persistentSetupResolved = Boolean(
     userId && OneSetupCompletionHintService.isResolved(userId),
   );
-  const persistentWelcomeResolved = Boolean(
-    userId &&
-      (InitialContacts.wasDismissed(userId) ||
-        OneSetupCompletionHintService.isWelcomeResolved?.(userId)),
-  );
   const cachedAdmissionAllowsCurrentRoute = Boolean(
-    (normalizedGuardPathname === ROUTES.ONE_WELCOME ||
-      persistentWelcomeResolved ||
-      cachedState?.initialContactsWelcomeAcknowledged !== false && Boolean(cachedState)) &&
     (persistentSetupResolved ||
     (cachedState &&
       admissionAllowsCurrentRoute({
@@ -207,7 +191,8 @@ export function OnboardingJourneyGuard({
   // ("Opening One…" → main dashboard) instead of reaching the import step.
   const isPostRootFinanceSetup =
     normalizedGuardPathname === ROUTES.ONE_SETUP_FINANCE ||
-    normalizedGuardPathname === ROUTES.ONE_SETUP_FINANCE_IMPORT;
+    normalizedGuardPathname === ROUTES.ONE_SETUP_FINANCE_IMPORT ||
+    normalizedGuardPathname === ROUTES.ONE_SETUP_KAI;
   // The pod-provisioning surfaces (the cloud step and the AI-access step, i.e.
   // SETUP_NAVIGATION_ROUTES) configure the root private agent but are not one-time
   // onboarding capabilities: their own definition is that they "must be admitted by
@@ -227,6 +212,7 @@ export function OnboardingJourneyGuard({
   );
   const shouldEjectSetupSurface = Boolean(
     setupSurface &&
+      normalizedGuardPathname !== ROUTES.ONE_SETUP &&
       setupDismissed &&
       !isPostRootFinanceSetup &&
       (!isPodProvisioningSurface || resumesInvitation) &&
@@ -277,30 +263,12 @@ export function OnboardingJourneyGuard({
         return;
       }
 
-      const verifyWelcome =
-        !InitialContacts.wasDismissed(userId) &&
-        !OneSetupCompletionHintService.isWelcomeResolved?.(userId);
-      const needsWelcomeBootstrap = verifyWelcome && !cachedState;
-      function redirectPendingWelcome(state: PreVaultUserState): boolean {
-        if (verifyWelcome && state.setupCompleted === true && state.initialContactsWelcomeAcknowledged === false && normalizedGuardPathname !== ROUTES.ONE_WELCOME) {
-          const target = buildInitialContactsWelcomeRoute(safeWorldModelInvitationReturnPath(readCurrentHref(), userId));
-          if (redirectTargetRef.current !== target) {
-            redirectTargetRef.current = target;
-            setRedirecting(true);
-            router.replace(target);
-          }
-          return true;
-        }
-        return false;
-      }
-      if (cachedState && redirectPendingWelcome(cachedState)) return;
-
       // Setup completion is a one-time, non-sensitive admission fact. Hydrate
       // it synchronously from the user-scoped positive latch so a returning
       // user does not wait on the same bootstrap request after every WebView or
       // browser restart. Explicit backend-incomplete responses and sign-out
       // clear this latch; vault keys and owner tokens remain memory-only.
-      if (persistentSetupResolved && !needsWelcomeBootstrap) {
+      if (persistentSetupResolved) {
         redirectTargetRef.current = null;
         setError(false);
         setChecking(false);
@@ -335,10 +303,7 @@ export function OnboardingJourneyGuard({
         const restored =
           await OneSetupCompletionHintService.hydrateFromNative(userId);
         if (cancelled) return;
-        const nativeWelcomeResolved =
-          InitialContacts.wasDismissed(userId) ||
-          Boolean(OneSetupCompletionHintService.isWelcomeResolved?.(userId));
-        if (restored && nativeWelcomeResolved) {
+        if (restored) {
           redirectTargetRef.current = null;
           setError(false);
           setChecking(false);
@@ -367,10 +332,6 @@ export function OnboardingJourneyGuard({
           }
         }
         if (cancelled) return;
-        // A cold welcome read uses the same bounded retry and recovery as
-        // setup admission. Failure never acknowledges the optional welcome.
-        if (redirectPendingWelcome(state)) return;
-
         // A missing legacy mirror is not evidence that an established account
         // is incomplete. New journeys write setupCompleted=false and a versioned
         // phase, so only explicit durable state activates the hard gate.
@@ -386,9 +347,7 @@ export function OnboardingJourneyGuard({
         }
 
         const invitationReturnPath = safeWorldModelInvitationReturnPath(readCurrentHref(), userId);
-        const redirectTarget = buildOneSetupRoute({
-          returnTo: invitationReturnPath,
-        });
+        const redirectTarget = buildOneChatEntry(invitationReturnPath);
         if (redirectTargetRef.current === redirectTarget) {
           return;
         }
@@ -401,7 +360,7 @@ export function OnboardingJourneyGuard({
         redirectWatchdogRef.current = setTimeout(() => {
           if (cancelled || typeof window === "undefined") return;
           if (
-            isOneSetupRoute(window.location.pathname) ||
+            window.location.pathname === ROUTES.HOME ||
             (isPooledSandboxSwitchAvailable() && isOneSetupSurfaceRoute(window.location.pathname))
           ) {
             setRedirecting(false);
@@ -412,7 +371,7 @@ export function OnboardingJourneyGuard({
           redirectWatchdogRef.current = setTimeout(() => {
             if (cancelled || typeof window === "undefined") return;
             if (
-              isOneSetupRoute(window.location.pathname) ||
+              window.location.pathname === ROUTES.HOME ||
               (isPooledSandboxSwitchAvailable() && isOneSetupSurfaceRoute(window.location.pathname))
             ) {
               setRedirecting(false);
@@ -444,7 +403,6 @@ export function OnboardingJourneyGuard({
     };
   }, [
     authLoading,
-    initialContacts,
     cachedState,
     currentHref,
     exempt,

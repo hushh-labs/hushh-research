@@ -597,6 +597,9 @@ jobs:
           cp scripts/ci/verify_release_cycle_guard.py "${RUNNER_TEMP}/release-tools/"
           cp deploy/drive/rollback_after_worker_failure.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ops/dark_stage_schema.py "${RUNNER_TEMP}/release-tools/"
+          mkdir -p "${RUNNER_TEMP}/release-tools/db"
+          touch "${RUNNER_TEMP}/release-tools/db/__init__.py"
+          cp consent-protocol/db/mixed_writer_erasure_adoption.py "${RUNNER_TEMP}/release-tools/db/"
           cp scripts/ci/account-deletion-fence-decision.py \
             "${RUNNER_TEMP}/release-tools/account-deletion-fence-decision.py"
           mkdir -p "${RUNNER_TEMP}/release-tools/account-deletion"
@@ -947,12 +950,28 @@ jobs:
           fi
 
           # 26.12.5 writers must be drained in a separate cutover before strict replay.
+          if [[ "$TRAFFIC_POSTURE" == stage_dark &&
+                ( -f consent-protocol/db/migrations/505_connection_request_budgets.sql ||
+                  -f consent-protocol/db/migrations/506_one_owner_preference_budget.sql ||
+                  -f consent-protocol/db/migrations/507_information_subscriptions.sql ||
+                  -f consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql ) ]]; then
+            [[ "${{ inputs.scope }}" == all &&
+               "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
+               "$frontend_sha" == 35ce1508753ecd6464f134ce9fbc4a88e4f4289d ]] || {
+              echo "::error::Unreviewed scope or public baseline for the 508 dark train."
+              exit 1
+            }
+          fi
           if [[ "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
                 ( -f consent-protocol/db/migrations/503_gmail_request_monitor_expand.sql ||
-                  -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql ) &&
+                  -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql ||
+                  -f consent-protocol/db/migrations/505_connection_request_budgets.sql ||
+                  -f consent-protocol/db/migrations/506_one_owner_preference_budget.sql ||
+                  -f consent-protocol/db/migrations/507_information_subscriptions.sql ||
+                  -f consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql ) &&
                 ( "$TRAFFIC_POSTURE" != stage_dark || "$PHONE_DEPLOY_PHASE" != standard ||
                   "${{ inputs.promote_dark_train }}" != false ) ]]; then
-            echo "::error::The 503 and 504 expansions permit isolated dark observation only while 26.12.5 serves."
+            echo "::error::The 503 through 508 expansions permit isolated dark observation only while 26.12.5 serves."
             exit 1
           fi
           echo "backend_sha=${backend_sha}" >> "$GITHUB_OUTPUT"
@@ -1702,21 +1721,25 @@ jobs:
           classifier_args=()
           if [[ "$TRAFFIC_POSTURE" == stage_dark && "$BASE_SHA" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 ]]; then
             [[ -f consent-protocol/db/migrations/503_gmail_request_monitor_expand.sql &&
-               -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql ]] || exit 1
+               -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql &&
+               -f consent-protocol/db/migrations/505_connection_request_budgets.sql &&
+               -f consent-protocol/db/migrations/506_one_owner_preference_budget.sql &&
+               -f consent-protocol/db/migrations/507_information_subscriptions.sql &&
+               -f consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql ]] || exit 1
             [[ "$RELEASE_MODE" == ordinary && "$GITHUB_REF" == refs/heads/main &&
                "$GITHUB_SHA" == "${{ inputs.main_approval_sha || inputs.sha }}" &&
                "$(git rev-parse HEAD)" == "${{ inputs.sha }}" && "$HELD_REVIEW" != true ]] || exit 1
             git diff --quiet HEAD -- consent-protocol/db || exit 1
-            classifier_args+=(--dark-stage-504)
+            classifier_args+=(--dark-stage-508)
           fi
           decision="$(python3 scripts/ci/account-deletion-fence-decision.py "${classifier_args[@]}" \
             --revisions-json /tmp/prod-account-deletion-revisions.json \
             --backend-base-sha "${{ steps.predeploy-state.outputs.backend_sha }}" \
             --target-sha "${{ github.event.inputs.sha }}" \
             --github-output "$GITHUB_OUTPUT")"
-          if [[ "${classifier_args[0]:-}" == --dark-stage-504 ]]; then
+          if [[ "${classifier_args[0]:-}" == --dark-stage-508 ]]; then
             [[ "$decision" == unfenced_candidate ]] || exit 1
-            echo "dark_504=true" >> "$GITHUB_OUTPUT"
+            echo "dark_508=true" >> "$GITHUB_OUTPUT"
           fi
           # Only the separately reviewed, exact A/M pair may reach the same
           # zero-fence database check when the ordinary classifier refuses.
@@ -1889,11 +1912,11 @@ jobs:
 
           # The canonical ledger inspection below still checks every recorded checksum.
           # Only the read-only database contract receives a temporary projection.
-          if [[ "${{ steps.account-deletion-fence-decision.outputs.dark_504 }}" == true ]]; then
+          if [[ "${{ steps.account-deletion-fence-decision.outputs.dark_508 }}" == true ]]; then
             [[ "$TRAFFIC_POSTURE" == stage_dark && -z "$RESTORATION_RUN" &&
                "${{ steps.account-deletion-fence-decision.outputs.required }}" == false ]] || exit 1
             "$PROTOCOL_PYTHON" "${RUNNER_TEMP}/release-tools/dark_stage_schema.py" \
-              --target-sha "${{ inputs.sha }}" --output-dir "${RUNNER_TEMP}/dark-504"
+              --target-sha "${{ inputs.sha }}" --output-dir "${RUNNER_TEMP}/dark-508"
           fi
           # Reassert the fence only when crossing an unproven lifecycle boundary.
           if [ "${{ steps.account-deletion-fence-decision.outputs.required }}" = "true" ]; then
@@ -1997,10 +2020,10 @@ jobs:
           export DB_NAME="${{ env.PROD_DB_NAME }}"
           export DB_USER DB_PASSWORD
           view_args=()
-          if [[ "${{ steps.account-deletion-fence-decision.outputs.dark_504 }}" == true ]]; then
+          if [[ "${{ steps.account-deletion-fence-decision.outputs.dark_508 }}" == true ]]; then
             [[ "$TRAFFIC_POSTURE" == stage_dark ]] || exit 1
-            view_args+=(--manifest-file "${RUNNER_TEMP}/dark-504/release_migration_manifest.json"
-                        --contract-file "${RUNNER_TEMP}/dark-504/prod_core_schema.json")
+            view_args+=(--manifest-file "${RUNNER_TEMP}/dark-508/release_migration_manifest.json"
+                        --contract-file "${RUNNER_TEMP}/dark-508/prod_core_schema.json")
           fi
           "${{ env.PROTOCOL_PYTHON }}" scripts/ops/db_migration_release_guard.py "${view_args[@]}" \
             --release-environment production \
