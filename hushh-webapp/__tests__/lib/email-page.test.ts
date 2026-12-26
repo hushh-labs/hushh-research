@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { emailPage } from "@/lib/mail/email-page";
+import { emailPage, isTracker } from "@/lib/mail/email-page";
 
 const page = (html: string, quoted = true) => {
   const made = emailPage(html, quoted);
@@ -37,6 +37,17 @@ it("drops pictures nobody can see, and shows the description of one it cannot fe
     <img src="https://t.test/3" style="width:1px;height:1px"><img src="cid:logo" alt="Our logo"><img src="https://a.test/line" width="600" height="1" style="max-width:100%">`)!;
   expect(Array.from(doc.querySelectorAll("img"), (image) => image.getAttribute("data-picture"))).toEqual(["https://a.test/line"]);
   expect(doc.body.textContent).toContain("Our logo");
+});
+
+it("knows a hidden picture however its sender hides it", () => {
+  const hidden = ['width="1"', 'height="0"', 'style="width:1px"', 'style="opacity:0"', 'style="opacity: 0.0; width:20px"', 'width="1" height="1" style="width:auto"', 'width="1" style="height:1px"', 'style="display:none!important"', 'style="visibility:hidden"', 'width="600" style="width:1px"'];
+  const shown = ['', 'width="600"', 'width="600" height="1"', 'width="1" height="40"', 'style="opacity:0.5"', 'style="width:100%;height:1px"', 'style="max-width:1px"', 'style="line-height:0" width="600"', 'width="1" style="width:600px"', 'width="0" style="width:100%;max-width:600px"', 'style="width:0;min-width:100%"', 'style="opacity:0;opacity:1"'];
+  const kept = (how: string) => page(`<b>Hi</b><img src="https://t.test/1" ${how}>`)!.querySelector("img") !== null;
+  expect(hidden.filter(kept)).toEqual([]);
+  expect(shown.filter((how) => !kept(how))).toEqual([]);
+  const box = document.createElement("div");
+  box.setAttribute("style", "height:0;padding-bottom:50%");
+  expect(isTracker(box)).toBe(false);
 });
 
 it("folds the history the sender's mail app marked", () => {
