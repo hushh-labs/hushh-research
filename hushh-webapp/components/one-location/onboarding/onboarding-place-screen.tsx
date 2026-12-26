@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/button";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
 import { LocationPermissionRecoveryCard } from "../location-permission-recovery-card";
-import { COMPACT_ONBOARDING_INSETS_CLASSNAME } from "./save-location-sheet-layout";
+import {
+  COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+  COMPACT_ONBOARDING_INSETS_CLASSNAME,
+} from "./save-location-sheet-layout";
 import { cn } from "@/lib/utils";
 
 export const ONBOARDING_PLACE_TITLE = "Save your first place";
@@ -87,7 +90,7 @@ export function OnboardingPlaceScreen({
         <h1 data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-center text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
         <div aria-hidden="true" className="flex shrink-0 items-center justify-end gap-1.5 sm:w-11">
           <span className="h-1.5 w-5 rounded-full bg-[color:var(--app-accent)]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-[#8E8E93]/50" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-tertiary-label)]" />
         </div>
       </header>
       <p data-location-type-role="row-description" className="mb-2.5 mt-1.5 shrink-0 bg-[color:var(--app-grouped-background)] text-center text-muted-foreground">{ONBOARDING_PLACE_SUBTITLE}</p>
@@ -99,12 +102,12 @@ export function OnboardingPlaceScreen({
             : "grid-rows-[minmax(132px,1fr)_auto]",
         )}
       >
-        <div inert={busy && !capturing} className="relative min-h-0 overflow-hidden rounded-[18px] border border-black/[0.06] dark:border-white/[0.08]" data-testid="onboarding-place-map">
+        <div inert={busy && !capturing} className={cn("relative min-h-0 overflow-hidden border border-black/[0.06] dark:border-white/[0.08]", COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME)} data-testid="onboarding-place-map">
           {hasPoint ? (
             <>
               {map}
               {capturing ? (
-                <div role="status" aria-live="polite" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-[18px] bg-[color:var(--app-secondary-surface)]/90 px-5 text-center text-muted-foreground backdrop-blur-[2px]">
+                <div role="status" aria-live="polite" className={cn("absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[color:var(--app-secondary-surface)]/90 px-5 text-center text-muted-foreground backdrop-blur-[2px]", COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME)}>
                   <Loader2 className="h-7 w-7 animate-spin" aria-hidden />
                   <p data-location-type-role="row-description">Finding your location…</p>
                 </div>
@@ -115,7 +118,8 @@ export function OnboardingPlaceScreen({
               role="status"
               aria-live="polite"
               className={cn(
-                "flex h-full min-h-0 flex-col items-center justify-center rounded-[18px] bg-[color:var(--app-secondary-surface)] px-5 text-center text-muted-foreground",
+                "flex h-full min-h-0 flex-col items-center justify-center bg-[color:var(--app-secondary-surface)] px-5 text-center text-muted-foreground",
+                COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
                 isLocationBlocked ? "gap-1.5 py-3" : "gap-2",
               )}
             >

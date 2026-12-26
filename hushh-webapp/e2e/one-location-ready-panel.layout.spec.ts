@@ -41,7 +41,10 @@ for (const viewport of [
     await expect(page.getByText("Connect now. Share only when you choose.", { exact: true })).toHaveCount(0);
 
     await expect(page.getByTestId("one-location-onboarding-invite-code")).toHaveCount(0);
-    await page.getByRole("button", { name: "Get circle code" }).click();
+    const getCode = page.getByRole("button", { name: "Get circle code", exact: true });
+    await expect(getCode).toBeVisible();
+    expect((await getCode.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await getCode.click();
     const circleFrame = page.getByTestId("one-location-onboarding-ready-surface");
     expect(await readFrame(circleFrame)).toEqual(placeFrame);
     expect(await circleFrame.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(placeBackground);
@@ -57,14 +60,27 @@ for (const viewport of [
 
     const map = circleFrame.getByTestId("onboarding-live-map");
     const mapFrame = (await map.boundingBox())!;
-    const codeFrame = (await circleFrame.getByTestId("one-location-onboarding-invite-card").boundingBox())!;
+    const inviteCard = circleFrame.getByTestId("one-location-onboarding-invite-card");
+    const codeFrame = (await inviteCard.boundingBox())!;
     expect(mapFrame.y + mapFrame.height).toBeLessThan(codeFrame.y);
     expect(mapFrame.width).toBeCloseTo(codeFrame.width, 0);
+    if (viewport.width >= 640) {
+      const sheetRadius = await circleFrame.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+      const horizontalInset = Math.round(codeFrame.x - bounds.x);
+      const expectedInnerRadius = Math.max(6, sheetRadius - horizontalInset);
+      const mapRadius = await map.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+      const inviteRadius = await inviteCard.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+      const actionsRadius = await circleFrame.getByTestId("onboarding-ready-actions-card").evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+      expect(Math.abs(mapRadius - expectedInnerRadius)).toBeLessThanOrEqual(1);
+      expect(Math.abs(inviteRadius - expectedInnerRadius)).toBeLessThanOrEqual(1);
+      expect(Math.abs(actionsRadius - expectedInnerRadius)).toBeLessThanOrEqual(1);
+    }
     const complete = page.getByRole("button", { name: "Open One Location", exact: true });
     await expect(complete).toBeInViewport({ ratio: 1 });
     const completeRadius = await complete.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
     expect(completeRadius).toBeGreaterThanOrEqual(20);
     const completeBox = (await complete.boundingBox())!;
+    expect(completeBox.height).toBeGreaterThanOrEqual(44);
     expect(completeBox.width).toBeGreaterThanOrEqual(codeFrame.width - 1);
     expect(completeBox.width).toBeLessThanOrEqual(bounds.width);
 
@@ -79,10 +95,40 @@ for (const viewport of [
       const action = page.getByRole("button", { name, exact: true });
       await action.scrollIntoViewIfNeeded();
       await expect(action).toBeInViewport({ ratio: 0.99 });
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     expect(await circleFrame.evaluate(node => ({
       x: node.scrollWidth > node.clientWidth + 1, y: node.scrollHeight > node.clientHeight + 1,
     }))).toEqual({ x: false, y: false });
     await page.screenshot({ path: testInfo.outputPath("find-your-circle.png"), animations: "disabled" });
+  });
+}
+
+for (const viewport of [
+  { width: 390, height: 844, hasTouch: true },
+  { width: 640, height: 560, hasTouch: false },
+  { width: 768, height: 1024, hasTouch: false },
+]) {
+  test(`keeps 44px touch targets on invite retry at ${viewport.width}x${viewport.height}`, async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: viewport.width, height: viewport.height },
+      hasTouch: viewport.hasTouch,
+    });
+    const page = await context.newPage();
+    try {
+      await openFixture(page, { ready: true, inviteError: true });
+      const getCode = page.getByRole("button", { name: "Get circle code", exact: true });
+      await expect(getCode).toBeVisible();
+      expect((await getCode.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await getCode.click();
+
+      const retry = page.getByRole("button", { name: "Try again", exact: true });
+      await expect(retry).toBeVisible();
+      expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const complete = page.getByRole("button", { name: "Open One Location", exact: true });
+      expect((await complete.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    } finally {
+      await context.close();
+    }
   });
 }

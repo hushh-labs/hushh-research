@@ -42,6 +42,7 @@ import {
   READY_PANEL_CLASSNAME,
   READY_SURFACE_CLASSNAME,
 } from "@/components/one-location/onboarding/ready-panel-layout";
+import { COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME } from "@/components/one-location/onboarding/save-location-sheet-layout";
 import { resolveOnboardingFinaleMapPoint } from "@/lib/one-location/onboarding-map-point";
 import { normalizeCircleCode } from "@/lib/one-location/pending-circle-join";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
@@ -723,10 +724,13 @@ function ReadyScreen({
         className={READY_PANEL_CLASSNAME}
         data-testid="one-location-onboarding-ready-panel"
       >
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-px py-1">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-1">
           <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
           <div
-            className="shrink-0 rounded-[18px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none"
+            className={cn(
+              "shrink-0 border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none",
+              COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+            )}
             data-testid="one-location-onboarding-invite-card"
             data-one-ready-code
           >
@@ -741,7 +745,7 @@ function ReadyScreen({
                 </p>
                 <Button data-location-type-role="compact-action"
                   type="button"
-                  size="standard"
+                  size="action"
                   onClick={onPrepareCode}
                   disabled={leaving || completing}
                   className="w-full"
@@ -775,7 +779,7 @@ function ReadyScreen({
                   <Button data-location-type-role="utility-action"
                     type="button"
                     variant="outline"
-                    size="standard"
+                    size="action"
                     onClick={onCopy}
                     className="w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
                   >
@@ -790,7 +794,7 @@ function ReadyScreen({
                   <Button data-location-type-role="utility-action"
                     type="button"
                     variant="outline"
-                    size="standard"
+                    size="action"
                     onClick={onShare}
                     className="w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
                   >
@@ -810,14 +814,14 @@ function ReadyScreen({
                       Creates a circle if you don&apos;t have one.
                     </p>
                   </div>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]" aria-hidden="true">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]" aria-hidden="true">
                     <KeyRound className="h-4 w-4" />
                   </span>
                 </div>
                 <Button
                   data-location-type-role="compact-action"
                   type="button"
-                  size="standard"
+                  size="action"
                   onClick={onPrepareCode}
                   disabled={leaving || completing}
                   className="w-full"
@@ -829,7 +833,13 @@ function ReadyScreen({
           </div>
 
           {joinEnabled || contactsAvailable ? (
-            <div className="shrink-0 overflow-hidden rounded-[18px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none">
+            <div
+              data-testid="onboarding-ready-actions-card"
+              className={cn(
+                "shrink-0 overflow-hidden border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none",
+                COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+              )}
+            >
               {joinEnabled ? (
                 <div data-testid="onboarding-join-circle">
                   <button
@@ -841,7 +851,7 @@ function ReadyScreen({
                     className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
                     data-testid="onboarding-join-circle-toggle"
                   >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
                       <KeyRound className="h-4 w-4" aria-hidden />
                     </span>
                     <span data-location-type-role="utility-action" className="min-w-0 flex-1 truncate">Join a circle with a code</span>
@@ -973,7 +983,7 @@ function ReadyScreen({
                     aria-haspopup="dialog"
                     className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
                   >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
                       <UserPlus className="h-4 w-4" aria-hidden />
                     </span>
                     <span data-location-type-role="utility-action" className="min-w-0 flex-1 truncate">Find contacts</span>
@@ -1010,7 +1020,7 @@ function ReadyScreen({
             by a second hand-picked hex. When the panel moved to the semantic
             token and this did not, dark mode showed the panel at #1c1c1e and
             its own footer at #14171d -- one card with a seam across it. */}
-        <footer className="relative z-10 shrink-0 border-t border-[color:var(--app-separator)] px-px pt-3">
+        <footer className="relative z-10 shrink-0 border-t border-[color:var(--app-separator)] pt-3">
           {settlementRetryCount > 0 ? (
             <p data-location-type-role="status"
               className="mb-3 text-center text-[13px] leading-5 text-[color:var(--app-secondary-label)]"

@@ -37,6 +37,7 @@ import {
 } from "@/components/one-location/onboarding/location-picker-map";
 import {
   ADDRESS_LABEL_ROW_CLASSNAME,
+  COMPACT_ONBOARDING_DIALOG_RADIUS_CLASSNAME,
   COMPACT_ONBOARDING_DIALOG_SIZE_CLASSNAME,
   DIALOG_SURFACE_CLASSNAME,
   OPTIONAL_BADGE_CLASSNAME,
@@ -2214,7 +2215,7 @@ export function SaveLocationModal({
         }}
         className={cn(
           surfaceZClassName,
-          compactOnboarding ? "rounded-[24px] border" : "rounded-[20px] border",
+          compactOnboarding ? `${COMPACT_ONBOARDING_DIALOG_RADIUS_CLASSNAME} border` : "rounded-[20px] border",
           DIALOG_SURFACE_CLASSNAME,
           unifiedOnboarding &&
             (compactOnboarding

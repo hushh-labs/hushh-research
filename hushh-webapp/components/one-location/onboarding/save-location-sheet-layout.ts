@@ -70,12 +70,25 @@ export const SAVE_LOCATION_SURFACE_BORDER_CLASSNAME =
 export const SAVE_LOCATION_SURFACE_SHADOW_CLASSNAME =
   "!shadow-[0_24px_60px_-12px_rgba(16,24,40,0.35),0_8px_20px_-8px_rgba(16,24,40,0.24)] dark:!shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)]";
 
+// Concentric corner geometry for the focused portrait onboarding sheet (>= 640px):
+// R_outer (32px) - inset (16px: 1px border + 15px padding) = R_inner (16px),
+// floored at 6px so inner map/cards share the exact center of curvature.
+export const COMPACT_ONBOARDING_SHEET_RADIUS_PX = 32;
+export const COMPACT_ONBOARDING_SHEET_INSET_PX = 16;
+export const COMPACT_ONBOARDING_INNER_RADIUS_PX = Math.max(
+  6,
+  COMPACT_ONBOARDING_SHEET_RADIUS_PX - COMPACT_ONBOARDING_SHEET_INSET_PX,
+);
+export const COMPACT_ONBOARDING_SHEET_RADIUS_CLASSNAME = "sm:rounded-[32px]";
+export const COMPACT_ONBOARDING_DIALOG_RADIUS_CLASSNAME = "rounded-[32px]";
+export const COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME = "rounded-[16px]";
+
 // Both Location onboarding steps share one focused portrait sheet on tablet/desktop
 // (matching Apple-style setup sheets) and expand full-screen on compact phones (<640px).
 export const COMPACT_ONBOARDING_DIALOG_SIZE_CLASSNAME =
   "!h-[min(640px,calc(100dvh-48px))] !max-h-[min(640px,calc(100dvh-48px))] sm:!max-w-[min(464px,calc(100vw-48px))]";
 export const COMPACT_ONBOARDING_INSETS_CLASSNAME =
-  "px-4 pb-[max(env(safe-area-inset-bottom,0px),12px)] pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-5 sm:pb-4 sm:pt-3.5";
+  "px-4 pb-[max(env(safe-area-inset-bottom,0px),12px)] pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-[15px] sm:py-[15px]";
 
 /**
  * The width at which this surface stops being a bottom sheet and becomes a
