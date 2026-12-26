@@ -3451,6 +3451,18 @@ jobs:
             "$PROTOCOL_PYTHON" scripts/ci/qualify_dark_lifecycle.py postflight
           fi
 
+      - name: Retire superseded dark stage copies
+        id: retire-superseded-stage
+        if: always() && steps.dark-proof.outcome == 'success' && steps.scope.outputs.deploy_backend == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Runs only after the new stage is proven, so a failed deploy leaves the old one intact.
+          python3 scripts/deploy/dark_sandbox_route.py --retire-superseded \
+            --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
+            --candidate "${{ steps.candidate-state.outputs.backend_revision }}"
+
       - name: Write production release status artifact
         id: release-status
         if: env.PHONE_DEPLOY_PHASE != 'cold' && (always())

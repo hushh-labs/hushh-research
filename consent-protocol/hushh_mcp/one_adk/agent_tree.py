@@ -1827,6 +1827,7 @@ async def open_gmail_email_draft(
     to_self: bool = False,
     primary_action: str = "send",
     scheduled_send_at: str = "",
+    another_email: bool | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
@@ -1835,6 +1836,8 @@ async def open_gmail_email_draft(
     the complete fields (unchanged to, cc, bcc, subject, body and drive_file_id carried
     forward); never claim in chat that a draft was updated without calling this tool. An
     empty string removes Cc, Bcc or the attached file; one left out stays.
+    Each email has its own card. Pass another_email=True for one more beside an open draft,
+    or False when it takes the open one's place, such as for someone else instead.
     Before drafting, even with an address, verify any requested attachment by
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
@@ -1954,6 +1957,8 @@ async def open_gmail_email_draft(
         "subject": str(subject or "").strip()[:512],
         "body": str(body or "").strip()[:12_000],
         **({"drive_file_id": file_id} if file_id else {}),
+        # Which card it goes on. The app decides from the words when One did not say.
+        **({} if another_email is None else {"another_email": another_email is True}),
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
@@ -1996,6 +2001,8 @@ async def open_gmail_email_draft(
         sealed_pid = str(result.get("proposal_id") or "").strip()
         if sealed_pid:
             result["draft"]["proposalId"] = sealed_pid
+        # With more than one email open, only a tap says which one to send.
+        if sealed_pid and not another_email:
             if action_mode == "save_draft":
                 result["message"] = (
                     "An editable draft is open. The person can tap Save draft or Send on "
@@ -2010,7 +2017,9 @@ async def open_gmail_email_draft(
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared
-    kept = fields_left_on_card(tool_context.state.get, result["draft"], cleared)
+    kept = fields_left_on_card(
+        tool_context.state.get, {**result["draft"], "another_email": another_email}, cleared
+    )
     if kept:
         result["message"] += (
             f" Still on the open draft: {', '.join(kept)}. Never say these were removed. "

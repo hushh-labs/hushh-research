@@ -590,6 +590,31 @@ def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     git("commit", "-qm", "normally exempt verifier")
     assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
 
+    # 26.12.12: the one reviewed account route may ride along. Nothing else may.
+    git("checkout", "-q", target)
+    route = decision.REVIEWED_ACCOUNT_ROUTE
+    reviewed = b"reviewed account route"
+    monkeypatch.setattr(
+        decision, "REVIEWED_ACCOUNT_ROUTE_SHA256", hashlib.sha256(reviewed).hexdigest()
+    )
+    write(route, reviewed)
+    git("add", route)
+    git("commit", "-qm", "reviewed route")
+    routed = git("rev-parse", "HEAD")
+    assert decision.dark_stage_504_digest(base, routed) == pin
+    monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, "sha": routed}))
+    assert eligible(v201, base, routed)
+    assert not decision.eligible_for_unfenced_release(v201, decision.changed_paths(base, routed))
+    git("update-index", "--chmod=+x", route)
+    git("commit", "-qm", "route mode")
+    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
+    for path in (route, "consent-protocol/hushh_mcp/services/account_service.py"):
+        git("checkout", "-qf", routed)
+        write(path, reviewed + b" and more")
+        git("add", path)
+        git("commit", "-qm", "unreviewed lifecycle edit")
+        assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
+
 
 def test_reviewed_circle_migration_does_not_pause_deletion(tmp_path: Path, monkeypatch) -> None:
     decision = _fence_decision_module()

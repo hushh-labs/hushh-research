@@ -240,8 +240,7 @@ describe("a reply to all", () => {
     ["copies no one on a reply to someone else", "bob@example.com", open, ""],
     ["copies no one when a new email was open", envelope.to, { ...open, sourceMailRef: undefined }, ""],
   ] as const)("%s", (_name, to, openDraft, cc) => {
-    const setDraft = vi.fn();
-    const ignore = () => undefined;
+    const openCard = vi.fn();
     openPreparedEmailReview(
       {
         delegateAgentId: "agent_email",
@@ -254,12 +253,8 @@ describe("a reply to all", () => {
           },
         },
       } as unknown as Parameters<typeof openPreparedEmailReview>[0],
-      "message-1",
-      {
-        openDraft, hasChatAccess: true, requireAccess: ignore, resetKyc: ignore, setInstruction: ignore,
-        setDraft, setAutoDraft: ignore, setGmailSend: ignore, setAnchor: ignore, setOpen: ignore,
-      },
+      { openDraft: () => openDraft, hasChatAccess: true, requireAccess: () => undefined, open: openCard },
     );
-    expect(setDraft).toHaveBeenCalledWith(expect.objectContaining({ body: "Shorter.", cc }));
+    expect(openCard).toHaveBeenCalledWith("Review your reply.", expect.objectContaining({ body: "Shorter.", cc }));
   });
 });

@@ -173,7 +173,7 @@ describe("typed yes on a waiting card", () => {
   it("confirms through the same path as the tap", () => {
     expect(handler).toContain("confirmAppActionCard(appCard)");
     expect(handler).toContain("enqueueCalendarDirective(directive, token, applicationOwnerId)");
-    const tap = source.slice(source.indexOf('{pendingReview === "app" && pendingAppAction ? ('));
+    const tap = source.slice(source.indexOf("const renderAppCard = ("));
     expect(tap.slice(0, tap.indexOf("onCancel="))).toContain("await confirmAppActionCard(pending)");
   });
 
@@ -213,7 +213,7 @@ describe("the connection card for someone on Hussh", () => {
     // A word list can turn a card down, never approve it. One's reading approves, by the tap's own path.
     expect(reply).not.toContain("sendAllFromConnectCard(");
     expect(between("const cardForWords = (", "standingAskNoteRef.current =")).toContain("sendAllFromConnectCard(connect.pending,");
-    expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}");
+    expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pending, people)}");
   });
 
   it("has one route for a typed answer, with no second listener on a card", () => {

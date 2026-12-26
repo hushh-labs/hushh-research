@@ -4,6 +4,7 @@ import { coverageLabel, validAnswerCoverage } from "@/lib/answers/answer-request
 import { answerStageTiming } from "@/lib/answers/answer-stage-timing";
 import { isOwnProfileNameScope } from "@/lib/pkm/identity-memory-facts";
 import { answerProfilePhotoUrl, isAnswerProfilePhotoScope } from "@/lib/answers/answer-profile-photo";
+import { formatAnswerRequestStatusLabel } from "@/lib/direct-messages/shared-content-contract";
 
 /**
  * One paid-answer request inside the Consent Center, from either side.
@@ -140,29 +141,17 @@ function formatRequestShortDate(iso: string | null | undefined): string | null {
 }
 
 function statusPillMeta(status: string): { label: string; variant: "secondary" | "outline" | "destructive" } {
+  const label = formatAnswerRequestStatusLabel(status);
   switch (status) {
     case "awaiting_owner_engagement":
     case "pending_resolution":
     case "awaiting_owner":
-      return { label: "Pending", variant: "secondary" };
     case "approved":
-      return { label: "Approved", variant: "secondary" };
     case "answering":
-      return { label: "Preparing", variant: "secondary" };
     case "answered":
-      return { label: "Answered", variant: "secondary" };
-    case "cancelled":
-      return { label: "Cancelled", variant: "outline" };
-    case "declined":
-      return { label: "Declined", variant: "outline" };
-    case "expired":
-      return { label: "Expired", variant: "outline" };
-    case "not_found":
-      return { label: "Not found", variant: "outline" };
-    case "revoked":
-      return { label: "Revoked", variant: "outline" };
+      return { label, variant: "secondary" };
     default:
-      return { label: status.replace(/_/g, " "), variant: "outline" };
+      return { label, variant: "outline" };
   }
 }
 

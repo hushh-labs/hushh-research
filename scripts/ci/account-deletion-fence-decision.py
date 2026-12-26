@@ -85,6 +85,12 @@ DARK_STAGE_504_FILES = {
         for name in DARK_STAGE_504_MIGRATIONS
     ),
 }
+# 26.12.12 wraps two string arguments of the Puppy grant in type labels, which have
+# no runtime effect. Only this exact file may ride along; any other edit is refused.
+REVIEWED_ACCOUNT_ROUTE = "consent-protocol/api/routes/account.py"
+REVIEWED_ACCOUNT_ROUTE_SHA256 = (
+    "334869f5348344cd8dd0ece6d1528c22d2df53782eca51810b60d9ddba285381"
+)
 
 
 def revision_contracts_are_v201(revisions: object) -> bool:
@@ -192,7 +198,7 @@ def dark_stage_504_digest(base_sha: str, target_sha: str) -> str | None:
         if changes_lifecycle_boundary(path)
         or path.startswith("consent-protocol/db/contracts/")
     }
-    if selected != DARK_STAGE_504_FILES:
+    if selected - {REVIEWED_ACCOUNT_ROUTE} != DARK_STAGE_504_FILES:
         return None
     tree = subprocess.run(  # noqa: S603 - validated SHA and exact path allowlist
         ["git", "ls-tree", "-z", target_sha, "--", *sorted(selected)],
@@ -208,6 +214,14 @@ def dark_stage_504_digest(base_sha: str, target_sha: str) -> str | None:
     }
     if blobs != selected:
         return None
+    if REVIEWED_ACCOUNT_ROUTE in selected:
+        route = git_file(target_sha, REVIEWED_ACCOUNT_ROUTE)
+        if (
+            route is None
+            or hashlib.sha256(route).hexdigest() != REVIEWED_ACCOUNT_ROUTE_SHA256
+        ):
+            return None
+        selected.remove(REVIEWED_ACCOUNT_ROUTE)
     digest = hashlib.sha256()
     for path in sorted(selected):
         contents = git_file(target_sha, path)

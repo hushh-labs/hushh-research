@@ -55,7 +55,7 @@ import {
 } from "@/lib/vault/session-epoch";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { resolveTurnLocation } from "@/lib/agent/turn-location";
-import { parseGmailReviewDirective, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
+import { emailDraftForAgent, soleEmailDraft, parseGmailReviewDirective, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
 import { emailMemoryCommitPayload, parseEmailMemorySaveDirective, type EmailMemoryCommitReceipt, type EmailMemoryProjection } from "@/lib/chat/email-memory-bridge";
 import {
   QUEUED_INPUT_EVENT,
@@ -2189,6 +2189,8 @@ export function buildNativeAdkEmailDraftToolEvent(
     if (driveFileId) {
       slots.drive_file_id = driveFileId;
     }
+    // One said whether this is one more email or takes the open one's place.
+    if (typeof draft.another_email === "boolean") slots.another_email = draft.another_email;
   }
 
   return {
@@ -2760,6 +2762,7 @@ async function streamAgentChatAttempt(input: {
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
+    let agentTakesSeveralEmailDrafts = false;
     let agentTakesMailChoices = false;
     let agentReadsReceipts = false;
     let agentReadsAccount = false;
@@ -2771,6 +2774,7 @@ async function streamAgentChatAttempt(input: {
         (capabilities) => {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
+          agentTakesSeveralEmailDrafts = capabilities.severalEmailDrafts;
           agentTakesMailChoices = capabilities.mailChoices;
           agentReadsReceipts = capabilities.receiptReads;
           agentReadsAccount = capabilities.accountReads;
@@ -2793,7 +2797,8 @@ async function streamAgentChatAttempt(input: {
     }
     // This transport refuses unknown fields, so an older agent is not sent the flag.
     const sendSingleMemory = admitted && agentSupportsSingleMemory && await singleMemoryOwner;
-    const sendPendingEmailDraft = admitted && agentSupportsPendingEmailDraft && Boolean(input.pendingEmailDraft);
+    const pendingEmailDraft = emailDraftForAgent(input.pendingEmailDraft, admitted && agentTakesSeveralEmailDrafts);
+    const sendPendingEmailDraft = admitted && agentSupportsPendingEmailDraft && Boolean(pendingEmailDraft);
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
@@ -2880,7 +2885,7 @@ async function streamAgentChatAttempt(input: {
           portfolioSwitchContract: 1,
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
           ...(sendSingleMemory ? { singleMemory: true } : {}),
-          ...(sendPendingEmailDraft && input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}),
+          ...(sendPendingEmailDraft && pendingEmailDraft ? { pendingEmailDraft } : {}),
           ...(mailChoices ? { mailChoices } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
@@ -3607,7 +3612,7 @@ async function streamAgentChatAttempt(input: {
               personSelectionHandle: input.personSelectionHandle,
               gmailInformationRequestWorkflowId: input.gmailInformationRequestWorkflowId,
               ...(input.driveSearchSelection ? { driveSearchSelection: input.driveSearchSelection } : {}),
-              ...(input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}), emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
+              ...soleEmailDraft(input.pendingEmailDraft), emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
               screenContext: input.screenContext,
             },
             resume: [{ interruptId, status, payload }],
@@ -4516,7 +4521,7 @@ async function streamAgentChatAttempt(input: {
                     personSelectionHandle: input.personSelectionHandle,
                     gmailInformationRequestWorkflowId: input.gmailInformationRequestWorkflowId,
                     ...(input.driveSearchSelection ? { driveSearchSelection: input.driveSearchSelection } : {}),
-                    ...(input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}), emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
+                    ...soleEmailDraft(input.pendingEmailDraft), emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
                     screenContext: input.screenContext,
                     ...(approval ? { mcpApproval: {
                       directiveId: approval.directiveId, connectorId: approval.connectorId,
@@ -4671,7 +4676,7 @@ async function streamAgentChatAttempt(input: {
         personSelectionHandle: input.personSelectionHandle,
         gmailInformationRequestWorkflowId: input.gmailInformationRequestWorkflowId,
         ...(input.driveSearchSelection ? { driveSearchSelection: input.driveSearchSelection } : {}),
-        ...(input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}),
+        ...soleEmailDraft(input.pendingEmailDraft),
         // The mail draft envelope version this client reads. The server reads it per request, so resumed runs send it too.
         emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
         ...(portfolioContextEnabled ? {

@@ -55,6 +55,7 @@ import { OpenProfileAction } from "@/components/app-ui/open-profile-action";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { navigateDirectMessage, resolveDirectMessageHref } from "@/lib/direct-messages/navigate-direct-message";
+import { formatAnswerRequestInboxPreview } from "@/lib/direct-messages/shared-content-contract";
 import { MessagesBackButton } from "./messages-back-button";
 import { OneChatBubble } from "@/components/agent/chat-message-styles";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -241,24 +242,20 @@ async function decodePhoto(url: string) {
   return { url, width: image.naturalWidth, height: image.naturalHeight };
 }
 
-function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, admitted }: {
+function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, admitted, onOpenPhoto }: {
   message: DirectMessage;
   getIdToken: () => Promise<string>;
   onPhotoLoad: () => void;
   isCurrentVisit: () => boolean;
   admitted: boolean;
+  onOpenPhoto?: (previewUrl: string) => void;
 }) {
   const [photo, setPhoto] = useState<Awaited<ReturnType<typeof decodePhoto>> | null>(null);
   const mediaUrl = photo?.url ?? null;
   const pendingPhotoUrl = useRef<string | null>(null);
   const [opening, setOpening] = useState(false);
-  const [photoOpen, setPhotoOpen] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const allocatedVideo = useRef<string | null>(null);
-  useBackLayer(ROUTES.ONE_MESSAGES, photoOpen ? 3 : 0, () => {
-    setPhotoOpen(false);
-    return true;
-  });
   const active = useRef(true);
   const originalAccess = useRef({ isCurrentVisit, getIdToken });
   const isCurrent = useCallback(() => active.current && originalAccess.current.isCurrentVisit(), []);
@@ -367,7 +364,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
     {attachment.kind === "photo" ? <>
       <button type="button" className={styles.photoMessage} disabled={!admitted || (!mediaUrl && opening)}
         aria-label={mediaUrl ? "Open photo" : opening ? "Loading photo" : "Load photo"}
-        aria-busy={opening} onClick={() => { if (mediaUrl) setPhotoOpen(true); else void open(); }}>
+        aria-busy={opening} onClick={() => { if (mediaUrl) onOpenPhoto?.(mediaUrl); else void open(); }}>
         {photo ? (
           // Encrypted attachments use short-lived blob URLs, which the image optimizer cannot serve.
           // eslint-disable-next-line @next/next/no-img-element
@@ -376,14 +373,6 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
             onLoad={() => { if (isCurrent()) onPhotoLoad(); }} />
         ) : opening ? <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ImageIcon className="h-6 w-6" aria-hidden="true" />}
       </button>
-      <Dialog modal open={photoOpen && isCurrent()} onOpenChange={setPhotoOpen}>
-        <DialogContent className={styles.photoDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Photo shared in this conversation.">
-          <DialogTitle className="sr-only">Photo</DialogTitle>
-          {/* Encrypted bytes remain in the current conversation's blob URL. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {mediaUrl ? <img src={mediaUrl} alt="Shared photo" /> : null}
-        </DialogContent>
-      </Dialog>
     </> : <><div className={styles.fileMessageCard}>
       {attachment.kind === "video" ? null : <FileText className="h-6 w-6" aria-hidden="true" />}
       <div><strong title={attachment.name}>{attachment.name}</strong>
@@ -415,18 +404,13 @@ function conversationPreview(conversation: InboxConversation): string {
   const latest = conversation.latestMessage;
   if (!latest) return "Start a conversation";
   if (latest.deletedForEveryoneAt) return "Message deleted";
-  const requestStatus = latest.requestPresentation?.requestStatus;
-  if (requestStatus === "cancelled") {
-    return latest.senderIsViewer ? "You cancelled the request" : "Request cancelled";
-  }
-  if (requestStatus === "expired") {
-    return "Request expired";
-  }
-  if (requestStatus === "declined") {
-    return latest.senderIsViewer ? "Request declined" : "You declined the request";
-  }
-  if (requestStatus === "answered") {
-    return "Answered request";
+  const requestPresentation = latest.requestPresentation;
+  if (requestPresentation) {
+    return formatAnswerRequestInboxPreview({
+      formatPreference: requestPresentation.formatPreference,
+      requestStatus: requestPresentation.requestStatus,
+      senderIsViewer: latest.senderIsViewer,
+    });
   }
   const prefix = latest.senderIsViewer ? "You: " : "";
   const bodyPreview =
@@ -768,6 +752,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const bookmarksSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
+  const [mediaGalleryDirectItem, setMediaGalleryDirectItem] = useState<{ messageId: string; previewUrl: string | null } | null>(null);
   const vaultKey = vault?.vaultKey ?? null;
   const bookmarksScopeRef = useRef<string | null>(null);
 
@@ -875,6 +860,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchQuery("");
     setMessageSearchTarget(null);
     setMediaGalleryOpen(false);
+    setMediaGalleryDirectItem(null);
     setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
     scrollingToBottomRef.current = false;
     return invalidateOperations;
@@ -3310,6 +3296,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       title="Media, links, and docs"
                       disabled={pendingSelection}
                       onClick={() => {
+                        setMediaGalleryDirectItem(null);
                         setMediaGalleryTab("media");
                         setMediaGalleryOpen(true);
                       }}
@@ -3652,20 +3639,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
+                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
+                                      if (!user) throw new Error("Sign in to open this attachment.");
+                                      return user.getIdToken();
+                                    }} onOpenPhoto={(previewUrl) => {
+                                      setMediaGalleryDirectItem({ messageId: message.id, previewUrl });
+                                      setMediaGalleryTab("media");
+                                      setMediaGalleryOpen(true);
+                                    }} onPhotoLoad={() => {
+                                      const node = messageListRef.current;
+                                      if (node && atBottomRef.current) node.scrollTop = node.scrollHeight;
+                                      if (node) scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
+                                    }} /> : null}
                                     <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
                                       requestPresentation={message.requestPresentation}
                                       onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
                                       onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
                                       onSearchTextChange={registerSharedCardSearchText}
                                       searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
-                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
-                                      if (!user) throw new Error("Sign in to open this attachment.");
-                                      return user.getIdToken();
-                                    }} onPhotoLoad={() => {
-                                      const node = messageListRef.current;
-                                      if (node && atBottomRef.current) node.scrollTop = node.scrollHeight;
-                                      if (node) scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
-                                    }} /> : null}
                                   </>
                                 )}
                                   <div className={styles.messageBubbleMeta}>
@@ -4292,7 +4283,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       <DirectMessageMediaGalleryDialog
         open={mediaGalleryOpen}
         initialTab={mediaGalleryTab}
-        onOpenChange={setMediaGalleryOpen}
+        initialViewingMessageId={mediaGalleryDirectItem?.messageId ?? null}
+        initialPhotoUrl={mediaGalleryDirectItem?.previewUrl ?? null}
+        directViewerMode={Boolean(mediaGalleryDirectItem)}
+        onOpenChange={(nextOpen) => {
+          setMediaGalleryOpen(nextOpen);
+          if (!nextOpen) setMediaGalleryDirectItem(null);
+        }}
         peerLabel={selectedLabel}
         messages={admittedMessages}
         starredMessageIds={bookmarks.starredMessageIds}

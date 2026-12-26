@@ -63,6 +63,7 @@ from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_
 from hushh_mcp.services.calendar_event_facts import clashes
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
+from hushh_mcp.services.mail_source_identity import SOURCE_ID_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -392,8 +393,7 @@ def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
         else ""
     )
     markers = current_chat_key_markers()
-    seen: set[str] = set()
-    out: list[dict[str, Any]] = []
+    shown: dict[str, dict[str, Any]] = {}
     lost = False
     for state_key, raw_candidate in candidates:
         validated = _validate_client_directive(raw_candidate, state_key=state_key)
@@ -407,7 +407,10 @@ def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
             allow_nan=False,
             separators=(",", ":"),
         )
-        if canonical in seen:
+        if canonical in shown:
+            # State keeps only the last call of a kind, so the results decide the order.
+            if state_key is None:
+                shown[canonical] = shown.pop(canonical)
             continue
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
@@ -418,11 +421,10 @@ def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
         ):
             lost = lost or _asks_owner(state_key, raw_candidate)
             continue
-        seen.add(canonical)
-        out.append(directive)
-        if len(out) >= _MAX_CLIENT_DIRECTIVES_PER_EVENT:
+        shown[canonical] = directive
+        if len(shown) >= _MAX_CLIENT_DIRECTIVES_PER_EVENT:
             break
-    return out, lost
+    return list(shown.values()), lost
 
 
 def _client_directive_frames(event: Event) -> list[str]:
@@ -2072,6 +2074,10 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
             "subject": _bounded_draft_str(payload.get("subject"), 512),
             "body": body,
         }
+        # Which email it answers. Without it the app opens a second card and overwrites nothing.
+        source_id = _bounded_draft_str(payload.get("source_id"), 2048)
+        if re.fullmatch(SOURCE_ID_PATTERN, source_id):
+            out["source_id"] = source_id
         recipient_display = _bounded_draft_str(payload.get("recipient_display"), 320)
         if recipient_display:
             out["recipient_display"] = recipient_display
@@ -2125,6 +2131,8 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
     }
     if drive_file_id:
         draft_out["drive_file_id"] = drive_file_id
+    if isinstance(draft_src.get("another_email"), bool):
+        draft_out["another_email"] = draft_src["another_email"]
     proposal_id = draft_src.get("proposalId")
     if isinstance(proposal_id, str) and _MAIL_PROPOSAL_ID_RE.fullmatch(proposal_id):
         draft_out["proposalId"] = proposal_id

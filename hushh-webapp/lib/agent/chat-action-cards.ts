@@ -11,7 +11,7 @@ import {
   type GoalWorkspaceOffer,
 } from "@/lib/goals/goal-plan-proposal";
 
-/** An answer holds at most one card of each group. */
+/** An answer holds one goal and one schedule, and every app action and email it prepared. */
 export type ChatActionCardGroup = "goal" | "schedule" | "app" | "mail";
 
 export type ChatAppDirective = {
@@ -43,6 +43,8 @@ export type ChatActionCard = { id: string } & (
   | { kind: "unavailable"; of: ChatActionCardGroup }
 );
 
+/** Far more than one reply prepares, so a damaged record can never flood the chat. */
+const MAX_CARDS = 16;
 const CARD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const DRAFT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const GROUP_BY_TOOL: Readonly<Record<string, ChatActionCardGroup>> = {
@@ -104,7 +106,7 @@ function readActionCard(value: unknown): ChatActionCard | null {
 
 export function readActionCards(value: unknown): ChatActionCard[] {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 8).map(readActionCard).filter((card): card is ChatActionCard => card !== null);
+  return value.slice(0, MAX_CARDS).map(readActionCard).filter((card): card is ChatActionCard => card !== null);
 }
 
 export function actionCardGroup(card: ChatActionCard): ChatActionCardGroup {
@@ -112,10 +114,20 @@ export function actionCardGroup(card: ChatActionCard): ChatActionCardGroup {
   return card.kind === "saved_goals" ? "goal" : card.kind;
 }
 
+/** One answer can prepare several of these, and each is told apart by its own id. */
+export function holdsSeveral(card: ChatActionCard): boolean {
+  const group = actionCardGroup(card);
+  return group === "app" || group === "mail";
+}
+
 /** Add a card, or put its newer version in place of the earlier one. */
 export function putActionCard(
   cards: readonly ChatActionCard[] | undefined, card: ChatActionCard,
 ): ChatActionCard[] {
+  if (holdsSeveral(card)) {
+    return cards?.some(held => held.id === card.id)
+      ? cards.map(held => held.id === card.id ? card : held) : [...(cards ?? []), card];
+  }
   return [...(cards ?? []).filter(held => actionCardGroup(held) !== actionCardGroup(card)), card];
 }
 

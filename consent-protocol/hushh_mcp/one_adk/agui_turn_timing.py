@@ -1461,10 +1461,10 @@ class _ModelPrice:
 # Non-global endpoints are 10% higher; One chat runs on the global endpoint.
 # Only the two supported text releases (plus the allowed Carbon receipt) are named
 # here; the two-release policy forbids naming retired ids on code lines.
-# TODO(gemini-helium): no list price recorded yet. Until one is read from the Vertex
-# pricing page, Helium is priced through the fleet default below, never as cheaper.
+# Helium was read from the same page on 2026-12-26 and lists the same prices as Hydrogen.
 _MODEL_PRICES: dict[str, tuple[tuple[date, _ModelPrice], ...]] = {
     "gemini-4-hydrogen": ((date.min, _ModelPrice(1.50, 0.075, 7.50)),),
+    "gemini-helium": ((date.min, _ModelPrice(1.50, 0.075, 7.50)),),
     "gemini-4-carbon": ((date.min, _ModelPrice(4.00, 0.20, 20.00)),),
 }
 # An unrecognised or missing id is priced as the fleet text model, never as a

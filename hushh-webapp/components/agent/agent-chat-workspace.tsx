@@ -54,6 +54,7 @@ import {
   useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -118,10 +119,12 @@ import {
   type ConnectCardStatuses,
   type PendingRequestAction,
 } from "@/lib/agent/connect-person-card";
+import { cancelledText, cardsKeptBeside, notCompletedText, preparedOnce, restorableAppCard, type PendingAppCard } from "@/lib/agent/pending-app-cards";
 import { directiveArea, type ActionArea } from "@/lib/agent/action-lifecycle";
 import {
   actionCardGroup,
   actionCardOf,
+  holdsSeveral,
   putActionCard,
   replacedGoalDrafts,
   savedGoalsOffer,
@@ -290,7 +293,10 @@ import {
   deleteAgentChatMessage,
   exchangeIds,
   formatReplyDraftText,
+  isNamedIn,
   pairedExchange,
+  possibleReply,
+  replyIds,
   restoreMessages,
   saveChatCardAnswered,
 } from "@/lib/services/agent-chat-message-actions";
@@ -334,12 +340,13 @@ import {
 import {
   mergeScopeItems,
 } from "@/lib/consent/consent-scope-items";
-import { EmailDraftCard, type GmailDraftSaveState } from "@/components/agent/email-draft-card";
-import { dropKeptEmailDraft, isKeptEmailSending, KEPT_EMAIL_NOT_NOTED, keepEmailDraft, keptEmailNeverLeft, keptEmailDraftVersion, markKeptEmailPrepared,
+import { EmailDraftCard } from "@/components/agent/email-draft-card";
+import { changeKeptEmails, dropKeptEmailDraft, isKeptEmailSending, isKeptEmailSlotFree, KEPT_EMAIL_NOT_NOTED, keepEmailDraft, keptEmailNeverLeft, keptEmailDraftVersion, keptEmailSlotId, markKeptEmailPrepared,
   onKeptEmailOfferedAgain, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend,
   type KeptEmailDraft, type KeptEmailDraftChat } from "@/lib/chat/kept-email-draft";
+import { byOpened, draftToRewrite, EMAIL_DRAFT_SLOTS, newEmailDraft, openedNow, replyToRewrite, type OpenEmailDraft } from "@/lib/chat/open-email-drafts";
 import { scheduleMissing } from "@/components/agent/email-draft-delivery";
-import { type EmailDraftPrimaryAction, type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
+import { type EmailDraftPrimaryAction } from "@/lib/agent/email-draft-tool-result";
 import {
   AgentCalendarProposalCard,
   type CalendarProposalAction,
@@ -631,14 +638,14 @@ import {
   mailHandoffCard,
   openPreparedEmailReview,
 } from "@/lib/chat/email-draft-review";
-import { buildPendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
+import { buildPendingEmailDraftContext, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
 import {
   attachPodChatLiveStream,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
 } from "@/lib/services/pod-chat-live-mirror";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
-import { createMailReplyBindings } from "@/lib/mail/mail-reply-binding";
+import { createMailReplyBindings, isMailSourceId } from "@/lib/mail/mail-reply-binding";
 import { useMailReplyRenewal } from "@/lib/mail/use-mail-reply-renewal";
 import {
   AlertDialog,
@@ -954,6 +961,33 @@ export {
 const SOURCE_MAIL_REF_PATTERN = /^rs1\.[A-Za-z0-9_-]{32,2048}$/;
 const CONNECTOR_CONTINUATION_DEDUPE_WINDOW_MS = 2_500;
 
+/**
+ * One open email. A reply keeps its own reference to the original email fresh, and its reports
+ * keep their identity, or every render of the chat would report the same words again.
+ */
+function OpenEmailDraftCard({ draftKey, renewal, onChange, onDrafting, ...card }: Omit<
+  ComponentProps<typeof EmailDraftCard>, "onDraftChange" | "onDraftingChange"
+> & {
+  draftKey: string;
+  renewal: Parameters<typeof useMailReplyRenewal>[0];
+  onChange: (key: string, draft: EmailDraft, handled?: boolean) => void;
+  onDrafting: (key: string, drafting: boolean) => void;
+}) {
+  useMailReplyRenewal(renewal);
+  const onDraftChange = useCallback((draft: EmailDraft, handled?: boolean) =>
+    onChange(draftKey, draft, handled), [draftKey, onChange]);
+  const onDraftingChange = useCallback((drafting: boolean) => onDrafting(draftKey, drafting), [draftKey, onDrafting]);
+  return <EmailDraftCard {...card} onDraftChange={onDraftChange} onDraftingChange={onDraftingChange} />;
+}
+
+/** What a reply is called, and what the cards it came back with are. */
+const replyNames = (message: AgentMessage) => [...replyIds(message), ...(message.actionCards ?? []).map(({ id }) => id)];
+
+/** Draws a card inside its own error boundary, so a record that cannot be read fails alone. */
+function CardBody({ render }: { render: () => ReactNode }) {
+  return <>{render()}</>;
+}
+
 /** One id from the tap to the stored turn, so the sent bubble never re-enters. */
 function outgoingPromptMessageId(promptId: string): string {
   return `msg-sent-${promptId}`;
@@ -1171,6 +1205,7 @@ export function getGmailReplyDraftPayload(
   event: AgentChatToolEvent | null,
 ): {
   sourceMailRef: string;
+  sourceId?: string;
   to: string;
   cc?: string;
   subject: string;
@@ -1220,6 +1255,7 @@ export function getGmailReplyDraftPayload(
       : undefined;
   return {
     sourceMailRef,
+    ...(isMailSourceId(parsed.source_id) ? { sourceId: parsed.source_id } : {}),
     to: to.slice(0, 320),
     ...(cc ? { cc } : {}),
     subject: subject.slice(0, 512),
@@ -2296,7 +2332,7 @@ export function AgentChatWorkspace({
     setQueuedDeliveryChecking(false);
     setQueuedDeliveryUnconfirmed(false);
     // Another chat, a new chat, another owner or a lock: no card crosses over.
-    dropPendingAppAction();
+    dropPendingAppActions();
   }));
   const pendingChatKeyRetryRef = useRef<{
     text: string;
@@ -2732,8 +2768,19 @@ export function AgentChatWorkspace({
   // instead of bouncing the user to /one/profile. Opened only when a vault-gated
   // operation is requested while the vault is locked.
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
-  const [emailDraftOpen, setEmailDraftOpen] = useState(false);
-  const [emailDraftRevision, setEmailDraftRevision] = useState(0);
+  const [emailDrafts, setEmailDrafts] = useState<OpenEmailDraft[]>([]);
+  const emailDraftsRef = useRef(emailDrafts);
+  /** The only way the open emails change, so a send or a new answer never reads an older list. */
+  const updateEmailDrafts = useCallback((change: (drafts: OpenEmailDraft[]) => OpenEmailDraft[]) => {
+    emailDraftsRef.current = change(emailDraftsRef.current);
+    setEmailDrafts(emailDraftsRef.current);
+  }, []);
+  const patchEmailDraft = useCallback((key: string, patch: Partial<OpenEmailDraft>) =>
+    updateEmailDrafts((drafts) => drafts.map((draft) => draft.key === key ? { ...draft, ...patch } : draft)),
+  [updateEmailDrafts]);
+  const emailDraftOpen = emailDrafts.length > 0;
+  const isEmailDrafting = emailDrafts.some((draft) => draft.drafting);
+  const emailDraftSaving = emailDrafts.some((draft) => draft.saveState === "saving");
   const [openingOnboardingRoute, startOnboardingNavigation] = useTransition();
   const onboardingRouteLaunching = useRef(false);
   useLayoutEffect(() => {
@@ -2840,132 +2887,147 @@ export function AgentChatWorkspace({
     },
     [applicationOwnerId, markActionCompleted, vaultSessionEpoch],
   );
-  const [isEmailDrafting, setIsEmailDrafting] = useState(false);
-  const [emailDraftInstruction, setEmailDraftInstruction] = useState("");
-  const [emailDraftAutoDraft, setEmailDraftAutoDraft] = useState(false);
-  const [emailDraftGmailSend, setEmailDraftGmailSend] = useState<GmailSendReadiness | null>(null);
-  const [emailDraftInitialValue, setEmailDraftInitialValue] =
-    useState<EmailDraft | null>(null);
-  const [emailDraftOptions, setEmailDraftOptions] = useState<{
-    primaryAction?: EmailDraftPrimaryAction;
-    scheduledSendAt?: string | null;
-    scheduledSendDisplay?: string | null;
-    credentialWarning?: boolean;
-  }>({});
-  const [emailDraftAnchorMessageId, setEmailDraftAnchorMessageId] = useState<
-    string | null
-  >(null);
   const [gmailKycReplyRequest, setGmailKycReplyRequest] = useState<
     GmailInformationRequestHandoff | null
   >(null);
-  const [gmailKycEmailDraftWorkflowId, setGmailKycEmailDraftWorkflowId] =
-    useState<string | null>(null);
-  const [gmailKycEmailDraftEnvelope, setGmailKycEmailDraftEnvelope] = useState<
-    { to: string; subject: string } | null
-  >(null);
   const [replyTarget, setReplyTarget] = useState<OneChatReplyMessageDetail | null>(null);
-  // True only while a draft that Mail's Overview opened is on screen: it is
-  // what offers the way back to the Overview.
-  const [mailReturn, setMailReturn] = useState(false);
+  // A draft that Mail's Overview opened offers the way back to it while it is on screen.
+  const mailReturnDraft = emailDrafts.find((draft) => draft.fromMail);
+  const mailReturnKey = mailReturnDraft?.key;
   // Asked before Back to Mail throws away words the person has written.
   const [leaveMailPrompt, setLeaveMailPrompt] = useState(false);
   useEffect(() => {
-    if (!emailDraftOpen) {
-      setMailReturn(false);
-      setLeaveMailPrompt(false);
-    }
-  }, [emailDraftOpen]);
+    if (!mailReturnKey) setLeaveMailPrompt(false);
+  }, [mailReturnKey]);
   // Keeps a reply that Mail's Overview opened on the exact original email while
   // it is written. Its reference is short-lived; the stable source id renews it
   // without touching what the person typed. Memory only, dropped with the owner.
   const [mailReplyBindings] = useState(() => createMailReplyBindings());
   const [, refreshMailReply] = useReducer((count: number) => count + 1, 0);
   useEffect(() => () => mailReplyBindings.clear(), [applicationOwnerId, mailReplyBindings]);
-  useMailReplyRenewal({
-    bindings: mailReplyBindings,
-    reference: emailDraftOpen ? (emailDraftInitialValue?.sourceMailRef ?? null) : null,
-    ownerId: applicationOwnerId ?? null,
-    vaultOwnerToken: vaultOwnerToken ?? null,
-    onRenewed: refreshMailReply,
-  });
-  // The open draft card's current value, read when a chat turn actually runs
-  // so a follow-up ("add Priya to cc") revises what is on screen right now.
-  // Refs, not state: a keystroke in the card must not re-render the workspace.
-  const emailDraftCardValueRef = useRef<EmailDraft | null>(null);
-  const pendingEmailDraftFrameRef = useRef<{
-    sourceBound: boolean;
-    envelope: { to: string; subject: string } | null;
-  } | null>(null);
-  const keptEmailDraft = useCallback((draft: EmailDraft): { chat: KeptEmailDraftChat; value: KeptEmailDraft } | null => {
+  const keptEmailDraft = useCallback((
+    open: OpenEmailDraft, draft: EmailDraft,
+  ): { chat: KeptEmailDraftChat; value: KeptEmailDraft } | null => {
     const conversationId = conversationIdRef.current;
     // A reply built from consented vault details stays in memory only.
-    if (!applicationOwnerId || !conversationId || gmailKycEmailDraftWorkflowId || draft.sourceWorkflowId) return null;
+    if (!applicationOwnerId || !conversationId || open.workflowId || draft.sourceWorkflowId) return null;
     return {
-      chat: { ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId },
-      value: { draft, instruction: emailDraftInstruction, options: emailDraftOptions,
+      chat: { ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current,
+        conversationId: keptEmailSlotId(conversationId, open.slot) },
+      value: { draft, instruction: open.instruction, options: open.options, openedAt: open.openedAt,
+        cardId: open.cardId ?? undefined, from: [...open.from], replySource: open.replySource ?? undefined,
+        ...(open.leaving ? { leaving: true } : {}),
         replyTo: (draft.sourceMailRef && mailReplyBindings.source(draft.sourceMailRef)) || undefined },
     };
-  }, [applicationOwnerId, emailDraftInstruction, emailDraftOptions, gmailKycEmailDraftWorkflowId, mailReplyBindings]);
-  const handleEmailDraftChange = useCallback((draft: EmailDraft, handled = false) => {
-    emailDraftCardValueRef.current = draft;
-    const kept = keptEmailDraft(draft);
+  }, [applicationOwnerId, mailReplyBindings]);
+  const handleEmailDraftChange = useCallback((key: string, draft: EmailDraft, handled = false) => {
+    const open = emailDraftsRef.current.find((item) => item.key === key);
+    if (!open) return;
+    // Read when a chat turn runs, so a follow-up ("add Priya to cc") revises what is on screen.
+    // Never state: a keystroke in the card must not re-render the workspace.
+    open.live.value = draft;
+    const kept = keptEmailDraft(open, draft);
     if (!kept) return;
     if (handled) dropKeptEmailDraft(kept.chat.ownerId, kept.chat.conversationId);
     else keepEmailDraft(kept.chat, kept.value);
   }, [keptEmailDraft]);
-  // The chat whose kept draft was looked up in this unlock. A read that a token renewal cut off runs again.
+  const handleEmailDrafting = useCallback((key: string, drafting: boolean) => {
+    const open = emailDraftsRef.current.find((item) => item.key === key);
+    if (open && open.drafting !== drafting) patchEmailDraft(key, { drafting });
+  }, [patchEmailDraft]);
+  // The chat whose kept drafts were looked up in this unlock. A read that a token renewal cut off runs again.
   const checkedEmailDraftRef = useRef<string | null>(null);
   const emailDeliveryAuthRef = useRef<(scope: typeof emailScopeRef.current) =>
     Promise<{ firebaseIdToken: string; vaultOwnerToken: string } | null>>(async () => null);
-  const reopenKeptEmailDraft = useCallback(async (conversationId: string) => {
+  /**
+   * Exchanges the owner is deleting, until the agent answers. Their emails keep their place, and a
+   * read that was already on its way may not bring one back.
+   */
+  const leavingExchangesRef = useRef<{
+    conversationId: string; ids: ReadonlySet<string>; places: ReadonlySet<number>; settled: boolean;
+  }[]>([]);
+  const [, redrawLeavingExchange] = useReducer((count: number) => count + 1, 0);
+  const leavingExchange = useCallback((conversationId: string | null, ids: readonly (string | null | undefined)[]) =>
+    leavingExchangesRef.current.find((leaving) => leaving.conversationId === conversationId && isNamedIn(leaving.ids, ids)), []);
+  /** `read` holds the messages when this chat was just read. An email being deleted then follows its answer. */
+  const reopenKeptEmailDraft = useCallback(async (
+    conversationId: string, slots: readonly number[] = EMAIL_DRAFT_SLOTS, read?: readonly AgentMessage[],
+  ) => {
     if (!applicationOwnerId) return;
     const scope = emailScopeRef.current;
     const lookup = `${unlockSessionRef.current.id}:${conversationId}`;
-    const version = keptEmailDraftVersion(applicationOwnerId, conversationId);
-    // A read that ends after the vault locks must not show what it decrypted.
-    const isCurrent = () => emailScopeRef.current === scope && isVaultSessionEpochCurrent(scope.epoch) &&
-      workspaceOwnerIdRef.current === applicationOwnerId && conversationIdRef.current === conversationId &&
-      !emailDraftCardValueRef.current && keptEmailDraftVersion(applicationOwnerId, conversationId) === version;
-    const kept = await readKeptEmailDraft({ ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId });
-    if (!isCurrent()) return;
-    const isSending = isKeptEmailSending(applicationOwnerId, conversationId);
-    if (kept?.actionId && !isSending && !keptEmailNeverLeft(kept.actionId)) {
-      // This email may have gone out. Only a send that surely failed gives it back.
-      const auth = await emailDeliveryAuthRef.current(scope).catch(() => null);
-      const state = auth && isCurrent()
-        ? await EmailDeliveryService.sendStatus({ ...auth, actionId: kept.actionId }).then((found) => found.state, (error) =>
-          kept.scheduling && scheduleMissing(error, kept.scheduling) ? "failed" : null)
-        : null;
-      if (!isCurrent()) return;
-      if (state === "sent" || state === "scheduled") dropKeptEmailDraft(applicationOwnerId, conversationId, version);
-      if (!state || !["failed", "expired", "cancelled"].includes(state)) return;
-    }
-    checkedEmailDraftRef.current = lookup;
-    if (!kept || isSending) return;
-    const { draft, replyTo } = kept;
-    if (replyTo && draft.sourceMailRef) {
-      // Already due, so it is renewed before it can be sent.
-      mailReplyBindings.register({ ownerId: applicationOwnerId, ...replyTo, issuedAtMs: 0,
-        reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
-    }
-    emailDraftCardValueRef.current = draft;
-    setGmailKycReplyRequest(null);
-    setGmailKycEmailDraftWorkflowId(null);
-    setGmailKycEmailDraftEnvelope(null);
-    setEmailDraftGmailSend(null);
-    setEmailDraftInstruction(kept.instruction);
-    setEmailDraftInitialValue(draft);
-    setEmailDraftOptions(kept.options);
-    setEmailDraftRevision((current) => current + 1);
-    setEmailDraftOpen(true);
-  }, [applicationOwnerId, mailReplyBindings]);
+    const isHere = () => emailScopeRef.current === scope && isVaultSessionEpochCurrent(scope.epoch) &&
+      workspaceOwnerIdRef.current === applicationOwnerId && conversationIdRef.current === conversationId;
+    /** Each draft comes back on its own. True once its place has nothing left to look up. */
+    const reopen = async (slot: number): Promise<boolean> => {
+      const id = keptEmailSlotId(conversationId, slot);
+      const isOpen = () => emailDraftsRef.current.some((draft) => draft.slot === slot);
+      if (isOpen()) return true;
+      const version = keptEmailDraftVersion(applicationOwnerId, id);
+      // A read that ends after the vault locks must not show what it decrypted.
+      const isCurrent = () => isHere() && !isOpen() && keptEmailDraftVersion(applicationOwnerId, id) === version;
+      const kept = await readKeptEmailDraft({ ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId: id });
+      if (!isCurrent()) return false;
+      const from = [kept?.cardId, ...(kept?.from ?? [])];
+      if (leavingExchange(conversationId, from)) return false;
+      if (kept?.leaving && !isNamedIn(new Set((read ?? messagesRef.current).flatMap(replyNames)), from)) {
+        if (read) dropKeptEmailDraft(applicationOwnerId, id, version);
+        return Boolean(read);
+      }
+      const isSending = isKeptEmailSending(applicationOwnerId, id);
+      if (kept?.actionId && !isSending && !keptEmailNeverLeft(kept.actionId)) {
+        // This email may have gone out. Only a send that surely failed gives it back.
+        const auth = await emailDeliveryAuthRef.current(scope).catch(() => null);
+        const state = auth && isCurrent()
+          ? await EmailDeliveryService.sendStatus({ ...auth, actionId: kept.actionId }).then((found) => found.state, (error) =>
+            kept.scheduling && scheduleMissing(error, kept.scheduling) ? "failed" : null)
+          : null;
+        if (!isCurrent()) return false;
+        if (state === "sent" || state === "scheduled") dropKeptEmailDraft(applicationOwnerId, id, version);
+        if (!state || !["failed", "expired", "cancelled"].includes(state)) return false;
+      }
+      if (!kept || isSending) return true;
+      const { draft, replyTo } = kept;
+      if (replyTo && draft.sourceMailRef) {
+        // Already due, so it is renewed before it can be sent.
+        mailReplyBindings.register({ ownerId: applicationOwnerId, ...replyTo, issuedAtMs: 0,
+          reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
+      }
+      const restored = newEmailDraft({ slot, instruction: kept.instruction, initialValue: draft, options: kept.options,
+        cardId: kept.cardId ?? null, from: kept.from ?? [], leaving: Boolean(kept.leaving),
+        replySource: kept.replySource ?? replyTo?.sourceId ?? null, openedAt: kept.openedAt ?? 0 });
+      updateEmailDrafts((drafts) => [...drafts, restored].sort(byOpened));
+      return true;
+    };
+    const finished = await Promise.all(slots.map(reopen));
+    if (isHere() && slots === EMAIL_DRAFT_SLOTS && finished.every(Boolean)) checkedEmailDraftRef.current = lookup;
+  }, [applicationOwnerId, leavingExchange, mailReplyBindings, updateEmailDrafts]);
   useEffect(() => {
     if (conversationId && vaultKey && checkedEmailDraftRef.current !== `${unlockSession}:${conversationId}`) {
       void reopenKeptEmailDraft(conversationId);
     }
   }, [conversationId, reopenKeptEmailDraft, unlockSession, vaultKey, vaultSessionEpoch]);
+  // An answer gets its saved id only when it ends. Its emails keep that id, so a reload can tell whose they are.
+  const newReplyIds = emailDrafts.flatMap(({ key, anchorMessageId, from }) => {
+    const reply = anchorMessageId ? messages.find(({ id, role }) => id === anchorMessageId && role === "assistant") : undefined;
+    return reply?.serverMessageId && !from.includes(reply.serverMessageId) ? [`${key} ${reply.serverMessageId}`] : [];
+  }).join("\n");
+  useEffect(() => {
+    for (const line of newReplyIds ? newReplyIds.split("\n") : []) {
+      const [key = "", id = ""] = line.split(" ");
+      const known = emailDraftsRef.current.find((draft) => draft.key === key);
+      if (!known) continue;
+      patchEmailDraft(key, { from: [...known.from, id] });
+      const open = emailDraftsRef.current.find((draft) => draft.key === key);
+      const kept = open?.live.value ? keptEmailDraft(open, open.live.value) : null;
+      if (kept && !isKeptEmailSlotFree(kept.chat.ownerId, kept.chat.conversationId) &&
+        !isKeptEmailSending(kept.chat.ownerId, kept.chat.conversationId)) keepEmailDraft(kept.chat, kept.value);
+    }
+  }, [keptEmailDraft, newReplyIds, patchEmailDraft]);
   useEffect(() => onKeptEmailOfferedAgain((ownerId, id) => {
-    if (vaultKey && ownerId === applicationOwnerId && id === conversationIdRef.current) void reopenKeptEmailDraft(id);
+    const chat = conversationIdRef.current;
+    const slot = chat ? EMAIL_DRAFT_SLOTS.find((place) => keptEmailSlotId(chat, place) === id) : undefined;
+    if (vaultKey && chat && slot !== undefined && ownerId === applicationOwnerId) void reopenKeptEmailDraft(chat, [slot]);
   }), [applicationOwnerId, reopenKeptEmailDraft, vaultKey]);
   const runAgentTurnRef = useRef<(
     text: string,
@@ -2977,16 +3039,12 @@ export function AgentChatWorkspace({
   const [emailDeliveryHistory, setEmailDeliveryHistory] = useState<
     EmailDeliveryTimelineItem[]
   >([]);
-  const [emailDraftSaveState, setEmailDraftSaveState] = useState<GmailDraftSaveState>("idle");
-  const emailDraftSaveStateRef = useRef<GmailDraftSaveState>("idle");
-  /** A schedule whose end is not known. Another draft must not take its place on the card. */
-  const emailScheduleOpenRef = useRef<string | null>(null);
-  const isEmailScheduleOpen = useCallback(() => {
-    if (!emailScheduleOpenRef.current) return false;
+  /** The last send of this email has no known end, so nothing may take its place yet. */
+  const isEmailScheduleOpen = (open: OpenEmailDraft) => {
+    if (!open.live.schedule) return false;
     toast.info("Check whether your last email was scheduled, or cancel it, before you change it.");
     return true;
-  }, []);
-  const emailDraftSaveAttemptRef = useRef<string | null>(null);
+  };
   const emailDeliveryActionByAttemptRef = useRef<Map<string, {
     actionId: string; ownerId: string;
   }>>(new Map());
@@ -3003,12 +3061,15 @@ export function AgentChatWorkspace({
   }, [applicationOwnerId, vaultSessionEpoch]);
   const [activeFrontendToolCount, setActiveFrontendToolCount] = useState(0);
   const [activePkmToolCount, setActivePkmToolCount] = useState(0);
-  // Sent from the card, or found sent when its status was checked: the draft is finished.
+  // Sent from the card, or found sent when its status was checked: the draft is finished. An
+  // answer that wrote several is finished with the last of them.
   useEffect(() => {
+    const waiting = new Set([...emailDrafts, ...emailDeliveryHistory.filter(item => item.status !== "sent")]
+      .map(item => item.anchorMessageId));
     const sent = new Set(emailDeliveryHistory.flatMap(item =>
-      item.status === "sent" && item.anchorMessageId ? [item.anchorMessageId] : []));
+      item.status === "sent" && item.anchorMessageId && !waiting.has(item.anchorMessageId) ? [item.anchorMessageId] : []));
     if (sent.size) markActionCompleted(message => sent.has(message.id), "email");
-  }, [emailDeliveryHistory, markActionCompleted]);
+  }, [emailDeliveryHistory, emailDrafts, markActionCompleted]);
   const [visiblePkmToolCount, setVisiblePkmToolCount] = useState(0);
   const [walletWidgets, setWalletWidgets] = useState<AgentWalletWidget[]>([]);
   const pkmCaptureEnabledRef = useRef(false);
@@ -3041,20 +3102,13 @@ export function AgentChatWorkspace({
   const [appSettings, updateAppSettings] = useSettings();
   const { theme: activeTheme, setTheme } = useTheme();
   const showAgentTrace = appSettings?.showAgentTrace === true;
-  const [pendingAppAction, setPendingAppAction] = useState<{
-    anchorMessageId?: string;
-    event: AgentChatToolEvent;
-    details?: { label: string; value: string }[];
-    cancel?: () => Promise<void>;
-    execute: () => Promise<AgentActionRuntimeResult>;
-    /** Where the card was made. Its answers belong there, whatever is on screen by then. */
-    origin: CardOrigin;
-    /** A connection card kept only until its request in flight finishes. */
-    finishing?: boolean;
-    /** The turn and time it appeared, so a much later yes is not read as an answer to it. */
-    turn: number;
-    stagedAtMs: number;
-  } | null>(null);
+  const [pendingAppActions, setPendingAppActions] = useState<PendingAppCard[]>([]);
+  const pendingAppActionsRef = useRef(pendingAppActions);
+  /** The only way the waiting cards change, so a tap or a typed word never reads an older list. */
+  const updateAppCards = useCallback((change: (cards: PendingAppCard[]) => PendingAppCard[]) => {
+    pendingAppActionsRef.current = change(pendingAppActionsRef.current);
+    setPendingAppActions(pendingAppActionsRef.current);
+  }, []);
   const turnCountRef = useRef(0);
   // The connection card "Always allow" is sending, so its receipt can say so.
   const checkedConnectCardRef = useRef<string | null>(null);
@@ -3076,12 +3130,19 @@ export function AgentChatWorkspace({
   }, [applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]);
   const [connectStatuses, setConnectStatuses] = useState<ConnectCardStatuses>(NO_CONNECT_STATUSES);
   const connectStatusesRef = useRef(connectStatuses);
-  const [appActionBusy, setAppActionBusy] = useState(false);
+  // The cards that are running or next in line. Each card waits only for itself.
+  const [runningAppCards, setRunningAppCards] = useState<ReadonlySet<PendingAppCard>>(new Set());
+  const runningAppCardsRef = useRef(runningAppCards);
+  const lastAppCardRunRef = useRef<Promise<unknown> | null>(null);
+  const updateRunningAppCards = useCallback((cards: Iterable<PendingAppCard>) => {
+    runningAppCardsRef.current = new Set(cards);
+    setRunningAppCards(runningAppCardsRef.current);
+  }, []);
+  const appActionBusy = runningAppCards.size > 0;
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
   const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
-  const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
   const emittedBrowserDeliverablesRef = useRef<Set<string>>(new Set());
   const browserActivity = useRef<{ identity: string; sent: Set<string>; responses: Awaited<ReturnType<typeof ApiService.syncBrowserActivity>>[] }>({ identity: "", sent: new Set(), responses: [] });
@@ -3214,31 +3275,26 @@ export function AgentChatWorkspace({
   pendingMcpReviewsRef.current = pendingMcpReviews;
   const pendingSpecialistDirectiveRef = useRef(pendingSpecialistDirective);
   pendingSpecialistDirectiveRef.current = pendingSpecialistDirective;
-  const emailDraftCardIdRef = useRef<string | null>(null);
-  const pendingAppActionRef = useRef(pendingAppAction);
-  pendingAppActionRef.current = pendingAppAction;
-  /** The card and every answer on it go together, before the next chat can render. */
-  const dropPendingAppAction = useCallback(() => {
-    pendingAppActionRef.current = null;
-    setPendingAppAction(null);
+  /** The cards and every answer on them go together, before the next chat can render. */
+  const dropPendingAppActions = useCallback(() => {
+    updateAppCards(() => []);
     connectStatusesRef.current = NO_CONNECT_STATUSES;
     setConnectStatuses(NO_CONNECT_STATUSES);
-  }, []);
+  }, [updateAppCards]);
   // A lock or an owner change starts a new chat session below. A new vault key alone does not,
   // so the messages still on screen give up their live card too, or it would be offered again.
   const cardVaultKeyRef = useRef(vaultKey);
   useEffect(() => {
-    dropPendingAppAction();
+    dropPendingAppActions();
     const previousKey = cardVaultKeyRef.current;
     cardVaultKeyRef.current = vaultKey;
     if (!previousKey || !vaultKey || previousKey === vaultKey) return;
-    const retire = (current: AgentMessage[]) => current.map((message) => {
-      const card = actionCardOf(message, "app");
-      return card ? { ...message, actionCards: putActionCard(message.actionCards, { id: card.id, kind: "unavailable", of: "app" }) } : message;
-    });
+    const retire = (current: AgentMessage[]) => current.map((message) => actionCardOf(message, "app")
+      ? { ...message, actionCards: message.actionCards?.map((card): ChatActionCard =>
+          card.kind === "app" ? { id: card.id, kind: "unavailable", of: "app" } : card) } : message);
     messagesRef.current = retire(messagesRef.current);
     setMessages(retire);
-  }, [unlockSession, vaultKey, dropPendingAppAction]);
+  }, [unlockSession, vaultKey, dropPendingAppActions]);
   // Every answered card is saved with its encrypted chat, so no device brings it back.
   useEffect(() => onChatCardAnswered((ownerId, cardId) => {
     const conversation = conversationIdRef.current;
@@ -3251,8 +3307,6 @@ export function AgentChatWorkspace({
   const [specialistBusy, setSpecialistBusy] = useState(false);
   const specialistBusyRef = useRef(specialistBusy);
   specialistBusyRef.current = specialistBusy;
-  const appActionBusyRef = useRef(appActionBusy);
-  appActionBusyRef.current = appActionBusy;
   const [reviewPulseState, setReviewPulseState] = useState<{
     active: boolean;
     nudge: string | null;
@@ -3264,7 +3318,7 @@ export function AgentChatWorkspace({
       window.clearTimeout(reviewPulseTimerRef.current);
       reviewPulseTimerRef.current = null;
     }
-  }, [pendingSpecialistDirective, pendingAppAction, pendingMcpReviews.length]);
+  }, [pendingSpecialistDirective, pendingAppActions, pendingMcpReviews.length]);
   useEffect(() => {
     return () => {
       if (reviewPulseTimerRef.current !== null && typeof window !== "undefined") {
@@ -3443,13 +3497,13 @@ export function AgentChatWorkspace({
         ? { ...current, conversationId: nextConversationId } : null);
       setCalendarSlot(current => current && (current.conversationId === null || current.conversationId === nextConversationId)
         ? { ...current, conversationId: nextConversationId } : null);
-      const cardChat = pendingAppActionRef.current?.origin.conversationId;
-      if (cardChat && cardChat !== nextConversationId) dropPendingAppAction();
+      if (pendingAppActionsRef.current.some(({ origin }) =>
+        origin.conversationId && origin.conversationId !== nextConversationId)) dropPendingAppActions();
       conversationIdRef.current = nextConversationId;
       setConversationId(nextConversationId);
       if (remember && applicationOwnerId) rememberInAppChat(applicationOwnerId, nextConversationId);
     },
-    [applicationOwnerId, dropPendingAppAction],
+    [applicationOwnerId, dropPendingAppActions],
   );
   useEffect(() => {
     if (!applicationOwnerId || !isVaultUnlocked) return undefined;
@@ -3823,13 +3877,9 @@ export function AgentChatWorkspace({
       return;
     }
     clearAgentPkmContext(applicationOwnerId ?? undefined);
-    setEmailDraftOpen(false);
-    emailDraftCardValueRef.current = null;
-    setEmailDraftInitialValue(null);
-    setEmailDraftOptions({});
-    setEmailDraftAnchorMessageId(null);
+    updateEmailDrafts(() => []);
     setEmailDeliveryHistory([]);
-  }, [isVaultUnlocked, applicationOwnerId, vaultKey]);
+  }, [isVaultUnlocked, applicationOwnerId, updateEmailDrafts, vaultKey]);
 
   useEffect(() => {
     if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
@@ -5024,8 +5074,8 @@ export function AgentChatWorkspace({
         ? restoredSession.messages
         : [createGreetingMessage()],
     );
-    setPendingAppAction(null);
-    setAppActionBusy(false);
+    dropPendingAppActions();
+    updateRunningAppCards([]);
     setPendingSpecialistDirective(null);
     setSpecialistBusy(false);
     setSpecialistBusyItemId(null);
@@ -5057,6 +5107,8 @@ export function AgentChatWorkspace({
       }
     }
   }, [
+    dropPendingAppActions,
+    updateRunningAppCards,
     abortAgentTurnWork,
     applyCachedHistorySnapshot,
     clearTranscriptProgrammaticScroll,
@@ -5134,24 +5186,16 @@ export function AgentChatWorkspace({
     clearMediaAttachments();
     setIsLoadingHistory(false);
     setWalletWidgets([]);
-    dropPendingAppAction();
-    emailDraftCardIdRef.current = null;
+    dropPendingAppActions();
     setOpenedGoal(null);
-    setAppActionBusy(false);
+    updateRunningAppCards([]);
     setPendingSpecialistDirective(null);
-    setEmailDraftOpen(false);
-    setEmailDraftInitialValue(null);
-    setEmailDraftOptions({});
-    setEmailDraftAnchorMessageId(null);
-    setMailReturn(false);
-    setLeaveMailPrompt(false);
+    updateEmailDrafts(() => []);
     setSettledConnectorMessage(null);
     setSettledLocationReview(null);
     setGoalEditorOpen(false);
     setScheduleEditorOpen(false);
     setGmailKycReplyRequest(null);
-    setGmailKycEmailDraftWorkflowId(null);
-    setGmailKycEmailDraftEnvelope(null);
     setReplyTarget(null);
     setEmailDeliveryHistory([]);
     setSpecialistBusy(false);
@@ -5162,7 +5206,9 @@ export function AgentChatWorkspace({
     setEditingQueuedPromptText("");
     setWelcomePromptSetIndex((current) => getWelcomePromptSetIndex(current));
   }, [
-    dropPendingAppAction,
+    updateEmailDrafts,
+    updateRunningAppCards,
+    dropPendingAppActions,
     applicationOwnerId,
     isCanonicalChatRoute,
     isVaultUnlocked,
@@ -5474,38 +5520,44 @@ export function AgentChatWorkspace({
     },
   });
 
-  // A draft that a reload reopened belongs to the newest answer, so that answer must not offer it again.
-  const emailDraftCardId = () => emailDraftCardIdRef.current ??
+  // A draft with no answer of its own closes the newest answer's offer, unless that offer is open too.
+  const emailDraftCardId = (open: OpenEmailDraft) => open.cardId ??
     messagesRef.current.findLast((message) => message.role === "assistant")?.actionCards
-      ?.find((card) => card.kind === "unavailable" && card.of === "mail")?.id ?? "";
-  const hideEmailDraft = () => {
-    markChatCardAnswered(applicationOwnerId, emailDraftCardId());
-    emailDraftCardIdRef.current = null;
-    // A retry can start before effects flush. Do not pass the retired draft to it.
-    pendingEmailDraftFrameRef.current = null;
-    emailDraftCardValueRef.current = null;
-    emailScheduleOpenRef.current = null;
-    emailDraftSaveStateRef.current = "idle";
-    emailDraftSaveAttemptRef.current = null;
-    setEmailDraftSaveState("idle");
-    setEmailDraftOpen(false);
-    setEmailDraftInstruction("");
-    setEmailDraftAutoDraft(false);
-    setEmailDraftGmailSend(null);
-    setEmailDraftInitialValue(null);
-    setEmailDraftOptions({});
-    setEmailDraftAnchorMessageId(null);
-    setMailReturn(false);
-    setLeaveMailPrompt(false);
-    setSettledConnectorMessage(null);
-    setSettledLocationReview(null);
-    setGoalEditorOpen(false);
-    setScheduleEditorOpen(false);
-    setGmailKycReplyRequest(null);
-    setGmailKycEmailDraftWorkflowId(null);
-    setGmailKycEmailDraftEnvelope(null);
+      ?.find((card) => card.kind === "unavailable" && card.of === "mail" &&
+        !emailDraftsRef.current.some((draft) => draft.cardId === card.id))?.id ?? "";
+  /** Takes one email off the screen. Every other card, email or not, stays as it is. */
+  const hideEmailDraft = (open: OpenEmailDraft) => {
+    markChatCardAnswered(applicationOwnerId, emailDraftCardId(open));
+    updateEmailDrafts((drafts) => drafts.filter((draft) => draft.key !== open.key));
+    if (!emailDraftsRef.current.some((draft) => draft.workflowId)) setGmailKycReplyRequest(null);
     setReplyTarget(null);
   };
+  const isEmailDraftOpen = (key: string) => emailDraftsRef.current.some((draft) => draft.key === key);
+
+  /** Opens one more email, or puts One's new words in the place of the draft they rewrite. */
+  const openEmailDraft = useCallback((
+    opened: Partial<OpenEmailDraft> & Pick<OpenEmailDraft, "instruction" | "initialValue">,
+    rewrites: OpenEmailDraft | null = null,
+  ): boolean => {
+    const drafts = emailDraftsRef.current;
+    const chat = conversationIdRef.current;
+    const slot = rewrites?.slot ?? opened.slot ?? EMAIL_DRAFT_SLOTS.find((place) =>
+      !drafts.some((draft) => draft.slot === place) &&
+      !leavingExchangesRef.current.some((leaving) => leaving.conversationId === chat && leaving.places.has(place)) &&
+      (!chat || !applicationOwnerId || isKeptEmailSlotFree(applicationOwnerId, keptEmailSlotId(chat, place))));
+    // Every place is taken.
+    if (slot === undefined) {
+      toast.info("Send or close one of your open emails first.");
+      return false;
+    }
+    if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
+    const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
+    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? false, from: reply ? replyIds(reply) : [], ...opened,
+      slot, openedAt: openedNow(drafts) });
+    // The newest one is what "make it shorter" is about, so it goes last.
+    updateEmailDrafts((current) => [...current.filter((item) => item.key !== rewrites?.key), draft]);
+    return true;
+  }, [applicationOwnerId, updateEmailDrafts]);
 
   const loadGmailInformationRequestPreview = useCallback(
     async (workflowId: string): Promise<GmailInformationRequestSourcePreview> => {
@@ -5528,57 +5580,51 @@ export function AgentChatWorkspace({
     [getVaultOwnerToken, user, applicationOwnerId],
   );
 
+  const requestReplies = emailDrafts.flatMap(({ key, workflowId }) => workflowId ? [`${key} ${workflowId}`] : []).join("\n");
   useEffect(() => {
-    const workflowId = gmailKycEmailDraftWorkflowId;
-    if (!emailDraftOpen || !workflowId) {
-      setGmailKycEmailDraftEnvelope(null);
-      return;
-    }
+    if (!requestReplies) return undefined;
     let active = true;
-    void loadGmailInformationRequestPreview(workflowId)
-      .then((source) => {
-        if (!active) return;
-        const to = source.reply_to?.trim() || source.from.trim();
-        const subject = source.subject.trim();
-        if (!to && !subject) {
-          setGmailKycEmailDraftEnvelope(null);
-          return;
-        }
-        setGmailKycEmailDraftEnvelope({
-          to,
-          subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
+    for (const { key, workflowId } of emailDraftsRef.current) {
+      if (!workflowId) continue;
+      void loadGmailInformationRequestPreview(workflowId)
+        .then((source) => {
+          if (!active) return;
+          const to = source.reply_to?.trim() || source.from.trim();
+          const subject = source.subject.trim();
+          patchEmailDraft(key, { envelope: to || subject
+            ? { to, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}` } : null });
+        })
+        .catch(() => {
+          if (active) patchEmailDraft(key, { envelope: null });
         });
-      })
-      .catch(() => {
-        if (active) setGmailKycEmailDraftEnvelope(null);
-      });
+    }
     return () => {
       active = false;
     };
-  }, [emailDraftOpen, gmailKycEmailDraftWorkflowId, loadGmailInformationRequestPreview]);
+  }, [requestReplies, loadGmailInformationRequestPreview, patchEmailDraft]);
 
-  useEffect(() => {
-    if (!emailDraftOpen) {
-      pendingEmailDraftFrameRef.current = null;
-      emailDraftCardValueRef.current = null;
-      emailScheduleOpenRef.current = null;
-      emailDraftSaveStateRef.current = "idle";
-      emailDraftSaveAttemptRef.current = null;
-      setEmailDraftSaveState("idle");
-      return;
+  /** The emails as they are on screen, for the next chat turn. The newest one is what it is about. */
+  const pendingEmailDraftContext = (besideOtherCard: boolean): PendingEmailDraftContext | null => {
+    const contexts = emailDraftsRef.current.flatMap((open) => {
+      const reply = open.initialValue?.sourceMailRef ? open.initialValue : null;
+      return buildPendingEmailDraftContext(open.live.value, reply ?? open.envelope, Boolean(reply || open.workflowId),
+        // A renewed reply reference, so a follow-up turn never carries an expired one.
+        (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref) ?? [];
+    });
+    const current = contexts.pop();
+    return current ? { ...current, ...(contexts.length ? { others: contexts.reverse() } : {}),
+      ...(besideOtherCard ? { besideOtherCard } : {}) } : null;
+  };
+
+  const closeEmailDraft = (open: OpenEmailDraft) => {
+    if (applicationOwnerId && conversationIdRef.current) {
+      dropKeptEmailDraft(applicationOwnerId, keptEmailSlotId(conversationIdRef.current, open.slot));
     }
-    pendingEmailDraftFrameRef.current = {
-      sourceBound: Boolean(gmailKycEmailDraftWorkflowId || emailDraftInitialValue?.sourceMailRef),
-      envelope: emailDraftInitialValue?.sourceMailRef ? emailDraftInitialValue : gmailKycEmailDraftEnvelope,
-    };
-  }, [emailDraftOpen, emailDraftInitialValue, gmailKycEmailDraftEnvelope, gmailKycEmailDraftWorkflowId]);
-
-  const closeEmailDraft = () => {
-    if (applicationOwnerId && conversationIdRef.current) dropKeptEmailDraft(applicationOwnerId, conversationIdRef.current);
-    hideEmailDraft();
+    hideEmailDraft(open);
   };
 
   const handleEmailSendStarted = (
+    open: OpenEmailDraft,
     draft: EmailDraft,
     settled: Pick<EmailDeliveryHistoryItem, "status" | "actionId"> = { status: "sending" },
   ): string => {
@@ -5587,27 +5633,29 @@ export function AgentChatWorkspace({
       ...current,
       {
         id,
-        instruction: emailDraftInstruction,
+        instruction: open.instruction,
         draft,
         ...settled,
-        sourceBoundWorkflowId: gmailKycEmailDraftWorkflowId,
+        slot: open.slot,
+        from: [open.cardId ?? "", ...open.from],
+        sourceBoundWorkflowId: open.workflowId,
         anchorMessageId:
-          emailDraftAnchorMessageId ??
+          open.anchorMessageId ??
           [...messages].reverse().find((message) => message.role === "user")
             ?.id ??
           null,
       },
     ]);
-    const kept = keptEmailDraft(draft);
+    const kept = keptEmailDraft(open, draft);
     if (settled.status === "sending") {
       if (kept) startKeptEmailSend(id, kept.chat, kept.value);
     } else if (settled.status === "outcome_unknown") {
       if (kept) keepEmailDraft(kept.chat, { ...kept.value, actionId: settled.actionId ?? undefined }, { now: true });
     } else {
-      closeEmailDraft();
+      closeEmailDraft(open);
       return id;
     }
-    hideEmailDraft();
+    hideEmailDraft(open);
     return id;
   };
 
@@ -5662,15 +5710,15 @@ export function AgentChatWorkspace({
 
   const retryEmailDelivery = (item: EmailDeliveryHistoryItem) => {
     if (item.restoredOnly || item.status !== "failed") return;
-    const anchorMessageId =
-      emailDeliveryHistory.find((candidate) => candidate.id === item.id)
-        ?.anchorMessageId ?? null;
-    setEmailDraftInstruction(item.instruction);
-    setEmailDraftInitialValue(item.draft);
-    setEmailDraftAutoDraft(false);
-    setEmailDraftAnchorMessageId(anchorMessageId);
-    setGmailKycEmailDraftWorkflowId(item.sourceBoundWorkflowId ?? null);
-    setEmailDraftOpen(true);
+    // A second tap finds the draft already open.
+    if (emailDraftsRef.current.some((draft) => draft.deliveryId === item.id)) return;
+    const sent = emailDeliveryHistory.find((candidate) => candidate.id === item.id);
+    // Its words were kept where it was open, so it goes back there.
+    const slot = sent && !emailDraftsRef.current.some((draft) => draft.slot === sent.slot) ? sent.slot : undefined;
+    openEmailDraft({ instruction: item.instruction, initialValue: item.draft, deliveryId: item.id,
+      anchorMessageId: sent?.anchorMessageId ?? null, workflowId: item.sourceBoundWorkflowId ?? null,
+      from: sent?.from ?? [],
+      ...(slot === undefined ? {} : { slot }) });
   };
 
   /**
@@ -5696,7 +5744,8 @@ export function AgentChatWorkspace({
         }),
       (outcome, { cancelled }) => {
         if (outcome === "connected") {
-          setEmailDraftGmailSend(null); // A confirmed grant supersedes the draft-time hint.
+          // A confirmed grant supersedes the draft-time hint on every draft.
+          updateEmailDrafts((drafts) => drafts.map((draft) => ({ ...draft, gmailSend: null })));
           toast.success(inPlaceConnectCopy("gmail_send", outcome));
           if (item) retryEmailDelivery(item);
         } else if (outcome === "failed") {
@@ -5949,103 +5998,74 @@ export function AgentChatWorkspace({
       const sourceBoundReply = getGmailInformationRequestReplyPayload(event);
       const threadReply = getGmailReplyDraftPayload(event);
       const payload = getGmailEmailDraftPayload(event);
-      if ((sourceBoundReply || threadReply || payload) && isEmailScheduleOpen()) return true;
-      if (sourceBoundReply) {
-        if (!hasChatAccess) {
-          if (user) setVaultDialogOpen(true);
-          else router.push(ROUTES.LOGIN);
-          return true;
-        }
-        const kycDraft: EmailDraft = {
-          to: "",
-          cc: "",
-          bcc: "",
-          subject: "",
-          body: sourceBoundReply.body,
-          sourceWorkflowId: gmailKycEmailDraftWorkflowId ?? undefined,
-        };
-        setEmailDraftInstruction("Replying to the selected Mail request with your private information.");
-        setEmailDraftInitialValue(kycDraft);
-        emailDraftCardValueRef.current = kycDraft;
-        setEmailDraftAutoDraft(false);
-        setEmailDraftAnchorMessageId(assistantMessageId);
-        setEmailDraftRevision((current) => current + 1);
-        setEmailDraftOpen(true);
-        return true;
-      }
-      if (threadReply) {
-        if (!hasChatAccess) {
-          if (user) setVaultDialogOpen(true);
-          else router.push(ROUTES.LOGIN);
-          return true;
-        }
-        const replyDraft: EmailDraft = {
-          to: threadReply.to,
-          cc: threadReply.cc ?? "",
-          bcc: "",
-          subject: threadReply.subject,
-          body: threadReply.body,
-          sourceMailRef: threadReply.sourceMailRef,
-        };
-        setGmailKycEmailDraftWorkflowId(null);
-        setGmailKycEmailDraftEnvelope(null);
-        setEmailDraftInstruction(`Replying in thread: ${threadReply.subject}`);
-        setEmailDraftInitialValue(replyDraft);
-        emailDraftCardValueRef.current = replyDraft;
-        setEmailDraftOptions({
-          primaryAction: threadReply.primaryAction,
-          scheduledSendAt: threadReply.scheduledSendAt,
-          scheduledSendDisplay: threadReply.scheduledSendDisplay,
-        });
-        setEmailDraftAutoDraft(false);
-        setEmailDraftGmailSend(null);
-        setEmailDraftAnchorMessageId(assistantMessageId);
-        setEmailDraftRevision((current) => current + 1);
-        setEmailDraftOpen(true);
-        return true;
-      }
-      if (!payload) return false;
+      if (!sourceBoundReply && !threadReply && !payload) return false;
       if (!hasChatAccess) {
         if (user) setVaultDialogOpen(true);
         else router.push(ROUTES.LOGIN);
         return true;
       }
-      const mergedDraft = mergeOpenEmailDraft(
-        emailDraftOpen ? (emailDraftCardValueRef.current ?? emailDraftInitialValue) : null,
-        payload.initialDraft,
-        payload.driveFileId,
-        payload.cleared,
-      );
-      setEmailDraftInstruction(payload.instruction);
-      setGmailKycEmailDraftWorkflowId(null);
-      setGmailKycEmailDraftEnvelope(null);
-      setEmailDraftInitialValue(mergedDraft);
-      emailDraftCardValueRef.current = mergedDraft;
-      setEmailDraftOptions({
-        primaryAction: payload.primaryAction,
-        scheduledSendAt: payload.scheduledSendAt,
-        scheduledSendDisplay: payload.scheduledSendDisplay,
-        credentialWarning: payload.credentialWarning,
-      });
-      setEmailDraftAutoDraft(!mergedDraft?.body?.trim());
-      setEmailDraftGmailSend(payload.gmailSend);
-      setEmailDraftAnchorMessageId(assistantMessageId);
-      setEmailDraftRevision((current) => current + 1);
-      setEmailDraftOpen(true);
+      const drafts = emailDraftsRef.current;
+      const offered = { cardId: event.callId, anchorMessageId: assistantMessageId };
+      if (sourceBoundReply) {
+        const open = drafts.findLast((draft) => draft.workflowId);
+        const workflowId = open?.workflowId ?? gmailKycReplyRequest?.workflow_id ?? null;
+        if (open && isEmailScheduleOpen(open)) return true;
+        openEmailDraft({ ...offered, workflowId, envelope: open?.envelope ?? null,
+          instruction: "Replying to the selected Mail request with your private information.",
+          initialValue: { to: "", cc: "", bcc: "", subject: "", body: sourceBoundReply.body,
+            sourceWorkflowId: workflowId ?? undefined },
+        }, open);
+        return true;
+      }
+      if (threadReply) {
+        const open = replyToRewrite(drafts, threadReply);
+        if (open && isEmailScheduleOpen(open)) return true;
+        openEmailDraft({ ...offered, replySource: threadReply.sourceId ?? null,
+          instruction: `Replying in thread: ${threadReply.subject}`,
+          initialValue: { to: threadReply.to, cc: threadReply.cc ?? "", bcc: "", subject: threadReply.subject,
+            body: threadReply.body, sourceMailRef: threadReply.sourceMailRef },
+          options: { primaryAction: threadReply.primaryAction, scheduledSendAt: threadReply.scheduledSendAt,
+            scheduledSendDisplay: threadReply.scheduledSendDisplay },
+        }, open);
+        return true;
+      }
+      if (!payload) return false;
+      const open = draftToRewrite(drafts, payload.initialDraft ?? { to: "", subject: "", body: "" },
+        { messageId: assistantMessageId, another: payload.another });
+      if (open && isEmailScheduleOpen(open)) return true;
+      const mergedDraft = mergeOpenEmailDraft(open?.live.value ?? null, payload.initialDraft,
+        payload.driveFileId, payload.cleared);
+      openEmailDraft({ ...offered, instruction: payload.instruction, initialValue: mergedDraft,
+        options: { primaryAction: payload.primaryAction, scheduledSendAt: payload.scheduledSendAt,
+          scheduledSendDisplay: payload.scheduledSendDisplay, credentialWarning: payload.credentialWarning },
+        autoDraft: !mergedDraft?.body?.trim(), gmailSend: payload.gmailSend,
+      }, open);
       return true;
     },
-    [emailDraftInitialValue, emailDraftOpen, gmailKycEmailDraftWorkflowId, hasChatAccess, isEmailScheduleOpen, router, user],
+    [gmailKycReplyRequest, hasChatAccess, openEmailDraft, router, user],
   );
 
-  const openPreparedGmailReview = (directive: SpecialistDirectiveEvent, assistantMessageId: string) =>
-    isEmailScheduleOpen() || openPreparedEmailReview(directive, assistantMessageId, {
-      openDraft: emailDraftOpen ? emailDraftInitialValue : null,
+  /** The key of the one open reply that a turn tells the agent about, or null when it hears of more cards. */
+  const onlyOpenReply = (told: PendingEmailDraftContext | null) => told?.sourceMailRef && !told.others && !told.besideOtherCard
+    ? emailDraftsRef.current.findLast((draft) => draft.initialValue?.sourceMailRef)?.key ?? null : null;
+  const openPreparedGmailReview = (
+    directive: SpecialistDirectiveEvent, assistantMessageId: string, revises: string | null = null,
+  ) => {
+    /** The open draft this review rewrites. */
+    const rewrites = (draft: EmailDraft) => draft.sourceMailRef
+      ? replyToRewrite(emailDraftsRef.current, { sourceMailRef: draft.sourceMailRef, revises })
+      : draftToRewrite(emailDraftsRef.current, draft, { messageId: assistantMessageId });
+    return openPreparedEmailReview(directive, {
       hasChatAccess, requireAccess: () => { if (user) setVaultDialogOpen(true); else router.push(ROUTES.LOGIN); },
-      resetKyc: () => { setGmailKycReplyRequest(null); setGmailKycEmailDraftWorkflowId(null); setGmailKycEmailDraftEnvelope(null); },
-      setInstruction: setEmailDraftInstruction, setDraft: setEmailDraftInitialValue,
-      setAutoDraft: setEmailDraftAutoDraft, setGmailSend: setEmailDraftGmailSend,
-      setAnchor: setEmailDraftAnchorMessageId, setOpen: setEmailDraftOpen,
+      openDraft: (draft) => rewrites(draft)?.initialValue ?? null,
+      open: (instruction, initialValue) => {
+        const open = rewrites(initialValue);
+        if (open && isEmailScheduleOpen(open)) return;
+        openEmailDraft({ instruction, initialValue, anchorMessageId: assistantMessageId,
+          replySource: open?.replySource ?? null }, open);
+      },
     });
+  };
 
   const upsertMessageStreamEvent = (
     messageId: string,
@@ -6285,7 +6305,6 @@ export function AgentChatWorkspace({
       }
       historyRestoreEpochRef.current += 1;
       setGmailKycReplyRequest(gmailInformationRequest);
-      setGmailKycEmailDraftWorkflowId(gmailInformationRequest.workflow_id);
       // This is an ordinary One turn. The browser forwards only the opaque
       // workflow id; authenticated agent-chat ingress re-fetches the actual
       // selected Gmail message as one-turn source context for One.
@@ -6306,10 +6325,6 @@ export function AgentChatWorkspace({
         else router.push(ROUTES.LOGIN);
         return;
       }
-      if (isEmailScheduleOpen()) {
-        consumedHandoffIdRef.current = null;
-        return;
-      }
       const card = mailHandoffCard(handoff.mailCompose, applicationOwnerId);
       if (!card) {
         consumeHandoff(handoff.id);
@@ -6317,20 +6332,16 @@ export function AgentChatWorkspace({
       }
       historyRestoreEpochRef.current += 1;
       // Straight into the existing reviewed card. Nothing here can send.
-      setGmailKycReplyRequest(null);
-      setGmailKycEmailDraftWorkflowId(null);
-      setGmailKycEmailDraftEnvelope(null);
       if (card.binding) mailReplyBindings.register(card.binding);
-      setEmailDraftInstruction(card.instruction);
-      setEmailDraftInitialValue(card.draft);
-      emailDraftCardValueRef.current = card.draft;
-      setEmailDraftOptions({});
-      setEmailDraftRevision((current) => current + 1);
-      setEmailDraftAutoDraft(false);
-      setEmailDraftGmailSend(null);
-      setEmailDraftAnchorMessageId(null);
-      setMailReturn(true);
-      setEmailDraftOpen(true);
+      // The same reply asked for twice is one card, and what was already written on it stays.
+      const same = card.draft ? replyToRewrite(emailDraftsRef.current,
+        { sourceMailRef: card.draft.sourceMailRef, sourceId: card.binding?.sourceId }) : null;
+      if (same && (same.live.schedule || hasUnsentMailText(same.live.value, same.initialValue?.body))) {
+        patchEmailDraft(same.key, { fromMail: true });
+      } else {
+        openEmailDraft({ instruction: card.instruction, initialValue: card.draft, fromMail: true,
+          replySource: card.binding?.sourceId ?? null }, same);
+      }
       consumeHandoff(handoff.id);
       return;
     }
@@ -6420,7 +6431,8 @@ export function AgentChatWorkspace({
     user,
     vaultKey,
     vaultOwnerToken,
-    isEmailScheduleOpen,
+    openEmailDraft,
+    patchEmailDraft,
   ]);
 
   useEffect(() => {
@@ -7540,28 +7552,24 @@ export function AgentChatWorkspace({
       void restorePendingMcpReviews(nextConversationId, token, isCurrent).catch(() => undefined);
       // An app card belongs to the chat that offered it. Coming back restores it there.
       if (previousConversationId !== null && previousConversationId !== nextConversationId) {
-        dropPendingAppAction();
-        emailDraftCardIdRef.current = null;
+        dropPendingAppActions();
         setOpenedGoal(null);
       }
       // Same-chat recovery must not erase local delivery receipts or proposals.
       if (preservePresentations) return restored;
-      setEmailDraftOpen(false);
-      setEmailDraftInstruction("");
-      setEmailDraftAutoDraft(false);
-      setEmailDraftInitialValue(null);
-      setEmailDraftAnchorMessageId(null);
+      updateEmailDrafts(() => []);
       setEmailDeliveryHistory([]);
       setWalletWidgets([]);
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
-      emailDraftCardValueRef.current = null;
-      await reopenKeptEmailDraft(nextConversationId);
+      leavingExchangesRef.current = leavingExchangesRef.current.filter((leaving) => !leaving.settled);
+      await reopenKeptEmailDraft(nextConversationId, EMAIL_DRAFT_SLOTS, restored);
       return restored;
     },
     [
+      updateEmailDrafts,
       reopenKeptEmailDraft,
-      dropPendingAppAction,
+      dropPendingAppActions,
       clearTranscriptProgrammaticScroll,
       restoreHistoryConversation,
       restorePendingMcpReviews,
@@ -7703,7 +7711,7 @@ export function AgentChatWorkspace({
       isPkmMemoryWorking ||
       isLoadingHistory ||
       activeActionRun ||
-      pendingAppAction ||
+      pendingAppActions.length > 0 ||
       pendingMcpReviews.length > 0 ||
       pendingSpecialistDirective ||
       emailDraftOpen ||
@@ -7752,7 +7760,7 @@ export function AgentChatWorkspace({
     conversationId, drawerMode, emailDraftOpen, gmailKycReplyRequest,
     hasChatAccess, historyInteractionDisabled, input,
     isHistoryDrawerOpen, isLoadingHistory, isPkmMemoryWorking,
-    isPuppySurface, longPromptAttachment, pendingAppAction, pendingMcpReviews.length,
+    isPuppySurface, longPromptAttachment, pendingAppActions, pendingMcpReviews.length,
     pendingSpecialistDirective, queuedHandoffPrompt, applicationOwnerId, vaultKey,
   ]);
   const customConnectorChat = useMemo(() => ({ prepareRecovery: prepareDriveChatRecovery }), [prepareDriveChatRecovery]);
@@ -8404,7 +8412,7 @@ export function AgentChatWorkspace({
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
-        dropKeptEmailDraft(owner.userId, targetConversationId);
+        for (const slot of EMAIL_DRAFT_SLOTS) dropKeptEmailDraft(owner.userId, keptEmailSlotId(targetConversationId, slot));
         if (conversationIdRef.current === targetConversationId) {
           handleHistoryDrawerOpenChange(false);
           handleCreateNewChat({
@@ -8878,6 +8886,85 @@ export function AgentChatWorkspace({
     return () => window.removeEventListener(ONE_CHAT_REPLY_MESSAGE_EVENT, listener);
   }, [handleReplyMessage]);
 
+  /**
+   * Takes the cards of an exchange off the screen while the agent deletes it, so nothing on them
+   * reaches One. Null when one of its emails may be scheduled already and cannot be let go of.
+   */
+  const takeExchangeCards = (before: readonly AgentMessage[], removed: readonly AgentMessage[]) => {
+    const chat = { ownerId: applicationOwnerId ?? "", vaultKey: vaultKeyRef.current, conversationId: conversationIdRef.current ?? "" };
+    const idsOf = (messages: readonly AgentMessage[]) => messages.filter(({ role }) => role === "assistant").flatMap(replyNames);
+    const ids = new Set(idsOf([...removed, ...possibleReply(before, removed)]));
+    const emailIds = (email: { cardId?: string | null; from?: readonly string[] }) => [email.cardId, ...(email.from ?? [])];
+    const appIds = ({ anchorMessageId, event }: PendingAppCard) => [anchorMessageId, event.directiveId, event.callId];
+    const drafts = emailDraftsRef.current.filter((open) => isNamedIn(ids, emailIds(open)));
+    if (drafts.some(isEmailScheduleOpen)) return null;
+    const appCards = pendingAppActionsRef.current.filter((card) => isNamedIn(ids, appIds(card)));
+    const waiting = pendingSpecialistDirectiveRef.current;
+    const directive = waiting && !specialistBusyRef.current &&
+      isNamedIn(ids, [waiting.sourceAssistantMessageId, waiting.sourceAssistantServerMessageId]) ? waiting : null;
+    const leaving = { conversationId: chat.conversationId, ids, places: new Set(drafts.map(({ slot }) => slot)), settled: false };
+    leavingExchangesRef.current = [...leavingExchangesRef.current, leaving];
+    updateEmailDrafts((current) => current.filter((open) => !drafts.includes(open)));
+    updateAppCards((current) => current.filter((card) => !appCards.includes(card)));
+    if (directive) setPendingSpecialistDirective(null);
+
+    const mayWrite = () => Boolean(chat.vaultKey) && vaultKeyRef.current === chat.vaultKey && workspaceOwnerIdRef.current === chat.ownerId;
+    const isHere = () => workspaceOwnerIdRef.current === chat.ownerId && vaultKeyRef.current === chat.vaultKey &&
+      (conversationIdRef.current ?? "") === chat.conversationId;
+    // Noted on this device first, so closing the app now cannot bring back what the agent then deletes.
+    let kept = changeKeptEmails(chat, (email) => isNamedIn(ids, emailIds(email)), (email) => ({ ...email, leaving: true }), mayWrite);
+    const change = (matches: (email: KeptEmailDraft) => boolean, next: (email: KeptEmailDraft) => KeptEmailDraft | null) => {
+      kept = kept.then(() => changeKeptEmails(chat, matches, next, mayWrite));
+    };
+    let isDecided = false;
+    const release = () => {
+      leavingExchangesRef.current = leavingExchangesRef.current.filter((item) => item !== leaving);
+      redrawLeavingExchange();
+    };
+    /** Everything the agent did not delete comes back as the owner left it. */
+    const putBack = (gone: ReadonlySet<string> = new Set()) => {
+      isDecided = true;
+      change((email) => isNamedIn(ids, emailIds(email)) && !isNamedIn(gone, emailIds(email)), ({ leaving: _leaving, ...email }) => email);
+      if (isHere()) {
+        updateEmailDrafts((current) => [...current, ...drafts.filter((open) => !isNamedIn(gone, emailIds(open)) &&
+          !current.some(({ slot }) => slot === open.slot)).map((open) => newEmailDraft({ ...open, drafting: false, saveState: "idle",
+          initialValue: open.live.value ?? open.initialValue, autoDraft: open.autoDraft && !open.live.value?.body.trim() }))].sort(byOpened));
+        updateAppCards((current) => [...current, ...appCards.filter((card) => !isNamedIn(gone, appIds(card)) &&
+          !current.includes(card) && !isChatCardAnswered(chat.ownerId, card.event.directiveId ?? card.event.callId))]);
+        if (directive && !isNamedIn(gone, [directive.sourceAssistantMessageId, directive.sourceAssistantServerMessageId])) {
+          setPendingSpecialistDirective((current) => current ?? directive);
+        }
+      }
+      void kept.catch(() => undefined).then(() => {
+        release();
+        // A read that this delete cut off left its email out.
+        if (isHere()) void reopenKeptEmailDraft(chat.conversationId);
+      });
+    };
+    /** The agent deleted these. While it has not named every message, the rest waits for the next read of the chat. */
+    const forget = (named: ReadonlySet<string>, isEverything: boolean) => {
+      isDecided = true;
+      const gone = new Set([...named, ...idsOf(before.filter((message) => isNamedIn(named, [message.id, message.serverMessageId])))]);
+      if (isHere()) {
+        updateEmailDrafts((current) => current.filter((open) => !isNamedIn(gone, emailIds(open))));
+        updateAppCards((current) => current.filter((card) => !isNamedIn(gone, appIds(card))));
+        // A send that failed offers its words again. One that may have gone out stays on record.
+        setEmailDeliveryHistory((current) => current.filter((item) => item.status !== "failed" || !isNamedIn(gone, item.from ?? [])));
+        if (drafts.some(({ workflowId }) => workflowId) && !emailDraftsRef.current.some(({ workflowId }) => workflowId)) {
+          setGmailKycReplyRequest(null);
+        }
+      }
+      change((email) => isNamedIn(gone, emailIds(email)), () => null);
+      if (isEverything) putBack(gone);
+      else Object.assign(leaving, { settled: true,
+        places: new Set(drafts.filter((open) => !isNamedIn(gone, emailIds(open))).map(({ slot }) => slot)) });
+    };
+    /** Nobody will answer any more, as after a lock. The note on each email then decides. */
+    return { putBack, forget, abandon: () => { if (!isDecided) release(); } };
+  };
+  const takeExchangeCardsRef = useRef(takeExchangeCards);
+  takeExchangeCardsRef.current = takeExchangeCards;
+
   // Deleting either side removes the whole exchange, here and in what One reads next.
   const handleDeleteMessage = useCallback(
     (messageId: string) => {
@@ -8887,20 +8974,26 @@ export function AgentChatWorkspace({
       const latest = before[before.length - 1];
       if (removed.some((item) => item.role === "assistant" &&
         (item.status === "streaming" || (isStreaming && item.id === latest?.id)))) return;
+      const cards = takeExchangeCardsRef.current(before, removed);
+      if (!cards) return;
       const gone = new Set(removed.flatMap((item) => [item.id, ...(item.serverMessageId ? [item.serverMessageId] : [])]));
       const drop = () => {
-        setMessages((current) => current.filter((item) => !gone.has(item.id) && !(item.serverMessageId && gone.has(item.serverMessageId))));
+        setMessages((current) => current.filter((item) => !isNamedIn(gone, [item.id, item.serverMessageId])));
         setReplyTarget((current) => (current && gone.has(current.messageId) ? null : current));
       };
       drop();
       const activeConversationId = conversationIdRef.current;
-      if (!activeConversationId) return;
+      if (!activeConversationId) {
+        cards.forget(gone, true);
+        return;
+      }
       const ownerUid = applicationOwnerId;
       const mayBeUnsaved = removed.some((item) => item.status === "error");
       void (async () => {
         const settled = new Set<string>();
         const key = vaultKeyRef.current;
         let partial = false;
+        let isEverything = false;
         try {
           for (const id of exchangeIds(removed)) {
             if (workspaceOwnerIdRef.current !== ownerUid || vaultKeyRef.current !== key) return;
@@ -8909,7 +9002,8 @@ export function AgentChatWorkspace({
               vaultKey: key, mayBeUnsaved,
             });
             if (receipt.messageIds.length) settled.add(id);
-            for (const goneId of receipt.messageIds) { settled.add(goneId); gone.add(goneId); }
+            for (const goneId of [...receipt.messageIds, ...receipt.invocationIds]) { settled.add(goneId); gone.add(goneId); }
+            isEverything ||= receipt.invocationIds.length > 0;
           }
         } catch {
           if (workspaceOwnerIdRef.current !== ownerUid) return;
@@ -8917,13 +9011,17 @@ export function AgentChatWorkspace({
             if (conversationIdRef.current === activeConversationId) {
               setMessages((current) => restoreMessages(current, before, removed));
             }
+            cards.putBack();
             toast.error("Could not delete message. Please try again.");
             return;
           }
           partial = true;
+        } finally {
+          cards.abandon();
         }
         if (workspaceOwnerIdRef.current !== ownerUid) return;
-        const affected = before.filter(item => gone.has(item.id) || (item.serverMessageId && gone.has(item.serverMessageId)));
+        cards.forget(partial ? settled : gone, isEverything && !partial);
+        const affected = before.filter(item => isNamedIn(gone, [item.id, item.serverMessageId]));
         void chatMemory.withdrawMessages(activeConversationId, affected.map(item => item.id), before)
           .catch(() => toast.error("Could not verify removal from pending memory."));
         if (ownerUid) clearAgentChatHistoryCache(ownerUid, { includeDevice: true });
@@ -9240,33 +9338,97 @@ export function AgentChatWorkspace({
     }
   };
 
+  const isAppCardOpen = (pending: PendingAppCard) => pendingAppActionsRef.current.includes(pending);
+  const removeAppCard = (pending: PendingAppCard) =>
+    updateAppCards((cards) => cards.filter((card) => card !== pending));
+
   // The tap and a typed yes confirm an app action card through this one path.
-  const confirmAppActionCard = async (pending: NonNullable<typeof pendingAppAction>): Promise<string> => {
-    if (appActionBusyRef.current) return "Still finishing that action.";
-    setAppActionBusy(true);
+  const confirmAppActionCard = async (pending: PendingAppCard): Promise<string> => {
+    if (runningAppCardsRef.current.has(pending)) return "Still finishing that action.";
+    // One action at a time: a second card starts when the one ahead of it is done.
+    const ahead = runningAppCardsRef.current.size ? lastAppCardRunRef.current : null;
+    let finished!: () => void;
+    lastAppCardRunRef.current = new Promise<void>((resolve) => { finished = resolve; });
+    updateRunningAppCards([...runningAppCardsRef.current, pending]);
     try {
+      if (ahead) {
+        await ahead;
+        // It left the screen while it waited, so the tap no longer stands.
+        if (!isAppCardOpen(pending)) return "I didn’t run that action.";
+      }
       const result = await pending.execute();
+      const ran = result.status === "succeeded" || result.status === "started";
       // Only a finished action is answered. Anything else can still be asked for again.
-      if (result.status === "succeeded" || result.status === "started") settleAppCard(pending.event);
-      if (result.status === "succeeded" && pending.anchorMessageId) {
+      if (ran) settleAppCard(pending.event);
+      // A reply counts as finished with the last of its cards.
+      if (result.status === "succeeded" && pending.anchorMessageId && !pendingAppActionsRef.current.some(
+        (card) => card !== pending && card.anchorMessageId === pending.anchorMessageId)) {
         markActionCompleted(message => message.id === pending.anchorMessageId, "app");
       }
-      if (pendingAppActionRef.current === pending &&
-          pending.event.raw.protocol === "native-adk-v1" &&
-          result.status !== "succeeded" && result.status !== "started") {
-        addErrorMessage("I couldn’t complete the confirmed action.");
+      if (!ran && isAppCardOpen(pending) && pending.event.raw.protocol === "native-adk-v1") {
+        addErrorMessage(notCompletedText(pending));
       }
-      return result.resultSummary || (result.status === "succeeded" || result.status === "started"
-        ? "Done." : "I couldn’t complete the confirmed action.");
+      return result.resultSummary || (ran ? "Done." : "I couldn’t complete the confirmed action.");
     } catch {
-      if (pendingAppActionRef.current === pending) {
-        addErrorMessage("The app could not complete the confirmed action.");
-      }
+      if (isAppCardOpen(pending)) addErrorMessage("The app could not complete the confirmed action.");
       return "The app could not complete the confirmed action.";
     } finally {
-      setPendingAppAction(current => current === pending ? null : current);
-      setAppActionBusy(false);
+      removeAppCard(pending);
+      updateRunningAppCards([...runningAppCardsRef.current].filter((card) => card !== pending));
+      finished();
     }
+  };
+
+  /** Sends the exact message on a card. Its id came with the card, so a repeat is the same message. */
+  const sendPreparedMessage = async (
+    event: AgentChatToolEvent, isCurrent: () => boolean,
+  ): Promise<AgentActionRuntimeResult> => {
+    const outcome = (status: "succeeded" | "failed", resultSummary: string): AgentActionRuntimeResult =>
+      ({ status, actionId: event.actionId ?? "", label: event.label, routeBefore: pathname, resultSummary });
+    const message = directMessageProposal(event.slots ?? {});
+    const idToken = await ApiService.getFirebaseIdToken();
+    if (!message || !idToken || !isCurrent()) {
+      return outcome("failed", "Choose one connected recipient and message text before sending.");
+    }
+    try {
+      const { DirectMessagesService } = await import("@/lib/services/direct-messages-service");
+      if (!isCurrent()) throw new Error("This review has expired.");
+      await DirectMessagesService.sendMessage({
+        idToken,
+        content: message.body,
+        recipientPersonRef: message.personRef,
+        clientMessageId: message.clientMessageId,
+      });
+      toast.success(`Sent message to ${message.name}.`);
+      return outcome("succeeded", `Sent your direct message to ${message.name}.`);
+    } catch (error) {
+      return outcome("failed", error instanceof Error && error.message
+        ? error.message : "Could not send that direct message right now.");
+    }
+  };
+
+  /** The owner turned one card down. The other cards of that reply stay as they are. */
+  const cancelAppActionCard = (pending: PendingAppCard) => {
+    settleAppCard(pending.event);
+    removeAppCard(pending);
+    void pending.cancel?.().catch(() => undefined);
+  };
+
+  /** Says on the answer itself which card was turned down. */
+  const noteCancelled = (pending: PendingAppCard) => {
+    if (!pending.anchorMessageId) return;
+    const cancelScope = applicationOwnerId && conversationId
+      ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId } : undefined;
+    updateMessage(pending.anchorMessageId, (existing) => {
+      const words = existing.text ?? "";
+      // With one card, words that point at its button are out of date. With several, the others still wait.
+      const baseText = (pending.oneOfSeveral ? words : words.replace(
+        /\s*(?:Nothing has been sent yet\.\s*)?(?:Review and (?:tap|confirm)[^.\n]*\.?|Tap [^.!\n]+ to (?:confirm|send|post)[^.\n]*\.?)/gi,
+        "",
+      )).trim();
+      const nextText = [baseText, cancelledText(pending)].filter(Boolean).join("\n\n");
+      return { ...existing, text: nextText, locationChatText: nextText, locationTextScope: cancelScope };
+    });
   };
 
   /**
@@ -9296,7 +9458,7 @@ export function AgentChatWorkspace({
     setMessages(settle);
   };
 
-  const connectCardId = (pending: NonNullable<typeof pendingAppAction>): ConnectCardId => ({
+  const connectCardId = (pending: PendingAppCard): ConnectCardId => ({
     conversationId: pending.origin.conversationId,
     proposalId: pending.event.callId,
   });
@@ -9310,18 +9472,25 @@ export function AgentChatWorkspace({
     isWorkspaceMountedRef.current && sameSession(origin) &&
     chatSessionRef.current.isCurrent(origin.chatEpoch) && conversationIdRef.current === origin.conversationId;
 
-  /** The connection card on screen, when it is still this one. */
-  const openConnectCard = (id: ConnectCardId) => {
-    const pending = pendingAppActionRef.current;
-    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
-    return pending && card && pending.event.callId === id.proposalId &&
-      pending.origin.conversationId === id.conversationId ? { pending, card } : null;
+  /** The one connection card among the waiting cards. A newer lookup takes its place. */
+  const pendingConnectCard = () => {
+    for (const pending of pendingAppActionsRef.current) {
+      const card = connectPersonCard(pending.event.actionId, pending.event.slots);
+      if (card) return { pending, card };
+    }
+    return null;
   };
 
-  const closeConnectCard = (pending: NonNullable<typeof pendingAppAction>) => {
+  /** The connection card on screen, when it is still this one. */
+  const openConnectCard = (id: ConnectCardId) => {
+    const open = pendingConnectCard();
+    return open && open.pending.event.callId === id.proposalId &&
+      open.pending.origin.conversationId === id.conversationId ? open : null;
+  };
+
+  const closeConnectCard = (pending: PendingAppCard) => {
     settleAppCard(pending.event);
-    if (pendingAppActionRef.current === pending) pendingAppActionRef.current = null;
-    setPendingAppAction(current => current === pending ? null : current);
+    removeAppCard(pending);
   };
 
   const showConnectReceipt = (sent: ConnectCardPerson[], proposalId?: string) => {
@@ -9341,7 +9510,7 @@ export function AgentChatWorkspace({
 
   /** Every answer goes through here. Returns false when nobody could take it. */
   const answerConnectCard = (
-    pending: NonNullable<typeof pendingAppAction>, people: ConnectCardPerson[], status: ConnectCardStatus,
+    pending: PendingAppCard, people: ConnectCardPerson[], status: ConnectCardStatus,
   ) => {
     if (!cardChatOnScreen(pending.origin)) return false;
     const id = connectCardId(pending);
@@ -9374,7 +9543,7 @@ export function AgentChatWorkspace({
   };
 
   const answerPendingRequest = async (
-    pending: NonNullable<typeof pendingAppAction>, person: ConnectCardPerson, action: PendingRequestAction,
+    pending: PendingAppCard, person: ConnectCardPerson, action: PendingRequestAction,
   ) => {
     const { origin } = pending;
     const id = connectCardId(pending);
@@ -9413,7 +9582,7 @@ export function AgentChatWorkspace({
     replyInChat(outcome.summary);
   };
 
-  const sendFromConnectCard = async (pending: NonNullable<typeof pendingAppAction>, person: ConnectCardPerson) => {
+  const sendFromConnectCard = async (pending: PendingAppCard, person: ConnectCardPerson) => {
     const { origin } = pending;
     const id = connectCardId(pending);
     if (!answerConnectCard(pending, [person], { kind: "sending" })) return;
@@ -9444,27 +9613,28 @@ export function AgentChatWorkspace({
   };
 
   /** One answer for everyone still waiting on the card. Each request succeeds or fails alone. */
-  const sendAllFromConnectCard = (pending: NonNullable<typeof pendingAppAction>, people: ConnectCardPerson[]) => {
+  const sendAllFromConnectCard = (pending: PendingAppCard, people: ConnectCardPerson[]) => {
     for (const person of people) void sendFromConnectCard(pending, person);
   };
 
   // "Always allow connection requests": the server saw the owner ask to connect, and this
   // pod still holds the same choice. Someone a meeting only needs still gets the card.
   useEffect(() => {
-    const card = pendingAppAction && connectPersonCard(pendingAppAction.event.actionId, pendingAppAction.event.slots);
-    if (!pendingAppAction || !card || pendingAppAction.finishing || pendingAppAction.event.alwaysAllowed !== true ||
-        card.resume || card.otherQuestion ||
-        checkedConnectCardRef.current === pendingAppAction.event.callId) return;
-    checkedConnectCardRef.current = pendingAppAction.event.callId;
+    const open = pendingConnectCard();
+    if (!open) return;
+    const { pending, card } = open;
+    if (pending.finishing || pending.event.alwaysAllowed !== true ||
+        card.resume || card.otherQuestion || checkedConnectCardRef.current === pending.event.callId) return;
+    checkedConnectCardRef.current = pending.event.callId;
     void confirmAlwaysAllowed(applicationOwnerId, "connect.send_request").then((allowed) => {
-      if (allowed && pendingAppActionRef.current === pendingAppAction && cardChatOnScreen(pendingAppAction.origin)) {
-        standingConnectCardRef.current = pendingAppAction.event.callId;
-        sendAllFromConnectCard(pendingAppAction, card.people.filter((person) => person.relationship === "none"));
+      if (allowed && isAppCardOpen(pending) && cardChatOnScreen(pending.origin)) {
+        standingConnectCardRef.current = pending.event.callId;
+        sendAllFromConnectCard(pending, card.people.filter((person) => person.relationship === "none"));
       }
     });
     // One attempt per card; the send functions read their state from refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applicationOwnerId, pendingAppAction]);
+  }, [applicationOwnerId, pendingAppActions]);
 
   /**
    * Takes a connection card off screen, because a button left behind could reach someone the
@@ -9472,9 +9642,9 @@ export function AgentChatWorkspace({
    * flight keeps its row until it finishes.
    */
   const retireConnectCard = () => {
-    const pending = pendingAppActionRef.current;
-    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
-    if (!pending || !card) return;
+    const open = pendingConnectCard();
+    if (!open) return;
+    const { pending, card } = open;
     const { sending, sent, sendsSettled } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
     if (!sendsSettled) showConnectReceipt(sent, pending.event.callId);
     if (!sending.length) {
@@ -9486,30 +9656,28 @@ export function AgentChatWorkspace({
       finishing: true,
       event: { ...pending.event, slots: { ...pending.event.slots, people: sending } },
     };
-    pendingAppActionRef.current = kept;
-    setPendingAppAction(current => current === pending ? kept : current);
+    updateAppCards((cards) => cards.map((item) => item === pending ? kept : item));
   };
 
   /** A question or a change of subject leaves the card while someone on it is still waiting. */
   const connectCardStays = () => {
-    const pending = pendingAppActionRef.current;
     const connect = waitingConnectCard();
-    return Boolean(pending && connect && !connect.forOne && connect.unanswered.length &&
-      Date.now() - pending.stagedAtMs < TYPED_APPROVAL_WINDOW_MS);
+    return Boolean(connect && !connect.forOne && connect.unanswered.length &&
+      Date.now() - connect.pending.stagedAtMs < TYPED_APPROVAL_WINDOW_MS);
   };
 
+  const openEmailDraftKeys = emailDrafts.map(({ key }) => key).join(" ");
   /** A new draft of the task a kept card was for: One decided again who it needs. */
   const retireSupersededConnectCard = () => {
-    const pending = pendingAppActionRef.current;
-    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
-    if (card?.resume && pending!.turn !== turnCountRef.current) retireConnectCard();
+    const open = pendingConnectCard();
+    if (open?.card.resume && open.pending.turn !== turnCountRef.current) retireConnectCard();
   };
 
   useEffect(() => {
-    if (emailDraftOpen) retireSupersededConnectCard();
+    if (openEmailDraftKeys) retireSupersededConnectCard();
     // Runs when a draft opens or changes; the function reads refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [emailDraftOpen, emailDraftInitialValue, gmailKycEmailDraftEnvelope]);
+  }, [openEmailDraftKeys]);
 
   // The latest card answered by a typed yes, so a second yes repeats its result.
   const lastTypedConfirmationRef = useRef<ConfirmedAnswer | null>(null);
@@ -9524,10 +9692,10 @@ export function AgentChatWorkspace({
     if (latestChatMessageId) forgetTypedConfirmationOn({ kind: "message", id: latestChatMessageId });
   }, [latestChatMessageId]);
   useEffect(() => {
-    if (pendingAppAction || pendingSpecialistDirective || pendingMcpReviews.length) {
+    if (pendingAppActions.length || pendingSpecialistDirective || pendingMcpReviews.length) {
       forgetTypedConfirmationOn({ kind: "card" });
     }
-  }, [pendingAppAction, pendingSpecialistDirective, pendingMcpReviews.length]);
+  }, [pendingAppActions, pendingSpecialistDirective, pendingMcpReviews.length]);
 
   // New activity ends the repeat window (see forgetsConfirmation).
   const noteChatActivity = forgetTypedConfirmationOn;
@@ -9584,9 +9752,9 @@ export function AgentChatWorkspace({
 
   /** The connection card, with who on it is still waiting for an answer. */
   const waitingConnectCard = () => {
-    const pending = pendingAppActionRef.current;
-    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
-    if (!pending || !card) return null;
+    const open = pendingConnectCard();
+    if (!open) return null;
+    const { pending, card } = open;
     const id = connectCardId(pending);
     const asked = card.people.filter((person) => person.relationship === "none");
     const { unanswered } = connectCardProgress(connectStatusesRef.current, id, asked);
@@ -9602,8 +9770,9 @@ export function AgentChatWorkspace({
   const cardForWords = (typedAtMs: number): WaitingCard | null => {
     const ownerId = applicationOwnerId;
     const conversation = conversationIdRef.current;
-    if (!ownerId || !conversation || specialistBusyRef.current || appActionBusyRef.current) return null;
-    const app = pendingAppActionRef.current;
+    if (!ownerId || !conversation || specialistBusyRef.current || runningAppCardsRef.current.size) return null;
+    const apps = pendingAppActionsRef.current;
+    const [app] = apps;
     const connect = waitingConnectCard();
     const now = Date.now();
     const inWindow = (atMs: number | undefined) => shownBefore(atMs, typedAtMs, now, TYPED_APPROVAL_WINDOW_MS);
@@ -9615,8 +9784,8 @@ export function AgentChatWorkspace({
     const location = locationReply.current && origin?.id === locationReply.current.proposalId && origin.current() ? locationReply.current : null;
     const review = location?.handle.waiting ?? null;
     const others = pendingMcpReviewsRef.current.length + (pendingSpecialistDirectiveRef.current ? 1 : 0) +
-      (pendingEmailDraftFrameRef.current ? 1 : 0) + (liveLocationCard() && !review ? 1 : 0);
-    if (others || Number(Boolean(app)) + asks.length + Number(Boolean(review)) !== 1) return null;
+      emailDraftsRef.current.length + (liveLocationCard() && !review ? 1 : 0);
+    if (others || apps.length + asks.length + Number(Boolean(review)) !== 1) return null;
 
     const stillHere = (actionId: string, slots: Record<string, unknown>, atMs: number, trustedActivationRequired = false) =>
       workspaceOwnerIdRef.current === ownerId && conversationIdRef.current === conversation &&
@@ -9632,7 +9801,7 @@ export function AgentChatWorkspace({
       return ready({
         cardId: app.event.callId, actionId: "connect.send_request", options: people.map((person) => person.name),
         canPickSome: true, fresh: app.turn === turnCountRef.current,
-        isCurrent: () => pendingAppActionRef.current === app && !app.finishing &&
+        isCurrent: () => isAppCardOpen(app) && !app.finishing &&
           stillHere("connect.send_request", {}, app.stagedAtMs),
         answer: (approve, decline, more) => {
           if (more) taskTakenUpRef.current = connect.id.proposalId;
@@ -9647,13 +9816,11 @@ export function AgentChatWorkspace({
       return ready({
         cardId: app.event.callId, actionId, options: [cardRecipient(app.event.slots)],
         canPickSome: false, fresh: app.turn === turnCountRef.current,
-        isCurrent: () => pendingAppActionRef.current === app && !appActionBusyRef.current &&
+        isCurrent: () => isAppCardOpen(app) && !runningAppCardsRef.current.size &&
           stillHere(actionId, app.event.slots ?? {}, app.stagedAtMs, app.event.trustedActivationRequired === true),
         answer: (approve) => {
           if (!approve.length) {
-            settleAppCard(app.event);
-            setPendingAppAction(current => current === app ? null : current);
-            void app.cancel?.().catch(() => undefined);
+            cancelAppActionCard(app);
             return;
           }
           void confirmAppActionCard(app).then((summary) => {
@@ -9704,21 +9871,23 @@ export function AgentChatWorkspace({
    */
   const answerWaitingCards = (text: string, otherCards = 0): boolean => {
     const directive = pendingSpecialistDirectiveRef.current;
-    const appAction = pendingAppActionRef.current;
     const connect = waitingConnectCard();
+    const appCards = pendingAppActionsRef.current.filter((pending) => pending !== connect?.pending);
+    const [appCard] = appCards;
+    const emails = emailDraftsRef.current;
     const asks = openAsks();
     const affirmative = isBareAffirmativeReviewReply(text);
     const conversation = conversationIdRef.current;
     const last = lastTypedConfirmationRef.current;
     const repeat = affirmative && last && repeatedConfirmation(last, conversation, Date.now()) ? last : null;
-    const appCard = appAction && !connect ? appAction : null;
     const connectCard = connect && !connect.forOne ? connect : null;
-    if (!directive && !appCard && !connectCard && !asks.length && otherCards === 0) {
+    // One reads words about a single open email. With two, they cannot say which one.
+    if (!directive && !appCard && !connectCard && !asks.length && otherCards === 0 && emails.length < 2) {
       if (!repeat || connect) return false;
       repeatTypedConfirmation(text, repeat, conversation);
       return true;
     }
-    if ((directive || appCard) && (specialistBusyRef.current || appActionBusyRef.current)) {
+    if ((directive || appCard) && (specialistBusyRef.current || runningAppCardsRef.current.size)) {
       if (repeat) {
         repeatTypedConfirmation(text, repeat, conversation);
         return true;
@@ -9746,11 +9915,12 @@ export function AgentChatWorkspace({
         Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload)))] : []),
       ...(connectCard ? [card(connectCard.id.proposalId,
         connectCard.unanswered.length > 1 ? `Send all ${connectCard.unanswered.length}` : "Send request", false)] : []),
-      ...(appCard ? [card(appCard.event.callId, appCard.event.label || "Run",
-        typedYesAllowed(appCard.event.actionId ?? "", {
-          trustedActivationRequired: appCard.event.trustedActivationRequired === true, requireTapConfirmation,
-        }, appCard.event.slots) && approvalTier(appCard.event.actionId, appCard.event.slots) !== "smart_approval",
-        appCard.stagedAtMs + TYPED_APPROVAL_WINDOW_MS)] : []),
+      ...appCards.map(({ event, stagedAtMs }) => card(event.callId, event.label || "Run",
+        typedYesAllowed(event.actionId ?? "", {
+          trustedActivationRequired: event.trustedActivationRequired === true, requireTapConfirmation,
+        }, event.slots) && approvalTier(event.actionId, event.slots) !== "smart_approval",
+        stagedAtMs + TYPED_APPROVAL_WINDOW_MS)),
+      ...emails.map((draft) => card(draft.key, "Send", false)),
       ...asks.map((ask) => card(ask.messageId, ask.label, false)),
     ];
 
@@ -9775,14 +9945,16 @@ export function AgentChatWorkspace({
       }
       if (isCancel && cards.length === 1 && appCard) {
         echoTypedReply(text, "app-action-cancel-reply");
-        settleAppCard(appCard.event);
-        setPendingAppAction(null);
-        void appCard.cancel?.().catch(() => undefined);
+        cancelAppActionCard(appCard);
         replyInChat("Cancelled.");
         return true;
       }
       if (isNaturalCancelReply(text) && !isBareReviewReply(text)) {
         return false;
+      }
+      if (isCancel && cards.length > 1) {
+        askWhichCard(text);
+        return true;
       }
       pulseActiveReviewCard("Tap the confirmation button on the review card to continue.");
       return true;
@@ -9885,7 +10057,7 @@ export function AgentChatWorkspace({
       if (!actionableMcpReviewsRef.current.has(review.reference.directiveId)) return false;
       if (!review.isCurrent() || !(Date.parse(review.reference.expiresAt) > serverNow())) return false;
       // With another card also waiting, a yes cannot say which one it means.
-      if (pendingSpecialistDirectiveRef.current || pendingAppActionRef.current || openAsks().length || liveLocationCard()) {
+      if (pendingSpecialistDirectiveRef.current || pendingAppActionsRef.current.length || openAsks().length || liveLocationCard()) {
         return answerWaitingCards(text, 1);
       }
       pulseActiveReviewCard();
@@ -10057,7 +10229,7 @@ export function AgentChatWorkspace({
     // Keep prior private receipt answers visible for continuous history while
     // this unlocked session and conversation remain active (TTL/lock/switch
     // redaction stays enforced by isReceiptPrivateVisible).
-    // Keep pendingAppAction and pendingSpecialistDirective alive on screen while
+    // Keep the app cards and pendingSpecialistDirective alive on screen while
     // conversational follow-ups run so edits ("make it 3:30pm", "add Raj")
     // replace the card in place instead of wiping it mid-turn.
     // A connection card stays only for the owner's own words; see connectCardStays.
@@ -10829,50 +11001,7 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "messages.send_direct") {
-        const message = directMessageProposal(toolEvent.slots ?? {});
-        const idToken = await ApiService.getFirebaseIdToken();
-        if (!message || !idToken || !reviewIsCurrent()) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary:
-              "Choose one connected recipient and message text before sending.",
-          };
-        }
-        try {
-          const { DirectMessagesService } = await import(
-            "@/lib/services/direct-messages-service"
-          );
-          if (!reviewIsCurrent()) throw new Error("This review has expired.");
-          await DirectMessagesService.sendMessage({
-            idToken,
-            content: message.body,
-            recipientPersonRef: message.personRef,
-            clientMessageId: message.clientMessageId,
-          });
-          toast.success(`Sent message to ${message.name}.`);
-          return {
-            status: "succeeded",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: `Sent your direct message to ${message.name}.`,
-          };
-        } catch (error) {
-          const reason =
-            error instanceof Error && error.message
-              ? error.message
-              : "Could not send that direct message right now.";
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: reason,
-          };
-        }
+        return sendPreparedMessage(toolEvent, reviewIsCurrent);
       }
 
       if (toolEvent.actionId === "circle_chat.send") {
@@ -11549,6 +11678,7 @@ export function AgentChatWorkspace({
     const stageToolForConfirmation = (
       toolEvent: AgentChatToolEvent,
       review?: NonNullable<ReturnType<typeof nativeActionReview>>,
+      oneOfSeveral = false,
     ) => {
       const callKey =
         toolEvent.callId || `${toolEvent.actionId || "unknown"}-${turnId}`;
@@ -11563,9 +11693,10 @@ export function AgentChatWorkspace({
           toolEvent.actionId,
           toolEvent.slots ?? {},
         );
-        setPendingAppAction({
+        const card: PendingAppCard = {
           turn: turnCountRef.current,
           stagedAtMs: Date.now(),
+          oneOfSeveral,
           anchorMessageId: messagesRef.current.findLast(
             (item) => item.id !== "agent-greeting",
           )?.id,
@@ -11585,6 +11716,8 @@ export function AgentChatWorkspace({
               throw new Error("This action was already completed.");
             }
             executedToolCalls.add(callKey);
+            // Each card reports its own result, or the last one would take the others' place.
+            if (oneOfSeveral) toolStatusMessageId = `turn-status-${turnId}-${callKey}`;
             const result = await executeFrontendTool(toolEvent);
             await aguiResume?.("resolved", {
               status: result.status,
@@ -11596,7 +11729,13 @@ export function AgentChatWorkspace({
             });
             return result;
           },
-        });
+        };
+        updateAppCards((cards) => [
+          // The older connection has no finished reply to compare with, so a new turn starts over.
+          ...cards.filter((held) => held.event.callId !== toolEvent.callId &&
+            (toolEvent.raw.protocol === "native-adk-v1" || held.turn === card.turn)),
+          card,
+        ]);
       }
     };
 
@@ -11789,24 +11928,24 @@ export function AgentChatWorkspace({
       ...message, actionCards: putActionCard(message.actionCards, card),
     }));
     /**
-     * What the answer remembers about the action it prepared, so the card is there when the
-     * chat is reopened. Only a connection request can come back as a live card: asking the same
-     * person twice changes nothing. Any other action, and any turn that broke off before it
-     * finished, can only be asked for again.
+     * What the answer remembers about each action it prepared, so the card is there when the
+     * chat is reopened. A card comes back live only when doing it twice changes nothing: the
+     * same person is asked once, and a message sent again under its own id is the same message.
+     * Any other action, and any turn that broke off before it finished, can only be asked for again.
      */
     const appCardRecord = (review: AgentChatToolEvent, finished: boolean): ChatActionCard => {
       const id = review.directiveId ?? review.callId;
-      return finished && review.actionId && connectPersonCard(review.actionId, review.slots)
+      return finished && review.actionId && restorableAppCard(review.actionId, review.slots)
         ? { id, kind: "app", directive: { id, kind: "action",
             payload: { actionId: review.actionId, slots: review.slots ?? {}, needsConfirmation: true } } }
         : { id, kind: "unavailable", of: "app" };
     };
     const keepLostReview = (message: AgentMessage): AgentMessage => {
       // An "Always allow" action waits for the reply to finish, so a lost reply never ran it.
-      const review = nativeReviews[0] ??
-        afterReply.find((event) => event.autoRun === true || standingKinds.has(event.callId));
-      return review
-        ? { ...message, actionCards: putActionCard(message.actionCards, appCardRecord(review, false)) } : message;
+      const lost = nativeReviews.length ? preparedOnce(nativeReviews)
+        : afterReply.filter((event) => event.autoRun === true || standingKinds.has(event.callId));
+      return lost.length ? { ...message, actionCards: lost.map((review) => appCardRecord(review, false))
+        .reduce(putActionCard, message.actionCards ?? []) } : message;
     };
     const receiveScheduleProposal = (proposal: FileScheduleProposal | PodScheduleReview, cardId?: string) => {
       if (!mayReceiveCard()) return;
@@ -12331,6 +12470,9 @@ export function AgentChatWorkspace({
       patchTurnSessionState({ stop: stopThisTurn, stoppableTurn: !turnStopped });
       performance.mark("hushh:agent-chat:dispatch-start");
       if (isWorkspaceMountedRef.current) slowNotice.begin();
+      const toldEmailDraft = options.calendarMeeting ? null : pendingEmailDraftContext(Boolean(
+        pendingAppActionsRef.current.length || pendingSpecialistDirectiveRef.current || openAsks().length));
+      const openReply = onlyOpenReply(toldEmailDraft);
       const streamResult = await streamAgentChat({
         userId,
         message: text,
@@ -12363,15 +12505,7 @@ export function AgentChatWorkspace({
         personSelectionHandle: options.personSelectionHandle,
         gmailInformationRequestWorkflowId: options.gmailInformationRequestWorkflowId,
         driveSearchSelection: options.driveSearchSelection,
-        pendingEmailDraft: !options.calendarMeeting && pendingEmailDraftFrameRef.current
-          ? buildPendingEmailDraftContext(
-              emailDraftCardValueRef.current,
-              pendingEmailDraftFrameRef.current.envelope,
-              pendingEmailDraftFrameRef.current.sourceBound,
-              // A renewed reply reference, so a follow-up turn never carries an expired one.
-              (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref,
-            )
-          : null,
+        pendingEmailDraft: toldEmailDraft,
         screenContext: (() => {
           const context = buildOneVoiceStructuredScreenContext({
           voiceSettings: { requireTapConfirmation: readVoicePreferences(applicationOwnerId).requireTapConfirmation },
@@ -12758,7 +12892,7 @@ export function AgentChatWorkspace({
           },
           onCardUnreadable: (group) => {
             const held = { goal: admittedGoal, schedule: hasPodScheduleReview, app: nativeReviews.length,
-              mail: emailDraftCardValueRef.current }[group];
+              mail: emailDraftsRef.current.some((draft) => draft.anchorMessageId === assistantMessageId) }[group];
             if (!mayReceiveCard() || held) return;
             receiveCard({ id: `${assistantMessageId}:${group}`, kind: "unavailable", of: group });
           },
@@ -12878,16 +13012,15 @@ export function AgentChatWorkspace({
             if (isSilentMemoryToolEvent(toolEvent)) return;
             const opened = openGmailEmailDraftFromDirective(toolEvent, assistantMessageId);
             if (opened) {
-              // An email still being scheduled keeps its place, so its end must not answer this card.
-              if (!emailScheduleOpenRef.current) emailDraftCardIdRef.current = toolEvent.callId;
               // The draft's words stay on the draft. The answer only remembers that it opened one.
               receiveCard({ id: toolEvent.callId, kind: "unavailable", of: "mail" });
             }
             const typedSend = getTypedEmailSendOutcome(toolEvent);
-            const openDraft = emailDraftCardValueRef.current;
-            if (typedSend && openDraft?.proposalId === typedSend.proposalId) {
+            const typedDraft = typedSend && emailDraftsRef.current.find(({ live }) =>
+              live.value?.proposalId === typedSend.proposalId);
+            if (typedSend && typedDraft && typedDraft.live.value) {
               // The owner sent or saved this draft by typing. Its card becomes the record of that.
-              handleEmailSendStarted(openDraft, {
+              handleEmailSendStarted(typedDraft, typedDraft.live.value, {
                 status: typedSend.status, actionId: typedSend.proposalId,
               });
             }
@@ -13058,7 +13191,7 @@ export function AgentChatWorkspace({
               return;
             }
             retireSupersededConnectCard();
-            if (openPreparedGmailReview(directive, assistantMessageId)) return;
+            if (openPreparedGmailReview(directive, assistantMessageId, openReply)) return;
             setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
             if (directive.delegateAgentId === "agent_calendar" && directive.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
           },
@@ -13156,39 +13289,46 @@ export function AgentChatWorkspace({
                 text: accumulatedThinkingSummary,
               });
             }
-            // Settle the proposal in the same transcript update as the answer.
+            // Settle the proposals in the same transcript update as the answer.
             // A separate appended warning is lost when the live session settles.
-            const [proposal] = nativeReviews;
-            let reviewError: string | undefined;
-            let staged: ChatActionCard | undefined;
-            if (proposal && !reviewIsCurrent()) return;
-            if (proposal) {
+            const proposals = preparedOnce(nativeReviews);
+            if (proposals.length && !reviewIsCurrent()) return;
+            // The owner may be correcting an earlier card. Never leave a superseded action
+            // available, even when its replacement is rejected. One already running finishes.
+            const earlier = pendingAppActionsRef.current.filter((card) =>
+              card.event.raw.protocol === "native-adk-v1" && !runningAppCardsRef.current.has(card));
+            const kept = cardsKeptBeside(earlier, proposals);
+            updateAppCards((cards) => cards.filter((card) => !earlier.includes(card) || kept.includes(card)));
+            const staged: ChatActionCard[] = [];
+            let rejected: AgentChatToolEvent | undefined;
+            for (const proposal of proposals) {
               const review = proposal.actionId && nativeActionReview(proposal.actionId, proposal.slots);
-              const previous = pendingAppActionRef.current;
-              if (previous?.event.raw.protocol === "native-adk-v1") {
-                // The owner may be correcting a prior proposal. Never leave a
-                // superseded action available after its replacement is rejected.
-                setPendingAppAction(current => current === previous ? null : current);
-              }
-              if (nativeReviews.length > 1 || (previous && previous.event.raw.protocol !== "native-adk-v1") || appActionBusyRef.current) {
-                reviewError = "Please review one action at a time. I didn’t run the new request.";
-              } else if (!review) {
-                reviewError = "I couldn’t verify the details for this action. I didn’t run it.";
+              if (review) {
+                stageToolForConfirmation(proposal, review, proposals.length > 1);
+                staged.push(appCardRecord(proposal, true));
               } else {
-                stageToolForConfirmation(proposal, review);
-                staged = appCardRecord(proposal, true);
+                rejected ??= proposal;
               }
             }
+            const answerText = (text: string) => {
+              if (rejected && staged.length) {
+                // The other cards are there, so the words that point at them stay.
+                return [text.trim(), `I couldn’t verify the details for ${rejected.label}, so I didn’t show a button for it.`]
+                  .filter(Boolean).join("\n\n");
+              }
+              if (rejected) {
+                return reconcileUnverifiedActionMessage(text,
+                  "I couldn’t verify the details for this action. I didn’t run it.", rejected.label);
+              }
+              if (text.trim()) return text;
+              return calendarConfirmationFallbackText ||
+                (staged.length > 1 ? "I prepared these for your review."
+                  : staged.length ? "I prepared a change for your review." : text);
+            };
             updateMessage(assistantMessageId, (message) => ({
               ...message,
-              ...(staged ? { actionCards: putActionCard(message.actionCards, staged) } : {}),
-              text: reviewError
-                ? reconcileUnverifiedActionMessage(message.text, reviewError, proposal?.label)
-                : !message.text.trim() && calendarConfirmationFallbackText
-                  ? calendarConfirmationFallbackText
-                  : proposal && !message.text.trim()
-                    ? "I prepared a change for your review."
-                    : message.text,
+              ...(staged.length ? { actionCards: staged.reduce(putActionCard, message.actionCards ?? []) } : {}),
+              text: answerText(message.text),
               status: "done",
               isThinkingStreaming: false,
               streamEvents: settleVisibleStreamEvents(
@@ -14021,7 +14161,7 @@ export function AgentChatWorkspace({
       sentAtMs,
       status: "streaming",
     };
-    setPendingAppAction(null);
+    updateAppCards(() => []);
     setMessages((current) => {
       const settled = settleStaleStreamingMessages(current);
       return replaceAssistantMessageId
@@ -14045,7 +14185,7 @@ export function AgentChatWorkspace({
       if (!toolEvent.actionId.startsWith("route.")) return;
       const callKey = toolEvent.callId || `${toolEvent.actionId}-${turnId}`;
       if (executedNavCalls.has(callKey)) return;
-      setPendingAppAction({
+      const card: PendingAppCard = {
         turn: turnCountRef.current,
         stagedAtMs: Date.now(),
         anchorMessageId: messagesRef.current.findLast(
@@ -14102,7 +14242,8 @@ export function AgentChatWorkspace({
           );
           return result;
         },
-      });
+      };
+      updateAppCards(() => [card]);
     };
 
     let finalizedByWatchdog = false;
@@ -15171,12 +15312,9 @@ export function AgentChatWorkspace({
   // One Send per ask: while an ask card (or the card it became) is on screen
   // for that person, a staged "Request someone's information" bar would be a
   // second, duplicate send affordance.
-  const pendingAppActionDuplicatesAskCard = useMemo(() => Boolean(pendingAppAction)
-    && consentRequestDirectiveDuplicatesAskCard({
-      actionId: pendingAppAction?.event.actionId,
-      slots: pendingAppAction?.event.slots,
-      messages,
-    }), [messages, pendingAppAction]);
+  const appCardsToShow = useMemo(() => pendingAppActions.filter(({ event }) =>
+    !consentRequestDirectiveDuplicatesAskCard({ actionId: event.actionId, slots: event.slots, messages })),
+  [messages, pendingAppActions]);
 
   const redactedAnswerIds = useMemo(() => redactedConsentAnswers({
     tags: consentTags,
@@ -15711,7 +15849,8 @@ export function AgentChatWorkspace({
       if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
       const connect = waitingConnectCard();
       if (isBareAffirmativeReviewReply(submittedText) && (openAsks().length ||
-          (connect ? !connect.forOne && connect.unanswered.length : pendingAppActionRef.current))) {
+          (connect && !connect.forOne && connect.unanswered.length) || emailDraftsRef.current.length ||
+          pendingAppActionsRef.current.some((pending) => pending !== connect?.pending))) {
         askWhichCard(submittedText.trim());
         return true;
       }
@@ -16266,11 +16405,13 @@ export function AgentChatWorkspace({
     : pendingMcpReviews.length ? "mcp"
     : emailDraftOpen ? "email"
     : pendingSpecialistDirective ? "specialist"
-    : pendingAppAction && !pendingAppActionDuplicatesAskCard ? "app"
+    : appCardsToShow.length ? "app"
     : locationNeedsReview ? "location"
     : activeGoalDraft ? "goal"
     : scheduleCard ? "schedule"
     : null;
+  // One reply can open an email and prepare a message or a request, so they stand together.
+  const shownAppCards = pendingReview === "app" || pendingReview === "email" ? appCardsToShow : [];
   const hasSpecificReply = Boolean(
     latestItems.some(({ experience }) => {
       switch (experience.type) {
@@ -16292,10 +16433,10 @@ export function AgentChatWorkspace({
   );
   const responseActionBusy = isChatLoading || isStreaming || specialistBusy || appActionBusy ||
     directiveConnectWaiting || activeFrontendToolCount > 0 || activePkmToolCount > 0 ||
-    emailDraftSaveState === "saving" || emailDeliveryHistory.some(item => item.status === "sending");
+    emailDraftSaving || emailDeliveryHistory.some(item => item.status === "sending");
   const connectorCardBusy = isChatLoading || isStreaming || appActionBusy ||
     (specialistBusy && !directiveConnect.pending) || activeFrontendToolCount > 0 || activePkmToolCount > 0 ||
-    emailDraftSaveState === "saving" || emailDeliveryHistory.some(item => item.status === "sending");
+    emailDraftSaving || emailDeliveryHistory.some(item => item.status === "sending");
   const hasActiveReview = Boolean(pendingReview || hasSpecificReply || activeActionRun?.phase === "awaiting_confirmation");
   const connectorMessageSettled = settledConnectorMessage && latestVisibleMessage && (
     latestVisibleMessage.id === settledConnectorMessage.localId ||
@@ -16566,9 +16707,9 @@ export function AgentChatWorkspace({
       (Boolean(pendingSpecialistDirective) &&
         !calendarConnectDirective &&
         message.id === specialistDirectiveAnchorId) ||
-      (emailDraftOpen && message.id === emailDraftAnchorMessageId) ||
+      emailDrafts.some((draft) => draft.anchorMessageId === message.id) ||
       message.id === activeMcpReviewAnchorId ||
-      (pendingReview === "app" && pendingAppAction?.anchorMessageId === message.id) ||
+      shownAppCards.some((card) => card.anchorMessageId === message.id) ||
       walletWidgetAnchorMessageIds.has(message.id) ||
       browserTaskAnchorMessageIds.has(message.id)
     ) {
@@ -16658,27 +16799,23 @@ export function AgentChatWorkspace({
       ),
     [emailDeliveryHistory, visibleMessages],
   );
-  const emailDraftIsAnchored = Boolean(
-    emailDraftOpen &&
-      emailDraftAnchorMessageId &&
-      visibleMessages.some(
-        (message) => message.id === emailDraftAnchorMessageId),
-  );
+  const emailDraftIsAnchored = ({ anchorMessageId }: OpenEmailDraft) =>
+    Boolean(anchorMessageId && visibleMessages.some((message) => message.id === anchorMessageId));
   // A reply that came from Mail's Overview resolves to its newest reference and
   // envelope; the text the person has written lives in the card, untouched. A
   // renewal never changes the recipient the person reviewed unless they are told.
-  const emailDraftReply = (() => {
-    const heldRef = emailDraftInitialValue?.sourceMailRef;
+  const emailDraftReply = ({ initialValue }: OpenEmailDraft) => {
+    const heldRef = initialValue?.sourceMailRef;
     const mailReply = heldRef ? mailReplyBindings.resolve(heldRef) : null;
     const envelope: EmailDraft | null =
-      mailReply && emailDraftInitialValue
+      mailReply && initialValue
         ? {
-            ...emailDraftInitialValue,
+            ...initialValue,
             to: mailReply.envelope.to,
             subject: mailReply.envelope.subject,
             sourceMailRef: mailReply.envelope.sourceMailRef,
           }
-        : emailDraftInitialValue;
+        : initialValue;
     return {
       sourceMailRef: mailReply?.envelope.sourceMailRef ?? heldRef,
       envelope,
@@ -16697,27 +16834,33 @@ export function AgentChatWorkspace({
             }
           : undefined,
     };
-  })();
-  const renderEmailDraftCard = () => {
-    if (!emailDraftOpen) return null;
-    const workflowId = gmailKycEmailDraftWorkflowId;
-    const { sourceMailRef, envelope: replyEnvelope, renewal: replyRenewal } = emailDraftReply;
+  };
+  const renderEmailDraftCard = (open: OpenEmailDraft) => {
+    const { workflowId, live } = open;
+    const { sourceMailRef, envelope: replyEnvelope, renewal: replyRenewal } = emailDraftReply(open);
     const draftOwnerId = workspaceOwnerIdRef.current;
     const draftScope = emailScopeRef.current;
     const isDraftScopeCurrent = () => emailScopeRef.current === draftScope &&
       workspaceOwnerIdRef.current === draftOwnerId && isVaultSessionEpochCurrent(draftScope.epoch);
-    const draftAnchorId = emailDraftAnchorMessageId;
     return (
-      <div className="border-t border-border/70 pt-3">
-        <EmailDraftCard
-          key={`email-draft-${emailDraftAnchorMessageId ?? "standalone"}-${emailDraftRevision}`}
-          initialInstruction={emailDraftInstruction}
-          initialDraft={emailDraftInitialValue}
-          autoDraft={emailDraftAutoDraft}
+      <div className="[&>section]:mb-0">
+        <OpenEmailDraftCard
+          key={open.key}
+          draftKey={open.key}
+          renewal={{
+            bindings: mailReplyBindings,
+            reference: open.initialValue?.sourceMailRef ?? null,
+            ownerId: applicationOwnerId ?? null,
+            vaultOwnerToken: vaultOwnerToken ?? null,
+            onRenewed: refreshMailReply,
+          }}
+          initialInstruction={open.instruction}
+          initialDraft={open.initialValue}
+          autoDraft={open.autoDraft}
           getAuth={() => getEmailDeliveryAuth(draftScope)}
           onRequireVault={() => { if (isDraftScopeCurrent()) setVaultDialogOpen(true); }}
-          onDismiss={closeEmailDraft}
-          onSendStarted={handleEmailSendStarted}
+          onDismiss={() => closeEmailDraft(open)}
+          onSendStarted={(draft) => handleEmailSendStarted(open, draft)}
           onSent={(attemptId) => {
             settleKeptEmailSend(attemptId, "sent");
             if (isDraftScopeCurrent()) handleEmailSent(attemptId);
@@ -16728,22 +16871,21 @@ export function AgentChatWorkspace({
             if (isDraftScopeCurrent()) handleEmailSendFailed(error, attemptId);
           }}
           onSaveStateChange={(state, attemptId) => {
-            if (!isDraftScopeCurrent() ||
-              retryPresentationRef.current.emailDraftMessageId !== draftAnchorId) return;
-            if (state === "saving") emailDraftSaveAttemptRef.current = attemptId;
-            if (emailDraftSaveAttemptRef.current !== attemptId) return;
-            emailDraftSaveStateRef.current = state;
-            setEmailDraftSaveState(state);
+            if (!isDraftScopeCurrent() || !isEmailDraftOpen(open.key)) return;
+            if (state === "saving") live.saveAttempt = attemptId;
+            if (live.saveAttempt !== attemptId) return;
+            live.saveState = state;
+            patchEmailDraft(open.key, { saveState: state });
           }}
           onDeliveryStart={async (draft, actionId, askedAt) => {
-            // A newer answer may offer another draft before this one ends.
-            emailDraftCardIdRef.current = emailDraftCardId();
-            emailScheduleOpenRef.current = actionId;
+            // Its offer is settled now, before a newer answer can look like the one it came from.
+            patchEmailDraft(open.key, { cardId: emailDraftCardId(open) || null });
+            live.schedule = actionId;
             const finish = (outcome: "sent" | "failed" | "unknown") => {
-              if (outcome !== "unknown" && emailScheduleOpenRef.current === actionId) emailScheduleOpenRef.current = null;
+              if (outcome !== "unknown" && live.schedule === actionId) live.schedule = null;
               settleKeptEmailSend(actionId, outcome, !isDraftScopeCurrent());
             };
-            const kept = keptEmailDraft(draft);
+            const kept = keptEmailDraft(open, draft);
             if (!kept) return finish;
             startKeptEmailSend(actionId, kept.chat, kept.value);
             if (!(await markKeptEmailPrepared(actionId, actionId, askedAt))) {
@@ -16758,16 +16900,16 @@ export function AgentChatWorkspace({
             }
             if (isDraftScopeCurrent()) handleEmailDeliveryPrepared(actionId, attemptId);
           }}
-          sourceBoundEnvelope={sourceMailRef ? replyEnvelope : gmailKycEmailDraftEnvelope}
-          primaryAction={emailDraftOptions.primaryAction}
-          initialScheduledSendAt={emailDraftOptions.scheduledSendAt}
-          initialScheduledSendDisplay={emailDraftOptions.scheduledSendDisplay}
-          credentialWarning={emailDraftOptions.credentialWarning}
+          sourceBoundEnvelope={sourceMailRef ? replyEnvelope : open.envelope}
+          primaryAction={open.options.primaryAction}
+          initialScheduledSendAt={open.options.scheduledSendAt}
+          initialScheduledSendDisplay={open.options.scheduledSendDisplay}
+          credentialWarning={open.options.credentialWarning}
           onEnableGmailCompose={() => runDirectiveConnect("gmail_compose")}
-          onDraftChange={handleEmailDraftChange}
-          onDraftingChange={setIsEmailDrafting}
+          onChange={handleEmailDraftChange}
+          onDrafting={handleEmailDrafting}
           onOpenConnections={openConnectorSurface}
-          gmailSend={workflowId || sourceMailRef ? null : emailDraftGmailSend}
+          gmailSend={workflowId || sourceMailRef ? null : open.gmailSend}
           onEnableGmailSend={() => handleEnableGmailSend()}
           enablingGmailSend={gmailSendConnect.pending?.key === "gmail_send"}
           sourceBoundReply={createSourceBoundEmailReply({
@@ -16777,17 +16919,28 @@ export function AgentChatWorkspace({
       </div>
     );
   };
+  /** Each email in its own place, so one that cannot render never takes the others with it. */
+  const renderEmailDrafts = (belongsHere: (open: OpenEmailDraft) => boolean) =>
+    emailDrafts.filter(belongsHere).map((open, index) => (
+      // One line sets the drafts apart from the words above. Cards below keep the row's own gap.
+      <div key={open.key} hidden={pendingReview !== "email"}
+        className={index ? undefined : "border-t border-border/70 pt-3"}>
+        <StructuredExperienceErrorBoundary experienceType="email-draft" resetKey={open.key}>
+          <CardBody render={() => renderEmailDraftCard(open)} />
+        </StructuredExperienceErrorBoundary>
+      </div>
+    ));
   // Offered only while a draft that Mail's Overview opened is on screen.
   const renderMailReturn = () =>
-    mailReturn && emailDraftOpen ? (
+    mailReturnDraft ? (
       <div className="pt-2">
         <button
           type="button"
           onClick={() =>
             hasUnsentMailText(
-              emailDraftCardValueRef.current,
+              mailReturnDraft.live.value,
               // What the card opened with is not the person's words until they change it.
-              emailDraftInitialValue?.body ?? (emailDraftAutoDraft ? "" : emailDraftInstruction),
+              mailReturnDraft.initialValue?.body ?? (mailReturnDraft.autoDraft ? "" : mailReturnDraft.instruction),
             )
               ? setLeaveMailPrompt(true)
               : router.push(ROUTES.GMAIL)
@@ -16807,7 +16960,7 @@ export function AgentChatWorkspace({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Keep writing</AlertDialogCancel>
-              <AlertDialogAction onClick={() => { closeEmailDraft(); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>
+              <AlertDialogAction onClick={() => { closeEmailDraft(mailReturnDraft); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
@@ -16828,7 +16981,6 @@ export function AgentChatWorkspace({
     retryableMessageId: latestRetryableAssistantId,
     busy: responseActionBusy,
     specialistMessageId: pendingSpecialistDirective?.sourceAssistantMessageId,
-    emailDraftMessageId: emailDraftAnchorMessageId,
     emailDeliveries: emailDeliveryHistory,
   });
   retryPresentationRef.current = {
@@ -16836,7 +16988,6 @@ export function AgentChatWorkspace({
     retryableMessageId: latestRetryableAssistantId,
     busy: responseActionBusy,
     specialistMessageId: pendingSpecialistDirective?.sourceAssistantMessageId,
-    emailDraftMessageId: emailDraftAnchorMessageId,
     emailDeliveries: emailDeliveryHistory,
   };
   const pendingVaultUnlockRetryRef = useRef<{
@@ -16851,8 +17002,8 @@ export function AgentChatWorkspace({
       return canRetryResponse({
         messageId,
         busy: current.busy || decidingMcpReviewsRef.current.size > 0 ||
-          emailDraftSaveStateRef.current === "saving" ||
-          (current.emailDraftMessageId === messageId && emailDraftSaveStateRef.current === "outcome_unknown"),
+          emailDraftsRef.current.some(({ anchorMessageId, live }) => live.saveState === "saving" ||
+            (anchorMessageId === messageId && live.saveState === "outcome_unknown")),
         emailDeliveries: current.emailDeliveries,
       });
     };
@@ -16926,12 +17077,14 @@ export function AgentChatWorkspace({
     const retireResponse = () => {
       if (!stillInSameChat() || !canRetry()) return false;
       const current = retryPresentationRef.current;
+      const drafts = emailDraftsRef.current.filter((draft) => draft.anchorMessageId === messageId);
       const retired = retireRetriedResponsePresentation({
         ...current,
         busy: current.busy || decidingMcpReviewsRef.current.size > 0,
         messageId,
         retireSpecialist: () => setPendingSpecialistDirective(null),
-        retireEmailDraft: closeEmailDraft,
+        emailDraftMessageId: drafts.length ? messageId : null,
+        retireEmailDraft: () => drafts.forEach(closeEmailDraft),
       });
       if (retired) setWalletWidgets([]);
       return retired;
@@ -18706,17 +18859,44 @@ export function AgentChatWorkspace({
     </div>
   );
 
-  const pendingConnectCard = pendingAppAction
-    ? connectPersonCard(pendingAppAction.event.actionId, pendingAppAction.event.slots)
-    : null;
-  const canRenderPendingAppAction = Boolean(
-    pendingReview === "app" && pendingAppAction,
-  );
-  const pendingAppActionAnchored = Boolean(
-    canRenderPendingAppAction &&
-      pendingAppAction?.anchorMessageId &&
-      visibleMessageIdSet.has(pendingAppAction.anchorMessageId),
-  );
+  /** One waiting app action. Its buttons reach only this card, never the others in its reply. */
+  const renderAppCard = (pending: PendingAppCard) =>
+    <StructuredExperienceErrorBoundary key={pending.event.callId} experienceType="app-action" resetKey={pending.event.callId}>
+      <CardBody render={() => renderAppCardBody(pending)} />
+    </StructuredExperienceErrorBoundary>;
+  const renderAppCardBody = (pending: PendingAppCard) => {
+    const connect = connectPersonCard(pending.event.actionId, pending.event.slots);
+    const allowKind = !connect && !pending.event.trustedActivationRequired &&
+      nativeActionReview(pending.event.actionId!, pending.event.slots ?? {})
+      ? alwaysAllowCategory(pending.event.actionId) : null;
+    return connect ? <ConnectPersonCard
+        people={connect.people}
+        statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pending), person)}
+        onSend={(people) => sendAllFromConnectCard(pending, people)}
+        onDecline={(people) => { answerConnectCard(pending, people, { kind: "declined" }); }}
+        footer={!connect.resume && !connect.otherQuestion && connect.people.some((person) => person.relationship === "none")
+          ? <AlwaysAllowToggle ownerId={applicationOwnerId} category="connect_requests" /> : null}
+        onPending={(person, action) => void answerPendingRequest(pending, person, action)}
+        onOpenConnect={() => router.push(ROUTES.CONNECT)}
+        reviewPulse={reviewPulseState.active}
+        reviewNudge={reviewPulseState.nudge}
+      /> : <SpecialistDirectiveCard
+        summary={pending.event.message ||
+          `One is ready to ${pending.event.label || "continue"}. Nothing runs until you confirm.`}
+        details={pending.details}
+        confirmLabel={pending.event.label || "Run"}
+        footer={allowKind ? <AlwaysAllowToggle ownerId={applicationOwnerId} category={allowKind} /> : null}
+        busy={runningAppCards.has(pending)}
+        reviewPulse={reviewPulseState.active}
+        reviewNudge={reviewPulseState.nudge}
+        onConfirm={async () => { await confirmAppActionCard(pending); }}
+        onCancel={() => {
+          cancelAppActionCard(pending);
+          noteCancelled(pending);
+        }}
+      />;
+  };
+
   const portalIfAnchored = (
     anchored: boolean,
     host: HTMLDivElement | null,
@@ -18742,39 +18922,58 @@ export function AgentChatWorkspace({
     });
   }
 
-  // A connection request One offered before a reload. It comes back as a review only: a saved
+  // What One offered before a reload. Each card comes back as a review only: a saved
   // "Always allow" never sends from history, so the owner taps again.
-  const restoredAppCard = latestVisibleMessage && showsOwnCards(latestVisibleMessage)
-    ? actionCardOf(latestVisibleMessage, "app") : undefined;
-  const mayRestoreAppCard = Boolean(restoredAppCard && goalsInChat && planningCredentials && conversationId &&
-    !pendingAppAction && !appActionBusy && !isStreaming && !isChatLoading &&
-    !isChatCardAnswered(applicationOwnerId, restoredAppCard.id));
+  const restoredAppCards = latestVisibleMessage && showsOwnCards(latestVisibleMessage) && goalsInChat &&
+    !leavingExchange(conversationId, replyIds(latestVisibleMessage)) &&
+    planningCredentials && conversationId && !appActionBusy && !isStreaming && !isChatLoading
+    ? (latestVisibleMessage.actionCards ?? []).filter((card): card is Extract<ChatActionCard, { kind: "app" }> =>
+        card.kind === "app" && !isChatCardAnswered(applicationOwnerId, card.id) &&
+        !pendingAppActions.some(({ event }) => event.directiveId === card.id)) : [];
   const restoredAppMessageId = latestVisibleMessage?.id;
   useEffect(() => {
-    if (!mayRestoreAppCard || !restoredAppCard || !restoredAppMessageId || pendingAppActionRef.current ||
-      conversationIdRef.current !== conversationId || !conversationId) return;
-    const event = parseNativeClientDirectiveToToolEvent(restoredAppCard.directive, conversationId);
-    if (!event || !connectPersonCard(event.actionId, event.slots)) {
-      updateMessage(restoredAppMessageId, message => ({ ...message, actionCards: putActionCard(message.actionCards, {
-        id: restoredAppCard.id, kind: "unavailable", of: "app",
-      }) }));
-      return;
+    if (!restoredAppCards.length || !restoredAppMessageId || !conversationId ||
+      conversationIdRef.current !== conversationId) return;
+    const origin: CardOrigin = {
+      conversationId, chatEpoch: chatSessionRef.current.value,
+      unlockSession: unlockSessionRef.current.id, ownerId: applicationOwnerId ?? "",
+    };
+    const isCurrent = () => isWorkspaceMountedRef.current && conversationIdRef.current === conversationId &&
+      chatSessionRef.current.isCurrent(origin.chatEpoch) && unlockSessionRef.current.id === origin.unlockSession &&
+      isVaultUnlockGenerationCurrent(vaultUnlock) && workspaceOwnerIdRef.current === origin.ownerId;
+    const unreadable = new Set<string>();
+    const restored: PendingAppCard[] = [];
+    for (const { id, directive } of restoredAppCards) {
+      const event = parseNativeClientDirectiveToToolEvent(directive, conversationId);
+      const review = event?.actionId && restorableAppCard(event.actionId, event.slots)
+        ? nativeActionReview(event.actionId, event.slots) : null;
+      if (!event || !review) {
+        unreadable.add(id);
+        continue;
+      }
+      restored.push({
+        turn: turnCountRef.current,
+        stagedAtMs: Date.now(),
+        oneOfSeveral: (latestVisibleMessage?.actionCards?.length ?? 0) > 1,
+        anchorMessageId: restoredAppMessageId,
+        event: { ...event, message: review.summary, alwaysAllowed: undefined, autoRun: undefined, requiresConfirmation: true },
+        details: review.details,
+        origin,
+        execute: () => {
+          // A connection request is sent from its own row. Nothing on that card runs any other way.
+          if (event.actionId !== "messages.send_direct" || !isCurrent()) throw new Error("This review has expired.");
+          return sendPreparedMessage(event, isCurrent);
+        },
+      });
     }
-    setPendingAppAction({
-      turn: turnCountRef.current,
-      stagedAtMs: Date.now(),
-      anchorMessageId: restoredAppMessageId,
-      event: { ...event, alwaysAllowed: undefined, autoRun: undefined, requiresConfirmation: true },
-      origin: {
-        conversationId, chatEpoch: chatSessionRef.current.value,
-        unlockSession: unlockSessionRef.current.id, ownerId: applicationOwnerId ?? "",
-      },
-      // Each request is sent from its own row. Nothing on this card runs any other way.
-      execute: async () => { throw new Error("This review has expired."); },
-    });
-    // The card and its message decide this. Every send reads its own current state.
+    if (restored.length) updateAppCards((cards) => [...cards, ...restored]);
+    if (unreadable.size) {
+      updateMessage(restoredAppMessageId, message => ({ ...message, actionCards: message.actionCards?.map(
+        (card): ChatActionCard => unreadable.has(card.id) ? { id: card.id, kind: "unavailable", of: "app" } : card) }));
+    }
+    // The cards and their message decide this. Every send reads its own current state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mayRestoreAppCard, restoredAppCard?.id, restoredAppMessageId, conversationId]);
+  }, [restoredAppCards.map(card => card.id).join(" "), restoredAppMessageId, conversationId]);
 
   const [cardAsk, setCardAsk] = useState<{ thread: string; prompt: string } | null>(null);
   /** Put a card back: from this chat's own record first, then by asking One. */
@@ -18789,7 +18988,8 @@ export function AgentChatWorkspace({
       ).catch(() => undefined);
       if (conversationIdRef.current !== thread) return;
       const answer = rows?.findLast(row => row.role === "assistant");
-      if (answer?.actionCards?.some(held => held.kind !== "unavailable" && actionCardGroup(held) === actionCardGroup(card))) return;
+      if (answer?.actionCards?.some(held => held.kind !== "unavailable" && actionCardGroup(held) === actionCardGroup(card) &&
+        (held.id === card.id || !holdsSeveral(card)))) return;
     }
     // An older card needs the request it answered, or One cannot tell which card this is.
     const at = visibleMessages.findIndex(row => row.id === message.id);
@@ -18809,13 +19009,16 @@ export function AgentChatWorkspace({
 
   /** One pointed at a card that is not on screen. Every other reason for that is already visible. */
   const missingCard = (message: AgentMessage) => {
-    if (!goalsInChat || !planningCredentials || !showsOwnCards(message)) return undefined;
-    const card = actionCardOf(message, "unavailable");
-    if (!card || isChatCardAnswered(applicationOwnerId, card.id)) return undefined;
-    // A new message takes every card but a goal draft off screen on purpose.
-    if (card.of !== "goal" && message.id !== latestVisibleMessage?.id) return undefined;
-    if (card.of === "mail" && emailDraftOpen) return undefined;
-    return card.of === "app" && pendingAppAction ? undefined : card;
+    if (!goalsInChat || !planningCredentials || !showsOwnCards(message) ||
+      leavingExchange(conversationId, replyIds(message))) return undefined;
+    return message.actionCards?.find((card) => {
+      if (card.kind !== "unavailable" || isChatCardAnswered(applicationOwnerId, card.id)) return false;
+      // A new message takes every card but a goal draft off screen on purpose.
+      if (card.of !== "goal" && message.id !== latestVisibleMessage?.id) return false;
+      // A draft that does not say which answer it came from may be this one, so it is not offered twice.
+      if (card.of === "mail") return !emailDrafts.some((draft) => !draft.cardId || draft.cardId === card.id);
+      return card.of !== "app" || !pendingAppActions.some(({ event }) => event.directiveId === card.id);
+    });
   };
 
   /** The owner is done with this card, so it leaves its message here and after a reload. */
@@ -18941,7 +19144,7 @@ export function AgentChatWorkspace({
 
   // Next steps close the whole reply, so they come after a draft instead of between it and its words.
   const cardsInRow = (message: AgentMessage) => Boolean(message.actionCards?.length) ||
-    (message.id === emailDraftAnchorMessageId && emailDraftIsAnchored);
+    emailDrafts.some((draft) => draft.anchorMessageId === message.id);
   const visibleNextStepsFor = (message: AgentMessage) =>
     visibleFollowUps(
       message, nextStepsMessageId, responseActionBusy, showsConnectorCard(message),
@@ -19931,7 +20134,7 @@ export function AgentChatWorkspace({
                         ) : undefined
                       }
                       retryDisabled={responseActionBusy || decidingMcpReviewsRef.current.size > 0 ||
-                        (emailDraftAnchorMessageId === message.id && emailDraftSaveState === "outcome_unknown") ||
+                        emailDrafts.some(draft => draft.anchorMessageId === message.id && draft.saveState === "outcome_unknown") ||
                         emailDeliveryHistory.some(item => item.anchorMessageId === message.id && item.status === "outcome_unknown")}
                       rating={messageRatings[message.serverMessageId ?? message.id] ?? null}
                       onRate={(next) =>
@@ -20346,9 +20549,7 @@ export function AgentChatWorkspace({
                       }
                     />
                   ) : null}
-                  {message.id === emailDraftAnchorMessageId && emailDraftIsAnchored
-                    ? <div hidden={pendingReview !== "email"}>{renderEmailDraftCard()}</div>
-                    : null}
+                  {renderEmailDrafts((draft) => draft.anchorMessageId === message.id)}
                   {walletWidgets
                     .filter((widget) => widget.anchorMessageId === message.id)
                     .map(renderWalletWidgetCard)}
@@ -20368,9 +20569,7 @@ export function AgentChatWorkspace({
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
                     ? renderMcpReviewCardItem(activeMcpReview)
                     : null}
-                  {pendingAppActionAnchored && pendingAppAction?.anchorMessageId === message.id ? (
-                    <div ref={setAppActionAnchorHost} />
-                  ) : null}
+                  {shownAppCards.filter((card) => card.anchorMessageId === message.id).map(renderAppCard)}
                   {renderActionCards(message)}
                   {carriesMemoryRemovals(message) ? null : renderMemoryRemovals(message.id)}
                   {cardsInRow(message) ? nextStepsFor(message) : null}
@@ -20424,78 +20623,8 @@ export function AgentChatWorkspace({
                 <AddressReviewCard key={privateReview.review.choices[0]!.id} {...privateReview}
                   vaultKey={vaultKey} onClose={() => setPrivateReview(null)} />
               ) : null}
-              {pendingReview === "app" && pendingAppAction ? (
-                portalIfAnchored(
-                  pendingAppActionAnchored,
-                  appActionAnchorHost,
-                  pendingConnectCard ? <ConnectPersonCard
-                    key={pendingAppAction.event.callId}
-                    people={pendingConnectCard.people}
-                    statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pendingAppAction), person)}
-                    onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}
-                    onDecline={(people) => { answerConnectCard(pendingAppAction, people, { kind: "declined" }); }}
-                    footer={!pendingConnectCard.resume && !pendingConnectCard.otherQuestion &&
-                      pendingConnectCard.people.some((person) => person.relationship === "none")
-                      ? <AlwaysAllowToggle ownerId={applicationOwnerId} category="connect_requests" /> : null}
-                    onPending={(person, action) => void answerPendingRequest(pendingAppAction, person, action)}
-                    onOpenConnect={() => router.push(ROUTES.CONNECT)}
-                    reviewPulse={reviewPulseState.active}
-                    reviewNudge={reviewPulseState.nudge}
-                  /> : <SpecialistDirectiveCard
-                    summary={
-                      pendingAppAction.event.message ||
-                      `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
-                    }
-                    details={pendingAppAction.details}
-                    confirmLabel={pendingAppAction.event.label || "Run"}
-                    footer={(() => {
-                      const kind = alwaysAllowCategory(pendingAppAction.event.actionId);
-                      return kind && !pendingAppAction.event.trustedActivationRequired &&
-                        nativeActionReview(pendingAppAction.event.actionId!, pendingAppAction.event.slots ?? {})
-                        ? <AlwaysAllowToggle ownerId={applicationOwnerId} category={kind} /> : null;
-                    })()}
-                    busy={appActionBusy}
-                    reviewPulse={reviewPulseState.active}
-                    reviewNudge={reviewPulseState.nudge}
-                    onConfirm={async () => {
-                      const pending = pendingAppAction;
-                      if (!pending || appActionBusy) return;
-                      await confirmAppActionCard(pending);
-                    }}
-                    onCancel={() => {
-                      const pending = pendingAppAction;
-                      settleAppCard(pending.event);
-                      setPendingAppAction(null);
-                      if (pending.anchorMessageId) {
-                        const cancelText =
-                          pending.event.actionId === "circle_chat.send"
-                            ? "Cancelled. No message was sent."
-                            : "Cancelled.";
-                        const cancelScope =
-                          applicationOwnerId && conversationId
-                            ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId }
-                            : undefined;
-                        updateMessage(pending.anchorMessageId, (existing) => {
-                          const baseText = (existing.text ?? "")
-                            .replace(
-                              /\s*(?:Nothing has been sent yet\.\s*)?(?:Review and (?:tap|confirm)[^.\n]*\.?|Tap [^.!\n]+ to (?:confirm|send|post)[^.\n]*\.?)/gi,
-                              "",
-                            )
-                            .trim();
-                          const nextText = baseText ? `${baseText}\n\n${cancelText}` : cancelText;
-                          return {
-                            ...existing,
-                            text: nextText,
-                            locationChatText: nextText,
-                            locationTextScope: cancelScope,
-                          };
-                        });
-                      }
-                      void pending.cancel?.().catch(() => undefined);
-                    }}
-                  />
-                )
-              ) : null}
+              {shownAppCards.filter(({ anchorMessageId }) =>
+                !anchorMessageId || !visibleMessageIdSet.has(anchorMessageId)).map(renderAppCard)}
 
               {(pendingReview === "specialist" ||
                 (pendingReview === "email" &&
@@ -21338,10 +21467,8 @@ export function AgentChatWorkspace({
                   />
                 </Fragment>
               ))}
-              {!emailDraftIsAnchored ? renderMailReturn() : null}
-              {!emailDraftIsAnchored && emailDraftOpen ? (
-                <div hidden={pendingReview !== "email"}>{renderEmailDraftCard()}</div>
-              ) : null}
+              {mailReturnDraft && !emailDraftIsAnchored(mailReturnDraft) ? renderMailReturn() : null}
+              {renderEmailDrafts((draft) => !emailDraftIsAnchored(draft))}
               {pendingReview === "specialist" && calendarConnectDirective &&
                 (!calendarConnectAnchorId || !visibleMessageIds.includes(calendarConnectAnchorId))
                 ? renderCalendarConnectCard(calendarConnectDirective) : null}
