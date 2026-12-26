@@ -425,6 +425,17 @@ describe("an email draft that a reload reopens", { timeout: 20000 }, () => {
     expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
   });
 
+  it.each([true, undefined])("offers the way back to Mail only when it came from Mail (%s)", async (fromMail) => {
+    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(firstPlace(() => ({ instruction: "Email Maya", options: {}, fromMail,
+      draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" } })));
+    pod([{ say: "Review the draft on the card.", card: { id: "mail-1", tool: "mail_draft", payload: null } }]);
+    const view = render(ui());
+    await ask("email maya", "Review the draft on the card.");
+    await reload(view);
+    await screen.findByTestId("one-email-draft-message");
+    expect(screen.queryAllByRole("button", { name: "Back to Mail" })).toHaveLength(fromMail ? 1 : 0);
+  });
+
   it("leaves a newer draft open when it is scheduled", async () => {
     const read = vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(firstPlace(() => ({ instruction: "Email Maya", cardId: "mail-1",
       draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
