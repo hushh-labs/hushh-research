@@ -34,6 +34,7 @@ STATE_MAIL_READ_OUTCOME = "temp:one_mail_read_outcome"
 STATE_CALENDAR_READ_OUTCOME = "temp:one_calendar_read_outcome"
 STATE_SELECTED_DRIVE_SHARE = "temp:one_selected_drive_share"
 STATE_RECEIPT_HANDBACK = "temp:one_receipt_handback_invocation"
+STATE_RECEIPT_SEARCH = "temp:one_receipt_search_invocation"
 STATE_READ_CALL_REFUSED = "temp:one_read_call_refused_invocation"
 STATE_MAIL_EMPTY_RETRIES = "temp:one_mail_empty_retries"
 # Reads started in this invocation that have not come back empty.
@@ -831,6 +832,43 @@ def _selected_share_requested(context: Any) -> bool:
     return isinstance(selection, Mapping) and selection.get("shareAllowed") is True
 
 
+def allow_receipt_search(context: Any, scans: int) -> None:
+    """The saved receipts were incomplete, so this turn may look for them in Gmail.
+
+    One scan for each read held back, then the saved receipts again if Gmail did not answer.
+    """
+    from hushh_mcp.one_adk.tool_scoping import join_tool_families
+
+    context.state[STATE_RECEIPT_SEARCH] = {
+        "invocation": getattr(context, "invocation_id", None),
+        "scans": scans,
+    }
+    join_tool_families(context.state, ["gmail_insights"])
+
+
+def _receipt_scans_left(context: Any) -> int | None:
+    """Scans a held-back receipt read still allows this turn; None when none was held back."""
+    search = context.state.get(STATE_RECEIPT_SEARCH)
+    invocation = getattr(context, "invocation_id", None)
+    if not invocation or not isinstance(search, Mapping) or search.get("invocation") != invocation:
+        return None
+    return int(search["scans"])
+
+
+def _receipt_search_tool(tool: Any, context: Any) -> bool:
+    # The read-only receipt scan, by exact function, after a read that held its values back.
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.agents.email.chat_tools import gmail_scan_receipts
+
+    return bool(
+        _receipt_scans_left(context)
+        and context.state.get(STATE_PROBE_UNTRUSTED) != context.invocation_id
+        and type(tool) is FunctionTool
+        and tool.func is gmail_scan_receipts
+    )
+
+
 def _receipt_handback_tool(tool: Any, context: Any) -> bool:
     # After this turn's Email call handed a receipts request back: One's per-run
     # device receipt proxies (the Chat route admits only their exact contract) and
@@ -842,6 +880,12 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
     # same refusal and tool mode for the step that sees them. The clock writes
     # only this invocation's host clock receipt. before_receipt_tool still checks each
     # receipt call against its closed request contract.
+    # A read held back for a Gmail scan comes back here too, once Gmail could not answer.
+    from hushh_mcp.one_adk.native_receipt_context import NativeReceiptTool
+    from hushh_mcp.one_adk.receipt_client_tools import RECEIPT_TOOL_NAMES
+
+    if type(tool) is NativeReceiptTool and _receipt_scans_left(context) is not None:
+        return tool.name in RECEIPT_TOOL_NAMES
     invocation = getattr(context, "invocation_id", None)
     if not invocation or context.state.get(STATE_RECEIPT_HANDBACK) != invocation:
         return False
@@ -852,9 +896,6 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
 
         return type(tool) is FunctionTool and tool.func is get_current_time
     from ag_ui_adk.client_proxy_tool import ClientProxyTool
-
-    from hushh_mcp.one_adk.native_receipt_context import NativeReceiptTool
-    from hushh_mcp.one_adk.receipt_client_tools import RECEIPT_TOOL_NAMES
 
     return type(tool) in {ClientProxyTool, NativeReceiptTool} and tool.name in RECEIPT_TOOL_NAMES
 
@@ -968,6 +1009,16 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             if tool.name == MAIL_TOOL:
                 tool_context.state[STATE_MAIL_ASKED] = tool_context.invocation_id
+            return None
+        if (
+            surface_admitted
+            and _receipt_search_tool(tool, tool_context)
+            and tool_context.state.get(STATE_EXTERNAL_READ_CONTINUATION)
+            == tool_context.invocation_id
+        ):
+            # Counted, so an empty scan cannot lift the barrier the hand-back left up.
+            allow_receipt_search(tool_context, (_receipt_scans_left(tool_context) or 1) - 1)
+            _count_read(tool_context)
             return None
         if (
             (
