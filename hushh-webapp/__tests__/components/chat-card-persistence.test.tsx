@@ -12,7 +12,7 @@ import {
   renewActiveAgentTurnSession,
 } from "@/lib/agent/active-agent-turn-session";
 import { clearAgentChatHistoryCache, peekAgentChatConversationMessages } from "@/lib/agent/agent-chat-history-cache";
-import { forgetChatCardLedger, isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { forgetChatCardLedger, isChatCardAnswered, reviewRow } from "@/lib/agent/chat-card-ledger";
 import * as keptDraft from "@/lib/chat/kept-email-draft";
 import * as approvals from "@/lib/agent/approval-policy";
 import { setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
@@ -486,6 +486,7 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
     expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
     expect(requests()).toHaveLength(1);
+    expect(screen.getAllByText("Connection request sent to Menasri Vale.")).toHaveLength(1);
   });
 
   it("never sends from history, even with Always allow on", async () => {
@@ -537,7 +538,85 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     expect(requests()).toHaveLength(0);
   });
 
-  it("drops half-given answers with the card when the owner leaves the chat", async () => {
+  it.each(["send", "decline"])("keeps a sent row through reload and resumes after %s", async decision => {
+    const other = { ...PERSON, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
+    const turns = pod([connectTurn({ slots: { person: "Menasri Vale and Pema Holt",
+      people: [PERSON, other], resume: true, otherQuestion: false } })]);
+    let retry = false;
+    vi.mocked(ApiService.apiFetch).mockImplementation(async (path, init) => {
+      if (!String(path).endsWith("/connections/requests")) return Response.json({});
+      const ref = JSON.parse(String(init?.body)).person_ref;
+      if (ref === other.personRef && !retry) return Response.json({}, { status: 500 });
+      return Response.json({ request: { id: ref === PERSON.personRef ? "first" : "second" } });
+    });
+    const view = render(ui());
+    await ask("Connect with both and plan", "Menasri Vale is on Hussh.");
+    fireEvent.click(await screen.findByTestId("connect-person-send"));
+    await waitFor(() => expect(screen.getAllByTestId("connect-person-card-row")
+      .map(row => row.dataset.status)).toEqual(["sent", "failed"]));
+    retry = true;
+    await reload(view);
+    fireEvent.click(await screen.findByRole("button", {
+      name: decision === "send" ? "Send request to Pema Holt" : "No thanks, do not connect with Pema Holt",
+    }));
+    await screen.findByText("Reply 2");
+    expect(JSON.parse(turns[1]!).forwardedProps.connectorContinuation).toEqual({
+      provider: "connections", hidden: true, ...(decision === "decline" ? { declined: [other.personRef] } : {}),
+    });
+    expect(requests().map(([, init]) => JSON.parse(String(init?.body)).person_ref))
+      .toEqual([PERSON.personRef, other.personRef, ...(decision === "send" ? [other.personRef] : [])]);
+    expect(screen.getAllByText(/^Connection request sent to .*Menasri Vale/)).toHaveLength(1);
+    expect(screen.queryAllByText(/^Connection request sent to .*Pema Holt/)).toHaveLength(decision === "send" ? 1 : 0);
+  });
+
+  it("does not resume with a decline after a fresh tap sent that person a request", async () => {
+    const other = { ...PERSON, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
+    const fresh = `cp1.${"f".repeat(80)}`;
+    const turns = pod([connectTurn({ slots: { person: "Menasri Vale and Pema Holt",
+      people: [PERSON, other], resume: true, otherQuestion: false } })]);
+    vi.mocked(ApiService.apiFetch).mockImplementation(async path =>
+      Response.json(String(path).includes("/connections/directory?")
+        ? { review: { ...PERSON, personRef: fresh } } : { request: { id: "r1" } }));
+    render(ui());
+    await ask("Connect with both and plan", "Menasri Vale is on Hussh.");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip Menasri Vale" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Review again for Menasri Vale" }));
+    const send = await screen.findByRole("button", { name: "Send request to Menasri Vale" });
+    expect(requests()).toHaveLength(0);
+    fireEvent.click(send);
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    fireEvent.click(screen.getByRole("button", { name: "No thanks, do not connect with Pema Holt" }));
+    await screen.findByText("Reply 2");
+    expect(JSON.parse(turns[1]!).forwardedProps.connectorContinuation).toEqual({
+      provider: "connections", hidden: true, declined: [other.personRef],
+    });
+    expect(requests().map(([, init]) => JSON.parse(String(init?.body)).person_ref)).toEqual([fresh]);
+    expect(screen.getAllByText("Connection request sent to Menasri Vale.")).toHaveLength(1);
+  });
+
+  it.each(["v1.declined", "v2.unrecognized"])("keeps %s inert on a fresh device", async saved => {
+    const other = { ...PERSON, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
+    const turns = pod([connectTurn({ slots: { person: "Menasri Vale and Pema Holt",
+      people: [PERSON, other], resume: true, otherQuestion: false } })]);
+    const view = render(ui());
+    await ask("Connect with both and plan", "Menasri Vale is on Hussh.");
+    answered.push(`${reviewRow(JSON.parse(turns[0]!).threadId, "people-1", 0)}.${saved}`);
+    freshDevice();
+    await reload(view);
+    const send = await screen.findByRole("button", { name: "Send request to Pema Holt" });
+    if (saved === "v2.unrecognized") {
+      expect(screen.getByText("Review unavailable")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Review again/ })).toBeNull();
+    }
+    fireEvent.click(send);
+    await screen.findByText("Reply 2");
+    expect(JSON.parse(turns[1]!).forwardedProps.connectorContinuation).toEqual({
+      provider: "connections", hidden: true, ...(saved === "v1.declined" ? { declined: [PERSON.personRef] } : {}),
+    });
+    expect(requests().map(([, init]) => JSON.parse(String(init?.body)).person_ref)).toEqual([other.personRef]);
+  });
+
+  it("keeps half-given answers with the card when the owner leaves the chat", async () => {
     const pema = { ...PERSON, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
     const open = await twoChats(connectTurn({ slots: { person: "Menasri Vale and Pema Holt", people: [PERSON, pema],
       resume: false, otherQuestion: false } }));
@@ -545,7 +624,9 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Skip Pema Holt" })).toBeNull());
     await open(/^Errands/);
     await open(/^Goals/);
-    expect(await screen.findByRole("button", { name: "Skip Pema Holt" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Review again for Pema Holt" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Skip Pema Holt" })).toBeNull();
+    expect(screen.getByTestId("connect-person-send")).toBeVisible();
     expect(requests()).toHaveLength(0);
   });
 
@@ -913,6 +994,38 @@ describe("a card the owner declined", { timeout: 20000 }, () => {
     }
   };
 
+  it.each(["new", "older", "unverified", "cancelled"])("fresh review on a %s pod requires a new tap", async mode => {
+    const fresh = `cp1.${"f".repeat(80)}`;
+    const api = vi.spyOn(ApiService, "apiFetch").mockImplementation(async path => {
+      if (String(path).includes("/connections/directory?")) {
+        return Response.json(mode === "older" ? { items: [PERSON] } : { review: { ...PERSON, personRef: fresh } });
+      }
+      return Response.json({ request: mode === "unverified" ? {} : {
+        id: "r1", status: mode === "cancelled" ? "cancelled" : "pending",
+      } });
+    });
+    const sends = () => api.mock.calls.filter(([path]) => String(path).endsWith("/connections/requests"));
+    pod([connectTurn()]);
+    render(ui());
+    await ask("connect with Menasri", "Menasri Vale is on Hussh.");
+    fireEvent.click(await screen.findByTestId("connect-person-decline"));
+    setAlwaysAllow("owner", "connect_requests", true);
+    fireEvent.click(await screen.findByRole("button", { name: "Review again for Menasri Vale" }));
+    if (mode === "older") {
+      await screen.findByText(/Couldn’t verify/);
+      expect(screen.queryByTestId("connect-person-send")).toBeNull();
+      expect(sends()).toHaveLength(0);
+      return;
+    }
+    const send = await screen.findByTestId("connect-person-send");
+    expect(sends()).toHaveLength(0);
+    fireEvent.click(send);
+    await screen.findByText(mode === "new" ? /Connection request sent to Menasri/ : /Couldn’t verify/);
+    expect(sends()).toHaveLength(1);
+    expect(JSON.parse(String(sends()[0]![1]!.body)).person_ref).toBe(fresh);
+    expect(screen.queryAllByText(/Connection request sent/)).toHaveLength(mode === "new" ? 1 : 0);
+  });
+
   it("stays declined when the device cannot store anything, here and after a reload", async () => {
     blockStorage();
     pod([connectTurn()]);
@@ -921,11 +1034,12 @@ describe("a card the owner declined", { timeout: 20000 }, () => {
     await act(async () => { fireEvent.click(await screen.findByTestId("connect-person-decline")); });
     await quiet();
     const gone = () => {
+      expect(screen.getByRole("button", { name: "Review again for Menasri Vale" })).toBeVisible();
       expect(screen.queryByTestId("connect-person-card")).toBeNull();
       expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
     };
     gone();
-    expect(answered).toEqual(["people-1"]);
+    expect(answered).toContain("people-1");
     view = await reload(view);
     await screen.findByText("Menasri Vale is on Hussh.");
     gone();
@@ -1085,15 +1199,14 @@ describe("next steps under a reply", { timeout: 20000 }, () => {
     expect(labels()).not.toContain("Yes");
   });
 
-  it("shows no steps while a card that typed words can answer is waiting", async () => {
+  it("keeps older cards tap-only after another reply", async () => {
     const asked = pod([connectTurn(), { say: "Which one?", steps: [step("seri, pannunga"), step("Look again")] }, { say: "Done." }]);
     render(ui());
     await ask("find menasri", "Menasri Vale is on Hussh.");
     await ask("tell me about her", "Which one?");
     expect(group()).toBeNull();
-    // Only the owner's typed words are read against the card.
     await ask("seri, pannunga", "Done.");
-    expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeTruthy();
+    expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeUndefined();
   });
 });
 

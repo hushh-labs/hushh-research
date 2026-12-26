@@ -8,6 +8,13 @@ const card = (change: Partial<WaitingCard> = {}): WaitingCard => ({
 const answer = (approve: number[], decline: number[] = [], cardId = "card-1") => ({ cardId, approve, decline, more: false });
 
 describe("an answer to the card on screen", () => {
+  it("rejects the wrong activity type on either transport", () => {
+    const payload = { actionId: "chat.answer_card", slots: { ...answer([1]), activity: 1 } };
+    expect(parseCardAnswer(payload)).toBeNull();
+    expect(parseCardAnswer({ ...payload, slots: { ...payload.slots, activity: "connect.send_request" } }))
+      .toMatchObject({ activity: "connect.send_request" });
+  });
+
   it("counts only a card that was already shown when the words were sent", () => {
     expect(shownBefore(100, 101, 150, 1000)).toBe(true);
     expect(shownBefore(101, 101, 150, 1000)).toBe(false);
@@ -17,6 +24,8 @@ describe("an answer to the card on screen", () => {
   });
 
   it.each([
+    ["stale", card({ fresh: false }), answer([1])],
+    ["mismatched activity", card(), { ...answer([1]), activity: "messages.send_direct" }],
     ["no card", null, answer([1])],
     ["another card", card(), answer([1], [], "card-2")],
     ["nobody", card(), answer([])],

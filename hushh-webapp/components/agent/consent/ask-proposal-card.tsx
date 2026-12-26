@@ -387,7 +387,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
       if (!active || !allowed || !card?.ready || card.paid || card.messageId !== messageId ||
           !registry.claimStanding(messageId)) return;
       standingAttempt.current = messageId;
-      registry.onStandingSend(personName);
+      registry.onStandingSend(messageId);
       card.submit();
     });
     return () => { active = false; };
