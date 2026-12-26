@@ -63,6 +63,7 @@ case "$1 $2" in
     [[ "${{HUSSH_TEST_RELEASE_READ_FAIL:-false}}" != true ]] || exit 1
     printf '%s\\n' "$HUSSH_TEST_RELEASE_CONTAINERS"; exit 0 ;;
   "services list") echo "aiplatform.googleapis.com" ; exit 0 ;;
+  "secrets versions") echo "ENABLED" ; exit 0 ;;
   "projects get-iam-policy")
     for arg in "$@"; do
       if [[ "$arg" == *"bindings.role="* ]]; then
@@ -148,7 +149,18 @@ def _run(tmp_path: Path, **overrides: str) -> list[str]:
     # `${_X}` inside a step env value is expanded from them (a packed entry such as
     # _CLOUD_RUN_CAPACITY carries several substitutions in one value, so expanding the
     # value, not just naming it, is what keeps this run faithful to a real deploy).
-    substitutions = {**_yaml_substitution_defaults(), **overrides}
+    defaults = _yaml_substitution_defaults()
+    if overrides.get("_DEPLOY_ENV", defaults.get("_DEPLOY_ENV")) == "production":
+        defaults.update(
+            {
+                "_STRIPE_MODE": "live",
+                "_STRIPE_CONNECT_MODE": "live",
+                "_STRIPE_SECRET_KEY_SECRET": "STRIPE_SECRET_KEY",
+                "_STRIPE_WEBHOOK_SECRET_SECRET": "STRIPE_WEBHOOK_SECRET",
+                "_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET": "STRIPE_CONNECT_WEBHOOK_SECRET",
+            }
+        )
+    substitutions = {**defaults, **overrides}
     project = {
         "dev": "hushh-pda-dev",
         "uat": "hushh-pda-uat",
