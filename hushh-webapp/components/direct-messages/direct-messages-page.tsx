@@ -55,6 +55,7 @@ import { OpenProfileAction } from "@/components/app-ui/open-profile-action";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { navigateDirectMessage, resolveDirectMessageHref } from "@/lib/direct-messages/navigate-direct-message";
+import { formatAnswerRequestInboxPreview } from "@/lib/direct-messages/shared-content-contract";
 import { MessagesBackButton } from "./messages-back-button";
 import { OneChatBubble } from "@/components/agent/chat-message-styles";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -417,25 +418,11 @@ function conversationPreview(conversation: InboxConversation): string {
   if (latest.deletedForEveryoneAt) return "Message deleted";
   const requestPresentation = latest.requestPresentation;
   if (requestPresentation) {
-    const requestLabel =
-      requestPresentation.formatPreference === "pdf"
-        ? "Document request"
-        : "Question request";
-    const prefix = latest.senderIsViewer ? "You: " : "";
-    const requestStatus = requestPresentation.requestStatus;
-    if (requestStatus === "cancelled") {
-      return `${prefix}${requestLabel} · Cancelled`;
-    }
-    if (requestStatus === "expired") {
-      return `${prefix}${requestLabel} · Expired`;
-    }
-    if (requestStatus === "declined") {
-      return `${prefix}${requestLabel} · Declined`;
-    }
-    if (requestStatus === "answered") {
-      return `${prefix}${requestLabel} · Answered`;
-    }
-    return `${prefix}${requestLabel} · Pending`;
+    return formatAnswerRequestInboxPreview({
+      formatPreference: requestPresentation.formatPreference,
+      requestStatus: requestPresentation.requestStatus,
+      senderIsViewer: latest.senderIsViewer,
+    });
   }
   const prefix = latest.senderIsViewer ? "You: " : "";
   const bodyPreview =
