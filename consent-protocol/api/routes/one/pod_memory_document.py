@@ -3,23 +3,23 @@
 """Owner-local route that keeps the pod's sealed copy of ``memory.md`` current.
 
 Opens only for the owner's own app session (``owner_local_door``), never for a
-hub-relayed token. The document itself is never returned: the app already holds
-the original, and only scheduled work inside the pod reads this copy.
+hub-relayed token. The document itself is never returned. Only an app session
+with read authority may collect outstanding reviewed additions.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routes.one.pod_goals_plan import _admit_owner, _hushh_id, _log, _store_errors
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services import pod_memory_document as store
-from hushh_mcp.services.pod_session_authority import SCOPE_POD_CONFIG
+from hushh_mcp.services.pod_session_authority import SCOPE_PKM_READ, SCOPE_POD_CONFIG
 
 router = APIRouter(
     prefix="/api/one/pod",
@@ -70,21 +70,36 @@ async def put_memory_document(
     payload: MemoryDocumentRequest,
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
     authorization: Optional[str] = Header(default=None),
+    pending_facts: Literal["0", "1"] | None = None,
 ):
     owner = await _admit_owner(x_consent_token, authorization, scope=SCOPE_POD_CONFIG, held=True)
+    collect = pending_facts == "1" and payload.markdown is not None
+    if pending_facts in ("0", "1"):
+        reader = await _admit_owner(x_consent_token, authorization, scope=SCOPE_PKM_READ, held=True)
+        if reader != owner:
+            raise HTTPException(status_code=403, detail={"code": "POD_OWNER_CHANGED"})
     hid = _hushh_id()
+    pending: tuple[str, ...] = ()
     prior_fence = store.get_cached_deletion_fence(owner_user_id=owner, hushh_id=hid)
     prior_epoch = prior_fence.epoch if prior_fence is not None else 0
     try:
         with _store_errors():
+            log = await asyncio.to_thread(_log)
             stored = await store.write_memory_document(
-                await asyncio.to_thread(_log),
+                log,
                 hushh_id=hid,
                 owner_user_id=owner,
                 markdown=payload.markdown,
+                accept_pending=collect if pending_facts in ("0", "1") else None,
                 updated_at=payload.updated_at,
                 provenance=None if payload.provenance is None else payload.provenance.model_dump(),
             )
+            if collect and stored:
+                document = await store.read_memory_document(
+                    log, hushh_id=hid, owner_user_id=owner, background=True
+                )
+                if document:
+                    pending = document.pending_facts
     except store.MemoryDocumentRefused as exc:
         return JSONResponse(
             status_code=_REFUSAL_STATUS.get(exc.code, 422), content={"code": exc.code}
@@ -98,4 +113,5 @@ async def put_memory_document(
 
             cancel_pending_summaries_for_owner(owner)
     # Agents from before `provenance` refuse the field, so the app sends it only after reading this.
-    return {"stored": stored, "provenanceVersion": 1}
+    result = {"stored": stored, "provenanceVersion": 1}
+    return {**result, "pendingFacts": list(pending)} if pending else result

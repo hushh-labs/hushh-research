@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 Hussh
+# SPDX-License-Identifier: Apache-2.0
+# Offline blueprint for gha-runner-scale-set 0.15.1. No workflow selects this group.
+# Replace the deliberately unusable image reference only after image and group review.
+githubConfigUrl: https://github.com/hushh-labs
+githubConfigSecret: arc-ci-registration
+runnerGroup: ci-burst-trusted
+runnerScaleSetName: ci-spot-linux-nvme
+scaleSetLabels: []
+minRunners: 0
+maxRunners: 64
+controllerServiceAccount:
+  namespace: arc-system
+  name: arc-controller
+# No containerMode. The runner executes one process job, then ARC deletes the pod.
+template:
+  metadata:
+    labels:
+      ci.hussh.ai/role: burst-runner
+  spec:
+    restartPolicy: Never
+    serviceAccountName: arc-burst
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    terminationGracePeriodSeconds: 20
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1001
+      runAsGroup: 1001
+      fsGroup: 1001
+      seccompProfile:
+        type: RuntimeDefault
+    nodeSelector:
+      cloud.google.com/gke-nodepool: ci-arc-spot
+      cloud.google.com/gke-spot: "true"
+      cloud.google.com/gke-ephemeral-storage-local-ssd: "true"
+      iam.gke.io/gke-metadata-server-enabled: "true"
+    tolerations:
+      - key: ci.hussh.ai/role
+        operator: Equal
+        value: burst-runner
+        effect: NoSchedule
+    containers:
+      - name: runner
+        image: invalid.invalid/ci/runner:REPLACE_WITH_REVIEWED_DIGEST
+        command: ["/home/runner/run.sh"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests:
+            cpu: "4"
+            memory: 16Gi
+            ephemeral-storage: 120Gi
+          limits:
+            cpu: "6"
+            memory: 22Gi
+            ephemeral-storage: 210Gi
+        env:
+          - name: https_proxy
+            value: http://ci-egress.ci-services.svc.cluster.local:3128
+          - name: http_proxy
+            value: http://ci-egress.ci-services.svc.cluster.local:3128
+          - name: no_proxy
+            value: ci-cache.ci-services.svc.cluster.local
+          - name: CI_CACHE_ORIGIN
+            value: https://ci-cache.ci-services.svc.cluster.local
+          - name: npm_config_cache
+            value: /mnt/disks/ssd0/.cache/npm
+          - name: UV_CACHE_DIR
+            value: /mnt/disks/ssd0/.cache/uv
+        # Two paths to the same per-pod Local SSD volume. Nothing crosses jobs.
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+          - name: work
+            mountPath: /mnt/disks/ssd0
+    volumes:
+      - name: work
+        emptyDir:
+          sizeLimit: 180Gi

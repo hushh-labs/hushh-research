@@ -103,6 +103,16 @@ export async function reconcileMemoryV3(params: {
   };
   const [before, after] = await Promise.all([datesOf(params.previousMarkdown), datesOf(params.markdown)]);
   const known = previous?.claims ?? {};
+  // Compare normalized body facts, never page markers, dates or headings. A move
+  // is harmless. Only a direct owner edit may restore a removed fact.
+  if (params.source !== "owner" && previous) {
+    const removed = new Set(previous.tombstones);
+    for (const id of after.keys()) {
+      if (!before.has(id) && (removed.has(id) || Object.hasOwn(known, id))) {
+        throw new Error("MEMORY_REMOVED_FACT");
+      }
+    }
+  }
   // The same file uploaded twice is one source.
   const uploadId = params.upload ? `wsr_${await shortHash(`memory_upload|${params.upload.text}`)}` : null;
   // A fact saved before this index existed keeps its page's date and has no recorded origin.
@@ -157,10 +167,9 @@ export function memoryProvenance(index: unknown): MemoryProvenance | undefined {
   return { uploads, firstSaved };
 }
 
-/** About 2,000 tokens. One reads memory.md on every message, so details live on topic pages. */
-export const MEMORY_INDEX_MAX_BYTES = 8_000;
-/** Trimmed below the limit, so the next few saves move nothing. */
-const MEMORY_INDEX_TARGET_BYTES = 6_000;
+export const MEMORY_INDEX_MAX_TOKENS = 2_000;
+/** One unit per UTF-8 byte bounds byte-based tokenizers without a local model vocabulary. */
+export const MEMORY_INDEX_MAX_BYTES = MEMORY_INDEX_MAX_TOKENS;
 const MORE_FACTS = { slug: "more-facts", title: "More facts", folder: "notes" as const,
   body: "# More facts\n\n## Facts\n\n## Preferences\n\n## Commitments" };
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
@@ -171,57 +180,127 @@ const bytesOf = (text: string) => new TextEncoder().encode(text).length;
  * wrote by hand never moves, and the document is returned as it was unless every
  * line is still in it.
  */
-export function fitMemoryIndex(markdown: string, now?: Date): { markdown: string; changedPages: string[] } {
+export function fitMemoryIndex(markdown: string, now?: Date, previousMarkdown?: string,
+  countTokens?: (body: string) => number): { markdown: string; changedPages: string[] } {
   const unchanged = { markdown, changedPages: [] };
   const parsed = parseMemoryV2(markdown);
   const memory = parsed.ok ? parsed.pages.find((page) => page.slug === "memory") : undefined;
-  if (!parsed.ok || !memory || memory.owner || bytesOf(memory.body) <= MEMORY_INDEX_MAX_BYTES) return unchanged;
+  if (!parsed.ok || !memory || memory.owner) return unchanged;
+  const fits = (body: string) => {
+    const count = countTokens?.(body);
+    return count !== undefined && Number.isSafeInteger(count) && count > 0
+      ? count <= MEMORY_INDEX_MAX_TOKENS : bytesOf(body) <= MEMORY_INDEX_MAX_BYTES;
+  };
+  const oversized = !fits(memory.body);
+  // During capture route new preferences even in a short index. Leave every
+  // existing line alone unless the index actually needs compaction.
+  const previous = previousMarkdown ? parseMemoryV2(previousMarkdown) : null;
+  const existing = previous?.ok ? new Set(previous.pages.flatMap(page => pageStatements(page.body)).map(factKeyOf)) : null;
+  if (!oversized && !existing) return unchanged;
 
   const lines = memory.body.split("\n");
   const facts: { from: number; to: number; heading: string | null; text: string; order: number }[] = [];
   let heading: string | null = null;
-  let fenced = false;
+  let fence = "";
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at]!;
-    if (/^ {0,3}(?:```|~~~)/.test(line)) { fenced = !fenced; continue; }
-    if (fenced) continue;
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (delimiter) {
+      const marker = delimiter[1]!;
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence) && !delimiter[2]!.trim()) fence = "";
+      continue;
+    }
+    if (fence) continue;
     if (/^#{1,6}\s/.test(line)) { heading = line.trim(); continue; }
     if (!/^[-*+]\s+\S/.test(line)) continue;
     // A fact takes the indented lines under it along.
     let to = at + 1;
-    while (to < lines.length && /^\s+\S/.test(lines[to]!)) to += 1;
+    while (to < lines.length && /^\s+\S/.test(lines[to]!) && !/^ {1,3}(?:`{3,}|~{3,})/.test(lines[to]!)) to += 1;
     const text = lines.slice(at, to).join("\n");
     facts.push({ from: at, to, heading, text,
       order: preferenceTopicFor(text) ? 0 : /commitment/i.test(heading ?? "") ? 2 : 1 });
     at = to - 1;
   }
 
-  let pages = parsed.pages;
-  let size = bytesOf(memory.body);
-  const gone = new Set<number>();
-  const touched = new Set<string>();
-  for (const fact of [...facts].sort((a, b) => a.order - b.order)) {
-    if (size <= MEMORY_INDEX_TARGET_BYTES) break;
+  if (fence) return unchanged;
+
+  // Reserve destinations before choosing which facts can safely leave the index.
+  const destinations = new Map(parsed.pages.map(page => [page.slug, page]));
+  const moves = facts.sort((a, b) => a.order - b.order).flatMap(fact => {
     const topic = preferenceTopicFor(fact.text);
-    // The new page has only these sections; a fact from any other one is a plain fact.
-    const section = MORE_FACTS.body.includes(`${fact.heading}\n`) || fact.heading === "## Commitments" ? fact.heading : "## Facts";
+    const fresh = Boolean(topic && existing && !existing.has(factKeyOf(fact.text.split("\n")[0]!)));
+    if (!fresh && !oversized) return [];
     const place = topic ? { ...topic, folder: "preferences" as const, body: `# ${topic.title}` } : MORE_FACTS;
-    if (!pages.some((page) => page.slug === place.slug)) {
-      if (pages.length >= MEMORY_V2_MAX_PAGES) continue;
-      pages = [...pages, { ...place, updated: null, owner: false }];
+    const destination = destinations.get(place.slug);
+    if (destination?.owner || (destination && destination.folder !== place.folder)) return [];
+    if (!destination) {
+      if (destinations.size >= MEMORY_V2_MAX_PAGES) return [];
+      destinations.set(place.slug, { ...place, updated: null, owner: false });
     }
-    pages = pages.map((page) => page.slug === place.slug
-      ? { ...page, body: insertMemoryV2Lines(page.body, [{ heading: topic ? null : section, text: fact.text }]) } : page);
-    for (let at = fact.from; at < fact.to; at += 1) gone.add(at);
-    size -= bytesOf(fact.text) + 1;
-    touched.add(place.slug);
+    const section = fact.heading === "## Preferences" || fact.heading === "## Commitments" ? fact.heading : "## Facts";
+    return [{ ...fact, fresh, slug: place.slug, heading: topic ? null : section }];
+  });
+  if (!moves.length) return unchanged;
+
+  // Token boundaries change across edits. Count whole candidate bodies, never subtract fact counts.
+  const remaining = (prefix: number) => {
+    const gone = new Set<number>();
+    const links = new Set<string>();
+    moves.forEach(({ from, to, fresh, slug }, i) => {
+      if (!fresh && i >= prefix) return;
+      for (let at = from; at < to; at += 1) gone.add(at);
+      links.add(`[[${slug}]]`);
+    });
+    const body = lines.filter((_, at) => !gone.has(at)).join("\n").trim();
+    const missing = [...links].filter(link => !body.includes(link));
+    return [body, ...missing].filter(Boolean).join("\n\n");
+  };
+  let low = 0;
+  let high = oversized ? moves.length : 0;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (fits(remaining(middle))) high = middle;
+    else low = middle + 1;
   }
-  if (!touched.size) return unchanged;
-  const kept = lines.filter((_, at) => !gone.has(at)).join("\n");
+  const kept = remaining(low);
+  if (!fits(kept)) return unchanged;
+
+  // Batch insertions by section so large imports do not repeatedly rewrite a growing page.
+  const additions = new Map<string, Map<string | null, string[]>>();
+  moves.forEach(({ fresh, slug, heading, text }, i) => {
+    if (!fresh && i >= low) return;
+    const sections = additions.get(slug) ?? new Map<string | null, string[]>();
+    const entries = sections.get(heading) ?? [];
+    entries.push(text);
+    sections.set(heading, entries);
+    additions.set(slug, sections);
+  });
+  const pages = parsed.pages.slice();
+  for (const [slug, sections] of additions) {
+    const page = destinations.get(slug)!;
+    const body = insertMemoryV2Lines(page.body, Array.from(sections, ([heading, entries]) => ({ heading, text: entries.join("\n") })));
+    const index = pages.indexOf(page);
+    pages[index < 0 ? pages.length : index] = { ...page, body };
+  }
   const next = stampMemoryV2(markdown, serializeMemoryV2(pages.map((page) => page.slug === "memory" ? { ...page, body: kept } : page)), now);
-  const saved = new Set(next.split("\n").map((line) => line.trim()));
-  const complete = parsed.pages.every((page) => page.body.split("\n").every((line) => saved.has(line.trim())));
-  return complete && next.length <= MEMORY_V2_MAX_CHARS ? { markdown: next, changedPages: ["memory", ...touched] } : unchanged;
+  const saved = parseMemoryV2(next);
+  if (!saved.ok || next.length > MEMORY_V2_MAX_CHARS) return unchanged;
+  const orientation = saved.pages.find(page => page.slug === "memory");
+  if (!orientation || !fits(orientation.body)) return unchanged;
+  const counts = new Map<string, number>();
+  for (const page of saved.pages) {
+    for (const line of page.body.split("\n")) counts.set(line, (counts.get(line) ?? 0) + 1);
+  }
+  for (const page of parsed.pages) {
+    for (const line of page.body.split("\n")) {
+      if (!line.trim()) continue;
+      const left = counts.get(line);
+      if (!left) return unchanged;
+      counts.set(line, left - 1);
+    }
+  }
+  return { markdown: next, changedPages: ["memory", ...additions.keys()] };
 }
 
 /** Where a lasting preference belongs. A closed list, so pages do not multiply. Health stays where it was. */

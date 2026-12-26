@@ -20,6 +20,7 @@ from api.routes.one.pod_turn import (
     _resolve_owner_target,
 )
 from api.routes.one.pod_turn_target import owner_ai_refusal
+from hushh_mcp.one_adk.memory_telemetry import record_memory_event
 from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
 from hushh_mcp.services.chat_memory_manager import (
     RewriteMemoryRequest,
@@ -111,9 +112,22 @@ async def rewrite_memory(
         model = _owner_model()
         if _selection() != selected or ai_selection_revision() != revision:
             raise HTTPException(409, detail={"code": "OWNER_AI_SELECTION_CHANGED"})
+        started = time.perf_counter()
+
+        def observe(outcome: str) -> None:
+            record_memory_event(
+                "memory_autowriter",
+                outcome,
+                len(body.messages),
+                round((time.perf_counter() - started) * 1000),
+                provider=model.provider,
+                model=model.model,
+            )
+
         try:
             result = await rewrite_chat_memory(body, model=model)
         except Exception as exc:
+            observe("error")
             # The type only: a provider's text can contain private input.
             logger.warning(
                 "pod_memory.rewrite_failed error=%s", type(exc.__cause__ or exc).__name__
@@ -130,6 +144,7 @@ async def rewrite_memory(
         await authority.require_held()
         if _selection() != selected or ai_selection_revision() != revision:
             raise HTTPException(409, detail={"code": "OWNER_AI_SELECTION_CHANGED"})
+        observe("prepared")
         return JSONResponse(result.model_dump(), headers={"Cache-Control": "private, no-store"})
 
 

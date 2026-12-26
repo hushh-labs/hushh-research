@@ -412,7 +412,9 @@ class PodMemoryStore:
     ) -> Optional[SealedMemory]:
         """Seal a record without making it searchable before its durable commit."""
         text = (text or "").strip()
-        if not text:
+        from hushh_mcp.services.pod_memory_document import contains_memory_credential
+
+        if not text or contains_memory_credential(text):
             return None
         rec = SealedMemory(
             memory_id=hashlib.sha256(
@@ -1044,7 +1046,32 @@ def build_pod_memory_service(
             ``sourced`` says the review traced the action it claims to a receipt or the owner.
             """
             await self._ensure_hydrated()
+            from hushh_mcp.services.pod_memory_document import contains_memory_credential
+
+            if contains_memory_credential(text):
+                if review_seq is not None:
+                    # A reviewed proposal also feeds the optional Wiki mirror.
+                    raise PodMemoryError("credential refused from review")
+                return None
             fact = str(text or "").strip()[:MEMORY_FACT_MAX_CHARS]
+            if review_seq is not None and self.log is not None and fact:
+                from hushh_mcp.services.pod_memory_document import append_reviewed_memory_fact
+                from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+                owner = pod_owner_user_id()
+                if not owner and getattr(self.log, "object_store", None) is not None:
+                    from hushh_mcp.services.pod_memory_document import MEMORY_DOCUMENT_KEY
+
+                    await self._require_open_log()
+                    raw, _ = await self.log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
+                    if raw is not None:
+                        raise PodMemoryError("owner unavailable for document review")
+                if owner:
+                    claim = await append_reviewed_memory_fact(
+                        self.log, hushh_id=hushh_id, owner_user_id=owner, fact=fact
+                    )
+                    if claim:
+                        return claim
             rec = store.prepare(
                 text=fact,
                 author=author,
@@ -1078,6 +1105,13 @@ def build_pod_memory_service(
             old_memory_id = str(old_memory_id or "").strip()
             if old_memory_id not in store._by_id or store.is_dead(old_memory_id):
                 raise PodMemoryError("cannot supersede a memory this pod does not hold")
+            from hushh_mcp.services.pod_memory_document import contains_memory_credential
+
+            if contains_memory_credential(text):
+                if review_seq is not None:
+                    # A reviewed proposal also feeds the optional Wiki mirror.
+                    raise PodMemoryError("credential refused from review")
+                return None
             fact = str(text or "").strip()[:MEMORY_FACT_MAX_CHARS]
             rec = store.prepare(
                 text=fact,
@@ -1383,7 +1417,13 @@ def build_pod_memory_service(
                 list(getattr(session, "events", None) or []), owner=pod_owner_user_id() or user_id
             )
             receipts = receipt_turns(said)
-            lasting = lasting_events(said)
+            from hushh_mcp.services.pod_memory_document import contains_memory_credential
+
+            lasting = [
+                event
+                for event in lasting_events(said)
+                if not contains_memory_credential(_content_text(getattr(event, "content", None)))
+            ]
             if len(lasting) < len(said):
                 session = copy.copy(session)
                 session.events = lasting

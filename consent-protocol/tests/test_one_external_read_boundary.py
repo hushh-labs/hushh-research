@@ -1604,10 +1604,15 @@ async def test_receipt_questions_run_the_real_one_email_path_and_never_read_gmai
         await runner.close()
 
 
-@pytest.mark.parametrize("draft", ["propose_goal_plan", "propose_pod_schedule"])
-def test_dev_reviewable_draft_admits_only_exact_tool_after_connector_read(monkeypatch, draft):
+@pytest.mark.parametrize(
+    "draft", ["propose_goal_plan", "propose_pod_schedule", "review_saved_goal_workspace"]
+)
+def test_reviewable_draft_admits_only_exact_tool_after_connector_read(monkeypatch, draft):
     from hushh_mcp.one_adk.external_read_boundary import STATE_PROBE_UNTRUSTED
-    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        propose_goal_plan,
+        review_saved_goal_workspace,
+    )
     from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
 
     context = SimpleNamespace(
@@ -1618,9 +1623,8 @@ def test_dev_reviewable_draft_admits_only_exact_tool_after_connector_read(monkey
             STATE_EXTERNAL_READ_CONTINUATION: "read",
         },
     )
-    exact = FunctionTool(
-        propose_goal_plan if draft == "propose_goal_plan" else propose_pod_schedule
-    )
+    tools = (propose_goal_plan, propose_pod_schedule, review_saved_goal_workspace)
+    exact = FunctionTool(next(tool for tool in tools if tool.__name__ == draft))
 
     def same_name():
         raise AssertionError("Never executed")
@@ -1634,7 +1638,31 @@ def test_dev_reviewable_draft_admits_only_exact_tool_after_connector_read(monkey
     context.state.pop(STATE_PROBE_UNTRUSTED)
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert before_external_read_tool(exact, {}, context) is None
+    monkeypatch.setenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", "0")
     assert before_external_read_tool(exact, {}, context)["status"] == "blocked"
+
+
+def test_a_step_finished_according_to_mail_is_offered_and_never_marked_done(monkeypatch):
+    """Outside text can only prompt the owner's card. The silent path stays shut."""
+    from hushh_mcp.one_adk.goal_plan_proposal import review_saved_goal_workspace
+    from hushh_mcp.one_adk.tasks_feed_tools import complete_task
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    state = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    context = SimpleNamespace(invocation_id="read", state=state)
+    args = {"target": "task", "intent": "complete", "query": "Book the venue"}
+    asked = review_saved_goal_workspace(**args, tool_context=context)
+    assert asked["workspace"]["runs_now"] is True
+
+    state.update({STATE_EXTERNAL_READ: "read", STATE_EXTERNAL_READ_CONTINUATION: "read"})
+    review = FunctionTool(review_saved_goal_workspace)
+    assert before_external_read_tool(review, args, context) is None
+    offered = review_saved_goal_workspace(**args, tool_context=context)
+    assert offered["status"] == "workspace_requested"
+    assert not offered["workspace"].get("runs_now")
+    blocked = before_external_read_tool(FunctionTool(complete_task), {"task_id": "t"}, context)
+    assert blocked["status"] == "blocked"
 
 
 def test_calendar_invitation_continuation_admits_only_exact_client_review_tool():

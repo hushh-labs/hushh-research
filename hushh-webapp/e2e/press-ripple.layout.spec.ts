@@ -385,3 +385,31 @@ test("reduced motion swaps the ripple for an opacity-only press layer", async ({
   // Released: the layer is gone again.
   await expect(page.locator("[data-ripple-flat][data-pressed]")).toHaveCount(0);
 });
+
+test("compact tabs stay 32px tall and take taps across 44px on touch screens only", async ({ browser, browserName }) => {
+  test.skip(browserName === "firefox", "Playwright cannot emulate a touch phone in Firefox");
+  for (const touch of [true, false]) {
+    const context = await browser.newContext({ hasTouch: touch, isMobile: touch });
+    const page = await context.newPage();
+    await openFixture(page, "reduce");
+    const strip = page.getByRole("tablist", { name: "Compact lanes" });
+    await strip.scrollIntoViewIfNeeded();
+    expect((await strip.boundingBox())!.height).toBe(32);
+    const tab = strip.getByRole("tab", { name: "Circles" });
+    // How far above and below its own centre the tab still answers.
+    const reach = await tab.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const x = box.x + box.width / 2;
+      const middle = box.y + box.height / 2;
+      const answers = (offset: number) => element.contains(document.elementFromPoint(x, middle + offset));
+      return { inside: answers(-21) && answers(21), beyond: answers(-24) || answers(24) };
+    });
+    expect(reach).toEqual({ inside: touch, beyond: false });
+    if (touch) {
+      const box = (await tab.boundingBox())!;
+      await page.touchscreen.tap(box.x + box.width / 2, box.y - 6);
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+    }
+    await context.close();
+  }
+});

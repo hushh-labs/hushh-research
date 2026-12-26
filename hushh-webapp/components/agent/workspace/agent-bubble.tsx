@@ -649,7 +649,8 @@ export const AgentBubble = memo(function AgentBubble({
     !isUser &&
     !message.ephemeral &&
     !isStreaming &&
-    visibleAssistantText.trim().length > 0;
+    // A failed reply often has no words. It can still be deleted in one tap.
+    (visibleAssistantText.trim().length > 0 || (isError && Boolean(onDeleteMessage)));
   // One receives the full guarded request; the owner reads the short form.
   const userMessageText = isUser ? incomingRequestCheckLabel(message.text) ?? message.text : "";
   const showUserActions =
@@ -1618,12 +1619,11 @@ export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: st
   }, [display, text, working, brand, icon]);
   if (!display.text) return null;
   return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    {/* Equal side columns keep the words centered under the name whether or not a mark leads them. */}
-    <span className={`grid min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon || display.working ? <span className="me-1.5 justify-self-end">
+    <span className={`flex min-w-0 items-center gap-1 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
+      {display.brand || display.icon || display.working ? <span className="flex shrink-0">
         {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
       </span> : null}
-      <span className="col-start-2 truncate">{display.text}</span>
+      <span className="truncate">{display.text}</span>
     </span>
   </p>;
 }

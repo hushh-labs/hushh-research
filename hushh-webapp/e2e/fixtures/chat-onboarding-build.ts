@@ -9,10 +9,36 @@ async function buildScript(root: string, outDir: string) {
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
   const candidates = new Set<string>();
+  const boundary = path.join(root, "e2e/fixtures/onboarding-name-boundaries.ts");
+  const stubbed = [
+    "@/hooks/use-auth",
+    "@/lib/firebase/config",
+    "@/lib/firebase/auth-context",
+    "@/lib/firebase",
+    "@/lib/services/auth-service",
+    "@/lib/vault/vault-context",
+    "@/lib/services/pre-vault-user-state-service",
+    "@/lib/pkm/use-live-mirror-view",
+    "@/lib/capacitor/native-navigation",
+    "@/lib/services/personal-knowledge-model-service",
+    "@/lib/services/api-service",
+    "@/lib/services/pkm-upgrade-orchestrator",
+    "@/lib/services/pkm-upgrade-service",
+  ];
   await build({
     configFile: false,
     logLevel: "error",
     plugins: [
+      {
+        name: "relative-boundaries",
+        resolveId(source, importer) {
+          if (!importer || !source.startsWith(".")) return;
+          const candidate = path.resolve(path.dirname(importer), source).replace(/\.(tsx?|jsx?)$/, "");
+          if (stubbed.some((value) => value.startsWith("@/") && path.join(root, value.slice(2)) === candidate)) {
+            return boundary;
+          }
+        },
+      },
       {
         name: "fixture-css-candidates",
         transform(source, id) {
@@ -24,12 +50,10 @@ async function buildScript(root: string, outDir: string) {
     ],
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
-      ...["@/hooks/use-auth", "@/lib/vault/vault-context", "@/lib/services/pre-vault-user-state-service",
-        "@/lib/pkm/use-live-mirror-view", "@/lib/capacitor/native-navigation",
-        "@/lib/services/personal-knowledge-model-service", "@/lib/services/api-service",
-        "@/lib/services/pkm-upgrade-orchestrator", "@/lib/services/pkm-upgrade-service"].map(find => ({
-          find, replacement: path.join(root, "e2e/fixtures/onboarding-name-boundaries.ts"),
-        })),
+      ...stubbed.map((find) => ({
+        find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
+        replacement: boundary,
+      })),
       { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {

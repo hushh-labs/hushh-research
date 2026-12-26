@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hushh_mcp.one_adk.action_lifecycle import Line, judged
+from hushh_mcp.services.pod_memory_document import contains_memory_credential
 from hushh_mcp.services.pod_memory_service import (
     MEMORY_FACT_MAX_CHARS,
     MEMORY_REVIEW_MAX_OPS,
@@ -95,7 +96,13 @@ class MemoryReviewSink:
     def _cap_reached(self) -> bool:
         return bool(self.op_count >= MEMORY_REVIEW_MAX_OPS)
 
-    def _claims_action(self, text: str) -> dict[str, Any] | None:
+    def _validate_fact(self, text: str) -> dict[str, Any] | None:
+        if not text:
+            return self._refuse("empty_fact")
+        if len(text) > MEMORY_FACT_MAX_CHARS:
+            return self._refuse("fact_too_long")
+        if contains_memory_credential(text):
+            return self._refuse("credential_refused")
         verdict = judged(text, author=None, curated=True, lines=lambda _claim: self.lines)
         if verdict == "sourced":
             self.sourced.add(text)
@@ -112,11 +119,7 @@ class MemoryReviewSink:
 
     def remember(self, fact: str) -> dict[str, Any]:
         text = self._clean_fact(fact)
-        if not text:
-            return self._refuse("empty_fact")
-        if len(text) > MEMORY_FACT_MAX_CHARS:
-            return self._refuse("fact_too_long")
-        if refusal := self._claims_action(text):
+        if refusal := self._validate_fact(text):
             return refusal
         if self._cap_reached():
             return self._refuse("op_cap_reached")
@@ -128,11 +131,7 @@ class MemoryReviewSink:
         text = self._clean_fact(fact)
         if old not in self.known_ids:
             return self._refuse("unknown_memory_id")
-        if not text:
-            return self._refuse("empty_fact")
-        if len(text) > MEMORY_FACT_MAX_CHARS:
-            return self._refuse("fact_too_long")
-        if refusal := self._claims_action(text):
+        if refusal := self._validate_fact(text):
             return refusal
         if self._cap_reached():
             return self._refuse("op_cap_reached")
@@ -155,13 +154,9 @@ class MemoryReviewSink:
     def propose_pkm_fact(self, domain: str, fact: str) -> dict[str, Any]:
         text = self._clean_fact(fact)
         name = "".join(ch for ch in str(domain or "").strip().lower() if ch.isalnum() or ch in "_-")
-        if not name or len(name) > _DOMAIN_MAX_CHARS:
+        if not name or len(name) > _DOMAIN_MAX_CHARS or contains_memory_credential(domain):
             return self._refuse("invalid_domain")
-        if not text:
-            return self._refuse("empty_fact")
-        if len(text) > MEMORY_FACT_MAX_CHARS:
-            return self._refuse("fact_too_long")
-        if refusal := self._claims_action(text):
+        if refusal := self._validate_fact(text):
             return refusal
         if self._cap_reached():
             return self._refuse("op_cap_reached")

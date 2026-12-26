@@ -225,7 +225,13 @@ it("writes the memory copy only from the owner's app session", async () => {
   await expect(ownerPodRequest("memory/document", { method: "GET" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
   expect(fetch).not.toHaveBeenCalled();
   await put();
+  const exchange = (flag: string) => ownerPodRequest(`memory/document?pending_facts=${flag}`, { method: "PUT", body: "{}" }, ports);
+  await expect(exchange("1")).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  connection.session.scopes.push("pkm.read");
+  await expect(exchange("1&pending_facts=0")).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
   expect(fetch).toHaveBeenCalledOnce();
+  await exchange("1");
+  expect(fetch.mock.calls[1]?.[0]).toContain("memory/document?pending_facts=1");
 });
 
 it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the original app scope", async () => {

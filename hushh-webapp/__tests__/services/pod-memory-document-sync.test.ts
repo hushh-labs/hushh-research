@@ -210,3 +210,33 @@ describe("the sandbox's copy of memory.md", () => {
     }
   });
 });
+
+describe("reviewed Pod additions", () => {
+  const copy = { userId: "owner", markdown: "one", updatedAt: null };
+  const response = (pendingFacts: unknown, stored = true) => Response.json({ stored, pendingFacts });
+
+  it("requests the protected response only on explicit exchanges, including an unchanged wake", async () => {
+    const exchange = vi.fn(async () => {});
+    ownerPodRequest.mockImplementation(async () => response(["Likes tea"]));
+    await syncMemoryDocumentToPod(copy);
+    await syncMemoryDocumentToPod({ ...copy, exchange });
+    await syncMemoryDocumentToPod({ ...copy, exchange: false });
+    expect(ownerPodRequest.mock.calls.map(([path]) => path)).toEqual([
+      "memory/document", "memory/document?pending_facts=1", "memory/document?pending_facts=0",
+    ]);
+    expect(exchange).toHaveBeenCalledExactlyOnceWith(["Likes tea"]);
+    expect(sent().every(([, , body]) => Object.keys(body).sort().join() === "markdown,updatedAt")).toBe(true);
+  });
+
+  it("does not consume a stale, malformed, oversized or previous-unlock response", async () => {
+    const exchange = vi.fn(async () => {});
+    for (const answer of [response(["stale"], false), response([{}]), response(["x".repeat(1025)]),
+      response(Array(129).fill("over limit"))]) {
+      ownerPodRequest.mockResolvedValueOnce(answer);
+      await syncMemoryDocumentToPod({ ...copy, exchange });
+    }
+    ownerPodRequest.mockImplementationOnce(async () => { session.epoch++; return response(["late"]); });
+    await expect(syncMemoryDocumentToPod({ ...copy, exchange })).resolves.toBe(false);
+    expect(exchange).not.toHaveBeenCalled();
+  });
+});

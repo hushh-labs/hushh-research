@@ -154,7 +154,7 @@ for (const { width, height, dark } of [
     const tabs = page.getByRole("tablist", { name: "Message lanes" });
     const people = tabs.getByRole("tab", { name: "People 0" });
     await expect(people).toHaveAttribute("aria-selected", "true");
-    await expect(tabs).toHaveCSS("height", "32px");
+    await expect(tabs).toHaveCSS("height", "36px");
     await expect(people).toHaveCSS("font-size", "13px");
     await expect(people).toHaveCSS("font-weight", "500");
     if (!dark) {

@@ -186,6 +186,8 @@ export function SegmentedTabs({
                         : "min-h-8 rounded-[8px] px-3 py-1.5 text-[13px] sm:px-3.5",
                 isCompact && cn(
                   "border-transparent",
+                  // The strip stays 32px tall. On touch screens each 28px tab takes taps 8px beyond its border, for 44px.
+                  "overflow-visible [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[9px] [@media(pointer:coarse)]:after:content-['']",
                   isActive ? "text-[color:var(--app-label)]" : "text-[color:var(--app-secondary-label)]",
                   isActive && !usesSlidingIndicator && "bg-[color:var(--app-card-surface-default-solid)] dark:bg-white/[0.13]",
                 ),

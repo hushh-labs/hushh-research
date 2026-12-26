@@ -1,7 +1,6 @@
-import { GeminiLogo } from "@/components/brand/gemini-logo";
 import { MicrosoftAzureLogo } from "@/components/brand/microsoft-azure-logo";
 import { OpenAiLogo } from "@/components/brand/openai-logo";
-import { Cpu } from "@/components/icons";
+import { Cloud, Cpu } from "@/components/icons";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
 import { cn } from "@/lib/utils";
 
@@ -61,7 +60,7 @@ export function formatOwnerModelDisplayLabel(
   return `${provider} · ${trimmed}`;
 }
 
-/** Official theme-adaptive monochrome provider emblem for header model controls. */
+/** Decorative mark for the model provider. The label carries the provider name. */
 export function OneModelProviderIcon({
   providerKey,
   modelId,
@@ -79,7 +78,7 @@ export function OneModelProviderIcon({
   );
 
   if (provider === "gemini" || /^gemini(?:[-_ ]|$)/.test(model)) {
-    return <GeminiLogo tone="brand" decorative className={markClass} />;
+    return <Cloud aria-hidden="true" className={markClass} />;
   }
   if (provider === "azure_openai" || provider === "azure") {
     return <MicrosoftAzureLogo tone="brand" decorative className={markClass} />;

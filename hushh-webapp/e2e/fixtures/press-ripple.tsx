@@ -20,6 +20,7 @@ import authStyles from "../../components/onboarding/AuthStepLight.module.css";
 import { AppleIcon, GoogleIcon } from "../../packages/morphy/src/ui/social-icons";
 import { Button as StockButton } from "../../components/ui/button";
 import { Button as MorphyButton } from "../../packages/morphy/src/ui/button";
+import { SegmentedTabs } from "../../packages/morphy/src/ui/segmented-tabs";
 import {
   LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME,
   LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME,
@@ -41,6 +42,7 @@ function LegacyChip() {
 
 function Fixture() {
   const [locationActionCount, setLocationActionCount] = useState(0);
+  const [lane, setLane] = useState("people");
   return (
     <main className="flex flex-col items-start gap-4 p-4" data-testid="press-ripple">
       <StockButton>Stock action</StockButton>
@@ -84,6 +86,8 @@ function Fixture() {
       <output data-testid="location-action-count">{locationActionCount}</output>
       <StockButton variant="text" size="compact">Refresh results</StockButton>
       <LegacyChip />
+      <SegmentedTabs variant="compact" ariaLabel="Compact lanes" value={lane} onValueChange={setLane}
+        options={[{ value: "people", label: "People", badge: 2 }, { value: "circles", label: "Circles" }]} />
     </main>
   );
 }

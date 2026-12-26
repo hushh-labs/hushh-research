@@ -134,7 +134,7 @@ function handleArrowKeyNavigation(event: KeyboardEvent<HTMLElement>) {
 const CHIP_CLASS =
   "inline-flex min-h-11 max-w-full items-center rounded-[12px] border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-4 py-2.5 text-left text-sm font-medium leading-5 text-foreground shadow-[var(--app-glass-shadow)] transition-colors duration-150 hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 active:opacity-85 disabled:pointer-events-none disabled:opacity-60";
 const QUIET_CHIP_CLASS =
-  "inline-flex min-h-9 items-center rounded-[10px] px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 disabled:pointer-events-none disabled:opacity-60";
+  "inline-flex min-h-11 items-center rounded-[10px] px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 disabled:pointer-events-none disabled:opacity-60";
 
 function OnboardingNameA2uiCard({
   chips,
@@ -398,6 +398,10 @@ export function ChatOnboardingChips({
     }
   }, [autoFocus]);
 
+  const isFocusGrid = chips.some((chip) => chip.id.startsWith("focus_"));
+  const primaryChips = chips.filter((chip) => chip.id !== "skip" && chip.id !== "dont_save");
+  const quietChips = chips.filter((chip) => chip.id === "skip" || chip.id === "dont_save");
+
   return (
     <div
       ref={group}
@@ -405,10 +409,13 @@ export function ChatOnboardingChips({
       aria-label={label}
       data-testid="chat-onboarding-chips"
       onKeyDown={handleArrowKeyNavigation}
-      className="mt-2 flex flex-wrap gap-2 px-1"
+      className={cn(
+        "mt-2 gap-2 px-1",
+        isFocusGrid ? "grid w-full grid-cols-3 sm:flex sm:flex-wrap" : "flex flex-wrap",
+      )}
     >
       {action}
-      {chips.map((chip) => (
+      {primaryChips.map((chip) => (
         <button
           key={chip.id}
           type="button"
@@ -416,12 +423,29 @@ export function ChatOnboardingChips({
           data-chip-id={chip.id}
           onClick={() => onChip(chip.id)}
           className={cn(
-            chip.id === "skip" || chip.id === "dont_save" ? QUIET_CHIP_CLASS : CHIP_CLASS,
+            CHIP_CLASS,
+            isFocusGrid && "w-full justify-center px-2 sm:w-auto sm:justify-start sm:px-4",
           )}
         >
           {chip.label}
         </button>
       ))}
+      {quietChips.length > 0 ? (
+        <div className={cn("flex flex-wrap gap-2", isFocusGrid ? "col-span-3 sm:basis-full" : "basis-full")}>
+          {quietChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              disabled={disabled}
+              data-chip-id={chip.id}
+              onClick={() => onChip(chip.id)}
+              className={QUIET_CHIP_CLASS}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

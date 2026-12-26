@@ -1,10 +1,11 @@
 "use client";
 
-import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { forwardRef, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Cpu, Send, StopSquare } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { BOTTOM_CHROME_COLUMN_CLASSNAME } from "@/components/app-ui/bottom-chrome-column";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { useComposerFieldSize } from "@/components/agent/composer-layout";
 import { useAgentDockHost } from "@/components/agent/agent-dock";
 import {
   buildPuppyTurnPromptWithAttachments,
@@ -30,12 +31,12 @@ export function PuppyControlRibbon({ children, accessory }: {
 export const PUPPY_MACHINE_LABEL = "This machine";
 
 export const PuppyMachineTrigger = forwardRef<HTMLButtonElement, ComponentProps<typeof ShellActionSurface>>(
-  function PuppyMachineTrigger(props, ref) {
+  function PuppyMachineTrigger({ children = PUPPY_MACHINE_LABEL, ...props }, ref) {
     return (
       <ShellActionSurface {...props} ref={ref} type="button" variant="pill"
         title="Resources and scheduled work" className="h-11 px-2.5 text-xs font-medium sm:px-3">
         <Cpu className="size-3.5 shrink-0" aria-hidden />
-        {PUPPY_MACHINE_LABEL}
+        {children}
       </ShellActionSurface>
     );
   },
@@ -46,6 +47,7 @@ export function PuppyComposer({
   busy,
   stopping,
   disabled,
+  placeholder = "Message Puppy One",
   onSend,
   onStop,
   embedded = false,
@@ -57,6 +59,7 @@ export function PuppyComposer({
   busy: boolean;
   stopping: boolean;
   disabled: boolean;
+  placeholder?: string;
   onSend: (message: string) => void;
   onStop: () => void;
   embedded?: boolean;
@@ -71,13 +74,7 @@ export function PuppyComposer({
   const editor = useRef<HTMLTextAreaElement>(null);
   const dockHost = useAgentDockHost();
   const hasReferences = referenceAttachments.length > 0;
-  useLayoutEffect(() => {
-    const field = editor.current;
-    if (!field) return;
-    field.style.height = "0px";
-    const ceiling = Number.parseFloat(getComputedStyle(field).maxHeight);
-    field.style.height = `${Math.max(44, Math.min(field.scrollHeight, Number.isFinite(ceiling) ? ceiling : 160))}px`;
-  }, [draft, dockHost]);
+  useComposerFieldSize(editor, dockHost, active, draft, placeholder);
   const submit = (text = draft) => {
     if (!active || disabled || busy || (!text.trim() && !hasReferences)) return;
     const outbound = buildPuppyTurnPromptWithAttachments(text, referenceAttachments);
@@ -90,7 +87,7 @@ export function PuppyComposer({
   const context = useId();
   useNativeDockPort("text", embedded && active ? {
     projection: { context: `puppy-relay-${context}`, mode: "text", text: draft,
-      placeholder: "Message Puppy One", editorLabel: "Message Puppy",
+      placeholder, editorLabel: "Message Puppy",
       expanded: false, editable: !disabled, sendEnabled: !disabled && !busy && (!!draft.trim() || hasReferences),
       micEnabled: false, cancelEnabled: busy && !stopping, recording: false, recordingReady: false,
       supportsHold: false, muted: false, attachmentRevision: 0, editorRevision: editorState.revision, attachments: [] },
@@ -111,8 +108,8 @@ export function PuppyComposer({
               event.preventDefault(); submit(event.currentTarget.value);
             }
           }}
-          rows={1} placeholder="Message Puppy One" aria-label="Message Puppy One"
-          className="agent-chat-composer-field min-w-0 flex-1 resize-none overflow-y-auto overscroll-contain border-0 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60 [overflow-wrap:anywhere]"
+          rows={1} placeholder={placeholder} aria-label="Message Puppy One"
+          className="agent-chat-composer-field [field-sizing:content] min-w-0 flex-1 resize-none overflow-y-auto overscroll-contain border-0 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:placeholder:text-muted-foreground [overflow-wrap:anywhere]"
         />
         <div className="agent-chat-composer-actions flex shrink-0 items-center gap-0.5">
           {leadingControls}

@@ -26,7 +26,6 @@ import { PuppyRemoteModelPicker, type PuppyMachineState } from "@/components/age
 import type { PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { puppyMachineNoun } from "@/lib/agent/puppy-turn-copy";
 import { usePuppyTurn, type PuppyChatModel, type PuppyChatTurn, type SavedPuppyTurn } from "@/lib/agent/use-puppy-turn";
-import { podMemoryConsentPhrase, usePodMemoryConsentWord } from "@/lib/agent/use-pod-memory-consent-word";
 import { pendingRevocations, type PendingRevocation } from "@/lib/services/owner-pod-endpoint";
 import { cn } from "@/lib/utils";
 import { ChatTranscriptRowErrorBoundary } from "@/components/agent/chat-render-error-boundary";
@@ -168,7 +167,6 @@ function PuppyGreeting({ machine, onPick }: { machine: string; onPick: (prompt: 
 export function PrivatePuppyInferencePanel({
   className, pickerHost, modelMenu, onReturnToCloud, saved, initialModel, loadOlder, olderFailed, onBusy,
   conversationId = "puppy-private-relay",
-  accessory,
   composerDisabled = false,
   active = true,
   sharedDock = false,
@@ -187,8 +185,6 @@ export function PrivatePuppyInferencePanel({
   olderFailed?: boolean;
   loadOlder?: (prepend: (older: PuppyChatTurn[]) => void) => Promise<void>;
   onBusy?: (id: string, busy: boolean) => void;
-  /** A control that shares the header row, such as the machine readings sheet. */
-  accessory?: ReactNode;
   composerDisabled?: boolean;
   active?: boolean;
   sharedDock?: boolean;
@@ -218,16 +214,18 @@ export function PrivatePuppyInferencePanel({
   const [machineHost, setMachineHost] = useState<HTMLDivElement | null>(null);
   const inWorkspace = pickerHost !== undefined;
   const retryableId = busy ? null : lastQuestionId(turns);
-  // Re-read the memory grant each time the menu that changes it closes.
-  const [menuCloses, setMenuCloses] = useState(0);
-  const memoryWord = usePodMemoryConsentWord(hushhId, menuCloses);
+  // Mount consent only inside the owner's explicit machine settings. A
+  // missing heartbeat must never take away the ability to revoke a grant.
+  const machineSettings = hushhId
+    ? <PodMemoryConsentRow key={hushhId} hushhId={hushhId} className="border-b-0 px-4" />
+    : null;
 
-  // Only show pairing setup and lock the composer when the link is confirmed
-  // unlinked or revoked; null (initial poll), live, quiet, and unavailable keep
-  // frame-1 greeting and pod wake behavior unchanged.
+  // A quiet computer stays linked. Keep history and settings available,
+  // including revocation, without offering a new turn or pairing flow.
+  const offline = machineState === "quiet";
   const pairingMode =
     link?.state === "unlinked" || link?.state === "revoked" ? link.state : null;
-  const composerLocked = composerDisabled || !active || pairingMode !== null;
+  const composerLocked = composerDisabled || !active || offline || pairingMode !== null;
 
   const connection = usePuppyConnectionCheck(userId ?? null);
   const clearCheckNote = connection.clearNote;
@@ -305,17 +303,15 @@ export function PrivatePuppyInferencePanel({
       {inWorkspace ? (
         active ? <>
           {modelMenu ? <PuppyMenuModels menu={modelMenu} onScreen ready={!composerLocked} {...models} /> : null}
-          {pickerHost ? createPortal(<>
-            <div ref={setMachineHost} className="flex px-3 empty:hidden" />
-            <PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-3" />
-          </>, pickerHost) : null}
+          {pickerHost ? createPortal(
+            <div ref={setMachineHost} className="flex px-3 empty:hidden" />, pickerHost,
+          ) : null}
         </> : null
       ) : (
-        <PuppyControlRibbon accessory={accessory}>
-          <PuppyRemoteModelPicker {...models} active={!composerLocked}
-            footer={<PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-2" />}
-            memoryPhrase={hushhId ? podMemoryConsentPhrase(memoryWord) : undefined}
-            onOpenChange={(open) => { if (!open) setMenuCloses((count) => count + 1); }} />
+        <PuppyControlRibbon accessory={active ? (
+          <PuppyMachineSheet ribbon active={!composerDisabled} settings={machineSettings} />
+        ) : undefined}>
+          <PuppyRemoteModelPicker {...models} active={!composerLocked} />
         </PuppyControlRibbon>
       )}
       <div ref={scroller} data-testid="puppy-transcript" data-puppy-chat-viewport={sharedDock ? "true" : undefined}
@@ -323,7 +319,11 @@ export function PrivatePuppyInferencePanel({
         tabIndex={0} role="region" aria-label="Puppy conversation history"
         className={sharedDock ? CHAT_TRANSCRIPT_CLASSNAME : "min-h-0 flex-1 overflow-y-auto px-1 py-4"}>
         <div ref={column} className={CHAT_COLUMN_CLASSNAME}>
-          {inWorkspace ? <PuppyMachineSheet active={active && !composerDisabled} triggerHost={machineHost} className="contents" /> : null}
+          {inWorkspace ? (
+            <PuppyMachineSheet active={active && !composerDisabled} triggerHost={machineHost} className="contents"
+              settings={machineSettings}
+            />
+          ) : null}
           {loadOlder ? <button type="button" className="self-center py-2 text-sm" disabled={busy}
             onClick={() => void loadOlder(prepend)}>{olderFailed ? "Couldn’t load earlier messages. Try again" : "Load earlier messages"}</button> : null}
           {turns.length === 0 ? (
@@ -342,6 +342,8 @@ export function PrivatePuppyInferencePanel({
                   className="max-w-md text-sm text-muted-foreground"
                 />
               </div>
+            ) : offline ? (
+              <p className="m-auto px-4 text-center text-sm text-muted-foreground">No saved messages in this chat.</p>
             ) : (
               <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerLocked) void send(prompt); }} />
             )
@@ -392,11 +394,12 @@ export function PrivatePuppyInferencePanel({
           embedded={sharedDock}
           active={active}
           disabled={composerLocked}
+          placeholder={offline ? "Puppy One is offline — viewing saved chats" : undefined}
           busy={busy}
           stopping={stage === "stopping"}
           referenceAttachments={referenceAttachments}
           onClearReferenceAttachments={onClearReferenceAttachments}
-          leadingControls={leadingControls}
+          leadingControls={offline ? undefined : leadingControls}
           onSend={(message) => void send(message)}
           onStop={stopTurn}
         />

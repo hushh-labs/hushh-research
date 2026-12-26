@@ -228,7 +228,9 @@ async function openAndSend() {
   keepUnsent();
   const view = render(workspace());
   await screen.findByTestId("one-email-draft-message");
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Send/ })); });
+  const sendEmail = screen.getByTestId("one-email-draft-send");
+  expect(sendEmail).toHaveAccessibleName(/^Send/);
+  await act(async () => { fireEvent.click(sendEmail); });
   await waitFor(() => expect(card()).toBeNull());
   return view;
 }

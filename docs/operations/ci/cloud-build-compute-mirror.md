@@ -39,6 +39,16 @@ names and pass or fail rules.
    Cloud SQL or KMS.** The lane worker can write CI logs and results.
    Its access to the optional CI image repository is read-only.
 
+## When to use it
+
+1. Run the affected checks on your machine first.
+2. Under normal load, let the free GitHub runners do the work. The organization
+   has 20 Linux slots.
+3. Use Cloud Build when jobs are really waiting: eight queued, or one waiting
+   two minutes. Running jobs and lanes about to start are not a reason.
+4. Do not run `--lane all` as a routine step on an ordinary pull request. Name
+   the one lane you need.
+
 ## The switch
 
 | `CI_COMPUTE_BACKEND` | What happens |
@@ -59,7 +69,7 @@ read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 Use the trusted base policy. With iOS Native selected, auto requires at
 least 24 queued Ubuntu jobs or an oldest wait of 720 seconds. Otherwise
-six queued Ubuntu jobs or a 90-second wait qualifies. Running and projected
+eight queued Ubuntu jobs or a 120-second wait qualifies. Running and projected
 jobs alone cannot trigger a burst. Explicit shadow and cloudbuild modes
 retain their queue overrides.
 
@@ -315,6 +325,19 @@ never start, the deploy workflows cannot run, and TestFlight uploads stop.
 
 Until then, if GitHub Actions is down, follow this section; never bypass the
 required check by hand.
+
+## Lowering the cost of a burst
+
+**Now.** Paid machines start only when jobs are queued. The full clone stays. In
+325 successful builds on 25 and 26 December 2026 the download took 58 seconds
+(median) and the lane itself 797 seconds. A partial clone moved 189 MB instead of 497 MB, but the
+43 test files that read git history took 288 seconds instead of 251, because old
+files were fetched one at a time. Measure again before changing it.
+
+**Proposed, not built.** Interruptible (Spot) runners on Google Kubernetes Engine
+that scale to zero, with a fast local disk and a dependency cache in the same
+network. The [disabled blueprint](gke-spot-arc-nvme-runners.md) creates nothing.
+Its cost and speed have not been measured, and it cannot run most lanes yet.
 
 ## Known gaps
 
