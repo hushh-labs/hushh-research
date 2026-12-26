@@ -67,6 +67,9 @@ export function DirectMessageVoicePlayer({ durationMs, loadAudio }: {
         setPeaks(waveform.peaks);
         pendingObjectUrl = URL.createObjectURL(blob);
         player = new Audio(pendingObjectUrl);
+        // Own the player before playback starts, so leaving or losing the lease can stop it.
+        audio.current = player;
+        url.current = pendingObjectUrl;
         player.onplay = () => { if (!player?.paused) setPlaying(true); };
         player.onpause = () => { if (!player?.paused) return; setPlaying(false); lease.current?.release("playback_paused"); lease.current = null; };
         player.onended = () => {
@@ -83,20 +86,17 @@ export function DirectMessageVoicePlayer({ durationMs, loadAudio }: {
           progress.current?.setAttribute("transform", `scale(${ratio} 1)`);
         };
       }
-      if (generation.current !== current || !lease.current?.isCurrent()) {
-        if (pendingObjectUrl) URL.revokeObjectURL(pendingObjectUrl);
-        return;
-      }
+      if (generation.current !== current || !lease.current?.isCurrent()) return;
       player.playbackRate = currentSpeed.current;
       await player.play();
-      if (!audio.current) {
-        audio.current = player;
-        url.current = pendingObjectUrl;
-        pendingObjectUrl = null;
-      }
     } catch {
-      if (pendingObjectUrl) URL.revokeObjectURL(pendingObjectUrl);
       if (generation.current === current) {
+        if (pendingObjectUrl) {
+          // Drop a player that never started, so the next tap loads the audio again.
+          URL.revokeObjectURL(pendingObjectUrl);
+          audio.current = null;
+          url.current = null;
+        }
         lease.current?.release("playback_failed"); lease.current = null;
         morphyToast.error("This voice message could not be played. Try again.");
       }
