@@ -5,15 +5,13 @@ import { ArrowLeft, Loader2, MapPin, Pencil } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
-import {
-  COMPACT_ONBOARDING_COLUMNS_CLASSNAME,
-  COMPACT_ONBOARDING_INSETS_CLASSNAME,
-} from "./save-location-sheet-layout";
+import { LocationPermissionRecoveryCard } from "../location-permission-recovery-card";
+import { COMPACT_ONBOARDING_INSETS_CLASSNAME } from "./save-location-sheet-layout";
 import { cn } from "@/lib/utils";
 
 export const ONBOARDING_PLACE_TITLE = "Save your first place";
 export const ONBOARDING_PLACE_SUBTITLE =
-  "Pin a familiar place for quick check-ins and trusted sharing.";
+  "Save places like home and work. Then you can share your location and check in with one tap.";
 
 export function OnboardingPlaceScreen({
   map,
@@ -32,6 +30,8 @@ export function OnboardingPlaceScreen({
   error,
   saveFailed,
   locationAccessBlocked,
+  locationBlocked,
+  saveBlockedReason,
   onOpenLocationSettings,
   onBack,
   onRequestLocation,
@@ -54,6 +54,8 @@ export function OnboardingPlaceScreen({
   error: string | null;
   saveFailed: boolean;
   locationAccessBlocked: boolean;
+  locationBlocked?: boolean;
+  saveBlockedReason?: string | null;
   onOpenLocationSettings?: () => void;
   onBack: () => void;
   onRequestLocation?: () => void;
@@ -66,6 +68,7 @@ export function OnboardingPlaceScreen({
     onEditingChange?.(next);
   };
   const addressSummaryId = useId();
+  const isLocationBlocked = Boolean(locationBlocked ?? locationAccessBlocked);
   return (
     <div
       data-testid="one-location-onboarding-place-screen"
@@ -82,10 +85,14 @@ export function OnboardingPlaceScreen({
         <h1 data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
       </header>
       <p data-location-type-role="row-description" className="bg-[color:var(--app-grouped-background)] mb-3 mt-1.5 shrink-0 text-muted-foreground">{ONBOARDING_PLACE_SUBTITLE}</p>
-      <div className={cn(
-        "grid min-h-0 flex-1 grid-rows-[minmax(136px,1fr)_auto] gap-3 md:grid-rows-1",
-        COMPACT_ONBOARDING_COLUMNS_CLASSNAME,
-      )}>
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 grid-cols-1 gap-3",
+          isLocationBlocked && !hasPoint
+            ? "grid-rows-[minmax(76px,auto)_auto]"
+            : "grid-rows-[minmax(136px,1fr)_auto]",
+        )}
+      >
         <div inert={busy && !capturing} className="relative min-h-0 overflow-hidden rounded-[20px]" data-testid="onboarding-place-map">
           {hasPoint ? (
             <>
@@ -98,38 +105,59 @@ export function OnboardingPlaceScreen({
               ) : null}
             </>
           ) : (
-            <div role="status" aria-live="polite" className="flex h-full min-h-0 flex-col items-center justify-center gap-2 rounded-[20px] bg-[color:var(--app-secondary-surface)] px-5 text-center text-muted-foreground">
-              {capturing ? <Loader2 className="h-7 w-7 animate-spin" aria-hidden /> : <MapPin className="h-7 w-7" aria-hidden />}
+            <div
+              role="status"
+              aria-live="polite"
+              className={cn(
+                "flex h-full min-h-0 flex-col items-center justify-center rounded-[20px] bg-[color:var(--app-secondary-surface)] px-5 text-center text-muted-foreground",
+                isLocationBlocked ? "gap-1.5 py-3" : "gap-2",
+              )}
+            >
+              {capturing ? (
+                <Loader2 className={isLocationBlocked ? "h-5 w-5 animate-spin" : "h-7 w-7 animate-spin"} aria-hidden />
+              ) : (
+                <MapPin className={isLocationBlocked ? "h-5 w-5" : "h-7 w-7"} aria-hidden />
+              )}
               <p data-location-type-role="row-description">{capturing ? "Finding your location…" : "Allow location access to find your place."}</p>
             </div>
           )}
         </div>
-        <div className="bg-[color:var(--app-grouped-background)] flex min-h-0 flex-col justify-center gap-2" data-testid="onboarding-place-controls">
+        <div className="bg-[color:var(--app-grouped-background)] flex min-h-0 flex-col gap-2" data-testid="onboarding-place-controls">
           <button
             type="button"
             aria-label="Edit address details"
             aria-describedby={addressSummaryId}
             disabled={busy || saved}
             onClick={() => setEditing(true)}
-            className="flex min-h-[68px] w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2 text-left disabled:opacity-60"
+            className="flex min-h-11 w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2.5 text-left disabled:opacity-60"
           >
             <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
             <span className="min-w-0 flex-1">
-              <span data-location-type-role="row-description" className="block text-muted-foreground">Your place</span>
-              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 min-h-[42px]" title={address}>
-                {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Use your current location")}
+              <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
+              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 leading-snug" title={address}>
+                {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Not found yet")}
               </span>
             </span>
             <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
-          {!saved ? categoryPicker : null}
+          {!saved && hasPoint ? categoryPicker : null}
           {saved ? <p data-location-type-role="row-description" className="text-center text-muted-foreground">Place saved.</p> : null}
-          {error ? <p role="status" data-location-type-role="status" className="text-center text-[color:var(--app-destructive)]">{error}</p> : null}
-          {locationAccessBlocked && (onOpenLocationSettings ? (
-            <button type="button" onClick={onOpenLocationSettings} disabled={busy} className="min-h-11 text-[color:var(--app-accent)]">Open location settings</button>
-          ) : (
-            <p data-location-type-role="helper" className="text-center text-muted-foreground">Allow Location in your browser’s site settings and turn on device Location, then retry.</p>
-          ))}
+          {error ? <p role="status" data-location-type-role="status" className="text-left text-[color:var(--app-destructive)]">{error}</p> : null}
+          {!error && !saved && hasPoint && !canSave && saveBlockedReason ? (
+            <p role="status" data-location-type-role="helper" className="text-left text-one-caption text-muted-foreground">
+              {saveBlockedReason}
+            </p>
+          ) : null}
+          {isLocationBlocked ? (
+            <LocationPermissionRecoveryCard
+              blocked={isLocationBlocked}
+              busy={capturing}
+              compact
+              hideRetryButton={!hasPoint && Boolean(onRequestLocation)}
+              onRetry={() => onRequestLocation?.()}
+              onOpenSettings={onOpenLocationSettings}
+            />
+          ) : null}
           <footer className="shrink-0 pt-1">
             <Button
               type="button"
@@ -138,7 +166,7 @@ export function OnboardingPlaceScreen({
               onClick={!hasPoint ? onRequestLocation : onSave}
               disabled={busy || (!hasPoint && !onRequestLocation) || (hasPoint && !saved && !canSave)}
               aria-busy={busy || undefined}
-              className="mx-auto flex w-full max-w-[244px]"
+              className="mx-auto flex w-full max-w-[244px] rounded-[9px]"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
               {capturing ? "Finding location…" : busy ? "Saving…" : saved ? "Continue" : !hasPoint ? (error ? "Retry location capture" : "Use my location") : saveFailed ? "Try saving again" : "Save & continue"}
@@ -154,7 +182,7 @@ export function OnboardingPlaceScreen({
             type="button"
             size="prominent"
             data-location-type-role="primary-action"
-            className="mx-auto flex min-h-11 w-full max-w-[244px]"
+            className="mx-auto flex min-h-11 w-full max-w-[244px] rounded-[9px]"
             onClick={() => setEditing(false)}
           >
             Done

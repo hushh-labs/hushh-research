@@ -7,7 +7,12 @@ import asyncio
 import base64
 import binascii
 
+from hushh_mcp.services.gmail_message_text import cap_utf8
+
 from .execution_types import (
+    _MAX_BODY_BYTES,
+    _MAX_PAGE_BODY_BYTES,
+    _MIN_PAGE_BODY_BYTES,
     GmailExecutionError,
     _attachment_identifier,
     _identifier,
@@ -15,6 +20,24 @@ from .execution_types import (
     _text,
 )
 from .mime_projection import _message_fields
+
+
+def _share_page_body_budget(messages: list[dict]) -> None:
+    """Shorten clean bodies so one page fits its shared text allowance.
+
+    Every row stays, so the model still sees the whole page's senders and
+    subjects; a shortened body is flagged and reported as partial coverage.
+    """
+    allowance = max(
+        _MIN_PAGE_BODY_BYTES,
+        min(_MAX_BODY_BYTES, _MAX_PAGE_BODY_BYTES // max(1, len(messages))),
+    )
+    for row in messages:
+        body = row.get("body")
+        if not isinstance(body, str):
+            continue
+        row["body"], cut = cap_utf8(body, allowance)
+        row["body_truncated"] = bool(row.get("body_truncated")) or cut
 
 
 class GmailReadOperations:
@@ -79,6 +102,8 @@ class GmailReadOperations:
                 if projected["id"] != identity:
                     raise GmailExecutionError("invalid_provider_response")
                 messages.append(projected)
+            if include_clean_body:
+                _share_page_body_budget(messages)
             cursor = listing.get("nextPageToken")
             if cursor is not None:
                 _text(cursor, 4096)

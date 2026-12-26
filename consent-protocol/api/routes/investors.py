@@ -23,7 +23,7 @@ unauthenticated data ingestion.
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
@@ -49,38 +49,38 @@ _BULK_INVESTOR_MAX: int = 500
 class InvestorSearchResult(BaseModel):
     id: int
     name: str
-    firm: Optional[str]
-    title: Optional[str]
-    investor_type: Optional[str]
-    aum_billions: Optional[float]
-    investment_style: Optional[List[str]]
-    similarity_score: Optional[float]
+    firm: Optional[str] = None
+    title: Optional[str] = None
+    investor_type: Optional[str] = None
+    aum_billions: Optional[float] = None
+    investment_style: Optional[List[str]] = None
+    similarity_score: Optional[float] = None
 
 
 class InvestorProfile(BaseModel):
     id: int
     name: str
-    cik: Optional[str]
-    firm: Optional[str]
-    title: Optional[str]
-    investor_type: Optional[str]
-    photo_url: Optional[str]
-    aum_billions: Optional[float]
-    top_holdings: Optional[list]
-    sector_exposure: Optional[dict]
-    investment_style: Optional[List[str]]
-    risk_tolerance: Optional[str]
-    time_horizon: Optional[str]
-    portfolio_turnover: Optional[str]
-    recent_buys: Optional[List[str]]
-    recent_sells: Optional[List[str]]
-    public_quotes: Optional[list]
-    biography: Optional[str]
-    education: Optional[List[str]]
-    board_memberships: Optional[List[str]]
-    peer_investors: Optional[List[str]]
+    cik: Optional[str] = None
+    firm: Optional[str] = None
+    title: Optional[str] = None
+    investor_type: Optional[str] = None
+    photo_url: Optional[str] = None
+    aum_billions: Optional[float] = None
+    top_holdings: Optional[list] = None
+    sector_exposure: Optional[dict] = None
+    investment_style: Optional[List[str]] = None
+    risk_tolerance: Optional[str] = None
+    time_horizon: Optional[str] = None
+    portfolio_turnover: Optional[str] = None
+    recent_buys: Optional[List[str]] = None
+    recent_sells: Optional[List[str]] = None
+    public_quotes: Optional[list] = None
+    biography: Optional[str] = None
+    education: Optional[List[str]] = None
+    board_memberships: Optional[List[str]] = None
+    peer_investors: Optional[List[str]] = None
     is_insider: Optional[bool] = False
-    insider_company_ticker: Optional[str]
+    insider_company_ticker: Optional[str] = None
 
 
 class InvestorCreateRequest(BaseModel):
@@ -90,19 +90,19 @@ class InvestorCreateRequest(BaseModel):
     title: Optional[str] = Field(None, max_length=100)
     investor_type: Optional[str] = Field(None, max_length=50)
     aum_billions: Optional[float] = None
-    top_holdings: Optional[list] = None
+    top_holdings: Optional[list] = Field(None, max_length=500)
     sector_exposure: Optional[dict] = None
-    investment_style: Optional[List[str]] = None
+    investment_style: Optional[List[str]] = Field(None, max_length=20)
     risk_tolerance: Optional[str] = Field(None, max_length=50)
     time_horizon: Optional[str] = Field(None, max_length=50)
     portfolio_turnover: Optional[str] = Field(None, max_length=50)
-    recent_buys: Optional[List[str]] = None
-    recent_sells: Optional[List[str]] = None
-    public_quotes: Optional[list] = None
+    recent_buys: Optional[List[str]] = Field(None, max_length=100)
+    recent_sells: Optional[List[str]] = Field(None, max_length=100)
+    public_quotes: Optional[list] = Field(None, max_length=500)
     biography: Optional[str] = Field(None, max_length=10_000)
-    education: Optional[List[str]] = None
-    board_memberships: Optional[List[str]] = None
-    peer_investors: Optional[List[str]] = None
+    education: Optional[List[str]] = Field(None, max_length=50)
+    board_memberships: Optional[List[str]] = Field(None, max_length=50)
+    peer_investors: Optional[List[str]] = Field(None, max_length=100)
     is_insider: bool = False
     insider_company_ticker: Optional[str] = Field(None, max_length=10)
 
@@ -198,7 +198,7 @@ async def create_investor(
     # Normalize name for search
     name_normalized = re.sub(r"\s+", "", investor.name.lower())
 
-    now_iso = datetime.now().isoformat()
+    now_iso = datetime.now(timezone.utc).isoformat()
 
     # Prepare data
     data = {

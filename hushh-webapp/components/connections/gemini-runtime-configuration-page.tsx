@@ -13,7 +13,7 @@ import { PrivateAgentCard } from "@/components/connections/private-agent-card";
 import { GeminiRuntimeSettingsCard } from "@/components/connections/gemini-runtime-settings-card";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
 import setupStyles from "@/components/onboarding/setup/one-setup-hub.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -32,11 +32,12 @@ import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-se
 import type { OneRuntimeSetupChoice } from "@/lib/services/pre-vault-user-state-service";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { useVault } from "@/lib/vault/vault-context";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 type GeminiRuntimeConfigurationPageProps = {
   setupMode?: boolean;
   embeddedInCloudSetup?: boolean;
+  hideEmbeddedHeading?: boolean;
   onSetupReadyChange?: (ready: boolean) => void;
 };
 
@@ -57,6 +58,7 @@ export function GeminiRuntimeConfigurationPage(
 function OwnerRuntimeConfigurationPage({
   setupMode = false,
   embeddedInCloudSetup = false,
+  hideEmbeddedHeading = false,
   onSetupReadyChange,
   auth,
 }: GeminiRuntimeConfigurationPageProps & { auth: ReturnType<typeof useAuth> }) {
@@ -318,7 +320,9 @@ function OwnerRuntimeConfigurationPage({
   if (embedded) {
     return (
       <section aria-label="AI access" className="space-y-4">
-        <h2 className="text-base font-semibold">AI access</h2>
+        {hideEmbeddedHeading ? null : (
+          <h2 className="text-base font-semibold">AI access</h2>
+        )}
         {runtimeSettings}
         {vaultDialog}
       </section>
@@ -328,7 +332,7 @@ function OwnerRuntimeConfigurationPage({
   const content = (
     <AppPageShell
       as="main"
-      width={setupMode ? "reading" : "standard"}
+      width={setupMode ? "agent" : "standard"}
       className={`relative isolate pb-[calc(var(--app-bottom-fixed-ui,96px)+1.25rem)] sm:pb-10 md:pb-8 ${setupMode ? setupStyles.aiSelectionPage : ""}`}
       nativeTest={{
         routeId: setupMode ? "/one/setup/connections" : "/one/connect/settings",

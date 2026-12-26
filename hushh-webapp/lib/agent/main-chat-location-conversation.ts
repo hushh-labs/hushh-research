@@ -1,9 +1,84 @@
 import type { MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
+import { isBareAffirmativeReviewReply, isBareNegativeReviewReply } from "./mcp-review-typed-reply";
 import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from "./main-chat-location";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 
-export type LocationEnableAction = "enable_location" | "enable_device_location";
-export type LocationConversationReply = (text: string, displayedQuestion?: string) => boolean;
+/** False when the message is not an answer to this card. */
+export type LocationConversationReplyOutcome =
+  | boolean
+  /** The message was a yes, but this card is only approved by a tap on the button named here. */
+  | { tap: string }
+  | {
+      handled: true;
+      /**
+       * Immediate local selection or validation guidance that performs no async
+       * Location execution. The composer records this reply immediately without
+       * holding the pending execution lock so follow-up replies (such as
+       * "30 minutes" -> "yes" or premature "yes" -> select -> "yes") are accepted.
+       */
+      immediateReplyText: string;
+    };
+/** `answer` is what One read in the owner's words for the card in `waiting`; then `text` is unused. */
+export type LocationConversationReply = {
+  (text: string, displayedQuestion?: string, answer?: "confirm" | "cancel"): LocationConversationReplyOutcome;
+  /** The review that can be answered in the owner's own words now. One reads it, not this file. */
+  waiting?: LocationWaitingReview | null;
+};
+export type LocationWaitingReview = { actionId: "location.send_request" | "location.add_emergency_contact"; names: string[] };
+
+export function resolveLocationConversationReplyOutcome(
+  outcome: Exclude<LocationConversationReplyOutcome, { tap: string }>,
+): {
+  handled: boolean;
+  immediateReplyText: string | null;
+  pendingLock: boolean;
+} {
+  if (outcome === false) {
+    return { handled: false, immediateReplyText: null, pendingLock: false };
+  }
+  if (outcome === true) {
+    return { handled: true, immediateReplyText: null, pendingLock: true };
+  }
+  return {
+    handled: outcome.handled,
+    immediateReplyText: outcome.immediateReplyText,
+    pendingLock: false,
+  };
+}
+
+export function dispatchLocationComposerReply(params: {
+  proposalId: string;
+  submittedText: string;
+  displayedQuestion?: string;
+  handle: LocationConversationReply;
+  pendingLockRef: { current: string | null };
+}):
+  | { status: "refused" }
+  | { status: "unhandled" }
+  | { status: "tap"; button: string }
+  | { status: "handled"; assistantText: string; immediate: boolean } {
+  const { proposalId, submittedText, displayedQuestion, handle, pendingLockRef } = params;
+  if (pendingLockRef.current === proposalId) {
+    return { status: "refused" };
+  }
+  const outcome = handle(submittedText, displayedQuestion);
+  if (typeof outcome === "object" && "tap" in outcome) {
+    return { status: "tap", button: outcome.tap };
+  }
+  const resolved = resolveLocationConversationReplyOutcome(outcome);
+  if (!resolved.handled) {
+    return { status: "unhandled" };
+  }
+  if (resolved.pendingLock) {
+    pendingLockRef.current = proposalId;
+    return { status: "handled", assistantText: "Checking Location…", immediate: false };
+  }
+  return {
+    status: "handled",
+    assistantText: resolved.immediateReplyText ?? "",
+    immediate: true,
+  };
+}
 export type LocationConversationScope = { ownerId: string; vaultEpoch: number; conversationId: string };
 
 export function ownsLocationTranscript(scope: LocationConversationScope | undefined, ownerId: string, vaultEpoch: number, conversationId: string) {
@@ -16,30 +91,285 @@ export function usesLocationConversation(action: MainLocationAction) {
 }
 
 export function usesLocationChildConversation(action: MainLocationAction) {
-  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts"].includes(action);
+  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "nearby_check_in", "checkout_nearby", "invite_to_one", "manage_circles"].includes(action);
+}
+
+/**
+ * Formats an expiry timestamp cleanly with date awareness so 24-hour request
+ * approval windows never look identical to today's creation clock time.
+ */
+export function formatLocationClockTime(iso: string | null | undefined, nowMs = Date.now()): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const now = new Date(nowMs);
+  const timeStr = parsed.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay =
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate();
+  if (sameDay) return timeStr;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const isTomorrow =
+    parsed.getFullYear() === tomorrow.getFullYear() &&
+    parsed.getMonth() === tomorrow.getMonth() &&
+    parsed.getDate() === tomorrow.getDate();
+  if (isTomorrow) return `tomorrow at ${timeStr}`;
+  const dateStr = parsed.toLocaleDateString([], { month: "short", day: "numeric" });
+  return `${dateStr}, ${timeStr}`;
 }
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 
-// This only authorizes the corresponding model proposal from the same fresh
-// composer turn. It cannot route a turn or grant authority to share a position.
-export function typedLocationEnableAuthority(text: string): LocationEnableAction | undefined {
-  const command = normalize(text).replace(/^please /, "").replace(/(?: please)?[.!]*$/, "");
-  if (/^(?:turn on|enable|switch on|activate) (?:my |the )?location(?: sharing)?$/.test(command)) return "enable_location";
-  if (/^(?:enable|allow|grant|request|check|turn on) (?:my |the )?(?:device )?location (?:permission|permissions|access)$/.test(command) ||
-      /^(?:enable|turn on) (?:my |the )?device location$/.test(command)) return "enable_device_location";
-  return undefined;
+/** "Share it" is only a yes to a card that shares. */
+export function locationReviewDecision(text: string, sharing = false) {
+  if (isBareAffirmativeReviewReply(text) || sharing && /^(?:yes,? )?share(?: it)?$/.test(normalize(text).replace(/[.!]+$/, ""))) return "confirm";
+  if (isBareNegativeReviewReply(text) || isNaturalCancelReply(text)) return "cancel";
+  return null;
 }
 
-export function locationReviewDecision(text: string) {
-  const reply = normalize(text).replace(/[.!]+$/, "");
+/**
+ * Recognizes bare and natural-sentence cancellation replies (English + Hinglish)
+ * so dismissing a pending confirmation card never pulses Confirm or sends
+ * an unnecessary follow-up round-trip.
+ */
+export function isNaturalCancelReply(text: string): boolean {
+  const reply = normalize(text).replace(/[.!?]+$/, "");
+  if (!reply || reply.length > 96) return false;
   if ([
-    "yes", "yes please", "confirm", "approve", "share", "share it", "yes share",
-    "yes, share it", "send it", "go ahead", "sounds good", "yup", "yep", "yeah",
-    "sure", "ok", "okay", "do it", "go for it", "let's do it",
-  ].includes(reply)) return "confirm";
-  if (["no", "cancel", "no thanks", "never mind", "nevermind", "forget it", "nah", "nope", "not now", "stop"].includes(reply)) return "cancel";
+    "no", "cancel", "cancel it", "cancel that", "no thanks", "no thank you",
+    "never mind", "nevermind", "forget it", "forget that", "nah", "nope",
+    "not now", "stop", "abort", "drop it", "skip", "skip it", "dismiss",
+    "rehne do", "rahne do", "nahi", "nahi chahiye", "nhi chahiye",
+    "mat bhejo", "mat karo", "chhod do", "band karo",
+  ].includes(reply)) {
+    return true;
+  }
+  return /^(?:cancel(?:\s+(?:that|it|this))?|never\s*mind|forget\s+(?:it|that)|no\s+thanks?|don'?t\s+(?:need|want|share|send|do)(?:\s+(?:that|it|this|a\s+link))?|i\s+do\s*not\s+(?:need|want)|i\s+don'?t\s+(?:need|want)|nahi\s+chahiye|rehne\s+do)\b/.test(
+    reply,
+  );
+}
+
+export type ShareAudienceModeReply = "connections" | "circles" | "public" | "mode";
+
+/**
+ * Parse natural conversational replies at the underspecified "Share my location"
+ * step so users can either tap the inline option OR type phrases like
+ * "from my connections", "with my circle", or "public link" with zero LLM delay.
+ */
+export function parseShareAudienceModeReply(text: string): ShareAudienceModeReply | null {
+  const cleaned = normalize(text).replace(/[.!?,]+$/g, "");
+  if (
+    /^(?:from |with |to |in )?(?:my |mere )?(?:con+ections?|conections?|contacts?|contcts?|people|friends?|frnds?|a person|a contact|a connection|someone)(?:\s+(?:se|ke saath|ko))?$/.test(
+      cleaned,
+    ) ||
+    cleaned === "1"
+  ) {
+    return "connections";
+  }
+  if (
+    /^(?:from |with |to |in )?(?:my |a |mere )?(?:circles?|circls?|groups?)(?:\s+(?:se|ke saath|me|mein|ko))?$/.test(
+      cleaned,
+    ) ||
+    cleaned === "2"
+  ) {
+    return "circles";
+  }
+  if (
+    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link(?:\s+(?:banao|do|de do|chahiye))?$/.test(
+      cleaned,
+    ) ||
+    cleaned === "public" ||
+    cleaned === "3"
+  ) {
+    return "public";
+  }
+  if (/^(?:back|go back|options|other options|show options|wapas)$/.test(cleaned)) {
+    return "mode";
+  }
   return null;
+}
+
+/**
+ * Parse a direct typed reply like "Neelesh", "Neelesh for 15 minutes", or
+ * "NM circle for 1 hour" during an active audience chooser so simple replies
+ * resolve client-side in <150ms without another LLM round-trip.
+ */
+export function parseQuickAudienceReply(text: string): {
+  query: string;
+  explicitCircle: boolean;
+  durationHours?: number;
+  durationMode?: "timed" | "until_stopped";
+} | null {
+  const trimmed = text.trim().replace(/[.!]+$/, "");
+  if (!trimmed || trimmed.length > 100) return null;
+  let body = trimmed.replace(/^(?:with|to|from|share with|ask)\s+/i, "").trim();
+  let durationHours: number | undefined;
+  let durationMode: "timed" | "until_stopped" | undefined;
+
+  const untilMatch = /\s+(?:for\s+)?(until i stop|until stopped|indefinitely|forever)$/i.exec(body);
+  if (untilMatch) {
+    durationMode = "until_stopped";
+    body = body.slice(0, untilMatch.index).trim();
+  } else {
+    const forMatch = /\s+for\s+(.+)$/i.exec(body);
+    if (forMatch?.[1]) {
+      const parsedHours = locationDurationReply(forMatch[1]);
+      if (parsedHours) {
+        durationHours = parsedHours;
+        durationMode = "timed";
+        body = body.slice(0, forMatch.index).trim();
+      }
+    }
+  }
+
+  if (!body) return null;
+  const explicitCircle = /\bcircle$/i.test(body);
+  const query = body.replace(/\s+circle$/i, "").trim();
+  if (!query) return null;
+  return { query, explicitCircle, durationHours, durationMode };
+}
+
+/**
+ * Remove stale interactive button/reply CTAs when rendering restored historical
+ * Location messages where live review buttons are no longer mounted.
+ * Returns empty string when no meaningful historical content remains so
+ * minimize/restore never renders repeating boilerplate rows.
+ */
+export function sanitizeHistoricalLocationText(text: string): string {
+  const cleaned = text
+    .replace(/\s*Reply\s+[“"']?yes[”"']?\s+or\s+tap\s+[^.]+?\./gi, "")
+    .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
+    .replace(/\s*Reply yes to [^.]+?\./gi, "")
+    .replace(/\s*Tap [^.]+ to confirm(?: both)?,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to confirm(?:\.|$)/gi, "")
+    .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Tap Send (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
+    .replace(/\s*Tap Stop (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
+    .replace(/\s*Review [^.]+ below\.?/gi, "")
+    .replace(/\s*Choose an option below or type a name\.?/gi, "")
+    .replace(/^(?:Checking Location…|Checking your (?:Save My Soul|SMS) alert…|Working on your (?:Save My Soul|SMS) request…|Opening Location setup…)$/gi, "")
+    .trim();
+  return cleaned;
+}
+
+export type LiveLocationMessageLike = {
+  id: string;
+  role?: string;
+  text?: string;
+  restoredFromHistory?: boolean;
+  locationChatProposal?: { id: string } | null;
+  locationChatProposals?: readonly { id: string }[];
+  locationChatText?: string;
+  locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
+  locationComposerProposal?: boolean;
+  locationReplyFor?: string;
+  nativeSurfaces?: ReadonlyMap<string, unknown>;
+  followUps?: readonly string[];
+  structuredExperiences?: readonly unknown[];
+  structuredExperience?: unknown;
+  receiptPrivate?: unknown;
+};
+
+/**
+ * Preserve active in-memory Location proposal liveness, client-authored
+ * `locationChatText`, local `locationReplyFor` rows, and live A2UI/follow-up
+ * presentations when the same conversation reconciles with history cache
+ * or backend transcript (e.g. after minimizing to iOS Settings and restoring).
+ */
+export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
+  nextMessages: T[],
+  currentMessages: readonly T[],
+  activeProposalId?: string | null,
+): T[] {
+  if (!currentMessages.length || !nextMessages.length) return nextMessages;
+  const byId = new Map<string, T>();
+  const byProposalId = new Map<string, T>();
+  for (const row of currentMessages) {
+    byId.set(row.id, row);
+    if (row.locationChatProposal?.id) {
+      byProposalId.set(row.locationChatProposal.id, row);
+    }
+  }
+  const merged = nextMessages.map((incoming) => {
+    const existing =
+      byId.get(incoming.id) ??
+      (incoming.locationChatProposal?.id ? byProposalId.get(incoming.locationChatProposal.id) : undefined);
+    if (!existing) return incoming;
+    const isActiveLiveProposal = Boolean(
+      activeProposalId &&
+        incoming.locationChatProposal?.id === activeProposalId &&
+        !existing.restoredFromHistory,
+    );
+    const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
+    const keepSettlement = !incoming.locationSettlement && Boolean(existing.locationSettlement);
+    const keepProposals =
+      !incoming.locationChatProposals?.length && Boolean(existing.locationChatProposals?.length);
+    const keepNativeSurfaces = !incoming.nativeSurfaces?.size && Boolean(existing.nativeSurfaces?.size);
+    const keepFollowUps = !incoming.followUps?.length && Boolean(existing.followUps?.length);
+    const keepExperiences = !incoming.structuredExperiences?.length && Boolean(existing.structuredExperiences?.length);
+    const keepExperience = !incoming.structuredExperience && Boolean(existing.structuredExperience);
+    const keepPrivateAnswer = Boolean(existing.receiptPrivate && !incoming.receiptPrivate && existing.text);
+    if (
+      !isActiveLiveProposal &&
+      !keepText &&
+      !keepSettlement &&
+      !keepProposals &&
+      !keepNativeSurfaces &&
+      !keepFollowUps &&
+      !keepExperiences &&
+      !keepExperience &&
+      !keepPrivateAnswer
+    ) {
+      return incoming;
+    }
+    return {
+      ...incoming,
+      ...(keepText
+        ? {
+            locationChatText: existing.locationChatText,
+            locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
+          }
+        : {}),
+      ...(keepSettlement
+        ? {
+            locationSettlement: existing.locationSettlement,
+            locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
+          }
+        : {}),
+      ...(keepProposals ? { locationChatProposals: existing.locationChatProposals } : {}),
+      ...(keepNativeSurfaces ? { nativeSurfaces: existing.nativeSurfaces } : {}),
+      ...(keepFollowUps ? { followUps: existing.followUps } : {}),
+      ...(keepExperiences ? { structuredExperiences: existing.structuredExperiences } : {}),
+      ...(keepExperience ? { structuredExperience: existing.structuredExperience } : {}),
+      ...(keepPrivateAnswer ? { text: existing.text, receiptPrivate: existing.receiptPrivate } : {}),
+      ...(isActiveLiveProposal
+        ? {
+            restoredFromHistory: false,
+            locationComposerProposal: existing.locationComposerProposal ?? incoming.locationComposerProposal,
+          }
+        : {}),
+    };
+  });
+  const mergedProposalIds = new Set<string>();
+  if (activeProposalId) mergedProposalIds.add(activeProposalId);
+  for (const row of merged) {
+    if (row.locationChatProposal?.id) mergedProposalIds.add(row.locationChatProposal.id);
+  }
+  if (mergedProposalIds.size > 0) {
+    const seenIds = new Set(merged.map((row) => row.id));
+    const localReplyRows = currentMessages.filter(
+      (row) => row.locationReplyFor && mergedProposalIds.has(row.locationReplyFor) && !seenIds.has(row.id),
+    );
+    if (localReplyRows.length) {
+      return [...merged, ...localReplyRows];
+    }
+  }
+  return merged;
 }
 
 const ORDINAL_CHOICE_WORDS: Readonly<Record<string, number>> = {
@@ -77,7 +407,13 @@ const DURATION_NUMBER_WORDS: Readonly<Record<string, number>> = {
 };
 
 export function locationDurationReply(text: string) {
-  const cleaned = normalize(text).replace(/[.!]+$/, "").replace(/^for /, "");
+  const cleaned = normalize(text)
+    .replace(/[.!?]+$/g, "")
+    .replace(/^(?:no,?\s+|actually,?\s+|wait,?\s+|instead,?\s+)/, "")
+    .replace(/^(?:make\s+(?:it|the\s+link|this)\s+|change\s+(?:it\s+)?to\s+|set\s+(?:it\s+)?to\s+|update\s+(?:it\s+)?to\s+|extend\s+(?:it\s+)?to\s+|keep\s+it\s+(?:for\s+)?|use\s+)/, "")
+    .replace(/^for\s+/, "")
+    .replace(/\s+(?:please|instead|thanks|thank you)$/, "")
+    .trim();
   if (["half an hour", "a half hour", "half hour"].includes(cleaned)) return 0.5;
   if (["an hour and a half", "one and a half hours", "1.5 hours", "1.5 hrs"].includes(cleaned)) return 1.5;
   if (["a couple hours", "a couple of hours", "couple hours", "couple of hours"].includes(cleaned)) return 2;
@@ -86,14 +422,17 @@ export function locationDurationReply(text: string) {
   if (wordMatch) {
     const amount = DURATION_NUMBER_WORDS[wordMatch[1]!];
     if (amount) {
-      const hours = amount / (wordMatch[2]!.startsWith("m") ? 60 : 1);
-      return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
+      const minutes = wordMatch[2]!.startsWith("m") ? amount : amount * 60;
+      return minutes >= 15 && minutes <= 1440 && Number.isInteger(minutes) ? minutes / 60 : undefined;
     }
   }
   const match = /^(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)$/.exec(cleaned);
   if (!match) return undefined;
-  const hours = Number(match[1]) / (match[2]!.startsWith("m") ? 60 : 1);
-  return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
+  const rawMinutes = Number(match[1]) * (match[2]!.startsWith("m") ? 1 : 60);
+  const roundedMinutes = Math.round(rawMinutes);
+  return Math.abs(rawMinutes - roundedMinutes) < 1e-6 && roundedMinutes >= 15 && roundedMinutes <= 1440
+    ? roundedMinutes / 60
+    : undefined;
 }
 
 export type DirectLocationShare = {
@@ -104,6 +443,65 @@ export type DirectLocationShare = {
 
 const canonicalName = (value: string) => normalize(value.normalize("NFKC"));
 const circleName = (value: string) => value.replace(/\s+circle$/u, "");
+
+const MASKED_PHONE_SUFFIX_RE = /\s+[-–—·]\s+(?:[+\d\s()]*[*•●]{2,}[\d*•●\s()-]*)$/u;
+
+function stripMaskedPhoneTail(label: string): string {
+  const trimmed = label.trim();
+  const stripped = trimmed.replace(MASKED_PHONE_SUFFIX_RE, "").trim();
+  return stripped || trimmed;
+}
+
+/**
+ * Strip a trailing masked phone suffix (e.g. "Ankit Kumar Singh - **********9407")
+ * when the contact's base name is unique across the candidate list; retain it
+ * only when two or more contacts share the same base name.
+ */
+export function stripUniqueMaskedPhone(
+  label: string,
+  allLabels: readonly string[],
+): string {
+  const trimmed = label.trim();
+  const base = stripMaskedPhoneTail(trimmed);
+  if (base === trimmed) return trimmed;
+  const canonicalBase = canonicalName(base);
+  const matchingCount = allLabels.filter(
+    (other) => canonicalName(stripMaskedPhoneTail(other)) === canonicalBase,
+  ).length;
+  return matchingCount <= 1 ? base : trimmed;
+}
+
+export function locationConfirmActionLabel(params: {
+  action: MainLocationAction;
+  shareMode?: "live" | "static_pin" | "task_bound" | null;
+  includeEta?: boolean | null;
+}): string | null {
+  switch (params.action) {
+    case "ask":
+      return "Send location request";
+    case "share_live":
+      if (params.shareMode === "static_pin") return "Send current location";
+      if (params.shareMode === "task_bound") return "Share pickup location";
+      if (params.includeEta) return "Share live location & ETA";
+      return "Share live location";
+    case "share_pin":
+      return "Send current location";
+    case "stop":
+      return "Stop sharing";
+    case "extend":
+      return "Extend share";
+    case "ask_extension":
+      return "Ask for more time";
+    case "set_duration":
+      return "Update end time";
+    case "approve":
+      return "Approve request";
+    case "decline":
+      return "Decline request";
+    default:
+      return null;
+  }
+}
 
 // A literal consent witness for the model's proposal. Any unconsumed text,
 // missing term, alternate mode or edited recipient keeps the review step.
@@ -153,14 +551,29 @@ export function sameDirectShareRecipients(left: MainLocationTarget[], right: Mai
   return a.length > 0 && a.length === b.length && new Set(a).size === a.length && a.every((key, index) => key === b[index]);
 }
 
+function directShareLabelMatches(targetLabel: string, planLabel: string) {
+  const target = canonicalName(targetLabel);
+  const plan = canonicalName(planLabel);
+  if (target === plan) return true;
+  // Server plans append a masked phone suffix ("Name - ********8011") from _identity_display_label.
+  const stripped = plan.replace(/\s+-\s+\*{2,}[\d*]+$/u, "");
+  return Boolean(stripped) && stripped === target;
+}
+
 export function exactDirectSharePlans(share: DirectLocationShare, targets: MainLocationTarget[], plans: MainLocationPlan[]) {
   const now = Date.now();
   const requestedEnd = now + share.durationHours * 3_600_000;
+  // Plans remain valid up to their 10-minute server TTL; allow a 10-minute
+  // review/clock-skew tolerance instead of rejecting after 60s of user review.
+  const toleranceMs = 10 * 60_000;
   return plans.length > 0 && plans.every(plan => plan.action === "share_live" && plan.status === "pending" &&
-    plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && canonicalName(target.label) === canonicalName(plan.personDisplayLabel!)) &&
+    plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && (
+      directShareLabelMatches(target.label, plan.personDisplayLabel!) ||
+      canonicalName(stripMaskedPhoneTail(target.label)) === canonicalName(stripMaskedPhoneTail(plan.personDisplayLabel!))
+    )) &&
     plan.durationMode === "timed" && plan.durationHours === share.durationHours && plan.personUserId && plan.recipientKey?.keyId &&
     plan.recipientKey.publicKeyJwk && plan.planId && plan.expiresAt && Date.parse(plan.expiresAt) > now && plan.nextExpiresAt &&
-    Math.abs(Date.parse(plan.nextExpiresAt) - requestedEnd) < 60_000) &&
+    Math.abs(Date.parse(plan.nextExpiresAt) - requestedEnd) < toleranceMs) &&
     new Set(plans.map(plan => plan.planId)).size === plans.length &&
     new Set(targets.map(target => target.personUserId)).size === targets.length &&
     sameDirectShareRecipients(targets, plans.map(plan => ({ label: "", personUserId: plan.personUserId ?? undefined, circleId: plan.circleId ?? undefined })));
@@ -193,11 +606,20 @@ export function nextLocationTextPage(text: string, page: { start: number; end: n
   return null;
 }
 
+/**
+ * The server keeps one live share per person: a new live share replaces the
+ * active one (it never adds a second). Say so, so a retry never reads as a
+ * duplicate. One-time pins and future trips sit in their own lanes.
+ */
+function replacesActiveShare(plan: MainLocationPlan) {
+  return plan.action === "share_live" && Boolean(plan.grantId) && plan.shareMode !== "static_pin" && !plan.startsAt;
+}
+
 export function locationPlanGroups(plans: readonly MainLocationPlan[]) {
   const groups = new Map<string, MainLocationPlan[]>();
   for (const plan of plans) {
     const key = JSON.stringify([plan.action, plan.durationHours, plan.durationMode,
-      managementVerbs[plan.action] ? plan.nextExpiresAt : null]);
+      managementVerbs[plan.action] ? plan.nextExpiresAt : null, replacesActiveShare(plan)]);
     const group = groups.get(key);
     if (group) group.push(plan); else groups.set(key, [plan]);
   }
@@ -207,10 +629,25 @@ export function locationPlanGroups(plans: readonly MainLocationPlan[]) {
 export function locationPlanSentence(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[], completed: boolean, includeDecision = true) {
   const first = plans[0];
   if (!first) return "";
-  const names = plans.map(plan => {
-    const target = targets.find(target => target.personUserId && target.personUserId === plan.personUserId);
-    const name = plan.personDisplayLabel || target?.label;
-    return !completed && name && target?.detail?.startsWith("Connection") && target.detail !== "Connection"
+  const rawNames = plans.map(plan => {
+    const target = targets.find(candidate => candidate.personUserId && candidate.personUserId === plan.personUserId);
+    return plan.personDisplayLabel || target?.label || "";
+  });
+  const planned = new Set(plans.map(plan => plan.personUserId));
+  const uniquenessPool = [
+    ...rawNames.filter(Boolean),
+    ...targets.filter(target => target.personUserId && !planned.has(target.personUserId)).map(target => target.label),
+  ];
+  const names = plans.map((plan, index) => {
+    const target = targets.find(candidate => candidate.personUserId && candidate.personUserId === plan.personUserId);
+    const rawName = rawNames[index];
+    if (!rawName) return undefined;
+    const name = stripUniqueMaskedPhone(rawName, uniquenessPool);
+    // The masked phone detail only tells apart people who share a name.
+    const sharesName = uniquenessPool.filter(
+      label => canonicalName(stripMaskedPhoneTail(label)) === canonicalName(name),
+    ).length > 1;
+    return !completed && sharesName && target?.detail?.startsWith("Connection") && target.detail !== "Connection"
       ? `${name} (${target.detail})` : name;
   })
     .filter((label): label is string => Boolean(label));
@@ -239,16 +676,21 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   }
   const duration = formatLocationDurationLabel(first.durationHours);
   const term = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` for ${duration}` : "";
+  const confirmButton = locationConfirmActionLabel(first);
+  const decision = confirmButton
+    ? `Tap ${confirmButton} to confirm, or Cancel.`
+    : "Confirm below, or Cancel.";
+  const decisionPrompt = `? ${decision}`;
   if (first.action === "view") return `${audience} already ${names.length === 1 ? "shares" : "share"} their location with you.`;
   const action = managementVerbs[first.action];
   if (action) {
     const end = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
     const terms = first.action === "stop" || first.action === "decline" ? "" :
       first.durationMode === "until_stopped" ? " until you stop" : end ? ` until ${end}` : term;
-    return `${action[completed ? 1 : 0]} ${audience}${terms}${completed || !includeDecision ? "." : "? Reply yes to confirm or no to cancel."}`;
+    return `${action[completed ? 1 : 0]} ${audience}${terms}${completed || !includeDecision ? "." : decisionPrompt}`;
   }
   if (first.action === "ask") return completed ? `Sent your location request to ${audience}${term}.`
-    : `Ask ${audience} to share their location${term}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`;
+    : `Ask ${audience} to share their location${term}${includeDecision ? decisionPrompt : "."}`;
   const pin = first.action === "share_pin" || first.shareMode === "static_pin";
   const precisionNote =
     first.precision === "city"
@@ -267,24 +709,37 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
       : "";
   const scheduledStart = first.startsAt ? new Date(first.startsAt).toLocaleString() : "";
   const fixedEnd = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+  const clockEnd = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
   const effectiveTerm =
     scheduledStart && fixedEnd
       ? ` from ${scheduledStart} until ${fixedEnd}`
       : !duration && first.durationMode !== "until_stopped" && fixedEnd
         ? ` until ${fixedEnd}`
-        : term;
+        : duration && first.durationMode !== "until_stopped" && clockEnd
+          ? `${term} (until ${clockEnd})`
+          : term;
+  if (!pin && replacesActiveShare(first)) {
+    const updatedTerm = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` to ${duration}` : effectiveTerm;
+    return completed
+      ? `Updated your live location share${precisionNote} with ${audience}${updatedTerm}${taskNote}${etaNote}. They still have one share from you.`
+      : `You already share your live location with ${audience}. Replace it with a new share${precisionNote}${effectiveTerm}${taskNote}${etaNote}?${includeDecision ? ` ${decision}` : ""}`;
+  }
   return completed
     ? pin
-      ? `Sent your current location once as a static pin to ${audience}.`
+      ? `Sent your current location once to ${audience}. It does not update.`
       : `Shared your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}.`
     : pin
-      ? `Send your current location once as a static pin to ${audience}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`
-      : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
+      ? `Send your current location once to ${audience}${includeDecision ? `? It will not update. ${decision}` : ". It will not update."}`
+      : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? decisionPrompt : "."}`;
 }
 
 export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[]) {
   const groups = locationPlanGroups(plans);
   if (groups.length < 2) return locationPlanSentence(plans, targets, false);
   const terms = groups.map(group => locationPlanSentence(group, targets, false, false));
-  return terms.every(Boolean) ? [...terms, "Reply yes to confirm or no to cancel."].join("\n") : "";
+  const confirmButton = plans[0] ? locationConfirmActionLabel(plans[0]) : null;
+  const decisionLine = confirmButton
+    ? `Tap ${confirmButton} to confirm, or Cancel.`
+    : "Confirm below, or Cancel.";
+  return terms.every(Boolean) ? [...terms, decisionLine].join("\n") : "";
 }

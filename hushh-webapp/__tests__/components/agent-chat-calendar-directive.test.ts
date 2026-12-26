@@ -6,11 +6,15 @@ import {
   buildPendingEmailDraftContext,
   getCalendarDirectiveFromToolEvent,
   getGmailEmailDraftPayload,
+  mergeOpenEmailDraft,
   getGmailInformationRequestReplyPayload,
   getGmailReplyDraftPayload,
+  pruneSupersededConnectorSurfaces,
+  shouldSkipDuplicateConnectorContinuation,
 } from "@/components/agent/agent-chat-workspace";
+import { applyA2uiMessage, ONE_A2UI_CATALOG, type A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
-import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
+import { buildNativeAdkEmailDraftToolEvent, type AgentChatToolEvent } from "@/lib/services/agent-chat-client";
 
 function makeToolEvent(
   toolName: string,
@@ -425,6 +429,26 @@ describe("getGmailReplyDraftPayload", () => {
     });
   });
 
+  it("keeps the exact address and every Cc of a reply to all", () => {
+    // A private agent refuses a reply whose To is a name or whose Cc is missing.
+    const event = makeToolEvent(
+      "open_gmail_reply_draft",
+      {
+        status: "draft_opened",
+        source_mail_ref: validRef,
+        to: "ravi@sequoia.example",
+        recipient_display: "Ravi Gupta",
+        cc: "mia@sequoia.example, lee@sequoia.example",
+        subject: "Re: Term sheet catchup",
+      },
+      { ordinal: 1, body: "Works for me." },
+    );
+    expect(getGmailReplyDraftPayload(event)).toMatchObject({
+      to: "ravi@sequoia.example",
+      cc: "mia@sequoia.example, lee@sequoia.example",
+    });
+  });
+
   it("refuses malformed or unsealed reply refs and non-opened statuses", () => {
     expect(
       getGmailReplyDraftPayload(
@@ -526,6 +550,134 @@ describe("getGmailEmailDraftPayload", () => {
       to: "pat@example.com", cc: "other@example.com", bcc: "", subject: "Hello", body: "",
     });
   });
+
+  it("opens editable card payload for open_gmail_forward_draft", () => {
+    const draft = getGmailEmailDraftPayload(
+      makeToolEvent("open_gmail_forward_draft", {
+        status: "draft_opened",
+        envelope: { to: "ca@example.com", cc: "ops@example.com", bcc: "" },
+        draft: {
+          instruction: "Forward: Fwd: Invoice",
+          to: "ca@example.com",
+          cc: "ops@example.com",
+          bcc: "",
+          subject: "Fwd: Invoice",
+          body: "FYI\n\nOriginal invoice",
+        },
+      }, {}),
+    );
+    expect(draft).toEqual({
+      instruction: "Forward: Fwd: Invoice",
+      driveFileId: null,
+      initialDraft: {
+        to: "ca@example.com",
+        cc: "ops@example.com",
+        bcc: "",
+        subject: "Fwd: Invoice",
+        body: "FYI\n\nOriginal invoice",
+      },
+      gmailSend: null,
+    });
+  });
+});
+
+describe("mergeOpenEmailDraft", () => {
+  const openDraft = {
+    to: "pat@example.com",
+    cc: "team@example.com",
+    bcc: "",
+    subject: "Launch notes",
+    body: "User edited body text",
+    driveFileId: "drive-file-1",
+  };
+
+  it("preserves user-typed fields when a partial follow-up updates only cc", () => {
+    expect(
+      mergeOpenEmailDraft(
+        openDraft,
+        { to: "", cc: "priya@example.com", bcc: "", subject: "", body: "" },
+        null,
+      ),
+    ).toEqual({
+      to: "pat@example.com",
+      cc: "priya@example.com",
+      bcc: "",
+      subject: "Launch notes",
+      body: "User edited body text",
+      driveFileId: "drive-file-1",
+    });
+  });
+
+  it("removes a Cc or file the person asked to remove, and nothing else", () => {
+    const event = buildNativeAdkEmailDraftToolEvent(
+      {
+        callId: "call-1",
+        toolName: "open_gmail_email_draft",
+        response: {
+          status: "draft_opened",
+          envelope: { to: "pat@example.com", cc: "", bcc: "" },
+          draft: { instruction: "Take the team off Cc", to: "pat@example.com", subject: "", body: "" },
+          cleared: ["cc", "drive_file_id", "body"],
+        },
+      },
+      "conversation-1",
+    );
+    const payload = getGmailEmailDraftPayload(event)!;
+    expect(payload.cleared).toEqual(["cc", "drive_file_id"]);
+    expect(
+      mergeOpenEmailDraft(
+        { ...openDraft, bcc: "me@example.com" },
+        payload.initialDraft,
+        payload.driveFileId,
+        payload.cleared,
+      ),
+    ).toEqual({
+      to: "pat@example.com",
+      cc: "",
+      bcc: "me@example.com",
+      subject: "Launch notes",
+      body: "User edited body text",
+    });
+  });
+
+  it("does not bleed stale cc, bcc, subject, or driveFileId when starting a fresh email to a different recipient", () => {
+    expect(
+      mergeOpenEmailDraft(
+        openDraft,
+        {
+          to: "alex@example.com",
+          cc: "",
+          bcc: "",
+          subject: "Lunch tomorrow?",
+          body: "Want to grab lunch at noon?",
+        },
+        null,
+      ),
+    ).toEqual({
+      to: "alex@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Lunch tomorrow?",
+      body: "Want to grab lunch at noon?",
+    });
+  });
+
+  it("preserves edited body when changing only the recipient", () => {
+    expect(
+      mergeOpenEmailDraft(
+        openDraft,
+        { to: "alex@example.com", cc: "", bcc: "", subject: "", body: "" },
+        null,
+      ),
+    ).toEqual({
+      to: "alex@example.com",
+      cc: "team@example.com",
+      bcc: "",
+      subject: "Launch notes",
+      body: "User edited body text",
+      driveFileId: "drive-file-1",
+    });
+  });
 });
 
 describe("buildPendingEmailDraftContext", () => {
@@ -548,6 +700,11 @@ describe("buildPendingEmailDraftContext", () => {
       driveFileId: "drive-file-1",
       sourceBound: false,
     });
+  });
+
+  it("tells One who is copied on a reply to all", () => {
+    const envelope = { to: "ravi@sequoia.example", cc: "mia@sequoia.example", subject: "Re: Plan" };
+    expect(buildPendingEmailDraftContext(draft, envelope, true)).toMatchObject(envelope);
   });
 
   it("uses the server-derived envelope for a reply to the selected Gmail request", () => {
@@ -591,5 +748,147 @@ describe("buildPendingEmailDraftContext", () => {
         false,
       ),
     ).toBeNull();
+  });
+});
+
+describe("pruneSupersededConnectorSurfaces & continuation dedupe", () => {
+  function connectorSurface(provider: string, status: string, surfaceId = `conn-${provider}-${status}`): A2uiSurfaces {
+    const surfaces = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        catalogId: ONE_A2UI_CATALOG,
+        surfaceId,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: provider === "calendar" ? "Google Calendar" : "Gmail",
+            children: ["badge"],
+          },
+          {
+            id: "badge",
+            component: "StatusBadge",
+            label: status === "connected" ? "Connected" : "Not connected",
+            semanticRole: status === "connected" ? "success" : "action",
+          },
+        ],
+        dataModel: {
+          surfaceKind: "connector_status",
+          provider,
+          status,
+        },
+      },
+    });
+    expect(surfaces.has(surfaceId)).toBe(true);
+    return surfaces;
+  }
+
+  function assistantMsg(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      role: "assistant" as const,
+      text: "Reply",
+      status: "done" as const,
+      time: "12:00",
+      ...overrides,
+    };
+  }
+
+  it("deduplicates stacked same-provider connector cards across turns while preserving other providers", () => {
+    const turn1Cal = connectorSurface("calendar", "connect_required", "cal-turn1");
+    const turn1Gmail = connectorSurface("gmail", "connected", "gmail-turn1");
+    const combinedTurn1 = new Map([...turn1Cal, ...turn1Gmail]);
+    const turn2Cal = connectorSurface("calendar", "connected", "cal-turn2");
+
+    const turn1 = assistantMsg("a-1", {
+      text: "No, Google Calendar is not connected yet.",
+      nativeSurfaces: combinedTurn1,
+      structuredExperiences: [
+        {
+          id: "exp-cal-1",
+          experience: {
+            type: "one.workspace_connector_setup.v1" as const,
+            provider: "calendar" as const,
+            status: "connect_required" as const,
+          },
+        },
+      ],
+    });
+    const turn2 = assistantMsg("a-2", {
+      text: "Google Calendar is now connected.",
+      nativeSurfaces: turn2Cal,
+      structuredExperiences: [
+        {
+          id: "exp-cal-2",
+          experience: {
+            type: "one.workspace_connector_setup.v1" as const,
+            provider: "calendar" as const,
+            status: "manage_available" as const,
+          },
+        },
+      ],
+    });
+
+    const pruned = pruneSupersededConnectorSurfaces([turn1 as never, turn2 as never]);
+    expect(pruned[0]!.text).toBe("No, Google Calendar is not connected yet.");
+    expect(pruned[0]!.nativeSurfaces?.has("cal-turn1")).toBe(false);
+    expect(pruned[0]!.nativeSurfaces?.has("gmail-turn1")).toBe(true);
+    expect(pruned[0]!.structuredExperiences).toEqual([]);
+    // Turn 2 is untouched and preserves object identity.
+    expect(pruned[1]).toBe(turn2);
+    expect(pruned[1]!.nativeSurfaces?.has("cal-turn2")).toBe(true);
+  });
+
+  it("keeps the connector card the reply points at after the follow-up answer settles", () => {
+    const turn1 = assistantMsg("a-1", {
+      text: "Use the card here to connect Gmail.",
+      nativeSurfaces: connectorSurface("gmail", "connect_required", "gmail-turn1"),
+      structuredExperiences: [
+        {
+          id: "exp-gmail-1",
+          experience: {
+            type: "one.workspace_connector_setup.v1" as const,
+            provider: "gmail" as const,
+            status: "connect_required" as const,
+          },
+        },
+      ],
+    });
+    const settled = assistantMsg("a-2", { text: "Gmail is connected. What would you like to check?" });
+    for (const messages of [
+      [turn1, assistantMsg("a-2", { text: "", status: "streaming" })],
+      [turn1, settled],
+      [turn1, settled, { id: "u-2", role: "user" as const, text: "What is new?", status: "done" as const, time: "12:01" },
+        assistantMsg("a-3", { text: "Two new emails." })],
+    ]) {
+      const kept = pruneSupersededConnectorSurfaces(messages as never);
+      expect(kept[0]).toBe(turn1);
+      expect(kept[0]!.nativeSurfaces?.has("gmail-turn1")).toBe(true);
+    }
+
+    // Negative control: a newer card for the same account takes over from the old one.
+    const replaced = pruneSupersededConnectorSurfaces([
+      turn1,
+      assistantMsg("a-2", { nativeSurfaces: connectorSurface("gmail", "connected", "gmail-turn2") }),
+    ] as never);
+    expect(replaced[0]!.nativeSurfaces).toBeUndefined();
+    expect(replaced[1]!.nativeSurfaces?.has("gmail-turn2")).toBe(true);
+  });
+
+  it("blocks duplicate connector continuations for the same provider inside the cooldown window without blocking other providers", () => {
+    const busy = new Set<"calendar" | "gmail">();
+    const lastAt = new Map<"calendar" | "gmail", number>();
+
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_000, busy, lastAt)).toBe(false);
+    // Immediate duplicate from secondary grant event / callback is skipped.
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 10_050, busy, lastAt)).toBe(true);
+    // Independent provider is unaffected.
+    expect(shouldSkipDuplicateConnectorContinuation("gmail", 10_050, busy, lastAt)).toBe(false);
+    // Active in-flight provider stays blocked even after cooldown.
+    busy.add("calendar");
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 20_000, busy, lastAt)).toBe(true);
+    busy.delete("calendar");
+    // Allowed again once idle and past cooldown.
+    expect(shouldSkipDuplicateConnectorContinuation("calendar", 20_000, busy, lastAt)).toBe(false);
   });
 });

@@ -390,6 +390,18 @@ it("keeps a due reminder pending on a mail read failure and retries on resume", 
   expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
+it("retains the owner's chosen tone when a planned draft becomes due", async () => {
+  const draftPlan = { dueAt: "2020-06-01T08:00:00Z", tone: "Firm", instruction: "Get the signed report" };
+  const watched = { ...task, mailFollowup: { ...promise, watching: false, draftPlan } };
+  mocks.load.mockResolvedValue({ tasks: [watched] });
+  mocks.check.mockResolvedValue({ source: null });
+  mocks.draft.mockResolvedValue({ to: promise.debtor, subject: "Re: Report", body: "Could you send the signed report?" });
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.draft).toHaveBeenCalledWith(box, promise.source, promise.title, expect.anything(), {
+    writing: { tone: "Firm", note: draftPlan.instruction, purpose: "follow_up" },
+  }));
+});
+
 it.each(["open", "fulfilled", "future", "revoked"] as const)(
   "prepares only a due, outstanding draft on its authorized mailbox (%s)", async state => {
     const draftPlan = { dueAt: state === "future" ? "2099-06-01T08:00:00Z" : "2020-06-01T08:00:00Z", instruction: "Ask for the signed copy" };
@@ -566,6 +578,8 @@ it("keeps the reminder on screen, with no timer, until the owner acts, and acros
 });
 
 it("Snooze saves a new time for an Overview reminder, offers the Overview's ready times, and does only that", async () => {
+  // Late in the day "Later today" is not offered, so the clock stands at ten in the morning.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date().setHours(10, 0, 0, 0) });
   mocks.decide.mockResolvedValue({ success: true });
   const { prompt, pending } = await dueOverviewReminder();
   fireEvent.click(within(prompt).getByTestId("reminder-prompt-snooze"));

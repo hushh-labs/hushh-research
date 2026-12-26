@@ -1,0 +1,17 @@
+name: Ring landing
+on:
+  push:
+    branches: [dev, uat]
+    paths-ignore: ['docs/**', '**/*.md', '**/*.mdx', '.agents/**']
+permissions: {}
+jobs:
+  signal:
+    if: >-
+      github.repository == 'hushh-labs/hushh-research' && github.ref_protected &&
+      !github.event.deleted && !github.event.forced && !github.event.created &&
+      ((github.ref == 'refs/heads/dev' && vars.AUTO_DEPLOY_DEV == 'true') ||
+       (github.ref == 'refs/heads/uat' && vars.AUTO_DEPLOY_UAT == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "Protected ring tip changed"

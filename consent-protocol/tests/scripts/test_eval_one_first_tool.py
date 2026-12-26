@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -251,17 +252,24 @@ def test_declarations_carry_a_parameter_schema_where_the_tool_has_arguments():
 
 def test_production_instruction_preserves_identity_and_disables_reads_under_empty_state():
     from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.mail_instruction import MAIL_READ_DISABLED
 
     text = harness.production_instruction()
     assert text == (
         agent_tree.ONE_IDENTITY_INSTRUCTION
-        + "\n\nMAIL READ ADMISSION: disabled. Do not call ask_email_agent or claim inbox access."
+        + "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+        "or debate use start_app_goal (analysis.start) for a preview if offered. "
+        "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+        "For remembered portfolio information use read_my_pkm_domain_summary "
+        "only with owner authorization. It provides redacted metadata, not live balances. "
+        "Use market quotes for prices and finance for broader market analysis."
+        + MAIL_READ_DISABLED
         + "\n\nDRIVE READ ADMISSION: disabled. Do not call ask_documents_agent or inspect_selected_drive_files. Do not claim Drive is disconnected or a file is absent without a current status check."
     )
     assert "discover_person_information" in text
     assert "Preserve the selected recipient and selection handle" in text
-    assert "identify its exact file ID" in text
-    assert "Never infer an ID from a similar filename" in text
+    assert "exact file ID via live Drive reads" in text
+    assert "never infer ID from similar filename" in text
     assert '"X approved; can I see it now?": call list_information_shared_with_me' in text
     assert "Open outgoing requests cannot establish a grant" in text
     assert "do not send the person to Profile automatically" in text
@@ -339,6 +347,25 @@ def test_case_id_filter_limits_probe_calls(cases, tmp_path):
     assert len(calls) == 2
     report = json.loads((tmp_path / harness.LATEST_REPORT_NAME).read_text())
     assert [row["id"] for row in report["cases"]] == [selected_id]
+    selected = [case for case in cases if case.id == selected_id]
+    assert report["case_inputs_sha256"] == harness._case_inputs_sha256(selected)
+
+
+def test_case_digest_binds_order_and_all_inputs():
+    case = harness.Case("a", "general", "café", ("no_tool",), screen="/one")
+    other = replace(case, id="b")
+    digest = harness._case_inputs_sha256
+    assert digest([case]) == "7dbe14a1cdf4be7ef46a58b76b9877e03fa1d39431fa43c0156a298eaf4e71b1"
+    assert digest([case, other]) != digest([other, case])
+    for change in (
+        other,
+        replace(case, family="calendar"),
+        replace(case, prompt="café "),
+        replace(case, expected=("get_current_time",)),
+        replace(case, screen=None),
+        replace(case, runtime_context="typed_chat"),
+    ):
+        assert digest([case]) != digest([change])
 
 
 def test_case_id_cli_is_repeatable():
@@ -443,6 +470,10 @@ def test_first_tool_from_response_scores_run_app_action_with_action_id():
         == "run_app_action:consent.revoke"
     )
     assert harness.first_tool_from_response(_response([grants, revoke])) == "list_active_grants"
+    for name in (None, "", "   ", 7):
+        malformed = SimpleNamespace(function_call=SimpleNamespace(name=name, args={}))
+        with pytest.raises(RuntimeError, match="missing_tool_name"):
+            harness.first_tool_from_response(_response([malformed]))
     with pytest.raises(RuntimeError, match="missing_candidates"):
         harness.first_tool_from_response(SimpleNamespace(candidates=[]))
 
@@ -508,7 +539,10 @@ def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp
     assert harness.run_eval(**options) == 0
     assert len(calls) == 2
     report = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
-    row = json.loads(report)["cases"][0]
+    direct = json.loads(report)
+    assert direct["measurement_scope"] == "direct_model_only"
+    assert direct["serving_execution_verified"] is False
+    row = direct["cases"][0]
     assert (
         row["tool_names_by_rep"]
         == [["list_information_shared_with_me", "gmail_mailbox_insights"]] * 2
@@ -516,7 +550,11 @@ def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp
     assert row["got_by_rep"] == ["list_information_shared_with_me"] * 2
     assert harness.run_eval(**options, first_tool=lambda *_: "private-unknown") == 1
     legacy = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
-    assert json.loads(legacy)["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
+    injected = json.loads(legacy)
+    assert injected["measurement_scope"] == "injected_probe"
+    assert injected["serving_execution_verified"] is False
+    assert injected["case_inputs_sha256"] == direct["case_inputs_sha256"]
+    assert injected["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
     assert "private-" not in report + legacy + capsys.readouterr().out
 
 
@@ -865,3 +903,112 @@ def test_offline_roster_does_not_resolve_owner_bound_connector_toolsets(monkeypa
     )
     assert harness.roster_tool_names() == ["local_probe"]
     assert seen == []
+
+
+def test_offline_production_context_compares_assembled_requests_without_scoring(tmp_path):
+    """Exercise a cold CLI so synthetic placement never inherits a warmed test roster."""
+    baseline = tmp_path / harness.LATEST_REPORT_NAME
+    baseline.write_text("keep the original gate")
+    ids = [
+        "calendar.week_summary",
+        "drive.browse_live_files",
+        "email.draft_landlord",
+        "delegation.location_public_link",
+        "delegation.location_device_permission",
+        "location.share_with_named",
+    ]
+    command = [
+        sys.executable,
+        str(CONSENT_PROTOCOL_ROOT / "scripts/eval_one_first_tool.py"),
+        "--production-context",
+        "--report-dir",
+        str(tmp_path),
+    ]
+    for case_id in ids:
+        command.extend(["--case-id", case_id])
+    result = subprocess.run(  # noqa: S603 - repository CLI and fixed synthetic cases
+        command, cwd=CONSENT_PROTOCOL_ROOT, capture_output=True, text=True, timeout=60, check=True
+    )
+    assert baseline.read_text() == "keep the original gate"
+    path = tmp_path / "one_first_tool_production_context.json"
+    assert set(tmp_path.iterdir()) == {baseline, path}
+    report = json.loads(path.read_text())
+    assert report["inference_calls"] == 0 and report["availability_only"]
+    assert not {"gates", "overall", "cases"}.intersection(report)
+    rows = {(row["case_id"], row["profile"]): row for row in report["observations"]}
+    assert len(rows) == len(ids) * 6
+    for case in harness.select_cases(harness.load_cases(), None, ids):
+        assert case.prompt not in path.read_text() + result.stdout + result.stderr
+        absent = rows[case.id, "disconnected"]
+        connected = rows[case.id, "connected_unknown_clock"]
+        local = rows[case.id, "connected_local_clock"]
+        alternate = rows[case.id, "alternative_head"]
+        calendar = rows[case.id, "calendar_only"]
+        inline = rows[case.id, "location_inline_review"]
+        assert inline["location_review"] and not local["location_review"]
+        assert inline["connected"] == local["connected"]
+        assert inline["changes"]["from_profile"] == "connected_local_clock"
+        assert "propose_location_action" in inline["changes"]["added"]
+        assert "ask_location_agent" in inline["changes"]["removed"]
+        assert inline["expected"] == local["expected"] == list(case.expected)
+        assert calendar["changes"]["from_profile"] == "connected_local_clock"
+        assert "open_gmail_email_draft" in calendar["changes"]["removed"]
+        assert "calendar_events" in report["rosters"][calendar["roster"]]
+        assert calendar["clock"] == "local"
+        assert absent["connected"] == [] and connected["clock"] == "unknown"
+        assert local["timezone"] == "America/Los_Angeles" and local["clock"] == "local"
+        assert local["local_date"] == "2026-01-01" and connected["local_date"] is None
+        assert local["changes"] == {
+            "from_profile": "connected_unknown_clock",
+            "added": [],
+            "removed": [],
+            "prefix_changed": False,
+            "tail_changed": True,
+        }
+        assert {
+            "calendar_events",
+            "open_gmail_email_draft",
+            "discover_workspace_tools",
+            "read_google_drive",
+        } <= set(connected["changes"]["added"])
+        assert "google_search" in alternate["changes"]["removed"]
+        assert alternate["provider"] == "openai" and local["provider"] == "gemini"
+        assert "get_current_time" in report["rosters"][local["roster"]]
+    assert not rows["calendar.week_summary", "disconnected"]["any_expected_available"]
+    assert rows["calendar.week_summary", "connected_local_clock"]["any_expected_available"]
+    assert not rows["calendar.week_summary", "location_inline_review"]["routing_disagreement"]
+    assert not rows["drive.browse_live_files", "connected_local_clock"]["routing_disagreement"]
+    mixed = rows["location.share_with_named", "location_inline_review"]
+    assert mixed["redirected_expected"] == {
+        "run_app_action:location.share_selected": "propose_location_action"
+    }
+    assert mixed["available_routes"] == ["no_tool"] and not mixed["routing_disagreement"]
+    public = rows["delegation.location_public_link", "location_inline_review"]
+    assert public["any_expected_available"]  # The gateway itself remains declared.
+    assert public["redirected_expected"] == {
+        "run_app_action:location.open_temporary_link": "propose_location_action"
+    }
+    for case_id in ("delegation.location_public_link", "delegation.location_device_permission"):
+        inline = rows[case_id, "location_inline_review"]
+        assert inline["missing_expected"] == ["ask_location_agent"]
+        assert inline["routing_disagreement"] and not inline["available_routes"]
+        assert not rows[case_id, "connected_local_clock"]["routing_disagreement"]
+    assert rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
+    assert not rows["drive.browse_live_files", "disconnected"]["any_expected_available"]
+
+
+def test_context_audit_refuses_custom_instruction_before_model_or_file_access(tmp_path):
+    with pytest.raises(ValueError, match="instruction or roster overrides"):
+        harness.main(["--production-context", "--instruction-file", str(tmp_path / "absent.txt")])
+
+
+def test_drive_playbook_tracks_each_advertised_read_contract():
+    from hushh_mcp.one_adk.drive_tools import DRIVE_DISCOVERY_TOOL_NAME, DRIVE_READ_TOOL_NAME
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+    from hushh_mcp.one_adk.workspace_mcp_tools import POD_DRIVE_DISCOVERY_TOOL, READ_WORKSPACE_TOOL
+
+    skill = next(item for item in load_one_domain_skills() if item.name == "drive-and-files")
+    assert DRIVE_DISCOVERY_TOOL_NAME not in skill.instructions
+    assert f'`{POD_DRIVE_DISCOVERY_TOOL.name}(provider="drive")`' in skill.instructions
+    for name in (DRIVE_READ_TOOL_NAME, READ_WORKSPACE_TOOL.name):
+        assert f"`{name}`" in skill.instructions

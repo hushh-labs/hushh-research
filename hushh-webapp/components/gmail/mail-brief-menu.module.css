@@ -16,7 +16,7 @@
   text-align: left;
   cursor: pointer;
 }
-.item:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 12px; }
+.item:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-inner); }
 .item:active { opacity: 0.7; }
 .item:disabled { opacity: 0.55; }
 .item[data-danger="true"] .itemLabel { color: var(--app-destructive); }
@@ -26,13 +26,13 @@
   height: 36px;
   flex: none;
   place-items: center;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--app-neutral-fill);
   color: var(--app-secondary-label);
 }
 .itemText { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
-.itemLabel { font-size: 16px; line-height: 22px; font-weight: 550; overflow-wrap: anywhere; }
-.itemNote { color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.itemLabel { font-size: var(--one-type-label-size); line-height: 22px; font-weight: 550; overflow-wrap: anywhere; }
+.itemNote { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 .itemChevron { flex: none; width: 18px; height: 18px; color: var(--app-secondary-label); }
 
 .custom { display: flex; flex-direction: column; gap: 10px; }
@@ -43,11 +43,11 @@
   min-height: 48px;
   padding: 10px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 14px;
+  border-radius: var(--mail-radius-inner);
   background: var(--app-card-surface-default-solid);
   color: inherit;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
   line-height: 24px;
 }
 .field:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
@@ -60,9 +60,9 @@
   justify-content: center;
   padding-inline: 22px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   line-height: 22px;
   font-weight: 600;
   cursor: pointer;

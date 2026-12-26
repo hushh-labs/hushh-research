@@ -39,7 +39,7 @@ when the hard gate exposes both, while preserving 44px hit targets.
 | Folder | Purpose |
 |---|---|
 | `components/ui/*` | Stock shadcn primitives; overwrite-safe vendor layer |
-| `lib/morphy-ux/*` | Morphy design-system primitives, tokens, motion, and reusable surface shells |
+| `packages/morphy/src/*` | Morphy design-system primitives, tokens, motion, and reusable surface shells |
 | `components/app-ui/*` | Reusable semantic app-specific components composed from Morphy + stock primitives |
 | `components/<feature>/*` | Feature-level composition |
 
@@ -64,8 +64,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 Use Morphy extension when required:
 
 ```tsx
-import { Button } from "@/lib/morphy-ux/button";
-import { Card } from "@/lib/morphy-ux/card";
+import { Button } from "@hushh/morphy/ui/button";
+import { Card } from "@hushh/morphy/ui/card";
 ```
 
 Use moved app components from `components/app-ui`:

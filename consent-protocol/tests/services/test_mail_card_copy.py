@@ -596,6 +596,27 @@ def test_signed_requester_survives_a_short_quote_and_multi_task_finishing():
     assert "Invented" not in mail_card_copy.finish_card(card, today=NOW.date())["summary"]
 
 
+def test_flexible_meeting_and_documents_keep_their_separate_verified_types():
+    invite = "Could we meet Wednesday or Thursday?"
+    files = "Please send the application documents beforehand."
+    rows = [_row("asks", text=f"{invite} {files}", name="Alex", subject="Application")]
+    items = [
+        _item("Arrange a call", "Alex asks to meet.", invite, request_type="meeting_request"),
+        _item(
+            "Send documents",
+            "Alex needs the documents.",
+            files,
+            request_type="document_or_information",
+        ),
+    ]
+    [card] = _verify(rows, items)["attention"]
+    assert {ask["request_type"] for ask in card["obligations"]} == {
+        "meeting_request",
+        "document_or_information",
+    }
+    assert all(ask["due"] is None for ask in card["obligations"])
+
+
 def test_grounded_delegated_meeting_does_not_offer_owner_availability():
     text = "Please ask Sam for times for my missed intake call. Thanks, Jo"
     item = _item(

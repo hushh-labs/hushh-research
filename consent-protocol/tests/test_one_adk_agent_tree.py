@@ -427,19 +427,19 @@ class TestAgentTreeShape:
             in ONE_IDENTITY_INSTRUCTION
         )
         assert "delegate only work your tools cannot do" in ONE_IDENTITY_INSTRUCTION
-        assert "Requestable-information discovery has a mandatory tool boundary" in (
-            ONE_IDENTITY_INSTRUCTION
+        assert "Requestable-information discovery:" in ONE_IDENTITY_INSTRUCTION
+        assert "call discover_person_information this turn" in ONE_IDENTITY_INSTRUCTION
+        assert (
+            '(also "list the fields", "what can I request", "check financial information")'
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            'Follow-ups such as "list the fields", "what can I request", '
-            '"check financial information"' in ONE_IDENTITY_INSTRUCTION
+            "Never answer from memory, prior prose, PKM, cached labels, or guesses"
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            "Never answer this intent from memory, prior prose, PKM context, "
-            "cached labels, or guessed fields" in ONE_IDENTITY_INSTRUCTION
+            "Connected person's email: call list_my_connections first." in ONE_IDENTITY_INSTRUCTION
         )
-        assert "What is my connected person's email?" in ONE_IDENTITY_INSTRUCTION
-        assert "call list_my_connections first" in ONE_IDENTITY_INSTRUCTION
 
     def test_calendar_instruction_requires_asking_missing_scheduling_details(self):
         from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
@@ -655,6 +655,75 @@ class TestAgentTreeShape:
         assert "Submit Phone Number => phone_mandate.submit_number" not in instruction
         assert "Submit Verification Code => phone_mandate.submit_code" not in instruction
         assert "Never claim success until the correlated browser settlement" in instruction
+
+    @pytest.mark.parametrize(
+        ("surface", "expected"),
+        [
+            (None, True),
+            ("text", True),
+            ("voice", False),
+            ("scheduled", False),
+            ("scheduled_task", False),
+            ("typed_chat", False),
+        ],
+    )
+    def test_finance_guidance_respects_the_active_surface(self, surface, expected):
+        state = {} if surface is None else {_tree.STATE_EXECUTION_SURFACE: surface}
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in blocks.context) is expected
+        if expected:
+            assert "start_app_goal (analysis.start)" in blocks.context
+            assert "only with owner authorization" in blocks.context
+        state[STATE_USER_ID] = "owner"
+        signed_in = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in signed_in.context) is expected
+        assert signed_in.static_instruction == blocks.static_instruction
+
+    @pytest.mark.parametrize("surface", [None, "text"])
+    @pytest.mark.parametrize("packet", ["", "Portfolio: synthetic holdings"])
+    def test_generic_finance_discovery_defers_to_declared_packet(self, surface, packet):
+        state = {STATE_USER_ID: "owner", STATE_PKM_CONTEXT: packet}
+        if surface is not None:
+            state[_tree.STATE_EXECUTION_SURFACE] = surface
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert "start_app_goal (analysis.start)" in blocks.context
+        assert "Use market quotes for prices" in blocks.context
+        assert "read_my_pkm_domain_summary" not in blocks.context
+        if packet:
+            assert "Do not call read_my_pkm_domain_summary" in blocks.instruction
+        else:
+            assert "NO OWNER INFORMATION THIS TURN" in blocks.instruction
+
+    def test_drive_lookup_guidance_matches_runtime_and_access(self, monkeypatch):
+        from hushh_mcp.one_adk import prompt_kernel
+        from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
+
+        monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: True)
+        state = {_tree.STATE_EXECUTION_SURFACE: "typed_chat", _tree.STATE_USER_ID: "owner"}
+
+        def cue(*, pod=False):
+            return _tree.build_one_instruction_blocks(
+                SimpleNamespace(state=state), is_pod_mode=pod
+            ).context
+
+        hint = "discover_workspace_tools"
+        assert hint in cue() and "if offered" in cue()
+        assert hint in cue(pod=True) and "if offered" in cue(pod=True)
+        assert "call ask_documents_agent" in cue()
+        assert "ask_documents_agent" not in cue(pod=True)
+        assert "read_google_drive" in cue(pod=True)
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
+        assert hint not in cue() and hint not in cue(pod=True)
+        assert "read_google_drive" not in cue(pod=True)
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["drive"]
+        assert hint not in cue() and "call ask_documents_agent" in cue()
+        assert hint in cue(pod=True) and "read_google_drive" in cue(pod=True)
+        assert "ask_documents_agent" not in cue(pod=True)
+        del state[STATE_CONNECTED_WORKSPACE_PROVIDERS]
+        monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
+        assert hint not in cue() and hint not in cue(pod=True)
+        assert "read_google_drive" not in cue(pod=True)
+        assert "DRIVE READ ADMISSION: disabled" in cue()
 
     def test_runtime_instruction_keeps_exact_provider_actions_intelligence_driven(self):
         instruction = _one_runtime_instruction(
@@ -1117,6 +1186,52 @@ class TestSpecialistTurn:
         assert specialist_turn.await_args.args[0] == "agent_nav"
 
     @pytest.mark.asyncio
+    async def test_private_agent_hands_connection_reads_to_its_owner_feed_tools(self):
+        # QA R207-15: the Connections child of Nav is declared hub-only, so in
+        # a private agent the routed "trusted people" path read nothing and
+        # came back as an internal permission refusal. It must answer at once
+        # with the reads that do work there, without dispatching.
+        from hushh_mcp.services.pod_specialist_runtime import POD_SPECIALIST_EXECUTION
+
+        assert POD_SPECIALIST_EXECUTION["agent_connections"]["executes_in_pod"] is False
+        nav = AsyncMock(
+            side_effect=PermissionError("Private connection information adapter unavailable")
+        )
+        ready = SimpleNamespace(
+            state="ready", reason_code="admitted", as_dict=lambda: {"state": "ready"}
+        )
+        context = _tool_context({STATE_USER_ID: "u1", STATE_CONSENT_TOKEN: "t1"})
+        task = AsyncMock(return_value=SimpleNamespace())
+        with (
+            patch.object(_tree, "pod_mode", return_value=True),
+            patch.object(_tree, "resolve_specialist_availability", return_value=ready),
+            patch.object(_tree, "_task_from_context", new=task),
+            patch.object(_tree, "dispatch", new=nav),
+        ):
+            result = await _specialist_turn(
+                "agent_nav", "who am I connected with", context, specialist_target="connections"
+            )
+        nav.assert_not_awaited()
+        assert result["status"] == "use_direct_tool"
+        assert result["reason"] == "connections_read_in_private_agent"
+        assert "list_my_connections" in result["message"]
+        assert "list_pending_connection_requests" in result["message"]
+        assert "adapter" not in result["message"]
+
+        # Negative control: outside a private agent the child still dispatches.
+        with (
+            patch.object(_tree, "pod_mode", return_value=False),
+            patch.object(_tree, "resolve_specialist_availability", return_value=ready),
+            patch.object(_tree, "_task_from_context", new=task),
+            patch.object(_tree, "dispatch", new=nav),
+        ):
+            hub = await _specialist_turn(
+                "agent_nav", "who am I connected with", context, specialist_target="connections"
+            )
+        nav.assert_awaited_once()
+        assert hub["status"] == "scope_required"
+
+    @pytest.mark.asyncio
     async def test_location_setup_returns_recovery_without_specialist_dispatch(self):
         result = await _specialist_turn(
             "agent_location",
@@ -1324,24 +1439,18 @@ class TestOpenScreen:
 
 class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
-        assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
+        assert "Personal emails: `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
-    def test_selected_gmail_request_is_turn_context_for_one(self):
-        instruction = _one_runtime_instruction(
-            SimpleNamespace(
-                state={
-                    STATE_GMAIL_INFORMATION_REQUEST_CONTEXT: "Subject: Verification\nEmail: Please share your education details.",
-                    STATE_PKM_CONTEXT: "Education: Example University",
-                }
+    def test_legacy_gmail_request_cannot_disclose_owner_memory(self):
+        with pytest.raises(ValueError, match="prepare a private draft in Mail"):
+            _one_runtime_instruction(
+                SimpleNamespace(
+                    state={
+                        STATE_GMAIL_INFORMATION_REQUEST_CONTEXT: "Please share education.",
+                        STATE_PKM_CONTEXT: "Education: Example University",
+                    }
+                )
             )
-        )
-
-        assert "SELECTED GMAIL INFORMATION REQUEST" in instruction
-        assert "Please share your education details." in instruction
-        assert "open_gmail_information_request_reply" in instruction
-        assert "do not draft a refusal" in instruction
-        assert "ask the owner plainly for exactly the missing information" in instruction
-        assert "save the details privately and prepare the email" in instruction
 
     def test_memory_in_the_persons_words_means_their_pkm(self):
         # People say "memory" or "what you know about me"; the tools say PKM.
@@ -1552,6 +1661,41 @@ class TestGmailEmailDraftDirective:
         }
 
     @pytest.mark.asyncio
+    async def test_a_removed_field_is_cleared_and_a_forgotten_one_is_reported(self):
+        """#11657 B6: "take Priya off Cc" left Priya on the card while One said it was done."""
+        from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+        from hushh_mcp.one_adk.pending_email_draft import (
+            STATE_PENDING_EMAIL_DRAFT,
+            admit_pending_email_draft,
+        )
+
+        on_card = {"to": "pat@example.com", "cc": "priya@example.com", "subject": "Launch"}
+        on_card |= {"body": "Notes attached.\n\nBcc: not a header", "driveFileId": "drive-file-1"}
+        state = {
+            STATE_USER_ID: "u1",
+            STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft({"pendingEmailDraft": on_card}),
+        }
+
+        async def revise(**fields):
+            fields = {"to": "pat@example.com", "subject": "Launch", "body": "Notes."} | fields
+            result = await open_gmail_email_draft("Take Priya off", _tool_context(state), **fields)
+            assert result["status"] == "draft_opened"
+            live = _mail_draft_tool_response("open_gmail_email_draft", result)
+            assert live.get("cleared") == result.get("cleared")
+            return result.get("cleared"), result["message"]
+
+        cleared, message = await revise(cc="", drive_file_id="drive-file-1")
+        assert cleared == ["cc"] and "Still on the open draft" not in message
+        cleared, message = await revise(cc="", drive_file_id="")
+        assert cleared == ["cc", "drive_file_id"] and "Still on the open draft" not in message
+        # Not mentioned: the app keeps both, so One is told instead of claiming a removal.
+        cleared, message = await revise()
+        assert cleared is None and "Still on the open draft: Cc, attached file." in message
+        # A whole new email to someone else starts clean.
+        cleared, message = await revise(to="alex@example.com")
+        assert cleared is None and "Still on the open draft" not in message
+
+    @pytest.mark.asyncio
     async def test_opens_only_an_editable_draft_directive(self):
         state = {STATE_USER_ID: "u1"}
 
@@ -1571,6 +1715,12 @@ class TestGmailEmailDraftDirective:
 
     @pytest.mark.asyncio
     async def test_keeps_prefilled_draft_values_out_of_directive_state(self):
+        from google.adk.events import Event
+        from google.adk.sessions import Session
+        from google.genai import types
+
+        from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+
         state = {STATE_USER_ID: "u1"}
 
         result = await open_gmail_email_draft(
@@ -1583,9 +1733,69 @@ class TestGmailEmailDraftDirective:
 
         assert result["status"] == "draft_opened"
         assert result["prefilled"] is True
+        assert result["draft"] == {
+            "instruction": "Send a hello email",
+            "to": "person@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Hello",
+            "body": "Hello there",
+        }
         assert state[f"{STATE_PENDING_DIRECTIVE}:gmail_email_draft"]["payload"] == {
             "kind": "gmail_email_draft",
             "instruction": "Send a hello email",
+        }
+        # Verify durable session projection wipes all transient draft text and recipients.
+        session = Session(
+            id="s1",
+            app_name="one",
+            user_id="u1",
+            events=[
+                Event(
+                    id="e1",
+                    invocation_id="inv1",
+                    author="one",
+                    content=types.Content(
+                        role="model",
+                        parts=[
+                            types.Part(
+                                function_call=types.FunctionCall(
+                                    id="c1",
+                                    name="open_gmail_email_draft",
+                                    args={"to": "person@example.com", "body": "Hello there"},
+                                )
+                            )
+                        ],
+                    ),
+                ),
+                Event(
+                    id="e2",
+                    invocation_id="inv1",
+                    author="one",
+                    content=types.Content(
+                        role="user",
+                        parts=[
+                            types.Part(
+                                function_response=types.FunctionResponse(
+                                    id="c1",
+                                    name="open_gmail_email_draft",
+                                    response=result,
+                                )
+                            )
+                        ],
+                    ),
+                ),
+            ],
+        )
+        durable = durable_external_read_projection(session)
+        durable_json = durable.model_dump_json()
+        assert "person@example.com" not in durable_json
+        assert "Hello there" not in durable_json
+        assert durable.events[0].content.parts[0].function_call.args == {}
+        # Where the draft stands is kept, so a failed one is never read as prepared.
+        assert durable.events[1].content.parts[0].function_response.response == {
+            "content_redacted": True,
+            "status": "draft_opened",
         }
 
     @pytest.mark.asyncio
@@ -4636,6 +4846,57 @@ class TestBackendDirectConnectionReadTools:
         assert "publicPersonRef" not in str(trace)
 
     @pytest.mark.asyncio
+    async def test_private_agent_lists_every_connection_the_owner_feed_returns(self):
+        # QA R207-15: Connect showed nine people while chat showed none. In a
+        # private agent the rows come through the signed owner feed, which
+        # carries no connection or user id. The card keyed on those ids (or
+        # leaked the public profile reference instead) and dropped the rest.
+        from hushh_mcp.services.pod_information_discovery import PrivateInformationDiscovery
+
+        refs = {i: f"1111111{i}-1111-4111-8111-111111111111" for i in (1, 4, 7)}
+        people = [
+            {
+                "displayName": f"Person {i}",
+                "publicPersonRef": refs.get(i),
+                "email": f"person{i}@example.test",
+            }
+            for i in range(9)
+        ]
+
+        class OwnerFeed:
+            def read(self, kind, owner, params=None, **_kw):
+                assert (kind, owner, params["operation"]) == (
+                    "information",
+                    "user_1",
+                    "connections",
+                )
+                return {"operation": "connections", "people": people}
+
+        state = self._authorized_state()
+        with (
+            patch(
+                "hushh_mcp.one_adk.action_tools._information_read_user_id",
+                new=AsyncMock(return_value=("user_1", None)),
+            ),
+            patch(
+                "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+                lambda owner: PrivateInformationDiscovery(owner, OwnerFeed()),
+            ),
+            patch.object(ConnectionsService, "list_connections", autospec=True) as hub_read,
+        ):
+            result = await list_my_connections(_tool_context(state))
+        hub_read.assert_not_called()
+        assert result["status"] == "ok"
+        items = state[f"{_STATE_PENDING_TOOL_TRACE}:list_my_connections"]["payload"]["items"]
+        assert [item["name"] for item in items] == [f"Person {i}" for i in range(9)]
+        assert {item["id"] for item in items} == {""}
+        assert not any(ref in str(items) for ref in refs.values())
+        assert result["count"] == 9
+        assert [row["displayName"] for row in result["connections"]] == [
+            f"Person {i}" for i in range(9)
+        ]
+
+    @pytest.mark.asyncio
     async def test_list_my_connections_publishes_no_trace_when_there_is_nothing_to_show(self):
         state = self._authorized_state()
         with (
@@ -5113,6 +5374,49 @@ class TestSettledActionJourneys:
         assert select["trustedActivationRequired"] is False
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("action_id", "slots"),
+        [
+            ("chat.switch_model", {"model": "Gemini Helium"}),
+            ("chat.switch_to_one", {}),
+            ("chat.switch_to_puppy", {}),
+        ],
+    )
+    async def test_chat_model_controls_open_chat_then_run_from_feed(self, action_id, slots):
+        """Chat is ``/``. ``/one`` is the dashboard, which has no model picker."""
+        state = {
+            _STATE_SCREEN: "one_feed",
+            "hussh:voice_context": {
+                "route_pattern": "/one/feed",
+                "screen": "one_feed",
+                "context_revision": "source-1",
+                "available_action_ids": ["route.profile"],
+            },
+        }
+
+        started = await start_app_goal(action_id, slots, _tool_context(state))
+
+        assert started["status"] == "navigation_started"
+        escort = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}"]["payload"]
+        assert escort["actionId"] == "route.one_chat"
+        assert get_action_gateway_action("route.one_chat")["execution_target"]["target"] == "/"
+
+        state[_STATE_SCREEN] = "chat"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/",
+            "screen": "chat",
+            "context_revision": "chat-2",
+            "available_action_ids": [action_id],
+        }
+        continued = await continue_app_goal(_tool_context(state))
+
+        assert continued["status"] == "preview_started"
+        step = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}:preview"]["payload"]
+        assert step["actionId"] == action_id
+        assert step["slots"] == slots
+        assert step["needsConfirmation"] is False
+
+    @pytest.mark.asyncio
     async def test_connect_spoken_search_navigates_then_runs_hands_free(self):
         """A spoken name remains attached through the fresh Connect context."""
         state = {
@@ -5293,6 +5597,50 @@ class TestSettledActionJourneys:
         }
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("offered", "status", "choices"),
+        [
+            (["google", "apple", "microsoft"], "confirm_pending", None),
+            (["google", "apple"], "choice_needed", ["auth.sign_in_apple", "auth.sign_in_google"]),
+            ([], "journey_interrupted", None),
+        ],
+    )
+    async def test_carried_microsoft_choice_runs_only_where_the_screen_offers_it(
+        self, offered, status, choices
+    ):
+        state = {
+            _STATE_SCREEN: "one_intro",
+            "hussh:voice_context": {
+                "route_pattern": "/",
+                "screen": "one_intro",
+                "context_revision": "root-1",
+                "available_action_ids": ["onboarding.claim_one"],
+            },
+        }
+        started = await start_app_goal(
+            "onboarding.claim_one",
+            {"deferred_action_id": "auth.sign_in_microsoft"},
+            _tool_context(state),
+        )
+        assert started["status"] == "journey_started"
+        state[_STATE_SCREEN] = "login"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/login",
+            "screen": "login",
+            "context_revision": "login-2",
+            "available_action_ids": [f"auth.sign_in_{name}" for name in offered],
+        }
+
+        result = await continue_app_goal(_tool_context(state))
+
+        assert result["status"] == status
+        assert result.get("action_ids") == choices
+        assert state[_STATE_GOAL_RUN] is None
+        assert (f"{_STATE_PENDING_DIRECTIVE}:auth.sign_in_microsoft" in state) is (
+            status == "confirm_pending"
+        )
+
+    @pytest.mark.asyncio
     async def test_destination_mismatch_clears_a_carried_choice(self):
         state = {
             _STATE_SCREEN: "one_intro",
@@ -5398,7 +5746,7 @@ class TestContractDrivenNavigationJourneys:
 
         assert journey == {
             "goal_id": "goal.analysis.start_debate",
-            "destination_route": "/one/kai?tab=analysis",
+            "destination_route": "/one/finance?tab=analysis",
             "destination_screen": "kai_analysis",
             "navigation_action_id": "route.kai_analysis",
             "label": "Open stock analysis preview",
@@ -5972,6 +6320,80 @@ class TestNamedShareChain:
                 assert action_id not in nearby, action_id
 
 
+def test_specialist_declarations_distinguish_actions_from_lookups():
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.one_adk.action_tools import get_location_setup_status
+    from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
+
+    def description(tool):
+        return " ".join(FunctionTool(tool)._get_declaration().description.split())
+
+    location = description(_tree.ask_location_agent)
+    assert "Outside inline Location review" in location
+    assert "public links or help fixing device permissions" in location
+    assert "ask_location_agent when offered" in description(get_location_setup_status)
+    assert "only when LOCATION IN CHAT is active" in description(propose_location_action)
+    connections = description(ask_consent_agent)
+    assert 'call first with target="connections"' in connections
+    assert "Never replace it with a disconnect" in connections
+    assert 'target="connections" first when offered' in description(list_my_connections)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "Change the label on my connection with Casey",
+        "Remove the family label from my connection with Casey",
+        "Keep my connection with Casey",
+        "Do not remove my connection with Casey",
+        "Remove my connection with Casey",
+    ],
+)
+async def test_lexical_disconnect_match_never_redirects_or_falls_back(wording):
+    # Even explicit removal needs an independently selected action. The same
+    # catalog entry wins for a label edit, a negation and a removal request.
+    winner = _tree.journey_for_specialist_request("agent_connections", wording)
+    assert winner and winner["action_id"] == "connect.remove_connection"
+    state = {STATE_USER_ID: "owner", _tree.STATE_EXECUTION_SURFACE: "typed_chat"}
+    with patch.object(_tree, "_specialist_turn", new=AsyncMock()) as specialist:
+        result = await ask_consent_agent(wording, _tool_context(state), target="connections")
+    specialist.assert_not_awaited()
+    assert set(result) == {"status", "reason", "message"}
+    assert result["status"] == "needs_clarification"
+    assert result["reason"] == "connection_change_ambiguous"
+    assert "Leave the connection intact" in result["message"]
+    assert "connect.remove_connection" not in result["message"]
+    assert not any(key.startswith(STATE_PENDING_DIRECTIVE) for key in state)
+
+
+@pytest.mark.asyncio
+async def test_explicit_disconnect_runs_from_chat_only_for_the_owners_own_typed_request():
+    action = "connect.remove_connection"
+    state = {STATE_USER_ID: "owner", _tree.STATE_EXECUTION_SURFACE: "typed_chat"}
+    context = _tool_context(state)
+    slots = {"person": "Casey", "connectionId": "c-1", "confirmed": True}
+    state[STATE_VOICE_CONTEXT] = {"screen": "chat", "available_action_ids": []}
+    with patch.object(ConnectionsService, "remove_connection", autospec=True) as disconnect:
+        # A turn that cannot be shown to be the owner's own words keeps the review.
+        context.invocation_id = None
+        review = await run_app_action(action, slots, context)
+        assert review["status"] == "confirm_pending"
+        assert review["directive"]["needsConfirmation"] is True
+        assert review["directive"]["slots"] == {"person": "Casey", "connectionId": "c-1"}
+        context.invocation_id = "turn-1"
+        asked = await run_app_action(action, slots, context)
+        assert asked["directive"]["needsConfirmation"] is False
+        assert "Do not say it is done" in asked["next_step"]
+        # Voice still goes through Connect's own control.
+        state[_tree.STATE_EXECUTION_SURFACE] = "live_voice"
+        voice = await run_app_action(action, slots, context)
+        assert voice["status"] == "use_start_app_goal"
+        assert "directive" not in voice
+    disconnect.assert_not_called()
+
+
 def test_a_named_request_goes_to_its_journey_not_to_a_specialist():
     """The refusal that had no business happening.
 
@@ -6272,6 +6694,10 @@ async def test_connections_proposal_is_only_gateway_suggestion(action, slots, va
     assert not any(key.startswith(STATE_PENDING_DIRECTIVE) for key in context.state)
     if valid:
         assert response["proposed_action"] == {"action_id": action, "slots": slots}
+        if action == "connect.remove_connection":
+            assert "explicitly requested disconnection" in response["next_step"]
+        else:
+            assert "disconnect" not in response["next_step"]
     else:
         assert response["status"] == "invalid_proposal"
 
@@ -6588,7 +7014,7 @@ async def test_every_email_proposal_is_refused_and_never_executed(payload):
     assert not any(key.startswith(_STATE_PENDING_DIRECTIVE) for key in context.state)
 
 
-def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
+def test_one_routes_receipts_by_requested_source():
     enabled = _one_runtime_instruction(
         SimpleNamespace(
             state={
@@ -6600,8 +7026,9 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     )
     assert "MAIL READ ADMISSION: enabled" in enabled
     assert "ask_email_agent" in enabled
-    assert "Gmail receipts and invoices also use" in enabled
-    assert "unless the person explicitly asks for saved receipts" in enabled
+    assert "explicit searches for receipt or invoice emails" in enabled
+    assert "purchase history or recorded invoice status" in enabled
+    assert "list_recent_receipts on device when offered" in enabled
     assert "#one-mail-read-N" in enabled
     assert "never ask_email_agent, an inbox search or memory arithmetic" not in enabled
     # With Mail chat reads off (voice, signed out), nothing about receipts is promised.
@@ -6610,6 +7037,7 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     )
     assert "MAIL READ ADMISSION: disabled" in disabled
     assert "saved receipt memory" not in disabled
+    assert "list_recent_receipts" not in disabled
     assert "Search receipts, invoices and bills live" in _tree.ask_email_agent.__doc__
 
 
@@ -6619,3 +7047,71 @@ def test_package_exports_keep_the_existing_agent_entrypoints():
 
     assert exported_root is build_one_root_agent
     assert exported_runner is get_one_runner
+
+
+@pytest.mark.asyncio
+async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_added():
+    from hushh_mcp.one_adk import action_tools as at
+
+    state = {STATE_USER_ID: "user_1", STATE_CONSENT_TOKEN: "token_1"}
+    with (
+        patch.object(at, "_GOVERNED_LEDGER_CONFIRMATION_ACTION_IDS", frozenset()),
+        patch.object(
+            OneLocationCircleService,
+            "list_circles",
+            autospec=True,
+            return_value=[{"id": "c1", "name": "Family"}],
+        ),
+        patch.object(
+            OneLocationCircleService,
+            "list_eligible_direct_connections",
+            autospec=True,
+            return_value=[
+                {"userId": "u1", "displayName": "Priya Singh"},
+                {"userId": "u2", "displayName": "Ben Rao"},
+            ],
+        ),
+        patch.object(
+            OneLocationCircleService,
+            "create_member_invites",
+            autospec=True,
+            side_effect=[
+                {"addedUserIds": ["u1"], "skippedUserIds": ["u2"]},
+                {"addedUserIds": [], "skippedUserIds": ["u1"]},
+            ],
+        ),
+    ):
+        partial_msg, partial_subj = await at._execute_backend_direct_mutation(
+            "location.add_to_circle",
+            {"circle": "family", "person": "priya and ben and zoe"},
+            "user_1",
+            _tool_context(state),
+        )
+        none_msg, none_subj = await at._execute_backend_direct_mutation(
+            "location.add_to_circle",
+            {"circle": "family", "person": "priya"},
+            "user_1",
+            _tool_context(state),
+        )
+
+    assert partial_msg == (
+        "Added Priya Singh to Family. Couldn't add Ben Rao right now. "
+        'Could not do this for: no connection to add for "zoe".'
+    )
+    assert partial_subj == {"name": "Priya Singh"}
+    assert none_msg == "Couldn't add Priya Singh to Family right now."
+    assert none_subj == {"name": "Priya Singh"}
+
+
+def test_owner_initiated_information_sharing_answers_without_searching_actions() -> None:
+    # QA R207-19: "share my preferences with <connection>" stalled while One
+    # searched for an action that does not exist. Owner-initiated sharing of
+    # stored information has no chat primitive; One answers at once instead.
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    conn = next(
+        s.instructions for s in load_one_domain_skills() if s.name == "consent-and-connections"
+    )
+    assert "Owner-initiated sharing of their own stored information" in conn
+    assert "Do not search app actions" in conn
+    assert "propose_drive_share" in conn

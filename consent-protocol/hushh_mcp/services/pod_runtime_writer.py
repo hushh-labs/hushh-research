@@ -18,8 +18,10 @@ from hushh_mcp.services.pod_commit_log import (
     PodLogFenced,
     PodLogTampered,
 )
+from hushh_mcp.services.pod_fold_checkpoint import fold_matching
 
 KIND = "pod_runtime_writer"
+_HANDOFF_KINDS = frozenset({"pod_upgrade_fence", "pod_upgrade_idle", "pod_upgrade_release"})
 LEASE_MS = 30_000
 RENEW_SECONDS = 10
 
@@ -43,7 +45,9 @@ class RuntimeWriter:
     async def refresh(self, log: PodCommitLog) -> int:
         if log._owner_id != self.owner:
             raise PodLogFenced("Runtime writer owner does not match its sealed log")
-        records, cursor = await PodCommitLog.replay_since(log, self.cursor)
+        # The complete chain is verified; only the kinds ``project`` reads are held, so
+        # a long unrelated history cannot refuse every write after a restart.
+        records, cursor = await fold_matching(log, self.cursor, {KIND, *_HANDOFF_KINDS})
         for record in records:
             self.project(record)
         self.cursor = cursor
@@ -70,7 +74,7 @@ class RuntimeWriter:
             if value["runtimeEpoch"] == self.epoch:
                 self.held_once = True
             return
-        if kind not in {"pod_upgrade_fence", "pod_upgrade_idle", "pod_upgrade_release"}:
+        if kind not in _HANDOFF_KINDS:
             return
         if (
             not self.lease
@@ -173,7 +177,7 @@ class RuntimeWriter:
             raise PodLogConflict("Writer ownership kept changing")
 
     def validate_control(self, kind: str, payload: Any) -> None:
-        if kind not in {"pod_upgrade_fence", "pod_upgrade_idle", "pod_upgrade_release"}:
+        if kind not in _HANDOFF_KINDS:
             return
         before_lease, before_handoff = deepcopy(self.lease), deepcopy(self.handoff)
         try:

@@ -6,7 +6,7 @@ import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { HelperText } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
 import {

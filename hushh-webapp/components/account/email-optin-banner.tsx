@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Mail, X } from "@/components/icons";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import { loadLiveShareEntries } from "@/lib/one-location/live-share-session";
 import { useLifecycleEmailPreference } from "./use-lifecycle-email-preference";
 import { useMarketingPreference } from "./use-marketing-preference";
 import {
@@ -41,12 +42,22 @@ export function EmailOptInBanner() {
   const { user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  const isAccountSettings =
-    normalizedPath === ROUTES.PROFILE_ACCOUNT ||
-    normalizedPath.startsWith(`${ROUTES.PROFILE_ACCOUNT}/`);
+  // Offered on the Dashboard only, in the page below the agents, so it can never
+  // cover another screen's controls. The Dashboard stays mounted behind other tabs.
+  const isOfferRoute = normalizedPath === ROUTES.ONE_HOME;
+  // Checked again on each navigation, so the offer returns once sharing ends.
+  const isSharingLocation = useMemo(
+    () => Boolean(normalizedPath && userId && loadLiveShareEntries(userId).length),
+    [normalizedPath, userId],
+  );
 
   const activeOwnerId =
-    !authLoading && user && userId && !sessionVerificationRequired && !isAccountSettings
+    !authLoading &&
+    user &&
+    userId &&
+    !sessionVerificationRequired &&
+    isOfferRoute &&
+    !isSharingLocation
       ? userId
       : null;
 
@@ -141,7 +152,7 @@ export function EmailOptInBanner() {
       role="region"
       aria-label="Optional email preferences"
       data-testid="one-email-optin-banner"
-      className="fixed inset-x-3 bottom-[calc(var(--app-bottom-shell-height,7.25rem)+0.75rem)] z-[calc(var(--z-chrome)+2)] mx-auto max-w-md rounded-[18px] border border-[color:var(--app-separator)] bg-popover/96 p-4 text-popover-foreground shadow-lg backdrop-blur-md md:inset-x-auto md:bottom-[calc(var(--app-bottom-shell-height,7.25rem)+0.75rem)] md:right-6 md:mx-0 md:w-[392px]"
+      className="mx-auto mt-6 w-full max-w-md rounded-[18px] border border-[color:var(--app-separator)] bg-popover p-4 text-popover-foreground"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -153,7 +164,7 @@ export function EmailOptInBanner() {
               Optional email backup
             </h2>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Push notifications handle alerts by default. Turn on any email updates you want below.
+              Push notifications deliver real-time alerts and daily briefs when enabled. Add optional email backup below.
             </p>
           </div>
         </div>

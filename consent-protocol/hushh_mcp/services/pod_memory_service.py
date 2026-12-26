@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import hashlib
 import hmac
 import json
@@ -54,13 +55,17 @@ import logging
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
 # Storage role: this is the pod's own working copy, not the cloud backup-of-record.
+from hushh_mcp.services.pod_owner_receipts import (  # noqa: E402
+    deletion_receipt,
+    start_receipt,
+)
 from hushh_mcp.services.pod_storage import ROLE_POD_CACHE  # noqa: E402
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
@@ -116,6 +121,13 @@ MEMORY_REVOKE_REASON_CODES = frozenset(
 MEMORY_PROVIDER_CONSENT_SCOPE = "cap.memory.provider.process"
 
 
+# Set on what One said in a turn whose action was carried out. Only the tool result sets it.
+ACTION_RECEIPT = "action_receipt"
+# Set on a curated fact whose claim the review traced to a receipt or to the owner.
+ACTION_SOURCED = "action_sourced"
+_MAX_SOURCE_LINES = 50
+
+
 class PodMemoryError(RuntimeError):
     """Raised when a memory operation would cross an owner boundary."""
 
@@ -146,6 +158,20 @@ class SealedMemory:
     @property
     def is_fact(self) -> bool:
         return self.kind == "fact"
+
+    @property
+    def has_receipt(self) -> bool:
+        """The receipt is sealed with the record, so nothing outside the pod can add one."""
+        return self.custom_metadata.get(ACTION_RECEIPT) is True
+
+    def may_recall(self, text: str, lines: Callable[[str], Iterable[Any]]) -> bool:
+        """Whether a chat may be told this. A claim that an action happened needs a source."""
+        from hushh_mcp.one_adk.action_lifecycle import recallable  # noqa: PLC0415
+
+        proven = self.has_receipt or self.custom_metadata.get(ACTION_SOURCED) is True
+        return recallable(
+            text, author=self.author, receipt=proven, curated=self.is_fact, lines=lines
+        )
 
     def as_payload(self, pod_key: bytes) -> dict[str, Any]:
         """The form written to the commit log. Nothing readable survives this call.
@@ -491,6 +517,30 @@ class PodMemoryStore:
             raise PodMemoryError("pod memory is owner-scoped: refusing to open a foreign record")
         return _unseal(self._pod_key, record.ciphertext, owner=self._hushh_id)
 
+    def source_lines(self, claim: str) -> list[tuple[Optional[str], str, bool]]:
+        """The saved lines that may show where a claim came from, newest first.
+
+        Found by keyed digests, so only lines sharing words with the claim are opened.
+        """
+        wanted = self.digests_for(claim)
+        found: list[tuple[Optional[str], str, bool]] = []
+        for rec in reversed(self._records):
+            if len(found) >= _MAX_SOURCE_LINES:
+                break
+            if rec.is_fact or self.is_dead(rec.memory_id):
+                continue
+            if len(wanted.intersection(rec.token_digests)) >= 2:
+                found.append((rec.author, self.open(rec), rec.has_receipt))
+        return found
+
+    def _withheld(self, count: int) -> None:
+        if count:
+            from hushh_mcp.one_adk.agui_turn_timing import (  # noqa: PLC0415
+                record_semantic_override,
+            )
+
+            record_semantic_override("memory_claim_not_recalled", count)
+
     def digest(self, max_chars: int) -> str:
         """Curated facts only, newest first, bounded. The raw transcript never appears.
 
@@ -502,13 +552,18 @@ class PodMemoryStore:
         if max_chars <= 0:
             return ""
         lines: list[str] = []
-        used = 0
+        used = withheld = 0
         for record in self.live_facts():
-            line = f"- {self.open(record)}"
+            text = self.open(record)
+            if not record.may_recall(text, self.source_lines):
+                withheld += 1
+                continue
+            line = f"- {text}"
             if used + len(line) + 1 > max_chars:
                 break
             lines.append(line)
             used += len(line) + 1
+        self._withheld(withheld)
         return "\n".join(lines)
 
     def dead_digest_sets(self) -> list[frozenset[str]]:
@@ -586,10 +641,18 @@ class PodMemoryStore:
         scored.sort(
             key=lambda pair: (pair[0], pair[1].is_fact, pair[1].created_at_ms), reverse=True
         )
-        return [
-            (rec, _unseal(self._pod_key, rec.ciphertext, owner=self._hushh_id))
-            for _, rec in scored[:limit]
-        ]
+        hits: list[tuple[SealedMemory, str]] = []
+        withheld = 0
+        for _, rec in scored:
+            if len(hits) >= limit:
+                break
+            text = _unseal(self._pod_key, rec.ciphertext, owner=self._hushh_id)
+            if rec.may_recall(text, self.source_lines):
+                hits.append((rec, text))
+            else:
+                withheld += 1
+        self._withheld(withheld)
+        return hits
 
     def export(self) -> str:
         """Owner-facing export. Ciphertext only, LIVE records only.
@@ -796,6 +859,7 @@ def build_pod_memory_service(
             self._reviewed_through_seq = 0
             self._last_rebuild_seq = 0
             self._tombstone_seqs: list[int] = []
+            self._forgetting: set[asyncio.Task[Any]] = set()
             self._seq_by_id: dict[str, int] = {}
             self._raw_seqs: list[tuple[int, str]] = []
             self._provider_consent: Optional[bool] = provider_consent
@@ -921,6 +985,26 @@ def build_pod_memory_service(
             self._last_seq = max(self._last_seq, seq)
             return seq
 
+        async def _append_and_forget(
+            self, kind: str, payload: dict[str, Any], forget: Callable[[int], Any]
+        ) -> tuple[int, Any]:
+            """Log a removal and apply it here as one step a cancel cannot split.
+
+            In between, the log would say forgotten while this process still answers with it.
+            """
+
+            async def both() -> tuple[int, Any]:
+                seq = await self._append(kind, payload)
+                await self._require_open_log()
+                forgotten = forget(seq)
+                self._tombstone_seqs.append(seq)
+                return seq, forgotten
+
+            task = asyncio.create_task(both())
+            self._forgetting.add(task)
+            task.add_done_callback(self._forgetting.discard)
+            return await asyncio.shield(task)
+
         # -- schema 2: curation, correction, revocation, review --------------------
 
         def _consent_word(self) -> str:
@@ -953,8 +1037,12 @@ def build_pod_memory_service(
             author: str = "one_memory_review",
             review_seq: Optional[int] = None,
             source_seqs: Iterable[int] = (),
+            sourced: bool = False,
         ) -> Optional[str]:
-            """Write one curated fact. Returns its id, or None for an empty fact."""
+            """Write one curated fact. Returns its id, or None for an empty fact.
+
+            ``sourced`` says the review traced the action it claims to a receipt or the owner.
+            """
             await self._ensure_hydrated()
             fact = str(text or "").strip()[:MEMORY_FACT_MAX_CHARS]
             rec = store.prepare(
@@ -964,6 +1052,7 @@ def build_pod_memory_service(
                     "kind": "fact",
                     "review_seq": review_seq,
                     "source_seqs": [int(s) for s in source_seqs],
+                    **({ACTION_SOURCED: True} if sourced else {}),
                 },
                 kind="fact",
             )
@@ -982,6 +1071,7 @@ def build_pod_memory_service(
             *,
             author: str = "one_memory_review",
             review_seq: Optional[int] = None,
+            sourced: bool = False,
         ) -> Optional[str]:
             """Correct a fact: the old id is tombstoned, the new fact replaces it."""
             await self._ensure_hydrated()
@@ -996,12 +1086,18 @@ def build_pod_memory_service(
                     "kind": "fact",
                     "review_seq": review_seq,
                     "supersedes": old_memory_id,
+                    **({ACTION_SOURCED: True} if sourced else {}),
                 },
                 kind="fact",
             )
             if rec is None:
                 return None
-            seq = await self._append(
+
+            def replace_fact(seq: int) -> None:
+                store.apply_supersede(owner=hushh_id, old_memory_id=old_memory_id, new_record=rec)
+                self._seq_by_id[rec.memory_id] = seq
+
+            await self._append_and_forget(
                 MEMORY_KIND_SUPERSEDE,
                 {
                     "hushh_id": hushh_id,
@@ -1009,11 +1105,8 @@ def build_pod_memory_service(
                     "new": rec.as_payload(pod_key),
                     "recorded_at_ms": int(time.time() * 1000),
                 },
+                replace_fact,
             )
-            await self._require_open_log()
-            store.apply_supersede(owner=hushh_id, old_memory_id=old_memory_id, new_record=rec)
-            self._seq_by_id[rec.memory_id] = seq
-            self._tombstone_seqs.append(seq)
             return rec.memory_id
 
         async def revoke(
@@ -1033,19 +1126,26 @@ def build_pod_memory_service(
             unknown = [m for m in ids if m not in store._by_id]
             if unknown:
                 raise PodMemoryError("cannot revoke a memory this pod does not hold")
-            seq = await self._append(
-                MEMORY_KIND_REVOKE,
-                {
-                    "hushh_id": hushh_id,
-                    "memory_ids": ids,
-                    "reason_code": reason_code,
-                    "requested_by": str(requested_by or "owner")[:64],
-                    "recorded_at_ms": int(time.time() * 1000),
-                },
-            )
-            await self._require_open_log()
-            revoked = store.apply_revoke(owner=hushh_id, memory_ids=ids)
-            self._tombstone_seqs.append(seq)
+            payload: dict[str, Any] = {
+                "hushh_id": hushh_id,
+                "memory_ids": ids,
+                "reason_code": reason_code,
+                "requested_by": str(requested_by or "owner")[:64],
+                "recorded_at_ms": int(time.time() * 1000),
+            }
+            live = sorted({m for m in ids if not store.is_dead(m)})
+            if live and requested_by == "owner":
+                # The same for a retry whose first record landed unseen, so both leave one receipt.
+                named = "|".join(("memory_deleted", hushh_id, *live))
+                payload["receipt_id"] = f"rcp_{hashlib.sha256(named.encode()).hexdigest()[:32]}"
+
+            def forget(_seq: int) -> Any:
+                if receipt := deletion_receipt(payload):
+                    start_receipt(receipt)
+                return store.apply_revoke(owner=hushh_id, memory_ids=ids)
+
+            _, forgotten = await self._append_and_forget(MEMORY_KIND_REVOKE, payload, forget)
+            revoked = int(forgotten)
             logger.info("pod_memory.revoked count=%d reason=%s", revoked, reason_code)
             return revoked
 
@@ -1120,7 +1220,7 @@ def build_pod_memory_service(
             if reason_code not in allowed_reasons:
                 raise PodMemoryError("unknown revocation reason")
             digests = sorted(store.digests_for(revoked_text)) if revoked_text else []
-            seq = await self._append(
+            seq, _ = await self._append_and_forget(
                 MEMORY_KIND_WIKI_TOMBSTONE,
                 {
                     "hushh_id": hushh_id,
@@ -1131,10 +1231,10 @@ def build_pod_memory_service(
                     "token_digests": digests,
                     "recorded_at_ms": int(time.time() * 1000),
                 },
+                lambda _seq: store.apply_wiki_tombstone(
+                    owner=hushh_id, tombstone_id=tid[:64], token_digests=digests
+                ),
             )
-            await self._require_open_log()
-            store.apply_wiki_tombstone(owner=hushh_id, tombstone_id=tid[:64], token_digests=digests)
-            self._tombstone_seqs.append(seq)
             logger.info("pod_memory.wiki_tombstone reason=%s", reason_code)
             return seq
 
@@ -1163,7 +1263,8 @@ def build_pod_memory_service(
 
         async def unreviewed(self, limit: int) -> list[dict[str, Any]]:
             """The raw records no review has covered, oldest first, opened for the
-            review pass ONLY. ``seq``, ``author`` and ``text`` per record."""
+            review pass ONLY. ``seq``, ``author`` and ``text`` per record, and ``receipt``
+            on one that has it."""
             await self._ensure_hydrated()
             pending = sorted(
                 (pair for pair in self._raw_seqs if pair[0] > self._reviewed_through_seq),
@@ -1174,7 +1275,8 @@ def build_pod_memory_service(
                 rec = store._by_id.get(memory_id)
                 if rec is None or store.is_dead(memory_id):
                     continue
-                out.append({"seq": seq, "author": rec.author or "", "text": store.open(rec)})
+                line = {"seq": seq, "author": rec.author or "", "text": store.open(rec)}
+                out.append({**line, "receipt": True} if rec.has_receipt else line)
             return out
 
         async def fact_index(self, *, limit: int = 40) -> list[dict[str, Any]]:
@@ -1216,19 +1318,30 @@ def build_pod_memory_service(
             }
 
         def _filter_provider_hits(self, memories: list[Any]) -> tuple[list[Any], int]:
-            """Drop provider hits that reproduce a tombstoned record's words.
+            """Drop provider hits that reproduce a tombstoned record's words or an unproven claim.
+
+            The provider writes its own sentences and keeps no receipt. A hit saying that One
+            booked or sent something is served only when the sealed log shows where that came
+            from: a receipt, or the owner. A fact about the owner's own life is served.
 
             Keyed digests, not words: a hit whose token digests cover most of a dead
             record's digests is the dead fact wearing the provider's paraphrase.
             Returns the kept hits and how many were dropped.
             """
+            from hushh_mcp.one_adk.action_lifecycle import recallable  # noqa: PLC0415
+
             dead_sets = store.dead_digest_sets()
-            if not dead_sets:
-                return memories, 0
             kept: list[Any] = []
-            dropped = 0
+            dropped = withheld = 0
             for memory in memories:
-                digests = store.digests_for(_content_text(getattr(memory, "content", None)))
+                text = _content_text(getattr(memory, "content", None))
+                if not recallable(
+                    text, author=None, receipt=False, curated=True, lines=store.source_lines
+                ):
+                    dropped += 1
+                    withheld += 1
+                    continue
+                digests = store.digests_for(text)
                 revoked = any(
                     len(dead) >= 2 and len(dead & digests) >= max(2, -(-len(dead) * 3 // 5))
                     for dead in dead_sets
@@ -1237,6 +1350,7 @@ def build_pod_memory_service(
                     dropped += 1
                     continue
                 kept.append(memory)
+            store._withheld(withheld)
             return kept, dropped
 
         async def _require_open_log(self) -> None:
@@ -1252,7 +1366,28 @@ def build_pod_memory_service(
             await self._ensure_hydrated()
             written = 0
             self.last_written = 0
-            for event in getattr(session, "events", None) or []:
+            # Every writer comes through here, and the provider below is sent the same events:
+            # nothing about an action that has no receipt.
+            from hushh_mcp.one_adk.action_lifecycle import (  # noqa: PLC0415
+                lasting_events,
+                receipt_turns,
+                with_app_receipts,
+            )
+
+            # The pod's log files a tap under the owner's account id. A session here carries the
+            # pod's own id, so the owner is asked of the pod, never of the caller.
+            from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id  # noqa: PLC0415
+
+            user_id = str(getattr(session, "user_id", "") or "")
+            said = await with_app_receipts(
+                list(getattr(session, "events", None) or []), owner=pod_owner_user_id() or user_id
+            )
+            receipts = receipt_turns(said)
+            lasting = lasting_events(said)
+            if len(lasting) < len(said):
+                session = copy.copy(session)
+                session.events = lasting
+            for event in lasting:
                 # Browser-carried history turns are seeded into the session with an
                 # invocation_id of "history_<n>" (text_runtime seeds them for
                 # within-conversation continuity). They are NOT new memory: re-sealing
@@ -1265,7 +1400,12 @@ def build_pod_memory_service(
                 text = _content_text(getattr(event, "content", None))
                 if not text:
                     continue
-                rec = store.prepare(text=text, author=getattr(event, "author", None))
+                proven = str(getattr(event, "invocation_id", "") or "") in receipts
+                rec = store.prepare(
+                    text=text,
+                    author=getattr(event, "author", None),
+                    custom_metadata={ACTION_RECEIPT: True} if proven else None,
+                )
                 if rec is None:
                     continue
                 seq = await self._append(MEMORY_KIND_RAW, rec.as_payload(pod_key))

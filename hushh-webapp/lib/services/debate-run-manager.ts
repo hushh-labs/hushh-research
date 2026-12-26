@@ -1,14 +1,14 @@
 "use client";
 
-import { buildDecisionHistoryRawCard } from "@/lib/kai/decision-history-record";
+import { buildDecisionHistoryRawCard } from "@/lib/finance/decision-history-record";
 
 import { ApiService } from "@/lib/services/api-service";
-import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
-import type { KaiStreamEnvelope } from "@/lib/streaming/kai-stream-types";
+import { consumeCanonicalKaiStream } from "@/lib/streaming/finance-stream-client";
+import type { KaiStreamEnvelope } from "@/lib/streaming/finance-stream-types";
 import {
   KaiHistoryService,
   type AnalysisHistoryEntry,
-} from "@/lib/services/kai-history-service";
+} from "@/lib/services/finance-history-service";
 import { enforceMinimumRetryDelayMs } from "@/lib/runtime/retry-delay";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";

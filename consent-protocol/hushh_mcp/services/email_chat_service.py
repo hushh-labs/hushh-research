@@ -95,7 +95,7 @@ class EmailChatService(LegacyEmailChatOperations):
             self._types = genai_types
             self._ready = ready or (lambda: True)
         elif self._legacy_dependencies:
-            from hushh_mcp.operons.kai import llm as _llm
+            from hushh_mcp.operons.finance import llm as _llm
 
             self._types = genai_types or _llm.types
             self._ready = ready or _llm._require_gemini_ready

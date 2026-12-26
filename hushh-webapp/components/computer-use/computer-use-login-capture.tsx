@@ -11,7 +11,7 @@ import {
 } from "@/lib/auth/session-owner";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";

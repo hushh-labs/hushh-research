@@ -515,23 +515,7 @@ class PersonProfileService:
             "fetch_limit": limit + 1,
         }
         history_sql = """
-            SELECT bundle.bundle_id, bundle.purpose, bundle.duration_seconds,
-                   bundle.created_at, bundle.cancelled_at,
-                   (SELECT COUNT(*) FROM one_information_request_items item
-                    WHERE item.bundle_id = bundle.bundle_id) AS item_count,
-                   (SELECT json_agg(json_build_object('scope', item.scope, 'label', item.label)
-                                    ORDER BY item.created_at, item.request_id)
-                    FROM one_information_request_items item
-                    WHERE item.bundle_id = bundle.bundle_id) AS item_names
-            FROM one_information_request_bundles bundle
-            WHERE bundle.requester_user_id = :viewer
-              AND bundle.subject_user_id = :subject
-            ORDER BY bundle.created_at DESC, bundle.bundle_id DESC
-            LIMIT :fetch_limit
-        """
-        if position is not None:
-            params["cursor_created_at"], params["cursor_bundle_id"] = position
-            history_sql = """
+            SELECT * FROM (
                 SELECT bundle.bundle_id, bundle.purpose, bundle.duration_seconds,
                        bundle.created_at, bundle.cancelled_at,
                        (SELECT COUNT(*) FROM one_information_request_items item
@@ -543,9 +527,63 @@ class PersonProfileService:
                 FROM one_information_request_bundles bundle
                 WHERE bundle.requester_user_id = :viewer
                   AND bundle.subject_user_id = :subject
-                  AND (bundle.created_at, bundle.bundle_id) <
-                    (CAST(:cursor_created_at AS TIMESTAMPTZ), CAST(:cursor_bundle_id AS UUID))
-                ORDER BY bundle.created_at DESC, bundle.bundle_id DESC
+                UNION ALL
+                SELECT answer.request_id AS bundle_id,
+                       answer.question AS purpose,
+                       GREATEST(
+                           0,
+                           COALESCE(EXTRACT(EPOCH FROM (answer.expires_at - answer.created_at))::INTEGER, 0)
+                       ) AS duration_seconds,
+                       answer.created_at,
+                       answer.cancelled_at,
+                       1::BIGINT AS item_count,
+                       json_build_array(
+                           json_build_object('scope', 'answer_request', 'label', answer.question)
+                       ) AS item_names
+                FROM pkm_answer_requests answer
+                WHERE answer.requester_user_id = :viewer
+                  AND answer.owner_user_id = :subject
+            ) combined
+            ORDER BY combined.created_at DESC, combined.bundle_id DESC
+            LIMIT :fetch_limit
+        """
+        if position is not None:
+            params["cursor_created_at"], params["cursor_bundle_id"] = position
+            history_sql = """
+                SELECT * FROM (
+                    SELECT bundle.bundle_id, bundle.purpose, bundle.duration_seconds,
+                           bundle.created_at, bundle.cancelled_at,
+                           (SELECT COUNT(*) FROM one_information_request_items item
+                            WHERE item.bundle_id = bundle.bundle_id) AS item_count,
+                           (SELECT json_agg(json_build_object('scope', item.scope, 'label', item.label)
+                                            ORDER BY item.created_at, item.request_id)
+                            FROM one_information_request_items item
+                            WHERE item.bundle_id = bundle.bundle_id) AS item_names
+                    FROM one_information_request_bundles bundle
+                    WHERE bundle.requester_user_id = :viewer
+                      AND bundle.subject_user_id = :subject
+                      AND (bundle.created_at, bundle.bundle_id) <
+                        (CAST(:cursor_created_at AS TIMESTAMPTZ), CAST(:cursor_bundle_id AS UUID))
+                    UNION ALL
+                    SELECT answer.request_id AS bundle_id,
+                           answer.question AS purpose,
+                           GREATEST(
+                               0,
+                               COALESCE(EXTRACT(EPOCH FROM (answer.expires_at - answer.created_at))::INTEGER, 0)
+                           ) AS duration_seconds,
+                           answer.created_at,
+                           answer.cancelled_at,
+                           1::BIGINT AS item_count,
+                           json_build_array(
+                               json_build_object('scope', 'answer_request', 'label', answer.question)
+                           ) AS item_names
+                    FROM pkm_answer_requests answer
+                    WHERE answer.requester_user_id = :viewer
+                      AND answer.owner_user_id = :subject
+                      AND (answer.created_at, answer.request_id) <
+                        (CAST(:cursor_created_at AS TIMESTAMPTZ), CAST(:cursor_bundle_id AS UUID))
+                ) combined
+                ORDER BY combined.created_at DESC, combined.bundle_id DESC
                 LIMIT :fetch_limit
             """
         rows = await asyncio.to_thread(lambda: get_db().execute_raw(history_sql, params).data or [])
@@ -970,16 +1008,44 @@ class PersonProfileService:
                     get_db()
                     .execute_raw(
                         """
-                        SELECT bundle.bundle_id, bundle.purpose,
-                               bundle.duration_seconds, bundle.created_at,
-                               bundle.cancelled_at, item.request_id,
-                               item.scope_ref, item.scope, item.label, item.sensitivity
-                        FROM one_information_request_bundles bundle
-                        JOIN one_information_request_items item
-                          ON item.bundle_id = bundle.bundle_id
-                        WHERE bundle.requester_user_id = :viewer
-                          AND bundle.subject_user_id = :subject
-                        ORDER BY bundle.created_at DESC, item.created_at
+                        SELECT * FROM (
+                            SELECT bundle.bundle_id, bundle.purpose,
+                                   bundle.duration_seconds, bundle.created_at,
+                                   bundle.cancelled_at, item.request_id,
+                                   item.scope_ref, item.scope, item.label, item.sensitivity,
+                                   NULL::TEXT AS answer_status,
+                                   NULL::TIMESTAMPTZ AS answer_expires_at,
+                                   item.created_at AS item_created_at
+                            FROM one_information_request_bundles bundle
+                            JOIN one_information_request_items item
+                              ON item.bundle_id = bundle.bundle_id
+                            WHERE bundle.requester_user_id = :viewer
+                              AND bundle.subject_user_id = :subject
+                            UNION ALL
+                            SELECT answer.request_id AS bundle_id,
+                                   answer.question AS purpose,
+                                   GREATEST(
+                                       0,
+                                       COALESCE(
+                                           EXTRACT(EPOCH FROM (answer.expires_at - answer.created_at))::INTEGER,
+                                           0
+                                       )
+                                   ) AS duration_seconds,
+                                   answer.created_at,
+                                   answer.cancelled_at,
+                                   answer.request_id::TEXT AS request_id,
+                                   'answer_request' AS scope_ref,
+                                   'answer_request' AS scope,
+                                   answer.question AS label,
+                                   'standard' AS sensitivity,
+                                   answer.status AS answer_status,
+                                   answer.expires_at AS answer_expires_at,
+                                   answer.created_at AS item_created_at
+                            FROM pkm_answer_requests answer
+                            WHERE answer.requester_user_id = :viewer
+                              AND answer.owner_user_id = :subject
+                        ) combined
+                        ORDER BY combined.created_at DESC, combined.item_created_at
                         LIMIT 100
                         """,
                         {"viewer": viewer_user_id, "subject": subject_user_id},
@@ -991,44 +1057,82 @@ class PersonProfileService:
         )
         request_history = []
         now_ms = int(time.time() * 1000)
-        request_ids = [str(item["request_id"]) for item in request_rows if item.get("request_id")]
+        request_ids = [
+            str(item["request_id"])
+            for item in request_rows
+            if item.get("request_id") and not item.get("answer_status")
+        ]
         batch_status_loader = getattr(self._consent_db, "get_request_statuses", None)
         has_batch_status_loader = callable(batch_status_loader)
-        if has_batch_status_loader:
+        if has_batch_status_loader and request_ids:
             statuses = await batch_status_loader(subject_user_id, request_ids)
         else:
             statuses = {}
         for item in request_rows:
             request_id = str(item["request_id"])
-            if has_batch_status_loader:
-                status = statuses.get(request_id)
+            answer_status = item.get("answer_status")
+            if answer_status:
+                raw_expires = item.get("answer_expires_at")
+                if isinstance(raw_expires, datetime):
+                    expires_at = int(raw_expires.timestamp() * 1000)
+                elif isinstance(raw_expires, str) and raw_expires:
+                    try:
+                        expires_at = int(datetime.fromisoformat(raw_expires).timestamp() * 1000)
+                    except ValueError:
+                        expires_at = None
+                else:
+                    expires_at = None
+                state = {
+                    "answered": "granted",
+                    "approved": "pending",
+                    "answering": "pending",
+                    "awaiting_owner": "pending",
+                    "awaiting_owner_engagement": "pending",
+                    "pending_resolution": "pending",
+                    "declined": "denied",
+                    "not_found": "denied",
+                    "cancelled": "cancelled",
+                    "revoked": "revoked",
+                    "expired": "expired",
+                }.get(str(answer_status), "pending")
+                if state == "pending" and expires_at and expires_at <= now_ms:
+                    state = "expired"
+                if item.get("cancelled_at") and state == "pending":
+                    state = "cancelled"
+                label = str(item.get("label") or item.get("purpose") or "Question")
+                sensitivity = str(item.get("sensitivity") or "standard")
             else:
-                status = await self._consent_db.get_request_status(subject_user_id, request_id)
-            action = str((status or {}).get("action") or "REQUESTED")
-            expires_at = (status or {}).get("expires_at")
-            state = {
-                "CONSENT_GRANTED": "granted",
-                "CONSENT_DENIED": "denied",
-                "CANCELLED": "cancelled",
-                "REVOKED": "revoked",
-                "TIMEOUT": "expired",
-            }.get(action, "pending")
-            if state == "pending" and expires_at and int(expires_at) <= now_ms:
-                state = "expired"
-            if state == "granted" and expires_at and int(expires_at) <= now_ms:
-                state = "expired"
-            if item.get("cancelled_at") and state == "pending":
-                state = "cancelled"
+                if has_batch_status_loader:
+                    status = statuses.get(request_id)
+                else:
+                    status = await self._consent_db.get_request_status(subject_user_id, request_id)
+                action = str((status or {}).get("action") or "REQUESTED")
+                expires_at = (status or {}).get("expires_at")
+                state = {
+                    "CONSENT_GRANTED": "granted",
+                    "CONSENT_DENIED": "denied",
+                    "CANCELLED": "cancelled",
+                    "REVOKED": "revoked",
+                    "TIMEOUT": "expired",
+                }.get(action, "pending")
+                if state == "pending" and expires_at and int(expires_at) <= now_ms:
+                    state = "expired"
+                if state == "granted" and expires_at and int(expires_at) <= now_ms:
+                    state = "expired"
+                if item.get("cancelled_at") and state == "pending":
+                    state = "cancelled"
+                label = human_scope_label(str(item.get("scope") or ""), item.get("label"))
+                sensitivity = scope_sensitivity(
+                    str(item.get("scope") or ""), [item.get("sensitivity")]
+                )
             request_history.append(
                 {
                     "bundleId": str(item["bundle_id"]),
                     "requestId": item["request_id"],
                     "scopeRef": item["scope_ref"],
                     # Human, never the stored "Tax Record Domain" (run 4, S3).
-                    "label": human_scope_label(str(item.get("scope") or ""), item.get("label")),
-                    "sensitivity": scope_sensitivity(
-                        str(item.get("scope") or ""), [item.get("sensitivity")]
-                    ),
+                    "label": label,
+                    "sensitivity": sensitivity,
                     "purpose": item["purpose"],
                     "durationSeconds": item["duration_seconds"],
                     "createdAt": str(item.get("created_at") or "") or None,

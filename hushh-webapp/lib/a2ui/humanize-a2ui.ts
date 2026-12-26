@@ -171,7 +171,7 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
       "Your sign-in stays private to you.",
     )
     .replace(
-      /\bis connected in this (?:Confidential |Personal |private )?Sandbox\b\.?/gi,
+      /\bis connected in this (?:Confidential |Private |Personal |private )?Sandbox\b\.?/gi,
       "is connected and ready.",
     )
     .replace(
@@ -179,16 +179,16 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
       "is connected and ready.",
     )
     .replace(
-      /\bin this (?:Confidential |Personal |private )?Sandbox\b/gi,
+      /\bin this (?:Confidential |Private |Personal |private )?Sandbox\b/gi,
       "in your private workspace",
     )
     .replace(
-      /Working inside isolated Confidential Sandbox/gi,
+      /Working inside isolated (?:Confidential|Private) Sandbox/gi,
       "Browsing privately for you",
     )
     .replace(/Isolated gVisor Sandbox/gi, "Private session")
-    .replace(/Confidential Sandbox Browser|Confidential Browser|Private Pod Browser/gi, "Private Browser")
-    .replace(/Confidential Sandbox|Personal Sandbox/gi, "private workspace")
+    .replace(/(?:Confidential|Private) Sandbox Browser|Confidential Browser|Private Pod Browser/gi, "Private Browser")
+    .replace(/(?:Confidential|Private) Sandbox|Personal Sandbox/gi, "private workspace")
     .replace(/\bRecurring pod schedule\b/gi, "Recurring schedule")
     .replace(/\bPrivate pod task\b/gi, "Scheduled task")
     .replace(
@@ -203,9 +203,31 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
     .replace(/\bAdd MCP server\b/gi, "Add connection")
     .replace(/\bMCP server\b/gi, "connection")
     .replace(/\bHTTPS MCP tools\b/gi, "connected tools")
-    .replace(/\bMCP tools\b/gi, "connected tools");
+    .replace(/\bMCP tools\b/gi, "connected tools")
+    .replace(/\bYahoo\s+Chart(?:\s*\([^)]*\))?|\byfinance\b/gi, "Market Data")
+    .replace(/\bDrawdown control\b/g, "Downside protection")
+    .replace(/\blook-through tech\b/gi, "total tech (with ETFs)");
 
   return text;
+}
+
+/**
+ * Ensures non-US market quotes (e.g. Indian NSE `.NS` / BSE `.BO`, LSE `.L`,
+ * HKEX `.HK`, TSE `.T`) display their native currency symbol instead of a
+ * hardcoded `$` USD prefix on live market quote cards and tables.
+ */
+export function formatMarketQuoteCurrencyValue(symbolHint: string, rawValue: string): string {
+  const sym = symbolHint.trim().toUpperCase();
+  const trimmed = rawValue.trim();
+  if (!sym || !trimmed.startsWith("$")) return rawValue;
+  if (!/^\$[\d,]+(?:\.\d+)?$/.test(trimmed)) return rawValue;
+  const amount = trimmed.slice(1);
+  if (sym.endsWith(".NS") || sym.endsWith(".BO")) return `₹${amount}`;
+  if (sym.endsWith(".L")) return `£${amount}`;
+  if (sym.endsWith(".HK")) return `HK$${amount}`;
+  if (sym.endsWith(".T")) return `¥${amount}`;
+  if (/\.(?:PA|DE|AS|MI|MC)$/.test(sym)) return `€${amount}`;
+  return rawValue;
 }
 
 export function humanizeA2uiKeyLabel(label: string): string {
@@ -255,20 +277,69 @@ export function coerceA2uiDateObjectToString(value: unknown): string | null {
   return null;
 }
 
-function surfaceHasStructuredRosterOrTable(surface: A2uiSurface): boolean {
+const FINANCE_COMPANION_SURFACE_KINDS = new Set([
+  "stock_preview",
+  "stock_verdict",
+  "market_quotes",
+  "advisor_directory",
+  "advisor_review_brief",
+  "portfolio_overview",
+  "portfolio_health",
+  "portfolio_optimizer",
+  "plaid_cashflow",
+  "finance_share",
+]);
+
+const FINANCE_COMPANION_COMPONENTS = new Set([
+  "SavedPortfolio",
+  "FinanceStockPreview",
+  "FinancePortfolioShare",
+  "FinanceHealthScore",
+]);
+
+const FINANCE_TABLE_COLUMN_RE = /\b(?:ticker|symbol|crd|advisor|fee|holding|shares|price|change|upside|verdict|p\/e)\b/i;
+
+function isFinanceCompanionSurface(surfaceId: string, surface: A2uiSurface): boolean {
   const kind = typeof surface.dataModel?.surfaceKind === "string"
-    ? surface.dataModel.surfaceKind
+    ? surface.dataModel.surfaceKind.trim().toLowerCase()
     : "";
   if (
-    kind === "connector_status" ||
-    kind === "calendar_schedule" ||
-    kind === "mail_brief" ||
-    kind === "plaid_cashflow"
+    FINANCE_COMPANION_SURFACE_KINDS.has(kind) ||
+    /^(?:finance|portfolio|stock|market|advisor|plaid|kai)[_-]/.test(kind) ||
+    /^(?:finance|portfolio|stock|market|advisor|plaid|kai)[_-]/i.test(surfaceId)
   ) {
     return true;
   }
   for (const comp of surface.components.values()) {
-    if (comp.component === "DataTable" || comp.component === "SavedPortfolio") {
+    if (FINANCE_COMPANION_COMPONENTS.has(comp.component)) {
+      return true;
+    }
+    if (
+      comp.component === "DataTable" &&
+      Array.isArray(comp.columns) &&
+      comp.columns.some((col) => typeof col === "string" && FINANCE_TABLE_COLUMN_RE.test(col))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function surfaceHasStructuredRosterOrTable(surfaceId: string, surface: A2uiSurface): boolean {
+  if (isFinanceCompanionSurface(surfaceId, surface)) {
+    return false;
+  }
+  const kind = typeof surface.dataModel?.surfaceKind === "string"
+    ? surface.dataModel.surfaceKind
+    : "";
+  if (
+    kind === "calendar_schedule" ||
+    kind === "mail_brief"
+  ) {
+    return true;
+  }
+  for (const comp of surface.components.values()) {
+    if (comp.component === "DataTable") {
       return true;
     }
   }
@@ -281,6 +352,11 @@ function surfaceHasStructuredRosterOrTable(surface: A2uiSurface): boolean {
  * duplicate Markdown table or >=3-bullet itemized dump of the same rows, keeps the
  * calm lead takeaway (plus any "Action items" / "Heads up" sections) without
  * repeating the itemized table/list twice on screen.
+ *
+ * Finance companion cards (SavedPortfolio, stock previews, market quotes,
+ * advisor directory, advisor review briefs) are intentionally exempt so full
+ * decisive verdicts, side-by-side stock comparisons, pullback levels, and
+ * clickable SEC IAPD / FINRA BrokerCheck links are never truncated.
  */
 export function compactRedundantA2uiProse(
   rawText: string,
@@ -288,10 +364,12 @@ export function compactRedundantA2uiProse(
 ): string {
   if (!rawText || !surfaces || surfaces.size === 0) return rawText;
   let hasTableSurface = false;
-  for (const surface of surfaces.values()) {
-    if (surfaceHasStructuredRosterOrTable(surface)) {
+  for (const [surfaceId, surface] of surfaces.entries()) {
+    if (isFinanceCompanionSurface(surfaceId, surface)) {
+      return humanizeA2uiCopy(rawText) ?? rawText;
+    }
+    if (surfaceHasStructuredRosterOrTable(surfaceId, surface)) {
       hasTableSurface = true;
-      break;
     }
   }
   if (!hasTableSurface) {

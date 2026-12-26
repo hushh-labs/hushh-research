@@ -44,7 +44,7 @@ describe("app shell bottom-clearance contract", () => {
       "const focusedLocationBottomTask = isFocusedLocationBottomTask(",
     );
     expect(source).toContain(
-      "hidesPersistentChrome ||\n    routeLayout.route === ROUTES.ONE_SETUP ||\n    routeLayout.route === ROUTES.ONE_SETUP_CONNECTIONS ||\n    focusedLocationBottomTask ||",
+      "hidesPersistentChrome ||\n    routeLayout.persistentChrome === \"top-only\" ||\n    routeLayout.route === ROUTES.ONE_SETUP ||\n    routeLayout.route === ROUTES.ONE_SETUP_CONNECTIONS ||\n    focusedLocationBottomTask ||",
     );
     expect(source).toContain(
       '"--bottom-chrome-stack-height": bottomChromeHidden',
@@ -63,14 +63,14 @@ describe("app shell bottom-clearance contract", () => {
     ).toBeLessThan(source.indexOf("<Suspense"));
   });
 
-  it("moves the navigation stack without a full-width bottom mask", () => {
+  it("moves the navigation stack with the mirrored Option A bottom ambient mask", () => {
     const shell = readFileSync(
       join(process.cwd(), "components/app-ui/app-bottom-shell.tsx"),
       "utf8",
     );
     expect(shell).toContain("BOTTOM_SCROLL_TRANSFORM");
     expect(shell).toContain("data-bottom-shell-motion-stack");
-    expect(shell).not.toContain("<AmbientChromeMask");
+    expect(shell).toContain('<AmbientChromeMask edge="bottom"');
   });
 
   it("does not mount the archived app-wide Search", () => {

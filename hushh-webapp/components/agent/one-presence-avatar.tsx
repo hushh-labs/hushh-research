@@ -9,6 +9,7 @@ import {
   ONE_PRESENCE_ONE_SHOT,
   ONE_PRESENCE_STATES,
   ONE_PRESENCE_VIDEO,
+  onePresenceAlphaVideoSrc,
   onePresencePosterSrc,
   onePresenceVideoSrc,
   type OnePresenceState,
@@ -124,13 +125,39 @@ function rewind(video: HTMLVideoElement, seconds: number) {
   }
 }
 
+/**
+ * Apple WebKit (iOS WKWebView, iOS browsers, and macOS Safari) composites
+ * hardware-decoded `<video>` layers outside the CSS SVG filter pipeline, so
+ * `filter: url(#one-presence-white-key)` is ignored there. Those engines all
+ * natively hardware-decode HEVC-with-Alpha (`.mov`) via VideoToolbox instead.
+ */
+export function supportsNativeAlphaPresenceVideo(
+  userAgent?: string,
+  maxTouchPoints?: number,
+  capacitorPlatform?: string,
+): boolean {
+  const platform =
+    capacitorPlatform ??
+    (typeof window !== "undefined"
+      ? (window as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.()
+      : undefined);
+  if (platform === "ios") return true;
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  const touchPoints =
+    maxTouchPoints ?? (typeof navigator !== "undefined" ? navigator.maxTouchPoints ?? 0 : 0);
+  if (/\b(iPhone|iPad|iPod)\b/i.test(ua)) return true;
+  if (/\bMacintosh\b/i.test(ua) && touchPoints > 1) return true;
+  return /\bSafari\b/i.test(ua) && !/\b(Chrome|CriOS|Chromium|Edg|OPR|Firefox|FxiOS|Android)\b/i.test(ua);
+}
+
 function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
   // `known` stays false until the first read of the user's preference, so no
   // video is requested for someone who has asked for reduced motion.
-  const [mode, setMode] = useState({ reduced: false, active: false, known: false });
+  const [mode, setMode] = useState({ reduced: false, active: false, known: false, nativeAlpha: false });
   useEffect(() => {
     const surface = surfaceRef.current;
     if (!surface) return;
+    const nativeAlpha = supportsNativeAlphaPresenceVideo();
     const preference =
       typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -142,7 +169,14 @@ function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
       const reduced = Boolean(preference?.matches);
       const active = visible && !reduced && !document.hidden &&
         appInteractionCoordinator.getLifecycleSnapshot().state === "active";
-      setMode((current) => current.known && current.reduced === reduced && current.active === active ? current : { reduced, active, known: true });
+      setMode((current) =>
+        current.known &&
+        current.reduced === reduced &&
+        current.active === active &&
+        current.nativeAlpha === nativeAlpha
+          ? current
+          : { reduced, active, known: true, nativeAlpha },
+      );
     };
     const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
       visible = entries.at(-1)?.isIntersecting ?? false;
@@ -185,7 +219,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   presentation?: Presentation;
 }) {
   const surfaceRef = useRef<HTMLSpanElement>(null);
-  const { reduced, active, known } = usePresenceMode(surfaceRef);
+  const { reduced, active, known, nativeAlpha } = usePresenceMode(surfaceRef);
   // `connecting` and `milestone` play once; when the clip ends the resting pose
   // takes over even while the caller still reports that state.
   const [endedOneShot, setEndedOneShot] = useState<OnePresenceState | null>(null);
@@ -273,13 +307,13 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   }, [active, loaded, reduced, scene.warm]);
 
   const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
-  const keyed = { filter: `url(#${WHITE_KEY_ID})` };
+  const useSvgWhiteKey = known && !nativeAlpha && !reduced;
+  const keyed = useSvgWhiteKey ? { filter: `url(#${WHITE_KEY_ID})` } : undefined;
 
   if (reduced) {
-    // Reduced motion shows the static reference image, never the video.
+    // Reduced motion shows the pre-keyed transparent PNG poster, never the video.
     return (
-      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass} style={keyed}>
-        <WhiteKeyFilter />
+      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
         <span data-one-presence-artwork={target} data-one-presence-layer="current" className="absolute inset-0 size-full">
           <NextImage src={onePresencePosterSrc(stillPose(target), presentation)} alt="" width={presentation === "compact" ? 256 : 720}
             height={presentation === "compact" ? 256 : 720} unoptimized
@@ -290,15 +324,19 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   }
 
   return (
-    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass} style={keyed}>
-      <WhiteKeyFilter />
+    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} data-one-presence-alpha={nativeAlpha ? "hevc" : "svg-key"} className={rootClass} style={keyed}>
+      {useSvgWhiteKey ? <WhiteKeyFilter /> : null}
       {ONE_PRESENCE_STATES.map(pose => {
         const isShown = pose === shown;
         const underneath = !isShown && trail.includes(pose);
         const running = active && (isShown || pose === target || underneath);
+        const videoSrc = known && loaded.includes(pose)
+          ? (nativeAlpha ? onePresenceAlphaVideoSrc(pose) : onePresenceVideoSrc(pose))
+          : undefined;
         return (
-          <PresenceVideoLayer key={pose} pose={pose} src={known && loaded.includes(pose) ? onePresenceVideoSrc(pose) : undefined}
+          <PresenceVideoLayer key={pose} pose={pose} src={videoSrc}
             poster={isShown || pose === target ? onePresencePosterSrc(pose, presentation) : undefined} play={running}
+            useWhiteKeyBackdrop={useSvgWhiteKey}
             layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
             style={{
               opacity: isShown || underneath ? 1 : 0,
@@ -314,11 +352,12 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   );
 }
 
-function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
+function PresenceVideoLayer({ pose, src, poster, play, useWhiteKeyBackdrop, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
   pose: OnePresenceState;
   src: string | undefined;
   poster: string | undefined;
   play: boolean;
+  useWhiteKeyBackdrop: boolean;
   layer: "current" | "incoming" | "parked";
   style: React.CSSProperties;
   onWarm: (pose: OnePresenceState) => void;
@@ -339,7 +378,6 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
       if (playing.current) {
         // Back to the first frame while hidden, so the next start needs no seek.
         playing.current = false;
-        video.pause();
         rewind(video, startSec);
       }
       return;
@@ -389,6 +427,10 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
       window.clearTimeout(restTimer);
       video.removeEventListener("ended", onPassEnded);
       video.removeEventListener("loadedmetadata", begin);
+      // Activity disconnects effects while keeping the video mounted. Pause
+      // here even when no play=false render follows. That render still owns
+      // the parked pose's rewind, so retain the playing flag until then.
+      video.pause();
     };
   }, [play, pose, rate, restSec, startSec]);
 
@@ -396,7 +438,7 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
     <video ref={videoRef} src={src} poster={poster} muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback tabIndex={-1} aria-hidden="true"
       data-one-presence-artwork={pose} data-one-presence-layer={layer}
-      className="absolute inset-0 size-full bg-white object-contain" style={style}
+      className={`absolute inset-0 size-full ${useWhiteKeyBackdrop ? "bg-white" : "bg-transparent"} object-contain`} style={style}
       onLoadedMetadata={(event) => { if (!playing.current) rewind(event.currentTarget, startSec); }}
       onCanPlay={() => onWarm(pose)}
       onError={() => { onUnavailable(pose); onWarm(pose); }}

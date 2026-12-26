@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
+import { Capacitor } from "@capacitor/core";
 import { ChevronRight } from "@/components/icons";
 import { CloudHostingHealth } from "./cloud-hosting-health";
 import { SettingsGroup, SettingsRow } from "@/components/profile/settings-ui";
@@ -19,7 +21,7 @@ import { BrowserActivationPanel } from "@/components/computer-use/browser-activa
 import { AzureHostingNotice } from "./azure-hosting-notice";
 import { CloudRemovalControl } from "./cloud-removal-control";
 import { canInstallUpdate, releaseLabel } from "@/lib/feed/agent-update-status";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import {
   HOSTED_POD_PROVIDER_LABELS,
   hostedPodDisplayLabel,
@@ -41,6 +43,7 @@ import {
 import { CircleAutoApprovePanel } from "@/components/connections/circle-auto-approve-panel";
 import { PodSessionLockdownControl } from "@/components/connections/pod-session-lockdown-row";
 import { ROUTES } from "@/lib/navigation/routes";
+import { PRIVATE_SANDBOX_TRUST_NOTE } from "@/lib/one/private-sandbox-copy";
 import {
   HOST_LABELS,
   hostModeLabel,
@@ -57,6 +60,11 @@ export {
 export type { AgentSettingsController } from "./use-agent-settings-controller";
 
 export type AgentSettingsDetailView = "hosting-details" | "hosting-own-cloud" | "update-details" | null;
+
+const UatFirstToolReplay =
+  process.env.NEXT_PUBLIC_APP_ENV === "uat" && !process.env.NEXT_PUBLIC_HUSHH_NATIVE_RUNTIME_ATTESTATION
+    ? dynamic(() => import("./uat-first-tool-replay"), { ssr: false })
+    : null;
 
 export function AgentSettingsPanel({
   kind,
@@ -288,6 +296,11 @@ function AgentSettingsBody({
           {(mode === "hussh_pods" || mode === "byoc") && status?.state === "active" ? (
             <CircleAutoApprovePanel />
           ) : null}
+          {UatFirstToolReplay && mode === "hussh_pods" && status?.state === "active" &&
+          typeof window !== "undefined" && window.location.origin === "https://uat.one.hussh.ai" &&
+          !Capacitor.isNativePlatform() ? (
+            <UatFirstToolReplay ownerId={userId} />
+          ) : null}
         </div>
       );
     }
@@ -347,12 +360,12 @@ function AgentSettingsBody({
                   </span>
                   <span className="min-w-0 flex-1 space-y-1">
                     <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--app-text-secondary)]">
+                      <span className="text-one-caption font-semibold uppercase tracking-[0.06em] text-[var(--app-text-secondary)]">
                         Current hosting
                       </span>
                       <span
                         data-testid="current-hosting-status-signal"
-                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-one-action font-semibold text-emerald-700 dark:text-emerald-300"
                       >
                         <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
                         Connected
@@ -360,13 +373,13 @@ function AgentSettingsBody({
                     </span>
                     <span
                       data-slot="settings-row-title"
-                      className="block text-[16px] font-semibold leading-snug tracking-[-0.015em] text-foreground"
+                      className="block text-one-title font-semibold text-foreground"
                     >
                       {currentHostingDescription}
                     </span>
                     <span
                       data-slot="settings-row-description"
-                      className="block text-[13px] leading-relaxed text-[var(--app-text-secondary)]"
+                      className="block text-one-caption text-[var(--app-text-secondary)]"
                     >
                       <span data-testid="current-hosting-cloud-badge" className="font-medium text-foreground/80">
                         {heroCloudLabel}
@@ -397,12 +410,12 @@ function AgentSettingsBody({
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--app-text-secondary)]">
+                      <span className="text-one-caption font-semibold uppercase tracking-[0.06em] text-[var(--app-text-secondary)]">
                         Current hosting
                       </span>
                       <span
                         data-testid="current-hosting-status-signal"
-                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-one-action font-semibold text-emerald-700 dark:text-emerald-300"
                       >
                         <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
                         Connected
@@ -410,13 +423,13 @@ function AgentSettingsBody({
                     </div>
                     <p
                       data-slot="settings-row-title"
-                      className="text-[16px] font-semibold leading-snug tracking-[-0.015em] text-foreground"
+                      className="text-one-title font-semibold text-foreground"
                     >
                       {currentHostingDescription}
                     </p>
                     <p
                       data-slot="settings-row-description"
-                      className="text-[13px] leading-relaxed text-[var(--app-text-secondary)]"
+                      className="text-one-caption text-[var(--app-text-secondary)]"
                     >
                       <span data-testid="current-hosting-cloud-badge" className="font-medium text-foreground/80">
                         {heroCloudLabel}
@@ -470,7 +483,7 @@ function AgentSettingsBody({
         ) : null}
 
         {showPooledSandboxSwitch ? (
-          <SettingsGroup title="Confidential Sandbox" density="compact" headingClassName="!mt-5">
+          <SettingsGroup title="Private Sandbox" density="compact" headingClassName="!mt-5">
             <PooledSandboxSwitchCard
               hasAssignedCloudPod={mode === "byoc" || mode === "hussh_pods"}
               isOwnerCloud={mode === "byoc"}
@@ -556,10 +569,10 @@ function AgentSettingsBody({
           />
           {!isPersonalSandboxActive ? (
             <SettingsRow
-              title={pooledSwitchAvailable ? "Hussh Confidential Sandbox" : "Hussh Pods"}
+              title={pooledSwitchAvailable ? "Hussh Private Sandbox" : "Hussh Pods"}
               description={
                 pooledSwitchAvailable
-                  ? "Isolated Confidential Sandbox on Google Cloud."
+                  ? "Isolated container on Google Cloud, operated by Hussh."
                   : mode === "hussh_pods"
                     ? activeHostedProvider
                       ? `Dedicated pod on ${HOSTED_POD_PROVIDER_LABELS[activeHostedProvider]}.`
@@ -633,9 +646,9 @@ function AgentSettingsBody({
         >
           <AlertDialogContent size="default">
             <AlertDialogHeader>
-              <AlertDialogTitle>Switch to Hussh Confidential Sandbox?</AlertDialogTitle>
+              <AlertDialogTitle>Switch to Hussh Private Sandbox?</AlertDialogTitle>
               <AlertDialogDescription>
-                Move Agent One into an isolated Hussh Confidential Sandbox on Google Cloud with built-in AI. Your encrypted Vault stays intact.
+                Move Agent One to a Hussh Private Sandbox on Google Cloud. {PRIVATE_SANDBOX_TRUST_NOTE} Your Vault stays intact.
               </AlertDialogDescription>
             </AlertDialogHeader>
             {mode === "byoc" ? (
@@ -665,7 +678,7 @@ function AgentSettingsBody({
                   });
                 }}
               >
-                {busy ? "Switching…" : "Switch to Confidential Sandbox"}
+                {busy ? "Switching…" : "Switch to Private Sandbox"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

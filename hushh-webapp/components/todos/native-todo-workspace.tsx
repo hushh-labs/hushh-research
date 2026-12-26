@@ -12,11 +12,13 @@ import type { NativeDrawerRow, NativeDrawerSection } from "@/lib/capacitor/nativ
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
-import { groupByDate, type DueReceiptItem } from "./todo-list-presentation";
+import { todoDueDateError } from "@/lib/todos/todo-due-date";
+import { groupTasksForWorkspace } from "./todo-list-presentation";
 
 export type NativeTodoModel = {
+  title?: string; search?: { query: string; change: (query: string) => void };
   owner: string | null; current: () => boolean; ready: boolean; loading: boolean; canAdd: boolean;
-  pending: TodoItem[]; completed: TodoItem[]; receipts: DueReceiptItem[];
+  pending: TodoItem[]; completed: TodoItem[];
   editorId: string | null; editorCurrent: (id: string) => boolean;
   draft: NativeWorkspaceTaskDraft; readDraft: () => NativeWorkspaceTaskDraft; inputRevision: () => number;
   changeDraft: (draft: NativeWorkspaceTaskDraft, expected?: number) => boolean;
@@ -24,6 +26,8 @@ export type NativeTodoModel = {
   busy: boolean; savingTaskIds: ReadonlySet<string>; doneToday: number; totalToday: number;
   errors: readonly { label: string; retry: () => void }[];
   webChildOpen?: boolean; openSchedules?: () => void;
+  openDetail?: (task: TodoItem) => void;
+  openGoal?: () => void;
   openSources?: () => void; sourcesEnabled?: boolean; calendarIncomplete?: boolean;
   overflowHref: string | null;
   save: (draft: { title: string; date: string | null; time: string | null; notes: string | null }) => Promise<boolean>;
@@ -76,7 +80,11 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
   const section = (key: string, rows: NativeDrawerRow[], title?: string) => { if (rows.length) sections.push({ id: `tasks-${key}`, ...(title ? { title } : {}), rows }); };
   const selected = [...model.pending, ...model.completed].find(task => task.id === selection);
   const open = (href: string) => { if (href.startsWith("/")) router.push(href); else window.open(href, "_blank", "noopener,noreferrer"); };
-  let title = "Your tasks";
+  const searchId = handles("search");
+  actions.set(searchId, choice => {
+    if (current() && typeof choice.text === "string") { latest.current.model.search?.change(choice.text); setPage(0); }
+  });
+  let title = model.title ?? "Your tasks";
   if (editing) title = "Add item";
   else if (selected) {
     title = confirmDelete ? "Delete item?" : "Task";
@@ -90,13 +98,16 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
       void model.toggle(selected, selected.status !== "done");
     }, { symbol: "checkmark.circle" }),
       ...(selected.link ? [action("open", selected.sourceAgent === "calendar" && !selected.link.startsWith("/") ? "Join" : "Open", () => open(selected.link!), { chevron: true })] : []),
+      ...(selected.type === "manual" && model.openDetail ? [action("rename", "Rename", () => handoff(current,
+        () => latest.current.model.ready, () => { setSelection(null); latest.current.model.openDetail?.(selected); }), { chevron: true })] : []),
       action("delete", "Delete item", () => setConfirmDelete(true), { destructive: true, symbol: "trash" })]);
   } else {
-    section("summary", [action("add", "Add item", model.openEditor, { enabled: model.canAdd && !model.busy, symbol: "plus" }),
+    section("summary", [model.openGoal ? action("add-step", "Add step", model.openGoal, { enabled: model.ready && !model.busy, chevron: true })
+      : action("add", "Add item", model.openEditor, { enabled: model.canAdd && !model.busy, symbol: "plus" }),
       ...(model.openSources ? [action("sources", "Task sources", () => handoff(current,
         () => latest.current.model.sourcesEnabled === true, () => latest.current.model.openSources?.()),
         { enabled: model.sourcesEnabled === true, chevron: true })] : []),
-      ...(model.openSchedules ? [action("scheduled", "Scheduled runs", () => handoff(current,
+      ...(model.openSchedules ? [action("scheduled", "Scheduled work", () => handoff(current,
         () => Boolean(latest.current.model.openSchedules), () => latest.current.model.openSchedules?.()),
         { chevron: true })] : []),
       ...(model.totalToday > 0 ? [read("today", `${model.doneToday} of ${model.totalToday} done today`)] : [])]);
@@ -105,25 +116,25 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
       action("calendar", "Open Calendar", () => open("/one/calendar"), { chevron: true })]);
     if (model.loading) section("loading", [read("loading", "Loading your list…")]);
     else {
-      section("completed-toggle", model.completed.length ? [action("completed", "Completed", () => { setCompletedOpen(value => !value); setPage(0); }, { trailing: String(model.completed.length), selected: showCompleted, symbol: "checkmark.circle" })] : []);
+      section("completed-toggle", model.completed.length ? [action("completed", "Done", () => { setCompletedOpen(value => !value); setPage(0); }, { trailing: String(model.completed.length), selected: showCompleted, symbol: "checkmark.circle" })] : []);
       const visible = showCompleted ? model.completed : model.pending;
-      // One bounded window, including receipts; no record is silently truncated.
+      // One bounded window; no record is silently truncated.
       const index = Math.min(page, Math.max(0, Math.ceil(visible.length / 24) - 1));
-      for (const [i, group] of groupByDate(visible.slice(index * 24, (index + 1) * 24)).entries()) section(`group-${i}`, group.tasks.map(task => action(`task-${task.id}`, task.title,
+      for (const [i, group] of groupTasksForWorkspace(visible.slice(index * 24, (index + 1) * 24)).entries()) section(`group-${i}`, group.tasks.map(task => action(`task-${task.id}`, task.title,
         () => { setConfirmDelete(false); setSelection(task.id); }, { detail: [task.time, task.sourceAgent && TODO_SOURCE_LABELS[task.sourceAgent], task.notes].filter(Boolean).join(" · ") || undefined, chevron: true, pending: model.savingTaskIds.has(task.id) })), `${group.label}${group.overdue ? " · Overdue" : ""}`);
-      if (!visible.length && !model.receipts.length && !model.errors.length) section("empty", [read("empty", showCompleted ? "No completed tasks" : model.completed.length ? "No pending tasks" : "No tasks yet", "Add an item to get started.")]);
+      if (!visible.length && !model.errors.length) section("empty", [read("empty", showCompleted ? "No completed tasks" : model.completed.length ? "No pending tasks" : "No tasks yet", "Add an item to get started.")]);
       section("paging", [
         ...(index > 0 ? [action("previous", "Previous tasks", () => setPage(index - 1))] : []),
         ...((index + 1) * 24 < visible.length ? [action("next", "More tasks", () => setPage(index + 1))] : [])]);
-      if (!showCompleted) section("receipts", model.receipts.slice(0, 24).map(receipt => action(`receipt-${receipt.id}`, receipt.merchantName, () => open(receipt.href),
-        { detail: [receipt.statusLabel, receipt.amount, receipt.date, receipt.title].filter(Boolean).join(" · "), chevron: true })), "Receipts & Due Payments");
-      if (model.receipts.length > 24) section("more-receipts", [action("more-receipts", "View all receipts", () => open(model.receipts[0]!.href))]);
       if (model.overflowHref) section("requests", [action("requests", "View all pending requests", () => open(model.overflowHref!), { chevron: true })]);
     }
   }
+  const draftDueError = editing && (model.draft.date || model.draft.time)
+    ? todoDueDateError(model.draft.date || null, model.draft.time || null)
+    : null;
   const editor = editing ? {
     destinationId: editing, draft: model.draft, current: () => latest.current.model.editorCurrent(editing), inputRevision: model.inputRevision, mutationPending: () => saving.current || latest.current.model.busy,
-    changeDraft: model.changeDraft, busy: model.busy, canSave: !!model.draft.title.trim(), error: null,
+    changeDraft: model.changeDraft, busy: model.busy, canSave: !!model.draft.title.trim() && !draftDueError, error: draftDueError,
     save: async () => {
       if (!current() || saving.current) return false;
       saving.current = true;
@@ -134,10 +145,11 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
     onSaved: closeEditor, onCancel: closeEditor,
   } : undefined;
   const active = pathname === ROUTES.ONE_TASKS && !model.webChildOpen;
-  const phase = useNativeWorkspace({ owner: model.owner!, content: { workspace: "tasks", page: "overview", title, enabled: active, backEnabled: false, sections }, actions, current,
+  const phase = useNativeWorkspace({ owner: model.owner!, content: { workspace: "tasks", page: "overview", title, enabled: active, backEnabled: false, sections,
+    search: !editing && !selected && model.search ? { id: searchId, query: model.search.query, label: "Search tasks", live: true } : undefined }, actions, current,
     editor, editorKind: "task", presentationOwner: presentation.owner, contentFrame, active, back, activationRevision });
   if (phase === "web" && !presentation.status.held && model.webChildOpen) return fallback;
-  return <AppPageShell as="main" ref={contentFrame} width="reading" aria-busy={phase !== "native"} data-native-todo-workspace={phase}
+  return <AppPageShell as="main" ref={contentFrame} width="agent" aria-busy={phase !== "native"} data-native-todo-workspace={phase}
     nativeTest={{ routeId: ROUTES.ONE_TASKS, marker: phase === "native" ? "native-route-one-tasks" : "native-todo-admission", authState: "authenticated",
       dataState: phase === "blocked" ? "error" : phase !== "native" ? "booting" : model.loading ? "loading" : model.pending.length || model.completed.length ? "loaded" : "empty-valid" }} />;
 }

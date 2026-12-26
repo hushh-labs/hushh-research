@@ -256,10 +256,14 @@ def resolve_pod_storage(*, log_key: bytes | None = None) -> PodStorage:
 
 
 async def resolve_boot_custody() -> tuple[PodStorage | None, bytes | None]:
-    """Resolve once for one startup; callers retain fresh replay and fencing.
+    """Resolve once for one startup, in a worker thread; callers retain fresh replay and fencing.
 
-    No global cache: later requests and erasure use their existing custody paths.
-    Failed resolution preserves the existing loaders' explicit unavailable states.
+    The unwrap is a blocking network round trip, so it runs here, off the event loop,
+    before any loop-bound startup step. It also fills the process log key cache
+    (``pod_custody_port.resolve_cached_log_key``), so Gmail resume, Memory Bank setup and
+    upgrade admission reuse the key instead of unwrapping again on the loop. Erasure and
+    warm-spare claims clear that cache. Failed resolution caches nothing and preserves the
+    existing loaders' explicit unavailable states.
     """
     if pod_storage_backend() != BACKEND_COMMIT_LOG:
         return None, None

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ status: vi.fn(), success: vi.fn(), error: vi.fn() }));
 vi.mock("@/lib/services/google-calendar-service", () => ({ GoogleCalendarService: { status: mocks.status } }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { success: mocks.success, error: mocks.error } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { success: mocks.success, error: mocks.error } }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: vi.fn() }));
 
 import { pollCalendarMeetingGrant } from "@/lib/calendar/calendar-oauth-settlement";

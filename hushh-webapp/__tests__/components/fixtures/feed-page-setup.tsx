@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => {
     attentionPage: vi.fn(),
     attentionDetail: vi.fn(),
     attentionFeedback: vi.fn(),
+    attentionPreferences: vi.fn(),
+    attentionUpdatePreferences: vi.fn(),
+    attentionDeletePreference: vi.fn(),
     feedChanged: vi.fn(),
     data: {
       items: [
@@ -114,6 +117,8 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
 vi.mock("@/lib/services/feed-attention-service", () => ({ FeedAttentionService: {
   capabilities: mocks.attentionCapabilities, page: mocks.attentionPage,
   detail: mocks.attentionDetail, feedback: mocks.attentionFeedback,
+  preferences: mocks.attentionPreferences, updatePreferences: mocks.attentionUpdatePreferences,
+  deletePreference: mocks.attentionDeletePreference,
 } }));
 
 vi.mock("@/lib/services/cache-service", async (original) => {
@@ -135,6 +140,12 @@ vi.mock("@/lib/services/feed-service", () => ({
 vi.mock("@/lib/feed/feed-events", () => ({
   FEED_STATE_CHANGED_EVENT: "hushh:feed-state-changed",
   dispatchFeedStateChanged: mocks.dispatchFeedStateChanged,
+  feedStateChangeReason: (event: Event) => {
+    const reason = (event as CustomEvent<{ reason?: string }>).detail?.reason;
+    if (reason === "read") return "read";
+    if (reason === "arrived") return "arrived";
+    return "action";
+  },
 }));
 
 vi.mock("@/lib/feed/use-feed-live-refresh", () => ({
@@ -174,7 +185,7 @@ vi.mock("@/components/feed/feed-row", async (importOriginal) => {
     await importOriginal<typeof import("@/components/feed/feed-row")>();
   return {
     FeedRow: (props: Parameters<typeof RealFeedRow>[0]) => {
-      mocks.feedRowRender(props.item.id);
+      mocks.feedRowRender(props.item.id, props.onKeep);
       return mocks.useRealFeedRow ? (
         <FeedRow {...props} />
       ) : mocks.useActionTestRow ? (
@@ -230,7 +241,7 @@ vi.mock("@/components/app-ui/typography", async (importOriginal) => ({
   SectionLabel: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
 }));
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, ...props }: { children: ReactNode }) => (
     <button {...props}>{children}</button>
   ),

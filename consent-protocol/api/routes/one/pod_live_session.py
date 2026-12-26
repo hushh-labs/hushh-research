@@ -22,6 +22,7 @@ from hushh_mcp.operons.voice.live_resumption import (
     ResumptionAuthorityContext,
 )
 from hushh_mcp.services.pod_memory_service import _resolve_log
+from hushh_mcp.services.pod_session_authority import ROLE_APP, active_session_authority
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ class PodLiveSession:
     consent_token: str = field(repr=False)
     data_door_grants: dict[str, str] = field(default_factory=dict, repr=False)
     local_floci_direct: bool = False
+    #: The signed-in device that opened a direct voice session. Empty through the hub.
+    subject_id: str = ""
     _log: Any = field(default=None, init=False, repr=False, compare=False)
 
     async def require_access(self) -> None:
@@ -53,11 +56,24 @@ class PodLiveSession:
             claims = await _validate_consent(self.consent_token)
             if claims.get("user_id") != self.user_id:
                 raise HTTPException(status_code=403, detail="private voice owner unavailable")
+        if self.subject_id:
+            authority = active_session_authority()
+            if authority is None or not authority.store.is_trusted(self.subject_id, role=ROLE_APP):
+                raise HTTPException(status_code=403, detail="private voice device unavailable")
         if self._log is None:
             object.__setattr__(self, "_log", await asyncio.to_thread(_resolve_log))
         if self._log is None:
             raise HTTPException(status_code=503, detail="private voice recovery unavailable")
         await self._log.require_open()
+
+    async def memory_document(self) -> Any:
+        """The app's sealed memory.md copy. When there is one, it is voice's only memory."""
+        from hushh_mcp.services.pod_memory_document import read_memory_document
+
+        await self.require_access()
+        return await read_memory_document(
+            self._log, hushh_id=self.hushh_id, owner_user_id=self.user_id
+        )
 
     def resumption_authority(self, *, model_id: str) -> ResumptionAuthorityContext:
         """Bind provider resumption handles to current owner, vault, consent, and model."""
@@ -149,6 +165,9 @@ async def persist_live_session(runner: Any, private: PodLiveSession) -> bool:
         await private.require_access()
         if runner.memory_service is None:
             raise RuntimeError("private memory unavailable")
+        if await private.memory_document() is not None:
+            # The app's one memory.md replaced the pod's own saved chat memory.
+            return True
         session = await runner.session_service.get_session(
             app_name=ONE_APP_NAME,
             user_id=private.hushh_id,

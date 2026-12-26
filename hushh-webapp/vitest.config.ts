@@ -15,8 +15,10 @@ export default defineConfig({
     globals: true,
     // Local shells can set CI=true too. Reserve the runner default for Actions.
     maxWorkers: process.env.GITHUB_ACTIONS === "true" ? undefined : 2,
+    // The Cloud Build mirror runs the same tests two to five times slower than GitHub.
+    testTimeout: process.env.HUSSH_CI_COMPUTE === "cloudbuild" ? 15_000 : 5_000,
     setupFiles: ["./__tests__/setup.ts"],
-    include: ["__tests__/**/*.test.{ts,tsx}", "lib/**/__tests__/**/*.test.{ts,tsx}", "components/**/__tests__/**/*.test.{ts,tsx}", "app/**/__tests__/**/*.test.{ts,tsx}"],
+    include: ["__tests__/**/*.test.{ts,tsx}", "lib/**/__tests__/**/*.test.{ts,tsx}", "components/**/__tests__/**/*.test.{ts,tsx}", "app/**/__tests__/**/*.test.{ts,tsx}", "packages/**/__tests__/**/*.test.{ts,tsx}"],
     exclude: ["node_modules", ".next"],
     coverage: {
       provider: "v8",
@@ -32,6 +34,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@hushh/morphy": path.resolve(__dirname, "./packages/morphy/src"),
       "@": path.resolve(__dirname, "./"),
       "server-only": path.resolve(__dirname, "./__tests__/mocks/server-only.ts"),
     },

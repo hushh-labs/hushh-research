@@ -1,15 +1,19 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
+import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "../private-mail-session";
 import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
+import { PrivateMailCustodyUpgradeRequiredError } from "@/lib/services/private-google-connections";
 
 const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({userId: "owner", isAuthenticated: true}) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: mocks.vault }));
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
-vi.mock("@/lib/services/private-google-connections", () => ({
-  PRIVATE_MAIL_GRANTS_CHANGED: "test:grants", privateMailAccounts: mocks.list,
+vi.mock("@/lib/services/private-google-connections", async (original) => ({
+  ...(await original<typeof import("@/lib/services/private-google-connections")>()),
+  PRIVATE_MAIL_GRANTS_CHANGED: "test:grants",
+  privateMailAccounts: mocks.list,
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({MailFollowupsService: {brief: mocks.brief}}));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: {load: mocks.tasks}}));
@@ -89,6 +93,61 @@ it("tries a failed mailbox check again by itself, with growing pauses, and stops
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(mocks.list).toHaveBeenCalledTimes(4);
     expect(screen.getByText("failed:true")).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("treats a legacy hub-bridged mailbox as custody upgrade required without triggering retries", async () => {
+  vi.useFakeTimers();
+  try {
+    mocks.list.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockResolvedValue({account: "summary", attention: []});
+    mocks.list.mockRejectedValue(new PrivateMailCustodyUpgradeRequiredError([{
+      accountId: "a".repeat(32),
+      connectorId: "gmail",
+      credentialId: null,
+      custody: "hub",
+      email: "legacy@example.test",
+      provider: "google",
+      status: "connected",
+      isDefault: true,
+      accessLevel: "manage",
+      capabilities: { read: true, manage: true },
+    }]));
+    function UpgradeState() {
+      const session = usePrivateMailSession()!;
+      return (
+        <>
+          <p>{"failed:" + String(session.inventoryFailed)}</p>
+          <p>{"upgrade:" + String(session.custodyUpgradeRequired)}</p>
+          <p>{"email:" + String(session.custodyUpgradeEmail ?? "none")}</p>
+        </>
+      );
+    }
+    render(<PrivateMailSessionProvider><UpgradeState /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("failed:false")).toBeDefined();
+    expect(screen.getByText("upgrade:true")).toBeDefined();
+    expect(screen.getByText("email:legacy@example.test")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+
+    // After reconnecting onto the private agent, the upgrade state clears cleanly.
+    mocks.list.mockResolvedValue([{
+      accountId: "a".repeat(32),
+      credentialId: "12345678-1234-4abc-8abc-123456789abc",
+      email: "legacy@example.test",
+      status: "connected",
+      capabilities: { read: true, manage: true },
+    }]);
+    act(() => { window.dispatchEvent(new Event("test:grants")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("upgrade:false")).toBeDefined();
+    expect(screen.getByText("email:none")).toBeDefined();
   } finally {
     vi.useRealTimers();
   }
@@ -265,7 +324,7 @@ it("looks again soon when a conversation is still being verified, and not before
     mocks.tasks.mockResolvedValue({tasks: []});
     const answer = (recovering: boolean) => ({account: "A", attention: [], updates: [], coverage: {messages: 1}, verification: {threads: 1, recovering}});
     mocks.brief.mockResolvedValueOnce(answer(true)).mockResolvedValueOnce(answer(false)).mockResolvedValue(answer(false));
-    function Watch() { return <p>{"read:" + String(usePrivateMailSession()!.brief?.coverage.messages ?? "none")}</p>; }
+    function Watch() { useMailOnScreen(true); return <p>{"read:" + String(usePrivateMailSession()!.brief?.coverage.messages ?? "none")}</p>; }
     render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(mocks.brief).toHaveBeenCalledTimes(1);
@@ -288,7 +347,7 @@ it("counts only what is waiting on the owner: a snoozed or dismissed card is not
   localStorage.clear();
   mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
   mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
-  const card = (id: string) => ({id, person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
+  const card = (id: string) => ({id, kind: "reply", obligations: [], person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
   const decision = (item: string, state: string, over: object) => ({
     id: "t_" + item, status: "pending", sourceAgent: "gmail",
     mailReminder: {account: "A", connection: "grant-A", subject: "attention", item, state, stamp: "ms1." + item, source: null}, ...over,
@@ -307,4 +366,29 @@ it("counts only what is waiting on the owner: a snoozed or dismissed card is not
   }
   render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
   await screen.findByText("count:1 items:3");
+});
+
+it("derives All Mail and single mailbox Follow-ups from one read, excluding replaced and unreadable grants", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue(["A", "B", "C"].map(accountId => ({
+    accountId, credentialId: "grant-" + accountId, email: accountId + "@example.test",
+    status: "connected", capabilities: { read: accountId !== "C" },
+  })));
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => ({ account: mailbox.account, attention: [] }));
+  const items = ["A", "B", "C"].map(account => ({ id: account, mailFollowup: { account, connection: "grant-" + account } }));
+  mocks.tasks.mockClear().mockResolvedValue({ tasks: [
+    ...items, { id: "old", mailFollowup: { account: "B", connection: "grant-old" } },
+    { id: "cross", mailFollowup: { account: "A", connection: "grant-B" } },
+    // What the owner put away on the Overview, so Follow-ups can put it away too.
+    ...["A", "B", "C"].map(account => ({ id: "decided-" + account, mailReminder: { account, connection: "grant-" + account } })),
+    { id: "groceries" },
+  ] });
+  const { result } = renderHook(() => usePrivateMailSession(), { wrapper: PrivateMailSessionProvider });
+  await waitFor(() => expect(result.current?.allMailTasks).toBeDefined());
+  const all = await result.current!.allMailTasks!;
+  const selected = await result.current!.savedTasks!;
+  expect(all.tasks.map(row => row.id)).toEqual(["A", "B", "decided-A", "decided-B"]);
+  expect(selected.tasks.map(row => row.id)).toEqual(["A", "decided-A"]);
+  expect(mocks.tasks).toHaveBeenCalledOnce();
 });

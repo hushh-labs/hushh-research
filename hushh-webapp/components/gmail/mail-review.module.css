@@ -1,0 +1,132 @@
+.surface {
+  --mail-link: color-mix(in srgb, var(--app-accent) 77%, var(--app-label, currentColor));
+  --mail-tint: color-mix(in srgb, var(--app-accent) 5%, var(--app-card-surface-default-solid));
+  --mail-line: var(--app-card-border-standard);
+  --type-navigation-title-size: 16px;
+  --type-navigation-title-line: 22px;
+  font-size: 12px;
+  line-height: 18px;
+}
+/* The app's foundation heading sizes are important in this same layer. */
+@layer base {
+  .surface.surface h2 {
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    line-height: 22px !important;
+  }
+  .guidance h3 {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    line-height: 20px !important;
+  }
+}
+.surface :global([data-slot="task-close"]) { color: var(--mail-link); }
+.surface button, .guidance button {
+  min-height: 44px;
+  cursor: pointer;
+}
+.surface :is(button, textarea):focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 1px;
+}
+.surface button:active { opacity: 0.75; }
+.address, .addresses, .guidance, .reviews {
+  font-size: 12px;
+  line-height: 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.address, .heading, .tones {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.address, .addresses, .prompt span, .review span:first-of-type {
+  color: var(--app-secondary-label);
+}
+.address svg { flex: none; color: var(--mail-link); }
+.address { margin: 0 0 12px; }
+.reviews { list-style: none; margin: 0; padding: 0; }
+.reviews li + li { border-top: 1px solid var(--mail-line); }
+.review {
+  display: grid;
+  gap: 6px;
+  padding: 20px 0;
+  width: 100%;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+}
+.review :is(strong,span), .heading h3 { min-width: 0; }
+.review span:last-child { color: var(--mail-link); font-weight: 500; }
+.review:hover strong { color: var(--mail-link); }
+.review strong, .prompt strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.back, .mark {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--mail-radius-inner);
+  border: 0;
+  background: var(--app-neutral-fill);
+  color: var(--mail-link);
+  width: 44px;
+}
+.mark { height: 34px; width: 34px; flex: none; background: var(--mail-tint); }
+.guidance, .prompt, .suggestions { display: grid; gap: 10px; }
+.guidance { gap: 14px; min-width: 0; }
+.guidance > * { min-width: 0; }
+.guidance p, .heading h3 { margin: 0; }
+.prompt { gap: 4px; }
+.prompt textarea, .guidance button {
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--mail-line);
+  border-radius: var(--mail-radius-inner);
+  padding: 8px 12px;
+  background: var(--mail-tint);
+  min-width: 0;
+  max-width: 100%;
+}
+.guidance button { border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */ }
+.prompt textarea {
+  width: 100%;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
+  margin-top: 6px;
+  min-height: 80px;
+  resize: vertical;
+}
+@media (max-width: 620px) {
+  .prompt textarea { font-size: var(--one-type-input-mobile-floor); }
+}
+.suggestions { gap: 6px; min-height: 94px; align-content: center; }
+.suggestions p { color: var(--app-secondary-label); }
+.suggestions button:hover, .tones button:hover { background: var(--app-neutral-fill); }
+.suggestions button { padding-inline: 18px; }
+.suggestions button {
+  text-align: start;
+  color: var(--mail-link);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.tones { flex-wrap: wrap; gap: 2px; }
+.tones span { margin-inline-end: 4px; color: var(--app-secondary-label); }
+.tones button { background: transparent; border-color: transparent; padding-inline: 10px; }
+.guidance button[aria-pressed="true"] {
+  background: var(--app-accent-tint);
+  border-color: color-mix(in srgb, var(--app-accent) 20%, transparent);
+  color: var(--mail-link);
+  font-weight: 600;
+}
+.guidance .write {
+  width: 100%;
+  background: var(--mail-link);
+  color: var(--app-accent-fg);
+  font-weight: 600;
+  border: 0;
+}

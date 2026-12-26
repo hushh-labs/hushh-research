@@ -22,6 +22,20 @@ const MAX_PROJECTED_GOALS = 32;
 const MAX_PROJECTED_TASKS = 64;
 const MAX_TASK_LINKS_PER_GOAL = 32;
 const POD_GOALS_SYNC_TIMEOUT_MS = 6_000;
+const SAFE_GOAL_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const CANONICAL_ZONE_IDS = new Set([
+  "health",
+  "career",
+  "money",
+  "learning",
+  "relationships",
+  "family",
+  "travel",
+  "home",
+  "creativity",
+  "mind",
+]);
+const CANONICAL_GOAL_MODES = new Set(["achieve", "track", "habit", "project"]);
 
 export interface ProjectedGoalWire {
   id: string;
@@ -32,6 +46,11 @@ export interface ProjectedGoalWire {
   task_ids: string[];
   revision: number;
   updated_at: string;
+  zone_id?: string | null;
+  kind?: "goal" | "zone";
+  parent_goal_id?: string | null;
+  mode?: "achieve" | "track" | "habit" | "project";
+  stages_summary?: string[];
 }
 
 export interface ProjectedTaskWire {
@@ -63,6 +82,7 @@ type SaveQueue = {
   acknowledged?: string;
   itemRevisions?: Map<string, number>;
   revision?: string;
+  v1Only?: boolean;
 };
 
 // Only one signed-in owner can dispatch in this browser context.
@@ -88,6 +108,25 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
   if (!mappedStatus) return null;
   const title = goal.title.trim().slice(0, 240);
   if (!title) return null;
+  const stagesSummary = Array.isArray(goal.stages) && goal.stages.length > 0
+    ? goal.stages
+        .slice(0, 8)
+        .map((stage) =>
+          `${stage.name} (${stage.steps.length} steps)`.replace(/\s+/g, " ").trim().slice(0, 160),
+        )
+        .filter((entry) => entry.length > 0)
+    : [];
+  const rawZoneId = typeof goal.zoneId === "string" ? goal.zoneId.trim().toLowerCase() : "";
+  const zoneId = CANONICAL_ZONE_IDS.has(rawZoneId)
+    ? (rawZoneId as ProjectedGoalWire["zone_id"])
+    : undefined;
+  const kind = goal.kind === "goal" || goal.kind === "zone" ? goal.kind : undefined;
+  const rawParentGoalId = typeof goal.parentGoalId === "string" ? goal.parentGoalId.trim() : "";
+  const parentGoalId = SAFE_GOAL_ID_RE.test(rawParentGoalId) ? rawParentGoalId : undefined;
+  const mode =
+    typeof goal.mode === "string" && CANONICAL_GOAL_MODES.has(goal.mode)
+      ? goal.mode
+      : undefined;
   return {
     id: goal.id,
     title,
@@ -97,6 +136,11 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
     task_ids: (goal.taskIds ?? []).slice(0, MAX_TASK_LINKS_PER_GOAL),
     revision: Math.max(1, Math.trunc(goal.revision || 1)),
     updated_at: (goal.updatedAt ?? "").slice(0, 64),
+    ...(zoneId ? { zone_id: zoneId } : {}),
+    ...(kind ? { kind } : {}),
+    ...(parentGoalId ? { parent_goal_id: parentGoalId } : {}),
+    ...(mode ? { mode } : {}),
+    ...(stagesSummary.length > 0 ? { stages_summary: stagesSummary } : {}),
   };
 }
 
@@ -172,6 +216,132 @@ function projectPlan(domainData: Record<string, unknown> | null | undefined) {
   };
 }
 
+function canonicalizeGoalWire(raw: unknown): ProjectedGoalWire | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const g = raw as Record<string, unknown>;
+  const id = typeof g.id === "string" ? g.id.trim() : "";
+  const title = typeof g.title === "string" ? g.title.trim() : "";
+  if (!id || !title) return null;
+  const stages = Array.isArray(g.stages_summary)
+    ? g.stages_summary
+        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        .map((s) => s.replace(/\s+/g, " ").trim().slice(0, 160))
+    : [];
+  const normalized: ProjectedGoalWire = {
+    id,
+    title,
+    outcome: typeof g.outcome === "string" ? g.outcome.trim() : "",
+    status: (typeof g.status === "string" ? g.status : "active") as ProjectedGoalWire["status"],
+    target_date: typeof g.target_date === "string" && g.target_date ? g.target_date : null,
+    task_ids: Array.isArray(g.task_ids)
+      ? g.task_ids.filter((t): t is string => typeof t === "string")
+      : [],
+    revision: Math.max(1, Math.trunc(Number(g.revision) || 1)),
+    updated_at: typeof g.updated_at === "string" ? g.updated_at : "",
+  };
+  const rawZoneId = typeof g.zone_id === "string" ? g.zone_id.trim().toLowerCase() : "";
+  if (CANONICAL_ZONE_IDS.has(rawZoneId)) normalized.zone_id = rawZoneId;
+  if (g.kind === "goal" || g.kind === "zone") normalized.kind = g.kind;
+  const rawParentGoalId = typeof g.parent_goal_id === "string" ? g.parent_goal_id.trim() : "";
+  if (rawParentGoalId) {
+    normalized.parent_goal_id = rawParentGoalId;
+  }
+  if (
+    g.mode === "achieve" ||
+    g.mode === "track" ||
+    g.mode === "habit" ||
+    g.mode === "project"
+  ) {
+    normalized.mode = g.mode;
+  }
+  if (stages.length > 0) normalized.stages_summary = stages;
+  return normalized;
+}
+
+function canonicalizeTaskWire(raw: unknown): ProjectedTaskWire | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const t = raw as Record<string, unknown>;
+  const id = typeof t.id === "string" ? t.id : "";
+  const title = typeof t.title === "string" ? t.title : "";
+  if (!id || !title) return null;
+  return {
+    id,
+    title,
+    status: t.status === "done" ? "done" : "pending",
+    due_at: typeof t.due_at === "string" && t.due_at ? t.due_at : null,
+    revision: Math.max(1, Math.trunc(Number(t.revision) || 1)),
+    updated_at: typeof t.updated_at === "string" ? t.updated_at : "",
+  };
+}
+
+function canonicalPlanFingerprint(goals: readonly unknown[], tasks: readonly unknown[]): string {
+  const canonicalGoals = goals
+    .map(canonicalizeGoalWire)
+    .filter((item): item is ProjectedGoalWire => item !== null);
+  const canonicalTasks = tasks
+    .map(canonicalizeTaskWire)
+    .filter((item): item is ProjectedTaskWire => item !== null);
+  return JSON.stringify({ goals: canonicalGoals, tasks: canonicalTasks });
+}
+
+function hasV2GoalFields(goals: readonly ProjectedGoalWire[]): boolean {
+  return goals.some(
+    (g) =>
+      g.zone_id !== undefined ||
+      g.kind !== undefined ||
+      g.parent_goal_id !== undefined ||
+      g.mode !== undefined ||
+      g.stages_summary !== undefined,
+  );
+}
+
+async function isUnknownFieldSchemaError(response: Response): Promise<boolean> {
+  if (response.status !== 422) return false;
+  try {
+    const text = await response.clone().text();
+    if (!text) return false;
+    try {
+      const parsed = JSON.parse(text) as {
+        code?: unknown;
+        detail?: { code?: unknown } | unknown;
+      };
+      const code =
+        typeof parsed?.code === "string"
+          ? parsed.code
+          : parsed?.detail &&
+              typeof parsed.detail === "object" &&
+              !Array.isArray(parsed.detail) &&
+              typeof (parsed.detail as { code?: unknown }).code === "string"
+            ? (parsed.detail as { code: string }).code
+            : undefined;
+      if (code === "GOALS_PROJECTION_SECRET_REFUSED") return false;
+      if (code === "GOALS_PROJECTION_INVALID") return true;
+      if (code !== undefined) return false;
+    } catch {
+      // Fall through to text check for non-JSON FastAPI validation responses.
+    }
+    return /extra_forbidden|Extra inputs are not permitted/i.test(text);
+  } catch {
+    return false;
+  }
+}
+
+function stripV2GoalFields(payload: PodGoalsPlanWirePayload): PodGoalsPlanWirePayload {
+  return {
+    ...payload,
+    goals: payload.goals.map((g) => ({
+      id: g.id,
+      title: g.title,
+      outcome: g.outcome,
+      status: g.status,
+      target_date: g.target_date,
+      task_ids: g.task_ids,
+      revision: g.revision,
+      updated_at: g.updated_at,
+    })),
+  };
+}
+
 async function readVersion(state: SaveQueue) {
   if (!state.current()) return null;
   const response = await ApiService.ownerPodRequest("goals-plan", {
@@ -185,7 +355,10 @@ async function readVersion(state: SaveQueue) {
   if (state.revision !== undefined && !body.planRevision) return null;
   return {
     revision: body.planRevision as string | undefined,
-    fingerprint: JSON.stringify({ goals: body.goals, tasks: body.tasks }),
+    // Revision "0" means no record. Older pods expose only the recording time.
+    recordedEmpty: !body.goals.length && !body.tasks.length &&
+      (body.planRevision !== undefined ? body.planRevision !== "0" : body.recordedAtMs > 0),
+    fingerprint: canonicalPlanFingerprint(body.goals, body.tasks),
   };
 }
 
@@ -199,7 +372,8 @@ function markConflict(state: SaveQueue) {
 
 async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): Promise<boolean> {
   if (!state.current()) return false;
-  const fingerprint = JSON.stringify({ goals: payload.goals, tasks: payload.tasks });
+  let effectivePayload = state.v1Only ? stripV2GoalFields(payload) : payload;
+  let fingerprint = canonicalPlanFingerprint(effectivePayload.goals, effectivePayload.tasks);
   if (!(await ownerContentIsPrivate()) || !state.current()) return false;
 
   // A local receipt cannot prove the plan still exists on the current pod.
@@ -220,17 +394,45 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
   if (state.revision === undefined) {
     const base = await readVersion(state);
     if (!base || !state.current()) return false;
+    // Loading PKM also triggers sync. A recorded empty plan may be an explicit
+    // clear, so a cold client must see matching local state before repopulating it.
+    if (base.recordedEmpty && base.fingerprint !== fingerprint) {
+      markConflict(state);
+      return false;
+    }
     state.revision = base.revision;
+    if (base.fingerprint === fingerprint) {
+      state.acknowledged = fingerprint;
+      return true;
+    }
   }
   state.acknowledged = undefined;
   try {
-    const response = await ApiService.ownerPodRequest("goals-plan", {
+    let response = await ApiService.ownerPodRequest("goals-plan", {
       method: "PUT",
       signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, expected_plan_revision: state.revision }),
+      body: JSON.stringify({ ...effectivePayload, expected_plan_revision: state.revision }),
     }, false, undefined, undefined, state.current);
     if (!state.current()) return false;
+    // Rolling-deploy guard: older pods use extra="forbid" and reject optional v2 keys with 422.
+    if (
+      response.status === 422 &&
+      !state.v1Only &&
+      hasV2GoalFields(effectivePayload.goals) &&
+      (await isUnknownFieldSchemaError(response))
+    ) {
+      state.v1Only = true;
+      effectivePayload = stripV2GoalFields(payload);
+      fingerprint = canonicalPlanFingerprint(effectivePayload.goals, effectivePayload.tasks);
+      response = await ApiService.ownerPodRequest("goals-plan", {
+        method: "PUT",
+        signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...effectivePayload, expected_plan_revision: state.revision }),
+      }, false, undefined, undefined, state.current);
+      if (!state.current()) return false;
+    }
     if (response.ok) {
       const receipt = await response.json();
       if (!state.current() || typeof receipt?.updated !== "boolean") return false;
@@ -349,6 +551,34 @@ function unprojectGoal(raw: unknown, fallbackTimestamp: string): Goal | null {
         .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
         .slice(0, MAX_TASK_LINKS_PER_GOAL)
     : [];
+  const zoneId =
+    typeof item.zone_id === "string" &&
+    [
+      "health",
+      "career",
+      "money",
+      "learning",
+      "relationships",
+      "family",
+      "travel",
+      "home",
+      "creativity",
+      "mind",
+    ].includes(item.zone_id)
+      ? (item.zone_id as Goal["zoneId"])
+      : undefined;
+  const kind = item.kind === "goal" || item.kind === "zone" ? item.kind : undefined;
+  const parentGoalId =
+    typeof item.parent_goal_id === "string" && item.parent_goal_id.trim()
+      ? item.parent_goal_id.trim()
+      : undefined;
+  const mode =
+    item.mode === "achieve" ||
+    item.mode === "track" ||
+    item.mode === "habit" ||
+    item.mode === "project"
+      ? item.mode
+      : undefined;
   return {
     id,
     title,
@@ -362,6 +592,10 @@ function unprojectGoal(raw: unknown, fallbackTimestamp: string): Goal | null {
     updatedAt,
     completedAt: status === "completed" ? updatedAt : null,
     deletedAt: null,
+    ...(zoneId ? { zoneId } : {}),
+    ...(kind ? { kind } : {}),
+    ...(parentGoalId ? { parentGoalId } : {}),
+    ...(mode ? { mode } : {}),
   };
 }
 

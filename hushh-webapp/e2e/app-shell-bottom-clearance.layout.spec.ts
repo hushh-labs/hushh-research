@@ -295,4 +295,84 @@ test.describe("app shell bottom clearance", () => {
       ).toBeLessThanOrEqual(measured.chromeTop);
     });
   }
+
+  for (const profile of [
+    { name: "light-mobile", htmlClass: "", width: 390 },
+    { name: "dark-mobile", htmlClass: "dark", width: 390 },
+    { name: "light-desktop", htmlClass: "", width: 1280 },
+    { name: "dark-desktop", htmlClass: "dark", width: 1280 },
+  ] as const) {
+    test(`bottom ambient mask mirrors Option A exponential canvas dissolve (${profile.name})`, async ({
+      page,
+    }) => {
+      const css = await buildStylesheet(["app-page-shell"]);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "app-shell-bottom-mask-"));
+      fs.writeFileSync(path.join(dir, "fixture.css"), css);
+      fs.writeFileSync(
+        path.join(dir, "fixture.html"),
+        `<!doctype html><html class="${profile.htmlClass}" data-ambient-chrome-primed="true"><head><meta charset="utf-8">
+<style>${productFontStyle()}</style>
+<link rel="stylesheet" href="fixture.css">
+<style>
+  html { --app-bottom-shell-height: 112px; --bottom-chrome-progress: 0; --bottom-nav-travel: 0px; }
+  body { margin: 0; background: var(--app-layout-surface, var(--background)); }
+</style></head>
+<body>
+  <div style="position:fixed;inset:0;overflow:hidden;">
+    <div data-bottom-probe style="position:absolute;inset-inline:0;bottom:0;height:360px;background:#ff00aa;"></div>
+    <div data-app-bottom-shell style="position:fixed;inset-inline:0;bottom:0;height:var(--app-bottom-shell-height);z-index:118;--infinity-shell-bottom-edge:1;">
+      <div style="position:absolute;inset-inline:0;bottom:0;height:var(--app-bottom-shell-height);z-index:0;">
+        <div data-bottom-mask class="ambient-chrome-mask ambient-chrome-mask--bottom" style="height:100%;width:100%;"></div>
+      </div>
+    </div>
+  </div>
+</body></html>`,
+      );
+      await page.setViewportSize({ width: profile.width, height: 844 });
+      await page.goto(`file://${path.join(dir, "fixture.html")}`);
+      await awaitProductFont(page);
+
+      const maskMetrics = await page.evaluate(() => {
+        const mask = document.querySelector<HTMLElement>("[data-bottom-mask]")!;
+        const after = getComputedStyle(mask, "::after");
+        return {
+          opacity: Number.parseFloat(after.opacity),
+          height: Number.parseFloat(after.height),
+          bgImage: after.backgroundImage,
+          backdropFilter: after.backdropFilter,
+        };
+      });
+
+      expect(maskMetrics.opacity).toBeCloseTo(1, 2);
+      expect(maskMetrics.height).toBeGreaterThan(150);
+      expect(maskMetrics.bgImage).toContain("linear-gradient(to top");
+      expect(maskMetrics.backdropFilter).toBe("none");
+
+      const proofDir = process.env.MOTION_LAYOUT_PROOF_DIR;
+      if (proofDir) {
+        fs.mkdirSync(proofDir, { recursive: true });
+        await page.screenshot({
+          path: path.join(proofDir, `bottom-ambient-mask-${profile.name}.png`),
+        });
+      }
+
+      // When scrolled to the bottom (--infinity-shell-bottom-edge: 0), veil fades cleanly to 0.
+      await page.evaluate(() => {
+        const shell = document.querySelector<HTMLElement>("[data-app-bottom-shell]")!;
+        shell.style.setProperty("--infinity-shell-bottom-edge", "0");
+      });
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Number.parseFloat(
+              getComputedStyle(
+                document.querySelector<HTMLElement>("[data-bottom-mask]")!,
+                "::after",
+              ).opacity,
+            ),
+          ),
+        )
+        .toBeCloseTo(0, 2);
+    });
+  }
 });

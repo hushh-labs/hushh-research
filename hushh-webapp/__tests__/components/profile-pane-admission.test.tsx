@@ -5,6 +5,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProfilePane } from "@/components/app-ui/profile-pane";
 import { previewProfilePane } from "@/lib/navigation/profile-pane";
+import { sampleClosedFormSpring, SPRING_PRESETS } from "@hushh/morphy/physics/closed-form-spring";
+import { installAnimationStub } from "./drawer-motion-test-kit";
 
 const vault = vi.hoisted(() => ({ isVaultUnlocked: false }));
 const native = vi.hoisted(() => ({ enabled: false, scoreSupported: true }));
@@ -40,7 +42,9 @@ vi.mock("@/components/profile/profile-workspace-page", () => ({
 // the pane committed for the frame that starts its slide.
 let pendingFrames = new Map<number, FrameRequestCallback>();
 let nextFrameId = 1;
+let springs: ReturnType<typeof installAnimationStub>;
 beforeEach(() => {
+  springs = installAnimationStub();
   native.enabled = false;
   native.scoreSupported = true;
   vault.isVaultUnlocked = false;
@@ -73,6 +77,7 @@ it("closes the native presentation with its browser entry even while the shell's
   view.unmount();
 });
 afterEach(() => {
+  springs.restore();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -116,18 +121,18 @@ it("keeps the drag preview inert and does not mount protected Profile content be
   expect(profilePage.renders).toBe(0);
   expect(change).not.toHaveBeenCalled();
   act(() => previewProfilePane({ phase: "cancel", distance: 80 }));
-  const computedStyle = window.getComputedStyle.bind(window);
-  vi.spyOn(window, "getComputedStyle").mockImplementation((node) => {
-    const style = computedStyle(node);
-    return node === preview ? new Proxy(style, { get: (target, key) => key === "transform"
-      ? "matrix(1, 0, 0, 1, 330, 0)" : Reflect.get(target, key, target) }) : style;
-  });
+  // Re-grab the cancel spring 60 ms in: the pane continues from where it is drawn.
+  const cancelSpring = springs.animations.find((animation) => animation.element === preview)!;
+  expect(cancelSpring.keyframes[0]!.transform).toBe("translate3d(310px,0,0)");
+  expect(cancelSpring.keyframes.at(-1)!.transform).toBe("translate3d(390px,0,0)");
+  cancelSpring.currentTime = 60;
+  const drawn = sampleClosedFormSpring(310, 390, 0.06, { ...SPRING_PRESETS.drawer, initialVelocity: 0 }).value;
   act(() => previewProfilePane({ phase: "drag", distance: 10 }));
-  expect(preview.style.transform).toBe("translate3d(320px,0,0)");
-  act(() => vi.advanceTimersByTime(200));
+  expect(preview.style.transform).toBe(`translate3d(${drawn - 10}px,0,0)`);
+  springs.finishAnimations();
   expect(preview.hidden).toBe(false); // Old cancellation cannot clear a re-grab.
-  act(() => previewProfilePane({ phase: "commit", distance: 80 }));
-  act(() => vi.advanceTimersByTime(500));
+  act(() => previewProfilePane({ phase: "commit", distance: 80, velocity: -900 }));
+  springs.finishAnimations();
   expect(preview.hidden).toBe(true); // An unadmitted request cannot strand a shell.
   act(() => previewProfilePane({ phase: "drag", distance: 90 }));
   view.rerender(<ProfilePane open={false} owner="owner-b" onOpenChange={change} />);
@@ -160,23 +165,30 @@ it("tracks an owned Profile close without moving the page and commits exactly on
   const scrim = document.querySelector<HTMLElement>('[data-slot="sheet-overlay"]')!;
   pull("touchstart", title, 100, 150, 0);
   pull("touchmove", title, 150, 152, 120);
-  expect(panel.style.transform).toBe("translate3d(50px, 0, 0)");
+  // A move only records the finger; the frame writes it, minus the 10 px slop.
+  expect(panel.style.transform).toBe("");
+  act(() => vi.advanceTimersByTime(16)); // Fake timers own animation frames here.
+  expect(panel.style.transform).toBe("translate3d(40px, 0, 0)");
   expect(panel.style.transition).toBe("none");
-  expect(frame.style.transform).toBe("translate3d(50px, 0, 0)");
+  expect(frame.style.transform).toBe("translate3d(40px, 0, 0)");
   expect(screen.getByRole("heading").closest('[data-testid="profile-pane"]')).toBe(panel);
-  expect(Number(scrim.style.opacity)).toBeCloseTo(1 - 50 / 390);
+  expect(Number(scrim.style.opacity)).toBeCloseTo(1 - 40 / 390);
   expect(document.body.style.transform).toBe("");
   expect(close).not.toHaveBeenCalled();
   pull("touchend", title, 205, 153, 240);
   pull("touchend", title, 205, 153, 240);
   expect(close).toHaveBeenCalledExactlyOnceWith(false);
-  expect(panel.dataset.profilePull).toBe("exit");
+  // Dismissal continues the finger on the drawer spring, fully off screen.
+  expect(panel.dataset.profilePull).toBe("spring");
   expect(panel).toHaveAttribute("data-state", "closed");
-  expect(panel.style.getPropertyValue("--profile-pull-x")).toBe("50px");
+  const exit = springs.animations.filter((animation) => animation.element === panel).at(-1)!;
+  expect(exit.keyframes[0]!.transform).toBe("translate3d(40px, 0, 0)");
+  expect(exit.keyframes.at(-1)!.transform).toBe(`translate3d(${window.innerWidth}px, 0, 0)`);
   act(() => reopen());
+  expect(exit.cancelled).toBe(true);
   expect(panel).toHaveAttribute("data-state", "open");
   expect(panel.style.transform).toBe("translate3d(0px, 0, 0)");
-  act(() => vi.advanceTimersByTime(200));
+  springs.finishAnimations();
   expect(panel).toHaveAttribute("data-profile-pull", "settled");
   expect(panel.style.transform).toBe("");
   view.unmount();
@@ -194,20 +206,20 @@ it("freezes a re-grab at its current rendered position before the next movement"
   pull("touchstart", title, 100, 150, 0);
   pull("touchmove", title, 125, 151, 120);
   pull("touchend", title, 125, 151, 240);
-  const computedStyle = window.getComputedStyle.bind(window);
-  vi.spyOn(window, "getComputedStyle").mockImplementation((node) => {
-    const style = computedStyle(node);
-    return node === panel ? new Proxy(style, { get: (target, key) => key === "transform"
-      ? "matrix(1, 0, 0, 1, 12, 0)" : Reflect.get(target, key, target) }) : style;
-  });
+  const springBack = springs.animations.filter((animation) => animation.element === panel).at(-1)!;
+  expect(springBack.keyframes[0]!.transform).toBe("translate3d(15px, 0, 0)");
+  springBack.currentTime = 90;
   pull("touchstart", title, 100, 150, 250);
-  expect(panel.style.transform).toBe("translate3d(12px, 0, 0)");
+  expect(springBack.cancelled).toBe(true);
+  const caught = Number(/\((-?[\d.]+)px/.exec(panel.style.transform)![1]);
+  expect(caught).toBeGreaterThan(0);
+  expect(caught).toBeLessThan(15);
   expect(panel.style.transition).toBe("none");
   act(() => vi.advanceTimersByTime(500));
-  expect(panel.style.transform).toBe("translate3d(12px, 0, 0)");
+  expect(panel.style.transform).toBe(`translate3d(${caught}px, 0, 0)`);
   pull("touchcancel", title, 100, 150, 260);
   expect(close).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(200));
+  springs.finishAnimations();
   expect(panel.dataset.profilePull).toBe("settled");
   url.query = "profile_pane=1&profile_panel=security";
   view.rerender(<ProfilePane open onOpenChange={close} />);
@@ -243,11 +255,16 @@ it("hands an interrupted spring-back to the owned Close exit without replaying d
       return Reflect.get(target, key, target);
     } });
   });
+  const springBack = springs.animations.filter((animation) => animation.element === panel).at(-1)!;
+  springBack.currentTime = 90;
   fireEvent.click(screen.getByRole("button", { name: "Close Profile" }));
   expect(close).toHaveBeenCalledExactlyOnceWith(false);
-  expect(panel.dataset.profilePull).toBe("exit");
-  expect(panel.style.getPropertyValue("--profile-pull-x")).toBe("12px");
-  act(() => { finish(); vi.advanceTimersByTime(500); });
+  // Close interrupts the spring-back and exits from the drawn position.
+  expect(springBack.cancelled).toBe(true);
+  expect(panel.dataset.profilePull).toBe("spring");
+  const exit = springs.animations.filter((animation) => animation.element === panel).at(-1)!;
+  expect(Number(/\((-?[\d.]+)px/.exec(String(exit.keyframes[0]!.transform))![1])).toBeLessThan(15);
+  act(() => { finish(); springs.finishAnimations(); vi.advanceTimersByTime(500); });
   expect(close).toHaveBeenCalledOnce();
   view.unmount();
 });

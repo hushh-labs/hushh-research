@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from hushh_mcp.one_adk.action_card_history import turn_action_cards
 from hushh_mcp.one_adk.browser_activity_history import restored_browser_activity
 from hushh_mcp.one_adk.connector_continuation import hidden_continuation_invocations
 from hushh_mcp.one_adk.consent_continuation import CONSENT_OUTCOME_LABELS, continued_outcomes
@@ -15,6 +16,7 @@ from hushh_mcp.one_adk.drive_result_privacy import _safe_result as safe_connecto
 from hushh_mcp.one_adk.external_read_boundary import READ_TOOLS
 from hushh_mcp.one_adk.external_read_projection import redacted_read_receipt
 from hushh_mcp.one_adk.feed_attention import FEED_ATTENTION_LABEL, opened_feed_items
+from hushh_mcp.one_adk.file_offer import offers_file
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
@@ -244,6 +246,7 @@ _ACTIVITY_TOOLS = frozenset(
         "show_portfolio_upload",
         "show_stock_preview",
         "get_market_quotes",
+        "get_market_movers",
         "get_ticker_news",
         "get_cached_stock_verdict",
         "get_stock_verdict",
@@ -277,6 +280,7 @@ _ACTIVITY_TOOLS = frozenset(
         "get_last_sos_summary",
         "list_my_public_location_links",
         "get_location_setup_status",
+        "get_my_location_live_summary",
         "list_information_shared_with_me",
         "list_active_grants",
         "list_my_outgoing_information_requests",
@@ -305,6 +309,7 @@ _ACTIVITY_TOOLS = frozenset(
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",
+        "confirm_prepared_calendar_proposal",
         "files",
         "search_files",
         "read_file",
@@ -337,6 +342,7 @@ _ACTIVITY_TOOLS = frozenset(
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
         "review_pod_schedule_control",
         "propose_goal_plan",
@@ -379,6 +385,7 @@ _ACTIVITY_TOOLS = frozenset(
         "list_skills",
         "load_skill",
         "load_skill_resource",
+        "load_tools",
         "list_recent_messages",
         "read_message_thread",
         "list_circle_messages",
@@ -393,6 +400,13 @@ _ACTIVITY_TOOLS = frozenset(
         "get_my_request_pricing",
         "list_my_payout_history",
         "propose_request_pricing_update",
+        "record_savings_entry",
+        "get_savings_ledger",
+        "upsert_bill_rule",
+        "list_bill_rules",
+        "record_order_preference",
+        "lookup_order_preferences",
+        "prepare_bill_payment",
     }
 )
 _MCP_ACTIVITY_TOOL = re.compile(r"^mcp_[0-9a-f]{40}$")
@@ -497,7 +511,26 @@ def _safe_turn_activity(events: list[Any]) -> dict[str, Any] | None:
     }
 
 
+def _is_model_text_event(event: Any) -> bool:
+    author = getattr(event, "author", None)
+    if author == "one":
+        return True
+    if author == "user":
+        return False
+    content = getattr(event, "content", None)
+    return getattr(content, "role", None) == "model"
+
+
+# Marks a stored event that only offered a card. It never leaves this module.
+_HOLDS_ACTION_CARD = "holdsActionCard"
+
+
+def _newest_turn(events: list[Any]) -> str | None:
+    return next((event.invocation_id for event in reversed(events) if event.invocation_id), None)
+
+
 def _index_turns(events: list[Any], project_event: Callable) -> tuple:
+    newest_turn = _newest_turn(events)
     receipts: dict[str, dict[str, Any]] = {}
     last_answer: dict[str, int] = {}
     last_card: dict[str, int] = {}
@@ -510,19 +543,76 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
             if event.author != "user" and response and response.name == LOCATION_CHAT_TOOL_NAME:
                 proposal = location_chat_proposal_from_result(_status_result(response.response))
                 if proposal:
-                    metadata = {**(metadata or {}), "locationChatProposal": proposal}
+                    existing_list = list((metadata or {}).get("locationChatProposals") or [])
+                    if not any(
+                        isinstance(p, dict) and p.get("id") == proposal.get("id")
+                        for p in existing_list
+                    ):
+                        existing_list.append(proposal)
+                    metadata = {
+                        **(metadata or {}),
+                        "locationChatProposal": existing_list[0],
+                        "locationChatProposals": existing_list,
+                    }
             if response and response.name in READ_TOOLS:
                 receipt = redacted_read_receipt(response.response)
                 if isinstance(receipt.get("structured"), dict):
                     receipts[event.invocation_id] = receipt["structured"]
+        if (
+            not text
+            and not metadata
+            and event.author != "user"
+            and turn_action_cards([event], latest=event.invocation_id == newest_turn)
+        ):
+            metadata = {_HOLDS_ACTION_CARD: True}
         projected.append((text, metadata))
         if event.invocation_id:
             turn_events.setdefault(event.invocation_id, []).append(event)
-            if event.author == "one" and text:
+            if _is_model_text_event(event) and text:
                 last_answer[event.invocation_id] = index
             if metadata and not text:
                 last_card[event.invocation_id] = index
-    return projected, turn_events, last_answer, last_card, receipts
+    # Pre-collect card-only events for turns that also have an answer (whether the
+    # card event occurred before OR after the answer event, e.g. skip_summarization=True
+    # turns where text + tool call precede the tool's function_response).
+    folded_cards: dict[str, list[dict[str, Any]]] = {}
+    folded_location_proposals: dict[str, list[dict[str, Any]]] = {}
+    folded_indices: set[int] = set()
+    for index, event in enumerate(events):
+        text, metadata = projected[index]
+        turn = event.invocation_id
+        if not turn or not metadata or text or event.author == "user":
+            continue
+        answer_index = last_answer.get(turn)
+        if answer_index is None or answer_index == index:
+            continue
+        cards = metadata.get("structuredExperiences")
+        proposals_in_meta = metadata.get("locationChatProposals")
+        if not isinstance(proposals_in_meta, list):
+            single_prop = metadata.get("locationChatProposal")
+            proposals_in_meta = [single_prop] if isinstance(single_prop, dict) else []
+        if cards:
+            folded_cards.setdefault(turn, []).extend(cards)
+        if proposals_in_meta:
+            bucket = folded_location_proposals.setdefault(turn, [])
+            for prop in proposals_in_meta:
+                if isinstance(prop, dict) and not any(
+                    isinstance(existing, dict) and existing.get("id") == prop.get("id")
+                    for existing in bucket
+                ):
+                    bucket.append(prop)
+        if cards or proposals_in_meta or metadata.get(_HOLDS_ACTION_CARD):
+            folded_indices.add(index)
+    return (
+        projected,
+        turn_events,
+        last_answer,
+        last_card,
+        receipts,
+        folded_cards,
+        folded_location_proposals,
+        folded_indices,
+    )
 
 
 def project_conversation_history(
@@ -546,18 +636,36 @@ def project_conversation_history(
         outcome_labels.add(FEED_ATTENTION_LABEL)
     by_invocation = consent_by_invocation or {}
     ended = consent_ended or {}
-    projected, turn_events, last_answer, last_card, receipts = _index_turns(events, project_event)
+    (
+        projected,
+        turn_events,
+        last_answer,
+        last_card,
+        receipts,
+        held_cards,
+        held_location_proposals,
+        folded_indices,
+    ) = _index_turns(events, project_event)
     browser_receipts, browser_anchors = restored_browser_activity(
         events, browser_activity_snapshots
     )
+    newest_turn = _newest_turn(events)
     # A turn's cards and Activity belong with its answer, as they were shown
-    # live. Card-only tool events fold into the answer; a turn without an
-    # answer keeps its last card message as the anchor.
-    held_cards: dict[str, list[dict[str, Any]]] = {}
-    held_location_proposals: dict[str, dict[str, Any]] = {}
+    # live. Card-only tool events fold into the answer (whether before or after
+    # it); a turn without an answer keeps its last card message as the anchor.
     for index, event in enumerate(events):
+        if index in folded_indices:
+            continue
         text, metadata = projected[index]
         turn = event.invocation_id
+        if metadata and _HOLDS_ACTION_CARD in metadata:
+            # Only the turn's anchor carries the card; other card events stay hidden.
+            # So does a card the turn settled itself, unless the row still marks shared access.
+            keeps_row = index == last_card.get(turn) and (
+                turn in by_invocation
+                or turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            )
+            metadata = {"kind": "action_card"} if keeps_row else None
         browser_anchor = last_answer.get(turn, last_card.get(turn, browser_anchors.get(turn)))
         if turn in browser_receipts and index == browser_anchor:
             metadata = {**(metadata or {}), "compactActivityReceipts": browser_receipts[turn]}
@@ -566,20 +674,14 @@ def project_conversation_history(
             metadata = {**(metadata or {}), "attachments": attachments}
         if event.author == "user" and turn and turn in hidden_turns:
             continue
-        if (event.author not in {"user", "one"} and not metadata) or (not text and not metadata):
+        is_model_text = _is_model_text_event(event)
+        if (event.author != "user" and not is_model_text and not metadata) or (
+            not text and not metadata
+        ):
             continue
-        if event.author not in {"user", "one"}:
+        if event.author != "user" and not is_model_text:
             text = ""  # Tool events restore only allowlisted safe descriptors.
         answer_index = last_answer.get(turn) if turn else None
-        if metadata and not text and answer_index is not None and answer_index > index:
-            cards = metadata.get("structuredExperiences")
-            proposal = metadata.get("locationChatProposal")
-            if cards:
-                held_cards.setdefault(turn, []).extend(cards)
-            if proposal:
-                held_location_proposals[turn] = proposal
-            if cards or proposal:
-                continue
         is_anchor = (
             bool(turn)
             and event.author != "user"
@@ -605,11 +707,40 @@ def project_conversation_history(
             if activity:
                 metadata = {**(metadata or {}), "turnActivity": activity}
             if turn in held_location_proposals:
-                metadata = {
-                    "locationChatProposal": held_location_proposals.pop(turn),
-                    **(metadata or {}),
-                }
-            if event.author == "one" and turn in receipts and answer_index == index:
+                folded_list = held_location_proposals.pop(turn)
+                existing_props = list((metadata or {}).get("locationChatProposals") or [])
+                if not existing_props and isinstance(
+                    (metadata or {}).get("locationChatProposal"), dict
+                ):
+                    existing_props = [(metadata or {})["locationChatProposal"]]
+                combined_props = list(folded_list)
+                for prop in existing_props:
+                    if isinstance(prop, dict) and not any(
+                        isinstance(existing, dict) and existing.get("id") == prop.get("id")
+                        for existing in combined_props
+                    ):
+                        combined_props.append(prop)
+                if combined_props:
+                    metadata = {
+                        **(metadata or {}),
+                        "locationChatProposal": combined_props[0],
+                        "locationChatProposals": combined_props,
+                    }
+            action_cards = turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            if action_cards:
+                metadata = {**(metadata or {}), "actionCards": action_cards}
+            if (
+                is_model_text
+                and answer_index == index
+                and any(
+                    offers_file(part.function_response)
+                    for turn_event in turn_events.get(turn, [])
+                    for part in getattr(turn_event.content, "parts", None) or []
+                    if part.function_response
+                )
+            ):
+                metadata = {**(metadata or {}), "fileOffered": True}
+            if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:
             metadata = {**(metadata or {}), "kind": "selection", "display": text}

@@ -1,0 +1,258 @@
+/* Connect v14 type scale. Geometry remains with the consuming workspace. */
+.scale {
+  --connect-display-size: var(--one-type-title-size);
+  --connect-display-line: var(--one-type-title-line);
+  --connect-display-weight: var(--one-type-title-weight);
+  --type-row-label-size: var(--one-type-label-size);
+  --type-row-label-weight: var(--one-type-label-weight);
+  --type-row-label-line: var(--one-type-label-line);
+  --type-row-label-compact-size: var(--type-row-label-size);
+  --type-row-label-compact-weight: var(--type-row-label-weight);
+  --type-row-label-compact-line: var(--type-row-label-line);
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-weight: var(--one-type-caption-weight);
+  --type-row-description-line: var(--one-type-caption-line);
+  --type-row-description-compact-size: var(--type-row-description-size);
+  --type-row-description-compact-line: var(--type-row-description-line);
+  --type-section-label-size: var(--one-type-heading-size);
+  --type-section-label-weight: var(--one-type-heading-weight);
+  --type-section-label-line: var(--one-type-heading-line);
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-weight: var(--one-type-label-weight);
+  --type-form-label-line: var(--one-type-label-line);
+  --type-input-value-size: var(--one-type-body-size);
+  --type-input-value-line: var(--one-type-body-line);
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-weight: var(--one-type-action-weight);
+  --type-compact-button-label-line: var(--one-type-action-line);
+  font-family: var(--font-app-body), system-ui, sans-serif;
+  font-optical-sizing: auto;
+}
+
+@media (max-width: 767px), (any-pointer: coarse) {
+  .scale { --type-input-value-size: max(16px, var(--one-type-input-mobile-floor)); }
+}
+
+.root { display: contents; }
+
+/* The consuming route opts in. Nested Task and Profile hosts rebind their
+   aliases here so their local defaults cannot reset the workspace scale. */
+.surface {
+  composes: scale;
+  --connect-input-size: var(--one-type-body-size);
+  font-size: var(--type-row-label-size);
+  line-height: var(--type-row-label-line);
+}
+
+.surface,
+.surface :where([data-profile-type-scale], [data-task-surface], [data-location-type-scale]) {
+  --type-row-label-size: var(--one-type-label-size) !important;
+  --type-row-label-line: var(--one-type-label-line) !important;
+  --type-row-label-weight: var(--one-type-label-weight) !important;
+  --type-row-label-compact-size: var(--one-type-label-size) !important;
+  --type-row-label-compact-line: var(--one-type-label-line) !important;
+  --type-row-label-compact-weight: var(--one-type-label-weight) !important;
+  --type-row-description-size: var(--one-type-caption-size) !important;
+  --type-row-description-line: var(--one-type-caption-line) !important;
+  --type-row-description-weight: var(--one-type-caption-weight) !important;
+  --type-row-description-compact-size: var(--one-type-caption-size) !important;
+  --type-row-description-compact-line: var(--one-type-caption-line) !important;
+  --type-section-label-size: var(--one-type-heading-size) !important;
+  --type-section-label-line: var(--one-type-heading-line) !important;
+  --type-section-label-weight: var(--one-type-heading-weight) !important;
+  --type-section-label-compact-size: var(--one-type-heading-size) !important;
+  --type-section-label-compact-line: var(--one-type-heading-line) !important;
+  --type-section-label-compact-weight: var(--one-type-heading-weight) !important;
+  --type-form-label-size: var(--one-type-label-size) !important;
+  --type-form-label-line: var(--one-type-label-line) !important;
+  --type-form-label-weight: var(--one-type-label-weight) !important;
+  --type-input-value-size: var(--connect-input-size) !important;
+  --type-input-value-line: var(--one-type-body-line) !important;
+  --type-button-label-size: var(--one-type-action-size) !important;
+  --type-button-label-line: var(--one-type-action-line) !important;
+  --type-button-label-weight: var(--one-type-action-weight) !important;
+  --type-compact-button-label-size: var(--one-type-action-size) !important;
+  --type-compact-button-label-line: var(--one-type-action-line) !important;
+  --type-compact-button-label-weight: var(--one-type-action-weight) !important;
+  --type-page-subtitle-size: var(--one-type-caption-size) !important;
+  --type-page-subtitle-line: var(--one-type-caption-line) !important;
+  --profile-type-label-size: var(--one-type-label-size) !important;
+  --profile-type-label-line: var(--one-type-label-line) !important;
+  --profile-type-label-weight: var(--one-type-label-weight) !important;
+  --profile-type-description-size: var(--one-type-caption-size) !important;
+  --profile-type-description-line: var(--one-type-caption-line) !important;
+  --profile-type-action-size: var(--one-type-action-size) !important;
+  --profile-type-action-line: var(--one-type-action-line) !important;
+  --profile-type-action-weight: var(--one-type-action-weight) !important;
+  --profile-type-dialog-title-size: var(--one-type-title-size) !important;
+  --profile-type-dialog-title-line: var(--one-type-title-line) !important;
+  --profile-type-dialog-title-weight: var(--one-type-title-weight) !important;
+  --profile-type-dialog-description-size: var(--one-type-caption-size) !important;
+  --profile-type-dialog-description-line: var(--one-type-caption-line) !important;
+  --profile-type-dialog-action-size: var(--one-type-action-size) !important;
+  --profile-type-dialog-action-weight: var(--one-type-action-weight) !important;
+  --app-side-pane-row-title-size: var(--one-type-label-size) !important;
+  --app-side-pane-row-title-line: var(--one-type-label-line) !important;
+  --app-side-pane-row-title-weight: var(--one-type-label-weight) !important;
+  --app-side-pane-section-size: var(--one-type-heading-size) !important;
+  --app-side-pane-section-line: var(--one-type-heading-line) !important;
+  --app-side-pane-section-weight: var(--one-type-heading-weight) !important;
+}
+
+/* Match the existing base-layer semantic locks, including Profile Circles. */
+@layer base {
+  .surface.surface.surface :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"], [data-slot="drawer-title"], [data-location-type-role="task-title"], [data-location-type-role="overlay-title"]) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+  }
+
+  .surface.surface.surface :is([data-slot="settings-row-title"], [data-profile-role="name"], [data-profile-role="label"], :global(.type-callout), :global(.ui-text-row-label), [data-connect-role="name"], [data-location-type-role="row-title"]) {
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
+  }
+
+  .surface.surface.surface :is([data-slot="settings-group-heading"], [data-connect-role="section"], :global(.type-title2), :global(.type-title3), [data-location-type-role="section-heading"]) {
+    font-size: var(--one-type-heading-size) !important;
+    line-height: var(--one-type-heading-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-heading-tracking) !important;
+  }
+
+  .surface.surface.surface :is([data-slot="dialog-description"], [data-slot="alert-dialog-description"], [data-slot="sheet-description"], [data-slot="drawer-description"], [data-slot="settings-row-description"], [data-profile-role="description"], [data-connect-role="description"], [data-location-type-role="row-description"], [data-location-type-role="task-description"], [data-location-type-role="helper"], :global(.ui-text-row-description), :global(.ui-text-helper-text), :global(.ui-text-caption), :global(.type-footnote), :global(.type-caption)) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-caption-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
+  }
+
+  .surface.surface.surface :is([data-connect-role="action"], [data-profile-role="action"], [data-location-type-role="compact-action"], [data-location-type-role="utility-action"], [data-location-type-role="primary-action"], [data-location-type-role="task-action"], :global(.ui-text-button-label), :global(.ui-text-compact-button-label)) {
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
+    font-weight: var(--one-type-action-weight) !important;
+    letter-spacing: var(--one-type-action-tracking) !important;
+  }
+
+  .surface.surface.surface :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, [data-slot="select-trigger"], [data-location-type-role="input"]) {
+    font-size: var(--connect-input-size) !important;
+    line-height: var(--one-type-body-line) !important;
+    font-weight: var(--one-type-body-weight) !important;
+  }
+
+  .surface.surface.surface :is(:global(.ui-text-form-label), [data-connect-role="form-label"], [data-location-type-role="form-label"]) {
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+  }
+
+  .surface.surface.surface :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [data-slot="select-item"]) {
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+  }
+
+  .surface.surface.surface:global([data-slot="tooltip-content"]) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-caption-weight) !important;
+  }
+}
+
+@media (max-width: 767px), (any-pointer: coarse) {
+  .surface { --connect-input-size: max(16px, var(--one-type-input-mobile-floor)); }
+  @layer base {
+    .surface.surface.surface :is([contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]) {
+      font-size: max(16px, var(--one-type-input-mobile-floor)) !important;
+    }
+  }
+}
+
+.toast { composes: scale; }
+.surface:global([data-sonner-toast][data-styled]) :global([data-title]),
+.toast:global([data-sonner-toast][data-styled]) :global([data-title]) {
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-label-size);
+  line-height: var(--one-type-label-line);
+  font-weight: var(--one-type-label-weight);
+}
+.surface:global([data-sonner-toast][data-styled]) :global([data-description]),
+.toast:global([data-sonner-toast][data-styled]) :global([data-description]) {
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
+  font-weight: var(--one-type-caption-weight);
+}
+
+/* One option scale for every choice a person taps inside a card: the duration
+   ladder, its Custom wheel and the Reason picker. Options delegate to the
+   single-source --one-type-label-* role. */
+@layer base {
+  .surface.surface.surface :is([data-connect-role="duration-option"], [data-connect-role="choice-option"]) {
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+  }
+  .surface.surface.surface :is([data-connect-role="duration-option"], [data-connect-role="choice-option"])[data-selected="true"] {
+    font-weight: var(--one-type-heading-weight) !important;
+  }
+}
+
+@layer base {
+  .surface.surface.surface [data-location-type-role="body"] {
+    font-size: var(--one-type-body-size) !important;
+    line-height: var(--one-type-body-line) !important;
+    font-weight: var(--one-type-body-weight) !important;
+  }
+  .surface.surface.surface [data-location-type-role="status"] {
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
+    font-weight: var(--one-type-action-weight) !important;
+  }
+}
+
+@layer base {
+  .surface.surface.surface [data-location-type-role="primary-action"] {
+    font-size: var(--type-button-label-size) !important;
+    line-height: var(--one-type-action-line) !important;
+  }
+}
+
+/* Sonner actions are outside the shared Button component. */
+.surface:global([data-sonner-toast][data-styled]) :global([data-button]),
+.toast:global([data-sonner-toast][data-styled]) :global([data-button]) {
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-action-size);
+  line-height: var(--one-type-action-line);
+  font-weight: var(--one-type-action-weight);
+  min-height: 44px;
+}
+
+/* Keep the active underline separate from the rounded hover surface. */
+.surface [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"] {
+  overflow: visible;
+}
+.surface [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"] > :global(.morphy-ripple-host) {
+  inset: 3px -10px;
+  border-radius: 999px !important;
+}
+
+.surface [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"]:hover {
+  background-color: transparent;
+}
+
+/* Balance the 44px composer around the scoped 22px text line. */
+.surface [data-conversation-composer] textarea {
+  padding-block: 11px;
+  line-height: 22px;
+}
+
+/* Shrink Back artwork without reducing its accessible hit target. */
+.surface :is(button[aria-label^="Back"], button[aria-label="Go back"]) > svg {
+  scale: .9;
+}
+:global(body):has(.root) :global([data-workspace-back]) > svg { scale: .9; }

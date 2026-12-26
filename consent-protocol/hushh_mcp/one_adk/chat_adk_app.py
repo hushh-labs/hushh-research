@@ -14,6 +14,7 @@ from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools import FunctionTool
 from google.genai import types as genai_types
 
+from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
 from hushh_mcp.one_adk.finance_a2ui import (
     send_a2ui_json_to_client as send_legacy_finance_a2ui_to_client,
 )
@@ -75,6 +76,8 @@ def _adk_context_cache_config(
         return None
     if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST") != "1":
         return None
+    from google.adk.models.anthropic_llm import AnthropicLlm
+
     from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
 
     sentinel_active = pod_sentinel_model_enabled()
@@ -82,10 +85,12 @@ def _adk_context_cache_config(
     if sentinel_active and not sentinel_cache_opt_in:
         return None
     model = getattr(root_agent, "model", None)
-    supports_gemini_cache = (isinstance(model, str) and model.startswith("gemini-")) or (
-        type(model) is Gemini and not getattr(model, "use_interactions_api", False)
+    supports_prefix_cache = (
+        (isinstance(model, str) and model.startswith("gemini-"))
+        or (type(model) is Gemini and not getattr(model, "use_interactions_api", False))
+        or isinstance(model, AnthropicLlm)
     )
-    if not supports_gemini_cache:
+    if not supports_prefix_cache:
         return None
     resolved_ttl = ttl_seconds if ttl_seconds is not None else (900 if sentinel_active else 1800)
     return ContextCacheConfig(
@@ -106,8 +111,18 @@ def build_chat_adk_app(
     summarizer: Any | None = None,
 ) -> App:
     resolved_plugins = list(plugins or [])
+    if not any(isinstance(plugin, ToolOutcomeTelemetryPlugin) for plugin in resolved_plugins):
+        resolved_plugins.insert(0, ToolOutcomeTelemetryPlugin())
     if not any(isinstance(plugin, SafeSchemaRetryToolPlugin) for plugin in resolved_plugins):
-        resolved_plugins.insert(0, SafeSchemaRetryToolPlugin())
+        telemetry_idx = next(
+            (
+                i
+                for i, plugin in enumerate(resolved_plugins)
+                if isinstance(plugin, ToolOutcomeTelemetryPlugin)
+            ),
+            -1,
+        )
+        resolved_plugins.insert(telemetry_idx + 1, SafeSchemaRetryToolPlugin())
     if not any(isinstance(plugin, PodMultimodalAttachmentPlugin) for plugin in resolved_plugins):
         retry_idx = next(
             (
@@ -177,39 +192,23 @@ def build_native_visual_chat_app(
     effective_plugins: list[BasePlugin] = list(plugins or [])
     resolved_summarizer: Any | None = None
     if not finance_only:
-        from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+        from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
 
-        semantic_brain = one_finance_chat_semantic_brain_enabled()
-        if semantic_brain:
-            from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
-            from hushh_mcp.one_adk.finance_accelerator_plugin import (
-                FinanceLatencyBudgetPlugin,
-                FinanceSemanticAcceleratorPlugin,
-            )
+        def _live_revoked_bundles() -> tuple[str, ...]:
+            try:
+                from hushh_mcp.services.pod_consent_revocation import installed_revocation_list
 
-            # The app installs retry and attachment handling before these hooks.
-            # A visual plugin returning a result would suppress later callbacks.
-            # Project tool results only when the native stream is encoded.
-            if not any(isinstance(p, FinanceSemanticAcceleratorPlugin) for p in effective_plugins):
-                effective_plugins.append(FinanceSemanticAcceleratorPlugin())
-            if not any(isinstance(p, FinanceLatencyBudgetPlugin) for p in effective_plugins):
-                effective_plugins.append(FinanceLatencyBudgetPlugin())
+                held = installed_revocation_list()
+                if held is not None and held.revoked:
+                    return tuple(held.revoked)
+            except Exception:  # noqa: BLE001
+                pass
+            return ()
 
-            def _live_revoked_bundles() -> tuple[str, ...]:
-                try:
-                    from hushh_mcp.services.pod_consent_revocation import installed_revocation_list
-
-                    held = installed_revocation_list()
-                    if held is not None and held.revoked:
-                        return tuple(held.revoked)
-                except Exception:  # noqa: BLE001
-                    pass
-                return ()
-
-            resolved_summarizer = ConsentSafeEventSummarizer(
-                max_output_tokens=768,
-                revoked_bundles_provider=_live_revoked_bundles,
-            )
+        resolved_summarizer = ConsentSafeEventSummarizer(
+            max_output_tokens=768,
+            revoked_bundles_provider=_live_revoked_bundles,
+        )
     return build_chat_adk_app(
         root_agent,
         app_name=app_name,

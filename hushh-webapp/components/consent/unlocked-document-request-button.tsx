@@ -20,7 +20,7 @@ import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { driveQuerySelection } from "@/lib/consent/drive-query-consent";
 import { CONSENT_ACTION_COMPLETE_EVENT } from "@/lib/consent/consent-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { IllustratedRequestContent, IllustratedRequestForm, IllustratedRequestBody, IllustratedRequestActions } from "@/components/app-ui/illustrated-request-dialog";
 import { BodyText, HelperText } from "@/components/app-ui/typography";

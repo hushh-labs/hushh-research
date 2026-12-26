@@ -226,6 +226,11 @@ class ReleaseVersionControlTests(unittest.TestCase):
                 '{\n  "name": "hushh-webapp",\n  "version": "1.1.0"\n}\n',
                 encoding="utf-8",
             )
+            (root / "hushh-webapp" / "packages" / "morphy").mkdir(parents=True)
+            (root / "hushh-webapp" / "packages" / "morphy" / "package.json").write_text(
+                '{\n  "name": "@hushh/morphy",\n  "version": "1.0.0"\n}\n',
+                encoding="utf-8",
+            )
             (root / "hushh-webapp" / "package-lock.json").write_text(
                 '{\n  "name": "hushh-webapp",\n  "version": "1.1.0",\n  "packages": {\n    "": {\n      "name": "hushh-webapp",\n      "version": "1.1.0"\n    }\n  }\n}\n',
                 encoding="utf-8",
@@ -256,7 +261,8 @@ class ReleaseVersionControlTests(unittest.TestCase):
             # Negative control: drifted surfaces must fail closed.
             drifted = rvc.verify_version_parity(root)
             self.assertFalse(drifted["ok"])
-            self.assertGreaterEqual(len(drifted["errors"]), 7)
+            self.assertGreaterEqual(len(drifted["errors"]), 8)
+            self.assertTrue(any(rvc.MORPHY_PACKAGE_JSON_REL in err for err in drifted["errors"]))
 
             # Atomic sync brings every shipping surface to 26.12.1 without touching test targets.
             synced = rvc.sync_versions(root)
@@ -270,6 +276,7 @@ class ReleaseVersionControlTests(unittest.TestCase):
             self.assertTrue(bumped["ok"], bumped["errors"])
             self.assertEqual(bumped["canonical_version"], "26.12.2")
             self.assertEqual(bumped["expected_android_version_code"], 261200020)
+            self.assertEqual(bumped["surfaces"]["morphy"]["version"], "26.12.2")
 
             # Negative control: non-UTC timezone must fail closed.
             bad_tz = json.loads((root / rvc.CANONICAL_VERSION_REL).read_text(encoding="utf-8"))

@@ -77,7 +77,7 @@ async def test_a_whole_name_or_whole_word_of_one_connection_addresses_the_draft(
 @pytest.mark.parametrize(
     ("said", "closest", "address"),
     [
-        ("Mark", "Mary Chen", "mary@example.com"),
+        ("Mary", "Mary Chen", "mary@example.com"),
         ("Jo", "Benjamin Jones", "ben@example.com"),
     ],
 )
@@ -94,6 +94,22 @@ async def test_single_unique_active_connection_match_resolves_for_editable_draft
     assert result["status"] == "ok"
     assert result["to"] == address
     assert result["recipients"] == [{"name": closest, "role": "to"}]
+
+
+@pytest.mark.parametrize(
+    ("said", "closest"), [("Nali", "Nalia"), ("Nali", "Nalia Shore"), ("Mark", "Mary Chen")]
+)
+async def test_a_name_that_is_only_close_is_asked_about_and_never_addressed(
+    connections, said, closest
+):
+    connections.rows = [_row(closest, "someone@example.com")]
+
+    result = await recipients.resolve_draft_recipients(OWNER, recipient_names=said)
+
+    assert result["status"] == "recipient_choice_needed"
+    assert f"No connection is named {said} exactly" in result["message"]
+    assert f"Ask whether they mean {closest}" in result["message"]
+    assert not result.get("to") and "someone@example.com" not in str(result)
 
 
 async def test_two_matching_connections_need_a_choice_without_any_email(connections):
@@ -425,3 +441,135 @@ async def test_a_failed_connections_read_is_a_refusal_not_a_guess(monkeypatch):
     result = await recipients.resolve_draft_recipients(OWNER, recipient_names="Sharu")
 
     assert result["status"] == "recipient_lookup_unavailable"
+
+
+# Inside a private agent there is no connections database. The owner's signed
+# discovery read answers instead, with rows that carry no connection id.
+
+
+class _PodClient:
+    """The hub's reply to an owner's private agent, through the real projection."""
+
+    def __init__(self, people: list[dict[str, Any]]) -> None:
+        self.people = people
+        self.reads: list[tuple[str, str]] = []
+
+    def read(self, kind: str, owner: str, *, params: dict[str, Any], **_: Any) -> dict[str, Any]:
+        self.reads.append((kind, owner))
+        return {"operation": params["operation"], "people": self.people}
+
+
+def _person(name: str, email: str | None, ref: str | None) -> dict[str, Any]:
+    return {"displayName": name, "email": email, "publicPersonRef": ref}
+
+
+@pytest.fixture
+def pod(monkeypatch: pytest.MonkeyPatch) -> _PodClient:
+    from hushh_mcp.services import pod_information_discovery as discovery
+
+    client = _PodClient([])
+
+    class _NoDatabase:
+        def list_connections(self, user_id: str) -> list[dict[str, Any]]:
+            raise AssertionError("a private agent has no connections database")
+
+    monkeypatch.setattr(recipients, "ConnectionsService", _NoDatabase)
+    monkeypatch.setattr(
+        discovery,
+        "private_information_discovery",
+        lambda owner: discovery.PrivateInformationDiscovery(owner, client),
+    )
+    return client
+
+
+async def test_a_private_agent_resolves_a_name_through_the_owner_read(pod):
+    pod.people = [
+        _person("Priya Shah", "priya@example.com", "person-1"),
+        _person("Sharu Kumar", "Sharu@Example.com", "person-2"),
+    ]
+
+    result = await recipients.resolve_draft_recipients(OWNER, recipient_names="Sharu")
+
+    assert result["status"] == "ok"
+    assert result["to"] == "sharu@example.com"
+    assert pod.reads == [("information", OWNER)]
+
+
+async def test_private_agent_choices_address_only_the_people_picked(pod):
+    """Without a connection id every ref was the same, so any ref reached the first row."""
+    pod.people = [
+        _person("Raj Kumar", "raj.k@example.com", "person-1"),
+        _person("Raj Patel", "raj.p@example.com", "person-2"),
+        _person("Raj Singh", "raj.s@example.com", "person-3"),
+    ]
+    asked = await recipients.resolve_draft_recipients(OWNER, recipient_names="Raj")
+    assert asked["status"] == "recipient_choice_needed"
+    refs = {choice["name"]: choice["ref"] for choice in asked["choices"]}
+    assert len(set(refs.values())) == 3
+
+    picked = await recipients.resolve_draft_recipients(
+        OWNER,
+        recipient_names="Raj",
+        recipient_choices=f"{refs['Raj Patel']}, {refs['Raj Singh']}",
+    )
+
+    assert picked["status"] == "ok"
+    assert picked["to"] == "raj.p@example.com, raj.s@example.com"
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+async def test_no_choices_are_offered_when_a_person_cannot_be_told_apart(pod, missing):
+    pod.people = [
+        _person("Raj Kumar", "raj.k@example.com", missing),
+        _person("Raj Patel", "raj.p@example.com", "person-2"),
+    ]
+
+    asked = await recipients.resolve_draft_recipients(OWNER, recipient_names="Raj")
+
+    assert asked["status"] == "recipient_choice_needed"
+    assert asked["candidates"] == ["Raj Kumar", "Raj Patel"]
+    assert "choices" not in asked
+    assert "recipient_choices" not in asked["message"]
+
+
+async def test_a_private_agent_that_cannot_read_connections_refuses(monkeypatch, pod, caplog):
+    from hushh_mcp.services import pod_information_discovery as discovery
+    from hushh_mcp.services.pod_owner_feed_client import OwnerFeedUnavailable
+
+    def unavailable(owner: str) -> None:
+        raise OwnerFeedUnavailable("private detail")
+
+    monkeypatch.setattr(discovery, "private_information_discovery", unavailable)
+
+    result = await recipients.resolve_draft_recipients(OWNER, recipient_names="Sharu")
+
+    assert result["status"] == "recipient_lookup_unavailable"
+    assert "private detail" not in caplog.text
+
+
+async def test_one_unnamed_connection_does_not_hide_the_rest_from_a_private_agent(monkeypatch):
+    from hushh_mcp.services import connections_service
+    from hushh_mcp.services import pod_information_discovery as discovery
+
+    rows = [
+        {**_row("Sharu Kumar", "sharu@example.com"), "publicPersonRef": "person-1"},
+        {**_row("", "nameless@example.com"), "displayName": None, "publicPersonRef": "person-2"},
+    ]
+
+    class _Hub:
+        def list_connections(self, user_id: str) -> list[dict[str, Any]]:
+            return rows
+
+    monkeypatch.setattr(connections_service, "ConnectionsService", _Hub)
+
+    result = await discovery.read_information_discovery(
+        OWNER, discovery.InformationDiscoveryOptions(operation="connections")
+    )
+
+    assert [person["displayName"] for person in result["people"]] == ["Sharu Kumar", ""]
+    # The projection still carries nothing beyond its three declared fields.
+    assert {key for person in result["people"] for key in person} == {
+        "displayName",
+        "publicPersonRef",
+        "email",
+    }

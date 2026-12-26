@@ -19,7 +19,7 @@ import {
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { ApiError } from "@/lib/services/api-client";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 vi.mock("@/lib/services/api-client", () => {
   class ApiError extends Error {
@@ -48,7 +48,7 @@ vi.mock("@/lib/services/account-identity-service", () => ({
   },
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: {
     success: vi.fn(),
     error: vi.fn(),

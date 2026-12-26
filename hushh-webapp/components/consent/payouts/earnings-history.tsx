@@ -6,7 +6,7 @@ import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import { ChevronDown } from "@/components/icons";
 import { ProfileSecondaryReceiptIcon } from "@/components/profile/profile-secondary-icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { DocumentPayoutService, type DocumentEarningsResponse } from "@/lib/services/document-payout-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 

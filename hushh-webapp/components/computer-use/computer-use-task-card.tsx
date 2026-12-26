@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Globe, Lock } from "@/components/icons";
+import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 import { createComputerUseCanvas } from "@/lib/computer-use/preview-canvas";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   type ComputerUseBinding,
   type ComputerUsePhase,
@@ -322,6 +323,13 @@ export function ComputerUseTaskCard({
       setSawAgentControl(true);
     }
   }, [snapshot?.controlOwner]);
+  const agentStandby = Boolean(
+    usable &&
+      snapshot?.controlOwner === "agent" &&
+      snapshot.code === "BROWSER_AGENT_STANDBY" &&
+      !snapshot.downloads?.length &&
+      !snapshot.review,
+  );
   const interactiveReady = Boolean(
     usable &&
       snapshot?.controlOwner === "owner" &&
@@ -331,6 +339,9 @@ export function ComputerUseTaskCard({
         interactiveSession ||
         (!sawAgentControl && snapshot.code !== "BROWSER_AGENT_HALTED")),
   );
+  const isTimedOut =
+    snapshot?.code === "BROWSER_IDLE_CLOSED" ||
+    snapshot?.code === "BROWSER_AUTHORIZATION_EXPIRED";
   const headerTitle =
     snapshot?.phase === "running"
       ? "Browser · Working"
@@ -339,14 +350,18 @@ export function ComputerUseTaskCard({
         : snapshot?.phase === "outcome_uncertain"
           ? "Browser · Needs review"
           : snapshot?.phase === "unavailable"
-            ? "Browser · Stopped"
-            : interactiveReady
-              ? "Browser · Ready"
-              : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
-                ? "Browser · Paused"
-                : snapshot?.phase === "needs_owner"
-                  ? "Browser · Waiting for you"
-                  : "Browser";
+            ? isTimedOut
+              ? "Browser · Timed out"
+              : "Browser · Stopped"
+            : agentStandby
+              ? "Browser · Ready for One"
+              : interactiveReady
+                ? "Browser · Ready"
+                : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
+                  ? "Browser · Paused"
+                  : snapshot?.phase === "needs_owner"
+                    ? "Browser · Waiting for you"
+                    : "Browser";
   const stopReasonCopy =
     snapshot?.code === "BROWSER_NATIVE_ACTION_UNSUPPORTED"
       ? snapshot.phase === "needs_owner"
@@ -360,31 +375,39 @@ export function ComputerUseTaskCard({
           ? snapshot.phase === "needs_owner"
             ? "Agent paused without a final summary. Inspect the page here or release control to continue."
             : "The browser finished browsing without returning a final summary. Open a new session or ask One to check again."
-          : snapshot?.code === "BROWSER_CONTINUATION_LIMIT"
+          : snapshot?.code === "BROWSER_CONTINUATION_LIMIT" || snapshot?.code === "BROWSER_STEP_LIMIT"
             ? snapshot.phase === "needs_owner"
-              ? "Reached the 60-step browser action limit. Continue manually here or start a fresh task."
-              : "Reached the 60-step browser action limit for this task. Start a new task to continue."
+              ? "Reached this task’s step limit. Continue manually here or start a fresh task."
+              : "Reached this task’s step limit. Start a new task to continue."
+            : snapshot?.code === "BROWSER_CONTINUATION_REQUIRED"
+              ? "Paused at its step allowance. Release control to let it keep going, or finish here."
+            : snapshot?.code === "BROWSER_NO_PROGRESS"
+              ? "Stopped because it kept seeing the same page without getting further."
+            : snapshot?.code === "BROWSER_TIME_LIMIT"
+              ? "Reached the 15-minute limit for one browser task. Start a new task to continue."
             : snapshot?.code === "BROWSER_AUTHORIZATION_EXPIRED" || snapshot?.code === "BROWSER_IDLE_CLOSED"
-              ? "This browser session timed out for safety. Launch browser to start a fresh one."
+              ? "This session timed out. Continue where you left off."
               : snapshot?.code === "BROWSER_SCREEN_PROCESSING_REFUSED" || snapshot?.code === "BROWSER_DESTINATION_REFUSED"
                 ? "That destination was blocked by your browser access boundary. Approve the site or start a fresh task."
                 : null;
   const message = state.verified === false && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
     : !state.verified ? "Checking browser availability…"
-    : snapshot?.credentialEntryActive ? "Signing in privately. AI screen viewing is paused."
+    : snapshot?.credentialEntryActive ? "Signing in. One pauses while you sign in."
     : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website…"
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
     : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish…"
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
+    : agentStandby ? "Finished. The browser is open and ready for your next request."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
-    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in privately, reply in chat to guide One, or resume."
+    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in, reply in chat to guide One, or resume."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
+    : isTimedOut && stopReasonCopy ? stopReasonCopy
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
     : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability…";
 
-  const control = useCallback((action: "takeover" | "halt" | "resume" | "cancel"): void => {
+  const control = useCallback((action: "takeover" | "halt" | "cancel"): void => {
     void controller.control(action).catch(() => {
       morphyToast.error("Couldn’t confirm that change. Check the browser before continuing.");
       void controller.refresh().catch(() => undefined);
@@ -429,6 +452,43 @@ export function ComputerUseTaskCard({
     [controller, snapshot, state.pending, usable],
   );
 
+  const handBack = useMemo(() => {
+    if (!usable || snapshot?.controlOwner !== "owner") return null;
+    const blockedReason = snapshot.downloads?.length
+      ? "Save pending downloads before giving control back to One."
+      : snapshot.review
+        ? "Review the request before giving control back to One."
+        : !canPreview
+          ? "Wait until the browser is ready."
+          : null;
+    return (
+      <ShellActionSurface
+        variant="pill"
+        data-testid="browser-release-control-button"
+        className={COMPACT_BROWSER_ACTION_CLASS}
+        contentClassName="gap-1.5 sm:gap-1.5"
+        disabled={state.pending || Boolean(blockedReason)}
+        title={blockedReason ?? (snapshot.goalCompleted
+          ? "Give control to One and continue in chat"
+          : "Let One resume browsing")}
+        onClick={() => {
+          void controller.releaseControl()
+            .then(() => {
+              if (snapshot.goalCompleted) {
+                window.dispatchEvent(new CustomEvent("hussh:focus-chat-composer"));
+              }
+            })
+            .catch(() => {
+              morphyToast.error("Couldn’t confirm handing control back. Check the browser before continuing.");
+              void controller.refresh().catch(() => undefined);
+            });
+        }}
+      >
+        Give control to One
+      </ShellActionSurface>
+    );
+  }, [canPreview, controller, snapshot, state.pending, usable]);
+
   const controls = useMemo(() => (
     <div className="flex flex-wrap items-center gap-1" aria-busy={state.pending}>
       {state.verified === null ? null : !state.verified ? (
@@ -453,22 +513,26 @@ export function ComputerUseTaskCard({
           disabled={state.pending}
           onClick={onLaunchBrowser}
         >
-          Launch browser
+          {isTimedOut ? "Continue session" : "Launch browser"}
+        </ShellActionSurface>
+      ) : isTimedOut ? (
+        <ShellActionSurface
+          variant="pill"
+          className={COMPACT_BROWSER_ACTION_CLASS}
+          contentClassName="gap-1.5 sm:gap-1.5"
+          disabled={state.pending}
+          onClick={() => {
+            void controller
+              .refresh()
+              .catch(() => morphyToast.error("Browser is unavailable. Try again in a moment."));
+          }}
+        >
+          Continue session
         </ShellActionSurface>
       ) : (
         <>
           {snapshot?.controlOwner === "owner" ? (
-            interactiveReady ? null : (
-              <ShellActionSurface
-                variant="pill"
-                className={COMPACT_BROWSER_ACTION_CLASS}
-                contentClassName="gap-1.5 sm:gap-1.5"
-                disabled={!usable || state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted}
-                onClick={() => control("resume")}
-              >
-                {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
-              </ShellActionSurface>
-            )
+            handBack
           ) : (
             <ShellActionSurface
               variant="pill"
@@ -510,7 +574,7 @@ export function ComputerUseTaskCard({
         </>
       )}
     </div>
-  ), [canHaltInPlace, control, controller, interactiveReady, isTerminal, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
+  ), [canHaltInPlace, control, controller, handBack, isTerminal, isTimedOut, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
 
   const loginCaptureNode = useMemo(
     () =>
@@ -592,14 +656,16 @@ export function ComputerUseTaskCard({
   }
 
   if (open && !overlayBrowser && Boolean(splitPaneHost) && !isTerminal) {
-    const activeDot =
+      const activeDot =
       snapshot?.phase === "running"
         ? "bg-[color:var(--app-accent)] motion-safe:animate-pulse"
         : snapshot?.controlOwner === "owner"
           ? "bg-emerald-500"
-          : snapshot?.phase === "needs_owner"
-            ? "bg-amber-500"
-            : "bg-muted-foreground/50";
+          : agentStandby
+            ? "bg-[color:var(--app-accent)]"
+            : snapshot?.phase === "needs_owner"
+              ? "bg-amber-500"
+              : "bg-muted-foreground/50";
     return (
       <section
         ref={cardRef}
@@ -670,7 +736,7 @@ export function ComputerUseTaskCard({
         : "Finished"
       : message;
   const globeTone =
-    snapshot?.phase === "running"
+    snapshot?.phase === "running" || agentStandby
       ? "text-[color:var(--app-accent)]"
       : snapshot?.controlOwner === "owner"
         ? "text-emerald-500"
@@ -715,17 +781,28 @@ export function ComputerUseTaskCard({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {usable && snapshot?.controlOwner === "owner" && !open ? (
           <>
-            {!interactiveReady ? (
-              <ShellActionSurface
-                variant="pill"
-                className={COMPACT_BROWSER_ACTION_CLASS}
-                contentClassName="gap-1.5 sm:gap-1.5"
-                disabled={state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted}
-                onClick={() => control("resume")}
-              >
-                {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
-              </ShellActionSurface>
-            ) : null}
+            {handBack}
+            <ShellActionSurface
+              variant="pill"
+              className={COMPACT_BROWSER_ACTION_CLASS}
+              contentClassName="gap-1.5 sm:gap-1.5"
+              disabled={state.pending}
+              onClick={() => control("cancel")}
+            >
+              Close
+            </ShellActionSurface>
+          </>
+        ) : agentStandby && !open ? (
+          <>
+            <ShellActionSurface
+              variant="pill"
+              className={COMPACT_BROWSER_ACTION_CLASS}
+              contentClassName="gap-1.5 sm:gap-1.5"
+              disabled={takeControlDisabled}
+              onClick={() => control("takeover")}
+            >
+              Take control
+            </ShellActionSurface>
             <ShellActionSurface
               variant="pill"
               className={COMPACT_BROWSER_ACTION_CLASS}
@@ -762,7 +839,7 @@ export function ComputerUseTaskCard({
               disabled={state.pending}
               onClick={onLaunchBrowser}
             >
-              Launch browser
+              {isTimedOut ? "Continue session" : "Launch browser"}
             </ShellActionSurface>
             {onDismiss && !snapshot?.loginCapture ? (
               <ShellActionSurface
@@ -777,6 +854,21 @@ export function ComputerUseTaskCard({
               </ShellActionSurface>
             ) : null}
           </>
+        ) : isTimedOut ? (
+          <ShellActionSurface
+            variant="pill"
+            data-testid="browser-continue-session"
+            className={COMPACT_BROWSER_ACTION_CLASS}
+            contentClassName="gap-1.5 sm:gap-1.5"
+            disabled={state.pending}
+            onClick={() => {
+              void controller
+                .refresh()
+                .catch(() => morphyToast.error("Browser is unavailable. Try again in a moment."));
+            }}
+          >
+            Continue session
+          </ShellActionSurface>
         ) : (
           <ShellActionSurface variant="pill" className={COMPACT_BROWSER_ACTION_CLASS} contentClassName="gap-1.5 sm:gap-1.5" disabled={!canPreview}
             onClick={() => setOpen(true)} aria-expanded={open}>
@@ -786,7 +878,7 @@ export function ComputerUseTaskCard({
         </div>
       </div>
       {!open ? loginCaptureNode : null}
-      {!open && canPreview && snapshot && (snapshot.phase === "running" || snapshot.controlOwner === "owner") ? (
+      {!open && canPreview && snapshot && (snapshot.phase === "running" || snapshot.controlOwner === "owner" || agentStandby) ? (
         <InlineBrowserThumbnail
           controller={controller}
           snapshot={snapshot}
@@ -794,7 +886,7 @@ export function ComputerUseTaskCard({
           onOpen={() => setOpen(true)}
         />
       ) : null}
-      {usable && snapshot?.phase === "needs_owner" && snapshot.controlOwner !== "owner" ? (
+      {usable && snapshot?.phase === "needs_owner" && snapshot.controlOwner !== "owner" && !agentStandby ? (
         <div
           data-testid="browser-protected-entry-card"
           className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[color:var(--app-separator)]/65 pt-2.5 text-xs"
@@ -803,10 +895,10 @@ export function ComputerUseTaskCard({
             <Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-0">
               <p className="text-[12.5px] font-medium leading-tight text-foreground">
-                {verifiedDomain ? `Waiting on ${verifiedDomain}` : "Protected sign-in or confirmation"}
+                {verifiedDomain ? `Waiting on ${verifiedDomain}` : "Sign in to continue"}
               </p>
               <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
-                Model screen viewing stays off while you take control.
+                One pauses while you sign in.
               </p>
             </div>
           </div>
@@ -821,7 +913,7 @@ export function ComputerUseTaskCard({
                 control("takeover");
               }}
             >
-              Sign in privately
+              Sign in
             </ShellActionSurface>
           ) : null}
           {snapshot.savedLoginsAvailable && snapshot.credentialRequest ? (
@@ -832,11 +924,9 @@ export function ComputerUseTaskCard({
       {showCompletedInlineSummary && snapshot?.summary ? (
         <div
           data-testid="browser-task-summary"
-          className="border-t border-[color:var(--app-separator)]/60 pt-2.5"
+          className="border-t border-[color:var(--app-separator)]/60 pt-2.5 text-[13px] leading-[1.5] text-foreground/88"
         >
-          <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.48] text-foreground/88">
-            {snapshot.summary}
-          </p>
+          <AgentMarkdown text={snapshot.summary} className="text-[13px] leading-[1.5]" />
         </div>
       ) : null}
       {usable && snapshot?.downloads?.map(download => (

@@ -39,6 +39,7 @@ _SOURCE_TYPES = {
     "location_circle_member_added": ("circle_member", "circle_id"),
     "location_sms_contact_added": ("circle_member", "circle_id"),
     "connection_request": ("connection_request", "request_id"),
+    "answer_request_received": ("answer_request", "request_id"),
 }
 SYSTEM_PUSH_NOTIFICATION_TYPES = frozenset(_SOURCE_TYPES) | {NOTICE_TYPE}
 
@@ -163,6 +164,12 @@ def _source(conn, event: dict) -> dict | None:
             {**params, "account_id": account_id},
         ).first():
             return None
+        else:
+            # The selected Calendar may use this owner's same-subject Mail.
+            # A dedicated additional grant works even without a primary row.
+            conn.execute(
+                text("SELECT 1 FROM kai_gmail_connections WHERE user_id=:user FOR SHARE"), params
+            )
         sql = """SELECT r.* FROM calendar_email_followup_requests r
             JOIN calendar_email_followup_monitors m
               ON m.user_id=r.user_id AND m.account_id=r.account_id
@@ -174,6 +181,14 @@ def _source(conn, event: dict) -> dict | None:
               AND m.notifications_enabled=TRUE
               AND calendar_email_followup_grant_current(m)
             FOR SHARE OF r,m"""
+    elif kind == "answer_request":
+        sql = """SELECT r.request_id AS id, r.owner_user_id, r.requester_user_id, r.status
+            FROM pkm_answer_requests r
+            WHERE r.request_id=:source
+              AND :user IN (r.owner_user_id, r.requester_user_id)
+              AND r.status IN ('awaiting_owner', 'awaiting_owner_engagement', 'approved', 'answered')
+              AND (r.expires_at IS NULL OR r.expires_at > now())
+            FOR SHARE OF r"""
     else:
         return None
     result = conn.execute(text(sql), params).mappings().first()
@@ -219,6 +234,39 @@ def _notification(conn, event: dict, source: dict) -> dict:
                 "user_id": event["recipient_user_id"],
                 "followup_request_id": request_id,
                 "account_id": source["account_id"],
+            },
+            "show_alert": True,
+        }
+    if event["source_kind"] == "answer_request":
+        req_id = str(source["id"])
+        status_val = str(source.get("status") or "").strip().lower()
+        if status_val == "answered":
+            ntype = "answer_delivered"
+            title = "Private reply delivered"
+            body = "Open One to decrypt and view it."
+            req_url = f"/one/feed?answerRequestId={req_id}"
+        elif status_val == "approved":
+            ntype = "answer_request_payment_ready"
+            title = "Reply ready to unlock"
+            body = "Open One to settle and view your private reply."
+            req_url = f"/one/feed?answerPaymentRequestId={req_id}"
+        else:
+            ntype = "answer_request_received"
+            title = "New private question in One"
+            body = "Open Privacy & Access to review and respond."
+            req_url = f"/one/consent?tab=requests&answerRequestId={req_id}"
+        return {
+            "user_id": event["recipient_user_id"],
+            "notification_type": ntype,
+            "title": title,
+            "body": body,
+            "request_url": req_url,
+            "notification_tag": f"answer-request:{req_id}:{status_val or 'open'}",
+            "data": {
+                "message_id": str(event["id"]),
+                "user_id": event["recipient_user_id"],
+                "request_id": req_id,
+                "subagent_key": "consent",
             },
             "show_alert": True,
         }
@@ -354,26 +402,46 @@ def _deliver(db, event: dict) -> str:
     from hushh_mcp.services.account_deletion_lifecycle_service import (
         AccountDeletionLifecycleService,
     )
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        background_push_disabled,
+        check_transactional_push_allowed_conn,
+        omnichannel_platform_widening_enabled,
+    )
 
     user = event["recipient_user_id"]
+    if background_push_disabled():
+        return "deferred"
     if event["source_kind"] == "calendar_email_followup":
         freshness = _followup_freshness(event)
         if freshness != "ready":
             return "suppressed" if freshness == "unavailable" else "deferred"
+    web_only = event["source_kind"] == NOTICE_KIND and not omnichannel_platform_widening_enabled()
     with db.engine.begin() as conn:
         source = _source(conn, event)
         if not source:
             return "suppressed"
         payload = _notification(conn, event, source)
+        push_allowed = check_transactional_push_allowed_conn(
+            conn,
+            user,
+            notification_type=payload["notification_type"],
+            data=payload["data"],
+            show_alert=True,
+        )
         ids = (
             conn.execute(
                 # Only the fixed registry query is composed; identity is bound.
-                text(f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p WHERE user_id=:user
-                AND (NOT :web_only OR platform='web')"""),  # nosec B608
-                {"user": user, "web_only": event["source_kind"] == NOTICE_KIND},
+                # Web-only outside Dev for scheduled run notices; widens behind rollout gate.
+                text(
+                    f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p
+                    WHERE user_id=:user AND (NOT :web_only OR platform='web')"""  # nosec B608
+                ),
+                {"user": user, "web_only": web_only},
             )
             .mappings()
             .all()
+            if push_allowed
+            else []
         )
         data = {
             **{k: str(v) for k, v in payload["data"].items() if v is not None},
@@ -395,6 +463,8 @@ def _deliver(db, event: dict) -> str:
         publish_user_state_event_threadsafe(
             user, {**data, "title": payload["title"], "body": payload["body"]}
         )
+    if not push_allowed:
+        return "suppressed"
     if not ids or not ensure_firebase_admin()[0]:
         return "pending"
     from firebase_admin import messaging
@@ -449,9 +519,7 @@ def _deliver(db, event: dict) -> str:
                 .mappings()
                 .first()
             )
-            if not row:
-                continue
-            if event["source_kind"] == NOTICE_KIND and row["platform"] != "web":
+            if not row or (web_only and row["platform"] != "web"):
                 continue
             params = {"event": event["id"], "device": row["device_id"]}
             if conn.execute(
@@ -529,6 +597,11 @@ def _followup_freshness(event: dict) -> str:
 
 
 def dispatch_system_pushes(db=None) -> int:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    # Short-circuit before leasing or modifying any shared-DB outbox rows on dark-stage revisions.
+    if background_push_disabled():
+        return 0
     db = db or get_db()
     processed = 0
     with db.engine.begin() as conn:
@@ -595,6 +668,11 @@ def wake_system_push_worker() -> None:
 
 
 async def run_system_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("system_push.worker_disabled dark_stage_or_disabled=true")
+        return
     global _wakeup
     _wakeup = asyncio.Event()
     while True:

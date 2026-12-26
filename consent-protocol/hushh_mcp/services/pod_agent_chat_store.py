@@ -1,7 +1,9 @@
 """Specialist conversation projection over the pod's existing sealed commit log.
 
 No session database or provider memory is introduced. Each message is one durable
-log event; replay reconstructs conversation history. Failed/lost acknowledgements
+log event; a verified fold reconstructs conversation history, starting from a sealed
+owner-bound checkpoint when one is usable. Only specialist messages count toward the
+history limits, never the owner's other saved records. Failed/lost acknowledgements
 are not retry-deduplicated. The existing log owns encryption and append fencing.
 """
 
@@ -9,13 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.agent_chat_service import (
     AgentChatMessage,
     PreparedAgentChatTurn,
@@ -24,8 +29,16 @@ from hushh_mcp.services.agent_chat_service import (
 from hushh_mcp.services.pod_commit_log import PodCommitLog, PodLogFenced
 
 _EVENT_KIND = "pod_agent_chat.message.v1"
+# Only the newest messages are held for reading; the owner's log keeps them all.
 _MAX_RECORDS = 10000
+_MAX_PER_CONVERSATION = 100  # the most any reader asks for at once
+# Without a saved starting point a read covers the owner's whole history. A question
+# waits this long for earlier context, then goes on without it.
+_CONTEXT_READ_SECONDS = 8.0
 _MAX_PAYLOAD_BYTES = 262144
+_CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 
 class PodAgentChatStoreError(RuntimeError):
@@ -68,6 +81,14 @@ class PodAgentChatStore:
         self._message_id_to_seq: dict[str, int] = {}
         self._cached_head_seq: int = 0
         self._synced: bool = False
+        self._checkpoint = pod_fold_checkpoint.FoldCheckpoint(
+            log,
+            key=pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
+            owner=owner_user_id,
+            hushh_id=hushh_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=self._decode_checkpoint,
+        )
 
     async def _admit(self, user_id: str) -> None:
         # Check caller identity before callback, hydration, or any object-store I/O.
@@ -116,6 +137,36 @@ class PodAgentChatStore:
         except (TypeError, ValueError, KeyError):
             raise PodAgentChatStoreError("Pod chat record invalid") from None
 
+    def _decode_checkpoint(self, state: Any, cursor: Any) -> list[tuple[int, str, Any]]:
+        """Strict: any surprise discards the checkpoint for a full verified fold."""
+        if not isinstance(state, list) or len(state) > _MAX_RECORDS:
+            raise ValueError("messages")
+        rows: list[tuple[int, str, Any]] = []
+        previous, ids = 0, set()
+        for seq, agent, message in state:
+            if type(seq) is not int or not previous < seq <= cursor.seq:
+                raise ValueError("message order")
+            try:
+                # The same owner, shape and size checks a logged message passes.
+                name, decoded = self._decode(
+                    {
+                        "version": 1,
+                        "ownerUserId": self._owner_user_id,
+                        "hushhId": self._hushh_id,
+                        "agentId": agent,
+                        "message": message,
+                        "errorCode": None,
+                    }
+                )
+            except PodAgentChatStoreError:
+                raise ValueError("message") from None
+            if decoded.id in ids:
+                raise ValueError("message identity")
+            ids.add(decoded.id)
+            rows.append((seq, name, decoded))
+            previous = seq
+        return rows
+
     def _record_local_message(self, seq: int, agent: str, message: AgentChatMessage) -> None:
         existing_seq = self._message_id_to_seq.get(message.id)
         if existing_seq is not None and existing_seq != seq:
@@ -131,6 +182,21 @@ class PodAgentChatStore:
             for seq, entry in sorted(self._messages_by_seq.items(), key=lambda item: item[0])
         ]
 
+    def _drop_oldest_context(self) -> None:
+        """Keep the newest messages per chat and overall, so a long history never refuses."""
+        kept: dict[int, tuple[str, AgentChatMessage]] = {}
+        per_conversation: Counter[tuple[str, str]] = Counter()
+        for seq in sorted(self._messages_by_seq, reverse=True):
+            if len(kept) >= _MAX_RECORDS:
+                break
+            agent, message = self._messages_by_seq[seq]
+            chat = (agent, message.conversation_id)
+            if per_conversation[chat] < _MAX_PER_CONVERSATION:
+                per_conversation[chat] += 1
+                kept[seq] = (agent, message)
+        self._messages_by_seq = kept
+        self._message_id_to_seq = {entry[1].id: seq for seq, entry in kept.items()}
+
     def _has_cached_conversation(self, conversation_id: str) -> bool:
         return any(
             agent == self._agent_id and message.conversation_id == conversation_id
@@ -142,33 +208,43 @@ class PodAgentChatStore:
 
     async def _replay(self, user_id: str) -> list[tuple[int, str, AgentChatMessage]]:
         await self._admit(user_id)
-        replay_since = getattr(self._log, "replay_since", None)
-        if not self._replay_overridden() and callable(replay_since):
-            prev_cursor_seq = int(getattr(self._cursor, "seq", 0) or 0)
-            records, next_cursor = await replay_since(
-                self._cursor,
-                max_records=_MAX_RECORDS + 1,
+        if not self._replay_overridden() and callable(getattr(self._log, "fold_since", None)):
+            cursor, saved = self._cursor, None
+            if not self._synced:
+                cursor, saved = await self._checkpoint.start()
+            records, next_cursor = await pod_fold_checkpoint.fold_matching(
+                self._log, cursor, {_EVENT_KIND}
             )
-            if prev_cursor_seq + len(records) > _MAX_RECORDS:
-                raise PodAgentChatStoreError("Pod chat replay limit exceeded")
+            rows = list(saved or ())
             for record in records:
-                if record.get("kind") != _EVENT_KIND:
-                    continue
                 agent, message = self._decode(record.get("payload"))
-                self._record_local_message(int(record["seq"]), agent, message)
+                rows.append((int(record["seq"]), agent, message))
+            ids = dict(self._message_id_to_seq)
+            if any(ids.setdefault(message.id, seq) != seq for seq, _, message in rows):
+                raise PodAgentChatStoreError("Pod chat record identity duplicated")
+            await self._admit(user_id)
+            # Publish only after the fold and the owner's access are both verified.
+            for seq, agent, message in rows:
+                self._record_local_message(seq, agent, message)
             self._cursor = next_cursor
             if next_cursor is not None and int(next_cursor.seq) > self._cached_head_seq:
                 self._cached_head_seq = int(next_cursor.seq)
             self._synced = True
-            await self._admit(user_id)
-            return self._ordered_cached_messages()
+            self._drop_oldest_context()
+            messages = self._ordered_cached_messages()
+            await self._checkpoint.save_if_due(
+                next_cursor,
+                lambda: [
+                    [seq, agent, asdict(message)]
+                    for seq, agent, message in messages
+                    if seq <= next_cursor.seq
+                ],
+            )
+            return messages
 
         records = await self._log.replay()
-        # Fallback full replay path for minimal log doubles without replay_since.
-        if len(records) > _MAX_RECORDS:
-            raise PodAgentChatStoreError("Pod chat replay limit exceeded")
-        messages = []
-        ids = set()
+        # Fallback full replay path for minimal log doubles without fold_since.
+        seen: set[str] = set()
         self._messages_by_seq.clear()
         self._message_id_to_seq.clear()
         self._cached_head_seq = 0
@@ -179,14 +255,19 @@ class PodAgentChatStore:
             if record.get("kind") != _EVENT_KIND:
                 continue
             agent, message = self._decode(record.get("payload"))
-            if message.id in ids:
+            if message.id in seen:
                 raise PodAgentChatStoreError("Pod chat record identity duplicated")
-            ids.add(message.id)
+            seen.add(message.id)
             self._record_local_message(seq, agent, message)
-            messages.append((seq, agent, message))
         self._synced = True
+        self._drop_oldest_context()
         await self._admit(user_id)
-        return messages
+        return self._ordered_cached_messages()
+
+    async def prepare(self) -> None:
+        """Read the history once in the background and save the starting point."""
+        async with self._lock:
+            await self._replay(self._owner_user_id)
 
     async def _append(
         self,
@@ -242,7 +323,12 @@ class PodAgentChatStore:
         conversation_id: str | None = None,
     ) -> PreparedAgentChatTurn:
         async with self._lock:
-            committed = await self._replay(user_id)
+            committed: list[tuple[int, str, AgentChatMessage]] | None = None
+            try:
+                async with asyncio.timeout(_CONTEXT_READ_SECONDS):
+                    committed = await self._replay(user_id)
+            except TimeoutError:
+                logger.warning("pod_agent_chat.context_skipped reason=slow_history")
             prev_head_seq = self._cached_head_seq
             # The hub/browser keeps its root conversation id across pod turns.
             # A specialist-local generated id is not couriered back as that root
@@ -261,7 +347,10 @@ class PodAgentChatStore:
             # verified projection directly (1x replay per turn instead of 3x).
             # If another writer interleaved (seq > prev_head_seq + 1), replay
             # incrementally from the watermark to fold those committed records.
-            if seq == prev_head_seq + 1:
+            if committed is None:
+                self._record_local_message(seq, self._agent_id, current)
+                committed = []
+            elif seq == prev_head_seq + 1:
                 self._record_local_message(seq, self._agent_id, current)
                 committed = self._ordered_cached_messages()
             else:
@@ -287,7 +376,7 @@ class PodAgentChatStore:
     ) -> AgentChatMessage:
         async with self._lock:
             await self._admit(user_id)
-            if not (self._synced and self._has_cached_conversation(conversation_id)):
+            if not self._has_cached_conversation(conversation_id):
                 records = await self._replay(user_id)
                 matching = [
                     entry
@@ -323,4 +412,6 @@ class PodAgentChatStore:
                 for entry in records
                 if entry[1] == self._agent_id and entry[2].conversation_id == conversation_id
             ]
-            return [message for _, _, message in matching][-max(1, min(int(limit), 100)) :]
+            return [message for _, _, message in matching][
+                -max(1, min(int(limit), _MAX_PER_CONVERSATION)) :
+            ]

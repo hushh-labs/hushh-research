@@ -75,7 +75,7 @@ export const CIRCLE_MEMBER_AVATAR_CLASSNAME = "h-10 w-10 shrink-0";
 
 /** Names stay on one line. The full identity remains in the DOM and title. */
 export const CIRCLE_MEMBER_NAME_ROW_CLASSNAME =
-  "min-w-0 text-[16px] font-medium leading-[21px] text-foreground";
+  "min-w-0 text-[14px] font-medium leading-[21px] text-foreground";
 
 export const CIRCLE_MEMBER_NAME_CLASSNAME =
   "block min-w-0 truncate";
@@ -135,7 +135,7 @@ export const CIRCLE_MEMBER_MENU_TRIGGER_CLASSNAME =
  * while preserving destructive red for the remove action.
  */
 export const CIRCLE_MEMBER_MENU_ITEM_CLASSNAME =
-  "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-4 py-2 text-[15px] font-normal leading-5 text-[color:var(--app-primary-label)] hover:!bg-[color:var(--app-neutral-fill)] hover:!text-[color:var(--app-primary-label)] focus:!bg-[color:var(--app-neutral-fill)] focus:!text-[color:var(--app-primary-label)] data-[highlighted]:!bg-[color:var(--app-neutral-fill)] data-[highlighted]:!text-[color:var(--app-primary-label)] data-[variant=destructive]:hover:!text-destructive data-[variant=destructive]:focus:!text-destructive data-[variant=destructive]:data-[highlighted]:!text-destructive dark:hover:!bg-[color:var(--app-neutral-fill-strong)] dark:focus:!bg-[color:var(--app-neutral-fill-strong)] dark:data-[highlighted]:!bg-[color:var(--app-neutral-fill-strong)]";
+  "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-4 py-2 text-[14px] font-normal leading-5 text-[color:var(--app-primary-label)] hover:!bg-[color:var(--app-neutral-fill)] hover:!text-[color:var(--app-primary-label)] focus:!bg-[color:var(--app-neutral-fill)] focus:!text-[color:var(--app-primary-label)] data-[highlighted]:!bg-[color:var(--app-neutral-fill)] data-[highlighted]:!text-[color:var(--app-primary-label)] data-[variant=destructive]:hover:!text-destructive data-[variant=destructive]:focus:!text-destructive data-[variant=destructive]:data-[highlighted]:!text-destructive dark:hover:!bg-[color:var(--app-neutral-fill-strong)] dark:focus:!bg-[color:var(--app-neutral-fill-strong)] dark:data-[highlighted]:!bg-[color:var(--app-neutral-fill-strong)]";
 
 /**
  * Phones retain one page scroll so touch gestures cannot get trapped inside a
@@ -154,7 +154,7 @@ export const CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME =
  * roster and capped at 244px on every screen width.
  */
 export const CIRCLE_PROCEED_TO_SMS_CLASSNAME =
-  "h-12 min-h-12 w-full max-w-[244px] rounded-full bg-[color:var(--app-accent)] text-[15px] font-semibold text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]";
+  "h-12 min-h-12 w-full max-w-[244px] rounded-full bg-[color:var(--app-accent)] text-[14px] font-semibold text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]";
 
 /**
  * A member's destructive exit stays easy to tap on a phone without becoming a

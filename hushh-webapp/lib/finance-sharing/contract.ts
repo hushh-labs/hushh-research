@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import type { PortfolioData } from "@/components/kai/types/portfolio";
-import { overviewFacts } from "@/components/kai/views/portfolio-display-facts";
-import { isCashEquivalentHolding } from "@/lib/kai/holding-validation";
+import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
+import { overviewFacts } from "@/components/finance/views/portfolio-display-facts";
+import { isCashEquivalentHolding } from "@/lib/finance/holding-validation";
 import type { RecipientPayloadEnvelope } from "@/lib/one-location/encryption";
 
 export const financeSections = ["allocation", "performance", "holdings", "note"] as const;

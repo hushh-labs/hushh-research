@@ -42,12 +42,19 @@ export interface AppRouteInteractionLayerPolicy {
 export interface AppRouteLayoutContractEntry {
   route: string;
   mode: AppRouteLayoutMode;
+  /** Web workspace column shared with the persistent voice and navigation dock. */
+  inlineMeasure?: "bottom-chrome";
   /**
    * Persistent application chrome is normally shared by every signed-in
    * route. Immersive routes opt out explicitly rather than relying on a
    * local fixed wrapper to cover it up.
    */
-  persistentChrome?: "standard" | "none";
+  persistentChrome?: "standard" | "top-only" | "none";
+  webLayout?: {
+    mode: AppRouteLayoutMode;
+    persistentChrome: "standard" | "top-only" | "none";
+    pageTopLocalOffset?: string;
+  };
   voicePlaybook: AppRouteVoicePlaybook;
   interactionLayerPolicy: AppRouteInteractionLayerPolicy;
   shellVerification?: AppRouteShellVerification;
@@ -126,21 +133,24 @@ function matchRoutePattern(pathname: string, routePattern: string): boolean {
 
 export function resolveAppRouteLayout(
   pathname: string,
+  platform: "web" | "native" = "native",
 ): AppRouteLayoutContractEntry {
   const normalized = normalizePathname(pathname);
-  return (
+  const entry = (
     APP_ROUTE_LAYOUT_CONTRACT.find((entry) => entry.route === normalized) ??
     APP_ROUTE_LAYOUT_CONTRACT.find((entry) =>
       matchRoutePattern(normalized, entry.route),
     ) ??
     DEFAULT_ROUTE_LAYOUT
   );
+  return platform === "web" && entry.webLayout ? { ...entry, ...entry.webLayout } : entry;
 }
 
 export function resolveAppRouteLayoutMode(
   pathname: string,
+  platform: "native" | "web" = "native",
 ): AppRouteLayoutMode {
-  return resolveAppRouteLayout(pathname).mode;
+  return resolveAppRouteLayout(pathname, platform).mode;
 }
 
 /*

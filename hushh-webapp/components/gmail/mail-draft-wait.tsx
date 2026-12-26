@@ -1,7 +1,6 @@
 "use client";
 
 import type { DraftProgress } from "@/lib/services/mail-followups-service";
-import ui from "./mail-followup-dialog.module.css";
 
 /**
  * What the owner reads while a draft is being prepared, from what the pod really reports: the stage
@@ -19,18 +18,4 @@ export function draftStageLine(progress: DraftProgress | undefined, checking: bo
     case "ready": return "Ready";
     default: return "Preparing your draft…";
   }
-}
-
-export function MailDraftWait({ progress, checking = false, label = "Preparing your draft" }: { progress?: DraftProgress; checking?: boolean; label?: string }) {
-  return (
-    <div className={ui.skeleton} role="group" aria-label={label}>
-      {progress?.text ? (
-        // The words as they arrive. Announced once, when the draft is ready, not word by word.
-        <p className={ui.streamed} aria-live="off" data-testid="draft-words">{progress.text}</p>
-      ) : (
-        <><i /><i /><i /></>
-      )}
-      <p className={ui.progress} role="status" data-stage={progress?.stage ?? "waiting"}>{draftStageLine(progress, checking)}</p>
-    </div>
-  );
 }

@@ -1,4 +1,4 @@
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 // @vitest-environment jsdom
 import {
   act,
@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocationBus } from "@/lib/one-location/location-bus";
 
 const mocks = vi.hoisted(() => ({
   authUser: { uid: "user-123" } as { uid: string } | null,
@@ -245,6 +246,7 @@ describe("SavedLocationsSection", () => {
     expect(checkedIn.queryByRole("button", { name: "Add place" })).toBeNull();
     fireEvent.click(checkedIn.getByRole("button", { name: /Coffee shop/ }));
     fireEvent.click(checkedIn.getByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(mocks.removeSavedLocation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "checked-in" }),
     ));
@@ -481,6 +483,25 @@ describe("SavedLocationsSection", () => {
     expect(mocks.addSavedLocation).not.toHaveBeenCalled();
   });
 
+  it("re-captures before Add place when the held position is too old to save (#11252)", async () => {
+    updateOneLocationControlState("user-123", (current) => ({ ...current, selfPreviewEnabled: true }));
+    const held = (capturedAt: string) => vi.spyOn(LocationBus, "getState").mockReturnValue({
+      ...LocationBus.getState(),
+      permission: "granted",
+      snapshot: { latitude: 1, longitude: 2, accuracyM: 5, capturedAt, sourcePlatform: "web" },
+    } as ReturnType<typeof LocationBus.getState>);
+    const stale = held(new Date(Date.now() - 30 * 60_000).toISOString());
+    try {
+      render(<SavedLocationsSection />);
+      await screen.findByText("Kasturba Road, Bengaluru");
+      fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+      await screen.findByTestId("save-location-modal");
+      expect(mocks.captureCurrentPosition).toHaveBeenCalledTimes(1);
+    } finally {
+      stale.mockRestore();
+    }
+  });
+
   it("discards a saved-place capture when Location is paused in flight", async () => {
     let resolveCapture: (point: {
       latitude: number;
@@ -700,6 +721,9 @@ describe("SavedLocationsSection", () => {
     expect(mocks.toastError).toHaveBeenCalledWith(
       "This place is already saved as Home. Choose a different place or remove it first.", { className: connectTypography.toast },
     );
+    expect(screen.getByTestId("save-location-error")).toHaveTextContent(
+      "This place is already saved as Home. Choose a different place or remove it first.",
+    );
     expect(
       screen.getByRole("dialog", { name: "Address details" }),
     ).toBeInTheDocument();
@@ -733,9 +757,71 @@ describe("SavedLocationsSection", () => {
         "This place is already saved as Home. Choose a different place or remove it first.", { className: connectTypography.toast },
       ),
     );
+    expect(screen.getByTestId("save-location-error")).toHaveTextContent(
+      "This place is already saved as Home. Choose a different place or remove it first.",
+    );
     expect(
       screen.getByRole("dialog", { name: "Address details" }),
     ).toBeInTheDocument();
+
+    // Editing an input clears the inline save error banner.
+    fireEvent.change(screen.getByLabelText(/Name it/i), {
+      target: { value: "Office HQ" },
+    });
+    expect(screen.queryByTestId("save-location-error")).not.toBeInTheDocument();
+  });
+
+  it("renders the inline permission recovery card instead of a dead-end toast when Add place is blocked", async () => {
+    const denied = new Error("Location permission was not granted.");
+    denied.name = "LocationPermissionDeniedError";
+    mocks.captureCurrentPosition.mockRejectedValueOnce(denied);
+
+    render(<SavedLocationsSection />);
+    await screen.findByText("Kasturba Road, Bengaluru");
+
+    fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+
+    expect(
+      await screen.findByTestId("location-permission-recovery"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("location-permission-recovery-steps").querySelectorAll("li"),
+    ).toHaveLength(3);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // Retrying from the recovery card invokes capture again and clears recovery on success.
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByTestId("save-location-modal")).toBeInTheDocument();
+    expect(screen.queryByTestId("location-permission-recovery")).not.toBeInTheDocument();
+  });
+
+  it("scrolls an expanded saved place row into view and leaves bottom clearance above the Talk bar", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+
+    render(<SavedLocationsSection />);
+    await screen.findByText("Kasturba Road, Bengaluru");
+    expect(screen.getByTestId("settings-saved-locations").className).toContain("pb-24");
+
+    fireEvent.click(screen.getByRole("button", { name: /Home/ }));
+
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  });
+
+  it.each([["Home", true], ["Hom", false]])("deletes %j from chat without asking only on its exact name", async (name, runs) => {
+    render(<SavedLocationsSection initialDeletePlaceLabel={name} deleteWithoutAsking />);
+    if (runs) await waitFor(() => expect(mocks.removeSavedLocation).toHaveBeenCalledOnce());
+    else {
+      expect(await screen.findByRole("button", { name: "Delete" })).toBeTruthy();
+      expect(mocks.removeSavedLocation).not.toHaveBeenCalled();
+    }
   });
 
   it("removes the encrypted place from Settings", async () => {
@@ -747,6 +833,7 @@ describe("SavedLocationsSection", () => {
     // them, and the address had no room left to be read.
     fireEvent.click(screen.getByRole("button", { name: /Home/ }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
     await waitFor(() =>
       expect(mocks.removeSavedLocation).toHaveBeenCalledWith({
@@ -758,5 +845,35 @@ describe("SavedLocationsSection", () => {
         id: "home",
       }),
     );
+  });
+
+  it("reuses the already-captured LocationBus position on Add place without re-capturing", async () => {
+    updateOneLocationControlState("user-123", (current) => ({
+      ...current,
+      selfPreviewEnabled: true,
+    }));
+    const busSpy = vi.spyOn(LocationBus, "getState").mockReturnValue({
+      status: "ready",
+      permission: "granted",
+      snapshot: {
+        latitude: 25.1825,
+        longitude: 75.8648,
+        accuracyM: 12,
+        // Fresh by construction: only a position under the fresh bound is reused.
+        capturedAt: new Date().toISOString(),
+        sourcePlatform: "web",
+      },
+      error: null,
+      snapshotOrigin: "fresh",
+    });
+    try {
+      render(<SavedLocationsSection />);
+      await screen.findByText("Kasturba Road, Bengaluru");
+      fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+      expect(await screen.findByTestId("save-location-modal")).toBeInTheDocument();
+      expect(mocks.captureCurrentPosition).not.toHaveBeenCalled();
+    } finally {
+      busSpy.mockRestore();
+    }
   });
 });

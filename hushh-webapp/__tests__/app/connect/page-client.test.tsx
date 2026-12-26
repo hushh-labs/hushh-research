@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
@@ -255,7 +255,7 @@ import {
 import {
   parseVoiceCard,
   parseVoiceConfirm,
-} from "@/lib/kai/actions/voice-action-card";
+} from "@/lib/finance/actions/voice-action-card";
 
 function person(userId: string, displayName: string) {
   return {
@@ -521,6 +521,25 @@ beforeEach(() => {
   });
 });
 
+it("observes the Connect header border box without synchronous header reads", async () => {
+  const observe = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  });
+  const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  try {
+    render(<ConnectPageClient />);
+    const header = await screen.findByTestId("connect-sticky-header");
+    expect(observe).toHaveBeenCalledWith(header, { box: "border-box" });
+    expect(measure.mock.contexts).not.toContain(header);
+  } finally {
+    measure.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("P0 connection reconciliation", () => {
   it("repairs idle connections without spending directory searches, but retains graph refreshes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -689,6 +708,38 @@ describe("P0 connection reconciliation", () => {
 
     expect(screen.getByText("Friend on page 2")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load more connections" })).toBeNull();
+  });
+
+  // First frame vs settled frame: a placeholder is a ConnectPersonRow in
+  // waiting (52px row, 30px avatar well, 36px avatar, name over one line) so
+  // the people who arrive take its place without the list moving.
+  const PERSON_ROW_GEOMETRY = ["min-h-[52px]", "grid-cols-[30px_minmax(0,1fr)]", "gap-x-2", "py-1.5"];
+  it("finds people with placeholders in the person row's own geometry", async () => {
+    const pending = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
+    mocks.searchDirectory.mockImplementation(() => pending.promise);
+    render(<ConnectPageClient />);
+    const loading = await screen.findByRole("status", { name: "Finding people…" });
+    const rows = loading.querySelectorAll("[data-connect-person-row-skeleton] [data-slot='person-row-identity']");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
+    expect(loading.querySelector(".size-9")).not.toBeNull();
+    await act(async () => { pending.resolve({ items: [person("first", "Visible Person")], hasMore: false }); });
+    await screen.findByText("Visible Person");
+    const settled = screen.getByTestId("directory-person-row").querySelector(".grid-cols-\\[30px_minmax\\(0\\,1fr\\)\\]");
+    expect(settled).toHaveClass(...PERSON_ROW_GEOMETRY);
+    expect(screen.queryByRole("status", { name: "Finding people…" })).toBeNull();
+  });
+
+  it("loads My connections with placeholders in the person row's own geometry", async () => {
+    const pending = deferred<any>();
+    mocks.listConnectionsPage.mockImplementation(() => pending.promise);
+    render(<ConnectPageClient />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    const group = await screen.findByTestId("connect-my-connections-group");
+    const rows = group.querySelectorAll("[data-connect-person-row-skeleton] [data-slot='person-row-identity']");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
+    expect(group.querySelector(".h-10.w-10")).toBeNull();
   });
 
   it("keeps directory cards visible during a background graph refresh", async () => {
@@ -1096,12 +1147,12 @@ describe("Connect — People", () => {
   it("restores a roster profile return without redirecting its search to discovery", async () => {
     mocks.searchParams = new URLSearchParams("tab=all&view=connections&directory=advisors&q=Retained");
     const page = render(<ConnectPageClient />);
-    expect(screen.getByRole("tab", { name: /My RIAs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Search my connections by name, email or phone")).toHaveValue("Retained");
     mocks.searchParams = new URLSearchParams("tab=all&view=connections&directory=advisors&q=Changed");
     page.rerender(<ConnectPageClient />);
     await waitFor(() => expect(screen.getByLabelText("Search my connections by name, email or phone")).toHaveValue("Changed"));
-    expect(screen.getByRole("tab", { name: /My RIAs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows a safe label for a contact-synced connection whose name is an SSO account ID", async () => {
@@ -1176,7 +1227,9 @@ describe("Connect — People", () => {
     );
 
     mocks.routerPush.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Options for Scoped Friend" }));
+    const optionsTrigger = screen.getByRole("button", { name: "Options for Scoped Friend" });
+    fireEvent.keyDown(optionsTrigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove Scoped Friend from your connections?");
     expect(mocks.routerPush).not.toHaveBeenCalled();
     expect(mocks.removeConnection).not.toHaveBeenCalled();
@@ -1562,7 +1615,9 @@ describe("Connect — People", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Load more connections" }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Options for Remove Me" }));
+    const removeTrigger = await screen.findByRole("button", { name: "Options for Remove Me" });
+    fireEvent.keyDown(removeTrigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove", exact: true }));
 
@@ -2749,12 +2804,13 @@ describe("Connect — People", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }), { button: 0, ctrlKey: false });
     chooseDirectory("RIAs");
-    fireEvent.click(await screen.findByRole("tab", { name: /My RIAs/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
 
     // The heading counts the list it is actually showing. Counting one list
     // and rendering another is the exact shape of the original Connect search
     // bug, so the count is asserted here alongside the rows.
-    expect(await screen.findByRole("tab", { name: /^My RIAs$/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^Connections$/ })).toBeTruthy();
+    expect(screen.getByText("1 RIA")).toBeTruthy();
     expect(screen.getByText("Verified Adviser")).toBeTruthy();
     expect(screen.queryByText("Ordinary Person")).toBeNull();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search my connections by name, email or phone" }), { target: { value: "Verified" } });
@@ -2790,9 +2846,10 @@ describe("Connect — People", () => {
     expect(await screen.findByText("People Only Row")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }), { button: 0, ctrlKey: false });
     chooseDirectory("RIAs");
-    fireEvent.click(await screen.findByRole("tab", { name: /My RIAs/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
 
-    expect(await screen.findByRole("tab", { name: /^My RIAs$/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^Connections$/ })).toBeTruthy();
+    expect(screen.getByText("Could not refresh connections")).toBeTruthy();
     expect(screen.queryByText("People Only Row")).toBeNull();
   });
 
@@ -2815,9 +2872,9 @@ describe("Connect — People", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }), { button: 0, ctrlKey: false });
     chooseDirectory("RIAs");
-    fireEvent.click(await screen.findByRole("tab", { name: /My RIAs/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
 
-    expect(await screen.findByRole("tab", { name: /^My RIAs$/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     expect(screen.queryByText("Unannotated Person")).toBeNull();
     expect(screen.getByText("No RIAs yet")).toBeTruthy();
   });
@@ -3035,7 +3092,9 @@ describe("Connect — the phone-width geometry QA reported", () => {
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("button", { name: "Message Abdul Rashid" }));
     expect(mocks.messageSelection).toHaveBeenCalledWith({ personRef: "person-ref-rashid" });
-    fireEvent.click(screen.getByRole("button", { name: "Options for Abdul Rashid" }));
+    const rashidTrigger = screen.getByRole("button", { name: "Options for Abdul Rashid" });
+    fireEvent.keyDown(rashidTrigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove connection");
     expect(mocks.removeConnection).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -3219,7 +3278,7 @@ describe("Connect — inviting someone who is not on One yet", () => {
     // Presentation only: no token, no code, no pending connection. Nobody is added to
     // anything by receiving this, and consent is still asked for later through
     // the normal request flow.
-    expect(sent.url).toBe("https://one.hushh.ai/?invite=one");
+    expect(sent.url).toBe("https://one.hussh.si/?invite=one");
     expect([...new URL(sent.url).searchParams.entries()]).toEqual([["invite", "one"]]);
     // The link lives in `url` only -- WhatsApp and Messages append it to
     // `text`, and a link in both is delivered twice.
@@ -3530,7 +3589,7 @@ describe("Connect — Circles", () => {
       ).searchParams;
       rerender(<ConnectPageClient />);
     });
-    expect(screen.getByRole("button", { name: "Explore your network" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Explore the network" })).toBeVisible();
     expect(mocks.searchDirectory).toHaveBeenCalledTimes(reads);
   });
 
@@ -3587,6 +3646,51 @@ describe("Connect — Circles", () => {
     expect(mocks.routerPush.mock.calls.map(call => String(call[0]))).toEqual([
       expect.stringContaining("tab=circles"), expect.stringContaining("tab=all"),
     ]);
+  });
+
+  it("ignores a stale tab=circles route echo after rapidly switching back to Find people", async () => {
+    const { rerender } = render(<ConnectPageClient />);
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("tab", { name: "Circles" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }));
+    expect(screen.getByRole("tab", { name: "Find people", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(mocks.routerPush.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Simulate the earlier Circles router.push resolving after the user already moved back.
+    mocks.searchParams = new URL(
+      String(mocks.routerPush.mock.calls[0][0]),
+      "http://localhost",
+    ).searchParams;
+    rerender(<ConnectPageClient />);
+
+    expect(screen.getByRole("tab", { name: "Find people", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Circles" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+
+    // Once the latest tab=all route settles, browser navigation can still move to Circles later.
+    mocks.searchParams = new URL(
+      String(mocks.routerPush.mock.calls[1][0]),
+      "http://localhost",
+    ).searchParams;
+    rerender(<ConnectPageClient />);
+    mocks.searchParams = new URL(
+      String(mocks.routerPush.mock.calls[0][0]),
+      "http://localhost",
+    ).searchParams;
+    rerender(<ConnectPageClient />);
+    expect(screen.getByRole("tab", { name: "Circles" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("keeps directory tab switches local while Circles stays linkable", async () => {
@@ -3707,6 +3811,9 @@ describe("Connect — contact sync", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
+    expect(
+      screen.queryByTestId("connect-sync-contacts-consent-dialog"),
+    ).toBeNull();
     const sheet = await screen.findByRole("dialog", {
       name: "Contact sync results",
     });
@@ -3881,7 +3988,9 @@ describe("My connections before the first page answers", () => {
     render(<ConnectPageClient />);
     fireEvent.click(await screen.findByRole("tab", { name: "Connections", exact: true }), { button: 0, ctrlKey: false });
     expect(screen.queryByRole("tab", { name: /Connections 0/ })).toBeNull();
-    expect(screen.queryByText("No connections yet")).toBeNull();
+    expect(screen.queryByText("Build your connections")).toBeNull();
+    // Negative control: no empty-state actions while the list is still unknown.
+    expect(screen.queryByTestId("connect-connections-empty")).toBeNull();
 
     await act(async () =>
       firstPage.resolve({
@@ -3892,8 +4001,36 @@ describe("My connections before the first page answers", () => {
         audience: "all",
       }),
     );
-    expect(await screen.findByText("No connections yet")).toBeVisible();
+    expect(await screen.findByText("Build your connections")).toBeVisible();
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
+    // An empty list is a starting point, not a dead end: one way forward, no Refresh, no "0".
+    const empty = screen.getByTestId("connect-connections-empty");
+    expect(within(empty).getByRole("button", { name: "Find people" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Refresh contacts" })).toBeNull();
+    expect(screen.queryByText(/^0 connections$/)).toBeNull();
+    // With no network yet, discovery stays in Find people.
+    expect(screen.queryByRole("button", { name: "Explore the network" })).toBeNull();
+  });
+
+  // UAT-18: discovery was reachable only after switching to Find people.
+  it("offers Explore the network on My connections once there is a network", async () => {
+    mocks.listConnections.mockResolvedValue([
+      { connectionId: "c-known", userId: "u-known", displayName: "Known Friend", photoUrl: null },
+    ]);
+    render(<ConnectPageClient />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections/ }), { button: 0, ctrlKey: false });
+    await screen.findByText("Known Friend");
+    expect(screen.getByRole("tab", { name: /^Connections/ })).toHaveAttribute("aria-selected", "true");
+    const explore = screen.getByRole("button", { name: "Explore the network" });
+    expect(explore.closest('[data-connect-surface="all"]')).not.toBeNull();
+    const preview = vi.fn();
+    window.addEventListener("hussh:person-profile-preview", preview, { once: true });
+    fireEvent.click(explore);
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({ networkList: "discovery", returnFocus: explore }),
+    }));
+    // Opening discovery does not switch the view.
+    expect(screen.getByRole("tab", { name: /^Connections/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("paints the last first page on the first render of a revisit", () => {
@@ -3997,11 +4134,71 @@ describe("Connect saved view entry and removal", () => {
     render(<ConnectPageClient />);
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
     fireEvent.change(screen.getByLabelText("Search my connections by name, email or phone"), { target: { value: "Searched" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Options for Searched Friend" }));
+    const searchedTrigger = await screen.findByRole("button", { name: "Options for Searched Friend" });
+    fireEvent.keyDown(searchedTrigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
     const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveTextContent("Searched Friend");
     expect(mocks.removeConnection).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove", exact: true }));
     await waitFor(() => expect(mocks.removeConnection).toHaveBeenCalledExactlyOnceWith({ idToken: "id-token", connectionId: "off-page-id" }));
+  });
+
+  it("clamps Find people search to 160 characters with a helper hint and keeps the Connections tab stable (CON-04, CON-12, CON-14)", async () => {
+    render(<ConnectPageClient />);
+    const searchField = screen.getByLabelText("Search people") as HTMLInputElement;
+    expect(searchField).toHaveAttribute("maxLength", "160");
+    const iconWrapper = searchField.previousElementSibling;
+    expect(iconWrapper).toHaveClass("z-10");
+
+    const overlong = "a".repeat(175);
+    fireEvent.change(searchField, { target: { value: overlong } });
+    expect(searchField.value).toHaveLength(160);
+    expect(screen.getByText("Search is limited to 160 characters.")).toBeVisible();
+    await waitFor(() =>
+      expect(mocks.searchDirectory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: "a".repeat(160) }),
+      ),
+    );
+  });
+});
+
+describe("Find people suggested discovery and short-query guidance", () => {
+  it("omits the redundant Suggested for you label on the unsearched discoverable slate", async () => {
+    mocks.searchDirectory.mockImplementation(async ({ query }) => ({
+      items: query ? [person("u-alex", "Alex Friend")] : [person("u-sara", "Sara Suggested")],
+      page: 1,
+      hasMore: false,
+    }));
+    render(<ConnectPageClient />);
+
+    expect(await screen.findByText("Sara Suggested")).toBeVisible();
+    expect(screen.queryByText("Suggested for you")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Search people"), {
+      target: { value: "Alex" },
+    });
+    expect(await screen.findByText("Alex Friend")).toBeVisible();
+    expect(screen.queryByText("Suggested for you")).toBeNull();
+  });
+
+  it("shows crisp minimum-character guidance instead of No one matches or Invite on an unmatched 1-character query", async () => {
+    mocks.searchDirectory.mockResolvedValue({
+      items: [],
+      page: 1,
+      hasMore: false,
+    });
+    render(<ConnectPageClient />);
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText("Search people"), {
+      target: { value: "a" },
+    });
+
+    expect(
+      await screen.findByText("Type at least 2 characters to search people."),
+    ).toBeVisible();
+    expect(screen.queryByText('No one matches "a"')).toBeNull();
+    expect(screen.queryByText("Invite them to One")).toBeNull();
   });
 });

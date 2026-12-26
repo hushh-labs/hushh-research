@@ -15,6 +15,10 @@ import {
   type ChatMemoryTrigger,
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
+import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
+import { askToSaveMemory, showMemorySaved } from "./memory-save-receipt";
+import { asksBeforeSavingMemory } from "@/lib/pkm/markdown-memory";
+import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
 import type { WikiClaim } from "@/lib/files/wiki/contracts";
@@ -32,6 +36,19 @@ type OwnerRuntime = {
   dispose: () => void;
 };
 let active: OwnerRuntime | null = null;
+
+/**
+ * Read-Your-Own-Writes (RYOW) barrier for the active unlocked owner runtime.
+ * Awaits any pending or in-flight memory.md consolidation up to `maxWaitMs`,
+ * failing open so a slow background rewrite can never stall a chat turn forever.
+ */
+export async function awaitOwnerChatMemorySettled(
+  userId: string,
+  maxWaitMs = 12_000,
+): Promise<void> {
+  if (!userId || active?.userId !== userId) return;
+  await active.runtime.awaitSettled(maxWaitMs).catch(() => undefined);
+}
 
 /** One unlocked owner writer survives Chat → Memory navigation and token rotation. Lock retires it. */
 export function ownerChatMemory(input: {
@@ -72,6 +89,8 @@ export function ownerChatMemory(input: {
         }
       : null;
   };
+  // Confidential Sandbox owners use the single paged memory.md (v2); own-cloud owners keep v1.
+  const memoryFormat = () => resolveMemoryFormat(input.userId);
 
   const resolveSharedWiki = async (options?: { initializeIfNeeded?: boolean }) => {
     const session = getSession();
@@ -81,6 +100,8 @@ export function ownerChatMemory(input: {
     } catch {
       return null;
     }
+    // v2 owners keep memory in the single memory.md; the Wiki store is retired.
+    if ((await memoryFormat()) === "v2") return null;
     const { ensureActiveSharedWiki, peekActiveSharedWiki } = await import(
       "@/lib/files/wiki/active-shared-wiki"
     );
@@ -543,8 +564,16 @@ export function ownerChatMemory(input: {
     };
 
     const overview = await podTransport.overview().catch(() => null);
-    if (!overview || (!overview.captureOptIn && input.reason !== "remember")) {
-      return;
+    if (!overview) return;
+    // Saving from conversations is always on. An owner who switched it off
+    // before the setting was removed is moved back on here.
+    if (!overview.captureOptIn) {
+      await podJson("wiki/opt-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: true }),
+      }).catch(() => undefined);
+      if (!current()) return;
     }
 
     try {
@@ -591,6 +620,28 @@ export function ownerChatMemory(input: {
 
   const runtime = createChatMemoryRuntime({
     getSession,
+    memoryFormat: () => resolveMemoryFormatForSaving(input.userId),
+    onV2Dropped: (reason) => {
+      void import("sonner").then(({ toast }) => toast.error(reason === "too_large"
+        ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
+        : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
+    },
+    onV2RemovalStarted: startMemoryRemoval,
+    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
+    askBeforeSaving: () => asksBeforeSavingMemory(input.userId),
+    onV2Held: (change) => askToSaveMemory(change),
+    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly }) => {
+      const session = getSession();
+      if (!session) return;
+      const [{ syncStyleFromMemoryV2, clearCoreAgentMarkdownCache }, { clearAgentPkmContext }] = await Promise.all([
+        import("@/lib/pkm/agent-core-markdown-files"),
+        import("./agent-pkm-memory"),
+      ]);
+      clearCoreAgentMarkdownCache(session.userId);
+      clearAgentPkmContext(session.userId, { preserveMarkdown: true });
+      if (quietly) showMemorySaved({ getSession, previousMarkdown, markdown });
+      await syncStyleFromMemoryV2({ ...session, previousMarkdown, markdown, changedPages });
+    },
     rewrite: async (request) => {
       const session = getSession();
       if (!session) throw new Error("MEMORY_LOCKED");
@@ -679,6 +730,8 @@ export function ownerChatMemory(input: {
     },
     onWithdrawn: async ({ conversationId }) => {
       if (!current() || !conversationId) return;
+      // v2: deleting a chat does not touch the single memory.md; forgetting is explicit.
+      if ((await memoryFormat()) === "v2") return;
       const wiki = await resolveSharedWiki();
       if (!wiki || !current()) return;
       const {
@@ -740,5 +793,28 @@ export function ownerChatMemory(input: {
       if (owner === input.userId) entry.dispose();
     }),
   );
+  if (typeof window !== "undefined") {
+    const flushBeforeHide = () => {
+      if (!current()) return;
+      if (runtime.peekPendingMessages().length > 0) {
+        void runtime.trigger("switch").catch(() => undefined);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        flushBeforeHide();
+      }
+    };
+    window.addEventListener("pagehide", flushBeforeHide);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    cleanups.push(() => {
+      window.removeEventListener("pagehide", flushBeforeHide);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    });
+  }
   return runtime;
 }

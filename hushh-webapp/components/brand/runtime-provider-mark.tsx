@@ -1,25 +1,78 @@
-import Image from "next/image";
+import { useId } from "react";
 
 import { GeminiLogo } from "@/components/brand/gemini-logo";
+import { OpenAiLogo } from "@/components/brand/openai-logo";
 import type { RuntimeProviderCatalogEntry } from "@/lib/connections/runtime-provider-catalog";
 import { cn } from "@/lib/utils";
 
-const PROVIDER_MARKS: Record<
-  Exclude<RuntimeProviderCatalogEntry["id"], "gemini">,
-  { src: string; className?: string }
-> = {
-  openai: { src: "/brand/providers/openai.svg", className: "dark:invert" },
-  anthropic: { src: "/brand/providers/claude.svg" },
-  grok: { src: "/brand/providers/grok.svg", className: "dark:invert" },
-  meta_muse_spark: { src: "/brand/providers/meta.svg" },
-};
+function ClaudeGlyph() {
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      aria-hidden="true"
+      className="h-[72%] w-[72%] shrink-0"
+      fill="hsl(14.8, 63.1%, 59.6%)"
+    >
+      <path d="m19.6 66.5 19.7-11 .3-1-.3-.5h-1l-3.3-.2-11.2-.3L14 53l-9.5-.5-2.4-.5L0 49l.2-1.5 2-1.3 2.9.2 6.3.5 9.5.6 6.9.4L38 49.1h1.6l.2-.7-.5-.4-.4-.4L29 41l-10.6-7-5.6-4.1-3-2-1.5-2-.6-4.2 2.7-3 3.7.3.9.2 3.7 2.9 8 6.1L37 36l1.5 1.2.6-.4.1-.3-.7-1.1L33 25l-6-10.4-2.7-4.3-.7-2.6c-.3-1-.4-2-.4-3l3-4.2L28 0l4.2.6L33.8 2l2.6 6 4.1 9.3L47 29.9l2 3.8 1 3.4.3 1h.7v-.5l.5-7.2 1-8.7 1-11.2.3-3.2 1.6-3.8 3-2L61 2.6l2 2.9-.3 1.8-1.1 7.7L59 27.1l-1.5 8.2h.9l1-1.1 4.1-5.4 6.9-8.6 3-3.5L77 13l2.3-1.8h4.3l3.1 4.7-1.4 4.9-4.4 5.6-3.7 4.7-5.3 7.1-3.2 5.7.3.4h.7l12-2.6 6.4-1.1 7.6-1.3 3.5 1.6.4 1.6-1.4 3.4-8.2 2-9.6 2-14.3 3.3-.2.1.2.3 6.4.6 2.8.2h6.8l12.6 1 3.3 2 1.9 2.7-.3 2-5.1 2.6-6.8-1.6-16-3.8-5.4-1.3h-.8v.4l4.6 4.5 8.3 7.5L89 80.1l.5 2.4-1.3 2-1.4-.2-9.2-7-3.6-3-8-6.8h-.5v.7l1.8 2.7 9.8 14.7.5 4.5-.7 1.4-2.6 1-2.7-.6-5.8-8-6-9-4.7-8.2-.5.4-2.9 30.2-1.3 1.5-3 1.2-2.5-2-1.4-3 1.4-6.2 1.6-8 1.3-6.4 1.2-7.9.7-2.6v-.2H49L43 72l-9 12.3-7.2 7.6-1.7.7-3-1.5.3-2.8L24 86l10-12.8 6-7.9 4-4.6-.1-.5h-.3L17.2 77.4l-4.7.6-2-2 .2-3 1-1 8-5.5Z" />
+    </svg>
+  );
+}
+
+function GrokGlyph() {
+  return (
+    <svg
+      viewBox="0 0 34 33"
+      aria-hidden="true"
+      className="h-[74%] w-[74%] shrink-0 text-foreground"
+      fill="currentColor"
+    >
+      <path d="M13.2371 21.0407L24.3186 12.8506C24.8619 12.4491 25.6384 12.6057 25.8973 13.2294C27.2597 16.5185 26.651 20.4712 23.9403 23.1851C21.2297 25.8989 17.4581 26.4941 14.0108 25.1386L10.2449 26.8843C15.6463 30.5806 22.2053 29.6665 26.304 25.5601C29.5551 22.3051 30.562 17.8683 29.6205 13.8673L29.629 13.8758C28.2637 7.99809 29.9647 5.64871 33.449 0.844576C33.5314 0.730667 33.6139 0.616757 33.6964 0.5L29.1113 5.09055V5.07631L13.2343 21.0436" />
+      <path d="M10.9503 23.0313C7.07343 19.3235 7.74185 13.5853 11.0498 10.2763C13.4959 7.82722 17.5036 6.82767 21.0021 8.2971L24.7595 6.55998C24.0826 6.07017 23.215 5.54334 22.2195 5.17313C17.7198 3.31926 12.3326 4.24192 8.67479 7.90126C5.15635 11.4239 4.0499 16.8403 5.94992 21.4622C7.36924 24.9165 5.04257 27.3598 2.69884 29.826C1.86829 30.7002 1.0349 31.5745 0.36364 32.5L10.9474 23.0341" />
+    </svg>
+  );
+}
+
+function MetaGlyph() {
+  const id = useId();
+  const grad1 = `${id}-meta-grad-1`;
+  const grad2 = `${id}-meta-grad-2`;
+  return (
+    <svg
+      viewBox="0 0 290 191"
+      aria-hidden="true"
+      className="h-[74%] w-[74%] shrink-0"
+    >
+      <defs>
+        <linearGradient id={grad1} x1="61" y1="117" x2="259" y2="127" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#0064e1" offset="0" />
+          <stop stopColor="#0064e1" offset="0.4" />
+          <stop stopColor="#0073ee" offset="0.83" />
+          <stop stopColor="#0082fb" offset="1" />
+        </linearGradient>
+        <linearGradient id={grad2} x1="45" y1="139" x2="45" y2="66" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#0082fb" offset="0" />
+          <stop stopColor="#0064e0" offset="1" />
+        </linearGradient>
+      </defs>
+      <path
+        fill="#0081fb"
+        d="m31.06,125.96c0,10.98 2.41,19.41 5.56,24.51 4.13,6.68 10.29,9.51 16.57,9.51 8.1,0 15.51-2.01 29.79-21.76 11.44-15.83 24.92-38.05 33.99-51.98l15.36-23.6c10.67-16.39 23.02-34.61 37.18-46.96 11.56-10.08 24.03-15.68 36.58-15.68 21.07,0 41.14,12.21 56.5,35.11 16.81,25.08 24.97,56.67 24.97,89.27 0,19.38-3.82,33.62-10.32,44.87-6.28,10.88-18.52,21.75-39.11,21.75l0-31.02c17.63,0 22.03-16.2 22.03-34.74 0-26.42-6.16-55.74-19.73-76.69-9.63-14.86-22.11-23.94-35.84-23.94-14.85,0-26.8,11.2-40.23,31.17-7.14,10.61-14.47,23.54-22.7,38.13l-9.06,16.05c-18.2,32.27-22.81,39.62-31.91,51.75-15.95,21.24-29.57,29.29-47.5,29.29-21.27,0-34.72-9.21-43.05-23.09-6.8-11.31-10.14-26.15-10.14-43.06z"
+      />
+      <path
+        fill={`url(#${grad1})`}
+        d="m24.49,37.3c14.24-21.95 34.79-37.3 58.36-37.3 13.65,0 27.22,4.04 41.39,15.61 15.5,12.65 32.02,33.48 52.63,67.81l7.39,12.32c17.84,29.72 27.99,45.01 33.93,52.22 7.64,9.26 12.99,12.02 19.94,12.02 17.63,0 22.03-16.2 22.03-34.74l27.4-.86c0,19.38-3.82,33.62-10.32,44.87-6.28,10.88-18.52,21.75-39.11,21.75-12.8,0-24.14-2.78-36.68-14.61-9.64-9.08-20.91-25.21-29.58-39.71l-25.79-43.08c-12.94-21.62-24.81-37.74-31.68-45.04-7.39-7.85-16.89-17.33-32.05-17.33-12.27,0-22.69,8.61-31.41,21.78z"
+      />
+      <path
+        fill={`url(#${grad2})`}
+        d="m82.35,31.23c-12.27,0-22.69,8.61-31.41,21.78-12.33,18.61-19.88,46.33-19.88,72.95 0,10.98 2.41,19.41 5.56,24.51l-26.48,17.44c-6.8-11.31-10.14-26.15-10.14-43.06 0-30.75 8.44-62.8 24.49-87.55 14.24-21.95 34.79-37.3 58.36-37.3z"
+      />
+    </svg>
+  );
+}
 
 /**
- * A fixed, accessible provider mark for presentation-only catalog surfaces.
- *
- * Provider artwork is deliberately separate from runtime configuration. Every
- * mark is an unmodified source asset recorded in the provider brand inventory;
- * it never grants access or changes runtime routing.
+ * Fixed, accessible inline-vector provider mark for 0ms Frame-1 rendering across
+ * both full-page setup surfaces and CSS-transformed side drawers (ProfilePane).
  */
 export function RuntimeProviderMark({
   provider,
@@ -32,24 +85,24 @@ export function RuntimeProviderMark({
     return <GeminiLogo title={provider.name} className={className} />;
   }
 
-  const mark = PROVIDER_MARKS[provider.id];
   return (
     <span
       aria-label={provider.name}
       role="img"
       className={cn(
-        "inline-flex h-12 w-12 shrink-0 items-center justify-center",
+        "inline-flex h-12 w-12 shrink-0 items-center justify-center text-foreground",
         className,
       )}
     >
-      <Image
-        src={mark.src}
-        alt=""
-        aria-hidden="true"
-        width={48}
-        height={48}
-        className={cn("max-h-full max-w-full object-contain", mark.className)}
-      />
+      {provider.id === "openai" ? (
+        <OpenAiLogo decorative className="h-[78%] w-[78%] text-foreground" />
+      ) : provider.id === "anthropic" ? (
+        <ClaudeGlyph />
+      ) : provider.id === "grok" ? (
+        <GrokGlyph />
+      ) : (
+        <MetaGlyph />
+      )}
     </span>
   );
 }

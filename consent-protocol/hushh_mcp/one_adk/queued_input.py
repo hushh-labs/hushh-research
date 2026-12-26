@@ -92,6 +92,8 @@ class Settlement:
 class _Item:
     client_message_id: str
     text: str
+    #: The device that sent it, which may not be the one whose turn is running.
+    subject_id: str = ""
 
 
 @dataclass
@@ -194,7 +196,13 @@ class QueuedInputRegistry:
 
     # ── person-facing operations ─────────────────────────────────────────────
     def enqueue(
-        self, owner_id: str, conversation_id: str, client_message_id: str, text: str
+        self,
+        owner_id: str,
+        conversation_id: str,
+        client_message_id: str,
+        text: str,
+        *,
+        subject_id: str = "",
     ) -> Receipt:
         _require_client_id(client_message_id)
         clean = text.strip() if isinstance(text, str) else ""
@@ -218,7 +226,7 @@ class QueuedInputRegistry:
                 # after the client has already sent it as the next turn.
                 self._record(key, client_message_id, "returned")
                 return Receipt(client_message_id, "returned")
-            inbox.pending.append(_Item(client_message_id, clean))
+            inbox.pending.append(_Item(client_message_id, clean, subject_id))
             self._record(key, client_message_id, "queued")
             return Receipt(client_message_id, "queued")
 
@@ -272,6 +280,44 @@ class QueuedInputRegistry:
                     self._record(key, item.client_message_id, "returned")
                 inbox.pending.clear()
         return Settlement(returned=tuple(returned))
+
+    def return_subject(self, subject_id: str) -> None:
+        """Take back what a removed device queued, in every run it was waiting for."""
+        if not subject_id:
+            return
+        with self._lock:
+            for key, runs in self._inboxes.items():
+                for inbox in runs:
+                    # The first drained message is being saved now and cannot be recalled.
+                    for waiting, start in ((inbox.pending, 0), (inbox.inflight, 1)):
+                        for item in [i for i in waiting[start:] if i.subject_id == subject_id]:
+                            waiting.remove(item)
+                            inbox.returned.append(item.client_message_id)
+                            self._record(key, item.client_message_id, "returned")
+
+    def is_inflight(self, owner_id: str, conversation_id: str, run_id: str, item: _Item) -> bool:
+        with self._lock:
+            inbox = self._inbox((owner_id, conversation_id), run_id)
+            return inbox is not None and item in inbox.inflight
+
+    def has_settled_conversation(self, owner_id: str, conversation_id: str) -> bool:
+        """True when a run for ``(owner_id, conversation_id)`` already settled cleanly."""
+        key = (owner_id, conversation_id)
+        with self._lock:
+            return any(settled_key == key for (settled_key, _) in self._settled)
+
+    def has_other_owner_conversation(self, owner_id: str, conversation_id: str) -> bool:
+        """True when another owner holds an active or settled run for ``conversation_id``."""
+        with self._lock:
+            if any(
+                key_owner != owner_id and key_conv == conversation_id and runs
+                for (key_owner, key_conv), runs in self._inboxes.items()
+            ):
+                return True
+            return any(
+                key_owner != owner_id and key_conv == conversation_id
+                for ((key_owner, key_conv), _) in self._settled
+            )
 
     # ── run-side operations ──────────────────────────────────────────────────
     def drain(self, owner_id: str, conversation_id: str, run_id: str) -> list[_Item]:
@@ -479,9 +525,16 @@ async def club_queued_input(callback_context: Any, llm_request: Any) -> LlmRespo
     items = registry.drain(key.owner_id, key.conversation_id, key.run_id)
     if not items:
         return None
+    from hushh_mcp.one_adk.agent_tree import (
+        interrupted_model_boundary,
+        is_healed_synthetic_function_response_turn,
+    )
+
     invocation = callback_context._invocation_context
     try:
         for item in items:
+            if not registry.is_inflight(key.owner_id, key.conversation_id, key.run_id, item):
+                continue  # Its device was removed while an earlier message was saved.
             event = Event(
                 invocation_id=invocation.invocation_id,
                 author="user",
@@ -494,7 +547,30 @@ async def club_queued_input(callback_context: Any, llm_request: Any) -> LlmRespo
             )
             await invocation.session_service.append_event(invocation.session, event)
             registry.persisted(key.owner_id, key.conversation_id, key.run_id, item)
-            llm_request.contents.append(event.content)
+            if llm_request.contents and is_healed_synthetic_function_response_turn(
+                llm_request.contents[-1]
+            ):
+                llm_request.contents.append(interrupted_model_boundary())
+                llm_request.contents.append(event.content)
+            elif (
+                llm_request.contents
+                and getattr(llm_request.contents[-1], "role", None) == "user"
+                and not any(
+                    getattr(part, "function_response", None)
+                    for part in (getattr(llm_request.contents[-1], "parts", None) or [])
+                )
+            ):
+                tail = llm_request.contents[-1]
+                merged_parts = list(getattr(tail, "parts", None) or []) + list(
+                    getattr(event.content, "parts", None) or []
+                )
+                llm_request.contents[-1] = (
+                    tail.model_copy(update={"parts": merged_parts})
+                    if hasattr(tail, "model_copy")
+                    else types.Content(role="user", parts=merged_parts)
+                )
+            else:
+                llm_request.contents.append(event.content)
     except Exception:
         registry.append_failed(key.owner_id, key.conversation_id, key.run_id)
         raise

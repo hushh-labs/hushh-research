@@ -121,7 +121,7 @@ async function drainReturn() {
     if (attempt === current) settle(auth.user?.uid === current.ownerUid ? undefined : "Your session changed. Reopen Calendar.");
   } catch {
     if (attempt === current) settle(current.flow === "followup_mail"
-      ? "Selected Mail connection could not be completed. Please try again."
+      ? "Selected Gmail connection could not be completed. Please try again."
       : "Google Calendar connection could not be completed. Please try again.");
   }
 }
@@ -211,7 +211,7 @@ export async function connectNativeGoogleFollowupMail(params: {
       !state || !params.accountId || params.accountId === "default" ||
       !Number.isFinite(expiresAt) || expiresAt <= Date.now() || auth.loading ||
       auth.user?.uid !== params.ownerUid) {
-    throw new Error("Selected Mail connection could not be started for this session.");
+    throw new Error("Selected Gmail connection could not be started for this session.");
   }
   if (attempt || closingBrowser || byocInFlight) throw new Error("Finish the current Google connection first.");
   return new Promise<void>((resolve, reject) => {

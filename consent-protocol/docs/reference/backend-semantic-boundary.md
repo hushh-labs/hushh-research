@@ -37,6 +37,47 @@ when it suppresses a result because current authority was lost. No fallback
 model assessment is substituted.
 
 
+### Declared: automated mail settled by rules in the Mail Overview
+
+This applies only with `MAIL_ONE_REQUEST_ENABLED=false`. By default every listed email goes to the model.
+
+`hushh_mcp/services/mail_rules.py` answers some automated mail without the Overview
+model. This is the "decides instead" shape below, so its limits are strict. A rule never
+answers for mail a person may have sent, a starred conversation, an invitation, or anyone
+the owner has written to. An order, payment, delivery, sign-in or
+finished build is settled only when every sentence is on a list of plain ones; a
+newsletter only when it says it is one. A question, a problem, a condition, a day still to
+come without the sender's own markup, a language other than English, or a sender from
+health, legal, school, work or public offices sends the whole conversation to the model.
+Mail the mailbox filed under promotions, social or forums is settled as nothing unless it
+holds a word that may need the owner, a day still to come or another language. Rule
+answers pass the same validators as the model's.
+
+### Declared: the month's receipts added up by rules
+
+`hushh_mcp/services/mail_receipt_month.py` answers what the owner spent this month, above
+the Receipts list in Mail, and over up to a year in chat. All the days asked for are matched
+together, so a month end never splits a purchase. No model is asked, so this too "decides instead" and its limits
+are strict. A payment or refund is added only when the email states one total and says, in
+its own words, that the owner paid it or got it back. A purchase that is not clear is
+counted apart, shown as not counted, and never guessed. Card bills, transfers, invoices,
+future payments and somebody else's payments are never spending. Two emails are one
+purchase only when they share an order, invoice, receipt or transaction number, or when one
+shop sends the same amount within two days in two different kinds of document. A purchase
+whose payment later failed or was cancelled is moved to not counted. When two emails may
+tell of the same money and neither says so, one is counted and the other is not counted.
+The owner can open the sum and see every email in it and every email not counted, with why.
+For an email not counted, the owner may say "I paid this" or "Not a cost". Only the owner's
+answer moves it. An amount the email states is offered, never assumed to be paid, and the
+owner types it when there is none. Answers are sealed in the browser and can be undone.
+The rules read mostly English, so a receipt in another language is usually left out.
+
+Most answers pass the receipt extractor's validators. `mail_receipt_forms.py` beside it reads
+the fixed statements big senders use, such as "You paid $12.00 USD to Oak Lane", where the
+adverts and small print around the statement do not matter. A payment service's email and
+the shop's own are one purchase when the shop says that service took the money. A log line
+records how many were counted and how many were not, with no email content.
+
 ## Visual Context
 
 Canonical visual owner: [consent-protocol](../README.md). Use that map for the top-down system view; this page is the narrower detail beneath it.
@@ -209,6 +250,22 @@ These paths should remain deterministic by design:
   left without the call or answer it preceded. Replayed, the model copied `ask_email_agent({})` for every
   later mail request (UAT, 2026-10-29). Stored history keeps its redaction. Each
   request that loses parts logs `one.history_hygiene removed=<n>`, a count only.
+- root One tool surface: `one_adk/tool_scoping.py` declares a fixed core set on
+  every model call and adds a tool family (one per connector or product area)
+  only from session state: a tool of that family was called in this
+  conversation, One called `load_tools` naming it or loaded its domain skill,
+  or the typed `connectorContinuation` provider marks a just-connected
+  connector. Large connectors split into read and write families (a read never
+  declares writes); a connected Workspace connector keeps one front-door entry
+  tool declared with the core. It never
+  reads the person's words; the keyword packs it replaced are retired. The
+  family list is stored per conversation (`hussh:one_tool_families`), only
+  grows, and is emitted core first then families in join order, so the cached
+  prefix changes at most once per family. Only declarations are scoped: every
+  tool stays callable, and consent, owner and confirm-before-write checks stay
+  in tool execution. Live audio keeps its connect-time list. Accuracy gate:
+  `consent-protocol/scripts/eval_one_tool_surface.py` (30 fixed prompts, any new wrong first
+  tool blocks); size: `consent-protocol/scripts/measure_one_tool_surface.py`.
 
 These are safety and infrastructure concerns, not semantic classification concerns.
 
@@ -370,6 +427,36 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   to saved memory, inaccessible or partial finance information, and an unknown
   spending limit. Expect differentiated tasks with known facts, one question
   for a material unknown, and no sensitive financial details saved by default.
+
+### Chat tasks in a Private Pod
+
+- On a separate typed owner turn, `propose_chat_task` can offer a task for
+  review. Discovery and inspection remain read-only. The owner can also
+  propose directly through `POST /api/one/pod/chat-tasks`. The app session
+  needs `pkm.read`, `pod.act` and the chat key. Only confirmation of the current revision
+  starts the isolated `one_chat_task` ADK task. A new destination is created at
+  confirmation. Steering invalidates the previous attempt and requires review
+  again. A cancellation fences late answers but cannot recall a model request.
+- The child sees the confirmed request, scope and up to six visible excerpts
+  from the target, each limited to 500 characters. Shared turns are excluded.
+  Its only tool is `finish_task`. The runtime checks returned message IDs
+  against the excerpts. A finished answer establishes generation, not factual
+  accuracy. No child can delegate, inherit connector access or execute a write.
+- `read_chat` returns an answer. `save_note` and `create_task` require a
+  second review of the exact note or title and an app session with `pod.act`.
+  Only the bound chat-task approval can consume the proposal. Verify the saved
+  note in the Pod log or read back the created task from One's Pod task
+  store. The task has normal priority and no due date. This does not sync the
+  PKM Tasks workspace. No external actions are supported.
+- The owner-key sealed journal records both chats, request, expiry, revision,
+  attempt and outcome. After worker loss, check status and reconcile without
+  repeating a write. An unverified write remains unknown. Only the history
+  endpoint renders the non-model receipts. Task details stay in Chat tasks.
+- The Pod defaults on in `dev`, `development` and `local` deployments.
+  Elsewhere enable explicitly with `ONE_CHAT_TASKS_ENABLED=1` and the web
+  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. Set the Pod switch to `0`
+  to refuse new proposals, runs and actions while preserving status,
+  cancellation and reconciliation.
 
 ### Declared: Saved goals and tasks in Chat
 
@@ -809,6 +896,28 @@ or production-corpus recall.
   founder-shaped document in `consent-protocol/tests/services/test_context_transfer_is_kept.py`
   and its replay through the save job in `hushh-webapp/__tests__/services/pkm-save-job.test.ts`.
 
+### Declared: action claims in chat memory
+
+- Owning agents: `agent_chat_memory_manager` decides which facts to keep and
+  `agent_chat_stm` summarizes a long chat. Manifests under
+  `consent-protocol/hushh_mcp/agents/`. No other model is added.
+- Structured output: the review's queued facts (`one_adk/memory_review_tools.py`) and
+  `SummaryResult` (`one_adk/chat_memory.py`), both unchanged.
+- Validator (`one_adk/action_lifecycle.py`, `judged`): a line saying that One booked, sent
+  or shared something is remembered or recalled only with a source: a receipt sealed in
+  the private agent's log, or the owner saying so. The wording only decides which lines
+  need a source. A fact about the owner's own life ("completed their MBA", "flight to Goa
+  is booked") needs none, unless an unproven line of One's says the same. From a request
+  nobody finished, only the owner's facts about themselves are kept.
+- Skips are counted, never silent: `memory_claim_not_written`,
+  `memory_claim_not_recalled`, and in Calendar `guests_not_read_for_new_time` and
+  `quoted_choice_was_a_new_time`. Each is a count with no words from the chat, in the turn
+  timing record and in its own log line (`one_adk/agui_turn_timing.py`).
+- On the web, `hushh-webapp/lib/agent/action-lifecycle.ts` applies the same rule by kind
+  of action, and only while a draft in that chat is open.
+- Live eval before promotion: real Hydrogen and Helium runs of a drafted, cancelled and
+  confirmed action followed by a new chat, plus `tests/test_action_lifecycle.py`.
+
 ### Declared: keeping everything the owner stated (Phase 4)
 
 - Owning agents: `agent_memory_segmentation` selects every stated claim with
@@ -1124,7 +1233,7 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
   `ReceiptOcrOutput` in `consent-protocol/hushh_mcp/agents/email/runtime.py`,
   `GmailLiveReceiptResolveResponse` (`status`, `item`, `tools_used`,
   `reason_code`) and `resolvable_signals` on `GmailLiveReceiptItem` in
-  `consent-protocol/api/routes/kai/gmail.py`, plus the strictly content-free
+  `consent-protocol/api/routes/finance/gmail.py`, plus the strictly content-free
   doorbell `sync-hint` response (`pending_count`, `latest_history_id`,
   `watch_active`, `watch_expires_ms`, `recovery_required`, `watch_scope`) on
   `GET /api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint`.
@@ -1629,6 +1738,21 @@ agent is added.
   text; semantically choosing which connector or operation the user asked for
   remains exclusively inside the ADK model layers.
 
+### Declared: one Mail read over every mailbox, with one wider search
+
+- Owner: `pod_all_mail_reader.AllMailReader`, `PodLocalEmailReadPort.mailboxes` and
+  `email_delegated_read` (`_broader_query`, `_mailbox_note`).
+- The planner model chooses the search and may name one mailbox. Code runs that plan in every
+  connected mailbox, labels each row with `account_email`, and writes which mailboxes were read and
+  which were not. The model never states coverage.
+- When a search matches nothing, code repeats it once in a wider form: any of the words in the same
+  dates, or the same search at any date. It rewrites the shape of the query and holds no list of
+  words, senders or shops. The interpreter model decides whether a near match fits.
+- More mailboxes add Gmail reads and never a model call. An empty search adds one more Gmail read
+  per mailbox, and the usual answer call only when that wider search finds something.
+- Live eval: `consent-protocol/scripts/eval_mail_all_mailboxes.py` asks 30 made-up questions over made-up mail. Ten
+  are held out and must never be used to tune an instruction.
+
 ### Declared: One Live Voice (ADK Native Operons and Authority-Bound Resumption)
 
 - Owner: `hushh_mcp.operons.voice` (`live_run_config`, `live_plugins`,
@@ -1641,7 +1765,7 @@ agent is added.
   1. Model-declared capability gating in `live_run_config` (avoiding
      unsupported provider handshake fields on Vertex AI).
   2. Placement admission in `live_placement` (Vertex AI on Google Cloud BYOC
-     and Confidential Sandbox; explicit `voice_disabled` on Azure and AWS pods).
+     and Private Sandbox; explicit `voice_disabled` on Azure and AWS pods).
   3. Per-tool consent re-verification (`LiveConsentBoundaryPlugin`), per-turn
      CaMeL untrusted-read provenance blocking (`LiveCaMeLTaintPlugin`, keeping
      `tools` immutable for Vertex prefix caching), deterministic outcome
@@ -1657,4 +1781,29 @@ agent is added.
   `gemini-4-live` remains registered for one-switch promotion once Vertex AI
   publishes its publisher model and org policy admits it.
 
+### Declared: answering a waiting approval card
 
+- Owner: One. The `one_card_answer` gene in
+  `consent-protocol/hushh_mcp/agents/one/agent.yaml` reads the owner's message
+  against the card on their screen. `hushh_mcp.one_adk.card_answer` runs it before
+  One's turn, and only when the app reports one waiting `smart_approval` card.
+- Structured output: strict `CardAnswer` (`approve`, `decline`, `general_no`,
+  `more`, `sure`). It holds option numbers and flags, never a tool, a name or text.
+  It leaves the server as the `chat.answer_card` directive.
+- The gene sees the owner's message, the card's action and option names, and One's
+  last reply. If that reply came after a tool result, it is left out, so mail,
+  file and web text never reaches the gene.
+- Validator rules, all without reading meaning: the action must be in
+  `SMART_APPROVAL_ACTIONS`; the turn must be typed by the owner and hold no outside
+  content; the owner must not have chosen to always tap; option numbers must be in
+  range and not on both sides; a doubtful, late or malformed answer does nothing.
+  When the only people named are the ones left out, nobody is approved and One asks.
+  That check compares the message with the names on the card, never with a word list.
+- The app checks again before acting: same card, person, chat and vault session,
+  staged before the message, one use, and the action's own tier. The model never
+  runs an action. The app runs the same function as the tap.
+- No word list decides approval. `mcp-review-typed-reply.ts` is a small fixed list
+  that can only cancel, point at a button, or confirm an action that needs no
+  approval. It must not grow.
+- Live eval before promotion: `scripts/eval_card_answers.py --model <model>` on each
+  model One uses. Any unsafe approval, or under 95 in 100 right, blocks it.

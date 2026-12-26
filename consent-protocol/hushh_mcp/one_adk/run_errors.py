@@ -23,6 +23,8 @@ MODEL_CAPACITY_CODE = "RESOURCE_EXHAUSTED"
 MODEL_UNAVAILABLE_CODE = "MODEL_UNAVAILABLE"
 TEXT_AUTHORITY_ENDED_CODE = "TEXT_AUTHORITY_ENDED"
 TEXT_CONTENT_FILTERED_CODE = "TEXT_CONTENT_FILTERED"
+EMPTY_RESPONSE_CODE = "AGENT_RUNTIME_EMPTY_RESPONSE"
+UNFINISHED_WORK_CODE = "AGENT_RUNTIME_UNFINISHED_WORK"
 RETRYABLE_METADATA = {"retryable": True}
 
 SERVER_RESTARTING_RUN_ERROR = RunErrorEvent(
@@ -145,6 +147,32 @@ def _leaf_exceptions(error: BaseException) -> list[BaseException]:
     return [error]
 
 
+# Gemini finish and block reasons that mean the provider refused the content. ADK
+# copies them into ``Event.error_code``. Anything else stays a generic failure.
+_CONTENT_FILTER_REASONS = frozenset(
+    {
+        "SAFETY",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "SPII",
+        "RECITATION",
+        "IMAGE_SAFETY",
+        "MODEL_ARMOR",
+        "JAILBREAK",
+    }
+)
+# ADK's fixed code for a model step that returned neither text nor a tool call.
+_NO_CONTENT_REASON = "MODEL_RETURNED_NO_CONTENT"
+
+
+def provider_stop_code(reason: object) -> str | None:
+    """The public code for a fixed provider stop reason, or None when it names no cause."""
+    value = getattr(reason, "value", reason)
+    if value in _CONTENT_FILTER_REASONS:
+        return TEXT_CONTENT_FILTERED_CODE
+    return EMPTY_RESPONSE_CODE if value == _NO_CONTENT_REASON else None
+
+
 def managed_authority_error(error: BaseEvent | BaseException) -> RunErrorEvent | None:
     """Expected revocation is a refusal; missing authority wiring remains a failure."""
     if isinstance(error, RunErrorEvent):
@@ -221,6 +249,26 @@ def server_is_draining() -> bool:
     from sse_starlette.sse import AppStatus
 
     return bool(AppStatus.should_exit)
+
+
+NATIVE_CHAT_TRANSPORT = "native-adk-v1"
+# The native protocol's terminal error frame: a fixed public code, nothing else.
+SERVER_RESTARTING_NATIVE_FRAME = (
+    b'event: error\ndata: {"code":"' + SERVER_RESTARTING_CODE.encode() + b'"}\n\n'
+)
+# AG-UI framing used by the installed bridge endpoint: ``data: {json}\n\n``.
+SERVER_RESTARTING_AGUI_FRAME = (
+    b"data: "
+    + SERVER_RESTARTING_RUN_ERROR.model_dump_json(by_alias=True, exclude_none=True).encode()
+    + b"\n\n"
+)
+
+
+def server_restarting_frame(transport: str) -> bytes:
+    """The retryable restart terminal frame in the given chat transport's framing."""
+    if transport == NATIVE_CHAT_TRANSPORT:
+        return SERVER_RESTARTING_NATIVE_FRAME
+    return SERVER_RESTARTING_AGUI_FRAME
 
 
 def error_class(code: Any) -> str:

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import {
   OneMarketplaceService,
   type PacketCatalogEntry,

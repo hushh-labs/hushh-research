@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useSettings } from "@/lib/services/settings-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import type { AppAccent } from "@/lib/theme/accent";
 import styles from "./profile-appearance-preferences.module.css";
 

@@ -3,7 +3,7 @@ import { buildRecentReceiptRows, receiptDocumentLabel, receiptAttentionLabel, re
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import type {
-  ReceiptAmountProvenance,
+  SavedReceiptAmountProvenance,
   ReceiptEnrichmentState,
   ReceiptExtractionTier,
   ReceiptLineItem,
@@ -11,6 +11,7 @@ import type {
   ReceiptResolvableSignal,
 } from "@/lib/services/gmail-receipts-service";
 import { resolveSavedReceiptMerchantBrand, isVerifiedReceiptMerchantKey, type VerifiedReceiptMerchantKey } from "@/lib/mail/receipt-merchant-registry";
+import { groupSettlement, OWNER_SETTLEMENTS, sourceSettlement, type OwnerSettlement } from "./receipt-settlement";
 import { currencyExponent, DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
   isReceiptIconHint,
@@ -25,6 +26,7 @@ export const RECEIPT_SNAPSHOT_PREFIX = "mail_receipts.v3:";
 export const RECEIPT_SNAPSHOT_V2_PREFIX = "mail_receipts.v2:";
 export const LEGACY_RECEIPT_SNAPSHOT_PREFIX = "mail_receipts.v1:";
 export type Event = {
+  owner_settlement?: OwnerSettlement;
   ref: string; locator: string | null; document_kind: ReceiptListItem["document_kind"];
   status: RecentReceiptRow["status"]; kind: NonNullable<ReceiptListItem["event_type"]>;
   date: string | null; amount: string | null; currency: string | null;
@@ -40,7 +42,7 @@ export type SnapshotRow = {
   confidence: number | null; events: Event[];
   line_items?: ReceiptLineItem[];
   extraction_tier?: ReceiptExtractionTier | null;
-  amount_provenance?: ReceiptAmountProvenance | null;
+  amount_provenance?: SavedReceiptAmountProvenance | null;
   icon_hint?: ReceiptIconHint | null;
   resolvable_signals?: ReceiptResolvableSignal[];
   enrichment_state?: ReceiptEnrichmentState;
@@ -48,7 +50,7 @@ export type SnapshotRow = {
 export type ReceiptSyncRecord = { row: SnapshotRow; source_time: string | null; detail_ref: string | null };
 export type ReceiptSnapshot = {
   schema: "mail_receipt_snapshot.v1" | "mail_receipt_snapshot.v2" | "mail_receipt_snapshot.v3";
-  sync?: { checkpoint: string | null; aliases: Record<string, string>; unavailable: string[]; archive_refs: string[]; records: ReceiptSyncRecord[]; pending: { cursor: string; page: number; started_at: number; prior_partial: boolean } | null }; account_binding: string; freshness: string;
+  sync?: { settlement_version?: 1; checkpoint: string | null; aliases: Record<string, string>; unavailable: string[]; archive_refs: string[]; records: ReceiptSyncRecord[]; pending: { cursor: string; page: number; started_at: number; prior_partial: boolean } | null }; account_binding: string; freshness: string;
   coverage: { partial: boolean; truncated: boolean; source_count: number; window_from: string | null; window_to: string | null; source: "gmail_live" | "legacy_pkm" };
   rows: SnapshotRow[];
 };
@@ -177,7 +179,12 @@ function validateSnapshotRow(
   rowRefs.add(String(r.ref));
   const archived = archiveRefs?.has(String(r.ref)) ?? false;
   for (const e of r.events) {
-    record(e, ["ref", "locator", "document_kind", "status", "kind", "date", "amount", "currency"]);
+    const withProof = isV3 && e && typeof e === "object" && "owner_settlement" in e;
+    record(e, ["ref", "locator", "document_kind", "status", "kind", "date", "amount", "currency",
+      ...(withProof ? ["owner_settlement"] : [])]);
+    if (withProof && (!oneOf(e.owner_settlement, OWNER_SETTLEMENTS) ||
+      (e.owner_settlement !== e.status && e.owner_settlement !== `${e.status}_unpriced`)))
+      throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt settlement.");
     const eventKey = archived ? `${r.ref}:${e.ref}` : String(e.ref);
     if ((typeof e.ref !== "string" || !REF.test(e.ref)) || eventRefs.has(eventKey) || (e.locator !== null && (typeof e.locator !== "string" || !/^grs1_[A-Za-z0-9_-]{39,310}$/.test(e.locator))) || !member(e.document_kind, DOCS) || !member(e.status, STATUSES) || !oneOf(e.kind, ["purchase", "fulfillment", "refund", "cancellation", "unknown"]) || !documentDate(e.date) || !validDecimal(e.amount, isV3) || !validCurrency(e.currency, isV3)) throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt event.");
     eventRefs.add(eventKey);
@@ -197,7 +204,11 @@ export function validateReceiptSnapshot(v: unknown): ReceiptSnapshot {
   const normalizedRefs = new Set<string>();
   let archiveSet: Set<string> | undefined;
   if (hasSync) {
-    record(v.sync, ["checkpoint", "aliases", "unavailable", "archive_refs", "records", "pending"]);
+    const withVersion = v3 && v.sync && typeof v.sync === "object" && "settlement_version" in v.sync;
+    record(v.sync, ["checkpoint", "aliases", "unavailable", "archive_refs", "records", "pending",
+      ...(withVersion ? ["settlement_version"] : [])]);
+    if (withVersion && v.sync.settlement_version !== 1)
+      throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt evidence version.");
     const sync = v.sync;
     if (!Array.isArray(sync.records) || sync.records.length > 10000) throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt events.");
     for (const event of sync.records) {
@@ -362,7 +373,9 @@ export async function buildSnapshotRows(
       identifiers: sanitizeIdentifiers(row.identifiers), status: row.status, recurrence: row.recurrence,
       attention_state: row.attentionState, attention_reason: row.attentionReason, attention_is_prediction: row.attentionIsPrediction,
       attention_date: sanitizeDocumentDate(row.attentionDate), document_kind: row.documentKind ?? null, confidence: row.confidence,
-      events: row.eventTimeline.map(timeline => { const i = byKey.get(timeline.sourceReceiptKey)!; return ({ ref: refs.get(timeline.sourceReceiptKey)!,
+      events: row.eventTimeline.map(timeline => { const i = byKey.get(timeline.sourceReceiptKey)!;
+        const proof = sourceSettlement(i);
+        return ({ ...(proof ? { owner_settlement: proof } : {}), ref: refs.get(timeline.sourceReceiptKey)!,
         locator: i.durable_source_ref ?? null, document_kind: i.document_kind ?? null, status: i.status ?? null,
         kind: timeline.eventKind, date: sanitizeDocumentDate(timeline.date),
         amount: decimal(i), currency: i.currency ?? null }); }),
@@ -370,7 +383,10 @@ export async function buildSnapshotRows(
     if (options?.includeV3Fields) {
       baseRow.line_items = sanitizeLineItems(row.lineItems);
       baseRow.extraction_tier = row.extractionTier ?? null;
-      baseRow.amount_provenance = row.amountProvenance ?? null;
+      // Keep the verified payment on the event without expanding the v3 source enum.
+      const source = row.amountProvenance;
+      baseRow.amount_provenance = source === "docx_attachment" || source === "txt_attachment"
+        ? null : source ?? null;
       baseRow.icon_hint = row.iconHint ?? resolveReceiptIconHint(null, row.category);
       const signals = sanitizeResolvableSignals(row.resolvableSignals);
       if (signals.length) baseRow.resolvable_signals = signals;
@@ -392,6 +408,7 @@ function requiresV3Snapshot(items: readonly ReceiptListItem[]): boolean {
     Boolean(item.line_items?.length) ||
     item.extraction_tier != null ||
     item.amount_provenance != null ||
+    item.owner_settlement != null ||
     Boolean(item.resolvable_signals?.length) ||
     item.enrichment_state != null,
   );
@@ -425,10 +442,11 @@ export function receiptSnapshotRows(snapshot: ReceiptSnapshot): RecentReceiptRow
       amount: r.amount === null ? null : Number(r.amount), amountDecimal: r.amount, currency: r.currency,
       lineItems: r.line_items ?? [], extractionTier: r.extraction_tier ?? null, amountProvenance: r.amount_provenance ?? null,
       resolvableSignals: r.resolvable_signals ?? [], enrichmentState: r.enrichment_state ?? "none",
-      // The saved events still carry each source's own amount and status, which is all these two need.
+      // Preserve the source of the display price independently from settlement.
       amountSourceKey: r.amount === null || !r.currency ? null
         : (r.events.find(e => e.status === "paid" && e.amount === r.amount && e.currency === r.currency) ?? r.events.find(e => e.amount === r.amount && e.currency === r.currency))?.ref ?? null,
-      paymentConfirmed: r.events.some(e => e.status === "paid"),
+      ...groupSettlement(validated.coverage.source === "gmail_live" ?
+        r.events.filter(e => !unavailableRefs.has(e.ref)) : [], r),
       searchText: [r.merchant, r.category, r.status, r.recurrence, r.document_kind, r.attention_state, r.attention_reason, ...r.events.flatMap(e => [e.status, e.document_kind]), ...r.identifiers.map(i => i.value)].filter(Boolean).join(" "),
       secondaryText: allUnavailable ? "Source unavailable · " + secondaryText : secondaryText, secondaryDetail: r.display_kind === "merchant" && r.category !== "Other" && r.category !== "Uncategorized" ? r.category : null,
       secondaryMeta: secondaryText, sourceReceiptIds: r.events.map((_, j) => j), sourceReceiptKeys: r.events.map(e => e.ref), identifiers: r.identifiers,

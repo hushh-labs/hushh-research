@@ -242,9 +242,102 @@ export function directMessageNotificationTapTarget(
   return ROUTES.ONE_MESSAGES;
 }
 
+const VALID_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const PROACTIVE_SUBAGENT_ROUTES: Record<string, string> = {
+  one: ROUTES.HOME,
+  connect: "/one/connect?tab=circles",
+  mail: "/one/email",
+  calendar: "/one/calendar",
+  finance: "/one/finance",
+  location: "/one/location",
+  files: "/one/files",
+  memory: "/one/profile/world-model",
+  wallet: "/one/wallet",
+  consent: "/one/consent",
+  career: "/one/career",
+  scheduled: "/one/tasks",
+  referrals: "/one/referrals",
+};
+
+/** Strictly allowlisted 1-tap subagent & proactive brief routing (never trusts arbitrary URLs). */
+export function omnichannelSubagentTapTarget(
+  data: Record<string, unknown> | undefined,
+): string | null {
+  const type = String(data?.type || "").trim().toLowerCase();
+  if (!type) return null;
+  if (type === "habit.morning_brief") return "/?brief=morning";
+  if (type === "winback.7d") return "/?brief=weekly_return";
+  if (type === "calendar.meeting_prep_15m") return "/one/calendar";
+  if (type === "location.checkin_expired") return "/one/location?action=ratings";
+  if (type === "wallet_card_request" || type === "wallet_card_shared" || type === "wallet_card_revoked") {
+    return "/one/wallet";
+  }
+  if (type === "kai_analysis_completed" || type === "portfolio_import_ready") {
+    return "/one/finance";
+  }
+  if (type === "world_model_ready") return "/one/profile/world-model";
+  if (type === "advisor_review_updated") return "/one/connect";
+  if (type === "career_resume_ready") return "/one/career";
+  if (type === "referral_joined" || type === "referral_milestone_reached") return "/one/referrals";
+  if (
+    type === "personal_agent_ready" ||
+    type === "personal_agent_updated" ||
+    type === "personal_agent_failed"
+  ) {
+    return ROUTES.HOME;
+  }
+  if (type === "location_access_request") {
+    const reqId = String(data?.request_id || "").trim();
+    return VALID_UUID_RE.test(reqId)
+      ? `/one/location?section=approvals&requestId=${encodeURIComponent(reqId)}`
+      : null;
+  }
+  if (
+    type === "location_circle_code_joined" ||
+    type === "location_circle_member_invite_accepted" ||
+    type === "location_circle_member_added"
+  ) {
+    const circleId = String(data?.circle_id || "").trim();
+    return VALID_UUID_RE.test(circleId)
+      ? `/one/location?view=people&action=circle-detail&circleId=${encodeURIComponent(circleId)}`
+      : "/one/location?view=people";
+  }
+  if (type.startsWith("habit.") || type.startsWith("winback.") || type.startsWith("checkpoint.")) {
+    const subagent = String(data?.subagent_key || "").trim().toLowerCase();
+    return PROACTIVE_SUBAGENT_ROUTES[subagent] ?? ROUTES.HOME;
+  }
+  return null;
+}
+
+function reportNotificationClickedBestEffort(data: Record<string, unknown> | undefined): void {
+  if (!data || !lastKnownSession?.idToken) return;
+  const notificationType = String(data.type || "").trim();
+  if (!notificationType) return;
+  const payload = {
+    delivery_id: typeof data.delivery_id === "string" ? data.delivery_id : undefined,
+    outbox_id: typeof data.outbox_id === "string" ? data.outbox_id : undefined,
+    dedup_key: typeof data.dedup_key === "string" ? data.dedup_key : undefined,
+    notification_type: notificationType,
+    subagent_key: typeof data.subagent_key === "string" ? data.subagent_key : undefined,
+    platform: Capacitor.isNativePlatform() ? Capacitor.getPlatform() : "web",
+  };
+  void ApiService.apiFetch("/api/notifications/clicked", {
+    method: "POST",
+    keepalive: true,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${lastKnownSession.idToken}`,
+    },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
 export function buildNotificationTapTarget(
   data: Record<string, unknown> | undefined,
 ): string {
+  const scheduledRunTarget = scheduledRunNotificationTarget(data);
+  if (scheduledRunTarget) return scheduledRunTarget;
   const followupTarget = calendarFollowupNotificationTapTarget(data);
   if (followupTarget) return followupTarget;
   const circleTarget = circleChatNotificationTarget(data);
@@ -255,14 +348,14 @@ export function buildNotificationTapTarget(
   if (oneReplyTarget) return oneReplyTarget;
   const answerTarget = informationRequestAnswerTapTarget(data);
   if (answerTarget) return answerTarget;
-  // "One has something for you": native only, like one_reply, so the web
-  // worker's `notificationTapTarget` deliberately has no case for it.
   const feedAttentionTarget = feedAttentionTapTarget(data);
   if (feedAttentionTarget) return feedAttentionTarget;
   const locationTarget = incomingLocationShareTarget(data);
   if (locationTarget) return locationTarget;
   const documentShareTarget = documentShareNotificationTapTarget(data);
   if (documentShareTarget) return documentShareTarget;
+  const subagentTarget = omnichannelSubagentTapTarget(data);
+  if (subagentTarget) return subagentTarget;
   if (
     String(data?.type || "")
       .trim()
@@ -289,14 +382,20 @@ function resolveNotificationClickTarget(
   if (followupTarget) return followupTarget;
   const circleTarget = circleChatNotificationTarget(data);
   if (circleTarget) return circleTarget;
-  // Older workers send a Feed URL but retain the original typed payload.
-  // Only this known event family may bypass the existing Feed URL boundary.
   const directMessageTarget = directMessageNotificationTapTarget(data);
   if (directMessageTarget) return directMessageTarget;
+  const oneReplyTarget = oneReplyNotificationTapTarget(data);
+  if (oneReplyTarget) return oneReplyTarget;
+  const answerTarget = informationRequestAnswerTapTarget(data);
+  if (answerTarget) return answerTarget;
+  const feedAttentionTarget = feedAttentionTapTarget(data);
+  if (feedAttentionTarget) return feedAttentionTarget;
   const locationTarget = incomingLocationShareTarget(data);
   if (locationTarget) return locationTarget;
   const documentShareTarget = documentShareNotificationTapTarget(data);
   if (documentShareTarget) return documentShareTarget;
+  const subagentTarget = omnichannelSubagentTapTarget(data);
+  if (subagentTarget) return subagentTarget;
   const href = typeof value === "string" ? value.trim() : "";
   if (!href || /[\r\n]/.test(href)) return ROUTES.ONE_FEED;
   try {
@@ -424,6 +523,32 @@ function generateBrowserFid(): string {
   return output.slice(0, 22);
 }
 
+const WEB_PUSH_SW_TIMEOUT_MS = 8_000;
+const WEB_PUSH_STEP_TIMEOUT_MS = 10_000;
+
+function withStepTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(message));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function waitForWebPushRegistrationActive(registration: ServiceWorkerRegistration): Promise<void> {
+  if (registration.active) return;
+  await withStepTimeout(navigator.serviceWorker.ready, WEB_PUSH_SW_TIMEOUT_MS, "service_worker_ready_timeout");
+}
+
 function browserFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -449,15 +574,23 @@ async function ensureBrowserPushSubscription(
   registration: ServiceWorkerRegistration,
   publicKey: string,
 ): Promise<PushSubscription> {
-  const existingSubscription = await registration.pushManager.getSubscription();
+  const existingSubscription = await withStepTimeout(
+    registration.pushManager.getSubscription(),
+    WEB_PUSH_STEP_TIMEOUT_MS,
+    "push_subscription_read_timeout",
+  );
   if (existingSubscription) {
     return existingSubscription;
   }
 
-  return registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: base64UrlToArrayBuffer(publicKey),
-  });
+  return withStepTimeout(
+    registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64UrlToArrayBuffer(publicKey),
+    }),
+    WEB_PUSH_STEP_TIMEOUT_MS,
+    "push_subscription_timeout",
+  );
 }
 
 type ManualInstallationsAuth = {
@@ -722,6 +855,7 @@ function setupWebServiceWorkerBridge(): void {
     }
     if (message?.type === "hushh:fcm_notification_clicked") {
       smsAlarmAcknowledgements.acknowledge(message.data, lastKnownSession?.userId);
+      reportNotificationClickedBestEffort(message.data);
       dispatchFeedStateChanged("action");
       requestInternalAppNavigation({
         href: resolveNotificationClickTarget(message.url, message.data),
@@ -858,6 +992,10 @@ async function initializeNativeFCM(
     const { token } = await nativeTokenAfterDeletion(FirebaseMessaging);
     if (!isCurrent()) return { status: "unsupported", detail: "notification_session_changed" };
     console.log("[FCM] Got push token");
+
+    // Decouple cold-start tap routing from the backend token registration HTTP round-trip
+    // so tapping a notification from a killed iOS/Android app routes on Frame 1.
+    if (isCurrent()) void flushChatTaps();
 
     // Step 3: Register token with backend
     const platform = Capacitor.getPlatform() as "ios" | "android" | "web";
@@ -998,11 +1136,13 @@ async function initializeWebFCM(
       return { status: "unsupported", detail: "service_worker_unsupported" };
     }
 
-    const registration = await navigator.serviceWorker.register(
-      FIREBASE_MESSAGING_SW_PATH,
+    const registration = await withStepTimeout(
+      navigator.serviceWorker.register(FIREBASE_MESSAGING_SW_PATH),
+      WEB_PUSH_SW_TIMEOUT_MS,
+      "service_worker_register_timeout",
     );
     console.log("[FCM] Service worker registered:", registration.scope);
-    await navigator.serviceWorker.ready;
+    await waitForWebPushRegistrationActive(registration);
     console.log("[FCM] Service worker ready:", registration.scope);
 
     const messaging = getMessaging(app);
@@ -1015,7 +1155,11 @@ async function initializeWebFCM(
         : {
             serviceWorkerRegistration: registration,
           };
-      return getToken(messaging, options);
+      return withStepTimeout(
+        getToken(messaging, options),
+        WEB_PUSH_STEP_TIMEOUT_MS,
+        "fcm_get_token_timeout",
+      );
     };
 
     let token: string | null = null;
@@ -1309,6 +1453,7 @@ function setupNativeListeners(): Promise<void> {
               actionId === IOS_DEFAULT_NOTIFICATION_ACTION ||
               actionId === ""
             ) {
+              reportNotificationClickedBestEffort(data);
               dispatchFeedStateChanged("action");
               requestInternalAppNavigation({
                 href: buildNotificationTapTarget(data),

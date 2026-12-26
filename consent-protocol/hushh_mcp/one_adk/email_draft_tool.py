@@ -9,14 +9,42 @@ stays a short sequence of authority checks.
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Sequence
 from typing import Any
 
+from hushh_mcp.one_adk.email_draft_choices import CHOICES_TAIL, RecipientPick
 from hushh_mcp.one_adk.email_draft_readiness import gmail_send_readiness
 from hushh_mcp.one_adk.email_draft_recipients import (
+    LOOKUP_UNAVAILABLE,
     MAX_RECIPIENT_FIELD_LENGTH,
     resolve_draft_recipients,
 )
+from hushh_mcp.one_adk.email_recipient_offer import (
+    close_offer,
+    draft_names,
+    number_choices,
+    offered_source,
+    offers_choices,
+    open_offer,
+    settled_names,
+    take_choices,
+    taken_addresses,
+    use_settled,
+    without_addresses,
+)
 from hushh_mcp.one_adk.mail_instruction import draft_opened_message, needs_draft_addresses
+from hushh_mcp.one_adk.pending_email_draft import STATE_PENDING_EMAIL_DRAFT
+from hushh_mcp.one_adk.people_context import reach, settled_people
+from hushh_mcp.one_adk.people_offers import note_people, offer_cards
+from hushh_mcp.one_adk.person_lookup import (
+    PLAIN_REPLY,
+    PersonLookup,
+    active_connections,
+    lookup_people,
+)
+from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +58,20 @@ _FIELD_LIMITS = {
     "cc_names": 512,
     "recipient_choices": MAX_RECIPIENT_FIELD_LENGTH,
 }
+# Refusals about who a name means. The rest are about a malformed field.
+_PERSON_REFUSALS = frozenset(
+    {
+        "recipient_choice_needed",
+        "recipient_not_found",
+        "recipient_email_unavailable",
+        "recipient_lookup_unavailable",
+    }
+)
+_PICK_BY_NUMBER = (
+    "Show each choice with its number. When the owner answers, call again with the same fields "
+    "and the numbers they took in recipient_choices, comma-separated. That settles it: never "
+    "ask for the full address of someone with a number. "
+)
 _DRIVE_FILE_ID_LIMIT = 256
 _RECIPIENT_FIELDS = ("to", "cc", "bcc", "recipient_names", "cc_names", "recipient_choices")
 _NAME_FIELDS = ("recipient_names", "cc_names", "recipient_choices")
@@ -59,7 +101,173 @@ def draft_field_refusal(fields: dict[str, Any], drive_file_id: Any) -> dict[str,
     return None
 
 
-async def draft_envelope(user_id: str, fields: dict[str, str], state: Any) -> dict[str, Any]:
+async def with_people(
+    user_id: str,
+    envelope: dict[str, Any],
+    names: list[str],
+    *,
+    directory_names: list[str],
+    context: Any = None,
+    fields: dict[str, str] | None = None,
+    look: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Add every named person's status to a refusal, which names only the first problem.
+
+    With the chat's ``context`` and the call's ``fields``, every choice also gets a number
+    the owner can answer with. ``look`` holds the rest of ``people_context.reach``.
+    """
+    look = look or {}
+    if envelope.get("status") not in _PERSON_REFUSALS or not names:
+        return envelope
+    if fields is None or not offers_choices(context):
+        people = await lookup_people(user_id, names, directory_names=directory_names, **look)
+        views, how = [without_addresses(person) for person in people], ""
+    else:
+        settled = settled_names(context, user_id)
+        rows = await active_connections(user_id)
+        waiting = [name for name in names if normalize_spoken_name(name) not in settled]
+        people = await lookup_people(
+            user_id, waiting, directory_names=directory_names, rows=rows, **look
+        )
+        note_people(context, user_id, people)
+        views, numbered = number_choices(context, user_id, rows or [], people, fields)
+        views += [{"name": n, "status": "settled"} for n in names if n not in waiting]
+        how = _PICK_BY_NUMBER if numbered else ""
+        if numbered:
+            message = str(envelope["message"]).removesuffix(CHOICES_TAIL)
+            if normalize_spoken_name(str(envelope.get("name") or "")) in numbered:
+                message = f"Several people match {envelope['name']}. Ask which one they mean."
+            envelope = {k: v for k, v in envelope.items() if k != "choices"} | {"message": message}
+    result = {
+        **envelope,
+        "people": views,
+        "next_step": (
+            "Cover everyone in people at once, numbering any choices. Someone on Hussh but not "
+            "connected needs a connection request or an email address from the owner. "
+            f"{how}{PLAIN_REPLY}"
+        ),
+    }
+    return result if context is None else offer_cards(context, user_id, result, resume=True)
+
+
+def _confirmed_addresses(context: Any, user_id: str, rows: list[dict[str, Any]]) -> set[str]:
+    """Addresses the owner typed, was already shown in this chat, or has a connection with."""
+    from hushh_mcp.agents.calendar.participant_intake import typed_addresses
+    from hushh_mcp.agents.calendar.request_scope import (
+        _extract_user_content_text,
+        current_user_messages,
+    )
+
+    turn = str(getattr(context, "invocation_id", "") or "")
+    events = getattr(getattr(context, "session", None), "events", None) or []
+    # An earlier reply counts because the owner answered after reading it. This turn's own
+    # tool results and replies never do.
+    texts = [
+        _extract_user_content_text(getattr(event, "content", None))
+        for event in events
+        if str(getattr(event, "invocation_id", "") or "") != turn
+    ]
+    texts += current_user_messages(context)
+    texts.append(str(resolve_request_secret(context.state.get(STATE_PENDING_EMAIL_DRAFT)) or ""))
+    confirmed = {address.casefold() for text in texts for address in typed_addresses(text or "")}
+    confirmed |= {str(row.get("email") or "").casefold() for row in rows}
+    return confirmed | {
+        one["email"].casefold() for one in settled_people(context, user_id).values()
+    }
+
+
+def _unconfirmed(fields: dict[str, str], confirmed: set[str]) -> dict[str, tuple[str, str]]:
+    """Addresses One supplied by itself, each with a name to ask about and its field."""
+    from hushh_mcp.agents.calendar.participant_intake import typed_addresses
+
+    return {
+        address: (" ".join(re.findall(r"[^\W\d_]+", address.split("@")[0])) or "this person", role)
+        for role in ("to", "cc", "bcc")
+        for address in typed_addresses(fields[role])
+        if address.casefold() not in confirmed
+    }
+
+
+def _ask_first(
+    context: Any,
+    user_id: str,
+    rows: list[dict[str, Any]],
+    fields: dict[str, str],
+    found: dict[str, tuple[str, str]],
+) -> dict[str, Any]:
+    """Offer the addresses One found by itself. The owner takes one before a draft opens."""
+    logger.info("one.email_draft.recipients outcome=unconfirmed")
+    people = [
+        PersonLookup(
+            name,
+            "address_from_history",
+            history=(
+                {
+                    "name": name,
+                    "email": address,
+                    "source": offered_source(context, user_id, address),
+                },
+            ),
+        )
+        for address, (name, _role) in found.items()
+    ]
+    roles = {normalize_spoken_name(name): role for name, role in found.values()}
+    views, _ = number_choices(context, user_id, rows, people, fields, roles)
+    return {
+        "status": "recipient_choice_needed",
+        "message": "The owner has not chosen the address found for "
+        f"{', '.join(name for name, _role in found.values())}.",
+        "people": views,
+        "next_step": f"Ask in one short question whether to use it. {_PICK_BY_NUMBER}{PLAIN_REPLY}",
+    }
+
+
+async def resolve_draft(
+    user_id: str, fields: dict[str, str], context: Any, *, own_address: str = ""
+) -> dict[str, Any]:
+    """The resolved envelope for this chat, or everything One still has to ask about.
+
+    ``own_address`` is the owner's own mailbox, when the server filled it in. It confirms
+    that one address and nobody else's.
+    """
+    picks: list[RecipientPick] = []
+    numbered = offers_choices(context) and not needs_draft_addresses(context.state.get)
+    if numbered:
+        rows: list[dict[str, Any]] = []
+        settled = settled_people(context, user_id)
+        addressed = any("@" in fields[role] for role in ("to", "cc", "bcc"))
+        if open_offer(context, user_id) or settled or addressed:
+            read = await active_connections(user_id)
+            if read is None and open_offer(context, user_id):
+                return dict(LOOKUP_UNAVAILABLE)
+            rows = read or []
+        if open_offer(context, user_id):
+            fields, picks = take_choices(context, user_id, rows, fields)
+        connected = {str(row.get("email") or "").casefold() for row in rows}
+        fields = use_settled(fields, settled, connected)
+        confirmed = _confirmed_addresses(context, user_id, rows) | {own_address.casefold()}
+        # What the owner took just now counts for this draft, and a contact's address only here.
+        confirmed |= taken_addresses(context, user_id)
+        if addressed and (found := _unconfirmed(fields, confirmed)):
+            return _ask_first(context, user_id, rows, fields, found)
+    envelope = await draft_envelope(user_id, fields, context.state, picks)
+    if envelope.get("status") == "ok":
+        if numbered:
+            close_offer(context)
+        return envelope
+    names = draft_names(fields)
+    look = reach(context, user_id, names)
+    allowed = look.pop("directory_names")
+    if not numbered:
+        return await with_people(user_id, envelope, names, directory_names=allowed, look=look)
+    return await with_people(
+        user_id, envelope, names, directory_names=allowed, context=context, fields=fields, look=look
+    )
+
+
+async def draft_envelope(
+    user_id: str, fields: dict[str, str], state: Any, picks: Sequence[RecipientPick] = ()
+) -> dict[str, Any]:
     """The resolved envelope, or a refusal whose message names One's next step.
 
     An app before draft contract 2 shows the call's own To, Cc and Bcc, never the
@@ -71,7 +279,9 @@ async def draft_envelope(user_id: str, fields: dict[str, str], state: Any) -> di
     if legacy and any(fields[name].strip() for name in _NAME_FIELDS):
         logger.info("one.email_draft.recipients outcome=legacy_names")
         return dict(_ADDRESS_REQUIRED)
-    envelope = await resolve_draft_recipients(user_id, **{k: fields[k] for k in _RECIPIENT_FIELDS})
+    envelope = await resolve_draft_recipients(
+        user_id, **{k: fields[k] for k in _RECIPIENT_FIELDS}, picks=picks
+    )
     if legacy and envelope.get("status") == "ok" and envelope.get("recipients"):
         logger.info("one.email_draft.recipients outcome=legacy_names")
         return dict(_ADDRESS_REQUIRED)
@@ -102,4 +312,11 @@ async def draft_opened_result(
     }
 
 
-__all__ = ["draft_envelope", "draft_field_refusal", "draft_opened_result"]
+__all__ = [
+    "draft_envelope",
+    "draft_field_refusal",
+    "draft_names",
+    "draft_opened_result",
+    "resolve_draft",
+    "with_people",
+]

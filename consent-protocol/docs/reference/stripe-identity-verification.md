@@ -8,12 +8,12 @@ appears on the signed-in owner’s profile and uses the backend verification sta
 The Firebase-authenticated session endpoint returns a short-lived Stripe URL.
 It derives the owner from the bearer token and reuses the current eligible
 session. The return URL comes from `APP_FRONTEND_ORIGIN`. A return to the app
-refreshes status. It does not change verification state.
+refreshes status. Stripe's result authorizes every verification state change.
 
 | Backend route | Purpose |
 | --- | --- |
 | `POST /api/one/identity-verification/session` | Create or resume the owner’s hosted verification session |
-| `GET /api/one/identity-verification/status` | Read owner status, a bounded retry code, and verification time |
+| `GET /api/one/identity-verification/status` | Read owner status, a bounded retry code, and verification time. UAT retrieves the bound session from Stripe before returning. |
 | `POST /api/one/identity-verification/webhook` | Verify the Stripe signature and reconcile the bound session |
 
 The backend keeps only the owner’s current session reference, mode, state,
@@ -26,22 +26,22 @@ Stripe-side redaction is an operator action before local reference erasure.
 
 Enable the backend with `STRIPE_IDENTITY_ENABLED=true`, an Identity-capable
 `STRIPE_IDENTITY_SECRET_KEY`, and the endpoint-specific
-`STRIPE_IDENTITY_WEBHOOK_SECRET`. Development and UAT use test keys. Production requires live keys. Register the webhook on the backend for
+`STRIPE_IDENTITY_WEBHOOK_SECRET`. Development uses test keys. Production requires live keys. For webhook-backed environments, register the endpoint for
 `identity.verification_session.processing`, `verified`, `requires_input`,
 `canceled`, and `redacted` (the latter four use the same event prefix).
 The frontend roster entry is available in development and UAT. Production
-hides it. The shared UAT API reads the two dedicated secrets from the UAT
-project using its runtime service account. Provisioning both enables Identity
-on that service unless `STRIPE_IDENTITY_ENABLED=false` is set explicitly.
-Use a single Stripe sandbox for the test API key and the webhook at
-`https://api.uat.hushh.ai/api/one/identity-verification/webhook`.
-Grant the shared UAT runtime service account access to those two secrets.
-Test the Stripe return, webhook and verified badge in UAT, including the
-native return before claiming native acceptance.
+hides it.
 
-The UAT Test KYC panel uses synthetic steps and a separately labelled demo
-badge. Demo results are kept in the signed-in browser tab and never sent to
-the backend or stored as verification results.
+The shared UAT API uses the restricted live key stored as
+`STRIPE_IDENTITY_UAT_LIVE_SECRET_KEY` in the UAT project. Grant the runtime
+service account access to that secret. Set `STRIPE_IDENTITY_ENABLED=false`
+to disable KYC. The hosted return uses `https://uat.one.hussh.ai`.
+
+UAT fetches results for the signed-in owner's bound session on return and
+on subsequent status checks. This keeps the shared Stripe account's other
+Identity flows out of UAT. A prior sandbox result is replaced when the
+owner starts a live session. Confirm the Stripe return and verified badge
+with a signed-in live test, including the native return for native acceptance.
 
 The provider integration adapts the [MIT Stripe Python redirect sample](https://github.com/stripe-samples/identity/blob/main/redirect/server/python/server.py).
 The [upstream license notice](../../hushh_mcp/services/stripe_identity_sample.LICENSE.txt)

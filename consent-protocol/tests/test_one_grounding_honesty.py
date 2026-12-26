@@ -233,3 +233,90 @@ def test_portfolio_upload_offer_requires_a_signed_in_chat_and_restores_as_a_rece
         "content": {**result["structured"], "historical": True},
     }
     assert finance_card_history_descriptor(part("private.csv")) is None
+
+
+def test_unlocked_single_memory_empty_turn_does_not_claim_vault_locked() -> None:
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+
+    out = _one_runtime_instruction(
+        _Ctx(
+            {
+                STATE_EXECUTION_SURFACE: "typed_chat",
+                STATE_SINGLE_MEMORY: True,
+                STATE_PKM_CONTEXT: "",
+                "hussh:consent_token": "req_secret_token",
+            }
+        )
+    )
+    assert _ABSENCE_MARKER in out
+    assert "vault is unlocked" in out
+    assert "do not tell them their vault needs to be unlocked" in out
+    assert "nothing is saved in their memory yet" not in out
+    assert "No saved memory entries were supplied" in out
+
+
+def test_locked_single_memory_turn_without_consent_token_keeps_generic_absence() -> None:
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+
+    out = _one_runtime_instruction(
+        _Ctx(
+            {
+                STATE_EXECUTION_SURFACE: "typed_chat",
+                STATE_SINGLE_MEMORY: True,
+                STATE_PKM_CONTEXT: "",
+            }
+        )
+    )
+    assert _ABSENCE_MARKER in out
+    assert "vault is unlocked" not in out
+
+
+def test_explicit_grounding_reason_wins_over_unlocked_empty_memory_default() -> None:
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+
+    out = _one_runtime_instruction(
+        _Ctx(
+            {
+                STATE_EXECUTION_SURFACE: "typed_chat",
+                STATE_SINGLE_MEMORY: True,
+                STATE_PKM_CONTEXT: "",
+                "hussh:consent_token": "req_secret_token",
+                STATE_GROUNDING_REASON: "vault unlock expired",
+            }
+        )
+    )
+    assert _ABSENCE_MARKER in out
+    assert "(vault unlock expired)" in out
+    assert "vault is unlocked" not in out
+
+
+def test_single_memory_rule_guides_background_delete_without_erroring_tools() -> None:
+    from hushh_mcp.one_adk.prompt_kernel import SINGLE_MEMORY_GROUNDING_RULE
+
+    assert "requests to forget or delete a fact from memory are also removed and fenced" in (
+        SINGLE_MEMORY_GROUNDING_RULE
+    )
+    assert "without calling optimize_personal_memory or propose_core_file_edit" in (
+        SINGLE_MEMORY_GROUNDING_RULE
+    )
+    assert "without claiming you cannot delete facts from chat" in SINGLE_MEMORY_GROUNDING_RULE
+
+
+def test_one_never_reports_a_removal_as_done_before_it_is_stored() -> None:
+    """#11473: the removal runs after the reply, so the reply cannot say it is finished."""
+    from hushh_mcp.one_adk.prompt_kernel import SINGLE_MEMORY_GROUNDING_RULE
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    playbook = next(
+        skill.instructions
+        for skill in load_one_domain_skills()
+        if skill.name == "vault-memory-and-secrets"
+    )
+    for text in (SINGLE_MEMORY_GROUNDING_RULE, playbook):
+        assert "Forgotten:" not in text
+        assert "what was forgotten" not in text
+        assert "what is being removed" in text
+        assert "already removed" in text

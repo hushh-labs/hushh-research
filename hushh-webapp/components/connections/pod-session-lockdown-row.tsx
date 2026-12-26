@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SettingsRow } from "@/components/profile/settings-ui";
 import { Switch } from "@/components/ui/switch";
 import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
 } from "@/lib/auth/session-owner";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   canManagePodBackgroundConfig,
   readPodBackgroundConfig,
@@ -23,7 +23,7 @@ export function PodSessionLockdownControl({
 }) {
   const [available, setAvailable] = useState(false);
   const [lockedDown, setLockedDown] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     if (!canManagePodBackgroundConfig()) {
@@ -51,43 +51,49 @@ export function PodSessionLockdownControl({
 
   if (!available) return null;
 
-  const toggle = async (next: boolean) => {
-    if (busy) return;
+  const toggleBackgroundWork = async (workInBackground: boolean) => {
     const owner = snapshotValidatedAuthSessionOwner();
     const isCurrent = () => !owner || isValidatedAuthSessionOwnerCurrent(owner);
     if (!isCurrent()) return;
 
-    setBusy(true);
+    const nextLockedDown = !workInBackground;
+    const previousLockedDown = lockedDown;
+    const seq = ++requestSeqRef.current;
+
+    // Law 1: 0ms optimistic flip without disabling the Switch or showing a loading toast.
+    setLockedDown(nextLockedDown);
+
     try {
-      const updated = await setPodSessionOnlyLockdown(next, { isCurrent });
-      if (isCurrent()) {
+      const updated = await setPodSessionOnlyLockdown(nextLockedDown, {
+        isCurrent,
+      });
+      if (isCurrent() && requestSeqRef.current === seq) {
         setLockedDown(updated.sessionOnlyLockdown);
       }
     } catch {
-      if (isCurrent()) {
-        morphyToast.error("Could not update background wake settings. Try again.");
+      if (isCurrent() && requestSeqRef.current === seq) {
+        setLockedDown(previousLockedDown);
+        morphyToast.error("Could not update background work setting. Try again.");
       }
-    } finally {
-      if (isCurrent()) setBusy(false);
     }
   };
 
-  const statusDescription = lockedDown
-    ? "Paused · One runs only while your app is open."
-    : "Off · One quietly prepares drafts and memory updates while you are away.";
+  const workInBackground = !lockedDown;
+  const statusDescription = workInBackground
+    ? "On · One finishes tasks, drafts, and memory updates while you are away."
+    : "Off · One works only while you have the app open.";
 
   if (asSettingsRow) {
     return (
       <SettingsRow
         testId={testId}
-        title="Session-only lockdown"
+        title="Work in the background"
         description={statusDescription}
         trailing={
           <Switch
-            aria-label="Session-only lockdown"
-            checked={lockedDown}
-            disabled={busy}
-            onCheckedChange={(checked) => void toggle(checked)}
+            aria-label="Work in the background"
+            checked={workInBackground}
+            onCheckedChange={(checked) => void toggleBackgroundWork(checked)}
           />
         }
       />
@@ -100,14 +106,17 @@ export function PodSessionLockdownControl({
       className="flex items-center justify-between gap-3 rounded-xl border border-[var(--app-border)] bg-black/[0.02] p-3 dark:bg-white/[0.03]"
     >
       <div className="min-w-0 space-y-0.5">
-        <p className="text-xs font-semibold text-foreground">Session-only lockdown</p>
-        <p className="text-xs text-[var(--app-text-secondary)]">{statusDescription}</p>
+        <p className="text-xs font-semibold text-foreground">
+          Work in the background
+        </p>
+        <p className="text-xs text-[var(--app-text-secondary)]">
+          {statusDescription}
+        </p>
       </div>
       <Switch
-        aria-label="Session-only lockdown"
-        checked={lockedDown}
-        disabled={busy}
-        onCheckedChange={(checked) => void toggle(checked)}
+        aria-label="Work in the background"
+        checked={workInBackground}
+        onCheckedChange={(checked) => void toggleBackgroundWork(checked)}
       />
     </div>
   );

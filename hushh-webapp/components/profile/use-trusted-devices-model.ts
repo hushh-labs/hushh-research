@@ -1,6 +1,7 @@
 "use client";
 
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { PUPPY_MODEL_COMMAND, puppyCatalogMessage } from "@/lib/agent/puppy-turn-copy";
+import { puppyConnectCommand } from "@/lib/services/puppy-one-service";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
 import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
@@ -15,7 +16,7 @@ import { nativePrivacyObservation } from "@/lib/capacitor/session-privacy";
 import { puppyAccessError } from "@/lib/trusted-device/puppy-access-error";
 import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
-import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { CACHE_KEYS, CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { readCurrentBrowserSubjectId } from "@/lib/services/owner-pod-endpoint";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { DeviceSyncFields } from "@/lib/trusted-device/sync-display";
@@ -30,8 +31,11 @@ export interface TrustedDevice extends DeviceSyncFields {
 const UNLINK_WARNING = "Stops new account access. Pod access and device sealing still need confirmation. Reconnecting requires approving this device again.";
 export { UNLINK_WARNING };
 let nextReadScope = 0;
-const environment = resolveAppEnvironment();
-export const PUPPY_SETUP = `On your Mac, run /hussh-one connect ${environment === "development" ? "dev" : environment} in Hermes. Approve this account and start the local Puppy relay. Refresh devices, then enable Puppy to send model requests to your Mac.`;
+export const PUPPY_SETUP = [
+  `1. Install Puppy One on your Mac. Start your local model server and run ${PUPPY_MODEL_COMMAND} to choose a model.`,
+  `2. In Hermes, run ${puppyConnectCommand()}. Approve the link in your browser and keep the Puppy relay running on your Mac.`,
+  "3. Refresh devices. Turn on Enable Puppy for your Mac, then tap Test model. Linking alone does not give One access to your model.",
+].join("\n");
 
 function createReadScope(ownerId: string | null, epoch: number, enabled: boolean, authGeneration: number | undefined,
   ..._credentials: unknown[]) {
@@ -73,6 +77,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
   const resource = useStaleResource<TrustedDevice[]>({
     cacheKey, enabled: !!ownerId && enabled, requestScope: `${visit}:${scope.request}`, resourceLabel: "trusted-devices",
     retainOnInvalidate: true,
+    cacheTtlMs: CACHE_TTL.MEDIUM,
     load: async () => {
       if (!current()) throw new Error("Devices unavailable.");
       const read = ++scope.readStarted;
@@ -135,11 +140,12 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     try {
       const result = await whileNotAborted(ApiService.testPuppyRelay(id, vaultOwnerToken, deadline.signal, canAct), deadline.signal);
       if (canAct()) patch({ puppyNotice: result === "ready" ? "Your Mac answered the test. Open Puppy to chat."
+        : result === "no-model" ? puppyCatalogMessage("no-model", "your Mac", false)
         : result === "busy" ? "Your Mac is busy. Try again when it finishes."
         : "No response from the local model. Check Hermes and try again." });
     } catch (error) {
       if (canAct()) patch({ puppyNotice: error instanceof Error && error.message === "LOCAL_MODEL_OVERLOADED"
-        ? "Your Mac is busy. Try again when it finishes." : "Couldn’t reach Puppy. Check that your Mac is awake and Hermes is running." });
+        ? "Your Mac is busy. Try again when it finishes." : "Couldn’t reach Puppy. Check that your Mac is awake, Hermes is running and a local model is selected." });
     } finally {
       deadline.clear();
       scope.probe = null;

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +22,7 @@ from hushh_mcp.hushh_adk.single_turn import FREE_JSON, build_single_turn_agent, 
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 
 _MANIFEST_PATH = Path(__file__).with_name("agent.yaml")
+logger = logging.getLogger(__name__)
 
 
 def _is_retryable_email_gene_error(error: Exception) -> bool:
@@ -237,6 +239,12 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
             ],
         },
         "status_evidence": {"type": "STRING", "nullable": True},
+        "payer_role": {
+            "type": "STRING",
+            "nullable": True,
+            "enum": ["owner_payer", "owner_payee", "unclear"],
+        },
+        "payer_evidence": {"type": "STRING", "nullable": True},
         "recurrence": {
             "type": "STRING",
             "enum": ["recurring", "one_time", "unknown"],
@@ -294,6 +302,8 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
         "category_evidence",
         "status",
         "status_evidence",
+        "payer_role",
+        "payer_evidence",
         "recurrence",
         "recurrence_evidence",
         "attention_state",
@@ -523,6 +533,16 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
+                    "commitment": {
+                        "type": "STRING",
+                        "enum": [
+                            "direct_request",
+                            "explicit_promise",
+                            "operational_blocker",
+                            "none",
+                        ],
+                    },
+                    "commitment_confidence": {"type": "STRING", "enum": ["high", "uncertain"]},
                     "kind": {"type": "STRING", "enum": ["reply", "follow_up"]},
                     "thread": _S,
                     "title": _S,
@@ -545,6 +565,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "term": _NS,
                     "delegated_event": _NS,
                     "reschedule_missed": {"type": "BOOLEAN"},
+                    "request_type": {
+                        "type": "STRING",
+                        "enum": ["meeting_request", "document_or_information", "other"],
+                    },
                     "requester": _S,
                     "summary": _NS,
                     "draft": _NS,
@@ -558,6 +582,8 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     },
                 },
                 "required": [
+                    "commitment",
+                    "commitment_confidence",
                     "kind",
                     "thread",
                     "title",
@@ -568,6 +594,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "term",
                     "delegated_event",
                     "reschedule_missed",
+                    "request_type",
                     "requester",
                     "summary",
                     "draft",
@@ -733,6 +760,8 @@ class ReceiptDeepResolutionOutput(BaseModel):
     line_items: list[ReceiptOcrLineItem] = Field(default_factory=list)
     status: str | None = None
     status_evidence: str | None = None
+    payer_role: Literal["owner_payer", "owner_payee", "unclear"] | None = None
+    payer_evidence: str | None = None
     short_detail: str | None = None
 
 
@@ -819,12 +848,19 @@ async def run_email_gene(
             if not retry_on_failure or attempt or not _is_retryable_email_gene_error(exc):
                 raise
             # Email genes are schema-only and have no tools or side effects, so
-            # replaying a transient provider failure is safe.
+            # replaying a transient provider failure is safe. Log only enum/class metadata.
+            logger.warning(
+                "email_gene.retry gene=%s attempt=%d error=%s",
+                gene_id,
+                attempt + 1,
+                type(exc).__name__,
+            )
             await asyncio.sleep(0.5)
     payload = result.model_dump(mode="json") if hasattr(result, "model_dump") else result
     if not isinstance(payload, dict):
         raise ValueError("Email gene returned a non-object payload")
-    return json.loads(json.dumps(payload, separators=(",", ":")))
+    normalized: dict[str, Any] = json.loads(json.dumps(payload, separators=(",", ":")))
+    return normalized
 
 
 __all__ = [

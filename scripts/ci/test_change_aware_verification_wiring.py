@@ -227,6 +227,8 @@ def test_manual_branch_changed_files_use_the_frozen_head_and_default_merge_base(
             GITHUB_SHA=head, CI_IMPACT_HEAD_SHA=head, CI_IMPACT_BASE_SHA="",
             GITHUB_REF="refs/heads/New_memory_architecutre", GITHUB_ENV=str(output),
             RUNNER_TEMP=str(temp / "runner"),
+            # CI sets this for the whole workflow; each case below states its own.
+            CI_UNIT_SELECTION="wide",
         )
 
         def run(**overrides: str) -> subprocess.CompletedProcess:
@@ -245,6 +247,19 @@ def test_manual_branch_changed_files_use_the_frozen_head_and_default_merge_base(
         expected = {"hushh-webapp/lib/vault/vault-context.tsx", "consent-protocol/api/routes/vault_routes.py"}
         assert set(changed.read_text().splitlines()) == expected
         assert run(CI_IMPACT_BASE_SHA=base).returncode == 0
+
+        # A pull request event can name an older dev than its merge commit holds.
+        git("checkout", "-q", "destination")
+        git("merge", "-q", "--no-ff", "-m", "merge", head)
+        merge = git("rev-parse", "HEAD")
+        dev_tip = git("rev-parse", "HEAD^1")
+        stale = {"CI_IMPACT_BASE_SHA": base, "CI_IMPACT_HEAD_SHA": merge, "GITHUB_SHA": merge}
+        assert run(**stale).returncode == 0
+        assert set(changed.read_text().splitlines()) == {*expected, "main-only.txt"}
+        assert run(**stale, CI_UNIT_SELECTION="dev-pull-request").returncode == 0
+        assert f"CI_IMPACT_BASE_SHA={dev_tip}\n" in output.read_text()
+        assert set(changed.read_text().splitlines()) == expected
+        git("checkout", "-q", "--detach", head)
         for overrides in ({"CI_IMPACT_HEAD_SHA": base}, {"GITHUB_SHA": base}):
             assert run(**overrides).returncode != 0
             assert not output.exists()

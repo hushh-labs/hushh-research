@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  pod: vi.fn(), prepare: vi.fn(), send: vi.fn(), privateRead: vi.fn(), review: vi.fn(), confirmWorkspace: vi.fn(), confirmRsvp: vi.fn(), releaseHold: vi.fn(), holds: vi.fn(), custody: vi.fn(),
+  accounts: vi.fn(), pod: vi.fn(), prepare: vi.fn(), send: vi.fn(), privateRead: vi.fn(), review: vi.fn(), confirmWorkspace: vi.fn(), confirmRsvp: vi.fn(), releaseHold: vi.fn(), holds: vi.fn(), custody: vi.fn(),
   order: [] as string[],
 }));
+vi.mock("@/lib/services/private-google-connections", () => ({ privateGoogleAccounts: mocks.accounts }));
 vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: mocks.custody }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.pod } }));
 vi.mock("@/lib/services/email-delivery-service", async importOriginal => ({
@@ -27,7 +28,7 @@ const opening = { start_at: "2030-10-15T11:00:00Z", end_at: "2030-10-15T11:30:00
 const event = { id: digest, calendar_id: "", title: "Design review", start: { dateTime: "2030-10-14T10:00:00Z" }, end: { dateTime: "2030-10-14T10:30:00Z" }, response_status: "needsAction", can_respond: true, conflicts: [] } as unknown as CalendarInvitation;
 const ctx = (custody: "private" | "shared" = "private"): ReplyContext => ({ event: custody === "shared" ? { ...event, id: "evt", calendar_id: "primary" } as CalendarInvitation : event, custody, zone: "UTC", ...window, accountId: "default", expectedAccountEmail: "me@example.test", getIdToken: async () => "token" });
 const plan = (over: Partial<EmailPlan> = {}): EmailPlan => ({
-  draft: { recipient: "maya@example.test", subject: "Unable to attend: Design review", body: "Hi Maya, I can't make it.", senderLabel: null },
+  draft: { recipient: "maya@example.test", subject: "Unable to attend: Design review", body: "Hi Maya, I can't make it.", senderLabel: "me@example.test" },
   reason: "I have another commitment.", opening: null, review: null, ...over,
 });
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -35,6 +36,7 @@ const declined = { calendar: "declined", email: "not_sent", calendar_error: null
 
 beforeEach(() => {
   vi.clearAllMocks(); mocks.order.length = 0;
+  mocks.accounts.mockResolvedValue([{ email: "me@example.test", isDefault: true, status: "connected", capabilities: { manage: true } }]);
   mocks.custody.mockResolvedValue(true);
   mocks.prepare.mockImplementation(async () => { mocks.order.push("prepare"); return { actionId: "gmod_" + "a".repeat(20), expiresAt: null }; });
   mocks.send.mockImplementation(async () => { mocks.order.push("send"); return { messageId: "m" }; });
@@ -42,6 +44,14 @@ beforeEach(() => {
 });
 
 describe("a private agent's email draft", () => {
+  it("keeps a proposal copy-only if the Calendar account has no matching sending grant", async () => {
+    mocks.accounts.mockResolvedValue([{ email: "other@example.test", isDefault: true, status: "connected", capabilities: { manage: true } }]);
+    await expect(draftEmail(ctx(), { reason: "Another meeting", opening })).rejects.toSatisfy(mailCannotSend);
+    expect(mocks.privateRead).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.pod).not.toHaveBeenCalled();
+  });
+
   it("is written by the agent from one line, for the organizer only, and sends nothing", async () => {
     mocks.privateRead.mockResolvedValue({ recipient: "maya@example.test", subject: "Another time for Design review", body: "Hi Maya", reason: "Another commitment." });
     const result = await draftEmail(ctx(), { reason: "  I have another commitment.  ", opening });
@@ -56,6 +66,14 @@ describe("a private agent's email draft", () => {
 });
 
 describe("a private agent's decline with an email", () => {
+  it("requires the reviewed sender to still match before any Calendar or Mail action", async () => {
+    mocks.accounts.mockResolvedValue([]);
+    await expect(sendEmailReply(ctx(), plan({ opening }), "Hi")).rejects.toSatisfy(mailCannotSend);
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.pod).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it("prepares the exact email first, then answers Calendar, then sends it", async () => {
     const result = await sendEmailReply(ctx(), plan(), "Hi Maya, I cannot make it, sorry.");
     expect(mocks.order).toEqual(["prepare", "actions/calendar/invitation-response", "send"]);

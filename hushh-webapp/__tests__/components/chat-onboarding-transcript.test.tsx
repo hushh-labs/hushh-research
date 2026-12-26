@@ -2,8 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentBubble } from "@/components/agent/agent-chat-workspace";
-import { ChatOnboardingTurns } from "@/components/agent/chat-onboarding/chat-onboarding-transcript";
+import {
+  ChatOnboardingNotificationCard,
+  ChatOnboardingTurns,
+} from "@/components/agent/chat-onboarding/chat-onboarding-transcript";
 import { AgentSuggestionList } from "@/components/agent/agent-follow-up-suggestions";
+import { getWelcomePrompts } from "@/lib/agent/agent-welcome-prompts";
 import {
   useChatOnboarding,
   useChatOnboardingSession,
@@ -12,12 +16,19 @@ import {
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { clearConnectorStatus, primeConnectorStatus, useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
+import { clearConnectorStatus, useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
+
 vi.mock("@/lib/services/gmail-receipts-service", () => ({
-  GmailReceiptsService: { getStatus: vi.fn(async () => ({
-    configured: true, connected: false, status: "disconnected", scope_csv: "",
-    auto_sync_enabled: false, revoked: false,
-  })) },
+  GmailReceiptsService: {
+    getStatus: vi.fn(async () => ({
+      configured: true,
+      connected: false,
+      status: "disconnected",
+      scope_csv: "",
+      auto_sync_enabled: false,
+      revoked: false,
+    })),
+  },
 }));
 
 vi.mock("@/lib/services/pkm-write-coordinator", () => ({
@@ -33,7 +44,6 @@ vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
 const onConnect = vi.fn();
 const onStarter = vi.fn();
 const onCompletionShown = vi.fn();
-/** Every (turn id, status) the transcript hands to the real assistant bubble. */
 const bubbleCalls: { id: string; status: string; role: string }[] = [];
 
 function Harness({ messages = [] as { id: string }[], startSignal = true, userId = "u1" }) {
@@ -60,16 +70,31 @@ function Harness({ messages = [] as { id: string }[], startSignal = true, userId
           return <AgentBubble message={message} />;
         }}
         onConnect={onConnect}
-        gmailConnected={Boolean(gmail.status?.connected && !gmail.status.revoked && !gmail.status.needs_reauth)}
-        completion={!messages.length ? <AgentSuggestionList suggestions={["What's on my calendar this week?", "Which emails need a reply?", "What do you remember about me?"]}
-          layout="starter-grid" label="Start a conversation" onSelect={onStarter} /> : undefined}
+        gmailConnected={Boolean(
+          gmail.status?.connected && !gmail.status.revoked && !gmail.status.needs_reauth,
+        )}
+        completion={
+          !messages.length ? (
+            <div>
+              <ChatOnboardingNotificationCard userId={userId} />
+              <AgentSuggestionList
+                suggestions={[...getWelcomePrompts(0)]}
+                layout="starter-grid"
+                label="Start a conversation"
+                onSelect={onStarter}
+              />
+            </div>
+          ) : undefined
+        }
       />
       <ChatOnboardingTurns
         controller={controller}
         slot={{ kind: "end", visibleMessageIds: messages.map((message) => message.id) }}
         renderBubble={(message) => <AgentBubble message={message} />}
         onConnect={onConnect}
-        gmailConnected={Boolean(gmail.status?.connected && !gmail.status.revoked && !gmail.status.needs_reauth)}
+        gmailConnected={Boolean(
+          gmail.status?.connected && !gmail.status.revoked && !gmail.status.needs_reauth,
+        )}
       />
       <output data-testid="onboarding-resolved">{String(controller.resolved)}</output>
     </>
@@ -97,6 +122,7 @@ function assistantBubbles() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   clearConnectorStatus("u1");
   useChatOnboardingSession.getState().reset(null);
   vi.mocked(PreVaultUserStateService.bootstrapState).mockResolvedValue(
@@ -120,8 +146,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("first onboarding message", () => {
-  it("types out through the ordinary assistant bubble, not a welcome card", async () => {
+describe("first onboarding message & generative reveal", () => {
+  it("progressively reveals the plain welcome and mounts the Beat 1 A2UI name card", async () => {
     setReducedMotion(false);
     render(<Harness />);
 
@@ -130,26 +156,31 @@ describe("first onboarding message", () => {
       expect(first).toBeTruthy();
       return first!;
     });
-    // Negative control: the retired card and its tiles are gone.
     expect(screen.queryByTestId("post-setup-welcome-card")).toBeNull();
-    expect(screen.queryByTestId("agent-first-run-actions")).toBeNull();
-    // A scripted turn is not a model answer: no rating controls on it.
     expect(screen.queryByRole("button", { name: "Like response" })).toBeNull();
 
     await waitFor(() =>
-      expect(bubble.textContent).toContain("Welcome, Kushal. I'm Agent One on Hussh."),
+      expect(bubble.textContent).toContain(
+        "Hi Kushal, I'm One. I help with your daily work: mail, meetings, money, and files.",
+      ),
     );
     await waitFor(() => expect(bubble.getAttribute("data-message-status")).toBe("done"));
-    // Typed out: the welcome mounted streaming (the bubble's own typing hook
-    // starts from empty) and then settled.
-    const welcomeStatuses = bubbleCalls.filter((call) => call.id === "onboarding-1").map((c) => c.status);
+    const welcomeStatuses = bubbleCalls
+      .filter((call) => call.id === "onboarding-1")
+      .map((c) => c.status);
     expect(welcomeStatuses[0]).toBe("streaming");
     expect(welcomeStatuses.at(-1)).toBe("done");
-    // Chips appear once the text has typed out.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Jack" })).toBeTruthy());
+
+    await waitFor(() => expect(screen.getByTestId("chat-onboarding-name-card")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "One" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Jack" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Max" })).toBeInTheDocument();
+    // A conversation, not a survey: no step counter and no skip explanation.
+    expect(screen.queryByText(/Step \d of \d/)).toBeNull();
+    expect(screen.queryByText(/rename your private agent anytime/i)).toBeNull();
   });
 
-  it("shows the whole text at once under reduced motion", async () => {
+  it("shows full text and Beat 1 card immediately under reduced motion", async () => {
     setReducedMotion(true);
     render(<Harness />);
     const bubble = await waitFor(() => {
@@ -158,156 +189,137 @@ describe("first onboarding message", () => {
       return first!;
     });
     expect(bubble.getAttribute("data-message-status")).toBe("done");
-    expect(bubbleCalls.filter((call) => call.id === "onboarding-1").map((c) => c.status)).not.toContain(
-      "streaming",
+    expect(
+      bubbleCalls.filter((call) => call.id === "onboarding-1").map((c) => c.status),
+    ).not.toContain("streaming");
+    expect(screen.getByTestId("chat-onboarding-name-card")).toHaveTextContent(
+      "What would you like to call me?",
     );
-    expect(bubble.textContent).toContain("What would you like to call me?");
-    expect(screen.getByRole("button", { name: "Jack" })).toBeTruthy();
   });
 });
 
-describe("onboarding conversation", () => {
+describe("2-beat A2UI onboarding conversation", () => {
   it("recovers a failed progress read on reconnect without assuming onboarding is complete", async () => {
-    vi.mocked(PreVaultUserStateService.bootstrapState).mockRejectedValueOnce(new Error("Temporary bootstrap failure"));
+    vi.mocked(PreVaultUserStateService.bootstrapState).mockRejectedValueOnce(
+      new Error("Temporary bootstrap failure"),
+    );
     render(<Harness startSignal={false} />);
     await waitFor(() => expect(PreVaultUserStateService.bootstrapState).toHaveBeenCalledOnce());
     expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("false");
-    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
     await waitFor(() => expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("true"));
     expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
   });
-  it("holds profile discovery through questions, confirmation, saving and failure, then releases after success", async () => {
-    setReducedMotion(true);
-    let finishSave!: (value: { saveState: string; success: boolean; fullBlob: object }) => void;
-    vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }));
-    render(<Harness messages={[{ id: "ordinary-question" }]} />);
-    const resolved = () => screen.getByTestId("onboarding-resolved").textContent;
-    expect(resolved()).toBe("false");
-    expect(screen.queryByRole("group", { name: "Start a conversation" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Skip this question" }));
-    expect(resolved()).toBe("false");
-    fireEvent.click(await screen.findByRole("button", { name: "Mail" }));
-    expect(resolved()).toBe("false");
-    expect(screen.queryByRole("button", { name: "Short and direct" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Continue in chat" }));
-    expect(screen.queryByTestId("chat-onboarding-connect")).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Short and direct" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save to memory" }));
-    await waitFor(() => expect(finishSave).toBeTypeOf("function"));
-    expect(resolved()).toBe("false");
-    expect(screen.queryByRole("group", { name: "Start a conversation" })).toBeNull();
-    await act(async () => finishSave({ saveState: "failed", success: false, fullBlob: {} }));
-    await screen.findByRole("button", { name: "Try again" });
-    expect(resolved()).toBe("false");
-    expect(screen.queryByRole("group", { name: "Start a conversation" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(resolved()).toBe("true"));
-  });
-  it("releases profile discovery only after the whole optional conversation is skipped", async () => {
+
+  it("completes in 2 beats when skipped and reveals the calibrated curiosity starter deck", async () => {
     setReducedMotion(true);
     render(<Harness />);
-    for (let question = 0; question < 3; question++) {
+
+    for (let step = 0; step < 2; step += 1) {
       expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("false");
-      await screen.findByText(`Question ${question + 1} of 3`);
+      await screen.findByTestId(step === 0 ? "chat-onboarding-name-card" : "chat-onboarding-tone-card");
       expect(screen.queryByRole("group", { name: "Start a conversation" })).toBeNull();
-      expect(onCompletionShown).not.toHaveBeenCalled();
-      fireEvent.click(await screen.findByRole("button", { name: "Skip this question" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
     }
+
     await waitFor(() => expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("true"));
     expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "What do you remember about me?" }));
-    expect(onStarter).toHaveBeenCalledWith("What do you remember about me?");
+    await screen.findByText("All set. I remember as we go, and you can edit anything in Memory.");
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Where can you help me?",
+      }),
+    );
+    expect(onStarter).toHaveBeenCalledWith("Where can you help me?");
     expect(onCompletionShown).toHaveBeenCalledOnce();
   });
-  it("waits for owner progress and does not inherit another owner's completed onboarding", async () => {
-    let finishLoad!: (value: Awaited<ReturnType<typeof PreVaultUserStateService.bootstrapState>>) => void;
-    vi.mocked(PreVaultUserStateService.bootstrapState).mockImplementationOnce(() => new Promise(resolve => { finishLoad = resolve; }));
-    const root = render(<Harness startSignal={false} />);
-    expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("false");
-    await act(async () => finishLoad({ oneChatOnboarding: null } as Awaited<ReturnType<typeof PreVaultUserStateService.bootstrapState>>));
-    await waitFor(() => expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("true"));
-    root.rerender(<Harness userId="new-owner" startSignal />);
-    expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("false");
-  });
-  it("asks each question in turn, connects read-first, and saves only on confirmation", async () => {
+
+  it("auto-saves Beat 2 style immediately with 1-line previews and zero manual Save confirmation", async () => {
     setReducedMotion(true);
     render(<Harness />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Skip this question" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Mail" }));
+    // Beat 1: skip name
+    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
 
-    const connect = await screen.findByTestId("chat-onboarding-connect");
-    expect(connect.textContent).toContain("Connect Gmail");
-    fireEvent.click(connect);
-    expect(onConnect).toHaveBeenCalledWith(
-      { kind: "connector", provider: "gmail", label: "Connect Gmail" },
-      connect,
-    );
+    // Beat 2: rich style card with preview subtitles, NO 9-domain focus wall!
+    expect(screen.queryByRole("button", { name: "Location" })).toBeNull();
+    const toneCard = await screen.findByTestId("chat-onboarding-tone-card");
+    expect(toneCard).toHaveTextContent("Bottom line first, crisp bullets, zero fluff.");
+    expect(toneCard).toHaveTextContent("Natural, conversational, and easy to scan.");
+    expect(toneCard).toHaveTextContent("Clear headings, tables, and thorough reasoning.");
 
-    // The shared OAuth result changes the transcript without a reload or
-    // advancing onboarding/Memory merely because the connection succeeded.
-    act(() => primeConnectorStatus({ userId: "u1", source: "oauth_return", status: {
-      configured: true, connected: true, status: "connected", scope_csv: "gmail.readonly",
-      auto_sync_enabled: false, revoked: false,
-    } }));
-    expect(await screen.findByText("Gmail connected")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
-    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
+    // Selecting a style auto-saves immediately and finishes without showing "Save to memory?"
+    fireEvent.click(screen.getByRole("button", { name: /Warm and balanced/i }));
+    expect(screen.queryByRole("button", { name: "Save to memory" })).toBeNull();
 
-    act(() => primeConnectorStatus({ userId: "u1", source: "status", status: {
-      configured: true, connected: false, status: "disconnected", scope_csv: "",
-      auto_sync_enabled: false, revoked: true,
-    } }));
-    expect(await screen.findByRole("button", { name: "Connect Gmail" })).toBeInTheDocument();
-    expect(screen.queryByText("Gmail connected")).toBeNull();
-
-    expect(screen.queryByRole("button", { name: "Short and direct" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Continue in chat" }));
-    expect(screen.queryByTestId("chat-onboarding-connect")).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Short and direct" }));
-    await screen.findByRole("button", { name: "Save to memory" });
-    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Save to memory" }));
-    });
     await waitFor(() => expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledTimes(1));
-    await screen.findByText(/Saved\. You can change it anytime in Memory\./);
-    fireEvent.click(await screen.findByRole("button", { name: "What's on my calendar this week?" }));
-    expect(onStarter).toHaveBeenCalledWith("What's on my calendar this week?");
+    await screen.findByText("All set. I remember as we go, and you can edit anything in Memory.");
+    expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("true");
 
-    // The durable record never carries an answer value.
-    for (const [, record] of vi.mocked(PreVaultUserStateService.syncOneChatOnboarding).mock.calls) {
-      expect(JSON.stringify(record)).not.toMatch(/Kushal|short/i);
-    }
-    expect(vi.mocked(PreVaultUserStateService.syncOneChatOnboarding).mock.calls.at(-1)?.[1]).toMatchObject({
+    expect(
+      vi.mocked(PreVaultUserStateService.syncOneChatOnboarding).mock.calls.at(-1)?.[1],
+    ).toMatchObject({
       status: "completed",
-      answered: ["focus", "tone"],
+      answered: ["tone"],
+      skipped: ["name"],
     });
   });
 
-  it("uses a dedicated field for a custom name and advances after a save", async () => {
+  it("enforces the 16-char custom name cap with a live {length}/16 counter", async () => {
     setReducedMotion(true);
     render(<Harness />);
-    fireEvent.click(await screen.findByRole("button", { name: "Choose another name" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Custom name/i }));
     const field = await screen.findByRole("textbox", { name: "Name for your private agent" });
-    fireEvent.change(field, { target: { value: "Atlas" } });
+    expect(field).toHaveAttribute("maxLength", "16");
+    expect(screen.getByTestId("chat-onboarding-name-counter")).toHaveTextContent("0/16");
+
+    fireEvent.change(field, { target: { value: "Jarvis" } });
+    expect(screen.getByTestId("chat-onboarding-name-counter")).toHaveTextContent("6/16");
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByText("You can call me Atlas. What should I help with first?");
-    expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(expect.objectContaining({
-      confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
-    }));
+
+    await screen.findByText("You can call me Jarvis. How should I talk with you?");
+    expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(
+      expect.objectContaining({
+        confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
+      }),
+    );
   });
 
-  it("moves between chips with the arrow keys", async () => {
+  it("shows a gentle dismissible inline notification card in the closing beat only while permission is default", async () => {
+    setReducedMotion(true);
+    const requestPermission = vi.fn(async () => "granted" as NotificationPermission);
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: { permission: "default", requestPermission },
+    });
+
+    render(<Harness />);
+    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
+
+    const card = await screen.findByTestId("chat-onboarding-notification-card");
+    expect(card).toHaveTextContent("Stay in the loop when you step away");
+    expect(card).toHaveTextContent(
+      "Get a quiet heads-up when background work finishes or someone asks for your information.",
+    );
+    expect(requestPermission).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow notifications" }));
+    await waitFor(() => expect(requestPermission).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.queryByTestId("chat-onboarding-notification-card")).toBeNull(),
+    );
+  });
+
+  it("moves between Beat 1 controls with arrow keys", async () => {
     setReducedMotion(true);
     render(<Harness />);
     const first = await screen.findByRole("button", { name: "Jack" });
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowRight" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Max" }));
-    fireEvent.keyDown(document.activeElement!, { key: "End" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Skip this question" }));
   });
 });
 

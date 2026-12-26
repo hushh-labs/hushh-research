@@ -73,11 +73,8 @@ const SM_BREAKPOINT_PX = 640;
 /**
  * The real stylesheet, compiled once per worker.
  *
- * `globals.css` is used rather than a bare `@import "tailwindcss"` because the
- * type this measures is defined there, not in Tailwind: `ui-text-input-value`
- * sets the search field to 17px/22px Jakarta via `--type-input-value-*`. Compiling
- * without it would measure a 16px system font and quietly prove nothing about
- * the field that shipped.
+ * Compile the app stylesheet so the input-size override and the shipped
+ * typeface both reach the field. Browser defaults can also measure 16px.
  *
  * `@source` directives are stripped: they exist to widen the scanner across the
  * component tree for the real build, and here the candidate list is explicit.
@@ -128,7 +125,7 @@ async function buildStylesheet(candidates: string[]): Promise<string> {
 /**
  * Write a fixture directory and return its `file://` URL.
  *
- * The fixture inlines the shipped Plus Jakarta Sans faces after removing
+ * The fixture inlines the shipped Google Sans Flex faces after removing
  * absolute app font URLs. Placeholder widths then use the product typeface.
  */
 async function buildFixture(name: string, body: string, candidates: string[]) {
@@ -195,7 +192,7 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
         for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       }
     } }],
-    resolve: { alias: { "@": root } },
+    resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: { outDir, copyPublicDir: false, emptyOutDir: false, lib: {
       entry: path.join(root, "e2e/fixtures/circle-discovery.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js",
@@ -224,7 +221,7 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
       expect(geometry.left).toBeGreaterThanOrEqual(0);
       expect(geometry.right).toBeLessThanOrEqual(width);
       expect(geometry.overflow).toBeLessThanOrEqual(1);
-      expect(geometry.font).toContain("Plus Jakarta Sans");
+      expect(geometry.font).toContain("Google Sans Flex");
     }
     await page.getByTestId("connect-circle-create").click();
     await expect(page.getByRole("status")).toHaveText("Custom circle");
@@ -248,16 +245,16 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
  * standing -- and a fixture that skipped it would be measuring a class list the
  * app never renders, in whatever order Tailwind happened to emit.
  */
-const circleActionClass = (className: string, size: "sm" | "default") =>
+const circleActionClass = (className: string, size: "sm" | "flow") =>
   cn(buttonVariants({ variant: "default", size, className }));
 
-/** The Save button exactly as it shipped: `Button`'s `default` size under an
+/** The Save button exactly as it shipped: the 50px size (now `flow`) under an
  *  `h-11` that could never reach its `min-h-[50px]`. */
 const CIRCLE_ACTION_BEFORE = "h-11 shrink-0 rounded-xl px-4 font-semibold";
 
 const CIRCLE_CANDIDATES = [
   ...circleActionClass(CIRCLE_NAME_ACTION_CLASSNAME, "sm").split(/\s+/),
-  ...circleActionClass(CIRCLE_ACTION_BEFORE, "default").split(/\s+/),
+  ...circleActionClass(CIRCLE_ACTION_BEFORE, "flow").split(/\s+/),
   ...CIRCLE_NAME_INPUT_CLASSNAME.split(/\s+/),
   ...CIRCLE_NAME_ROW_CLASSNAME.split(/\s+/),
 ];
@@ -265,7 +262,7 @@ const CIRCLE_CANDIDATES = [
 function circleRowBody(
   state: "save" | "edit",
   className: string = CIRCLE_NAME_ACTION_CLASSNAME,
-  size: "sm" | "default" = "sm",
+  size: "sm" | "flow" = "sm",
 ): string {
   const cls = circleActionClass(className, size);
   const action =
@@ -356,14 +353,14 @@ test.describe("Circle name row", () => {
     // Mutation check. Without this, the assertions above could be passing on a
     // rule that was never capable of failing.
     //
-    // `h-11` on `Button`'s `default` size erases `h-[50px]` and leaves
+    // `h-11` on `Button`'s 50px size (now `flow`) erases `h-[50px]` and leaves
     // `min-h-[50px]` untouched -- `h-` and `min-h-` are separate tailwind-merge
     // groups -- so the button resolved to a 50px minimum against a 44px field.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(
       await buildFixture(
         "circle-name-row-before",
-        circleRowBody("save", CIRCLE_ACTION_BEFORE, "default"),
+        circleRowBody("save", CIRCLE_ACTION_BEFORE, "flow"),
         CIRCLE_CANDIDATES,
       ),
     );
@@ -445,11 +442,13 @@ const SEARCH_CANDIDATES = [
 const searchRowBody = (empty: boolean) => `<div class="block w-full">
   <div class="relative">
     <input data-testid="connect-search" placeholder="${CONNECT_SEARCH_PLACEHOLDER}"
-      class="${INPUT_CLASSNAME} ${CONNECT_SEARCH_INPUT_CLASSNAME} ${
+      type="text" data-slot="input" class="${cn(
+        INPUT_CLASSNAME,
+        CONNECT_SEARCH_INPUT_CLASSNAME,
         empty
           ? CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME
-          : CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
-      }" />
+          : CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
+      )}" />
   </div>
 </div>`;
 
@@ -457,7 +456,7 @@ const searchRowBody = (empty: boolean) => `<div class="block w-full">
  * How much room the placeholder actually has, and how much it needs.
  *
  * Width is measured by laying the string out in the field's own computed font
- * rather than estimated from a character count -- Jakarta is proportional, and a
+ * rather than estimated from a character count -- Google Sans Flex is proportional, and a
  * per-character average is wrong by enough to make a fit assertion meaningless.
  */
 function probePlaceholder(text: string) {
@@ -479,7 +478,13 @@ function probePlaceholder(text: string) {
   const needed = ruler.getBoundingClientRect().width;
   ruler.remove();
 
-  return { available, needed, fontSize: style.fontSize };
+  return {
+    available,
+    needed,
+    fontSize: style.fontSize,
+    inputSize: style.getPropertyValue("--connect-input-size").trim(),
+    family: style.fontFamily,
+  };
 }
 
 test.describe("Connect search row", () => {
@@ -495,22 +500,15 @@ test.describe("Connect search row", () => {
       );
       await fontsReady(page);
 
-      // The fixture must be measuring the real 17px field type. If globals.css
-      // ever stops reaching this page, every assertion below would pass against
-      // a smaller fallback font and prove nothing.
       const current = await page.evaluate(
         probePlaceholder,
         CONNECT_SEARCH_PLACEHOLDER,
       );
-      expect(current.fontSize, "field is at the app's real input type").toBe(
-        "17px",
-      );
+      expect(current.inputSize).toBe("16px");
+      expect(current.fontSize).toBe(current.inputSize);
+      expect(current.family).toContain("Google Sans Flex");
 
-      // Sub-pixel tolerance, matching the 0.5px this file already allows on every
-      // other measured box. Text advance widths differ by a fraction between the
-      // Linux CI webkit and macOS webkit for the same pinned font -- "Search people"
-      // measures 116.0px locally and 116.15625px on the runner. 0.5px cannot mask a
-      // real clip: the mutation check below is a placeholder eight characters longer.
+      // Allow only subpixel rounding across engines.
       expect(
         current.needed,
         `"${CONNECT_SEARCH_PLACEHOLDER}" needs ${current.needed.toFixed(1)}px of ${current.available.toFixed(1)}px`,

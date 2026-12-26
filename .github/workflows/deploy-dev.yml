@@ -100,3 +100,13 @@ jobs:
       ref: ${{ inputs.ref }}
       build_pod_image: ${{ inputs.build_pod_image }}
       sha: ${{ inputs.sha }}
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: [release, pod-publication]
+    if: always() && inputs.operation == 'deploy'
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml

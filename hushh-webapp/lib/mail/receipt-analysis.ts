@@ -48,7 +48,7 @@ export type ReceiptFunction = typeof RECEIPT_FUNCTIONS[number];
 /** Mirrors the snapshot's attention_state: overdue, failed or suspended payments, or renewals due. */
 export const RECEIPT_ATTENTION = ["needs_attention", "coming_up"] as const;
 export type ReceiptAttention = typeof RECEIPT_ATTENTION[number];
-export type ReceiptAnalysisRequest = { from_date: string; to_date: string; timezone: string; group_by?: "merchant" | "category" | "product"; limit?: number; attention?: ReceiptAttention };
+export type ReceiptAnalysisRequest = { from_date: string; to_date: string; timezone: string; group_by?: "merchant" | "category" | "product" | "recurring"; limit?: number; attention?: ReceiptAttention };
 const GROUPED: readonly string[] = ["receipt_spending", "highest_receipt_spend"];
 export function parseReceiptAnalysisRequest(operation: ReceiptFunction, value: unknown): ReceiptAnalysisRequest {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A receipt date range is required.");
@@ -58,7 +58,7 @@ export function parseReceiptAnalysisRequest(operation: ReceiptFunction, value: u
     new Date(r.from_date).toISOString().slice(0, 10) !== r.from_date || new Date(r.to_date).toISOString().slice(0, 10) !== r.to_date ||
     typeof r.timezone !== "string" || r.timezone.length > 80 ||
     (r.limit != null && (!Number.isInteger(r.limit) || Number(r.limit) < 1 || Number(r.limit) > 25)) ||
-    (GROUPED.includes(operation) && (typeof r.group_by !== "string" || !["merchant", "category", "product"].includes(r.group_by))) ||
+    (GROUPED.includes(operation) && (typeof r.group_by !== "string" || !["merchant", "category", "product", ...(operation === "receipt_spending" ? ["recurring"] : [])].includes(r.group_by))) ||
     (!GROUPED.includes(operation) && r.group_by !== undefined) ||
     (r.attention !== undefined && (operation !== "list_recent_receipts" || !RECEIPT_ATTENTION.includes(r.attention as ReceiptAttention)))) throw new Error("Invalid receipt function request.");
   new Intl.DateTimeFormat("en", { timeZone: r.timezone }).format();
@@ -115,10 +115,11 @@ function coverageLimitations(snapshot: ReceiptSnapshot, request: ReceiptAnalysis
     ...(freshness !== null && now - freshness > STALE_AFTER_MS ? [`Receipts were last updated on ${isoDay(snapshot.freshness)}.`] : []),
   ];
 }
-export function paidReceiptMoney(row: SnapshotRow): { amount: string; currency: string } | null {
+export function paidReceiptMoney(row: SnapshotRow, unavailable?: ReadonlySet<string>): { amount: string; currency: string } | null {
   if (["cancelled", "trial", "payment_failed", "overdue", "suspended", "renewal_due", "refunded"].includes(row.status ?? "") || row.events.some(e => e.kind === "cancellation" || e.kind === "refund")) return null;
   const evidence = row.events.filter(
     e =>
+      e.owner_settlement === "paid" && !unavailable?.has(e.ref) &&
       e.status === "paid" &&
       e.kind === "purchase" &&
       e.amount !== null &&
@@ -157,7 +158,9 @@ export function analyzeReceipts(
   // attention narrows a list to the snapshot's own attention_state; it never reclassifies a receipt.
   const matched = request.attention ? inRange.filter(r => r.attention_state === request.attention) : inRange;
   const refunds = matched.filter(r => r.status === "refunded" || r.events.some(e => e.kind === "refund"));
-  const included = matched.filter(r => paidReceiptMoney(r));
+  const unavailable = new Set(snapshot.sync?.unavailable);
+  const included = snapshot.coverage.source === "gmail_live"
+    ? matched.filter(r => paidReceiptMoney(r, unavailable)) : [];
   const base = {
     schema: "receipt_analysis.v1" as const, operation, requested_range: { from: request.from_date, to: request.to_date, end_exclusive: true, timezone: request.timezone },
     source_freshness: snapshot.freshness, snapshot_revision: revision,
@@ -169,7 +172,8 @@ export function analyzeReceipts(
     limitations: ["Observed Mail receipts only; not all purchases.", "No currency conversion. Ambiguous $ excluded from paid totals.", "Unverified or conflicting payment evidence excluded.", "Product and refund amount evidence unavailable.",
       ...coverageLimitations(snapshot, request, isoDay, now)],
   };
-  if (request.group_by === "product" || operation === "most_frequently_purchased_products")
+  // Only the Inbox read finds what repeats.
+  if (request.group_by === "recurring" || request.group_by === "product" || operation === "most_frequently_purchased_products")
     return { ...base, status: "unsupported", unsupported: "product_data_unavailable", included_count: 0, results: [] };
   if (operation === "list_recent_receipts") {
     // Every matched row has an ISO day; it replaces printed text, which the hub's ISO-only validator refuses.
@@ -178,7 +182,7 @@ export function analyzeReceipts(
   }
   const totals = new Map<string, { label: string; currency: string; amount: bigint; count: number }>();
   for (const r of included) {
-    const paid = paidReceiptMoney(r)!; const label = request.group_by === "merchant" ? r.merchant : r.category ?? "Uncategorized";
+    const paid = paidReceiptMoney(r, unavailable)!; const label = request.group_by === "merchant" ? r.merchant : r.category ?? "Uncategorized";
     const key = JSON.stringify([paid.currency, label]);
     const entry = totals.get(key) ?? { label, currency: paid.currency, amount: 0n, count: 0 };
     entry.amount += minor(paid.amount, paid.currency); entry.count += 1; totals.set(key, entry);

@@ -4,7 +4,7 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Tabs as TabsPrimitive } from "radix-ui"
 
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple"
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { cn } from "@/lib/utils"
 
 function Tabs({

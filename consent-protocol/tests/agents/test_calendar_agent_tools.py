@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -122,7 +123,9 @@ def test_calendar_summary_fails_clean_on_an_unexpected_exception(monkeypatch) ->
 
     result = asyncio.run(tools.calendar_summary(_context()))
 
-    assert result == {"status": "failed", "message": tools._CALENDAR_UNAVAILABLE_MESSAGE}
+    assert result["status"] == "failed"
+    assert result["message"] == tools._CALENDAR_INTERNAL_FAILURE_MESSAGE
+    assert "private provider detail" not in str(result)
 
 
 def test_calendar_summary_reports_timeout_without_provider_details(monkeypatch) -> None:
@@ -403,6 +406,9 @@ def test_calendar_conflict_requires_an_explicit_schedule_anyway_choice(monkeypat
     assert result["conflicts"][0]["title"] == "Design review"
     assert "Design review" in directive["payload"]["summary"]
     assert directive["payload"]["confirmLabel"] == "Schedule anyway"
+    # The card, the directive and One's reply name the same tap.
+    assert result["confirm_label"] == "Schedule anyway"
+    assert '"Schedule anyway"' in result["message"]
 
 
 def test_calendar_confirmation_uses_the_chat_users_timezone_not_plan_utc(monkeypatch) -> None:  # noqa: ANN001
@@ -1042,6 +1048,90 @@ def test_invitation_ordinal_review_is_client_only_and_owner_conversation_grant_b
     assert ctx.state[STATE_INVITATION_OFFER] is None
 
 
+def _full_invitation(index: int) -> dict:
+    return {
+        "id": f"event-{index}",
+        "etag": "tag",
+        "calendar_id": "primary",
+        "calendar_name": "Work",
+        "title": f"Planning {index}",
+        "description": "Agenda and dial-in details. " * 80,
+        "location": "Room 4",
+        "start": {"dateTime": "2030-10-14T09:00:00Z"},
+        "end": {"dateTime": "2030-10-14T09:30:00Z"},
+        "organizer": {"email": "host@example.com", "displayName": "Host", "self": False},
+        "response_status": "needsAction",
+        "can_respond": False,
+        "html_link": "https://calendar.example.com/event",
+        "reminders": {"useDefault": True},
+        "attendees": [
+            {"email": f"guest{n}@example.com", "display_name": f"Guest {n}", "self": n == 0}
+            for n in range(21)
+        ],
+        "conflicts": [
+            {"calendar_id": "primary", "id": f"c{n}", "title": f"Busy {n}", "start": {}, "end": {}}
+            for n in range(6)
+        ],
+    }
+
+
+def _list_invitations(monkeypatch, count: int, **selected):
+    from hushh_mcp.agents.calendar.read_offer import STATE_INVITATION_OFFER
+
+    calendar = _Calendar()
+
+    async def invitations(**_):
+        return {
+            "events": [_full_invitation(i) for i in range(count)],
+            "account_email": "owner@example.com",
+            "pending_count": count,
+            "complete": True,
+            "start_at": "2030-10-14T00:00:00Z",
+            "end_at": "2030-10-15T00:00:00Z",
+        }
+
+    calendar.invitations = invitations
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    context = _context()
+    context.state["hussh:conversation_id"] = "same-conversation"
+    result = asyncio.run(tools.calendar_invitations(context, **selected))
+    return context, result, context.state[STATE_INVITATION_OFFER]
+
+
+def test_invitation_list_is_short_and_keeps_true_counts(monkeypatch):
+    _, result, _ = _list_invitations(monkeypatch, 1)
+    event = result["events"][0]
+    assert (event["id"], event["calendar_id"], event["ordinal"]) == ("event-0", "primary", 1)
+    assert event["can_respond"] is False
+    assert event["organizer"] == {"displayName": "Host", "email": "host@example.com"}
+    assert event["guest_count"] == 20 and len(event["guests"]) == 5
+    assert event["conflict_count"] == 6 and len(event["conflicts"]) == 3
+    assert len(event["description"]) == 300 and event["description_truncated"] is True
+    assert not {"attendees", "html_link", "reminders", "etag"} & set(event)
+    assert len(json.dumps(event)) < len(json.dumps(_full_invitation(0))) / 3
+
+
+@pytest.mark.parametrize(("index", "position"), [(2, 3), (57, 50)])
+def test_one_chosen_invitation_comes_back_in_full(monkeypatch, index, position):
+    context, result, _ = _list_invitations(
+        monkeypatch, 60, selected_calendar_id="primary", selected_event_id=f"event-{index}"
+    )
+    full = [event for event in result["events"] if "attendees" in event]
+    assert [(event["id"], event["ordinal"]) for event in full] == [(f"event-{index}", position)]
+    assert len(full[0]["attendees"]) == 21 and len(full[0]["description"]) > 300
+    opened = asyncio.run(tools.open_calendar_invitation(context, position))
+    assert opened["directive"]["payload"]["eventId"] == f"event-{index}"
+
+
+def test_long_invitation_list_says_how_many_were_left_out(monkeypatch):
+    context, result, offer = _list_invitations(monkeypatch, 60)
+    assert len(result["events"]) == len(offer["ids"]) == 50
+    assert result["matching_count"] == 60 and result["truncated"] is True
+    opened = asyncio.run(tools.open_calendar_invitation(context, 50))
+    assert opened["directive"]["payload"]["eventId"] == "event-49"
+    assert asyncio.run(tools.open_calendar_invitation(context, 51))["status"] == "input_required"
+
+
 @pytest.mark.parametrize(
     "value", ["", "invalid", "2026-03-08T02:30:00", "2026-11-01T01:30:00", "2026-11-01"]
 )
@@ -1626,3 +1716,278 @@ def test_calendar_failed_opening_replacement_never_leaves_old_slot_usable(monkey
         == "input_required"
     )
     assert ports["account-b"].last_propose is None
+
+
+@pytest.mark.parametrize(
+    "name", ["calendar_events", "calendar_availability", "calendar_free_slots"]
+)
+@pytest.mark.parametrize("local_bound", ["start_at", "end_at"])
+async def test_missing_zone_for_either_wall_time_stops_before_calendar_read(
+    monkeypatch, name, local_bound
+):
+    context = _context()
+    context.state.pop("hussh:timezone")
+    door = AsyncMock(return_value=None)
+    local = AsyncMock()
+    monkeypatch.setattr(tools, "_serve_via_door", door)
+    monkeypatch.setattr(tools, "_read_service", local)
+    window = {"start_at": "2030-10-15T15:00:00Z", "end_at": "2030-10-15T16:00:00Z"}
+    window[local_bound] = window[local_bound].removesuffix("Z")
+    args = {"duration_minutes": 30} if name == "calendar_free_slots" else {}
+    result = await getattr(tools, name)(context, **window, **args)
+    assert result["status"] == "input_required"
+    assert result["reason_code"] == "calendar_time_zone_required"
+    assert "time zone" in result["message"]
+    door.assert_not_awaited()
+    local.assert_not_awaited()
+    assert not context.state.get("hussh:pending_directive:calendar")
+
+
+@pytest.mark.parametrize(
+    "turn_zone,request_zone,offset,display_zone",
+    [
+        ("UTC", None, "+00:00", "UTC"),
+        ("", "UTC", "+00:00", "UTC"),
+        ("Asia/Calcutta", " ", "+05:30", "Asia/Kolkata"),
+        ("UTC", "America/Los_Angeles", "-07:00", "America/Los_Angeles"),
+    ],
+)
+async def test_calendar_wall_time_uses_requested_then_turn_zone(
+    monkeypatch, turn_zone, request_zone, offset, display_zone
+):
+    context = _context()
+    context.state["hussh:timezone"] = turn_zone
+    service = _Calendar()
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: service)
+    result = await tools.calendar_events(
+        context,
+        start_at="2030-10-15T00:00:00",
+        end_at="2030-10-16T00:00:00",
+        time_zone=request_zone,
+    )
+    assert result["status"] == "ok"
+    assert result["display_time_zone"] == display_zone
+    assert service.last_list["start_at"] == "2030-10-15T00:00:00" + offset
+    assert service.last_list["end_at"] == "2030-10-16T00:00:00" + offset
+    assert service.proposal_payload is None
+
+
+async def test_absolute_calendar_bounds_need_no_owner_time_zone(monkeypatch):
+    context = _context()
+    context.state["hussh:timezone"] = " "
+    door = AsyncMock(return_value={"status": "ok", "calendars": {}})
+    monkeypatch.setattr(tools, "_serve_via_door", door)
+    result = await tools.calendar_availability(
+        context, start_at="2030-11-03T01:30:00-04:00", end_at="2030-11-03T06:30:00Z"
+    )
+    assert result["status"] == "ok"
+    door.assert_awaited_once_with(
+        context,
+        {
+            "operation": "availability",
+            "start_at": "2030-11-03T01:30:00-04:00",
+            "end_at": "2030-11-03T06:30:00+00:00",
+        },
+    )
+
+
+def test_calendar_free_slots_for_right_now_searches_from_this_minute(monkeypatch) -> None:  # noqa: ANN001
+    """UAT-16 / R207-07: "right now" or "earliest available" needs no time from the person."""
+    from datetime import UTC, timedelta
+
+    calendar = _Calendar()
+    seen: dict[str, object] = {}
+
+    async def find_openings(**kwargs: object) -> dict[str, object]:
+        seen.update(kwargs)
+        first = datetime.fromisoformat(str(kwargs["start_at"]))
+        return {
+            "duration_minutes": kwargs["duration_minutes"],
+            "openings": [
+                {
+                    "start_at": first.isoformat(),
+                    "end_at": (first + timedelta(minutes=30)).isoformat(),
+                    "available_until": str(kwargs["end_at"]),
+                }
+            ],
+        }
+
+    calendar.find_openings = find_openings  # type: ignore[method-assign]
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    before = datetime.now(UTC)
+
+    result = asyncio.run(tools.calendar_free_slots(_context()))
+
+    assert result["status"] == "ok"
+    start = datetime.fromisoformat(str(seen["start_at"]))
+    end = datetime.fromisoformat(str(seen["end_at"]))
+    assert before <= start <= before + timedelta(minutes=2)
+    assert end - start == timedelta(days=7)
+    assert seen["duration_minutes"] == 30
+    assert result["duration_label"] == "30 min"
+
+
+class _ReauthWithoutReasonCalendar:
+    async def list_events(self, **kwargs: object) -> dict[str, object]:
+        # A refused token refresh reaches the tool as a bare 401.
+        raise GoogleConnectionError("Google connection needs reauthorization", status_code=401)
+
+
+class _OutageCalendar:
+    async def list_events(self, **kwargs: object) -> dict[str, object]:
+        raise GoogleConnectionError(
+            "Google Calendar is temporarily unavailable",
+            status_code=503,
+            reason_code="calendar_unavailable",
+        )
+
+
+class _UnreadableCalendar:
+    async def list_events(self, **kwargs: object) -> dict[str, object]:
+        raise GoogleConnectionError(
+            "Google Calendar could not read the requested calendar",
+            status_code=502,
+            reason_code="calendar_unreadable",
+        )
+
+
+def test_refused_token_refresh_asks_to_reconnect_not_unreachable(monkeypatch) -> None:  # noqa: ANN001
+    """UAT-16: a connected-looking Calendar whose token Google refuses must say reconnect."""
+    monkeypatch.setattr(
+        tools, "get_google_calendar_service", lambda: _ReauthWithoutReasonCalendar()
+    )
+    context = _context()
+
+    result = asyncio.run(tools.calendar_summary(context))
+
+    assert result["status"] == "connection_required"
+    assert result["reason_code"] == "calendar_reauthorization_required"
+    assert result["message"] == "Reconnect Google Calendar to check your schedule."
+
+
+def test_transient_provider_outage_offers_a_retry(monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: _OutageCalendar())
+
+    result = asyncio.run(tools.calendar_summary(_context()))
+
+    assert result["status"] == "failed"
+    assert result["retryable"] is True
+    assert result["message"] == tools._CALENDAR_UNAVAILABLE_MESSAGE
+    assert "try again" in result["next_step"] and "reason code" in result["next_step"]
+
+
+def test_unreadable_calendar_names_the_real_cause(monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: _UnreadableCalendar())
+
+    result = asyncio.run(tools.calendar_summary(_context()))
+
+    assert result["status"] == "failed"
+    assert result["retryable"] is False
+    assert result["message"] != tools._CALENDAR_UNAVAILABLE_MESSAGE
+    assert "permission" in result["message"]
+
+
+def test_an_internal_failure_is_never_blamed_on_the_calendar(monkeypatch) -> None:  # noqa: ANN001
+    class _BrokenCalendar:
+        async def list_events(self, **kwargs: object) -> dict[str, object]:
+            raise KeyError("start")
+
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: _BrokenCalendar())
+
+    result = asyncio.run(tools.calendar_summary(_context()))
+
+    assert result["status"] == "failed"
+    assert "reach your calendar" not in result["message"]
+    assert "start" not in result["message"]
+
+
+def test_propose_with_a_refused_token_refresh_asks_to_reconnect(monkeypatch) -> None:  # noqa: ANN001
+    class _ReauthPropose(_Calendar):
+        async def propose(self, **kwargs: object) -> dict[str, object]:
+            raise GoogleConnectionError("Google connection needs reauthorization", status_code=401)
+
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: _ReauthPropose())
+
+    result = asyncio.run(
+        tools.propose_calendar_event(
+            _context(),
+            title="Planning",
+            start_at="2026-08-11T10:00:00+05:30",
+            end_at="2026-08-11T10:30:00+05:30",
+        )
+    )
+
+    assert result["status"] == "connection_required"
+    assert result["message"] == "Reconnect Google Calendar to schedule or edit events."
+
+
+def test_a_meeting_moved_to_a_later_day_says_why(monkeypatch) -> None:  # noqa: ANN001
+    """R207-08: when the requested day is full, the review says why it moved."""
+    calendar = _Calendar()
+
+    async def find_openings(**kwargs: object) -> dict[str, object]:
+        return {
+            "duration_minutes": kwargs["duration_minutes"],
+            "openings": [
+                {
+                    "start_at": "2099-11-05T04:30:00Z",
+                    "end_at": "2099-11-05T05:00:00Z",
+                    "available_until": "2099-11-05T12:30:00Z",
+                }
+            ],
+        }
+
+    calendar.find_openings = find_openings  # type: ignore[method-assign]
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    context = _context()
+    slots = asyncio.run(
+        tools.calendar_free_slots(
+            context,
+            start_at="2099-11-04T09:00:00+05:30",
+            end_at="2099-11-05T18:00:00+05:30",
+            duration_minutes=30,
+        )
+    )
+    assert slots["rolls_to_next_day"] is True
+
+    result = asyncio.run(tools.propose_calendar_event(context, title="Planning", opening_ordinal=1))
+
+    assert result["status"] == "confirmation_required"
+    note = result["move_note"]
+    assert "Wed, Nov 4" in note and "Thu, Nov 5" in note and "10:00 AM" in note
+    assert result["directive"]["payload"]["moveNote"] == note
+    assert note in result["message"]
+
+
+def test_a_meeting_on_the_requested_day_has_no_move_note(monkeypatch) -> None:  # noqa: ANN001
+    calendar = _Calendar()
+
+    async def find_openings(**kwargs: object) -> dict[str, object]:
+        return {
+            "duration_minutes": kwargs["duration_minutes"],
+            "openings": [
+                {
+                    "start_at": "2099-11-04T04:30:00Z",
+                    "end_at": "2099-11-04T05:00:00Z",
+                    "available_until": "2099-11-04T12:30:00Z",
+                }
+            ],
+        }
+
+    calendar.find_openings = find_openings  # type: ignore[method-assign]
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    context = _context()
+    asyncio.run(
+        tools.calendar_free_slots(
+            context,
+            start_at="2099-11-04T09:00:00+05:30",
+            end_at="2099-11-04T18:00:00+05:30",
+            duration_minutes=30,
+        )
+    )
+
+    result = asyncio.run(tools.propose_calendar_event(context, title="Planning", opening_ordinal=1))
+
+    assert result["status"] == "confirmation_required"
+    assert "move_note" not in result
+    assert "moveNote" not in result["directive"]["payload"]

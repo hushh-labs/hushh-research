@@ -71,6 +71,8 @@ export interface PlanReview {
 export interface ReceiptTrackingDoc {
   schema: "mail_receipt_tracking.v1";
   account_binding: string;
+  /** Filing records the owner’s choice, separate from payment status and category. */
+  filed?: string[];
   bills: TrackedBill[];
   events: TrackingEvent[];
   reviews: PlanReview[];
@@ -134,6 +136,7 @@ export function validateTrackingDoc(value: unknown): ReceiptTrackingDoc {
   });
   return {
     schema: "mail_receipt_tracking.v1", account_binding: str(value.account_binding, 64), bills, events, reviews,
+    ...(value.filed === undefined ? {} : { filed: arr(value.filed, 2_000).map(key => str(key, 340)) }),
     dismissed: arr(value.dismissed, MAX.dismissed).map((d) => isObj(d)
       ? { id: str(d.id, 200), title: str(d.title, 120), at: str(d.at, 40), ...(d.choice === undefined ? {} : { choice: oneOf(d.choice, ["keep", "not_an_issue"] as const) }) }
       : bad()),
@@ -149,6 +152,19 @@ export interface Ctx { now: Date; id: () => string }
 function withEvent(doc: ReceiptTrackingDoc, kind: TrackingEventKind, billId: string | null, detail: TrackingEvent["detail"], ctx: Ctx): ReceiptTrackingDoc {
   const event: TrackingEvent = { id: ctx.id(), at: ctx.now.toISOString(), kind, billId, detail };
   return { ...doc, events: [event, ...doc.events].slice(0, MAX.events) };
+}
+
+/** A consolidated receipt can gain a newer primary source during the next sync. */
+export function setReceiptFiled(
+  doc: ReceiptTrackingDoc,
+  row: { primaryReceiptKey: string; sourceReceiptKeys: readonly string[] },
+  filed: boolean,
+): ReceiptTrackingDoc {
+  const keys = new Set(doc.filed);
+  if (filed === row.sourceReceiptKeys.some(key => keys.has(key))) return doc;
+  if (filed) keys.add(row.primaryReceiptKey);
+  else for (const key of row.sourceReceiptKeys) keys.delete(key);
+  return { ...doc, filed: Array.from(keys) };
 }
 
 export interface NewBill {

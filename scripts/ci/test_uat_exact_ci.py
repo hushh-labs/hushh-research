@@ -729,6 +729,19 @@ class ExactUatAttemptTest(unittest.TestCase):
                 with self.assertRaises(subject.Refused):
                     subject.verify_attempt(api, candidate, base, 123, 1)
             native["conclusion"] = original
+        # Runs that predate the Linux iOS web export passed above without it.
+        # Where the job exists, it counts like any other native lane.
+        export = {**next(job for job in jobs if job["name"] == "iOS Native (Xcode)"),
+                  "name": subject.IOS_WEB_EXPORT_JOB}
+        jobs.append(export)
+        for conclusion in ("success", "skipped"):
+            export["conclusion"] = conclusion
+            subject.verify_attempt(api, candidate, base, 123, 1)
+        for conclusion in ("failure", "cancelled"):
+            export["conclusion"] = conclusion
+            with self.assertRaises(subject.Refused):
+                subject.verify_attempt(api, candidate, base, 123, 1)
+        jobs.remove(export)
         self._assert_clock_anomaly_requires_single_run(api, candidate, base, run, runs)
         with self.assertRaises(subject.Refused):
             subject.verify_attempt(api, candidate, "d" * 40, 123, 1)
@@ -833,6 +846,40 @@ class ExactUatAttemptTest(unittest.TestCase):
         with self.assertRaises(subject.Refused):
             subject.verify_attempt(api, candidate, base, 123, 1)
         runs.pop()
+
+    def test_merged_preflight_job_qualifies_only_with_both_named_verdicts(self):
+        candidate, base = "a" * 40, "b" * 40
+        run, check = _attempt_run(candidate), _attempt_check(candidate)
+        split = _attempt_jobs(candidate, base)
+
+        def merged(conclusion="success", steps=subject.PREFLIGHT_CHECKS_STEPS, outcome="success", extra=()):
+            jobs = [job for job in split if job["name"] not in subject.SPLIT_PREFLIGHT_JOBS]
+            template = next(job for job in split if job["name"] == "Governance")
+            return [*jobs, {
+                **template, "name": subject.PREFLIGHT_CHECKS_JOB, "conclusion": conclusion,
+                "steps": [{"name": name, "conclusion": outcome} for name in steps],
+            }, *extra]
+
+        def verify(jobs):
+            return subject.verify_attempt(_AttemptAPI(run, jobs, [run], check), candidate, base, 123, 1)
+
+        # Both layouts qualify, so either side of the change can release first.
+        self.assertEqual(verify(split)["run_attempt"], 1)
+        self.assertEqual(verify(merged())["run_attempt"], 1)
+        failed_scan = {**next(job for job in split if job["name"] == "Secret Scan"), "conclusion": "failure"}
+        for refused in (
+            merged(conclusion="failure"),
+            merged(conclusion="skipped"),
+            merged(steps=()),
+            merged(steps=subject.PREFLIGHT_CHECKS_STEPS[:1]),
+            merged(steps=subject.PREFLIGHT_CHECKS_STEPS[1:]),
+            merged(outcome="skipped"),
+            merged(extra=(failed_scan,)),
+            [job for job in merged() if job["name"] != subject.PREFLIGHT_CHECKS_JOB],
+            [job for job in merged() if job["name"] != "Governance"],
+        ):
+            with self.assertRaises(subject.Refused):
+                verify(refused)
 
     def test_historical_predecessor_keeps_pinned_integrity_without_electing_other_runs(self):
         candidate, base, tree = "a" * 40, "b" * 40, "e" * 40
@@ -974,6 +1021,65 @@ class ExactUatAttemptTest(unittest.TestCase):
                     api, run, candidate, base, 123, 1, current=True, isolated_candidate="d" * 40
                 )
             observed.assert_not_called()
+
+    def test_ordinary_uat_pins_proactive_push_gate_helper_and_config(self):
+        with tempfile.TemporaryDirectory(prefix="hussh-push-gate-authority-") as root:
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_", "GH_"))}
+
+            def git(*args):
+                try:
+                    return subprocess.check_output(["git", "-C", root, *args], env=env, stderr=subprocess.DEVNULL)
+                except subprocess.CalledProcessError as error:
+                    raise subject.Refused("Git authority lookup failed") from error
+
+            def write(path, text):
+                target = Path(root, path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+
+            def commit():
+                git("add", ".")
+                git("commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD").decode().strip()
+
+            git("init", "-q")
+            git("config", "user.name", "CI fixture")
+            git("config", "user.email", "ci@example.invalid")
+            git("config", "core.hooksPath", "/dev/null")
+            write(subject.BACKEND_TEST_MANIFEST, "tests/test_main.py\n")
+            helper_path = "deploy/notifications/read_proactive_push_gates.py"
+            config_path = "deploy/notifications/proactive-push-gates.json"
+            launcher_path = "scripts/deploy/backend-deploy.sh"
+            write(launcher_path, "#!/usr/bin/env bash\n")
+            write(helper_path, "print('ok')\n")
+            write(config_path, '{"dev": {"ONE_PROACTIVE_PUSH_ENABLED": "true"}}\n')
+            authority = commit()
+            git("update-ref", "refs/remotes/origin/main", authority)
+
+            # Passing case: candidate changes only application code while helper, config,
+            # and launcher remain byte-identical to Main authority.
+            write("consent-protocol/app.py", "VERSION = 2\n")
+            identical_candidate = commit()
+
+            with patch.object(subject, "git", side_effect=git):
+                self.assertEqual(
+                    subject.verify_git_authority(identical_candidate, authority, authority, current=False),
+                    git("rev-parse", f"{identical_candidate}^{{tree}}").decode().strip(),
+                )
+
+                # Negative control 1: only the candidate helper changes -> must refuse before execution.
+                write(helper_path, "print('tampered')\n")
+                drifted_helper = commit()
+                with self.assertRaisesRegex(subject.Refused, "read_proactive_push_gates.py"):
+                    subject.verify_git_authority(drifted_helper, authority, authority, current=False)
+                write(helper_path, "print('ok')\n")
+                commit()
+
+                # Negative control 2: only the candidate gate JSON changes -> must refuse before execution.
+                write(config_path, '{"uat": {"ONE_PROACTIVE_PUSH_ENABLED": "true"}}\n')
+                drifted_config = commit()
+                with self.assertRaisesRegex(subject.Refused, "proactive-push-gates.json"):
+                    subject.verify_git_authority(drifted_config, authority, authority, current=False)
 
 
 class ExactUatPartitionTest(unittest.TestCase):

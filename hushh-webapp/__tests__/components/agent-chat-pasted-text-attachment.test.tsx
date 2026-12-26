@@ -23,7 +23,7 @@ import {
   type AgentTextAttachment,
   type PendingTextAttachment,
 } from "@/lib/agent/large-text-attachment";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import * as clipboard from "@/lib/utils/clipboard";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 vi.mock("@/lib/capacitor/native-presentation-policy", () => ({ customNativePresentationEnabled: vi.fn(() => false) }));

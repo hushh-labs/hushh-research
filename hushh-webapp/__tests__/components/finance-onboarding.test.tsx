@@ -4,7 +4,7 @@ import {
   FinanceOnboardingComplete,
   FinanceOnboardingDemo,
   FinanceSourcePicker,
-} from "@/components/kai/onboarding/finance-onboarding";
+} from "@/components/finance/onboarding/finance-onboarding";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/one/setup/finance" }));

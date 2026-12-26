@@ -42,10 +42,12 @@ import { DataTable } from "@/components/app-ui/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
-import { Button } from "@/lib/morphy-ux/morphy";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { Icon } from "@hushh/morphy/ui";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { Button } from "@hushh/morphy/ui/morphy";
+import { Button as ActionButton } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { buildConnectedSystemRoute, ROUTES } from "@/lib/navigation/routes";
 import { resolveCrmLogoAsset } from "@/lib/branding/crm-logo-registry";
 import { cn } from "@/lib/utils";
@@ -2040,18 +2042,17 @@ export function ConnectedSystemsPanel({
     supportsAction("delete") ? (
       <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button
+          <ActionButton
             type="button"
-            variant="none"
-            effect="fade"
-            size="icon-sm"
+            variant="danger"
+            size="icon-touch"
             disabled={busy !== null || !(deleteId || currentRecordId)}
             aria-label={`Delete ${primaryObjectLabel.toLowerCase()} from ${customerName}`}
           >
             <Icon icon={Trash2} size="sm" />
-          </Button>
+          </ActionButton>
         </AlertDialogTrigger>
-        <AlertDialogContent size="sm">
+        <TaskAlertDialogContent taskSize="confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this CRM record?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -2061,18 +2062,19 @@ export function ConnectedSystemsPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy === "delete"}>
+            <AlertDialogCancel size="action" disabled={busy === "delete"}>
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              size="flow"
               disabled={busy === "delete"}
               onClick={() => void deleteRecord()}
             >
               Delete record
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     ) : null;
 
@@ -2293,12 +2295,12 @@ export function ConnectedSystemsPanel({
               {unboundLookupState === "remote_missing" ? (
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
-                    <Button type="button" size="sm" disabled={busy !== null}>
+                    <ActionButton type="button" variant="danger" size="action" disabled={busy !== null}>
                       <Icon icon={SendHorizontal} size="sm" className="mr-2" />
                       Unlink and create profile
-                    </Button>
+                    </ActionButton>
                   </AlertDialogTrigger>
-                  <AlertDialogContent size="sm">
+                  <TaskAlertDialogContent taskSize="confirm">
                     <AlertDialogHeader>
                       <AlertDialogTitle>
                         Replace the missing CRM record?
@@ -2310,17 +2312,19 @@ export function ConnectedSystemsPanel({
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel disabled={busy !== null}>
+                      <AlertDialogCancel size="action" disabled={busy !== null}>
                         Cancel
                       </AlertDialogCancel>
                       <AlertDialogAction
+                        variant="destructive"
+                        size="flow"
                         disabled={busy !== null}
                         onClick={() => void recoverMissingRecord()}
                       >
                         Unlink and continue
                       </AlertDialogAction>
                     </AlertDialogFooter>
-                  </AlertDialogContent>
+                  </TaskAlertDialogContent>
                 </AlertDialog>
               ) : (
                 <Button

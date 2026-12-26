@@ -99,6 +99,15 @@ class _Holding(_Closed):
     cost_basis: FiniteFloat | None = None
     unrealized_gain: FiniteFloat | None = None
     unrealized_gain_pct: FiniteFloat | None = None
+    asset_bucket: (
+        Literal["Cash", "Equities", "Fixed Income", "Real Assets", "Other", "Receivables"] | None
+    ) = None
+    asset_type: Label | None = None
+    sector: Label | None = None
+    price_basis: Literal["live", "statement"] | None = None
+    statement_price: FiniteFloat | None = None
+    statement_unrealized_gain: FiniteFloat | None = None
+    statement_unrealized_gain_pct: FiniteFloat | None = None
 
 
 class _Holdings(_Closed):

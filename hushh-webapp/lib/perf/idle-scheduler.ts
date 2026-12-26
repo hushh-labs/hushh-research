@@ -46,12 +46,60 @@ function alignedAfter(at: number, intervalMs: number): number {
   return Math.ceil(at / step) * step;
 }
 
-function afterFrame(callback: () => void): void {
+export function afterFrame(callback: () => void): void {
   if (typeof requestAnimationFrame !== "function") {
     setTimeout(callback, 0);
     return;
   }
   requestAnimationFrame(() => setTimeout(callback, 0));
+}
+
+/** Launch at most one optional step per paint opportunity. The browser may
+ * suspend animation frames in the background. Never put required work here. */
+export function scheduleIdleSteps(
+  steps: Array<() => void>,
+  { timeout = 1500, fallbackDelay = 0 } = {},
+): () => void {
+  let index = 0;
+  let cancelled = false;
+  let frame: number | undefined;
+  let idle: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function run() {
+    if (cancelled) return;
+    try {
+      steps[index++]?.();
+    } finally {
+      scheduleNext();
+    }
+  }
+
+  function waitForIdle() {
+    if (cancelled) return;
+    if (typeof requestIdleCallback === "function") {
+      idle = requestIdleCallback(run, { timeout });
+    } else {
+      timer = setTimeout(run, fallbackDelay);
+    }
+  }
+
+  function scheduleNext() {
+    if (cancelled || index >= steps.length) return;
+    if (typeof requestAnimationFrame === "function") {
+      frame = requestAnimationFrame(waitForIdle);
+    } else {
+      waitForIdle();
+    }
+  }
+
+  scheduleNext();
+  return () => {
+    cancelled = true;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+    if (timer !== undefined) clearTimeout(timer);
+  };
 }
 
 function runTask(task: TaskState, now: number): void {
@@ -87,6 +135,9 @@ function wake(): void {
     const at = Date.now();
     for (const task of due) {
       if (tasks.get(task.id) !== task) continue; // unregistered while we waited
+      // A synchronous handler (such as visibilitychange on useCoarseClock)
+      // may already have caught this task up and pushed nextAt forward.
+      if (task.nextAt > at + 50) continue;
       runTask(task, at);
     }
     schedule();

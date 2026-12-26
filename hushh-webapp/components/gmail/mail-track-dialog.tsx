@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { z } from "zod";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
@@ -10,6 +11,7 @@ import {
   type MailFollowup,
   sourceListSchema,
 } from "@/lib/mail/mail-followup-model";
+import { formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import {
   TodoListPkmService as tasks,
@@ -18,12 +20,32 @@ import {
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
+import { MailFollowupFacts } from "./mail-followup-facts";
+import { MailThread } from "./mail-thread";
 import styles from "./mail-track-dialog.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
 type Rows = z.infer<typeof sourceListSchema>["items"];
 type Row = Rows[number];
+
+function conversations(rows: Rows): Rows[] {
+  const threads = new Map<string, Rows>();
+  for (const row of rows) {
+    const thread = row.thread_ref ?? row.source;
+    threads.set(thread, [...(threads.get(thread) ?? []), row]);
+  }
+  return [...threads.values()];
+}
+
+function Byline({ row, tracked }: { row: Row; tracked: boolean }) {
+  return (
+    <span className={styles.byline}>
+      <span className={styles.sender}>{row.sender}</span>
+      <span className={styles.date}>{[tracked && "Tracked", row.received_at && formatMailTime(row.received_at)].filter(Boolean).join(" · ")}</span>
+    </span>
+  );
+}
 
 /** Typing waits this long for a pause before it asks the mailbox. */
 export const TRACK_SEARCH_DELAY_MS = 250;
@@ -48,6 +70,8 @@ export function MailTrackDialog({
   session,
   existing,
   onTracked,
+  onReply,
+  initialMessage,
 }: {
   open: boolean;
   onClose: () => void;
@@ -56,17 +80,20 @@ export function MailTrackDialog({
   session: TodoWriteParams;
   existing: readonly TodoItem[];
   onTracked: (saved: TodoListState) => void;
+  onReply: (source: string) => void;
+  initialMessage?: Row;
 }) {
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [list, setList] = useState<{ key: string; rows: Rows }>();
   const [listFailed, setListFailed] = useState(false);
-  const [picked, setPicked] = useState<Row>();
+  const [picked, setPicked] = useState<Row | undefined>(initialMessage);
   const [expectation, setExpectation] = useState("");
   const [promise, setPromise] = useState<MailFollowup>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const formId = useId();
   const flight = useRef<AbortController | null>(null);
   const epoch = useRef(snapshotVaultSessionEpoch());
   const { account, connection } = box;
@@ -106,7 +133,7 @@ export function MailTrackDialog({
   }, [query, applied]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || picked) return;
     const controller = new AbortController();
     setListFailed(false);
     const read = applied ? mail.search(box, applied, controller.signal) : mail.recent(box, controller.signal);
@@ -120,9 +147,12 @@ export function MailTrackDialog({
     return () => controller.abort();
     // `key` already names the mailbox, the query and the retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, key, mail]);
+  }, [open, key, mail, picked]);
 
   const rows = list?.key === key ? list.rows : undefined;
+  const tracked = useMemo(() => new Set(existing.flatMap(({ status, mailFollowup: item }) =>
+    status === "pending" && item?.account === account && item.connection === connection
+      ? [item.source, item.next?.source] : [])), [existing, account, connection]);
   const priorQuotes = useMemo(
     () =>
       picked
@@ -174,7 +204,50 @@ export function MailTrackDialog({
     );
   }
 
+  function pick(row: Row) {
+    flight.current?.abort();
+    setPicked(row);
+    setExpectation("");
+    setError("");
+    analyze(row, "", quotesFor(row.source));
+  }
+
   const step = promise ? "review" : picked ? "expect" : "pick";
+  const chooseAnother = () => { flight.current?.abort(); setBusy(false); setPicked(undefined); setPromise(undefined); setError(""); };
+
+  /** Tracks it, closes, and offers Undo, unless it was on the list already and this changed nothing. */
+  function track(finding: MailFollowup) {
+    const matches = ({ mailFollowup: item }: TodoItem) =>
+      item?.key === finding.key && item.account === finding.account && item.connection === finding.connection;
+    const known = existing.some(matches);
+    const at = epoch.current;
+    void run(
+      async (signal) => {
+        const result = await tasks.trackMail(session, finding);
+        if (!result.success) throw new Error("The shared task could not be saved.");
+        signal.throwIfAborted();
+        return tasks.load(session);
+      },
+      (saved) => {
+        onTracked(saved);
+        onClose();
+        const task = saved.tasks.find(matches);
+        if (known || !task) return;
+        toast(`Tracking “${finding.title}”.`, {
+          id: "mail-dismiss",
+          action: {
+            label: "Undo",
+            onClick: () => void tasks.remove({ ...session, task, isCurrent: () => isVaultSessionEpochCurrent(at) })
+              .then(async ({ success }) => {
+                if (!success) throw new Error("Not saved.");
+                onTracked(await tasks.load(session));
+              })
+              .catch(() => toast.error("It is still tracked. Try again from its menu.")),
+          },
+        });
+      },
+    );
+  }
 
   return (
     <AdaptiveDetailSurface
@@ -187,14 +260,29 @@ export function MailTrackDialog({
       desktopMaxWidthClassName="sm:!max-w-[560px]"
       surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.body}
+      footer={picked && (
+        <div className={styles.actions}>
+          <button type="button" className={styles.secondary} disabled={busy && step === "review"} onClick={chooseAnother}>
+            Choose another
+          </button>
+          {promise || busy ? (
+            <button type="button" className={styles.primary} disabled={busy} onClick={() => promise && track(promise)}>
+              {promise && busy ? "Saving…" : "Track"}
+            </button>
+          ) : (
+            <button type="submit" form={formId} className={styles.primary} disabled={!expectation.trim()}>
+              Check email
+            </button>
+          )}
+        </div>
+      )}
     >
-      <div className={styles.mailbox} data-testid="track-mailbox">
-        <Mail aria-hidden="true" className="size-4 shrink-0" />
-        <span className={styles.mailboxAddress}>{box.address}</span>
-      </div>
-
       {step === "pick" ? (
         <>
+          <div className={styles.mailbox} data-testid="track-mailbox">
+            <Mail aria-hidden="true" className="size-4 shrink-0" />
+            <span className={styles.mailboxAddress}>{box.address}</span>
+          </div>
           <label className={styles.search}>
             <SearchIcon aria-hidden="true" className="size-5 shrink-0" />
             <span className="sr-only">Person or topic</span>
@@ -226,111 +314,81 @@ export function MailTrackDialog({
               </p>
             ) : (
               <ul className={styles.rows}>
-                {rows.map((row) => (
-                  <li key={row.source}>
-                    <button
-                      type="button"
-                      className={styles.row}
-                      onClick={() => {
-                        flight.current?.abort();
-                        setPicked(row);
-                        setExpectation("");
-                        setError("");
-                        analyze(row, "", quotesFor(row.source));
-                      }}
-                    >
-                      <span className={styles.subject}>{row.subject || "(No subject)"}</span>
-                      <span className={styles.sender}>{row.sender}</span>
-                    </button>
-                  </li>
-                ))}
+                {conversations(rows).map((messages) => {
+                  const subject = messages[0]?.subject || "(No subject)";
+                  const [only] = messages.length === 1 ? messages : [];
+                  return (
+                    <li key={messages[0]?.source}>
+                      {only ? (
+                        <button type="button" className={styles.row} onClick={() => pick(only)}>
+                          <span className={styles.subject}>{subject}</span>
+                          <Byline row={only} tracked={tracked.has(only.source)} />
+                        </button>
+                      ) : (
+                        <>
+                          <p className={styles.thread}>
+                            <span className={styles.subject}>{subject}</span>
+                            <span className={styles.count}>{messages.length} emails</span>
+                          </p>
+                          <div role="group" aria-label={subject} className={styles.messages}>
+                            {messages.map((row) => (
+                              <button key={row.source} type="button" className={`${styles.row} ${styles.message}`} onClick={() => pick(row)}>
+                                <Byline row={row} tracked={tracked.has(row.source)} />
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
         </>
       ) : null}
 
+      {picked ? (
+        // A card names what is asked, not the subject, so that one waits for the email itself.
+        <MailThread box={box} source={picked.source} subject={picked === initialMessage ? undefined : picked.subject} sender={picked.sender}
+          receivedAt={picked.received_at} marked={picked.source} mail={mail} onReply={onReply} />
+      ) : null}
+
       {step === "expect" && picked ? (
         <form
-          className={styles.form}
+          id={formId}
           onSubmit={(event) => {
             event.preventDefault();
             analyze(picked, expectation.trim(), priorQuotes);
           }}
         >
-          <div className={styles.chosen}>
-            <span className={styles.subject}>{picked.subject || "(No subject)"}</span>
-            <span className={styles.sender}>{picked.sender}</span>
-          </div>
           {busy && !error ? (
             <p className={styles.state} role="status">
-              Reading this email…
+              Working out what to watch for…
             </p>
           ) : (
-            <>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>What are you waiting for?</span>
-                <textarea
-                  className={styles.textarea}
-                  required
-                  disabled={busy}
-                  maxLength={500}
-                  rows={3}
-                  value={expectation}
-                  onChange={(event) => setExpectation(event.target.value)}
-                />
-              </label>
-              <div className={styles.actions}>
-                <button type="button" className={styles.secondary} disabled={busy} onClick={() => { setPicked(undefined); setError(""); }}>
-                  Choose another
-                </button>
-                <button type="submit" className={styles.primary} disabled={!expectation.trim() || busy}>
-                  Check email
-                </button>
-              </div>
-            </>
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>What are you waiting for?</span>
+              <textarea
+                className={styles.textarea}
+                required
+                disabled={busy}
+                maxLength={500}
+                rows={3}
+                value={expectation}
+                onChange={(event) => setExpectation(event.target.value)}
+              />
+            </label>
           )}
         </form>
       ) : null}
 
       {step === "review" && promise ? (
-        <div className={styles.form}>
-          <h3 className={styles.reviewTitle}>{promise.title}</h3>
-          <p className={styles.sender}>Waiting on {promise.waiting_on === "owner" ? "you" : promise.participant}</p>
-          <p>{promise.fulfilment}</p>
-          {promise.promised_wording ? (
-            <p className={styles.sender}>
-              Promised {promise.promised_wording}
-              {promise.due_date ? ` · Task due ${promise.due_date}${promise.due_time ? ` at ${promise.due_time}` : ""}` : ""}
-            </p>
-          ) : null}
-          <blockquote className={styles.quote}>{promise.quote}</blockquote>
-          <div className={styles.actions}>
-            <button type="button" className={styles.secondary} disabled={busy} onClick={() => setPromise(undefined)}>
-              Back
-            </button>
-            <button
-              type="button"
-              className={styles.primary}
-              disabled={busy}
-              onClick={() =>
-                void run(
-                  async (signal) => {
-                    const result = await tasks.trackMail(session, promise);
-                    if (!result.success) throw new Error("The shared task could not be saved.");
-                    signal.throwIfAborted();
-                    return tasks.load(session);
-                  },
-                  (saved) => {
-                    onTracked(saved);
-                    onClose();
-                  },
-                )
-              }
-            >
-              {busy ? "Saving…" : "Track"}
-            </button>
-          </div>
+        <div>
+          <MailFollowupFacts item={promise} />
+          <button type="button" className={styles.link} disabled={busy} onClick={() => setPromise(undefined)}>
+            Watch for something else
+          </button>
         </div>
       ) : null}
 

@@ -2,9 +2,9 @@ import { useState, type SVGProps } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { SegmentedPill } from "@/lib/morphy-ux/ui/segmented-pill";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SegmentedPill } from "@hushh/morphy/ui/segmented-pill";
 import { Switch } from "@/components/ui/switch";
 const feedback = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/capacitor/app-haptics", () => ({ appHaptic: feedback }));

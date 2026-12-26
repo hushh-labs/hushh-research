@@ -4,7 +4,7 @@ import { useLayoutEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { Capacitor } from "@capacitor/core";
 import { resolvedAccentHex, useAccent } from "@/lib/theme/accent";
-import { parseCssColor } from "@/lib/morphy-ux/ambient-chrome";
+import { parseCssColor } from "@hushh/morphy/ui/ambient-chrome";
 
 export const NATIVE_CONTROL_CONTRACT_VERSION = 2;
 

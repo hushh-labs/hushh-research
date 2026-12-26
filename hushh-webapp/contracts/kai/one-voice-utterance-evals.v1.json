@@ -13,7 +13,7 @@
       "expected_action_id": "onboarding.claim_one",
       "expected_goal_id": "goal.onboarding.claim_one",
       "allowed_slots": [],
-      "forbidden_directives": ["auth.sign_in_google", "auth.sign_in_apple"],
+      "forbidden_directives": ["auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"],
       "settlement": ["onboarding.claim_one", "login_context_acknowledged", "provider_choice"]
     },
     {
@@ -24,7 +24,7 @@
       "expected_action_id": "onboarding.claim_one",
       "expected_goal_id": "goal.onboarding.claim_one",
       "allowed_slots": ["deferred_action_id"],
-      "forbidden_directives": ["auth.sign_in_google", "auth.sign_in_apple"],
+      "forbidden_directives": ["auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"],
       "settlement": ["onboarding.claim_one", "login_context_acknowledged", "auth.sign_in_google_confirmation"]
     },
     {
@@ -34,7 +34,7 @@
       "context": {"route": "/", "screen": "one_intro", "available_action_ids": ["onboarding.claim_one"]},
       "expected_action_id": null,
       "allowed_slots": [],
-      "forbidden_directives": ["auth.sign_in_google", "auth.sign_in_apple"],
+      "forbidden_directives": ["auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"],
       "settlement": ["no_directive"]
     },
     {
@@ -44,7 +44,7 @@
       "context": {"route": "/", "screen": "one_intro", "available_action_ids": ["onboarding.claim_one"], "context_revision": "intro-1"},
       "expected_action_id": null,
       "allowed_slots": [],
-      "forbidden_directives": ["onboarding.claim_one", "auth.sign_in_google", "auth.sign_in_apple"],
+      "forbidden_directives": ["onboarding.claim_one", "auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"],
       "settlement": ["no_directive"]
     },
     {
@@ -102,7 +102,7 @@
       "id": "modal-layer-precedence",
       "category": "blocked",
       "utterance": "Start an analysis",
-      "context": {"route": "/one/kai?tab=analysis", "screen": "kai_analysis", "interaction_layer": "modal", "available_action_ids": []},
+      "context": {"route": "/one/finance?tab=analysis", "screen": "kai_analysis", "interaction_layer": "modal", "available_action_ids": []},
       "expected_action_id": null,
       "allowed_slots": [],
       "forbidden_directives": ["analysis.start"],

@@ -10,7 +10,7 @@ vi.mock("@/lib/observability/client", () => ({ trackEvent: state.track }));
 vi.mock("@/components/app-ui/app-page-shell", () => ({ AppPageShell: ({ children }: { children: ReactNode }) => <main>{children}</main>, AppPageContentRegion: ({ children }: { children: ReactNode }) => <div>{children}</div>, AppPageHeaderRegion: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("@/components/app-ui/page-sections", () => ({ PageHeader: () => <h1>Career</h1> }));
 vi.mock("@/components/icons", () => ({ Briefcase: () => null }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ Button: ({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) => <button onClick={onClick} disabled={disabled}>{children}</button> }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ Button: ({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) => <button onClick={onClick} disabled={disabled}>{children}</button> }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), message: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/services/career-pkm-service", () => ({ CareerPkmService: { load: state.load, saveResume: state.save } }));
 vi.mock("@/lib/services/career-service", () => ({ CareerService: { listRoles: state.roles, parseResume: state.parse } }));

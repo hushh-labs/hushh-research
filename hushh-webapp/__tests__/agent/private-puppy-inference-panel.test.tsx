@@ -39,11 +39,13 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
 vi.mock("@/components/agent/pod-memory-consent-row", () => ({
   PodMemoryConsentRow: () => null,
 }));
-vi.mock("@/components/agent/puppy-remote-model-picker", () => ({
+vi.mock("@/components/agent/puppy-remote-model-picker", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/agent/puppy-remote-model-picker")>(),
   PuppyRemoteModelPicker: ({chatModel}: {chatModel?: string}) => <span data-testid="model-slot">{chatModel}</span>,
 }));
 
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
+import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
 import { useNativeDockPorts } from "@/components/agent/native-dock-port";
@@ -355,6 +357,18 @@ describe("private Puppy relay", () => {
     }));
   });
 
+  it.each([
+    ["unavailable", "Couldn't check your Puppy link right now. Try again in a moment.", true],
+    ["revoked", "This computer's access was removed. Link it again to keep chatting.", false],
+  ])("does not call the Mac offline when the link is %s", async (state, message, retryable) => {
+    mocks.refreshPuppyLink.mockResolvedValue({ state, device: null });
+    render(<PrivatePuppyInferencePanel />);
+    await ask();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(retryable);
+    expect(mocks.streamPuppyPodTurn).not.toHaveBeenCalled();
+  });
+
   it("opens on a friendly greeting whose suggestions send straight away", async () => {
     render(<PrivatePuppyInferencePanel />);
     expect(screen.getByText("Hi, I'm Puppy One")).toBeInTheDocument();
@@ -488,20 +502,21 @@ it("hydrates the selected thread and its single header model together before the
   let resolve!: (page: unknown) => void;
   const read = vi.spyOn(service, "puppyHistoryRequest").mockImplementation(() => new Promise(done => { resolve = done; }));
   const header = document.createElement("div");
+  const modelMenu = createPuppyModelMenu();
   document.body.append(header);
   const saved = vi.fn();
   try {
     const view = render(<SavedPuppyPanel active conversationId={row.id} row={row} owner={owner}
-      pickerHost={header} onSaved={saved} refresh={vi.fn()} />);
+      pickerHost={header} modelMenu={modelMenu} onSaved={saved} refresh={vi.fn()} />);
     await screen.findByText("Old message");
-    expect(header.textContent).toBe("prior");
+    expect(modelMenu.get().offer?.selected).toBe("prior");
     expect(view.container.querySelector('[data-testid="model-slot"]')).toBeNull();
     expect(screen.getByRole("textbox", {name:"Message Puppy One"})).toBeDisabled();
     const conversation = { ...row, revision: 2, model:"qwen" };
     act(() => resolve({ conversation, before:null, turns:[{ id:"b", role:"assistant", text:"Latest reply" }] }));
     await screen.findByText("Latest reply");
     expect(screen.queryByText("Old message")).toBeNull();
-    expect(header.textContent).toBe("qwen");
+    expect(modelMenu.get().offer?.selected).toBe("qwen");
     mocks.streamPuppyPodTurn.mockImplementationOnce(async ({onToken}) => {
       onToken("Done");
       return { model:"qwen", modelReported:true, conversation:{...conversation, revision:3} };

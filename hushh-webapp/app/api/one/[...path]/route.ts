@@ -197,7 +197,7 @@ function resolveOneUpstreamTimeoutMs(
   // response mid-stream even while the backend is still sending keep-alives.
   // Let the browser disconnect signal own that stream's lifetime instead
   // (ported from main, 701a370d4).
-  if (path === "agent-chat") {
+  if (path === "agent-chat" || path === "pod/agent-chat") {
     return null;
   }
   // The one-click cloud completion legitimately runs long: create project,
@@ -228,7 +228,8 @@ function resolveOneUpstreamTimeoutMs(
   // 45s API deadline would sever them mid-body. They get the stream budget.
   const acceptsEventStream =
     acceptHeader?.toLowerCase().includes("text/event-stream") ?? false;
-  const isKnownStreamRoute = path === "agent-chat" || path.endsWith("/stream");
+  const isKnownStreamRoute =
+    path === "agent-chat" || path === "pod/agent-chat" || path.endsWith("/stream");
   if (acceptsEventStream || isKnownStreamRoute) {
     return ONE_STREAM_TIMEOUT_MS;
   }

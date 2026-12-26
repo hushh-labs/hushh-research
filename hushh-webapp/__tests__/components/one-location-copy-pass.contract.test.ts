@@ -87,7 +87,7 @@ describe("One Location — link durations stay inside the server's ceiling", () 
     expect(HUB_SOURCE).not.toMatch(/up to 1 hour for a location link/i);
 
     // The public-link picker. Anyone holding the URL can watch, so its ceiling
-    // is two hours — deliberately below the private-share ceiling the invite
+    // is three hours — deliberately below the private-share ceiling the invite
     // picker is bound by.
     const start = HUB_SOURCE.indexOf("PUBLIC_LINK_DURATION_OPTIONS");
     expect(start).toBeGreaterThan(-1);
@@ -98,7 +98,7 @@ describe("One Location — link durations stay inside the server's ceiling", () 
 
     expect(publicHours.length).toBeGreaterThan(0);
     for (const hours of publicHours) {
-      expect(hours).toBeLessThanOrEqual(2);
+      expect(hours).toBeLessThanOrEqual(3);
     }
   });
 
@@ -113,7 +113,9 @@ describe("One Location — link durations stay inside the server's ceiling", () 
     expect(HUB_SOURCE).not.toContain("The link stops on its own.");
     expect(HUB_SOURCE).not.toContain("<WarningCard");
     // The surviving statement, on the live link's own card.
-    expect(HUB_SOURCE).toContain("Anyone with this link can see your location.");
+    expect(HUB_SOURCE).toContain(
+      "Anyone with this link can see your live location until it ends.",
+    );
   });
 
   it("drops the Request sent banner in favour of the toast that already fired", () => {
@@ -166,15 +168,15 @@ describe("One Location — People actions stay reachable and single-flight", () 
   const ACTION_MENU_SOURCE = repoFile("components/app-ui/action-menu.tsx");
 
   it("keeps Find contacts listed and merely disabled while syncing", () => {
-    const start = HUB_SOURCE.indexOf('voiceControlId: "one-location-find-contacts"');
+    const start = HUB_SOURCE.indexOf('data-voice-control-id="one-location-find-contacts"');
     expect(start).toBeGreaterThan(-1);
-    const addPeopleMenu = HUB_SOURCE.slice(start - 900, start + 200);
+    const findContactsControl = HUB_SOURCE.slice(start - 400, start + 700);
 
-    // Present in the item list unconditionally -- a row that disappears
+    // Present in the action row unconditionally -- a control that disappears
     // mid-action is not a disabled control, it is a missing one.
-    expect(addPeopleMenu).toContain('id: "find-contacts"');
-    expect(addPeopleMenu).toContain('disabled: vm.busy === "contactSync"');
-    expect(addPeopleMenu).toContain('busy: vm.busy === "contactSync"');
+    expect(findContactsControl).toContain('disabled={vm.busy === "contactSync"}');
+    expect(findContactsControl).toContain('aria-busy={vm.busy === "contactSync" || undefined}');
+    expect(findContactsControl).toContain('"Finding contacts…"');
   });
 
   it("refuses a second tap rather than queueing it, in both presentations", () => {
@@ -214,11 +216,13 @@ describe("One Location — the Ask for location trail agrees with the screen", (
     );
     // …and the hub row that opens it names the same thing.
     expect(HUB_SOURCE).toContain(`title="${last}"`);
-    // The selected-recipient rail is an action label, not a competing screen
-    // title. Product copy calls this read-back "Request Location" while the
-    // breadcrumb, page heading, and hub entry remain "Ask for location".
-    expect(HUB_SOURCE).toMatch(
+    // Ask Step 2 drops the competing "Request Location" label on the recipient
+    // rail while Share Step 2 labels its rail "Sharing with" so Edit never floats.
+    expect(HUB_SOURCE).not.toMatch(
       /<SelectedRecipientsRail\s+title="Request Location"/,
+    );
+    expect(HUB_SOURCE).toMatch(
+      /<SelectedRecipientsRail\s+title="Sharing with"/,
     );
   });
 });

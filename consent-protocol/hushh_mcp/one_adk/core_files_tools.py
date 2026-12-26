@@ -11,6 +11,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from weakref import WeakKeyDictionary
 
@@ -20,6 +21,7 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
@@ -28,7 +30,12 @@ from hushh_mcp.one_adk.owner_style import (
     resolve_owner_style,
 )
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
-from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
+from hushh_mcp.one_adk.state_keys import (
+    STATE_PENDING_DIRECTIVE,
+    STATE_SINGLE_MEMORY,
+    STATE_USER_ID,
+)
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_replay import PodLogCursor
 
 POD_CORE_FILES_EVENT_KIND = "pod_core_files_v1"
@@ -115,6 +122,30 @@ def active_core_files_port() -> PodCoreFilesPort | None:
 # only to the admitted request. A different log object must prove its own chain.
 _core_file_snapshots: WeakKeyDictionary[Any, tuple[str, PodLogCursor, bytes]] = WeakKeyDictionary()
 
+# A new process starts from this sealed checkpoint and reads only newer records.
+CHECKPOINT_INTERVAL = 64
+_CHECKPOINT_MAX_BYTES = 2 * 1024 * 1024
+
+
+@dataclass
+class _CheckpointSlot:
+    owner: str
+    generation: Any  # None: never write this slot from this process
+    saved_seq: int
+
+
+_core_file_checkpoints: WeakKeyDictionary[Any, _CheckpointSlot] = WeakKeyDictionary()
+
+
+def _decode_checkpoint(state: Any, _cursor: PodLogCursor) -> dict[str, str]:
+    """Strict: any surprise discards the checkpoint for a full verified fold."""
+    if not isinstance(state, dict):
+        raise ValueError("core files")
+    for doc_id, content in state.items():
+        if doc_id not in _EDITABLE_CORE_FILES or _accepted_content(content) != content:
+            raise ValueError("core file")
+    return state
+
 
 class PodCommitLogCoreFilesStore:
     """PodCoreFilesPort persisted to the pod's encrypted hash-chained commit log."""
@@ -145,23 +176,64 @@ class PodCommitLogCoreFilesStore:
             return
         owner_id = str(payload.get("owner_id") or "").strip()
         doc_id = normalize_core_file_name(payload.get("file_name"))
-        raw_content = payload.get("content")
+        content = _accepted_content(payload.get("content"))
+        if owner_id != owner or doc_id not in _EDITABLE_CORE_FILES or content is None:
+            return
+        latest.setdefault(doc_id, content)
+
+    async def _load_checkpoint(self, owner: str) -> tuple[str, PodLogCursor, bytes] | None:
+        """This process's first read of this log: start from the sealed checkpoint."""
+        hushh_id = getattr(self._log, "_owner_id", None)
+        store = getattr(self._log, "_store", None)
+        if not hushh_id or not callable(getattr(store, "put_if_generation", None)):
+            return None
+        loaded = await pod_fold_checkpoint.load(
+            self._log,
+            key=pod_fold_checkpoint.CORE_FILES_KEY,
+            owner=owner,
+            hushh_id=hushh_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_decode_checkpoint,
+        )
+        _core_file_checkpoints[self._log] = _CheckpointSlot(
+            owner, loaded.generation, loaded.cursor.seq if loaded.cursor else 0
+        )
+        if loaded.cursor is None:
+            return None
+        return owner, loaded.cursor, self._log._seal(loaded.state)
+
+    async def _save_checkpoint(
+        self, owner: str, cursor: PodLogCursor, latest: dict[str, str]
+    ) -> None:
+        slot = _core_file_checkpoints.get(self._log)
         if (
-            owner_id != owner
-            or doc_id not in _EDITABLE_CORE_FILES
-            or not isinstance(raw_content, str)
-            or not raw_content.strip()
-            or "\x00" in raw_content
-            or len(raw_content) > _MAX_CORE_FILE_CHARS
-            or contains_secret_span(raw_content)
+            slot is None
+            or slot.owner != owner
+            or slot.generation is None
+            or (slot.saved_seq and cursor.seq - slot.saved_seq < CHECKPOINT_INTERVAL)
         ):
             return
-        latest.setdefault(doc_id, raw_content.strip())
+        # Claim the generation first, so two requests on one log never both write it.
+        generation, slot.generation = slot.generation, None
+        written = await pod_fold_checkpoint.save(
+            self._log,
+            key=pod_fold_checkpoint.CORE_FILES_KEY,
+            owner=owner,
+            hushh_id=self._log._owner_id,
+            cursor=cursor,
+            state=latest,
+            generation=generation,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+        )
+        if written is not None:
+            slot.generation, slot.saved_seq = written, cursor.seq
 
     async def _sync_locked(self, owner: str) -> None:
         snapshot = _core_file_snapshots.get(self._log)
         if snapshot is not None and snapshot[0] != owner:
             snapshot = None
+        if snapshot is None:
+            snapshot = await self._load_checkpoint(owner)
         anchor = snapshot[1] if snapshot else None
         latest: dict[str, str] = {}
         # fold_since visits newest first. Publish nothing until both ancestry
@@ -172,6 +244,8 @@ class PodCommitLogCoreFilesStore:
         await self._admit()
         if snapshot:
             latest = {**self._log._unseal(snapshot[2]), **latest}
+        if cursor:
+            await self._save_checkpoint(owner, cursor, latest)
         current = _core_file_snapshots.get(self._log)
         if cursor and (current is None or current[1].seq < cursor.seq):
             _core_file_snapshots[self._log] = (owner, cursor, self._log._seal(latest))
@@ -267,6 +341,19 @@ def contains_secret_span(text: str) -> bool:
     return any(pattern.search(text) is not None for pattern in _SECRET_PATTERNS)
 
 
+def _accepted_content(raw: Any) -> str | None:
+    """The one content rule for a logged record and for a checkpointed file."""
+    if (
+        not isinstance(raw, str)
+        or not raw.strip()
+        or "\x00" in raw
+        or len(raw) > _MAX_CORE_FILE_CHARS
+        or contains_secret_span(raw)
+    ):
+        return None
+    return raw.strip()
+
+
 def get_core_files_cache_version(owner_id: str) -> int:
     return _CORE_FILES_VERSIONS.get(owner_id, 0)
 
@@ -297,6 +384,36 @@ def clear_owner_core_files_state(owner_id: str | None = None) -> None:
         return
     _CORE_FILES_OVERRIDES.pop(owner_id, None)
     _CORE_FILES_VERSIONS.pop(owner_id, None)
+
+
+_PAGE_MARKER = re.compile(r"^<!--\s*PAGE:\s*([A-Za-z0-9-]+)[^\n]*-->[ \t]*$", re.MULTILINE)
+# Turn context the app appends after the owner's document.
+_AFTER_MEMORY = re.compile(
+    r"^(?:Recent activity in One today|LIVE MIRROR FACTS v1|RECENT UNCONSOLIDATED CHAT TURNS|# email_memory\.md$)",
+    re.MULTILINE,
+)
+
+
+def is_single_memory(state_getter: Any) -> bool:
+    """The owner's whole memory is one paged memory.md with four core pages."""
+    return bool(callable(state_getter) and state_getter(STATE_SINGLE_MEMORY) is True)
+
+
+def single_memory_page(packet: object, doc_id: str) -> str:
+    """One core page of the supplied memory.md; empty when the owner has none yet."""
+    if not isinstance(packet, str):
+        return ""
+    slug = doc_id.removesuffix(".md")
+    markers = list(_PAGE_MARKER.finditer(packet))
+    for at, marker in enumerate(markers):
+        if marker.group(1) != slug:
+            continue
+        if at + 1 < len(markers):
+            return packet[marker.end() : markers[at + 1].start()].strip()
+        tail = packet[marker.end() :]
+        after = _AFTER_MEMORY.search(tail)
+        return tail[: after.start() if after else len(tail)].strip()
+    return ""
 
 
 def _extract_pkm_section(packet: str, doc_id: str) -> str | None:
@@ -370,6 +487,10 @@ def _default_core_file_markdown(
     if doc_id == "memory.md":
         return (
             "# Memory\n\n"
+            f"Saved facts, standing preferences, and commitments. Automatic memory capture is on by default: "
+            f"{agent_name} automatically extracts and encrypts durable details from your conversations into "
+            "memory.md and Personal Wiki unless turned off in Memory settings, and you can also view, edit, "
+            f"or ask {agent_name} to remember or forget anything directly.\n\n"
             "## Facts\n"
             f"- Keep durable facts and background context you want {agent_name} to remember.\n\n"
             "## Preferences\n"
@@ -393,7 +514,7 @@ def _default_core_file_markdown(
     if doc_id == "style.md":
         note_line = (
             standing_note
-            or "Lead with clear conclusions and prioritized action items, use scannable structure, and avoid filler."
+            or "Start multi-part briefs with a > [!NOTE] executive synthesis, anchor answers in governing principles, use scannable tables with bold lead-ins and labeled links, and close with prioritized next steps."
         )
         return (
             "# Style\n\n"
@@ -403,7 +524,10 @@ def _default_core_file_markdown(
             f"- Language: {lang_label}\n\n"
             "## Formatting & Punctuation\n"
             f"- Avoid em dashes: {avoid_em_dashes}\n"
-            f"- Standing note: {note_line}\n"
+            f"- Standing note: {note_line}\n\n"
+            "## Styling Core\n"
+            "- Default base: answer-first synthesis, governing principles before granular detail, separate-line headings, aligned scannable tables with bold lead-ins and labeled links, and prioritized next steps.\n"
+            "- Personalization wins: owner tone, length, language, punctuation, and edits here or in Settings always override this base.\n"
         )
     extra_note = f"\n- Standing note: {standing_note}" if standing_note else ""
     return (
@@ -412,8 +536,10 @@ def _default_core_file_markdown(
         f"You are {agent_name}, a discreet, loyal personal agent working exclusively for the person whose life you touch.\n"
         f"- Agent name: {agent_name}\n\n"
         "## Craft & Helpfulness\n"
-        "- Lead with clear conclusions, prioritized action items, and scannable structure.\n"
-        "- Avoid repeating details already visible on companion cards or adding robotic disclaimers.\n\n"
+        "- Lead immediately with clear conclusions, an answer-first > [!NOTE] executive synthesis on multi-part briefs, and prioritized next steps.\n"
+        "- Ground complex briefings and reports in governing principles, then organize detail into separate-line headings, scannable tables with bold lead-ins, and direct labeled links.\n"
+        "- Avoid repeating details already visible on companion cards or adding filler or robotic disclaimers.\n"
+        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or soul.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"
@@ -475,6 +601,18 @@ async def read_core_file(
             "message": "Choose one of: soul, identity, style, or memory.",
         }
 
+    if is_single_memory(tool_context.state.get):
+        raw = tool_context.state.get("hussh:pkm_context")
+        packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
+        page = single_memory_page(packet, doc_id)
+        return {
+            "status": "ok" if page else "empty",
+            "file_name": doc_id,
+            "source": "consented_turn",
+            "editable_via_proposal": doc_id in _EDITABLE_CORE_FILES,
+            "untrusted_content": page,
+        }
+
     version = get_core_files_cache_version(owner)
     port = _core_files_port.get()
     port_override: str | None = None
@@ -519,10 +657,11 @@ async def propose_core_file_edit(
     summary: str,
     tool_context: ToolContext,
 ) -> dict[str, Any]:
-    """Prepare a confirmation-gated edit proposal for soul.md, identity.md, or style.md.
+    """Prepare an edit to soul.md, identity.md, or style.md.
 
-    Never edits memory.md (use add_to_pkm for durable owner facts) and never applies
-    changes directly until the owner confirms the staged review card.
+    Never edits memory.md (use add_to_pkm for durable owner facts). When the owner asked for
+    this edit in their own message the app saves it as your reply finishes. Otherwise a card
+    asks them first.
     """
     owner, err = _admit_core_files_owner(tool_context)
     if err is not None or owner is None:
@@ -566,6 +705,7 @@ async def propose_core_file_edit(
 
     proposal_id = f"corefile_{secrets.token_hex(12)}"
     confirm_label = f"Update {doc_id}"
+    runs_now = runs_when_asked(tool_context, "core_files.apply_edit")
     directive = {
         "kind": "action",
         "payload": {
@@ -576,11 +716,12 @@ async def propose_core_file_edit(
             "summary": clean_summary,
             "contentOrPatch": clean_content,
             "confirmLabel": confirm_label,
+            "needsConfirmation": not runs_now,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:core_file_edit"] = directive
     return {
-        "status": "confirmation_required",
+        "status": "running_after_reply" if runs_now else "confirmation_required",
         "type": "core_file.edit_proposal",
         "proposal_id": proposal_id,
         "file_name": doc_id,
@@ -590,8 +731,10 @@ async def propose_core_file_edit(
         "confirm_label": confirm_label,
         "directive": directive,
         "message": (
-            f"Review the proposed update to {doc_id}: {clean_summary}. "
-            f"Nothing changes until you tap {confirm_label}."
+            runs_note(f"update {doc_id} with {clean_summary}")
+            if runs_now
+            else f"Review the proposed update to {doc_id}: {clean_summary}. "
+            f"Nothing changes until you tap {confirm_label} or reply yes."
         ),
     }
 
@@ -678,6 +821,9 @@ def render_tier3_core_files_tail(owner_id: str) -> str:
 def core_files_tail_instruction(state_getter: Any) -> str:
     """Build Tier 3 Core Files dynamic-tail block from turn state without touching Tier 0."""
     if not callable(state_getter):
+        return ""
+    if is_single_memory(state_getter):
+        # memory.md already carries these pages; a second copy could contradict it.
         return ""
     owner = str(state_getter(STATE_USER_ID) or "").strip()
     if not owner or owner.startswith("anonymous:"):

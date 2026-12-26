@@ -1,6 +1,6 @@
 "use client";
 
-import { buildFinancialDomainSummary } from "@/lib/kai/brokerage/financial-sources";
+import { buildFinancialDomainSummary } from "@/lib/finance/brokerage/financial-sources";
 import { activeFilesAccess } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
 import {

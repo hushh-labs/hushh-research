@@ -1,7 +1,7 @@
 import { executeOneCommandInvocation } from "@/lib/agent/one-system-action-executor";
 import { observeDispatch, type ObservationSurface } from "@/lib/observability/product-activity-client";
-import { executeKaiCommand } from "@/lib/kai/command-executor";
-import type { KaiCommandAction } from "@/lib/kai/kai-command-types";
+import { executeKaiCommand } from "@/lib/finance/command-executor";
+import type { KaiCommandAction } from "@/lib/finance/finance-command-types";
 import {
   resolveLocalOnboardingHandler,
   waitForLocalOnboardingHandler,
@@ -14,16 +14,16 @@ import { resolveSearchActionTarget } from "@/lib/search/search-route-context";
 import {
   parseVoiceCard,
   publishVoiceCard,
-} from "@/lib/kai/actions/voice-action-card";
-import type { AnalysisParams } from "@/lib/stores/kai-session-store";
+} from "@/lib/finance/actions/voice-action-card";
+import type { AnalysisParams } from "@/lib/stores/finance-session-store";
 import type { Persona } from "@/lib/services/ria-service";
 import {
   evaluateKaiActionAvailability,
   getKaiActionById,
-} from "@/lib/kai/actions/kai-action-gateway";
-import { resolveNavigationJourney } from "@/lib/kai/actions/navigation-journey";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
-import type { VoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/finance-action-gateway";
+import { resolveNavigationJourney } from "@/lib/finance/actions/navigation-journey";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
+import type { VoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 type RouterLike = {
   push: (href: string) => void;

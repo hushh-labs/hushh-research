@@ -31,6 +31,8 @@ import logging
 import math
 import os
 import re
+import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Unpack
@@ -97,6 +99,74 @@ from hushh_mcp.services.requester_identity import label_from_identity_row
 from hushh_mcp.services.stripe_mode import configured_stripe_mode
 
 logger = logging.getLogger(__name__)
+
+_FEED_SCHEMA_CACHE_TTL_SECONDS = 300.0
+_FEED_SCHEMA_CACHE_LOCK = threading.Lock()
+_FEED_SCHEMA_CACHE: dict[tuple[int, str, bool], tuple[float, Any, Any, Any]] = {}
+
+
+def clear_feed_schema_cache() -> None:
+    """Clear process-wide feed schema capability caches."""
+    with _FEED_SCHEMA_CACHE_LOCK:
+        _FEED_SCHEMA_CACHE.clear()
+
+
+def _cached_feed_schema(
+    db: Any,
+    key: str,
+    flag: bool,
+    loader: Callable[[], Any],
+) -> Any:
+    cache_key = (id(db), key, flag)
+    raw_override = getattr(db, "__dict__", {}).get("execute_raw")
+    now = time.monotonic()
+    with _FEED_SCHEMA_CACHE_LOCK:
+        entry = _FEED_SCHEMA_CACHE.get(cache_key)
+        if entry is not None and entry[1] is db and entry[2] is raw_override and now < entry[0]:
+            return entry[3]
+    value = loader()
+    with _FEED_SCHEMA_CACHE_LOCK:
+        if len(_FEED_SCHEMA_CACHE) > 64:
+            _FEED_SCHEMA_CACHE.clear()
+        _FEED_SCHEMA_CACHE[cache_key] = (
+            now + _FEED_SCHEMA_CACHE_TTL_SECONDS,
+            db,
+            raw_override,
+            value,
+        )
+    return value
+
+
+def _probe_table_installed(db: Any, table_name: str, key: str, flag: bool = True) -> bool:
+    cache_key = (id(db), key, flag)
+    raw_override = getattr(db, "__dict__", {}).get("execute_raw")
+    now = time.monotonic()
+    with _FEED_SCHEMA_CACHE_LOCK:
+        entry = _FEED_SCHEMA_CACHE.get(cache_key)
+        if entry is not None and entry[1] is db and entry[2] is raw_override and now < entry[0]:
+            return bool(entry[3])
+    try:
+        rows = (
+            db.execute_raw(
+                f"SELECT to_regclass('public.{table_name}') IS NOT NULL AS available",
+                {},
+            ).data
+            or []
+        )
+        installed = bool(rows and rows[0].get("available") is True)
+    except Exception:
+        return False
+    with _FEED_SCHEMA_CACHE_LOCK:
+        if len(_FEED_SCHEMA_CACHE) > 64:
+            _FEED_SCHEMA_CACHE.clear()
+        _FEED_SCHEMA_CACHE[cache_key] = (
+            now + _FEED_SCHEMA_CACHE_TTL_SECONDS,
+            db,
+            raw_override,
+            installed,
+        )
+    return installed
+
 
 _MAX_LIMIT = 100
 _SOURCE_DOMAINS = frozenset(
@@ -662,24 +732,20 @@ class FeedService:
     def _wallet_card_access_installed(self):
         if os.getenv("WALLET_CARD_ACCESS_ENABLED", "").lower() not in {"1", "true", "yes"}:
             return False
-        try:
-            rows = (
-                self._get_db()
-                .execute_raw(
-                    "SELECT to_regclass('public.wallet_card_access_grants') IS NOT NULL AS available",
-                    {},
-                )
-                .data
-                or []
-            )
-            return bool(rows and rows[0].get("available") is True)
-        except Exception:
-            return False
+        return _probe_table_installed(
+            self._get_db(), "wallet_card_access_grants", "wallet_card_access", True
+        )
 
     def _feed_source_columns(self) -> dict[str, set[str]]:
         cached = getattr(self, "_feed_source_shape", None)
         if cached is None:
-            cached = load_source_columns(self._get_db().execute_raw)
+            db = self._get_db()
+            cached = _cached_feed_schema(
+                db,
+                "feed_source_columns",
+                True,
+                lambda: load_source_columns(db.execute_raw),
+            )
             self._feed_source_shape = cached
         return cached
 
@@ -710,35 +776,16 @@ class FeedService:
         return cte + (_GROUPED_FEED_COUNT_SELECT if count else _GROUPED_FEED_PAGE_SELECT)
 
     def _universal_wallet_installed(self):
-        try:
-            rows = (
-                self._get_db()
-                .execute_raw(
-                    "SELECT to_regclass('public.wallet_all_access_grants') IS NOT NULL AS available",
-                    {},
-                )
-                .data
-                or []
-            )
-            return bool(rows and rows[0].get("available") is True)
-        except Exception:
-            return False
+        return _probe_table_installed(
+            self._get_db(), "wallet_all_access_grants", "universal_wallet", True
+        )
 
     def _wallet_card_requests_installed(self):
         if os.getenv("WALLET_CARD_ACCESS_ENABLED", "").lower() not in {"1", "true", "yes"}:
             return False
-        try:
-            rows = (
-                self._get_db()
-                .execute_raw(
-                    "SELECT to_regclass('public.wallet_card_requests') IS NOT NULL AS available", {}
-                )
-                .data
-                or []
-            )
-            return bool(rows and rows[0].get("available") is True)
-        except Exception:
-            return False
+        return _probe_table_installed(
+            self._get_db(), "wallet_card_requests", "wallet_card_requests", True
+        )
 
     def _with_wallet_card_requests(self, user_id, rows):
         ids = [
@@ -1393,7 +1440,7 @@ SELECT r.message_id::text AS source_row_id,r.id::text AS request_id,
             + active_incident_sql("item", self._feed_source_columns(), feed_uuid_sql)
             + ")"
             + (
-                " AND created_at<=:through_time RETURNING CAST(EXTRACT(EPOCH FROM dismissed_at)*1000000 AS BIGINT)::text AS clear_version"
+                " AND (created_at<=:through_time OR id=ANY(CAST(:surfacing_ids AS BIGINT[]))) RETURNING CAST(EXTRACT(EPOCH FROM dismissed_at)*1000000 AS BIGINT)::text AS clear_version"
                 if through_time
                 else ""
             ),

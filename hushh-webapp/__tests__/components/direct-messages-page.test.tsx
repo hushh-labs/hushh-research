@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MessageSafetyService } from "@/lib/services/message-safety-service";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { toast } from "sonner";
 
 import {
@@ -50,6 +51,9 @@ const mocks = vi.hoisted(() => {
     search: "person=person-1",
     signedIn: true,
     listConversations: vi.fn(),
+    getChatPreferences: vi.fn(),
+    setChatMuted: vi.fn(),
+    setChatFavorite: vi.fn(),
     listConnectionsPage: vi.fn(),
     getConversationWithPerson: vi.fn(),
     getConversationMessages: vi.fn(),
@@ -63,6 +67,8 @@ const mocks = vi.hoisted(() => {
     liveMessageEvents: false,
     sendMessage: vi.fn(),
     sharedSend: null as null | ((content: string, clientMessageId: string) => Promise<void>),
+    captureSharedReview: false,
+    sharedReview: null as null | { onRequestAnother?: () => void; onShareAgain?: () => void },
     resolveHref: vi.fn(),
     editMessage: vi.fn(),
     deleteMessage: vi.fn(),
@@ -104,12 +110,36 @@ vi.mock("@/lib/direct-messages/navigate-direct-message", () => ({
   },
 }));
 
-vi.mock("@/components/direct-messages/direct-message-share-request-dialogs", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/direct-messages/direct-message-share-request-dialogs")>()),
-  DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage }: {
+vi.mock("@/components/direct-messages/direct-message-share-request-dialogs", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/components/direct-messages/direct-message-share-request-dialogs")>();
+  return { ...actual, DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage, presentation, onOpenChange }: {
     onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
-  }) => { mocks.sharedSend = onSendOpaqueMessage; return <div data-testid="answer-request-dialog" />; },
-}));
+    presentation?: "question" | "document";
+    onOpenChange: (open: boolean) => void;
+  }) => {
+    mocks.sharedSend = onSendOpaqueMessage;
+    return mocks.captureSharedReview && presentation === "question"
+      ? <div data-testid="terminal-question-review"><button onClick={() => onOpenChange(false)}>Close review</button></div>
+      : <div data-testid="answer-request-dialog" data-presentation={presentation} />;
+  },
+  DirectMessageLocationShareDialog: (props: ComponentProps<typeof actual.DirectMessageLocationShareDialog>) =>
+    mocks.captureSharedReview
+      ? <div data-testid="terminal-location-review"><button onClick={() => props.onOpenChange(false)}>Close review</button></div>
+      : <actual.DirectMessageLocationShareDialog {...props} />,
+  };
+});
+
+vi.mock("@/components/direct-messages/direct-message-shared-content", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/components/direct-messages/direct-message-shared-content")>();
+  return { ...actual, DirectMessageSharedContent: (props: ComponentProps<typeof actual.DirectMessageSharedContent>) => {
+    if (!mocks.captureSharedReview) return <actual.DirectMessageSharedContent {...props} />;
+    mocks.sharedReview = { onRequestAnother: props.onRequestAnother, onShareAgain: props.onShareAgain };
+    return <div>
+      <button disabled={!props.onRequestAnother} onClick={props.onRequestAnother}>Review another request</button>
+      <button disabled={!props.onShareAgain} onClick={props.onShareAgain}>Review another share</button>
+    </div>;
+  } };
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
@@ -123,6 +153,10 @@ vi.mock("@/hooks/use-auth", () => ({
     userId: mocks.signedIn ? mocks.user.uid : null,
     loading: false,
   }),
+}));
+
+vi.mock("@/lib/services/direct-message-preferences-service", () => ({
+  DirectMessagePreferencesService: { get: mocks.getChatPreferences, setMuted: mocks.setChatMuted, setFavorite: mocks.setChatFavorite },
 }));
 
 vi.mock("@/components/app-ui/app-page-shell", () => ({
@@ -158,7 +192,7 @@ vi.mock("@/lib/agent/agent-voice-settings", () => ({
     mocks.requestAgentConversationAfterRoute(...args),
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: mocks.morphyToast,
 }));
 vi.mock("@/lib/utils/clipboard", () => ({ copyToClipboard: mocks.copyClipboard }));
@@ -274,6 +308,8 @@ describe("DirectMessagesPage", () => {
     mocks.router.push.mockReset();
     mocks.router.replace.mockReset();
     mocks.sharedSend = null;
+    mocks.captureSharedReview = false;
+    mocks.sharedReview = null;
     mocks.resolveHref.mockReset().mockResolvedValue("/one/messages?token=dm1.fixture");
     mocks.user.getIdToken.mockReset().mockResolvedValue("test-token");
     mocks.query = "person=person-1";
@@ -296,6 +332,9 @@ describe("DirectMessagesPage", () => {
       canSend: true,
       disconnectedNotice: null,
     });
+    mocks.getChatPreferences.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false, favorite: false });
+    mocks.setChatMuted.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: true });
+    mocks.setChatFavorite.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false, favorite: true });
     mocks.getConversationMessages.mockResolvedValue({
       conversation: mocks.conversation,
       items: [],
@@ -363,6 +402,30 @@ describe("DirectMessagesPage", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["info", "location"])("opens fresh %s review without sending and rejects a retired account callback", async mode => {
+    const review = mode === "info" ? "question" : "location";
+    mocks.captureSharedReview = true;
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: mocks.conversation, canSend: true, disconnectedNotice: null, nextBefore: null,
+      items: [{ ...visibleMessage, senderIsViewer: true,
+        content: `[${mode === "info" ? "info-request" : "location-share"}:11111111-2222-4333-8444-555555555555]` }],
+    });
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32), vaultOwnerToken: "test-vault-token",
+      isVaultUnlocked: true } as never}><ConnectionThread /></VaultContext.Provider>);
+    const button = await screen.findByRole("button", { name: mode === "info" ? "Review another request" : "Review another share" });
+    await waitFor(() => expect(button).toBeEnabled());
+    const callback = mode === "info" ? mocks.sharedReview?.onRequestAnother : mocks.sharedReview?.onShareAgain;
+    expect(callback).toBeTypeOf("function");
+    fireEvent.click(button);
+    expect(screen.getByTestId(`terminal-${review}-review`)).toBeTruthy();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close review" }));
+    act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("viewer-1"); });
+    act(() => callback?.());
+    expect(screen.queryByTestId(`terminal-${review}-review`)).toBeNull();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
   function arrangePhoto() {
     const decode = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("Image", class {
@@ -390,6 +453,154 @@ describe("DirectMessagesPage", () => {
     return { create, revoke, enterViewport, decode };
   }
 
+  it("filters the sidebar on the server while preserving the open conversation and All view", async () => {
+    const older = { ...mocks.conversation, id: "older-chat", peerPersonRef: "older-person", peerDisplayName: "Older unread", unreadCount: 1 };
+    mocks.listConversations.mockImplementation(async (input: { filter?: string }) => ({
+      items: input.filter === "unread" ? [older] : [mocks.conversation], nextCursor: null, unreadCount: 1,
+    }));
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    const readCount = mocks.markConversationRead.mock.calls.length;
+    const filters = screen.getByRole("group", { name: "Filter People chats" });
+    fireEvent.click(within(filters).getByRole("button", { name: "Unread", exact: true }));
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    expect(await within(list).findByRole("group", { name: "Older unread chat" })).toBeVisible();
+    expect(within(list).queryByRole("group", { name: "Ankit Kumar Singh chat" })).toBeNull();
+    expect(composer).toBeInTheDocument();
+    expect(mocks.listConversations).toHaveBeenCalledWith(expect.objectContaining({ filter: "unread", idToken: "test-token" }));
+    fireEvent.click(within(filters).getByRole("button", { name: "All", exact: true }));
+    expect(await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" })).toBeVisible();
+    expect(mocks.markConversationRead).toHaveBeenCalledTimes(readCount);
+  });
+
+  it("removes a saved favorite immediately and keeps keyboard focus in the active filter", async () => {
+    let favorite = true;
+    mocks.getChatPreferences.mockImplementation(async () => ({ conversationId: "conversation-1", muted: false, favorite }));
+    mocks.setChatFavorite.mockImplementation(async () => { favorite = false; return { conversationId: "conversation-1", muted: false, favorite }; });
+    mocks.listConversations.mockImplementation(async (input: { filter?: string }) => ({
+      items: input.filter === "favorites" && !favorite ? [] : [{ ...mocks.conversation, favorite }], nextCursor: null, unreadCount: 0,
+    }));
+    renderConnectionThread();
+    await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    const filter = within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true });
+    fireEvent.click(filter);
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    const row = await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(row).queryByLabelText("Favorite chat")).not.toBeInTheDocument();
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
+    expect(await within(list).findByText("No favorites yet")).toBeVisible();
+    expect(filter).toHaveFocus();
+    expect(mocks.setChatFavorite).toHaveBeenCalledWith(expect.objectContaining({ favorite: false, conversationId: "conversation-1" }));
+  });
+
+  it("saves People mute from the existing chat menu with its current conversation", async () => {
+    renderConnectionThread();
+    const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+    fireEvent.keyDown(within(group).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(within(group).getByLabelText("Muted chat")).toBeVisible();
+    expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
+      idToken: "test-token", conversationId: "conversation-1", muted: true,
+    }));
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+  });
+
+  it.each(["report", "block"] as const)("submits a received DM %s for the open chat", async action => {
+    const submit = vi.spyOn(MessageSafetyService, "submit").mockResolvedValue(undefined);
+    onTestFinished(() => { submit.mockRestore(); });
+    const history = { conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null };
+    mocks.getConversationMessages.mockResolvedValue(history);
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: action === "report" ? "Report message" : "Block user" }));
+    expect(submit).not.toHaveBeenCalled();
+    const reads = mocks.getConversationMessages.mock.calls.length;
+    if (action === "block") mocks.getConversationMessages.mockResolvedValue({ ...history, canSend: false });
+    fireEvent.click(await screen.findByRole("button", { name: action === "report" ? "Submit report" : "Block" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({
+      kind: "direct", threadId: visibleMessage.conversationId, messageId: visibleMessage.id,
+      action, token: "test-token", ...(action === "report" ? { reason: "spam" } : {}),
+    }));
+    if (action === "block") {
+      await waitFor(() => expect(mocks.getConversationMessages.mock.calls.length).toBeGreaterThan(reads));
+      expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled();
+    }
+  });
+
+  it("keeps message info current through receipt refresh and hides it when the row is removed", async () => {
+    mocks.liveMessageEvents = true;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    mocks.openEvents.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } })));
+    const outgoing = { ...visibleMessage, senderIsViewer: true, deliveredAt: null };
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [outgoing], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(outgoing.content));
+    expect(screen.queryByRole("menuitem", { name: "Report message" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Block user" })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    const dialog = screen.getByRole("dialog", { name: "Message info" });
+    expect(dialog).toHaveTextContent("Awaiting receipt");
+    const updated = { ...outgoing, deliveredAt: "2026-10-06T10:02:00Z", deliveryAcknowledgedAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z" };
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [updated], canSend: true, nextBefore: null });
+    await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
+    await waitFor(() => expect(dialog.querySelectorAll("time")).toHaveLength(3));
+    expect(dialog.querySelector('time[datetime="2026-10-06T10:02:00.000Z"]')).not.toBeNull();
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [{ ...updated, deletedForEveryoneAt: "2026-10-06T10:04:00Z" }], canSend: true, nextBefore: null });
+    await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument());
+  });
+
+  it.each(["route", "owner"])("retires message info across a %s change", async boundary => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
+    const view = renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    const dialog = screen.getByRole("dialog", { name: "Message info" });
+    expect(dialog).not.toHaveTextContent("Read");
+    if (boundary === "route") mocks.search = "";
+    else {
+      mocks.user = { uid: "different-owner", getIdToken: vi.fn().mockResolvedValue("other-token") };
+      act(() => publishValidatedAuthSessionOwner("different-owner"));
+    }
+    view.rerender(connectionThread());
+    expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
+    if (boundary === "route") {
+      mocks.search = "person=person-1";
+      view.rerender(connectionThread());
+      await screen.findByText(visibleMessage.content);
+      expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
+    }
+  });
+
+  it("returns focus to the message options after closing message info", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Message info" })).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Message options" })).toHaveFocus());
+  });
+
+  it.each(["lock", "token"])("retires message info without stealing focus after a vault %s change", async boundary => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
+    const vault = { vaultKey: "ab".repeat(32), vaultOwnerToken: "test-owner-token", isVaultUnlocked: true };
+    const content = (value: typeof vault) => <VaultContext.Provider value={value as never}><ConnectionThread /></VaultContext.Provider>;
+    const view = render(content(vault));
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    expect(screen.getByRole("dialog", { name: "Message info" })).toBeVisible();
+    const options = screen.getByRole("button", { name: "Message options", hidden: true });
+    const focus = vi.spyOn(options, "focus");
+    view.rerender(content({ ...vault, ...(boundary === "lock" ? { isVaultUnlocked: false, vaultKey: "" } : { vaultOwnerToken: "replacement-token" }) }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+    expect(focus).not.toHaveBeenCalled();
+    view.rerender(content(vault));
+    expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
+  });
+
   it("confirms whole-chat deletion and removes it only after acknowledgment", async () => {
     const invalidateFeed = vi.spyOn(CacheSyncService, "onFeedHistoryMutated");
     let finish!: () => void;
@@ -401,7 +612,8 @@ describe("DirectMessagesPage", () => {
     fireEvent.keyDown(within(group).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete chat" }));
     const dialog = screen.getByRole("alertdialog");
-    expect(within(dialog).getByRole("heading", { name: /for you only/ })).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "Delete this conversation?" })).toBeVisible();
+    expect(within(dialog).getByText("All messages in this chat will be permanently removed from your device.")).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete chat", exact: true }));
     await waitFor(() => expect(mocks.deleteConversation).toHaveBeenCalledTimes(1));
     expect(group).toBeInTheDocument();
@@ -454,10 +666,10 @@ describe("DirectMessagesPage", () => {
     const otherGroup = await screen.findByRole("group", { name: "Divya chat" });
     fireEvent.keyDown(within(otherGroup).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete chat" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete chat with Divya for you only?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete this conversation?");
     mocks.router.replace.mockClear();
     await act(async () => finish());
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete chat with Divya for you only?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete this conversation?");
     expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete chat", exact: true })).toBeEnabled();
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("textbox", { name: "Message Divya" })).toBeEnabled();
@@ -523,7 +735,7 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
     expect(await screen.findByText(visibleMessage.content)).toBeVisible();
     const profileLinks = () => screen.getAllByRole("link", { name: "View Ankit Kumar Singh's profile" });
-    expect(profileLinks()).toHaveLength(2);
+    expect(profileLinks()).toHaveLength(3);
     for (const link of document.querySelectorAll('a[aria-label="View Ankit Kumar Singh\'s profile"]')) {
       expect(link).toHaveAttribute("href", "/people/person-1?from=%2Fone%2Fmessages");
     }
@@ -531,6 +743,7 @@ describe("DirectMessagesPage", () => {
 
   it("keeps avatars noninteractive when no public person reference is available", async () => {
     mocks.search = "conversation=conversation-1";
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, peerPersonRef: null }], unreadCount: 0 });
     mocks.getConversationMessages.mockResolvedValueOnce({
       conversation: { ...mocks.conversation, peerPersonRef: null },
       items: [visibleMessage], canSend: false,
@@ -620,14 +833,14 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByTestId("direct-message-list")).not.toHaveTextContent(visibleMessage.content);
   });
 
-  it("shows the inbox's latest message immediately without narrowing the first history page", async () => {
+  it("waits for the first history page instead of painting a newest-only transcript", async () => {
     let finish!: (value: unknown) => void;
     mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: visibleMessage }], unreadCount: 1 });
     mocks.getConversationMessages.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled());
-    expect(screen.getByTestId("direct-message-list")).toHaveTextContent(visibleMessage.content);
-    expect(screen.queryByText("Loading messages…")).not.toBeInTheDocument();
+    expect(screen.getByTestId("direct-message-list")).not.toHaveTextContent(visibleMessage.content);
+    expect(screen.getByRole("status", { name: "Loading message history" })).toBeVisible();
     const older = { ...visibleMessage, id: "earlier-message", content: "Earlier history", createdAt: "2026-10-06T10:00:00.000Z" };
     await act(async () => finish({ conversation: mocks.conversation, items: [older, visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null }));
@@ -1092,6 +1305,8 @@ describe("DirectMessagesPage", () => {
       expect(screen.getByRole("button", { name: "Add attachment" })).toHaveAttribute("aria-busy", "true");
       await act(async () => finish([new File(["photo"], "selected.png", { type: "image/png" })]));
       expect(await screen.findByRole("img", { name: "Photo ready to send" })).toHaveAttribute("src", "blob:selected-photo");
+      expect(screen.getByRole("textbox", { name: "Add a caption" })).toBe(draft);
+      expect(draft).toHaveAttribute("placeholder", "Add a caption");
       expect(draft).toHaveValue("Keep my draft");
       expect(mocks.sendMessage).not.toHaveBeenCalled();
       fireEvent.click(photo);
@@ -1648,10 +1863,32 @@ describe("DirectMessagesPage", () => {
     const view = renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
     fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask or request doc" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Request a document" }));
     await screen.findByTestId("answer-request-dialog");
     return { view, send: mocks.sharedSend! };
   }
+
+  it("opens the question and card request flows separately from document and Wallet sharing", async () => {
+    const view = renderConnectionThread();
+    const openMenu = async () => {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
+      fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
+    };
+    await openMenu();
+    expect(screen.queryByRole("menuitem", { name: "Request info" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Share Wallet card" })).toBeVisible();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask a question" }));
+    expect(await screen.findByTestId("answer-request-dialog")).toHaveAttribute("data-presentation", "question");
+    view.unmount();
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32), vaultOwnerToken: "test-vault-token", isVaultUnlocked: true } as never}><ConnectionThread /></VaultContext.Provider>);
+    await openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Request a card" }));
+    expect(await screen.findByRole("dialog", { name: "Request a card" })).toBeVisible();
+    expect(screen.getByText("Ask Ankit Kumar Singh to choose a card to share with you.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(screen.queryByRole("dialog", { name: "Request a card" })).not.toBeInTheDocument();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
 
   it.each(["unmount", "return"] as const)("rejects a shared-card callback from an earlier visit after %s", async (change) => {
     const { view, send } = await openSharedSender();
@@ -1712,12 +1949,20 @@ describe("DirectMessagesPage", () => {
   it("keeps the inbox disabled when a pending send finishes after leaving its chat", async () => {
     let finishSend!: (value: unknown) => void;
     mocks.sendMessage.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation,
+      latestMessage: { ...visibleMessage, senderIsViewer: true, readAt: "2026-10-06T10:02:00Z" } }], unreadCount: 0 });
     const view = renderConnectionThread();
     const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
     await waitFor(() => expect(input).toBeEnabled());
     fireEvent.change(input, { target: { value: "Hello Ankit" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1));
+    const feed = screen.getByTestId("direct-message-list");
+    expect(within(feed).getByText("Hello Ankit")).toBeVisible();
+    expect(within(feed).getByRole("status")).toHaveTextContent("Sending");
+    expect(within(feed).queryByRole("button", { name: "Message options" })).not.toBeInTheDocument();
+    const pendingRow = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(pendingRow).queryByRole("img", { name: "Read" })).not.toBeInTheDocument();
     mocks.search = "";
     view.rerender(<ConnectionThread />);
     const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
@@ -1999,6 +2244,7 @@ describe("DirectMessagesPage", () => {
     await screen.findByRole("menuitem", { name: "Reply" });
     expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Copy text" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Forward" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Reply" }));
     expect(document.body).not.toHaveTextContent("synthetic-encrypted-payload");
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
@@ -2006,6 +2252,31 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByRole("region", { name: "Shared payment card" })).toBeVisible();
     expect(screen.getByText("No matches in loaded messages")).toBeVisible();
     expect(screen.getByTestId("direct-message-list").querySelector("mark")).toBeNull();
+  });
+
+  it("opens the forward review from an ordinary message", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText(visibleMessage.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Forward" }));
+    expect(await screen.findByRole("heading", { name: "Forward message" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Choose Divya" })).toBeVisible();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("retires an open forward review when the same owner signs in again", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText(visibleMessage.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Forward" }));
+    await screen.findByRole("heading", { name: "Forward message" });
+    act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("viewer-1"); });
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Forward message" })).toBeNull());
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it.each(["authentication", "response"] as const)(
@@ -2272,6 +2543,23 @@ describe("DirectMessagesPage", () => {
     expect(mocks.getConversationMessages).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("remembers the People target across lane changes without crossing owners (%s)", async changedOwner => {
+    const original = { kind: "person" as const, ref: "person-1" };
+    const clear = vi.fn(); const select = vi.fn();
+    const frame = (selection: typeof original | null) => <AgentDockProvider>
+      <AgentDockVoiceBoundary><AgentBarSurface data-testid="shared-chat-dock"><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
+      <ProductionDirectMessagesPage selection={selection} onSelect={select} onClearSelection={clear} /></AgentDockProvider>;
+    const view = render(frame(original));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeEnabled());
+    fireEvent.click(screen.getAllByRole("tab", { name: /^Circles/ })[0]!);
+    expect(clear).toHaveBeenCalledOnce();
+    if (changedOwner) { mocks.user = { ...mocks.user, uid: "viewer-2" }; act(() => publishValidatedAuthSessionOwner("viewer-2")); }
+    view.rerender(frame(null));
+    fireEvent.click(screen.getAllByRole("tab", { name: /^People/ })[0]!);
+    if (changedOwner) expect(select).not.toHaveBeenCalled();
+    else expect(select).toHaveBeenCalledWith(original);
+  });
+
   it("does not re-admit the previous owner's messages when the new owner's same-route read fails", async () => {
     mocks.search = "conversation=conversation-1";
     mocks.getConversationMessages.mockResolvedValueOnce({
@@ -2445,6 +2733,20 @@ describe("DirectMessagesPage", () => {
     expect(timestamp).toBeInTheDocument();
     expect(timestamp).toBeVisible();
     expect(timestamp?.parentElement?.parentElement).toContainElement(screen.getByLabelText("Sent"));
+  });
+
+  it.each(["answer-request", "info-request", "wallet-request", "location-share"])("omits Edit from %s message actions", async tag => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
+      items: [{ id: "read-only-card", conversationId: "conversation-1", senderIsViewer: true,
+        content: `[${tag}:11111111-2222-4333-8444-555555555555]`, createdAt: "2026-12-24T10:00:00Z", readAt: null }],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByRole("article");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Edit", exact: true })).not.toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Reply", exact: true })).toBeVisible();
+    expect(mocks.editMessage).not.toHaveBeenCalled();
   });
 
   it("keeps People message actions aligned with Circle quick and expanded reactions", async () => {

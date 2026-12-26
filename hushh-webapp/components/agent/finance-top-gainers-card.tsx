@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
-import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
-import { MarketMoverDetailSurface, type MarketMoverSelection } from "@/components/kai/cards/market-mover-detail-surface";
-import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
+import { OneMarketMovers } from "@/components/finance/cards/one-market-movers";
+import { MarketMoverDetailSurface, type MarketMoverSelection } from "@/components/finance/cards/market-mover-detail-surface";
+import { useStockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
-import { KaiMarketHomeResourceService } from "@/lib/kai/kai-market-home-resource";
-import { toMoverGroups } from "@/lib/kai/market-mover-rows";
-import { usMarketRefreshSession } from "@/lib/kai/use-market-live-refresh";
-import { Button } from "@/lib/morphy-ux/button";
+import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
+import { toMoverGroups } from "@/lib/finance/market-mover-rows";
+import { usMarketRefreshSession } from "@/lib/finance/use-market-live-refresh";
+import { Button } from "@hushh/morphy/ui/button";
 
 const marketViews = {
   gainers: { title: "Top Gainers", direction: "gain" },

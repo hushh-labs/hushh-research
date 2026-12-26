@@ -54,7 +54,7 @@ this refactor or installed acceptance. Old encrypted records must remain
 recoverable through explicit unlocked-device import; no automatic migration or
 owner-account journey is claimed.
 
-Phase 3 requires actual Confidential Sandbox walkthrough receipts on Dev and UAT
+Phase 3 requires actual Private Sandbox walkthrough receipts on Dev and UAT
 for Web, iPhone and Android: workspace, private takeover, Resume, Files save and
 zero idle polling. Azure BYOC and Puppy qualification are paused until dedicated
 pod/hardware handoff. Issue #9511 remains open until the owner accepts those
@@ -99,11 +99,11 @@ website TLS and the reviewer-token containment guard; use a normally admitted
 owner-selected Sandbox test session for the live walks. Do not enable the host
 by changing flags or route credentials through plaintext Sentinel forwarding.
 
-## Dev confidential sandbox cutover baseline (23 November 2026)
+## Dev private sandbox cutover baseline (23 November 2026)
 
 Source-implemented on `dev` (pending live `hushh-pda-dev` atomic rollout and background Chrome comeback acceptance):
 
-- **Unified placement & branding:** `Hussh Confidential Sandbox` on Google Cloud (`gVisor` warm pool `hussh-one-warm-pool` / `SandboxTemplate` `hussh-one-sandbox-v1`) alongside `Bring Your Own Cloud` (`user_gcp`, `user_azure`) and `Local Puppy`, retiring `Hussh Shared` and legacy GCP-to-Azure hosted-pod migration UI on Dev cutover lanes.
+- **Unified placement & branding:** `Hussh Private Sandbox` on Google Cloud (`gVisor` warm pool `hussh-one-warm-pool` / `SandboxTemplate` `hussh-one-sandbox-v1`) alongside `Bring Your Own Cloud` (`user_gcp`, `user_azure`) and `Local Puppy`, retiring `Hussh Shared` and legacy GCP-to-Azure hosted-pod migration UI on Dev cutover lanes.
 - **Encrypted Read Plane (`hushh-owner-ui-cache`):** Owner-scoped AES-256-GCM IndexedDB replica (`chat-history:v1`, `files:hosting:v1`, `files:settings:v1`, `files:wiki:overview:v1`, `files:list:<parent>:live`) targeting `0ms - 150ms` (`<100ms` target for Chats sidebar and `/one/files`) across reload and idle lock (`includeDevice: false`).
 - **Sub-second resume & `<2s` Edge Gateway self-heal:** Stateless Edge Gateway (`/u/{hushh_id}/...`, `WS /u/{hushh_id}/api/one/puppy/relay`) with `<2s` Kubernetes pod-termination inspection (`SANDBOX_HYDRATION_FAILED`) and automatic dead-standby replacement, compacted shutdown recovery checkpoints (`OwnerRecoveryProjection`), and 12-hour `pst1.` placement-bound browser session reuse.
 - **Offline `pod_mode()` custody parity:** Scheduled background Goals (`scheduled_goal` wake trigger via `pod_scheduled_runtime.py`) execute inside DEK-sealed `pod_mode()` custody without Hub/disk plaintext or interactive browser `X-Hussh-Chat-Key`.

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import ssl
 from copy import deepcopy
 from datetime import datetime, timezone
 
@@ -13,6 +14,7 @@ import httpx
 import pytest
 
 import hushh_mcp.services.gmail_metadata_reader as metadata_reader_module
+from hushh_mcp.services.gmail_message_text import message_html
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
 from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
@@ -489,6 +491,33 @@ async def test_read_can_be_revalidated_after_interpretation():
         await reader.require_current()
 
 
+async def test_a_search_gmail_answers_with_no_content_found_nothing():
+    # Gmail answers a search that matches nothing with 204 and no body.
+    reader = _reader(_Gmail(), lambda _: httpx.Response(204))
+    found = await reader.read("search_inbox", {"query": "purple elephant"})
+    assert (found["status"], found["untrusted_external_content"]) == ("ok", [])
+
+
+async def test_the_mail_search_box_shows_no_results_when_gmail_sends_no_content():
+    def respond(request):
+        if request.url.path.endswith("/threads"):
+            return httpx.Response(204)
+        return _response({"messagesTotal": 1, "messagesUnread": 0})
+
+    page = await _reader(_Gmail(), respond).conversation_page(folder="all", query="purple elephant")
+    assert page["conversations"] == []
+
+
+async def test_one_email_answered_with_no_content_is_not_an_empty_success():
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "message-1", "threadId": "thread-1"}]})
+        return httpx.Response(204)
+
+    with pytest.raises(GmailMetadataError, match="retryable"):
+        await _reader(_Gmail(), respond).read("search_inbox", {"query": "invoice"})
+
+
 @pytest.mark.parametrize(
     "status,code",
     [
@@ -609,6 +638,66 @@ async def test_gmail_get_does_not_retry_past_session_deadline(
     with pytest.raises(GmailMetadataError, match="^retryable$"):
         await _reader(_Gmail(), respond).read("list_recent", {})
     assert len(calls) == 1
+
+
+def _broken(kind):
+    return {
+        "tls": ssl.SSLError("[SSL: RECORD_LAYER_FAILURE] record layer failure"),
+        "read": httpx.ReadError("closed"),
+        "protocol": httpx.RemoteProtocolError("closed"),
+    }[kind]
+
+
+@pytest.mark.parametrize("kind", ["tls", "read", "protocol"])
+async def test_a_dead_connection_is_replaced_once_and_the_read_succeeds(kind):
+    """UAT failed whole mail reads on the first request after a quiet connection."""
+    calls = []
+    gmail = _Gmail()
+
+    def respond(request):
+        calls.append(request)
+        if len(calls) == 1:
+            raise _broken(kind)
+        return _response({"messages": []})
+
+    result = await _reader(gmail, respond).read("list_recent", {})
+
+    assert result["untrusted_external_content"] == []
+    assert len(calls) == 2
+    assert gmail.marked == []
+
+
+async def test_a_connection_that_keeps_failing_is_reported_as_retryable():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        raise _broken("tls")
+
+    with pytest.raises(GmailMetadataError, match="^retryable$"):
+        await _reader(_Gmail(), respond).read("list_recent", {})
+    assert len(calls) == 2
+
+
+async def test_a_slow_answer_is_not_asked_for_again():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(GmailMetadataError, match="^retryable$"):
+        await _reader(_Gmail(), respond).read("list_recent", {})
+    assert len(calls) == 1
+
+
+def test_the_shared_connection_is_dropped_before_the_proxy_ends_its_tunnel():
+    from hushh_mcp.services.agent_sandbox import sentinel_proxy_server
+
+    assert (
+        metadata_reader_module._KEEPALIVE_EXPIRY_SECONDS
+        < sentinel_proxy_server._CONNECT_TUNNEL_IDLE_TIMEOUT_S
+    )
 
 
 async def test_stale_provider_rejection_does_not_disable_new_connection():
@@ -907,7 +996,8 @@ async def test_owner_bound_read_projects_safe_links_and_refuses_changed_mailbox_
     result = await reader.read("read_message", {"query": "subject:Summit", "limit": 1})
     item = result["untrusted_external_content"][0]
     assert (
-        item["gmail_web_link"] == "https://mail.google.com/mail/u/owner%40example.com/#all/thread-1"
+        item["gmail_web_link"]
+        == "https://mail.google.com/mail/?authuser=owner%40example.com#all/thread-1"
     )
     assert item["rfc822_message_id"] == "<event@example.test>"
     assert item["extracted_links"] == [{"text": "here", "url": "https://summit.example/register"}]
@@ -951,6 +1041,86 @@ async def test_thread_read_returns_each_message_body_in_thread_order():
         ("mail:1", "First"),
         ("mail:2", "Second"),
     ]
+
+
+def _long_thread(count, broken=()):
+    def respond(request):
+        if request.url.path.endswith("/messages/m-1"):
+            return _response({"id": "m-1", "threadId": "thread-1"})
+        assert request.url.path.endswith("/threads/thread-1")
+        messages = [
+            {**_full_message(f"m-{n}", [_part("text/plain", f"Body {n}")]), "snippet": f"Line {n}"}
+            for n in range(1, count + 1)
+        ]
+        for n in broken:
+            messages[n - 1]["payload"]["parts"] = "not a list"
+        return _response({"id": "thread-1", "messages": messages})
+
+    return respond
+
+
+async def test_reading_a_long_conversation_names_the_older_messages_that_did_not_fit():
+    reader = _reader(_Gmail(), _long_thread(14))
+    page = await reader.read_threads(message_ids=["m-1"], every_message=True)
+    assert [i["body"] for i in page["untrusted_external_content"]] == [
+        f"Body {n}" for n in range(5, 15)
+    ]
+    left_out = reader.left_out_messages()
+    assert [identity for identity, _ in left_out] == ["m-1", "m-2", "m-3", "m-4"]
+    head = left_out[0][1]
+    assert set(head) == {"subject", "sender", "received_at", "preview"}
+    assert (head["sender"], head["preview"]) == ("Alice", "Line 1")
+    # Neither a provider id nor the older mail reaches the result a model could be shown.
+    assert "m-1" not in json.dumps(page) and "Line 1" not in json.dumps(page)
+
+
+async def test_the_formatted_body_is_for_the_owners_screen_and_never_in_the_result():
+    page = "<table><tr><td>Total <b>15.00</b></td></tr></table><p style='display:none'>secret</p>"
+    message = _full_message(
+        "m-1",
+        [
+            {
+                "mimeType": "multipart/alternative",
+                "parts": [_part("text/plain", "Total 15.00"), _part("text/html", page)],
+            },
+            _part("text/html", "<b>attached</b>", filename="page.html"),
+        ],
+    )
+    reader = _reader(_Gmail(), lambda request: _response(message))
+    result = await reader.read_threads(message_ids=["m-1"], whole_thread=False)
+    assert reader.message_html("m-1") == page
+    assert reader.message_html("m-2") == ""
+    # The result can be shown to a model, so neither the markup nor hidden words are in it.
+    assert "<table>" not in json.dumps(result) and "secret" not in json.dumps(result)
+
+
+def test_words_beside_the_formatted_part_are_kept_as_words():
+    payload = {"parts": [_part("text/html", "<b>Hi</b>"), _part("text/plain", "Leave: <list>")]}
+    assert message_html(payload) == (
+        '<b>Hi</b><div style="white-space:pre-wrap">Leave: &lt;list&gt;</div>'
+    )
+
+
+def test_formatting_that_is_missing_too_large_or_unreadable_falls_back_to_text():
+    assert message_html({"mimeType": "text/plain", "body": {"data": _b64("Hi")}}) == ""
+    assert message_html(_part("text/html", "x" * 500_001)) == ""
+    assert message_html({"parts": "not a list"}) == ""
+    assert message_html(None) == ""
+
+
+async def test_one_unreadable_message_keeps_its_place_only_when_the_owner_reads_the_conversation():
+    page = await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(
+        message_ids=["m-1"], every_message=True
+    )
+    items = page["untrusted_external_content"]
+    assert [(i["body"], i.get("unreadable")) for i in items] == [
+        ("Body 1", None),
+        ("", True),
+        ("Body 3", None),
+    ]
+    # Checks, drafts and chat still refuse a conversation they could not read in full.
+    with pytest.raises(GmailMetadataError, match="invalid_response"):
+        await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(message_ids=["m-1"])
 
 
 async def test_parallel_metadata_reads_are_bounded_and_keep_listing_order():
@@ -1578,3 +1748,63 @@ async def test_missing_read_permission_refuses_before_token_refresh(scope):
     gmail._ensure_access_token = no_refresh
     with pytest.raises(GmailMetadataError, match="reconnect_required"):
         await _reader(gmail, lambda _: pytest.fail("provider called")).read("list_recent", {})
+
+
+async def test_toolbar_counts_scope_unread_ids_only_and_keep_all_drafts():
+    pages = []
+
+    def respond(request):
+        params = request.url.params
+        if request.url.path.endswith("/labels/DRAFT"):
+            assert params["fields"] == "messagesTotal"
+            return _response({"messagesTotal": 3})
+        assert request.url.path.endswith("/messages")
+        assert params.get_list("labelIds") == ["INBOX", "UNREAD"]
+        assert params["q"] == "after:1700000000"
+        assert params["fields"] == "messages(id),nextPageToken"
+        assert params["includeSpamTrash"] == "false"
+        assert params["maxResults"] == "500"
+        pages.append(params.get("pageToken"))
+        if len(pages) == 1:
+            return _response({"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "next"})
+        return _response({"messages": [{"id": "b"}, {"id": "c"}], "resultSizeEstimate": 919})
+
+    result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
+    assert result == {"inbox": 3, "drafts": 3, "inbox_after": 1700000000}
+    assert pages == [None, "next"]
+
+
+@pytest.mark.parametrize(
+    "scenario,expected,pages",
+    [
+        ("empty", 0, 1),
+        ("malformed", None, 1),
+        ("repeat", None, 2),
+        ("capped", None, 4),
+    ],
+)
+async def test_toolbar_counts_omit_uncertain_totals(scenario, expected, pages):
+    calls = []
+
+    def respond(request):
+        if request.url.path.endswith("/labels/DRAFT"):
+            return _response({"messagesTotal": 5})
+        calls.append(request.url.params.get("pageToken"))
+        if scenario == "empty":
+            return _response({})
+        if scenario == "malformed":
+            return _response({"messages": [{}]})
+        cursor = "again" if scenario == "repeat" else str(len(calls))
+        return _response({"messages": [{"id": "one"}], "nextPageToken": cursor})
+
+    result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
+    assert result == {"inbox": expected, "drafts": 5, "inbox_after": 1700000000}
+    assert len(calls) == pages
+
+
+@pytest.mark.parametrize("invalid", [None, False, -1, "9"])
+async def test_toolbar_counts_missing_or_invalid_are_not_zero(invalid):
+    with pytest.raises(GmailMetadataError, match="retryable"):
+        await _reader(_Gmail(), lambda _: _response({"messagesTotal": invalid})).folder_counts(
+            inbox_after=1700000000
+        )

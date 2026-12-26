@@ -18,7 +18,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import gmail as hub_gmail
+from api.routes.finance import gmail as hub_gmail
 from hushh_mcp.agents.email.runtime import (
     EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA,
     EMAIL_RECEIPT_DEEP_RESOLVER_SCHEMA,
@@ -878,3 +878,51 @@ async def test_hub_resolve_semaphore_saturation_and_disconnect_cancel(
     assert busy.status_code == 503
     assert busy.json()["detail"]["code"] == "GMAIL_RECEIPT_RESOLVE_BUSY"
     saturated.release()
+
+
+def test_resolution_preserves_word_source_until_a_different_amount_is_verified():
+    from hushh_mcp.operons.mail.receipt_deep_validation import apply_verified_resolution
+
+    session = ResolverToolSession("m-doc", "t-doc", "store.example", "direct_candidate")
+    evidence = {
+        "body": "Corrected total: USD 17.00\nAttached receipt document:\nYou paid USD 21.30",
+        "docx_parts": ["You paid USD 21.30"],
+        "email_body": "Corrected total: USD 17.00",
+    }
+    original = {
+        "amount": 21.30,
+        "amount_decimal": "21.30",
+        "currency": "USD",
+        "amount_provenance": None,
+        "amount_document_format": "docx",
+        "source_evidence": [{"kind": "amount", "text": "USD 21.30"}],
+    }
+    paid, changed = apply_verified_resolution(
+        raw_output={
+            "status": "paid",
+            "status_evidence": "You paid",
+            "payer_role": "owner_payer",
+            "payer_evidence": "You paid",
+        },
+        base_item=original,
+        base_evidence=evidence,
+        session=session,
+        owner_overrides=[],
+    )
+    assert changed and paid["owner_settlement"] == "paid"
+    assert paid["amount_document_format"] == "docx" and paid["amount_provenance"] is None
+
+    correction, changed = apply_verified_resolution(
+        raw_output={
+            "amount_quote": "Corrected total: USD 17.00",
+            "amount_value": "17.00",
+            "currency_code": "USD",
+        },
+        base_item=paid,
+        base_evidence=evidence,
+        session=session,
+        owner_overrides=[],
+    )
+    assert changed and correction["owner_settlement"] is None
+    assert "amount_document_format" not in correction
+    assert correction["amount_provenance"] == "email_body"

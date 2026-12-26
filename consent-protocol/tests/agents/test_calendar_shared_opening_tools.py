@@ -135,14 +135,14 @@ async def test_shared_offer_restore_show_then_confirm_exact_destination_once(mon
         == original["window"]["board_accounts"]
     )
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id="second")
-    assert len(writes) == 1 and writes[0]["method"] == "POST"
+    assert [call["method"] for call in writes] == ["POST", "GET"]
     assert writes[0]["path"] == "/calendars/primary/events"
     assert len(owner.reads) == 9 and store.finished == [True]
     with pytest.raises(GoogleConnectionError, match="already used"):
         await service.execute(
             user_id="owner", proposal_id=review["proposal_id"], account_id="second"
         )
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
 
 
 @pytest.mark.parametrize("phase", ["review", "execute"])

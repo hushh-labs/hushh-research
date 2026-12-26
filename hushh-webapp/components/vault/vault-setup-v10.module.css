@@ -37,25 +37,25 @@
 
 .setupDialog :global([data-vault-flow-header] [role="heading"]) {
   color: var(--vault-v10-ink);
-  font-family: var(--font-family-product, "Plus Jakarta Sans", system-ui, sans-serif);
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 36px;
-  letter-spacing: -0.04em;
+  font-family: var(--font-app-display);
+  font-size: var(--one-type-title-size);
+  font-weight: var(--one-type-title-weight);
+  line-height: var(--one-type-title-line);
+  letter-spacing: var(--one-type-title-tracking);
 }
 
 .setupDialog :global([data-vault-flow-header] > p) {
   margin-top: 9px;
   color: var(--vault-v10-muted);
-  font-size: 14px;
-  line-height: 21px;
+  font-size: var(--one-type-body-size);
+  line-height: var(--one-type-body-line);
 }
 
 .setupDialog :global([data-vault-account-identity]) {
   margin-top: 17px;
   color: var(--vault-v10-muted);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 
 .setupDialog :global([data-vault-recovery-key] [data-vault-account-identity]) {
@@ -70,14 +70,25 @@
   display: block;
   margin-bottom: 8px;
   color: var(--vault-v10-ink);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
+}
+
+.setupDialog {
+  --type-input-value-size: var(--one-type-body-size);
+}
+
+@media (max-width: 767px), (any-pointer: coarse) {
+  .setupDialog {
+    --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+  }
 }
 
 .setupDialog :global([data-vault-password-field]),
 .setupDialog :global([data-vault-confirm-field]) {
-  height: 52px;
+  min-height: 52px;
+  height: auto;
   border: 1px solid var(--vault-v10-line);
   border-radius: 15px;
   background: var(--vault-v10-field);
@@ -98,14 +109,13 @@
 .setupDialog :global([data-vault-password-field] input),
 .setupDialog :global([data-vault-confirm-field] input) {
   color: var(--vault-v10-ink);
-  /* The global input rule otherwise computes to 17px on phone viewports. */
-  font-size: 16px !important;
+  font-size: var(--type-input-value-size, var(--one-type-body-size)) !important;
 }
 
 .setupDialog :global([data-vault-create-hint]) {
   color: var(--vault-v10-muted);
-  font-size: 12px;
-  line-height: 17px;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 
 .setupDialog :global([data-vault-quick-unlock-option]) {
@@ -126,9 +136,9 @@
   border-radius: 999px;
   background: var(--vault-v10-blue) !important;
   color: var(--app-accent-fg) !important;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 24px;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-label-line);
 }
 
 .setupDialog :global([data-vault-create-cta]) {
@@ -149,20 +159,11 @@
   color: #7d9abb !important;
 }
 
+/* Plain body text: no alert colours, so the icon and the words never disagree. */
 .setupDialog :global([data-vault-recovery-warning]) {
   margin-top: 20px;
-  border: 1px solid #f4cc91;
-  border-radius: 13px;
-  background: #fff2dd;
-  color: #8c470c;
-  font-size: 13px;
-  line-height: 19px;
-}
-
-:global(.dark) .setupDialog :global([data-vault-recovery-warning]) {
-  border-color: #754419;
-  background: #332315;
-  color: #fbc489;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 
 .setupDialog :global([data-vault-recovery-code]) {
@@ -180,10 +181,10 @@
 .setupDialog :global([data-vault-recovery-code]::before) {
   content: "RECOVERY KEY";
   color: #617b9a;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 14px;
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-heading-weight);
+  letter-spacing: var(--one-type-caption-tracking);
+  line-height: var(--one-type-caption-line);
 }
 
 :global(.dark) .setupDialog :global([data-vault-recovery-code]) {
@@ -194,9 +195,9 @@
   max-width: 100%;
   color: var(--vault-v10-ink);
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.6;
+  font-size: var(--one-type-body-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-body-line);
   overflow-wrap: anywhere;
   text-align: center;
 }
@@ -212,8 +213,8 @@
   border-radius: 999px;
   background: #eaf3fe !important;
   color: var(--vault-v10-blue) !important;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
 }
 
 :global(.dark) .setupDialog :global([data-vault-recovery-actions] button) {
@@ -227,15 +228,15 @@
   }
 
   .setupDialog :global([data-vault-flow-header] [role="heading"]) {
-    font-size: clamp(34px, 3.4vw, 43px);
-    line-height: 1.1;
-    letter-spacing: -0.045em;
+    font-size: var(--one-type-title-size);
+    line-height: var(--one-type-title-line);
+    letter-spacing: var(--one-type-title-tracking);
   }
 
   .setupDialog :global([data-vault-flow-header] > p) {
     margin-top: 12px;
-    font-size: 16px;
-    line-height: 24px;
+    font-size: var(--one-type-body-size);
+    line-height: var(--one-type-body-line);
   }
 
   .setupDialog :global([data-vault-account-identity]) {
@@ -246,8 +247,8 @@
 
 @media (max-width: 360px), (max-height: 700px) and (max-width: 899px) {
   .setupDialog :global([data-vault-flow-header] [role="heading"]) {
-    font-size: 27px;
-    line-height: 33px;
+    font-size: var(--one-type-title-size);
+    line-height: var(--one-type-title-line);
   }
 }
 
@@ -271,7 +272,7 @@
   }
 
   .setupDialog :global([data-vault-recovery-code] code) {
-    font-size: 13px;
-    line-height: 1.35;
+    font-size: var(--one-type-body-size);
+    line-height: var(--one-type-body-line);
   }
 }

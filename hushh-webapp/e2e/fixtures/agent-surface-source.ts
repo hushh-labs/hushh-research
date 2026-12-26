@@ -1,6 +1,5 @@
 import {
   CHAT_COLUMN_CLASSNAME,
-  CHAT_MODEL_PICKER_CLASSNAME,
   CHAT_TRANSCRIPT_CLASSNAME,
   CHAT_WELCOME_COPY_CLASSNAME,
 } from "../../components/agent/chat-message-styles";
@@ -8,17 +7,10 @@ import { read, fail, one, flatten, readPuppySurface } from "./agent-surface-extr
 export { evaluateShippedExpression } from "./agent-surface-extraction";
 export type { ExpressionScope } from "./agent-surface-extraction";
 
-/**
- * Model authority from shipped classes, copy and plain guards, including imported
- * controls. Every anchor matches once; changed gates alter the measured screen.
- * Unlike an unauthenticated visit, this exercises the signed-in header shape.
- * It proves presentation, not React state, focus or Radix behavior; the owning
- * spec records those separate acceptance limits. No Firebase or vault is mocked.
- */
-
+// Only the surrounding workspace is projected. Vite mounts the production
+// model/runtime control with its own behavior, menus and responsive styles.
 const WORKSPACE_PATH = "components/agent/agent-chat-workspace.tsx";
 const BUBBLE_PATH = "components/agent/workspace/agent-bubble.tsx";
-const SEGMENTED_PATH = "lib/morphy-ux/ui/segmented-control.tsx";
 
 const workspace = read(WORKSPACE_PATH);
 const bubble = read(BUBBLE_PATH);
@@ -80,7 +72,7 @@ const nameMatch = one(
  */
 const subtitleClass = one(
   bubble,
-  /function ChatAgentSubtitle[\s\S]*?<p aria-live="polite" data-testid="agent-chat-header-status" className="([^"]+)">/,
+  /function ChatAgentSubtitle[\s\S]*?<p\b[^>]* aria-live="polite" data-testid="agent-chat-header-status" className="([^"]+)">/,
   "agent subtitle class",
   BUBBLE_PATH,
 )[1];
@@ -115,50 +107,6 @@ const clusterClass = one(
   WORKSPACE_PATH,
 )[1];
 
-const toggleAriaLabel = one(
-  header,
-  /ariaLabel="([^"]+)"/,
-  "toggle group name",
-  WORKSPACE_PATH,
-)[1];
-
-const toggleOptionsLiteral = one(
-  header,
-  /options=\{(\[[\s\S]*?\n\s*\])\}/,
-  "toggle options",
-  WORKSPACE_PATH,
-)[1];
-
-if (/[(`;]/.test(toggleOptionsLiteral)) {
-  fail("a plain toggle-options literal", WORKSPACE_PATH);
-}
-// The options name lucide icons (`icon: Cloud`); bound here to their names,
-// which the fixture renders as an icon-sized placeholder.
-const toggleOptions = new Function(
-  "Cloud",
-  "Laptop",
-  `"use strict"; return (${toggleOptionsLiteral});`,
-)("Cloud", "Laptop") as Array<{
-  value: string;
-  label: string;
-  icon?: string;
-  accessibleLabel?: string;
-}>;
-
-const toggleIconClass = one(
-  header,
-  /<SegmentedControl[\s\S]*?iconClassName="([^"]*)"/,
-  "toggle icon class",
-  WORKSPACE_PATH,
-)[1];
-
-const toggleLabelClass = one(
-  header,
-  /<SegmentedControl[\s\S]*?labelClassName="([^"]*)"/,
-  "toggle label class",
-  WORKSPACE_PATH,
-)[1];
-
 const profileVariant = one(
   header,
   /<ShellActionSurface\s+variant="([^"]+)"\s+data-testid="profile-open-button"/,
@@ -185,63 +133,11 @@ const profilePhotoClass = one(
   WORKSPACE_PATH,
 )[1];
 
-/**
- * The guard on the picker, and the order of the header's actions.
- *
- * The picker is gated on the surface: it must not exist on Puppy One's screen.
- * What keeps the toggle from sliding when it comes and goes is ORDER, not a
- * reserved slot: picker, toggle, profile, with the toggle anchored to the
- * profile button at the right edge, so the picker appears and leaves on the far
- * side of the toggle. The order is read from the source and the fixture renders
- * the actions in it, so a reorder that puts the picker between the toggle and
- * its anchor moves the toggle here as well, and the spec measures that.
- */
-const pickerGateMatch = one(
-  header,
-  /\{\s*([^{}\n]+?)\s*\?\s*\(\s*<Select\b/,
-  "the picker's own guard",
-  WORKSPACE_PATH,
-);
-
-const providerIconPath = "components/agent/one-model-connection.tsx";
-const providerIconClass = one(
-  read(providerIconPath),
-  /const markClass = cn\(\s*"([^"]+)"/,
-  "provider mark geometry",
-  providerIconPath,
-)[1];
-
-const triggerMatch = one(
-  header,
-  /<SelectTrigger\s+data-testid="([^"]+)"[\s\S]*?aria-label="([^"]+)"[\s\S]*?title=\{`([^`]+)`\}[\s\S]*?className=\{CHAT_MODEL_PICKER_CLASSNAME\}/,
-  "the cloud picker trigger",
-  WORKSPACE_PATH,
-);
-
-const stripMatch = one(
-  header,
-  /\.replace\(\/([^/\n]+)\/([a-z]*),\s*"([^"]*)"\)/,
-  "the model-label prefix strip",
-  WORKSPACE_PATH,
-);
-
-const profileButton = one(
-  header,
-  /data-testid="(profile-open-button)"\s+aria-label="([^"]+)"[\s\S]*?className="([^"]+)"/,
-  "the profile button",
-  WORKSPACE_PATH,
-);
-const actionAnchors = {
-  picker: header.indexOf("<Select\n"),
-  toggle: header.indexOf("<SegmentedControl"),
-  profile: header.indexOf('data-testid="profile-open-button"'),
-};
-if (Object.values(actionAnchors).some((at) => at < 0)) {
-  fail("the header actions (picker, toggle, profile)", WORKSPACE_PATH);
+one(header, /<ModelRuntimeCombobox\b/, "unified model and runtime control", WORKSPACE_PATH);
+if (/<(?:SegmentedControl|SelectTrigger)\b/.test(header) ||
+    header.indexOf("<ModelRuntimeCombobox") > header.indexOf('data-testid="profile-open-button"')) {
+  fail("one model and runtime control before Profile", WORKSPACE_PATH);
 }
-const actionOrder = (
-  Object.keys(actionAnchors) as Array<keyof typeof actionAnchors>
-).sort((a, b) => actionAnchors[a] - actionAnchors[b]);
 
 // The transcripts stay mounted during the cross-slide. The composer has its own guard.
 const oneComposerHiddenExpression = one(
@@ -276,40 +172,6 @@ const puppyTranscriptInactiveClass = one(
 )[1];
 
 const puppyMountedLazily = workspace.includes("{puppyEverOpened ? (");
-
-const segmented = read(SEGMENTED_PATH);
-
-const segmentedSmLiteral = one(
-  segmented,
-  /sm:\s*(\{[^}]*\}),/,
-  "the small segmented-control sizing",
-  SEGMENTED_PATH,
-)[1];
-if (/[(`;]/.test(segmentedSmLiteral)) {
-  fail("a plain sizing literal", SEGMENTED_PATH);
-}
-const segmentedSm = new Function(
-  `"use strict"; return (${segmentedSmLiteral});`,
-)() as { container: string; segment: string; icon: string };
-
-const toggleVariant = one(header, /<SegmentedControl[\s\S]*?variant="([^"]+)"/, "the authored toggle variant", WORKSPACE_PATH)[1];
-if (toggleVariant !== "sliding") fail("the current sliding toggle projection", WORKSPACE_PATH);
-const toggleFrameClass = one(header, /<NativeChatChrome kind="agent-surface"[\s\S]*?className="([^"]+)"/, "the authored toggle frame", WORKSPACE_PATH)[1];
-const toggleClass = one(header, /<SegmentedControl[\s\S]*?\sclassName="([^"]+)"/, "the authored toggle classes", WORKSPACE_PATH)[1];
-// Follow the selected family, not every string in its conditional. Including
-// both compact and sliding sizing made this fixture measure a different tab.
-const segmentedGroupBase = one(segmented, /role="radiogroup"[\s\S]*?className=\{cn\(\s*"([^"]+)"/, "the segmented group base", SEGMENTED_PATH)[1];
-const segmentedSlidingGroup = one(segmented, /isSliding\s*\?\s*"([^"]+)"\s*:\s*config\.container/, "the sliding group sizing", SEGMENTED_PATH)[1];
-
-const segmentedSegmentClasses = one(
-  segmented,
-  /\/\/ Base styles\s*"([^"]+)",\s*isSliding \? "([^"]+)" : "([^"]+)"/,
-  "the segmented-control segment base classes",
-  SEGMENTED_PATH,
-);
-const segmentedSegmentBase = segmentedSegmentClasses[1];
-const segmentedSlidingGap = one(segmented, /isSliding \? "(gap-[^"]+)" :/, "the sliding segment gap", SEGMENTED_PATH)[1];
-const segmentedSlidingSize = one(segmented, /isSliding \? "([^"]+)" : cn\("overflow-hidden", config\.segment\)/, "the sliding segment sizing", SEGMENTED_PATH)[1];
 
 // Keep the empty-chat geometry tied to the shipped welcome and scroll column.
 const welcome = read("components/agent/agent-welcome-panel.tsx");
@@ -387,12 +249,6 @@ export const AGENT_SURFACE_SOURCE = {
             )[1],
           },
       historyClass,
-      surfaceClass: one(
-        header,
-        /<NativeChatChrome kind="agent-surface"[\s\S]*?className="([^"]+)"/,
-        "native surface slot",
-        WORKSPACE_PATH,
-      )[1],
       profileTriggerClass: one(
         header,
         /data-agent-chat-one-profile-trigger[\s\S]*?className="([^"]+)"/,
@@ -400,8 +256,6 @@ export const AGENT_SURFACE_SOURCE = {
         WORKSPACE_PATH,
       )[1],
     },
-    /** Source order of the actions, e.g. ["picker", "toggle", "profile"]. */
-    actionOrder,
     profileClass,
     profilePhotoClass,
     nameRole: nameMatch[1],
@@ -410,40 +264,6 @@ export const AGENT_SURFACE_SOURCE = {
     nameExpression: flatten(nameMatch[3]),
     subtitleClass,
     subtitleExpression,
-    profileButton: {
-      testId: profileButton[1],
-      ariaLabel: profileButton[2],
-      className: profileButton[3],
-    },
-  },
-  toggle: {
-    ariaLabel: toggleAriaLabel,
-    options: toggleOptions,
-    frameClass: toggleFrameClass,
-    containerClass: [segmentedGroupBase, segmentedSlidingGroup, toggleClass].join(" "),
-    segmentClass: `${segmentedSegmentBase} ${segmentedSlidingGap} ${segmentedSlidingSize} flex-1`,
-    iconClass: `${segmentedSm.icon} ${toggleIconClass}`,
-    labelClass: `whitespace-nowrap ${toggleLabelClass}`,
-  },
-  cloudPicker: {
-    /** The guard on the control itself. This is the reported defect's fix. */
-    gateExpression: flatten(pickerGateMatch[1]),
-    testId: triggerMatch[1],
-    ariaLabel: triggerMatch[2],
-    /** Model picker title with the authored formatter expression. */
-    titleTemplate: triggerMatch[3],
-    triggerClass: CHAT_MODEL_PICKER_CLASSNAME,
-    iconClass: providerIconClass + " " + one(
-      header,
-      /<OneModelProviderIcon[\s\S]*?className="([^"]+)"/,
-      "phone model icon",
-      WORKSPACE_PATH,
-    )[1],
-    labelStrip: {
-      pattern: stripMatch[1],
-      flags: stripMatch[2],
-      replacement: stripMatch[3],
-    },
   },
   visibility: {
     oneComposerHiddenExpression,
@@ -452,8 +272,8 @@ export const AGENT_SURFACE_SOURCE = {
     puppyMountedLazily,
   },
   oneComposer: {
-    testId: oneComposerMatch[1],
-    ariaLabel: oneComposerMatch[2],
+    testId: oneComposerMatch[1] ?? fail("composer test id", WORKSPACE_PATH),
+    ariaLabel: oneComposerMatch[2] ?? fail("composer label", WORKSPACE_PATH),
   },
   puppy: readPuppySurface(),
 } as const;

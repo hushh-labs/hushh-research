@@ -9,7 +9,7 @@
  * an item opened the sheet; the sheet already decides the whole request, so
  * the expansion was a detour.
  *
- * A request that can be decided inline carries Don't allow (✗) and Allow (✓)
+ * A request that can be decided inline carries Decline (✗) and Allow (✓)
  * on the row itself. They sit beside the row's button, never inside it, so a
  * tap on either one never opens the sheet.
  */
@@ -30,7 +30,8 @@ import {
   consentEntryInformationLabel,
   consentInformationLabel,
 } from "@/lib/consent/consent-owner-copy";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { CONSENT_DECISION_LABELS } from "@/lib/consent/consent-decision-contract";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import { cn } from "@/lib/utils";
 
@@ -77,7 +78,7 @@ export function ConsentCounterpartAvatar({
         verified={entry.counterpart_is_ria === true}
         fromContacts={entry.counterpart_connected_from_contacts === true}
         size="list"
-        className="bg-[color:var(--app-neutral-fill)] text-[13px] font-semibold text-[color:var(--app-secondary-label)]"
+        className="bg-[color:var(--app-neutral-fill)] text-one-action font-semibold text-[color:var(--app-secondary-label)]"
         testId="consent-counterpart-avatar"
       />
     );
@@ -145,13 +146,13 @@ export function ConsentRowDecisionButtons({
         type="button"
         size="icon-touch"
         variant="secondary"
-        aria-label="Don't allow"
+        aria-label={CONSENT_DECISION_LABELS.decline}
         disabled={decision.disabled}
         onClick={(event) => {
           event.stopPropagation();
           decision.onDecline();
         }}
-        className={cn(DECLINE_ROLE.tile, DECLINE_ROLE.glyph)}
+        className={cn(DECLINE_ROLE.tile, DECLINE_ROLE.glyph, "size-11")}
       >
         <X className="size-5" aria-hidden="true" />
       </Button>
@@ -159,7 +160,7 @@ export function ConsentRowDecisionButtons({
         type="button"
         size="icon-touch"
         variant="secondary"
-        aria-label="Allow"
+        aria-label={CONSENT_DECISION_LABELS.allow}
         disabled={decision.disabled}
         onClick={(event) => {
           event.stopPropagation();
@@ -168,7 +169,7 @@ export function ConsentRowDecisionButtons({
         className={cn(
           ALLOW_ROLE.tile,
           ALLOW_ROLE.glyph,
-          "hover:bg-[color:var(--app-success-surface)]",
+          "size-11 hover:bg-[color:var(--app-success-surface)]",
         )}
       >
         <Check className="size-5" aria-hidden="true" />
@@ -180,6 +181,7 @@ export function ConsentRowDecisionButtons({
 export function ConsentPendingRequestRow({
   entry,
   summary,
+  moment = null,
   selected,
   onOpen,
   decision,
@@ -188,6 +190,8 @@ export function ConsentPendingRequestRow({
   entry: ConsentCenterEntry;
   /** "Food preferences", "Food preferences and 2 more", "Still arriving". */
   summary: string;
+  /** "Today, 1:51 PM", under the summary. */
+  moment?: string | null;
   selected: boolean;
   /** Opens the sheet. Absent only when there is nothing to open yet. */
   onOpen?: () => void;
@@ -213,13 +217,23 @@ export function ConsentPendingRequestRow({
       leading={<ConsentCounterpartAvatar entry={entry} />}
       title={counterpart}
       description={
-        <span className="line-clamp-2">
-          <span>{summary}</span>
-          {subtitle ? (
-            <>
-              <span aria-hidden="true"> · </span>
-              <span>{subtitle}</span>
-            </>
+        <span className="flex flex-col gap-0.5">
+          <span className="line-clamp-2">
+            <span>{summary}</span>
+            {subtitle ? (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span>{subtitle}</span>
+              </>
+            ) : null}
+          </span>
+          {moment ? (
+            <span
+              data-testid="consent-row-moment"
+              className="text-[11.5px] leading-[16px] tabular-nums text-[color:var(--app-secondary-label)]"
+            >
+              {moment}
+            </span>
           ) : null}
         </span>
       }

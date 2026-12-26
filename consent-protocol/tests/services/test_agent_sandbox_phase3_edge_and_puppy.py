@@ -11,6 +11,7 @@ import os
 import secrets
 import socket
 import threading
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,30 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def _edge_bearer(owner: str, *, role: str = "app") -> str:
+    claims = {
+        "sid": f"pss_{owner}",
+        "hushh_id": owner,
+        "user_id": f"uid_{owner}",
+        "subject_id": "tdv_1",
+        "role": role,
+        "scopes": ["pkm.read"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return f"Bearer pst1.{body}.{mac}"
 
 
 @pytest.fixture(autouse=True)
@@ -295,6 +320,11 @@ class _LocalStandbyClaimClient(SandboxClaimPort):
                     **pub_payload,
                 }
 
+            @pod_app.post("/api/one/pod/calendar/insights", status_code=401)
+            def insights() -> dict[str, str]:
+                # The Pod route's owner admission is tested separately.
+                return {"detail": "owner session required"}
+
             @pod_app.websocket("/api/one/puppy/relay")
             async def relay(websocket: WebSocket) -> None:
                 await websocket.accept()
@@ -426,7 +456,7 @@ async def test_edge_gateway_http_ws_continuity_internal_block_and_reaper(
             async with websockets.connect(
                 ws_uri,
                 open_timeout=5.0,
-                additional_headers={"Authorization": "Bearer pst1.synthetic.test"},
+                additional_headers={"Authorization": _edge_bearer("owner_alice", role="device")},
             ) as ws:
                 await ws.send("ping-from-puppy")
                 echoed = json.loads(await ws.recv())
@@ -606,7 +636,7 @@ async def test_edge_gateway_refuses_private_meeting_file_doors_for_every_pod_whi
         await _wait_for_gateway_start(gw_server)
         async with httpx.AsyncClient(timeout=10.0) as client:
             # On: the request reaches the owner's pod, which is claimed for it.
-            await client.post(door, json={})
+            await client.post(door, json={}, headers={"Authorization": _edge_bearer("owner_flag")})
             assert claim_client.counter == 1
             # Off at the gateway: the same, already active pod is no longer reachable on these doors.
             manager.private_meeting_files_enabled = False
@@ -616,7 +646,12 @@ async def test_edge_gateway_refuses_private_meeting_file_doors_for_every_pod_whi
             assert refused.status_code == 404
             assert refused.json()["detail"]["reason_code"] == "calendar_meeting_files_not_enabled"
             assert refused.headers["cache-control"] == "private, no-store"
-            # Only the file doors: the rest of the Calendar surface is untouched.
+            # The Calendar-only route crosses the Edge, and the Pod still rejects
+            # requests that do not carry the owner's app session.
+            insights_door = door.replace("/meetings/library", "/insights")
+            insights = await client.post(insights_door, json={})
+            assert insights.status_code == 401
+            assert "calendar_meeting_files_not_enabled" not in insights.text
             other = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_flag/health")
             assert other.status_code == 200
             assert claim_client.counter == 1
@@ -794,7 +829,10 @@ async def test_edge_gateway_cors_sse_sentinel_storage_activation_and_waking(
             # 3. SSE streams cleanly
             sse = await client.post(
                 f"{base_http}/u/owner_cors/api/one/turn/stream",
-                headers={"Origin": "https://dev.one.hussh.ai"},
+                headers={
+                    "Origin": "https://dev.one.hussh.ai",
+                    "Authorization": _edge_bearer("owner_cors"),
+                },
             )
             assert sse.status_code == 200
             assert "event: token" in sse.text and "event: done" in sse.text

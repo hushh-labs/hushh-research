@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 
 export type InteractionIntentSource =
   | "tap"
+  | "back"
   | "voice"
   | "search"
   | "native_back"
@@ -158,6 +159,7 @@ const MAX_FINISHED_INTENTS = 40;
  * us the first attempt did not happen. Answer it.
  */
 const NAVIGATION_COALESCE_WINDOW_MS = 400;
+const SAME_FRAME_COMMITTING_COALESCE_MS = 80;
 
 function createId(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
@@ -248,7 +250,7 @@ export class InteractionIntentCoordinator {
       completedAtMs: null,
     };
     this.actionRuns = [...this.actionRuns, run].slice(-MAX_FINISHED_INTENTS);
-    this.publish();
+    this.publish("actionRuns");
     return run;
   }
 
@@ -280,7 +282,7 @@ export class InteractionIntentCoordinator {
       };
       return updated;
     });
-    if (updated) this.publish();
+    if (updated) this.publish("actionRuns");
     return updated;
   }
 
@@ -309,7 +311,7 @@ export class InteractionIntentCoordinator {
    */
   resetActionRunsForTests(): void {
     this.actionRuns = [];
-    this.publish();
+    this.publish("actionRuns");
   }
 
   cancelActiveActionRuns(message = "Action cancelled"): void {
@@ -326,7 +328,7 @@ export class InteractionIntentCoordinator {
         completedAtMs: now,
       };
     });
-    if (changed) this.publish();
+    if (changed) this.publish("actionRuns");
   }
 
   requestNavigation(input: {
@@ -371,17 +373,24 @@ export class InteractionIntentCoordinator {
   }
 
   /**
-   * A repeat request folds into the one in flight only while that one is still
-   * a live, pre-commit attempt at the same destination. Once it has committed,
-   * or once the window has passed, the request is a retry and must navigate.
+   * A repeat request folds into the one in flight while it is still an
+   * accepted pre-commit attempt, or within a tight 80 ms same-frame double-tap
+   * window after synchronous Frame-0 commit. Past that window, the request is
+   * a retry and must navigate so Back can never deadlock.
    */
   private canCoalesceNavigation(
     active: NavigationRecord,
     target: string,
   ): boolean {
     if (active.intent.target !== target) return false;
-    if (active.intent.status !== "accepted") return false;
-    return Date.now() - active.intent.createdAtMs <= NAVIGATION_COALESCE_WINDOW_MS;
+    const elapsed = Date.now() - active.intent.createdAtMs;
+    if (active.intent.status === "accepted") {
+      return elapsed <= NAVIGATION_COALESCE_WINDOW_MS;
+    }
+    if (active.intent.status === "committing") {
+      return elapsed <= SAME_FRAME_COMMITTING_COALESCE_MS;
+    }
+    return false;
   }
 
   markNavigationCommitting(intentId: string): void {
@@ -522,7 +531,7 @@ export class InteractionIntentCoordinator {
       reason: null,
     };
     this.intents = [...this.intents, intent].slice(-MAX_FINISHED_INTENTS);
-    this.publish();
+    this.publish("intents");
     return intent;
   }
 
@@ -537,7 +546,7 @@ export class InteractionIntentCoordinator {
     if (active?.intent.id === intentId) {
       active.intent = { ...active.intent, status };
     }
-    this.publish();
+    this.publish("intents");
   }
 
   private finish(intentId: string, status: Extract<InteractionIntentStatus, "settled" | "superseded" | "cancelled" | "rejected">, reason: string | null): void {
@@ -546,14 +555,19 @@ export class InteractionIntentCoordinator {
         ? { ...intent, status, reason, completedAtMs: Date.now() }
         : intent,
     );
-    this.publish();
+    this.publish("intents");
   }
 
-  private publish(): void {
-    this.snapshot = immutableSnapshot(this.intents);
-    this.actionRunSnapshot = Object.freeze(
-      this.actionRuns.map((run) => Object.freeze({ ...run })),
-    );
+  private publish(changed: "intents" | "actionRuns"): void {
+    // Subscribers share notifications, but useSyncExternalStore compares snapshot
+    // identity. A tab switch must leave the chat action history stable.
+    if (changed === "intents") {
+      this.snapshot = immutableSnapshot(this.intents);
+    } else {
+      this.actionRunSnapshot = Object.freeze(
+        this.actionRuns.map((run) => Object.freeze({ ...run })),
+      );
+    }
     for (const listener of this.listeners) listener();
   }
 }
@@ -565,6 +579,32 @@ export function useInteractionIntents(): readonly InteractionIntent[] {
     appInteractionCoordinator.subscribe,
     appInteractionCoordinator.getSnapshot,
     appInteractionCoordinator.getSnapshot,
+  );
+}
+
+// Only the newest unresolved navigation can change the optimistic selection.
+// A stable target keeps action progress and accepted -> committing out of React.
+function getPendingNavigationTargetSnapshot(): string | null {
+  const intents = appInteractionCoordinator.getSnapshot();
+  for (let index = intents.length - 1; index >= 0; index -= 1) {
+    const intent = intents[index];
+    if (
+      intent &&
+      intent.kind === "navigation" &&
+      (intent.status === "accepted" || intent.status === "committing") &&
+      intent.target
+    ) {
+      return intent.target;
+    }
+  }
+  return null;
+}
+
+export function usePendingNavigationTarget(): string | null {
+  return useSyncExternalStore(
+    appInteractionCoordinator.subscribe,
+    getPendingNavigationTargetSnapshot,
+    getPendingNavigationTargetSnapshot,
   );
 }
 

@@ -15,9 +15,10 @@ const samplePrompt = (id: string, text: string): QueuedAgentPrompt => ({
 });
 
 describe("AgentQueuedStack warming wait experience", () => {
-  it("renders the calm warming status and preserves edit/remove actions without showing Send now", () => {
+  it("renders the calm warming status and keeps edit, remove and Send now on each row", () => {
     const onEditStart = vi.fn();
     const onRemove = vi.fn();
+    const onSendNow = vi.fn();
     render(
       <AgentQueuedStack
         prompts={[
@@ -32,7 +33,7 @@ describe("AgentQueuedStack warming wait experience", () => {
         onEditSave={vi.fn()}
         onEditCancel={vi.fn()}
         onRemove={onRemove}
-        onSendNow={vi.fn()}
+        onSendNow={onSendNow}
       />,
     );
 
@@ -40,7 +41,9 @@ describe("AgentQueuedStack warming wait experience", () => {
     expect(
       screen.getByTestId("agent-chat-queue-warming-status"),
     ).toHaveTextContent("Waking One · Sends automatically when ready");
-    expect(screen.queryByTestId("agent-chat-queue-send-now")).toBeNull();
+    // Starting up is not a dead end: each message can still be sent now.
+    fireEvent.click(screen.getByLabelText("Send queued message 1 now"));
+    expect(onSendNow).toHaveBeenCalledExactlyOnceWith("p1");
 
     fireEvent.click(screen.getByLabelText("Edit queued message 1"));
     expect(onEditStart).toHaveBeenCalledOnce();

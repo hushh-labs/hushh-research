@@ -1,6 +1,6 @@
 "use client";
 
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 
 import type { NativeDrawerRow, NativeDrawerSection, NativeProfilePage } from "@/lib/capacitor/native-drawers";
@@ -51,6 +51,7 @@ export function useNativeVoiceProfile({ enabled, userId, vaultOwnerToken, getIdT
       binary("voice-command-enabled", "Voice control", commands.state.voiceEnabled,
         value => commands.change(state => ({ ...state, voiceEnabled: value })), "Let One act on what you say."),
       { id: "voice-command-help", label: "Use your own words", detail: "Hold Talk to One, speak, and release. One interprets your request from the current context.", enabled: true, readOnly: true },
+      { id: "voice-command-reply", label: "Tap or reply", detail: "When One asks first in Chat, tap the button or reply in your own words, in any language. Sensitive actions, like sending an email or sharing your location, always need a tap.", enabled: true, readOnly: true },
       { id: "voice-command-confirmation", label: "Confirm sensitive actions", detail: "Actions that require approval show a card. Tap Confirm to continue.", enabled: true, readOnly: true },
     ] },
   ];

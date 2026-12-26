@@ -7,11 +7,12 @@ import {
   AMBIENT_CHROME_TOP_SURFACE_ATTR,
   AmbientColorSpring,
   createAmbientChromeEngine,
+  flushAmbientChromeSampleSync,
   requestAmbientChromeSample,
   parseCssColor,
   parseCssRgb,
   parseGradientSurface,
-} from "@/lib/morphy-ux/ambient-chrome";
+} from "@hushh/morphy/ui/ambient-chrome";
 
 describe("ambient chrome", () => {
   afterEach(() => {
@@ -298,6 +299,63 @@ describe("ambient chrome", () => {
     }
 
     expect(spring.settled).toBe(true);
+  });
+
+  it("samples each point once and cancels pending work when the shell unmounts", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div data-ambient-chrome-mask="top"></div>
+      <div data-ambient-chrome-mask="bottom"></div>`;
+    for (const mask of document.body.children) {
+      mask.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 80, height: 80, width: window.innerWidth }) as DOMRect;
+    }
+    const hits = vi.fn(() => []);
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: hits,
+    });
+    const stop = createAmbientChromeEngine();
+    try {
+      // Five depths, five top columns and four bottom columns, no paint.
+      expect(hits).toHaveBeenCalledTimes(45);
+      window.dispatchEvent(new Event("resize"));
+    } finally {
+      stop();
+    }
+    vi.advanceTimersByTime(200);
+    expect(hits).toHaveBeenCalledTimes(45);
+  });
+
+  it("keeps the first scaffold ahead of Foundation but prefers later route paint", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div data-ambient-chrome-mask="top"></div>
+      <div data-foundation-canvas="true" style="background: rgb(240, 242, 246)"></div>
+      <main style="background: rgb(18, 24, 36)"></main>
+      <section style="background: rgb(80, 90, 100)"></section>`;
+    const mask = document.querySelector<HTMLElement>("[data-ambient-chrome-mask]")!;
+    const scaffold = document.querySelector("main")!;
+    const band = document.querySelector("section")!;
+    mask.getBoundingClientRect = band.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 80, height: 80, width: window.innerWidth }) as DOMRect;
+    scaffold.getBoundingClientRect = () =>
+      ({ width: window.innerWidth, height: window.innerHeight }) as DOMRect;
+    const hits = vi.fn(() => [scaffold]);
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: hits });
+    const stop = createAmbientChromeEngine();
+    try {
+      expect(mask.style.getPropertyValue("--ambient-chrome-top-bg")).toBe("rgb(18, 24, 36)");
+      expect(hits).toHaveBeenCalledTimes(25);
+      hits.mockReturnValueOnce([scaffold]).mockReturnValueOnce([band]);
+      flushAmbientChromeSampleSync();
+      expect(mask.style.getPropertyValue("--ambient-chrome-top-bg")).toBe("rgb(80, 90, 100)");
+      hits.mockReturnValueOnce([]);
+      flushAmbientChromeSampleSync();
+      expect(mask.style.getPropertyValue("--ambient-chrome-top-bg")).toBe("rgb(240, 242, 246)");
+    } finally {
+      stop();
+    }
   });
 
   it("shares reads across overlapping hits and depths without retaining stale paint", () => {

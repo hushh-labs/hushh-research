@@ -208,6 +208,7 @@ class PodHubClient:
             self._session = requests
         self._token: Optional[str] = None
         self._token_expiry: float = 0.0
+        self._token_lock = threading.Lock()
         self._metadata_absent_until: float = 0.0
         self._metadata_failure: str = ""
 
@@ -222,24 +223,30 @@ class PodHubClient:
         now = time.time()
         if self._token and now < self._token_expiry:
             return self._token
-        probe_timeout = min(float(self._timeout), _METADATA_PROBE_TIMEOUT_SECONDS)
-        try:
-            r = self._session.get(
-                _METADATA_IDENTITY_URL,
-                params={"audience": self._base, "format": "full"},
-                headers=_METADATA_HEADERS,
-                timeout=probe_timeout,
-            )
-        except Exception as exc:  # noqa: BLE001 - surface as a typed failure
-            raise PodHubUnavailable(f"metadata server unreachable: {type(exc).__name__}") from exc
-        if getattr(r, "status_code", 0) != 200 or not (r.text or "").strip():
-            raise PodHubUnavailable(
-                f"metadata identity failed: HTTP {getattr(r, 'status_code', 0)}"
-            )
-        self._token = r.text.strip()
-        # Cloud Run identity tokens last ~1h; refresh early rather than parsing the JWT.
-        self._token_expiry = now + 3600 - _TOKEN_REFRESH_SKEW_SECONDS
-        return self._token
+        with self._token_lock:
+            now = time.time()
+            if self._token and now < self._token_expiry:
+                return self._token
+            probe_timeout = min(float(self._timeout), _METADATA_PROBE_TIMEOUT_SECONDS)
+            try:
+                r = self._session.get(
+                    _METADATA_IDENTITY_URL,
+                    params={"audience": self._base, "format": "full"},
+                    headers=_METADATA_HEADERS,
+                    timeout=probe_timeout,
+                )
+            except Exception as exc:  # noqa: BLE001 - surface as a typed failure
+                raise PodHubUnavailable(
+                    f"metadata server unreachable: {type(exc).__name__}"
+                ) from exc
+            if getattr(r, "status_code", 0) != 200 or not (r.text or "").strip():
+                raise PodHubUnavailable(
+                    f"metadata identity failed: HTTP {getattr(r, 'status_code', 0)}"
+                )
+            self._token = r.text.strip()
+            # Cloud Run identity tokens last ~1h; refresh early rather than parsing the JWT.
+            self._token_expiry = now + 3600 - _TOKEN_REFRESH_SKEW_SECONDS
+            return self._token
 
     def _google_identity_token(self) -> Optional[str]:
         """The Google ID token, or None when this pod has no metadata server to ask."""
@@ -358,6 +365,24 @@ class PodHubClient:
             )
         except Exception as exc:  # noqa: BLE001
             raise PodHubUnavailable(f"hub unreachable: {type(exc).__name__}") from exc
+
+    def market_screening(self, symbol: str) -> dict[str, Any] | None:
+        """One ticker's public screening view (``GET /api/one/pod/market/screening``).
+
+        The screening list lives in the hub database, which an agent cannot reach.
+        Returns None when the hub has no view for the symbol; raises
+        ``PodHubUnavailable`` when the hub cannot answer.
+        """
+        response = self.get("/api/one/pod/market/screening", params={"symbol": symbol})
+        status = getattr(response, "status_code", 502)
+        if status != 200:
+            raise PodHubUnavailable(f"hub refused market screening status={status}")
+        try:
+            body = response.json()
+        except Exception as exc:  # noqa: BLE001
+            raise PodHubUnavailable("hub returned a non-JSON screening body") from exc
+        view = body.get("screening") if isinstance(body, dict) else None
+        return view if isinstance(view, dict) else None
 
     def read_specialist(
         self,
@@ -581,3 +606,38 @@ class PodHubClient:
             elif body.get("connected") is True or body.get("accessToken"):
                 raise PodHubUnavailable("hub returned conflicting Google grant state")
         return body
+
+
+_SINGLETON_LOCK = threading.Lock()
+_SINGLETON_CLIENTS: dict[tuple[str, float], PodHubClient] = {}
+
+
+def get_pod_hub_client(
+    *,
+    base_url: Optional[str] = None,
+    timeout_seconds: float = 10.0,
+) -> PodHubClient:
+    """Return a shared PodHubClient per (base_url, timeout) so metadata JWTs are reused."""
+    normalized_base = ((base_url if base_url is not None else hub_base_url()) or "").rstrip("/")
+    key = (normalized_base, float(timeout_seconds))
+    # Bypass singleton cache if requests was monkeypatched in unit tests.
+    using_default_requests = (
+        requests is _DEFAULT_REQUESTS_MODULE
+        and requests.get is _DEFAULT_REQUESTS_GET
+        and requests.post is _DEFAULT_REQUESTS_POST
+    )
+    if not using_default_requests:
+        return PodHubClient(base_url=base_url, timeout_seconds=timeout_seconds)
+    with _SINGLETON_LOCK:
+        cached = _SINGLETON_CLIENTS.get(key)
+        if cached is not None and type(cached) is PodHubClient:
+            return cached
+        client = PodHubClient(base_url=base_url, timeout_seconds=timeout_seconds)
+        _SINGLETON_CLIENTS[key] = client
+        return client
+
+
+def reset_pod_hub_client_cache() -> None:
+    """Clear cached PodHubClient singletons (for tests or runtime reconfiguration)."""
+    with _SINGLETON_LOCK:
+        _SINGLETON_CLIENTS.clear()

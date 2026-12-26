@@ -55,17 +55,17 @@ describe("EmailAgentPageClient", () => {
     connected = false;
     render(<EmailAgentPageClient />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Mail" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
     expect(push).toHaveBeenCalledWith("/one/gmail");
-    expect(screen.getByRole("heading", { name: "Connect Mail" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Connect Gmail" })).toBeTruthy();
   });
 
   it("opens an empty One composer without starting an unrequested mail turn", () => {
     connected = true;
     render(<EmailAgentPageClient />);
 
-    expect(screen.getByText("Mail connected")).toBeTruthy();
+    expect(screen.getByText("Gmail connected")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Ask One about Mail" }));
 
     expect(navigateToAgentChat).toHaveBeenCalledWith();

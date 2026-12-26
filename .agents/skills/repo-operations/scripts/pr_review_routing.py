@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 from github_security_authority import Refused, SHA  # noqa: E402
 from github_team_authority import cli_read, read_teams  # noqa: E402
-from process_group import bounded_stdout  # noqa: E402
-from repo_governance_plan import MAX_CHANGED_BYTES, MAX_CHANGED_PATHS  # noqa: E402
+from process_group import BoundedReadError, bounded_stdout  # noqa: E402
+from repo_governance_plan import MAX_CHANGED_BYTES, MAX_CHANGED_PATHS, MAX_PATH_BYTES  # noqa: E402
 
 REPO = "hushh-labs/hushh-research"
 TEAMS = {"allowed-maintainers-to-approve", "pipeline-editors"}
@@ -26,11 +27,16 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True, timeout=30).strip()
 
 
-def select_team(pr, authority):
-    """Use the authored delta and existing protected-edit classifier, without PR execution."""
+def protected_guard():
     spec = importlib.util.spec_from_file_location("protected_edits", ROOT / "scripts/ci/verify-protected-pipeline-edits.py")
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
+    return guard
+
+
+def select_team(pr, authority):
+    """Use the authored delta and existing protected-edit classifier, without PR execution."""
+    guard = protected_guard()
     head, target = pr["head"]["sha"], pr["base"]["sha"]
     for sha in (authority, target, head):
         if not SHA.fullmatch(sha):
@@ -53,6 +59,94 @@ def same_pr(before, current):
     return (current["state"] == "open" and not current["draft"]
             and all(before[part][key] == current[part][key]
                     for part, key in (("head", "sha"), ("base", "sha"), ("base", "ref"))))
+
+
+def read_file_page(path):
+    # Drop patch content before retaining the page. Paths stay JSON data.
+    return json.loads(bounded_stdout(
+        ["gh", "api", path, "--jq", "map({filename, previous_filename, status})"],
+        max_bytes=MAX_CHANGED_BYTES, timeout=30,
+    ))
+
+
+def target_team(prefix, count, read_page):
+    """Classify both sides of renames, refusing GitHub's truncated inventories."""
+    if type(count) is not int or not 0 < count <= 3000:
+        raise Refused("Changed file count outside the REST inventory limit")
+    seen = set()
+    paths = set()
+    size = 0
+    for offset in range(0, count, 100):
+        page = read_page(f"{prefix}/files?per_page=100&page={offset // 100 + 1}")
+        if not isinstance(page, list) or len(page) != min(100, count - offset):
+            raise Refused("Incomplete changed file inventory")
+        for row in page:
+            if not isinstance(row, dict) or row.get("status") not in {
+                "added", "removed", "modified", "renamed", "copied", "changed", "unchanged",
+            }:
+                raise Refused("Malformed changed file metadata")
+            name = row["filename"]
+            previous = row.get("previous_filename")
+            names = [name]
+            if row["status"] == "renamed" or previous is not None:
+                names.append(previous)
+            for path in names:
+                if not isinstance(path, str) or not path or "\0" in path:
+                    raise Refused("Missing changed file identity")
+                length = len(path.encode("utf-8"))
+                size += length + 1
+                if length > MAX_PATH_BYTES or size > MAX_CHANGED_BYTES:
+                    raise Refused("Changed file inventory exceeds routing bounds")
+                paths.add(path)
+            if name in seen:
+                raise Refused("Duplicate changed file identity")
+            seen.add(name)
+
+    guard = protected_guard()
+    policy = json.loads((ROOT / "config/ci-governance.json").read_text())
+    rules = policy["main"]["protected_pipeline_paths"]
+    if not isinstance(rules, list) or not rules or not all(isinstance(r, str) and r for r in rules):
+        raise Refused("Protected path rules unavailable")
+    # Path-only routing conservatively escalates semantic manifests. The
+    # independent approval gate still evaluates their precise semantic delta.
+    if paths.intersection(guard.SEMANTIC_PIPELINE_PATHS) or any(
+        guard._matches(path, rule) for path in paths for rule in rules
+    ):
+        return "pipeline-editors"
+    return "allowed-maintainers-to-approve"
+
+
+def route_target(event, *, apply=False, read=cli_read, read_page=read_file_page, write=None):
+    """Request only. Leave approval decisions and existing reviewers untouched."""
+    number = event["number"]
+    source = event["pull_request"]
+    if (type(number) is not int or number <= 0 or source["base"]["repo"]["full_name"] != REPO
+            or source["base"]["ref"] not in {"dev", "uat", "main"}
+            or not all(SHA.fullmatch(source[part]["sha"]) for part in ("base", "head"))):
+        raise Refused("Invalid routing event identity")
+    prefix = f"repos/{REPO}/pulls/{number}"
+
+    def current():
+        pr = read(prefix)
+        if pr["base"]["repo"]["full_name"] != REPO or not same_pr(source, pr):
+            raise Refused("Pull request changed during automatic routing")
+        return pr
+
+    count = current()["changed_files"]
+    team = target_team(prefix, count, read_page)
+
+    def requested():
+        pr = current()
+        if pr["changed_files"] != count:
+            raise Refused("Changed file inventory moved during routing")
+        return team in {item["slug"] for item in pr["requested_teams"]}
+
+    applied = not requested() and apply
+    if applied:
+        write(prefix + "/requested_reviewers", "POST", {"team_reviewers": [team]})
+        if not requested():
+            raise Refused("Review request unconfirmed")
+    return {"pr": number, "head": source["head"]["sha"], "team": team, "applied": applied}
 
 
 def native_codeowner_teams(pr_number, pr):
@@ -181,24 +275,32 @@ def write_request(path, method, body):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pr", type=int, required=True)
-    parser.add_argument("--apply", action="store_true", help="Request the routed Team and remove only the other managed Team")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--pr", type=int)
+    source.add_argument("--pull-request-target", action="store_true", help="Request only from a trusted base workflow")
+    parser.add_argument("--apply", action="store_true", help="Request the routed Team (manual --pr also reconciles managed Teams)")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
     output.add_argument("--text", action="store_true")
     args = parser.parse_args()
-    if args.pr <= 0:
+    if args.pr is not None and args.pr <= 0:
         parser.error("--pr must be positive")
     try:
-        result = route(args.pr, apply=args.apply, write=write_request)
+        if args.pull_request_target:
+            if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target" or os.environ.get("GITHUB_REPOSITORY") != REPO:
+                raise Refused("Expected a canonical pull_request_target event")
+            event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+            result = route_target(event, apply=args.apply, write=write_request)
+        else:
+            result = route(args.pr, apply=args.apply, write=write_request)
         status = "reconciled" if result["applied"] else "no writes"
         if result.get("retained_native_codeowners"):
             if result["already_approved"]:
                 status = "approval recorded"
             status += "; native code-owner request retained: " + ", ".join(result["retained_native_codeowners"])
-        print(json.dumps(result, indent=2) if args.json else f"PR #{args.pr}: {result['team']} · {status}")
+        print(json.dumps(result, indent=2) if args.json else f"PR #{result['pr']}: {result['team']} · {status}")
         return 0
-    except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    except (Refused, BoundedReadError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         print(f"Review routing refused: {error}", file=sys.stderr)
         return 1
 

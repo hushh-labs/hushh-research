@@ -22,6 +22,16 @@ import re
 from typing import Any
 
 from . import azure_openai
+from .owner_anthropic import (
+    OWNER_ANTHROPIC_DEFAULT_MODEL,
+    OWNER_ANTHROPIC_MODE,
+    OWNER_ANTHROPIC_PROVIDER,
+    OwnerAnthropicModeMismatch,
+    build_owner_anthropic_adk_model,
+    build_owner_anthropic_transport,
+    owner_anthropic_model,
+    require_owner_anthropic_pair,
+)
 
 OWNER_OPENAI_PROVIDER = "openai"
 OWNER_OPENAI_MODE = "byok"
@@ -30,7 +40,13 @@ OWNER_OPENAI_MODE = "byok"
 OWNER_OPENAI_DEFAULT_MODEL = "gpt-5.6-luna"
 OPENAI_API_BASE_URL = "https://api.openai.com/v1"
 #: Providers whose head is built by this module, never by the Gemini builders.
-OWNER_HEADS = frozenset({azure_openai.AZURE_OPENAI_PROVIDER, OWNER_OPENAI_PROVIDER})
+OWNER_HEADS = frozenset(
+    {
+        azure_openai.AZURE_OPENAI_PROVIDER,
+        OWNER_OPENAI_PROVIDER,
+        OWNER_ANTHROPIC_PROVIDER,
+    }
+)
 
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
@@ -109,30 +125,38 @@ def _is_azure(provider: str, mode: str) -> bool:
 
 
 def build_owner_adk_model(model: str, *, mode: str, provider: str, api_key: str | None) -> Any:
-    """One's head on an owner-cloud model: their Azure deployment or their OpenAI key.
+    """One's head on an owner-cloud model: Azure deployment, OpenAI key, or Anthropic key.
 
     Callers dispatch here BEFORE any Gemini alias rewrite, because ``default`` is a
-    legal Azure deployment name and an OpenAI default is not a Gemini one.
+    legal Azure deployment name and an OpenAI/Anthropic default is not a Gemini one.
     """
-    if provider == "azure_openai" and mode == "byok":
+    clean_provider = str(provider or "").strip().lower()
+    if clean_provider == "azure_openai" and mode == "byok":
         from .owner_azure_key import build_adk_model  # noqa: PLC0415
 
         return build_adk_model(model, credential=api_key)
-    if _is_azure(provider, mode):
+    if _is_azure(clean_provider, mode):
         return azure_openai.build_owner_azure_adk_model(
             model, mode=mode, provider=provider, api_key=api_key
         )
+    if clean_provider == OWNER_ANTHROPIC_PROVIDER:
+        return build_owner_anthropic_adk_model(model, mode=mode, provider=provider, api_key=api_key)
     return build_owner_openai_adk_model(model, mode=mode, provider=provider, api_key=api_key)
 
 
 def owner_model_client(runtime_provider: str, runtime_mode: str, credential: str | None) -> Any:
     """The only client door for an owner-cloud model, for a turn or a specialist."""
-    if runtime_provider == "azure_openai" and runtime_mode == "byok":
+    clean_provider = str(runtime_provider or "").strip().lower()
+    if clean_provider == "azure_openai" and runtime_mode == "byok":
         from .owner_azure_key import build_transport  # noqa: PLC0415
 
         return build_transport(credential)
-    if _is_azure(runtime_provider, runtime_mode):
+    if _is_azure(clean_provider, runtime_mode):
         return azure_openai.owner_azure_client(runtime_provider, runtime_mode, credential)
+    if clean_provider == OWNER_ANTHROPIC_PROVIDER:
+        return build_owner_anthropic_transport(
+            runtime_provider=runtime_provider, runtime_mode=runtime_mode, credential=credential
+        )
     return build_owner_openai_transport(
         runtime_provider=runtime_provider, runtime_mode=runtime_mode, credential=credential
     )
@@ -140,23 +164,33 @@ def owner_model_client(runtime_provider: str, runtime_mode: str, credential: str
 
 def is_owner_model(provider: str | None, mode: str | None) -> bool:
     """Whether ``owner_model_client`` is the door for this pair."""
-    return _is_azure(str(provider or ""), str(mode or "")) or (
-        str(provider or "").strip().lower() == OWNER_OPENAI_PROVIDER
-    )
+    clean_provider = str(provider or "").strip().lower()
+    return _is_azure(clean_provider, str(mode or "")) or clean_provider in {
+        OWNER_OPENAI_PROVIDER,
+        OWNER_ANTHROPIC_PROVIDER,
+    }
 
 
 __all__ = [
     "OPENAI_API_BASE_URL",
+    "OWNER_ANTHROPIC_DEFAULT_MODEL",
+    "OWNER_ANTHROPIC_MODE",
+    "OWNER_ANTHROPIC_PROVIDER",
     "OWNER_HEADS",
     "OWNER_OPENAI_DEFAULT_MODEL",
     "OWNER_OPENAI_MODE",
     "OWNER_OPENAI_PROVIDER",
+    "OwnerAnthropicModeMismatch",
     "OwnerOpenAIModeMismatch",
     "build_owner_adk_model",
+    "build_owner_anthropic_adk_model",
+    "build_owner_anthropic_transport",
     "build_owner_openai_adk_model",
     "build_owner_openai_transport",
     "is_owner_model",
+    "owner_anthropic_model",
     "owner_model_client",
     "owner_openai_model",
+    "require_owner_anthropic_pair",
     "require_owner_openai_pair",
 ]

@@ -620,3 +620,41 @@ def test_same_obligation_wording_needs_the_same_numbers_and_sender_domain():
     assert same_sender_domain("A <a@nptel.ac.in>", "B <b@exams.nptel.ac.in>")
     assert not same_sender_domain("A <a@nptel.ac.in>", "B <b@nptel.com>")
     assert not same_sender_domain("Someone without an address", "B <b@nptel.ac.in>")
+
+
+def test_zero_spam_filter_blocks_newsletters_otps_and_promos_while_keeping_meeting_mail():
+    from hushh_mcp.services.calendar_email_followup_relevance import (
+        DROP_BULK_OR_SPAM,
+        is_bulk_or_spam_message,
+        surfaceable,
+    )
+
+    assert is_bulk_or_spam_message(
+        sender="Deals <offers@store.example>",
+        subject="Flash sale 50% off",
+        headers={"List-Unsubscribe": "<mailto:unsub@store.example>"},
+    )
+    assert is_bulk_or_spam_message(
+        sender="Bank <alerts@bank.example>",
+        subject="Your one-time password OTP is 482910",
+    )
+    assert (
+        surfaceable(
+            relevance="actionable",
+            category="response_needed",
+            responsibility="owner",
+            evidence_reason="Verify code",
+            sender="noreply@bank.example",
+            subject="Security alert",
+        )
+        == DROP_BULK_OR_SPAM
+    )
+    # Genuine human meeting follow-up and Google Meet Gemini notes remain admitted.
+    assert not is_bulk_or_spam_message(
+        sender="Chris <chris@acme.example>",
+        subject="Re: Daily customer call - send demo agenda",
+    )
+    assert not is_bulk_or_spam_message(
+        sender="Notes by Gemini <gemini-notes@google.com>",
+        subject='Notes: "Chris — daily customer call"',
+    )

@@ -2,12 +2,13 @@ import { MAX_CALENDAR_ACCOUNTS, calendarAccountLimit } from "@/lib/calendar/cale
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 export type { CalendarBoardBookingInput, CalendarBoardBookingReview, CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import {
+  captureConnectorCustodyScope,
   hasPrivateConnectorCustody,
   ownerUsesPrivateConnectorCustody,
   rememberPrivateConnectorCustody,
   sessionUsesPrivateConnectorCustody,
 } from '@/lib/one/connector-custody';
-import { privateGoogleStatus, disconnectPrivateGoogle, confirmPrivateGoogleAction, requireSharedGoogleExchange, readOwnerConnectorWithWake, PrivateGoogleUnsupportedError } from './private-google-connections';
+import { privateGoogleStatus, privateGoogleAccounts, disconnectPrivateGoogle, disconnectPrivateGoogleAccount, confirmPrivateGoogleAction, cancelPrivateCalendarAction, requireCalendarReviewCancelled, requireSharedGoogleExchange, readOwnerConnectorWithWake, PrivateGoogleUnsupportedError, PrivateGoogleAccountListUnsupportedError, type PrivateGoogleAccount } from './private-google-connections';
 import { privateCalendarEvents } from "./private-google-task-sources";
 import { ApiService } from "@/lib/services/api-service";
 import type { GoogleConnectionStatus } from "@/lib/services/google-connection-service";
@@ -30,8 +31,22 @@ export type GoogleCalendarAccount = {
   grant_generation?: string;
   provider_subject_sha256?: string;
   hosted_domain?: string | null;
+  /** A private agent's own id for this login. A removal is reviewed against it, so another login is never removed in its place. */
+  credential_id?: string;
+};
+/**
+ * What the owner reviewed before removing a Calendar account on a private agent. The removal goes through only
+ * while the agent still holds this same login; otherwise the owner reviews it again.
+ */
+export type CalendarDisconnectReview = {
+  credentialId: string | null;
+  email: string | null;
+  /** The agent has no account list, so it holds one login by design. Not the same as a list that failed to load. */
+  legacy: boolean;
 };
 export type GoogleCalendarStatus = GoogleConnectionStatus & {
+  /** How a private agent answered the account list: it listed them, it cannot list them, or the read failed. */
+  account_list?: "listed" | "legacy" | "unavailable";
   accounts?: GoogleCalendarAccount[];
   account_limit?: number;
   over_limit?: boolean;
@@ -136,23 +151,43 @@ export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepte
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
 type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean };
 
+/** One Calendar login the agent holds, as the board names it: the primary is `default`, every other is its own public id. */
+function privateCalendarAccount(account: PrivateGoogleAccount): GoogleCalendarAccount {
+  const connected = account.status === 'connected' && account.capabilities.read;
+  return {
+    account_id: account.isDefault ? 'default' : account.accountId,
+    google_email: account.email,
+    ...(account.credentialId ? { credential_id: account.credentialId } : {}),
+    status: connected ? 'connected' : 'needs_reauth',
+    connected,
+    access_level: connected ? account.accessLevel : null,
+    calendar_list_access: connected && account.capabilities.calendarList === true,
+  };
+}
+
+type PrivateCalendarList = { state: "listed"; accounts: GoogleCalendarAccount[] } | { state: "legacy" | "unavailable" };
+
+/** Every Calendar login the agent holds. An older agent that has no list is told apart from a read that failed. */
+async function privateCalendarAccounts(): Promise<PrivateCalendarList> {
+  try { return { state: "listed", accounts: (await privateGoogleAccounts('calendar')).map(privateCalendarAccount) }; }
+  catch (error) { return { state: error instanceof PrivateGoogleAccountListUnsupportedError ? "legacy" : "unavailable" }; }
+}
+
 /** The private agent's own account(s) of Calendar; the hub never sees these credentials. */
 async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
-  const value = await privateGoogleStatus('calendar');
+  const [value, list] = await Promise.all([privateGoogleStatus('calendar'), privateCalendarAccounts()]);
+  const listed = list.state === "listed" ? list.accounts : null;
   const connected = value.status === 'connected' && value.capabilities.read;
   const calendarListAccess = connected && value.capabilities.calendarList === true;
-  const mappedAccounts = connected
-    ? [
-        {
-          account_id: 'default',
-          google_email: value.accountEmail ?? null,
-          status: 'connected' as const,
-          connected: true,
-          access_level: value.accessLevel,
-          calendar_list_access: calendarListAccess,
-        },
-      ]
-    : [];
+  const primary = connected
+    ? { account_id: 'default', google_email: value.accountEmail ?? null, status: 'connected' as const, connected: true as const,
+        access_level: value.accessLevel, calendar_list_access: calendarListAccess }
+    : null;
+  // The agent's own list names every login it holds. Without it, only the primary is known and the
+  // others are reported as not checked, never as absent.
+  const accounts = listed ?? (primary ? [primary] : []);
+  const unchecked = listed ? 0 : value.unsupportedAccountCount ?? 0;
+  const overLimit = accounts.length + unchecked > MAX_CALENDAR_ACCOUNTS;
   return {
     configured: true,
     connected,
@@ -166,14 +201,54 @@ async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
     scope_csv: '',
     calendar_list_access: calendarListAccess,
     ...(value.accountEmail ? { google_email: value.accountEmail } : {}),
-    account_limit: 1,
-    ...(value.unsupportedAccountCount ? {
-      unsupported_account_count: value.unsupportedAccountCount,
-      over_limit: mappedAccounts.length + value.unsupportedAccountCount > MAX_CALENDAR_ACCOUNTS,
-      reason_code: mappedAccounts.length + value.unsupportedAccountCount > MAX_CALENDAR_ACCOUNTS ? "account_cap_exceeded" as const : "calendar_account_unavailable" as const,
-    } : {}),
-    accounts: mappedAccounts,
+    account_list: list.state,
+    account_limit: listed ? MAX_CALENDAR_ACCOUNTS : 1,
+    ...(unchecked ? { unsupported_account_count: unchecked } : {}),
+    ...(overLimit ? { over_limit: true, reason_code: "account_cap_exceeded" as const }
+      : unchecked ? { reason_code: "calendar_account_unavailable" as const } : {}),
+    accounts,
   };
+}
+
+const accountChanged = () => new GoogleCalendarError(
+  "This Calendar account changed. Review it again before disconnecting.", "calendar_connection_changed", 409);
+const accountUnverified = () => new GoogleCalendarError(
+  "Your agent's Calendar accounts could not be checked, so nothing was disconnected. Try again.", "calendar_account_unverified", 503);
+
+/**
+ * Disconnect one Calendar login on the agent. The login removed is the one the owner reviewed: when the agent
+ * now holds a different one under that name (the primary moved, an account was swapped), nothing is removed and
+ * the owner reviews again. A list that fails to load is never read as "one login".
+ */
+async function disconnectPrivateCalendarAccount(boardAccountId: string, review?: CalendarDisconnectReview): Promise<void> {
+  let held: PrivateGoogleAccount[];
+  try { held = await privateGoogleAccounts('calendar'); }
+  catch (error) {
+    if (!(error instanceof PrivateGoogleAccountListUnsupportedError)) throw accountUnverified();
+    // An agent with no account list holds one login by design, and only the primary can be named. It is
+    // removed only when the agent confirms no other login is held and it is still the one reviewed.
+    if (boardAccountId !== 'default') throw new GoogleCalendarError("This Calendar account is unavailable here.", "calendar_account_unavailable", 422);
+    if (review?.credentialId) throw accountChanged();
+    const own = await privateGoogleStatus('calendar');
+    if ((own.unsupportedAccountCount ?? 0) > 0)
+      throw new GoogleCalendarError("This Calendar account is unavailable here.", "calendar_account_unavailable", 422);
+    if (review?.email && own.accountEmail && review.email.toLowerCase() !== own.accountEmail.toLowerCase()) throw accountChanged();
+    await disconnectPrivateGoogle('calendar');
+    return;
+  }
+  const account = held.find(item => boardAccountId === 'default' ? item.isDefault : item.accountId === boardAccountId);
+  if (review) {
+    if (!account || (review.credentialId ?? null) !== (account.credentialId ?? null) ||
+        (review.email && account.email && review.email.toLowerCase() !== account.email.toLowerCase())) throw accountChanged();
+  }
+  if (!account || account.custody === 'hub' || !account.credentialId) {
+    if (boardAccountId !== 'default' || held.length > 1)
+      throw new GoogleCalendarError("This Calendar account is unavailable here.", "calendar_account_unavailable", 422);
+    await disconnectPrivateGoogle('calendar');
+    return;
+  }
+  const receipt = await disconnectPrivateGoogleAccount('calendar', account.accountId, account.credentialId);
+  if (!receipt.disconnected) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);
 }
 
 /** Bounded Schedule reads on the owner's admitted pod. Idempotent, so an idle sandbox may be woken and retried. */
@@ -193,6 +268,7 @@ export class GoogleCalendarService {
     idToken: string,
     userId: string,
   ): Promise<GoogleCalendarStatus> {
+    const requireCurrent = captureConnectorCustodyScope();
     if (await ownerUsesPrivateConnectorCustody(userId)) {
       const own = await privateCalendarStatus();
       return hasPrivateConnectorCustody(userId) ? { ...own, private_agent_required: true } : own;
@@ -211,6 +287,7 @@ export class GoogleCalendarService {
       return { ...shared, account_limit: limit, ...((shared.accounts?.length ?? 0) > limit
         ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}) };
     }
+    requireCurrent();
     rememberPrivateConnectorCustody(userId);
     return { ...(await privateCalendarStatus()), private_agent_required: true };
   }
@@ -350,10 +427,11 @@ export class GoogleCalendarService {
     idToken: string,
     userId: string,
     accountId = "default",
+    /** The account the owner reviewed, for a private agent. Without it the agent's current list still names the login. */
+    review?: CalendarDisconnectReview,
   ): Promise<GoogleCalendarStatus> {
     if (await ownerUsesPrivateConnectorCustody(userId)) {
-      if (accountId !== "default") throw new GoogleCalendarError("This Calendar account is unavailable here.", "calendar_account_unavailable", 422);
-      await disconnectPrivateGoogle('calendar');
+      await disconnectPrivateCalendarAccount(accountId, review);
       return this.status(idToken, userId);
     }
     const response = await ApiService.apiFetch("/api/one/calendar/disconnect", {
@@ -365,7 +443,7 @@ export class GoogleCalendarService {
       body: JSON.stringify({ user_id: userId, account_id: accountId }),
     });
     if (!response.ok)
-      throw await calendarError(response, "Unable to disconnect Calendar.");
+      throw await calendarError(response, "Unable to disconnect Google Calendar.");
     const status = await response.json() as GoogleCalendarStatus;
     if (status.accounts?.some(account => account.account_id === accountId && account.connected)) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);
     if (!status.accounts && status.connected !== false) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);
@@ -375,6 +453,23 @@ export class GoogleCalendarService {
   /** Prepare a Board booking through the existing short-lived Calendar proposal ledger. */
   static reviewBoardBooking(params: CalendarBoardBookingInput): Promise<CalendarBoardBookingReview> {
     return reviewBoardBooking(params);
+  }
+
+  /** Expire a Calendar proposal the owner rejected. Resolves only when it can no longer run. */
+  static async cancelProposal(params: {
+    vaultOwnerToken: string;
+    userId: string;
+    proposalId: string;
+  }): Promise<void> {
+    if (await ownerUsesPrivateConnectorCustody(params.userId)) {
+      return cancelPrivateCalendarAction(params.proposalId);
+    }
+    const response = await ApiService.apiFetch(
+      `/api/one/calendar/proposals/${encodeURIComponent(params.proposalId)}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${params.vaultOwnerToken}` } },
+    );
+    if (!response.ok) throw await calendarError(response, "Unable to cancel this Calendar review.");
+    requireCalendarReviewCancelled((await response.json())?.status);
   }
 
   /** Execute one short-lived Calendar proposal after an owner confirms it. */

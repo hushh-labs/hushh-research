@@ -37,10 +37,18 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from db.connection import get_pool
-from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
-from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles
+from hushh_mcp.agents.email.runtime import (
+    EMAIL_OVERVIEW_BRIEF_SCHEMA,
+    load_email_gene,
+    run_email_gene,
+)
+from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.runtime_providers.dependency_health import AI_CREDIT_EXHAUSTED, is_out_of_credit
+from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles, mail_rules
+from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+from hushh_mcp.services.mail_followup_qualification import direct_recipient, qualifies, source_quote
 from hushh_mcp.services.mail_overview import (
     BRIEF_MAX_MESSAGES,
     BRIEF_WINDOW_CHOICES,
@@ -54,8 +62,8 @@ from hushh_mcp.services.mail_overview import (
     reader_failure,
     seal_source_id,
 )
-from hushh_mcp.services.mail_overview_window import ConnectionRowStore, WindowStore, is_choice
-from hushh_mcp.services.mail_priority import clean_priority, tier_of
+from hushh_mcp.services.mail_overview_window import ConnectionRowStore, WindowStore
+from hushh_mcp.services.mail_priority import attention_key, clean_priority, tier_of
 
 _logger = logging.getLogger(__name__)
 
@@ -236,6 +244,11 @@ class Message:
     # address. Both are read from the headers by code, never from the model.
     cc: str | None = None
     sender_is_owner: bool = False
+    automated: bool = False
+    # How a machine sent it and the dated events it marks up, for the rules that settle automated mail
+    # before the model is asked. Neither is sent to the model.
+    machine: str | None = None
+    events: list[dict[str, str]] = field(default_factory=list)
     # Who the owner wrote to, for the owner's own contact counts. Never shown, never sent to the model.
     to_addresses: list[str] = field(default_factory=list)
 
@@ -290,7 +303,22 @@ class Packet:
     @property
     def digest(self) -> str:
         body = json.dumps(
-            [(m.message_id, m.direction, m.subject, m.text) for m in self.messages],
+            [
+                (
+                    m.message_id,
+                    m.thread_id,
+                    m.direction,
+                    m.subject,
+                    m.text,
+                    m.cut,
+                    m.automated,
+                    m.from_address,
+                    m.owner_role,
+                    m.to_addresses,
+                    m.recipients,
+                )
+                for m in self.messages
+            ],
             separators=(",", ":"),
         )
         return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
@@ -352,6 +380,9 @@ def build_packet(
                 recipients=row["recipients"] if isinstance(row.get("recipients"), int) else None,
                 cc=str(row["cc"])[:120] if isinstance(row.get("cc"), str) and row["cc"] else None,
                 sender_is_owner=row.get("sender_is_owner") is True,
+                automated=row.get("automated") is True,
+                machine=row.get("machine"),
+                events=row.get("events") or [],
                 to_addresses=[str(a) for a in row.get("to_addresses") or []][:8],
             )
         )
@@ -402,10 +433,10 @@ CORRECTION_TEXT: dict[str, str] = {
     "quote_length": "A quote must be an exact, short piece of one message.",
     "quote_not_in_message": "A quote must appear word for word in the message it names.",
     "ref_not_in_thread": "A quote must come from a message of the conversation it is about.",
-    "primary_not_received": "The first quote of a request must come from a message the owner received.",
+    "primary_not_received": "Use received mail first, except a direct sent request still awaiting its recipient.",
     "evidence_count": "Give one to three quotes as evidence.",
     "role_asker_is_owner": (
-        "A request or a promise is never the owner's own message: quote what someone else wrote."
+        "An owner cannot owe a reply to their own message. Use a received request for a reply."
     ),
     "role_promise_not_to_owner": (
         "A promise to the owner is never taken from a message that only copied the owner "
@@ -426,6 +457,8 @@ def model_prompt(
     packet: Packet,
     others: dict[str, dict[str, Any]] | None = None,
     corrections: dict[str, list[str]] | None = None,
+    *,
+    mail_last: bool = False,
 ) -> str:
     shown: dict[str, int] = {}
     for message in packet.messages:
@@ -460,7 +493,7 @@ def model_prompt(
             # Found by code from the address: a no-reply or notification sender, whom nobody can answer.
             **(
                 {"automated_sender": True}
-                if mail_card_copy.is_automated_sender(m.from_address)
+                if m.automated or mail_card_copy.is_automated_sender(m.from_address)
                 else {}
             ),
             # Found by code: the sender says a colleague will follow up and the owner is on the message,
@@ -494,16 +527,17 @@ def model_prompt(
             "contradicted: sender means the owner wrote the message, direct means the owner is on "
             "the To line, cc_only means the owner was only copied; it is left out when the headers do "
             "not say. A reply is something someone else asks of the owner, so its first quote is "
-            "never the owner's own message. A follow_up is something someone promised to the owner, "
-            "so it is never taken from a message where the owner was only copied. hands_over, when "
+            "never the owner's own message. A follow_up can be someone else's promise or an "
+            "explicit sent request still awaiting a reply from one recipient. Quote that sent "
+            "request first for the latter. Exclude mail where the owner was only copied. hands_over, when "
             "present, was found by code: the sender says a colleague will follow up with the person "
             "written to. When the owner was copied on it and is the only other person copied, the owner "
             "is that colleague and owes that person the follow-up: that is a reply the owner owes, "
             "never a request the owner makes of anyone. Its title names the task and the person written "
             "to (never the owner, never the sender who handed it over), and its reason says who handed "
             "it over and what is owed. Never ask the sender who handed it over for anything. automated_sender true, when present, was "
-            "found by code from the address: a no-reply, notification or automated sender that nobody can "
-            "answer. A message from one is never an attention item, even when it states a date or says "
+            "found from a machine address or bulk, calendar or automation headers. "
+            "A message from one is never an attention item, even when it states a date or says "
             "action is required. people counts how often the owner and a sender have written to "
             "each other in the mail read so far; it says nothing about who anyone is."
         ),
@@ -538,6 +572,10 @@ def model_prompt(
             {"thread": alias, "earlier_messages_not_shown": count}
             for alias, count in sorted(omitted.items())
         ]
+    if mail_last:
+        # The unchanging text first and the mail last, so a provider can reuse the repeated part.
+        messages = payload.pop("messages")
+        payload = {"note": payload.pop("note"), **payload, "messages": messages}
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -563,6 +601,15 @@ def _quote(raw: Any, packet: Packet, thread: Any) -> tuple[Message, str]:
     if norm(quote) not in message.haystack:
         raise Reject("quote_not_in_message")
     return message, quote
+
+
+def _proven_numbers(evidence: list[tuple[Message, str]]) -> set[str]:
+    """The numbers a title or line may hold: those in its quotes, and in the subject of a cited email.
+
+    A reply or a forward carries the subject of an earlier email, so only its quotes count.
+    """
+    subjects = [m.subject or "" for m, _ in evidence if not _SUBJECT_PREFIX.match(m.subject or "")]
+    return _numbers(" ".join([*(quote for _, quote in evidence), *subjects]))
 
 
 _GREETING_LINE = re.compile(
@@ -644,6 +691,7 @@ def _evidence_out(
     account: str,
     seal: Callable[..., str] = seal_source_id,
     every_quote: bool = False,
+    include_sender_address: bool = False,
 ) -> list[dict[str, Any]]:
     """One entry per message, or (every_quote) one per distinct quote: an update that rests on two
     lines of one message shows both."""
@@ -660,7 +708,15 @@ def _evidence_out(
                     owner_user_id=owner_user_id, account=account, message_id=message.message_id
                 ),
                 "from": "You" if message.direction == "sent" else message.person,
+                **(
+                    {"sender_address": message.from_address}
+                    if include_sender_address
+                    and message.direction == "received"
+                    and message.from_address
+                    else {}
+                ),
                 "on": message.at.date().isoformat(),
+                "at": message.at.isoformat(),
                 "direction": message.direction,
                 "quote": quote,
             }
@@ -835,6 +891,20 @@ def _reason_is_supported(
     return True
 
 
+def _authored_text(body: str) -> str:
+    """Uncited figures in a signature or quoted history cannot support a new summary."""
+    regions = quoted_or_signature_regions(body)
+    if not regions:
+        return body
+    parts = []
+    cursor = 0
+    for start, end in regions:
+        parts.append(body[cursor:start])
+        cursor = end
+    parts.append(body[cursor:])
+    return "\n".join(parts)
+
+
 def _verify_obligation(
     raw: Any,
     packet: Packet,
@@ -864,14 +934,19 @@ def _verify_obligation(
     if not isinstance(evidence_raw, list) or not 1 <= len(evidence_raw) <= 3:
         raise Reject("evidence_count")
     evidence = [_quote(item, packet, thread) for item in evidence_raw]
-    primary, _ = evidence[0]
-    if primary.direction != "received":
+    primary, first_quote = evidence[0]
+    first_quote = source_quote(primary.text, first_quote, _QUOTE_MAX)
+    evidence[0] = primary, first_quote
+    recipient = direct_recipient(primary)
+    if primary.direction != "received" and not (
+        recipient
+        and kind == "follow_up"
+        and raw.get("commitment") in ("direct_request", "operational_blocker")
+    ):
         raise Reject("primary_not_received")
-    # Roles come from the headers, never from the model's reading. Whoever asks the owner for
-    # something, or promises the owner something, is someone else, and a promise made in a message
-    # that only copied the owner was made to the people it was written to. Where the headers do not
-    # say, nothing is dropped.
-    if primary.owner_role == "sender":
+    # Only the direct sent request above may cite the owner as the author.
+    # A promise that only copied the owner was made to other recipients.
+    if primary.owner_role == "sender" and not recipient:
         raise Reject("role_asker_is_owner")
     if kind == "follow_up" and primary.owner_role == "cc_only":
         raise Reject("role_promise_not_to_owner")
@@ -890,7 +965,7 @@ def _verify_obligation(
         title = mail_card_copy.without_relative_day(title)
         if not title:
             raise Reject("copy")
-    quoted = _numbers(" ".join(quote for _m, quote in evidence))
+    quoted = _proven_numbers(evidence)
     if not (_numbers(title) | _numbers(reason)) <= quoted:
         raise Reject("number_not_in_quote")
     # A signature or correction can fall outside a short evidence span. Accept only
@@ -902,7 +977,7 @@ def _verify_obligation(
         or author.casefold() not in {word.casefold() for word in _WORD.findall(primary.text)}
     ):
         author = ""
-    display = author or primary.person
+    display = recipient or author or primary.person
     # A delegate supplies the times. Never use this label as an address or
     # present the owner's availability to someone scheduling on another's behalf.
     event = plain(raw.get("delegated_event"), 32)
@@ -980,8 +1055,10 @@ def _verify_obligation(
     )
     # A sum of money is shown only when the mail names exactly one: with two (a quote and a final invoice,
     # a subtotal and a total) nothing says which is owed, so no card line states any of them.
+    authored = _authored_text(primary.text)
+    current_text = f"{primary.subject or ''}\n{authored}"
     every_amount = mail_card_copy.stated_amounts(
-        " ".join([f"{primary.subject or ''}\n{primary.text}", *(quote for _m, quote in evidence)]),
+        " ".join([current_text, *(quote for _m, quote in evidence)]),
         limit=99,
     )
     several_amounts = len(every_amount) > 1
@@ -1001,8 +1078,8 @@ def _verify_obligation(
         _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX) or ""
     )
     if proposed and not (
-        _numbers(proposed) <= (quoted | _numbers(primary.haystack))
-        and _reason_is_supported(proposed, [*evidence, (primary, primary.text)])
+        _numbers(proposed) <= (quoted | _numbers(current_text))
+        and _reason_is_supported(proposed, [*evidence, (primary, authored)], requester=author)
     ):
         proposed = None
     summary, summary_is_models = mail_card_copy.finished_summary(
@@ -1038,11 +1115,31 @@ def _verify_obligation(
         reason = mail_card_copy.compose_reason(
             person=primary.person, kind=kind, asked_on=primary.at.date(), due_label=due_label
         )
+    if recipient:
+        # A request is not a promise from its recipient. Keep attribution
+        # factual even when the default follow-up summary would say "promised".
+        if reason_repaired:
+            reason = f"You asked on {_day_label(primary.at.date())}."
+        if not summary_is_models:
+            summary = reason
+
+    eligible = qualifies(
+        raw,
+        primary,
+        first_quote,
+        priority=priority,
+        members=members,
+        total=packet.sizes.get(primary.thread, len(members)),
+    )
     return {
         "kind": kind,
         "title": title,
         "reason": reason,
         "summary": summary,
+        "auto_track": eligible,
+        "request_type": raw.get("request_type")
+        if raw.get("request_type") in ("meeting_request", "document_or_information", "other")
+        else None,
         "reschedule_missed": raw.get("reschedule_missed") is True
         and kind == "reply"
         and not delegated,
@@ -1056,13 +1153,17 @@ def _verify_obligation(
         "priority": priority,
         "_downgraded": downgraded,
         "context": context,
-        "person": primary.person,
+        "person": recipient or primary.person,
         "due": due_out,
         "term": term,
         "status": status,
         "draft": draft,
         "evidence": _evidence_out(
-            evidence, owner_user_id=owner_user_id, account=account, seal=seal
+            evidence,
+            owner_user_id=owner_user_id,
+            account=account,
+            seal=seal,
+            include_sender_address=True,
         ),
         "resolution": (
             _evidence_out([settled], owner_user_id=owner_user_id, account=account, seal=seal)[0]
@@ -1088,6 +1189,8 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "title": item["title"],
         "reason": item["reason"],
         "summary": item["summary"],
+        **({"auto_track": True} if item.get("auto_track") else {}),
+        **({"request_type": item["request_type"]} if item.get("request_type") else {}),
         **({"reschedule_missed": True} if item.get("reschedule_missed") else {}),
         "priority": item["priority"],
         "due": item["due"],
@@ -1215,7 +1318,7 @@ def _verify_update(
     line = _plain_clip(raw.get("line"), _LINE_MAX)
     if not title or not line:
         raise Reject("copy")
-    quoted = _numbers(" ".join(quote for _m, quote in pairs))
+    quoted = _proven_numbers(pairs)
     if not (_numbers(title) | _numbers(line)) <= quoted:
         raise Reject("number_not_in_quote")
     priority, downgraded = clean_priority(
@@ -1237,6 +1340,7 @@ def _verify_update(
             ),
             "draft": _safe_draft(raw.get("draft"), "\n".join(m.text for m in members)),
         }
+    topic = mail_rules.topic_of(after)
     return {
         "id": "upd_"
         + hashlib.sha256(
@@ -1249,6 +1353,8 @@ def _verify_update(
         "_downgraded": downgraded,
         "_unproven_change": unproven_change,
         "person": after.person,
+        # An order, a delivery or a payment has its own place in the app. Left out for anything else.
+        **({"topic": topic} if topic else {}),
         "on": after.at.date().isoformat(),
         "action": action,
         "evidence": _evidence_out(
@@ -1340,7 +1446,7 @@ def _verify_reminder(
         raise Reject("date_past")
     if (stated - packet.today).days > _REMINDER_HORIZON_DAYS:
         raise Reject("date_far")
-    quoted = _numbers(" ".join(quote for _m, quote in evidence))
+    quoted = _proven_numbers(evidence)
     if not (_numbers(title) | _numbers(reason)) <= quoted:
         raise Reject("number_not_in_quote")
     return {
@@ -1491,7 +1597,7 @@ def verify_items(
         # Among requests due the same day, one the owner starred comes first. A mark orders the list;
         # it never creates, completes or authorizes anything.
         card["_sort"] = (due_day, 0 if marks.get("starred") else 1, recency)
-    attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
+    attention.sort(key=lambda card: attention_key(card, packet.today))
     open_threads = {card["_thread"] for card in attention}
     # Every open request of a conversation guards its own day, not only the one the card leads with: a
     # conversation that asks for two things holds two days, and a reminder for the second is that request,
@@ -1632,8 +1738,10 @@ def verify_items(
         "reasons": {key: sorted(codes) for key, codes in reasons.items()},
         "incomplete": sorted(incomplete),
         "flagged": flagged,
-        "reviewed": reviewed,
-        "earlier": earlier - reviewed,
+        # A provisional finding must not swallow an explicit request to read
+        # omitted messages. The private reader widens these threads once.
+        "reviewed": reviewed - earlier,
+        "earlier": earlier,
     }
 
 
@@ -1656,7 +1764,7 @@ def verify_brief(
     # A card with several open requests names all of them (see mail_card_copy.finish_card).
     attention = [mail_card_copy.finish_card(card, today=packet.today) for card in attention]
     if len(attention) != len(checked["attention"]):
-        attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
+        attention.sort(key=lambda card: attention_key(card, packet.today))
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
@@ -1675,8 +1783,44 @@ def verify_brief(
 # --- the model call ----------------------------------------------------------------
 
 
+_ATTENTION_LIST = re.compile(r'"attention"\s*:\s*\[')
+_ITEM_THREAD = re.compile(r'"thread"\s*:\s*"([^"\\]*)"')
+
+
+def finished_attention(text: str) -> list[dict[str, Any]]:
+    """The attention items an answer still being written has finished with.
+
+    A conversation can have several items, so its items count only once the answer has moved on to
+    another conversation or closed the list. Each is checked like any other before it is shown.
+    """
+    start = _ATTENTION_LIST.search(text)
+    if start is None:
+        return []
+    items: list[dict[str, Any]] = []
+    at, decoder = start.end(), json.JSONDecoder()
+    while True:
+        while at < len(text) and text[at] in " \r\n\t,":
+            at += 1
+        if text[at : at + 1] == "]":
+            return items
+        try:
+            item, at = decoder.raw_decode(text, at)
+        except ValueError:
+            break
+        if isinstance(item, dict):
+            items.append(item)
+    begun = _ITEM_THREAD.search(text, at)
+    current = begun[1] if begun else items[-1].get("thread") if items else None
+    return [item for item in items if item.get("thread") != current]
+
+
 async def _run_gene(
-    prompt: str, user_id: str, consent_token: str, *, model: Any | None = None
+    prompt: str,
+    user_id: str,
+    consent_token: str,
+    *,
+    model: Any | None = None,
+    on_partial_text: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     try:
         async with asyncio.timeout(_BRIEF_DEADLINE_SECONDS):
@@ -1687,6 +1831,7 @@ async def _run_gene(
                 consent_token=consent_token,
                 output_schema=EMAIL_OVERVIEW_BRIEF_SCHEMA,
                 **({"model": model} if model is not None else {}),
+                **({"on_partial_text": on_partial_text} if on_partial_text else {}),
                 timeout_seconds=_MODEL_TIMEOUT_SECONDS,
             )
         if not all(isinstance(answer.get(key), list) for key in ("attention", "updates")):
@@ -1700,7 +1845,160 @@ async def _run_gene(
         raise MailOverviewError(
             "BRIEF_INVALID", "One got an unusable answer. Try again.", 502
         ) from None
-    except Exception:
+    except Exception as exc:
+        if is_out_of_credit(exc):
+            raise MailOverviewError(
+                AI_CREDIT_EXHAUSTED, "Your AI key has no credit left.", 402
+            ) from None
+        raise MailOverviewError(
+            "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
+        ) from None
+
+
+# One request for a whole window of mail needs more room than one small batch. The fleet model
+# (gemini-4-hydrogen) shares 1,048,576 tokens between prompt and answer and returns at most 65,536 in
+# one answer, thinking included. Half of that is asked for, so a runaway answer stays bounded. The
+# wait allows the whole cap at about 140 tokens a second and, after the 35 second Gmail budget, still
+# ends inside a 300 second request.
+GROUP_MAX_OUTPUT_TOKENS = 32_768
+GROUP_TIMEOUT_SECONDS = 240.0
+
+
+# The three requests of one read, each over the same mail. Added to the trusted instructions, never to
+# the mail. Links and settled statements name an item by its place in the same answer, so each has one
+# owner: attention answers for requests and earlier findings, reminders for its own dates.
+SECTION_TASKS: dict[str, tuple[tuple[str, ...], str]] = {
+    "attention": (
+        ("attention", "links", "settled"),
+        "Answer only attention, links and settled. Other requests read the same mail for updates and "
+        "reminders. A link may target an item of others or an attention item of this answer.",
+    ),
+    "reminders": (
+        ("reminders", "links"),
+        "Answer only reminders and the links that target a reminder of this answer (r0, r1 ...). "
+        "Another request reads the same mail for everything else. Leave out a date that is only the "
+        "due date of something the owner was asked to do.",
+    ),
+    "updates": (
+        ("updates",),
+        "Answer only updates. Other requests read the same mail for what the owner must do and for "
+        "upcoming dates. Leave out a conversation that still has an open obligation.",
+    ),
+}
+_SECTION_VERDICTS = (
+    " Still list every conversation once in threads. There, needs_owner means it has an open or "
+    "settled obligation, update means it has an update, and nothing means you read it and it has "
+    "neither."
+)
+
+
+def _section_schema(section: str) -> dict[str, Any]:
+    keys = {*SECTION_TASKS[section][0], "threads", "none_reason"}
+    schema = EMAIL_OVERVIEW_BRIEF_SCHEMA
+    return {
+        **schema,
+        "properties": {key: value for key, value in schema["properties"].items() if key in keys},
+        "required": [key for key in schema["required"] if key in keys],
+    }
+
+
+def merge_sections(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The three section answers as the one answer `verify_items` checks.
+
+    Each part comes only from the request that was asked for it. A conversation counts as read only
+    when all three say so.
+    """
+    links = [
+        link
+        for section in ("attention", "reminders")
+        for link in _items(answers[section], "links")
+        if isinstance(link, dict)
+        and str(link.get("target") or "").startswith("r") == (section == "reminders")
+    ]
+    verdicts: dict[str, list[str]] = {}
+    for answer in answers.values():
+        own = {
+            row["thread"]: row["verdict"]
+            for row in _items(answer, "threads")
+            if isinstance(row, dict)
+            and isinstance(row.get("thread"), str)
+            and row.get("verdict") in VERDICTS
+        }
+        for thread, verdict in own.items():
+            verdicts.setdefault(thread, []).append(verdict)
+    order = ("need_earlier_messages", "needs_owner", "update", "nothing")
+    return {
+        **{key: _items(answers[key], key) for key in SECTION_TASKS},
+        "links": links,
+        "settled": _items(answers["attention"], "settled"),
+        "threads": [
+            {"thread": thread, "verdict": min(said, key=order.index)}
+            for thread, said in verdicts.items()
+            if len(said) == len(SECTION_TASKS)
+        ],
+        "none_reason": "",
+    }
+
+
+async def run_group_gene(
+    prompt: str,
+    user_id: str,
+    consent_token: str,
+    *,
+    model: Any | None = None,
+    usage: dict[str, int] | None = None,
+    section: str | None = None,
+) -> dict[str, Any]:
+    """One request, never repeated, for many conversations. `usage` collects the token counts.
+
+    With `section`, the answer holds only that Overview section (see `SECTION_TASKS`).
+    """
+    gene = load_email_gene(_GENE_ID)
+    task = f"\n\nThis request. {SECTION_TASKS[section][1]}{_SECTION_VERDICTS}" if section else ""
+    gene = gene.model_copy(
+        update={
+            "system_instruction": gene.system_instruction + task,
+            "performance": gene.performance.model_copy(
+                update={"max_output_tokens": GROUP_MAX_OUTPUT_TOKENS}
+            ),
+        }
+    )
+
+    wanted = (section, "threads") if section else ("attention", "updates")
+
+    def count(callback_context: Any, llm_response: Any) -> None:
+        meta = getattr(llm_response, "usage_metadata", None)
+        if usage is None or meta is None or getattr(llm_response, "partial", False):
+            return
+        usage["in"] += int(getattr(meta, "prompt_token_count", 0) or 0)
+        usage["out"] += int(getattr(meta, "candidates_token_count", 0) or 0) + int(
+            getattr(meta, "thoughts_token_count", 0) or 0
+        )
+
+    try:
+        agent = build_single_turn_agent(
+            gene,
+            output_schema=_section_schema(section) if section else EMAIL_OVERVIEW_BRIEF_SCHEMA,
+            **({"model": model} if model is not None else {}),
+        )
+        agent.after_model_callback = count
+        answer = await run_single_turn(
+            agent,
+            prompt_parts=prompt,
+            user_id=user_id,
+            consent_token=consent_token,
+            timeout_seconds=GROUP_TIMEOUT_SECONDS,
+        )
+        answer = answer.model_dump(mode="json") if hasattr(answer, "model_dump") else answer
+        if not all(isinstance(answer.get(key), list) for key in wanted):
+            raise ValueError("Invalid brief sections")
+        normalized: dict[str, Any] = json.loads(json.dumps(answer))
+        return normalized
+    except Exception as exc:
+        if is_out_of_credit(exc):
+            raise MailOverviewError(
+                AI_CREDIT_EXHAUSTED, "Your AI key has no credit left.", 402
+            ) from None
         raise MailOverviewError(
             "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
         ) from None
@@ -1762,7 +2060,7 @@ def reset_brief_state() -> None:
 
 
 def window_days_of(chosen: Any) -> int:
-    """The look-back to read: the owner's choice when it is one of the offered windows, else the default."""
+    """The look-back to read: a window a mailbox can hold, else the long-standing brief window."""
     return chosen if type(chosen) is int and chosen in BRIEF_WINDOW_CHOICES else BRIEF_WINDOW_DAYS
 
 
@@ -1791,17 +2089,17 @@ async def build_brief(
     reader_factory: ReaderFactory = OverviewMailReader,
     runner: Runner | None = None,
     clock: Callable[[], datetime] | None = None,
-    scan_window_days: int | None = None,
     windows: WindowStore | None = None,
+    scan_window_days: int | None = None,
+    history_days: int | None = None,
     on_stage: StageReporter | None = None,
 ) -> dict[str, Any]:
     """The verified attention items and updates for the connected mailbox.
 
-    How far back to look is asked once per owner and Google account (1, 7, 30 or 90 days) and then
-    kept: `scan_window_days` is the owner's answer, used only when none stands yet, and a mailbox read
-    before the choice existed keeps its 21 days. Until the owner answers nothing is read and the answer
-    says `window.needed`. The newest `BRIEF_MAX_MESSAGES` in the window are assessed and
-    `coverage.may_be_partial` says when the window held more.
+    How far back to look is the window kept for the owner's Google account (an earlier pick of 1, 7, 30
+    or 90 days, or the 21 days of a mailbox read before there was a choice), else 7 days: nobody is
+    asked. The newest `BRIEF_MAX_MESSAGES` in the window are assessed and `coverage.may_be_partial`
+    says when the window held more.
     """
     _require_reads(user_id)
     if not brief_enabled():
@@ -1811,19 +2109,14 @@ async def build_brief(
     connected = await _connection_gate(gmail, user_id, expected_account)
     now = (clock or (lambda: datetime.now(timezone.utc)))()
     store = windows or ConnectionRowStore(gmail)
-    days = await store.load(user_id, connected)
-    if days is None and is_choice(scan_window_days):
-        days = await store.choose(user_id, connected, int(scan_window_days or 0))
-    if days is None:
-        # A mailbox the owner has not answered for reads nothing, and says so.
-        return {
-            "account": connected,
-            "generated_at": now.isoformat(),
-            "coverage": {"messages": 0, "window_days": BRIEF_WINDOW_DAYS, "may_be_partial": False},
-            "window": {"days": None, "needed": True, "choices": list(BRIEF_WINDOW_CHOICES)},
-            "attention": [],
-            "updates": [],
-        }
+    if history_days is not None:
+        if expected_account != connected or scan_window_days is not None:
+            raise MailOverviewError("INVALID_MAIL_RANGE", "Select a mailbox and range.", 422)
+        days = await store.change(user_id, connected, history_days)
+    elif scan_window_days is not None:
+        days = await store.load(user_id, connected, initial_days=scan_window_days)
+    else:
+        days = await store.load(user_id, connected)
     await _report(on_stage, "reading")
     # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
     # brief for this window, that brief is the answer and the mailbox is not read at all.
@@ -1832,14 +2125,17 @@ async def build_brief(
             gmail=gmail,
             user_id=user_id,
             require_access=_reads_access(user_id),
-            expect_account=expected_account or None,
+            expect_account=connected,
         )
     )
     history_key = (user_id, connected, history, days) if history else None
     if history_key is not None:
         unchanged = _history_cache.get(history_key, time.monotonic())
         if unchanged is not None:
-            return copy.deepcopy(unchanged)
+            verified = copy.deepcopy(unchanged)
+            if verified["coverage"]["sync_complete"]:
+                verified["last_synced_at"] = int(now.timestamp())
+            return verified
     rows: list[dict[str, Any]] = []
     reader: OverviewMailReader | None = None
     # One pass at the full window, then one smaller pass if the provider's answer was too large to hold.
@@ -1848,7 +2144,7 @@ async def build_brief(
             gmail=gmail,
             user_id=user_id,
             require_access=_reads_access(user_id),
-            expect_account=expected_account or None,
+            expect_account=connected,
         )
         try:
             rows = await reader.brief_window(days=days, limit=window)
@@ -1872,21 +2168,28 @@ async def build_brief(
     coverage = {
         "messages": len(packet.messages),
         "window_days": days,
-        "may_be_partial": reader.brief_has_more,
+        "sync_complete": not reader.brief_has_more,
+        "may_be_partial": reader.brief_has_more or any(m.cut for m in packet.messages),
     }
     base = {
         "account": account,
         "generated_at": now.isoformat(),
+        "last_synced_at": None if reader.brief_has_more else int(now.timestamp()),
         "coverage": coverage,
-        "window": {"days": days, "needed": False, "choices": list(BRIEF_WINDOW_CHOICES)},
     }
     if not packet.messages:
-        return base | {"attention": [], "updates": []}
+        empty = base | {"attention": [], "updates": []}
+        if history_key is not None:
+            _history_cache.put(history_key, time.monotonic(), copy.deepcopy(empty))
+        return empty
 
     key = (user_id, account, packet.digest)
     stamp = time.monotonic()
     cached = _cache.get(key, stamp)
     if cached is not None:
+        coverage["may_be_partial"] |= bool(cached.get("incomplete"))
+        if history_key is not None:
+            _history_cache.put(history_key, stamp, copy.deepcopy(base | cached))
         return base | cached
     await _report(on_stage, "assessing", messages=len(packet.messages))
     if user_id in _active:
@@ -1908,6 +2211,7 @@ async def build_brief(
         _logger.info(
             "one.mail_overview.brief_repaired %s", json.dumps(result["repaired"], sort_keys=True)
         )
+    coverage["may_be_partial"] |= bool(result["incomplete"])
     payload = {key: result[key] for key in ("attention", "updates", "incomplete")}
     _cache.put(key, stamp, payload)
     if history_key is not None:
@@ -1984,7 +2288,7 @@ async def completed_items(
         gmail=gmail,
         user_id=user_id,
         require_access=_reads_access(user_id),
-        expect_account=expected_account or None,
+        expect_account=connected,
     )
     try:
         proofs = await reader.sent_proofs(ids)

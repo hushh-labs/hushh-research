@@ -302,7 +302,7 @@ describe("a settled answer in the chat column", () => {
     const inline = screen.getByTestId("agent-message-response-actions");
     // The hover copy lives inside the unboxed prose frame so it can sit at its edge;
     // the always-on row is marked as its touch twin (CSS shows exactly one).
-    expect(hover?.parentElement?.className).toContain("leading-[1.65]");
+    expect(hover?.parentElement?.className).toContain("leading-6");
     expect(hover?.parentElement?.className).not.toContain("bg-[color:var(--one-chat-bubble)]");
     expect(inline).toHaveAttribute("data-hover-twin", "true");
     expect(hover?.querySelector('[aria-label="Copy response"]')).not.toBeNull();
@@ -314,7 +314,7 @@ describe("a settled answer in the chat column", () => {
     render(<AgentBubble message={restored!} />);
     const bubble = screen.getByText("Nothing new today.").closest("[data-agent-response-bubble]");
     expect(bubble).not.toBeNull();
-    expect(bubble?.className).toContain("leading-[1.65]");
+    expect(bubble?.className).toContain("leading-6");
     expect(bubble?.className).not.toContain("bg-[color:var(--one-chat-bubble)]");
     expect(bubble?.className).toContain("w-full");
     expect(bubble?.className).not.toContain("w-fit");
@@ -586,16 +586,16 @@ describe("a turn whose stream was lost", () => {
     unmount();
   });
 
-  it("keeps a goal question in the live transcript without duplicating it or persisting the draft", async () => {
+  it("keeps a goal question on its card, with the encrypted chat, without repeating it in the words", async () => {
     const question = "Which approach would you like to try?";
     const draft = { title: "Practice Spanish", outcome: "Hold a conversation", steps: [], taskIds: [],
       clarification: { question, answers: ["Tutor", "Conversation partner"] } };
     const message = { id: "question", role: "assistant" as const, text: "", timestamp: "3:20 AM", status: "done" as const,
-      planningActivity: { ownerId: "owner-1", epoch: 7, outcomes: [], goalDraft: draft } };
+      actionCards: [{ id: "0d5c2c4e-8f1b-5a57-9f0d-4a6d8a3f1c22", kind: "goal" as const, proposal: draft }] };
     const { agentMessagesToStoredMessages } = await import("@/components/agent/workspace/agent-message-transforms");
     const stored = agentMessagesToStoredMessages([{ ...message, text: "Both options fit." }], "thread");
     expect(stored).toHaveLength(1);
-    expect(JSON.stringify(stored)).not.toContain(draft.title);
+    expect(stored[0]?.metadata?.actionCards).toEqual(message.actionCards);
     const text = settledChatText(message, draft, false, false);
     expect(text).toBe("");
     expect(isEmptySettledAssistantMessage({ ...message, text })).toBe(false);
@@ -603,9 +603,9 @@ describe("a turn whose stream was lost", () => {
     const withQuestion = { ...message, text: `Both options fit.\n\n${question}\n` };
     expect(settledChatText(withQuestion, draft, false, false)).toBe("Both options fit.");
     expect(settledChatText({ ...message, text: question }, draft, false, false)).toBe("");
-    expect(settledChatText({ ...withQuestion, planningActivity: undefined }, draft, false, false)).toBe(withQuestion.text);
+    expect(settledChatText({ ...withQuestion, actionCards: undefined }, draft, false, false)).toBe(withQuestion.text);
     expect(settledChatText(withQuestion, undefined, false, false)).toBe(withQuestion.text);
-    expect(settledChatText({ ...message, planningActivity: undefined }, undefined, false, false)).toContain("try again");
+    expect(settledChatText({ ...message, actionCards: undefined }, undefined, false, false)).toContain("try again");
   });
 
   it("keeps an accepted native-only card after completion only in its bound owner presentation", () => {

@@ -338,4 +338,26 @@ describe("a seller's packets, as a buyer sees them", () => {
     expect(state.packets).toHaveBeenLastCalledWith("private-token", expect.any(Function), seller, "next");
     expect(screen.getAllByText("Example Bank statements")).toHaveLength(1);
   });
+
+  it("hides optional Other document packets cleanly when the connected person has no Drive sharing available", async () => {
+    for (const code of ["connector_unavailable", "connection_changed", "request_unavailable"]) {
+      advanceVaultSessionEpoch();
+      state.packets.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { code }));
+      const view = render(<DrivePacketCatalog ownerPersonRef={seller} ownerName="Avery" customPacketsOnly />);
+      await waitFor(() => expect(state.packets).toHaveBeenCalled());
+      await waitFor(() => {
+        expect(screen.queryByText("Loading packets…")).toBeNull();
+      });
+      expect(screen.queryByText("Couldn’t load packets.")).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Other document packets" })).toBeNull();
+      view.unmount();
+    }
+
+    // Negative control: genuine backend/network failure still surfaces retryable error.
+    advanceVaultSessionEpoch();
+    state.packets.mockRejectedValueOnce(Object.assign(new Error("boom"), { code: "request_failed" }));
+    render(<DrivePacketCatalog ownerPersonRef={seller} ownerName="Avery" customPacketsOnly />);
+    expect(await screen.findByText("Couldn’t load packets.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
 });

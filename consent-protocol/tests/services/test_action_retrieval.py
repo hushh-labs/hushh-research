@@ -32,6 +32,10 @@ def unavailable_embedding(monkeypatch):
     client = Mock()
     client.embed_query.side_effect = RuntimeError("embedding unavailable")
     monkeypatch.setattr(ar, "get_embedding_client", lambda: client)
+    # Catalog vectors present, so the degraded path below is the query embedding.
+    monkeypatch.setattr(
+        ar, "_ensure_passage_vectors", lambda supported, _gw: [[1.0]] * len(supported)
+    )
     monkeypatch.setattr(ar, "_retrieval_available", True)
     monkeypatch.setattr(ar, "_retrieval_error", None)
 
@@ -285,77 +289,20 @@ def test_the_reachability_filter_does_not_shrink_the_result_window():
     assert len(result["results"]) == at._MAX_LIST_RESULTS
 
 
-# ── Startup model load ───────────────────────────────────────────────────────
+# ── No local model on a turn ─────────────────────────────────────────────────
 
 
-def test_a_turn_during_the_warmup_ranks_lexically_instead_of_loading(monkeypatch):
-    """On a baked image the warmup owns the one model load (45-92s on Cloud Run).
+def test_the_default_query_embedder_is_the_hosted_client(monkeypatch):
+    """A turn embeds only its query, through the hosted client; nothing loads locally."""
+    from hushh_mcp.services.hosted_retrieval_embedding import HostedEmbeddingClient
 
-    A turn that searches before it finishes must not start a second load or
-    wait on it; it ranks lexically and still returns results.
-    """
-    from unittest.mock import Mock
-
-    client = Mock()
-    client.is_loaded = False
-    monkeypatch.setattr(ar, "get_embedding_client", lambda: client)
-    monkeypatch.setattr(ar, "_warmup_owns_model_load", lambda: True)
-
-    results = ar.search_actions("share my location", load_action_gateway())
-
-    assert results
-    client.embed_query.assert_not_called()
-    client.embed_passages.assert_not_called()
+    monkeypatch.undo()
+    monkeypatch.setattr(ar, "_hosted_client", None)
+    assert isinstance(ar.get_embedding_client(), HostedEmbeddingClient)
 
 
-def test_once_the_model_is_loaded_the_turn_ranks_semantically(monkeypatch):
-    from unittest.mock import Mock
-
-    client = Mock()
-    client.is_loaded = True
-    client.embed_query.side_effect = RuntimeError("reached the semantic branch")
-    monkeypatch.setattr(ar, "get_embedding_client", lambda: client)
-    monkeypatch.setattr(ar, "_warmup_owns_model_load", lambda: True)
-
-    ar.search_actions("share my location", load_action_gateway())
-
-    client.embed_query.assert_called_once()
-
-
-def test_without_a_baked_model_the_first_search_still_loads_lazily(monkeypatch):
-    from unittest.mock import Mock
-
-    client = Mock()
-    client.is_loaded = False
-    client.embed_query.side_effect = RuntimeError("lazy load attempted")
-    monkeypatch.setattr(ar, "get_embedding_client", lambda: client)
-    monkeypatch.setattr(ar, "_warmup_owns_model_load", lambda: False)
-
-    ar.search_actions("share my location", load_action_gateway())
-
-    client.embed_query.assert_called_once()
-
-
-@pytest.mark.parametrize("pod_mode", [False, True])
-def test_baked_model_load_has_the_actual_runtime_owner(monkeypatch, pod_mode):
-    """Only the hub schedules a warmup; a baked pod must load on first search."""
-    from unittest.mock import Mock
-
-    from hushh_mcp.services.embedding_client_leaf import BAKED_MODEL_DIR, BAKED_MODEL_DIR_ENV
-
-    monkeypatch.setenv(BAKED_MODEL_DIR_ENV, BAKED_MODEL_DIR)
-    monkeypatch.setenv("HUSSH_POD_MODE", "1" if pod_mode else "0")
-    monkeypatch.setattr(ar.os.path, "isdir", lambda path: path == BAKED_MODEL_DIR)
-    client = Mock()
-    client.is_loaded = False
-    client.embed_query.side_effect = RuntimeError("semantic load attempted")
-    monkeypatch.setattr(ar, "get_embedding_client", lambda: client)
-
-    ar.search_actions("share my location", load_action_gateway())
-
-    assert client.embed_query.call_count == (1 if pod_mode else 0)
-
-
+# The Drive documents child process keeps its own pinned local model, loaded
+# once per job process; this guards that loader, not any chat path.
 def test_concurrent_loads_build_the_model_once(monkeypatch):
     import sys
     import threading

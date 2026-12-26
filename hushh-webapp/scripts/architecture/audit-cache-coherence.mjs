@@ -164,7 +164,7 @@ function screenClassForRoute(route, mode, flags) {
   ) {
     return "PKM-secure";
   }
-  if (route.startsWith("/one/kai")) return "vault-backed";
+  if (route.startsWith("/one/finance") || route.startsWith("/one/kai")) return "vault-backed";
   if (isTodoListRoute(route) || route === "/one/goals") return "PKM-secure";
   if (route === "/one/profile" || isConsentCenterRoute(route))
     return "vault-backed";
@@ -178,8 +178,8 @@ function cachePolicyFor(route, screenClass, flags) {
   if (screenClass === "auth/pre-vault") return "memory-only";
   if (route === "/kai/portfolio" || route === "/kai/analysis")
     return "secure-resource";
-  if (route === "/one/kai") return "device-resource";
-  if (route === "/one/kai/news") return "device-resource";
+  if (route === "/one/finance" || route === "/one/kai") return "device-resource";
+  if (route === "/one/finance/news" || route === "/one/kai/news") return "device-resource";
   if (isFeedRoute(route)) return "memory-only";
   if (isConnectedSystemsRoute(route)) {
     return "memory-only";
@@ -233,18 +233,18 @@ function routeCacheKeys(route) {
     return ["PKM_METADATA", "PKM_DOMAIN_RESOURCE", "PKM_UPGRADE_STATUS"];
   if (route === "/one/profile/receipts")
     return ["Gmail receipts resource cache", "PKM_DOMAIN_RESOURCE"];
-  if (route === "/one/kai")
+  if (route === "/one/finance" || route === "/one/kai")
     return [
       "KAI_MARKET_HOME",
       "KAI_MARKET_HOME_BASELINE",
       "KAI_DASHBOARD_PROFILE_PICKS",
     ];
-  if (route === "/one/kai/news") return ["KAI_MARKET_NEWS"];
+  if (route === "/one/finance/news" || route === "/one/kai/news") return ["KAI_MARKET_NEWS"];
   if (route === "/kai/portfolio")
     return ["KAI_FINANCIAL_RESOURCE", "PKM_METADATA", "DOMAIN_DATA(financial)"];
   if (route === "/kai/analysis")
     return ["STOCK_CONTEXT", "ANALYSIS_HISTORY", "KAI_FINANCIAL_RESOURCE"];
-  if (route.startsWith("/one/kai"))
+  if (route.startsWith("/one/finance") || route.startsWith("/one/kai"))
     return ["KAI_FINANCIAL_RESOURCE", "STOCK_CONTEXT", "PKM_METADATA"];
   if (route === "/ria")
     return ["RIA_HOME", "PERSONA_STATE", "RIA_ONBOARDING_STATUS"];
@@ -297,8 +297,8 @@ function resourceClassesFor(route, screenClass) {
   if (route === "/kai/portfolio" || route === "/kai/analysis") {
     return ["financial_resource", "pkm_metadata"];
   }
-  if (route === "/one/kai/news") return ["market_data"];
-  if (route.startsWith("/one/kai"))
+  if (route === "/one/finance/news" || route === "/one/kai/news") return ["market_data"];
+  if (route.startsWith("/one/finance") || route.startsWith("/one/kai"))
     return ["market_data", "financial_resource"];
   if (route.startsWith("/ria")) return ["ria_workspace", "consent_list"];
   if (route.startsWith("/marketplace")) return ["ria_workspace"];
@@ -364,7 +364,8 @@ function readinessKpisFor(route, screenClass, cachePolicy) {
   ];
 
   if (
-    (route.startsWith("/one/kai") && route !== "/one/kai/news") ||
+    ((route.startsWith("/one/finance") && route !== "/one/finance/news") ||
+      (route.startsWith("/one/kai") && route !== "/one/kai/news")) ||
     route === "/one/profile" ||
     route === "/one/kyc" ||
     isConsentCenterRoute(route) ||
@@ -397,7 +398,7 @@ function ttlClassFor(route, screenClass) {
   if (isConnectedSystemsRoute(route)) {
     return "CACHE_TTL.MEDIUM when mapping is ready; CACHE_TTL.SHORT when unavailable";
   }
-  if (screenClass === "RIA/provider" || route.startsWith("/one/kai"))
+  if (screenClass === "RIA/provider" || route.startsWith("/one/finance") || route.startsWith("/one/kai"))
     return "CACHE_TTL.MEDIUM";
   if (screenClass === "PKM-secure")
     return "CACHE_TTL.SESSION for metadata; secure resource revision controls payload freshness";
@@ -412,10 +413,10 @@ function warmSourceFor(route, screenClass) {
     return "none";
   if (screenClass === "public/auth-split")
     return "anonymous intro or route-level chat session memory after vault unlock";
-  if (route === "/one/kai/news") {
+  if (route === "/one/finance/news" || route === "/one/kai/news") {
     return "route resource loader with memory/device stale cache; personalized symbols are added only after vault unlock";
   }
-  if (route.startsWith("/one/kai"))
+  if (route.startsWith("/one/finance") || route.startsWith("/one/kai"))
     return "UnlockWarmOrchestrator plus route resource loader";
   if (route.startsWith("/ria") || route.startsWith("/marketplace"))
     return "RIA service memory/device cache";
@@ -458,7 +459,6 @@ function refreshTriggerFor(route, screenClass) {
 function isPkmEpochRoute(route) {
   return (
     route === "/one/pkm" ||
-    route === "/one/pkm/recent" ||
     route === "/one/pkm/location" ||
     route === "/one/pkm/location/detail" ||
     route === "/one/profile/my-data" ||
@@ -487,6 +487,7 @@ function invalidatorFor(route, screenClass) {
     return "explicit refresh plus CacheService user/session invalidation";
   }
   if (
+    route.startsWith("/one/finance") ||
     route.startsWith("/one/kai") ||
     route === "/pkm" ||
     isPkmEpochRoute(route) ||

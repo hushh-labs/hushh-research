@@ -4,10 +4,12 @@
 
 import { useRef, useState } from "react";
 import Image from "next/image";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import Link from "next/link";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import {
   AudioLines,
+  BookOpen,
   Check,
   ChevronRight,
   Download,
@@ -30,7 +32,9 @@ import {
   fetchChatAttachmentBytes,
   formatAttachmentSize,
   humanizeAttachmentError,
+  isHusshReferenceAttachment,
   promoteChatAttachmentToFiles,
+  resolveHusshReferenceHref,
   unpromoteChatAttachmentFromFiles,
   type AgentMediaAttachment,
 } from "@/lib/agent/chat-attachments";
@@ -39,7 +43,7 @@ import {
   formatTextAttachmentSize,
   type AgentTextAttachment,
 } from "@/lib/agent/large-text-attachment";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /**
  * Attachments sent with a user turn:
@@ -143,6 +147,25 @@ function AgentMessageMediaChip({
 
   const handlePreview = async () => {
     if (previewing) return;
+    if (attachment.inlineText !== undefined) {
+      const bytes = new TextEncoder().encode(attachment.inlineText);
+      const resolvedMime = attachment.mimeType || "text/markdown";
+      const kind =
+        classifyMediaPreviewKind(attachment.name, resolvedMime, {
+          includeTextAndBinary: true,
+        }) ?? "binary";
+      setPreviewTarget({
+        entry: {
+          id: attachment.fileId,
+          name: attachment.name,
+          mimeType: resolvedMime,
+          size: bytes.byteLength,
+        },
+        kind,
+        bytes,
+      });
+      return;
+    }
     setPreviewing(true);
     try {
       const { bytes, mimeType } = await fetchChatAttachmentBytes({
@@ -186,8 +209,39 @@ function AgentMessageMediaChip({
     }
   };
 
+  const isReference = isHusshReferenceAttachment(attachment);
+  const referenceHref = resolveHusshReferenceHref(attachment);
+  const referenceUri = attachment.referenceUri ?? (isReference ? attachment.fileId : undefined);
+  const isCoreFile =
+    (referenceUri?.startsWith("hussh://core/") ?? false) ||
+    (CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase());
   const isAudio = attachment.mimeType.startsWith("audio/");
   const isImage = attachment.mimeType.startsWith("image/");
+
+  if (isReference && referenceHref) {
+    return (
+      <Link
+        href={referenceHref}
+        data-testid="agent-message-media-attachment"
+        data-file-id={attachment.fileId}
+        data-reference-uri={referenceUri}
+        aria-label={`Open ${attachment.name}`}
+        className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-2xl border border-white/25 bg-white/15 px-3 py-2 text-left text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/15">
+          <BookOpen className="size-4 opacity-95" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium leading-tight">{attachment.name}</span>
+          <span className="block truncate text-xs opacity-80">
+            {formatAttachmentSize(attachment.byteSize)} ·{" "}
+            {isCoreFile ? "Core file" : "Personal Wiki"}
+          </span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 opacity-85" aria-hidden="true" />
+      </Link>
+    );
+  }
 
   return (
     <>

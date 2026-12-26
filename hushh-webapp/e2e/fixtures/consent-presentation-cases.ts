@@ -1,9 +1,10 @@
+import { mountBrowserFixtureModule, type BrowserFixtureModule } from "./browser-fixture-module";
 import { expect, test } from "@playwright/test";
 import path from "node:path";
 import { awaitProductFont } from "./product-font";
 import { expectConsentTypography } from "./consent-typography";
 
-type PresentationFixture = { script: () => string; fixtureHtml: () => string };
+type PresentationFixture = { script: () => BrowserFixtureModule; fixtureHtml: () => string };
 
 function registerQuestionCases({ script: getScript, fixtureHtml }: PresentationFixture) {
   for (const width of [320, 390, 1440]) {
@@ -37,7 +38,7 @@ function registerQuestionCases({ script: getScript, fixtureHtml }: PresentationF
           body: JSON.stringify({ recipientKey: { ...key, userId: "synthetic-owner" } }) });
       });
       await page.goto("http://localhost/request-scope-fixture");
-      await page.addScriptTag({ content: getScript() });
+      await mountBrowserFixtureModule(page, getScript());
       await awaitProductFont(page);
       await page.getByRole("button", { name: "Request scope", exact: true }).click();
       const dialog = page.locator('[data-request-dialog="question"]');
@@ -71,7 +72,7 @@ function registerQuestionCases({ script: getScript, fixtureHtml }: PresentationF
         expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
       }
       expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-      expect(await question.evaluate((node) => getComputedStyle(node).fontFamily)).toContain("Plus Jakarta Sans");
+      expect(await question.evaluate((node) => getComputedStyle(node).fontFamily)).toContain("Google Sans Flex");
       if (process.env.REQUEST_SCOPE_SCREENSHOT_DIR) {
         await dialog.screenshot({ path: path.join(process.env.REQUEST_SCOPE_SCREENSHOT_DIR, `request-scope-${width}.png`) });
       }
@@ -95,7 +96,7 @@ function registerPriceCases({ script: getScript, fixtureHtml }: PresentationFixt
       await page.setViewportSize({ width, height: 700 });
       await page.route("http://localhost/default-price-fixture", route => route.fulfill({ contentType: "text/html", body: fixtureHtml() }));
       await page.goto("http://localhost/default-price-fixture");
-      await page.addScriptTag({ content: getScript() });
+      await mountBrowserFixtureModule(page, getScript());
       await awaitProductFont(page);
       await page.getByRole("button", { name: "Review default request price" }).click();
       const pricing = page.getByRole("region", { name: "Request pricing" });
@@ -119,7 +120,7 @@ function registerCostCases({ script: getScript, fixtureHtml }: PresentationFixtu
       await page.setViewportSize({ width, height: 480 });
       await page.route("http://localhost/cost-review-fixture", route => route.fulfill({ contentType: "text/html", body: fixtureHtml() }));
       await page.goto("http://localhost/cost-review-fixture");
-      await page.addScriptTag({ content: getScript() });
+      await mountBrowserFixtureModule(page, getScript());
       await awaitProductFont(page);
       await page.getByRole("button", { name: "Review processing costs" }).click();
       const review = page.getByRole("region", { name: "Processing cost review" });

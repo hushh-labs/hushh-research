@@ -112,9 +112,43 @@ export function useDrivePacketCatalogModel({ ownerPersonRef, ownerName = "the ow
       guard(); lease.pages = result.pages;
       change(value => ({ ...value, packets: result.packets, cursor: result.cursor, loaded: true,
         opened: value.opened && (result.packets.find(packet => packet.packetId === value.opened?.packetId) ?? value.opened) }));
-    } catch { try { guard(); change(value => ({ ...value, error: true })); } catch { /* Retired private view. */ } }
+    } catch (caught) {
+      try {
+        guard();
+        const code =
+          caught && typeof caught === "object" && "code" in caught
+            ? String((caught as { code?: unknown }).code ?? "")
+            : "";
+        const msg = caught instanceof Error ? caught.message : String(caught ?? "");
+        const status =
+          typeof (caught as { status?: unknown } | null)?.status === "number"
+            ? (caught as { status: number }).status
+            : 0;
+        if (
+          (ownerPersonRef &&
+            customPacketsOnly &&
+            (code === "connector_unavailable" ||
+              code === "connection_changed" ||
+              code === "request_unavailable")) ||
+          status === 409 ||
+          /\b409\b|conflict|not linked|unavailable/i.test(msg)
+        ) {
+          change(value => ({
+            ...value,
+            packets: [],
+            cursor: null,
+            loaded: true,
+            error: false,
+          }));
+          return;
+        }
+        change(value => ({ ...value, error: true }));
+      } catch {
+        /* Retired private view. */
+      }
+    }
     finally { try { guard(); change(value => ({ ...value, busy: false })); } catch { /* Retired private view. */ } }
-  }, [change, current, lease, ownerPersonRef]);
+  }, [change, current, customPacketsOnly, lease, ownerPersonRef]);
   const loadPreview = useCallback(async (packetId: string, action: "start" | "read" | "refresh" | "more", cursor?: string | null) => {
     const visit = lease.visit, lock = `${packetId}:${visit}`;
     if (!active.current || !lease.token || ownerPersonRef || lease.previewLocks.has(lock)) return;

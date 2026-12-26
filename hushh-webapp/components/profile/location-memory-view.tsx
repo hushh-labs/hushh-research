@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import type { LocationMemoryField, LocationMemoryPresentation } from "@/lib/profile/location-memory-presentation";
 
 export function LocationMemoryView({ presentation, loading, error, onRetry, onOpen, search }: {

@@ -1728,7 +1728,7 @@ wheels = [
 
 [[package]]
 name = "hushh-consent-protocol"
-version = "26.12.5"
+version = "26.12.10"
 source = { virtual = "." }
 dependencies = [
     { name = "ag-ui-adk" },
@@ -1773,6 +1773,7 @@ dependencies = [
     { name = "proto-plus" },
     { name = "protobuf" },
     { name = "psycopg2-binary" },
+    { name = "publicsuffixlist" },
     { name = "pycountry" },
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -1856,6 +1857,7 @@ requires-dist = [
     { name = "proto-plus", specifier = "==1.27.0" },
     { name = "protobuf", specifier = ">=6.31.1,<7.0.0" },
     { name = "psycopg2-binary", specifier = ">=2.9.0" },
+    { name = "publicsuffixlist", specifier = "==1.1.2.20261222" },
     { name = "pycountry", specifier = ">=26.2.16" },
     { name = "pydantic", specifier = ">=2.0,<3.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.0" },
@@ -3584,6 +3586,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/36/fa/ed742cd4e5dbddcb44702f9c4a97f7f5b62d97e3d9d00907ecc8ac750ef4/psycopg2_binary-2.9.13-cp315-cp315-musllinux_1_2_riscv64.whl", hash = "sha256:6ede8595767e19d30a7e8a84a7d47bfde6176d45d194fed08dbb68d1584a780b", size = 3055143, upload-time = "2026-09-09T23:56:17.168Z" },
     { url = "https://files.pythonhosted.org/packages/d5/3a/5c2cb71a844ee236be2ce91b286d797e34a21489909357c7cfba0f5c0197/psycopg2_binary-2.9.13-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:0ebcf3c4266a695df9d0ef51296155f60c86ac51cf82f0d0dd2e827255a891c5", size = 3355374, upload-time = "2026-09-09T23:56:18.793Z" },
     { url = "https://files.pythonhosted.org/packages/e8/30/3991c9fdcca90a5a1e55435292f4d74d176da2be15f3998f6858da3658cc/psycopg2_binary-2.9.13-cp315-cp315-win_amd64.whl", hash = "sha256:1752b9821f1377404d65ac43af03d59a1eccc57fb2c1eb8305f9a3fe8eb7a8ba", size = 2867246, upload-time = "2026-09-09T23:56:20.501Z" },
+]
+
+[[package]]
+name = "publicsuffixlist"
+version = "1.1.2.20261222"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/22/a0/5a6bfa1bcbf29d2fa9c71d020c596059b130d136140b224fe4b9feb98083/publicsuffixlist-1.1.2.20261222.tar.gz", hash = "sha256:ee472b3a7dc5ecf0e6b024b0cef44ad5ca979304075fbdabcf35674e4105f67d", size = 111375, upload-time = "2026-12-22T10:01:08.083Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5e/ed/ae2e0e67841d3f1ec467e4365e0a0166df26fb30fc814793fa70d8383874/publicsuffixlist-1.1.2.20261222-py3-none-any.whl", hash = "sha256:b23fa1d3b5fd59bffe21be78fc90cfc75c06870d517753e3a9bd4bb0a7ee6a2d", size = 114216, upload-time = "2026-12-22T10:01:06.563Z" },
 ]
 
 [[package]]

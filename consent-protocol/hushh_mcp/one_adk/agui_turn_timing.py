@@ -14,16 +14,19 @@ import asyncio
 import contextlib
 import contextvars
 import hashlib
+import hmac
 import itertools
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import uuid4
 
@@ -38,6 +41,7 @@ from ag_ui.core import (
 )
 from ag_ui_adk import ADKAgent
 from google.adk.models.llm_response import LlmResponse
+from google.adk.plugins.base_plugin import BasePlugin
 
 from hushh_mcp.one_adk import queued_input
 from hushh_mcp.one_adk.drive_result_privacy import (
@@ -73,6 +77,7 @@ from hushh_mcp.services.chat_key import (
     current_chat_key_markers,
     retain_request_chat_key,
 )
+from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
 logger = logging.getLogger(__name__)
 
@@ -169,11 +174,66 @@ OUTCOME_ERROR = "error"
 OUTCOME_CLIENT_DISCONNECT = "client_disconnect"
 OUTCOME_SERVER_RESTARTING = "server_restarting"
 
+TOOL_OUTCOME_OK = "ok"
+TOOL_OUTCOME_DENIED = "denied"
+TOOL_OUTCOME_UNAVAILABLE = "unavailable"
+TOOL_OUTCOME_ERROR = "error"
+TOOL_OUTCOME_CANCELLED = "cancelled"
+
+_TOOL_DENIED_STATUSES: frozenset[str] = frozenset(
+    {
+        "blocked",
+        "denied",
+        "refused",
+        "forbidden",
+        "unauthorized",
+        "permission_required",
+        "authorization_required",
+        "consent_required",
+        "not_accessible",
+        "owner_mismatch",
+        "domain_disabled",
+    }
+)
+_TOOL_UNAVAILABLE_STATUSES: frozenset[str] = frozenset(
+    {
+        "unavailable",
+        "connection_required",
+        "not_connected",
+        "disconnected",
+        "unsupported",
+        "committee_unavailable",
+        "offline",
+        "timeout",
+        "rate_limited",
+    }
+)
+_TOOL_ERROR_STATUSES: frozenset[str] = frozenset(
+    {
+        "error",
+        "failed",
+        "invalid_argument",
+        "invalid_proposal",
+        "invalid_request",
+        "invalid",
+        "invalid_a2ui_surface",
+        "not_found",
+    }
+)
+_TOOL_CANCELLED_STATUSES: frozenset[str] = frozenset({"cancelled", "canceled"})
+_SAFE_TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$")
+_SAFE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_SAFE_TOOL_ERROR_CODE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,47}$")
+_SAFE_CORRELATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_HEX_SECRET_PATTERN = re.compile(r"^[0-9a-fA-F]{24,}$")
+_TOOL_TELEMETRY_MAX_PENDING = 512
+_TOOL_TELEMETRY_STALE_SECONDS = 600.0
+
 _FIRST_VISIBLE_EVENT_TYPES = frozenset(
     {EventType.TEXT_MESSAGE_CONTENT, EventType.TOOL_CALL_START, EventType.CUSTOM}
 )
 _SPECIALIST_TOOL_PREFIX = "ask_"
-_RUN_LABEL_LENGTH = 8
+_CORRELATION_KEY = secrets.token_bytes(32)
 _DETAILED_TIMING_ENV = "HUSHH_ONE_CHAT_TIMING_DETAIL"
 _MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 FINANCE_PREROUTE_ROUTES: frozenset[str] = frozenset(
@@ -249,9 +309,23 @@ _CURRENT_TURN_IDENTITY: contextvars.ContextVar[tuple[str, str] | None] = context
 )
 
 
+def opaque_correlation_id(value: Any) -> str:
+    """A label that ties log lines together and reveals nothing about ``value``.
+
+    Callers choose their own run and conversation ids, so one could hold an email.
+    The key lives only in this process: a label cannot be guessed back from a list
+    of addresses, and the same id keeps one label until the process restarts.
+    It starts with a letter because log redaction hides an all-digit label as a phone.
+    """
+    raw = str(value or "")
+    if not raw:
+        return "-"
+    return "a" + hmac.new(_CORRELATION_KEY, raw.encode(), hashlib.sha256).hexdigest()[:11]
+
+
 def run_label(input_data: RunAgentInput) -> str:
-    """Return the short, client-random run label used in the timing line."""
-    return str(getattr(input_data, "run_id", "") or "")[:_RUN_LABEL_LENGTH]
+    """Return the opaque run label used in the timing line."""
+    return opaque_correlation_id(getattr(input_data, "run_id", ""))
 
 
 def _ms_since(started_at: float, at: float | None) -> int | None:
@@ -281,6 +355,24 @@ def _tool_schema_chars(tool_entries: Any) -> int:
     return total
 
 
+# Waits that no model or tool time shows by itself.
+TURN_STAGES = frozenset({"turn_setup", "scope_check", "people_reading", "people_lookup"})
+_MAX_TIMED_STEPS = 24
+# Where code stood in for a reading a model gives or would give. Each use is counted, so the
+# rate can be read (docs/reference/backend-semantic-boundary.md, "Skips").
+SEMANTIC_OVERRIDES = frozenset(
+    {
+        # A message that is only a new time is not sent to the guest reader.
+        "guests_not_read_for_new_time",
+        # The guest reader quoted the hour of "make it 2" as choice 2.
+        "quoted_choice_was_a_new_time",
+        # Memory that says an action happened, with nothing to show that it did.
+        "memory_claim_not_written",
+        "memory_claim_not_recalled",
+    }
+)
+
+
 @dataclass
 class TurnTiming:
     """Counters for one AG-UI run. Holds no identifying records by construction."""
@@ -302,6 +394,8 @@ class TurnTiming:
     # Set when ADK starts the root agent: the session is loaded, the bridge has
     # synced state and the person's message is appended.
     agent_started_at: float | None = None
+    # Request receipt to the start of the reply stream; part of every total below.
+    pre_stream_ms: float = 0.0
     instruction_ms: float = 0.0
     connector_discovery_ms: float = 0.0
     session_read_ms: float = 0.0
@@ -313,11 +407,26 @@ class TurnTiming:
     session_decrypt_count: int = 0
     session_append_count: int = 0
     session_persistence_count: int = 0
+    # Between agent start and the first model call (#10997, 2026-12-21): Dev showed
+    # 0.7 to 1.7 s there with no breakdown. Workspace settle is the connected-apps
+    # check; pre-model writes are session saves the model call waited on; skipped
+    # writes are events with nothing durable that needed no save.
+    workspace_settle_ms: float = 0.0
+    pre_model_write_ms: float = 0.0
+    pre_model_write_count: int = 0
+    session_write_skipped_count: int = 0
     process_turn: int = 0
     path_warmed: bool = False
     model_id: str = "unavailable"
     thinking_level: str = "unavailable"
     pending_model_call_starts: list[float] | None = None
+    # Whole model steps, each tool call and each people stage, in order. Names come from
+    # code, never from the turn. ``model_call_total_ms`` stops at a step's first chunk.
+    model_step_started_at: float | None = None
+    model_steps_ms: list[int] = field(default_factory=list)
+    tool_steps: list[tuple[str, int]] = field(default_factory=list)
+    stages: dict[str, tuple[int, float]] = field(default_factory=dict)
+    semantic_overrides: dict[str, int] = field(default_factory=dict)
     prompt_chars_peak: int | None = None
     tool_schema_chars_peak: int | None = None
     history_items_peak: int | None = None
@@ -368,6 +477,7 @@ class TurnTiming:
         if self.pending_model_call_starts is None:
             self.pending_model_call_starts = []
         self.pending_model_call_starts.append(now)
+        self.model_step_started_at = now
         config = getattr(request, "config", None)
         # A count is cheap and carries nothing private; it shows how many tools every
         # model step is asked to weigh (the sizes below stay behind the detailed switch).
@@ -422,6 +532,11 @@ class TurnTiming:
         if starts:
             started_at = starts.pop(0)
             self.model_call_total_ms += (time.perf_counter() - started_at) * 1000
+        step_started = self.model_step_started_at
+        if step_started is not None and not getattr(response, "partial", False):
+            self.model_step_started_at = None
+            if len(self.model_steps_ms) < _MAX_TIMED_STEPS:
+                self.model_steps_ms.append(round((time.perf_counter() - step_started) * 1000))
         self.record_usage_metadata(getattr(response, "usage_metadata", None))
 
     def record_usage_metadata(self, usage: Any) -> None:
@@ -477,18 +592,54 @@ class TurnTiming:
         if tool_name.startswith(_SPECIALIST_TOOL_PREFIX):
             self.specialist_calls += 1
 
+    def observe_native(self, event: Any) -> None:
+        """Count one event of the native private chat stream. Reads no text."""
+        self.events += 1
+        now = time.perf_counter()
+        if getattr(event, "error_code", None) or getattr(event, "error_message", None):
+            self.outcome = OUTCOME_ERROR
+            self.error_class = "model"
+        for part in getattr(getattr(event, "content", None), "parts", None) or ():
+            call = getattr(part, "function_call", None)
+            if call is not None and not getattr(event, "partial", False):
+                if self.first_tool_call_at is None:
+                    self.first_tool_call_at = now
+                self.tool_calls += 1
+                if str(getattr(call, "name", "") or "").startswith(_SPECIALIST_TOOL_PREFIX):
+                    self.specialist_calls += 1
+            answer = bool(getattr(part, "text", None)) and not getattr(part, "thought", False)
+            if answer and getattr(event, "author", None) != "user":
+                if self.first_answer_token_at is None:
+                    self.first_answer_token_at = now
+                if self.first_visible_at is None:
+                    self.first_visible_at = now
+
     def request_build_ms(self) -> int | None:
         """Agent start to first model call: instruction, history, tools, discovery."""
         if self.agent_started_at is None or self.first_model_call_at is None:
             return None
         return _ms_since(self.agent_started_at, self.first_model_call_at)
 
+    def request_build_other_ms(self) -> int | None:
+        """Request build time no labelled step accounts for."""
+        total = self.request_build_ms()
+        if total is None:
+            return None
+        labelled = (
+            self.instruction_ms
+            + self.connector_discovery_ms
+            + self.workspace_settle_ms
+            + self.pre_model_write_ms
+        )
+        return max(0, round(total - labelled))
+
     def session_other_ms(self) -> int | None:
         session_ms = _ms_since(self.started_at, self.agent_started_at)
         if session_ms is None:
             return None
         measured = round(
-            self.session_read_ms
+            self.pre_stream_ms
+            + self.session_read_ms
             + self.session_decrypt_ms
             + self.session_append_ms
             + self.session_persistence_ms
@@ -511,6 +662,27 @@ class TurnTiming:
         except (TypeError, ValueError):
             bounded_ms = 0.0
         self.preroute_ms = max(0.0, bounded_ms)
+
+    def record_tool_step(self, name: str, elapsed_ms: int) -> None:
+        if len(self.tool_steps) < _MAX_TIMED_STEPS:
+            self.tool_steps.append((name, elapsed_ms))
+
+    def record_stage(self, stage: str, elapsed_ms: float) -> None:
+        """Add one timed stage. An unknown name is dropped, so no other text can be logged."""
+        if stage in TURN_STAGES:
+            count, total = self.stages.get(stage, (0, 0.0))
+            self.stages[stage] = (count + 1, total + max(0.0, float(elapsed_ms)))
+
+    def step_snapshot(self) -> str:
+        """``model_steps_ms=3511,3383 tool_steps_ms=calendar_events:402 stages_ms=...``."""
+        overrides = (f"{kind}:{count}" for kind, count in self.semantic_overrides.items())
+        stages = (f"{name}:{round(ms)}/{count}" for name, (count, ms) in self.stages.items())
+        return (
+            f"model_steps_ms={','.join(map(str, self.model_steps_ms)) or 'none'} "
+            f"tool_steps_ms={','.join(f'{name}:{ms}' for name, ms in self.tool_steps) or 'none'} "
+            f"stages_ms={','.join(stages) or 'none'} "
+            f"semantic_overrides={','.join(overrides) or 'none'}"
+        )
 
     def set_thinking_level(self, level: str) -> None:
         """Record a bounded enum thinking level without logging free-form text."""
@@ -626,7 +798,9 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s pre_stream_ms=%s "
+            "workspace_settle_ms=%s pre_model_write_ms=%s pre_model_write_count=%s "
+            "session_write_skipped_count=%s request_build_other_ms=%s %s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -685,6 +859,14 @@ class TurnTiming:
             round(finance_snapshot["a2ui_emit_ms"]),
             float(finance_snapshot["cost_usd_est"]),
             get_request_id() or "-",
+            current_memory_mb(),
+            round(self.pre_stream_ms),
+            round(self.workspace_settle_ms),
+            round(self.pre_model_write_ms),
+            self.pre_model_write_count,
+            self.session_write_skipped_count,
+            self.request_build_other_ms(),
+            self.step_snapshot(),
         )
 
 
@@ -808,7 +990,13 @@ class TimedADKAgent(ADKAgent):
             process_turn=next(_PROCESS_TURNS),
             path_warmed=_TURN_PATH_WARMED.is_set(),
         )
+        from hushh_mcp.one_adk.finance_market_tools import (
+            enter_turn_quote_snapshot,
+            reset_turn_quote_snapshot,
+        )
+
         timing_context = _CURRENT_TURN.set(timing)
+        quote_snapshot_context = enter_turn_quote_snapshot()
         # Set before the bridge starts its background task, which copies this
         # context and so shares the same watch object.
         detach_watch = self._detach_watch(input)
@@ -927,6 +1115,7 @@ class TimedADKAgent(ADKAgent):
                 detach_watch.resolved.set()
             # A finalizer may close this generator from another Context; one
             # failed reset must not skip the other.
+            reset_turn_quote_snapshot(quote_snapshot_context)
             with contextlib.suppress(ValueError):
                 _CURRENT_TURN_IDENTITY.reset(turn_identity_context)
             with contextlib.suppress(ValueError):
@@ -1084,6 +1273,56 @@ def mark_turn_path_warmed() -> None:
     _TURN_PATH_WARMED.set()
 
 
+@contextlib.contextmanager
+def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
+    """Time one private chat turn that runs on ADK directly, then log its one line.
+
+    Private agents do not go through ``TimedADKAgent``, so without this their turns
+    leave no timing, prompt size or cache record at all. The clock starts when the
+    request arrived, so work done before the reply stream opens is counted.
+    """
+    from api.middlewares.observability import get_request_trace_metadata
+
+    now = time.perf_counter()
+    request = get_request_trace_metadata()
+    received_at = min(request.received_at, now) if request is not None else now
+    timing = TurnTiming(
+        head=HEAD_ONE,
+        run=opaque_correlation_id(run_id),
+        started_at=received_at,
+        pre_stream_ms=(now - received_at) * 1000,
+        process_turn=next(_PROCESS_TURNS),
+        path_warmed=_TURN_PATH_WARMED.is_set(),
+    )
+    from hushh_mcp.one_adk.finance_market_tools import (
+        enter_turn_quote_snapshot,
+        reset_turn_quote_snapshot,
+    )
+
+    token = _CURRENT_TURN.set(timing)
+    quote_token = enter_turn_quote_snapshot()
+    try:
+        yield timing
+    except (asyncio.CancelledError, GeneratorExit):
+        if timing.outcome == OUTCOME_FINISHED:
+            timing.outcome = OUTCOME_CLIENT_DISCONNECT
+        raise
+    except Exception:
+        timing.outcome = OUTCOME_ERROR
+        timing.error_class = "escaped_exception"
+        raise
+    finally:
+        # Measurement must never change the result of the turn.
+        try:
+            timing.log()
+        except Exception:
+            logger.warning("one_agent_chat_turn_timing_failed")
+        # A finalizer may close the stream from another Context.
+        reset_turn_quote_snapshot(quote_token)
+        with contextlib.suppress(ValueError):
+            _CURRENT_TURN.reset(token)
+
+
 def record_instruction_build(elapsed_ms: float) -> None:
     """Add one runtime-instruction build to the current turn's timing line."""
     timing = _CURRENT_TURN.get()
@@ -1099,6 +1338,13 @@ def timed_one_before_agent(callback_context: Any) -> None:
         timing.begin_agent()
 
 
+def record_workspace_settle(elapsed_ms: float) -> None:
+    """Add the turn-start connected-apps check to the current turn's timing line."""
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.workspace_settle_ms += max(0.0, elapsed_ms)
+
+
 def record_connector_discovery(elapsed_ms: float) -> None:
     """Add one connector-catalog discovery to the current turn's timing line."""
     timing = _CURRENT_TURN.get()
@@ -1109,9 +1355,18 @@ def record_connector_discovery(elapsed_ms: float) -> None:
 def record_session_phase(phase: str, elapsed_ms: float) -> None:
     """Add a privacy-safe encrypted-session phase duration to this turn."""
     timing = _CURRENT_TURN.get()
-    if timing is None or timing.agent_started_at is not None:
+    if timing is None:
         return
     value = max(0.0, elapsed_ms)
+    if phase == "write_skipped":
+        timing.session_write_skipped_count += 1
+        return
+    if timing.agent_started_at is not None:
+        # After agent start, only saves the first model call still waits on count.
+        if timing.first_model_call_at is None and phase == "persistence":
+            timing.pre_model_write_ms += value
+            timing.pre_model_write_count += 1
+        return
     if phase == "read":
         timing.session_read_ms += value
         timing.session_read_count += 1
@@ -1159,11 +1414,73 @@ def record_finance_stage(stage: str, elapsed_ms: float) -> None:
         timing.record_finance_stage(stage, elapsed_ms)
 
 
+@contextlib.contextmanager
+def turn_stage(stage: str) -> Iterator[None]:
+    """Time one named stage of the current turn. Outside a turn it does nothing."""
+    started_at = time.perf_counter()
+    try:
+        yield
+    finally:
+        timing = _CURRENT_TURN.get()
+        if timing is not None:
+            timing.record_stage(stage, (time.perf_counter() - started_at) * 1000)
+
+
+def record_semantic_override(kind: str, count: int = 1) -> None:
+    """Count one place where code stood in for a model's reading. Never any of the words.
+
+    Logged on its own as well, because memory is also read and written outside a turn.
+    """
+    if kind not in SEMANTIC_OVERRIDES or count < 1:
+        return
+    logger.info("one.semantic_override kind=%s count=%d", kind, count)
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.semantic_overrides[kind] = timing.semantic_overrides.get(kind, 0) + count
+
+
 def record_finance_thinking_level(level: str) -> None:
     """Record the bounded thinking level selected for the current turn."""
     timing = _CURRENT_TURN.get()
     if timing is not None:
         timing.set_thinking_level(level)
+
+
+@dataclass(frozen=True)
+class _ModelPrice:
+    """USD per 1M tokens: uncached input, cache-read input, output plus thinking."""
+
+    input_per_m: float
+    cached_per_m: float
+    output_per_m: float
+
+
+# Vertex AI standard tier, global endpoint, prompts up to 200K tokens, read on
+# 2026-12-18 from https://cloud.google.com/vertex-ai/generative-ai/pricing.
+# Each family lists (first UTC day the price applies, price), oldest first.
+# Non-global endpoints are 10% higher; One chat runs on the global endpoint.
+# Only the two supported text releases (plus the allowed Carbon receipt) are named
+# here; the two-release policy forbids naming retired ids on code lines.
+# TODO(gemini-helium): no list price recorded yet. Until one is read from the Vertex
+# pricing page, Helium is priced through the fleet default below, never as cheaper.
+_MODEL_PRICES: dict[str, tuple[tuple[date, _ModelPrice], ...]] = {
+    "gemini-4-hydrogen": ((date.min, _ModelPrice(1.50, 0.075, 7.50)),),
+    "gemini-4-carbon": ((date.min, _ModelPrice(4.00, 0.20, 20.00)),),
+}
+# An unrecognised or missing id is priced as the fleet text model, never as a
+# cheaper tier, so the log cannot understate spend.
+_DEFAULT_PRICED_MODEL = "gemini-4-hydrogen"
+
+
+def _model_price(model_id: str, on: date) -> _ModelPrice:
+    normalized = str(model_id or "").strip().lower()
+    family = max(
+        (name for name in _MODEL_PRICES if normalized.startswith(name)),
+        key=len,
+        default=_DEFAULT_PRICED_MODEL,
+    )
+    applicable = [price for since, price in _MODEL_PRICES[family] if since <= on]
+    return applicable[-1]
 
 
 def _estimate_turn_cost_usd(
@@ -1173,33 +1490,22 @@ def _estimate_turn_cost_usd(
     cached_tokens: int,
     output_tokens: int,
     thoughts_tokens: int,
+    on: date | None = None,
 ) -> float:
-    """Estimate per-turn USD token cost from numeric usage counters only.
+    """Return per-turn USD model cost from numeric usage counters only.
 
-    Uses conservative published Gemini Flash/Pro tier rates per 1M tokens so
-    regression budgets compare relative spend consistently across PRs.
+    ``prompt_tokens`` includes ``cached_tokens``; cached tokens bill at the cache
+    read rate and the rest at the input rate. Thinking bills as output.
     """
-    normalized = str(model_id or "").strip().lower()
-    if "pro" in normalized:
-        input_per_m = 1.25
-        cached_per_m = 0.125
-        output_per_m = 10.00
-    elif "lite" in normalized:
-        input_per_m = 0.10
-        cached_per_m = 0.01
-        output_per_m = 0.40
-    else:
-        input_per_m = 0.30
-        cached_per_m = 0.03
-        output_per_m = 2.50
+    price = _model_price(model_id, on or datetime.now(UTC).date())
     clamped_prompt = max(0, int(prompt_tokens))
     clamped_cached = min(clamped_prompt, max(0, int(cached_tokens)))
     uncached_prompt = max(0, clamped_prompt - clamped_cached)
     billed_output = max(0, int(output_tokens)) + max(0, int(thoughts_tokens))
     cost = (
-        (uncached_prompt * input_per_m)
-        + (clamped_cached * cached_per_m)
-        + (billed_output * output_per_m)
+        (uncached_prompt * price.input_per_m)
+        + (clamped_cached * price.cached_per_m)
+        + (billed_output * price.output_per_m)
     ) / 1_000_000.0
     return round(max(0.0, cost), 6)
 
@@ -1295,3 +1601,233 @@ def timed_one_after_model(_callback_context: Any, _llm_response: Any) -> None:
     timing = _CURRENT_TURN.get()
     if timing is not None:
         timing.finish_model_call(_llm_response)
+
+
+def _sanitize_tool_name(tool: Any) -> str:
+    raw = str(getattr(tool, "name", "") or "").strip()
+    return raw if _SAFE_TOOL_NAME_PATTERN.fullmatch(raw) else "unknown"
+
+
+def _sanitize_error_class(error: BaseException | None) -> str:
+    if error is None:
+        return "-"
+    name = type(error).__name__
+    return name if _SAFE_IDENTIFIER_PATTERN.fullmatch(name) else "Exception"
+
+
+def _sanitize_tool_error_code(value: Any) -> str:
+    if not isinstance(value, str):
+        return "-"
+    candidate = value.strip()
+    if not candidate or not _SAFE_TOOL_ERROR_CODE_PATTERN.fullmatch(candidate):
+        return "-"
+    if _HEX_SECRET_PATTERN.fullmatch(candidate):
+        return "-"
+    return candidate
+
+
+def _classify_tool_result(result: Any) -> tuple[str, str, str]:
+    """Classify a tool return value into bounded (outcome, error_class, error_code).
+
+    Never reads free-form text fields (message, detail, reason, body, content).
+    """
+    if not isinstance(result, dict):
+        return TOOL_OUTCOME_OK, "-", "-"
+    raw_status = str(result.get("status") or "").strip().lower()
+    outcome: str | None = None
+    if raw_status in _TOOL_DENIED_STATUSES:
+        outcome = TOOL_OUTCOME_DENIED
+    elif raw_status in _TOOL_UNAVAILABLE_STATUSES:
+        outcome = TOOL_OUTCOME_UNAVAILABLE
+    elif raw_status in _TOOL_CANCELLED_STATUSES:
+        outcome = TOOL_OUTCOME_CANCELLED
+    elif raw_status in _TOOL_ERROR_STATUSES:
+        outcome = TOOL_OUTCOME_ERROR
+    elif result.get("ok") is False:
+        outcome = TOOL_OUTCOME_ERROR
+    elif result.get("error") and raw_status not in {"ok", "success", "done"}:
+        outcome = TOOL_OUTCOME_ERROR
+
+    if outcome is None:
+        return TOOL_OUTCOME_OK, "-", "-"
+
+    code = _sanitize_tool_error_code(result.get("error_code"))
+    if code == "-":
+        code = _sanitize_tool_error_code(result.get("code"))
+    if code == "-" and raw_status in (
+        _TOOL_DENIED_STATUSES
+        | _TOOL_UNAVAILABLE_STATUSES
+        | _TOOL_CANCELLED_STATUSES
+        | _TOOL_ERROR_STATUSES
+    ):
+        code = raw_status
+    return outcome, "-", code
+
+
+def _classify_tool_error(error: BaseException) -> tuple[str, str, str]:
+    """Classify a raised tool exception into bounded (outcome, error_class, error_code)."""
+    err_cls = _sanitize_error_class(error)
+    err_code = _sanitize_tool_error_code(getattr(error, "code", None))
+    if isinstance(error, asyncio.CancelledError):
+        return TOOL_OUTCOME_CANCELLED, err_cls, err_code
+    if isinstance(error, PermissionError):
+        return TOOL_OUTCOME_DENIED, err_cls, err_code
+    return TOOL_OUTCOME_ERROR, err_cls, err_code
+
+
+def _sanitize_correlation_id(value: Any) -> str:
+    if not isinstance(value, str):
+        return "-"
+    # Never shortened: the start of an over-long id could be the start of an email.
+    candidate = value.strip()
+    return candidate if _SAFE_CORRELATION_ID_PATTERN.fullmatch(candidate) else "-"
+
+
+def _log_tool_outcome(
+    *,
+    tool: Any,
+    outcome: str,
+    latency_ms: int,
+    error_class: str,
+    error_code: str,
+) -> None:
+    """Emit one strictly zero-PII structured log line for a completed/failed tool call."""
+    from api.middlewares.observability import get_request_id
+
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.record_tool_step(_sanitize_tool_name(tool), max(0, int(latency_ms)))
+    run = _sanitize_correlation_id(timing.run if timing is not None else None)
+    request_id = _sanitize_correlation_id(get_request_id())
+    # Pre-format into record.msg (with empty record.args) after strict field-level
+    # sanitization so SensitiveLogFilter's standalone UID heuristic does not redact
+    # 24+-char snake_case tool names (e.g. send_a2ui_json_to_client) or error codes
+    # while still running substring redaction over the emitted message.
+    line = (
+        f"one_agent_chat_tool_outcome run={run} tool={_sanitize_tool_name(tool)} "
+        f"outcome={outcome} latency_ms={max(0, int(latency_ms))} "
+        f"error_class={error_class} error_code={error_code} request_id={request_id}"
+    )
+    logger.info(line)
+
+
+def _prune_bounded_timestamps(table: dict[tuple[str, str], float], now: float) -> None:
+    if len(table) < _TOOL_TELEMETRY_MAX_PENDING:
+        return
+    cutoff = now - _TOOL_TELEMETRY_STALE_SECONDS
+    stale = [key for key, ts in table.items() if ts < cutoff]
+    for key in stale:
+        table.pop(key, None)
+    while len(table) >= _TOOL_TELEMETRY_MAX_PENDING:
+        table.pop(next(iter(table)), None)
+
+
+def _tool_call_key(tool_context: Any) -> tuple[str, str]:
+    invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
+    call_id = getattr(tool_context, "function_call_id", None)
+    call_key = str(call_id) if call_id else f"ctx:{id(tool_context)}"
+    return invocation_id, call_key
+
+
+class ToolOutcomeTelemetryPlugin(BasePlugin):
+    """Zero-PII ADK plugin emitting one structured outcome line per tool call.
+
+    Observes every tool invocation on the root agent and sub-agents without ever
+    altering tool arguments, results, or error handling (all callbacks return
+    ``None``). Never logs arguments, prompts, filenames, tokens, or payloads.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(name="hussh_tool_outcome_telemetry_plugin")
+        self._pending: dict[tuple[str, str], float] = {}
+        self._error_logged: dict[tuple[str, str], float] = {}
+
+    async def before_tool_callback(
+        self,
+        *,
+        tool: Any,
+        tool_args: dict[str, Any],
+        tool_context: Any,
+    ) -> dict[str, Any] | None:
+        del tool, tool_args
+        try:
+            now = time.perf_counter()
+            key = _tool_call_key(tool_context)
+            self._error_logged.pop(key, None)
+            _prune_bounded_timestamps(self._pending, now)
+            self._pending[key] = now
+        except Exception:  # noqa: BLE001 - telemetry must never affect tool execution
+            pass
+        return None
+
+    async def after_tool_callback(
+        self,
+        *,
+        tool: Any,
+        tool_args: dict[str, Any],
+        tool_context: Any,
+        result: Any,
+    ) -> dict[str, Any] | None:
+        del tool_args
+        try:
+            key = _tool_call_key(tool_context)
+            if self._error_logged.pop(key, None) is not None:
+                return None
+            started_at = self._pending.pop(key, None)
+            latency_ms = (
+                0
+                if started_at is None
+                else max(0, round((time.perf_counter() - started_at) * 1000))
+            )
+            outcome, error_class, error_code = _classify_tool_result(result)
+            _log_tool_outcome(
+                tool=tool,
+                outcome=outcome,
+                latency_ms=latency_ms,
+                error_class=error_class,
+                error_code=error_code,
+            )
+        except Exception:  # noqa: BLE001 - telemetry must never affect tool execution
+            pass
+        return None
+
+    async def on_tool_error_callback(
+        self,
+        *,
+        tool: Any,
+        tool_args: dict[str, Any],
+        tool_context: Any,
+        error: BaseException,
+    ) -> dict[str, Any] | None:
+        del tool_args
+        try:
+            now = time.perf_counter()
+            key = _tool_call_key(tool_context)
+            started_at = self._pending.pop(key, None)
+            _prune_bounded_timestamps(self._error_logged, now)
+            self._error_logged[key] = now
+            latency_ms = 0 if started_at is None else max(0, round((now - started_at) * 1000))
+            outcome, error_class, error_code = _classify_tool_error(error)
+            _log_tool_outcome(
+                tool=tool,
+                outcome=outcome,
+                latency_ms=latency_ms,
+                error_class=error_class,
+                error_code=error_code,
+            )
+        except Exception:  # noqa: BLE001 - telemetry must never affect tool execution
+            pass
+        return None
+
+    async def after_run_callback(self, *, invocation_context: Any) -> None:
+        try:
+            invocation_id = str(getattr(invocation_context, "invocation_id", "") or "")
+            if not invocation_id:
+                return
+            for table in (self._pending, self._error_logged):
+                stale = [key for key in table if key[0] == invocation_id]
+                for key in stale:
+                    table.pop(key, None)
+        except Exception:  # noqa: BLE001 - telemetry cleanup must never fail runs
+            pass
+        return None

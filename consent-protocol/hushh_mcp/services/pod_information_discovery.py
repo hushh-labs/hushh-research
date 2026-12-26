@@ -401,7 +401,12 @@ async def read_information_discovery(owner: str, options: InformationDiscoveryOp
             people = page["items"]
             result["hasMore"] = page["hasMore"]
         result["people"] = [
-            {key: row[key] for key in DirectoryPerson.model_fields if key in row} for row in people
+            {
+                **{key: row[key] for key in DirectoryPerson.model_fields if key in row},
+                # One person without a name must not fail the whole list.
+                "displayName": str(row.get("displayName") or ""),
+            }
+            for row in people
         ]
     return project_information_discovery(result)
 

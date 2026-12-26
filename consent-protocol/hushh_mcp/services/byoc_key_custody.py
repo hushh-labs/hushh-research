@@ -355,9 +355,17 @@ def resolve_pod_log_key(
     Dispatches through ``resolve_key_custody_port`` so env/HKDF, Cloud KMS, Key Vault,
     and cloud-agnostic ACE envelope custody share one fail-closed interface.
     """
-    from hushh_mcp.services.pod_custody_port import resolve_key_custody_port  # noqa: PLC0415
+    from hushh_mcp.services.pod_custody_port import (  # noqa: PLC0415
+        resolve_cached_log_key,
+        resolve_key_custody_port,
+    )
 
-    return resolve_key_custody_port(session=session, token=token, store=store).resolve_log_key()
+    port = resolve_key_custody_port(session=session, token=token, store=store)
+    if session is None and token is None and store is None:
+        # The process's own custody: unwrap once, not on every request (see the cache
+        # rules in pod_custody_port). Injected dependencies always resolve fresh.
+        return resolve_cached_log_key(port)
+    return port.resolve_log_key()
 
 
 def _create_wrapped_dek(
@@ -452,9 +460,17 @@ def resolve_pod_memory_key(
     *, session: Any = None, token: Optional[str] = None, store: Any = None
 ) -> bytes:
     """The pod's memory key, whichever custody model it was provisioned under."""
-    from hushh_mcp.services.pod_custody_port import resolve_key_custody_port  # noqa: PLC0415
+    from hushh_mcp.services.pod_custody_port import (  # noqa: PLC0415
+        cacheable_custody_identity,
+        resolve_cached_log_key,
+        resolve_key_custody_port,
+    )
 
-    return resolve_key_custody_port(session=session, token=token, store=store).resolve_memory_key()
+    port = resolve_key_custody_port(session=session, token=token, store=store)
+    if session is None and token is None and store is None and cacheable_custody_identity(port):
+        # Every remote custodian derives its memory key from the log key.
+        return derive_memory_key(resolve_cached_log_key(port))
+    return port.resolve_memory_key()
 
 
 def _metadata_token(session: Any) -> str:

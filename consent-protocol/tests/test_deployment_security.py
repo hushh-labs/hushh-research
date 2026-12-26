@@ -57,7 +57,10 @@ def assert_read_only_uat_inspection(case, job, *, prepared=True):
         'test "$GITHUB_REF_NAME" = main',
         'python3 scripts/ci/assert-governed-actor.py --surface uat --actor "${GITHUB_ACTOR}"',
         "python3 scripts/ci/uat_release_prerequisites.py validate-inspection",
-        'python3 scripts/ci/uat_release_prerequisites.py inspect --authority-sha "$AUTHORITY_SHA" --source-branch "$UAT_SOURCE_BRANCH"',
+        """set -euo pipefail
+python3 scripts/ci/uat_release_prerequisites.py inspect --authority-sha "$AUTHORITY_SHA" --source-branch "$UAT_SOURCE_BRANCH" |
+  jq -e '{candidate_sha, base_sha, authority_sha, source_branch, ready, reason_code, ci_run_id, ci_run_attempt}' > "$RUNNER_TEMP/uat-inspection.json"
+""",
     }
     actions = {
         "actions/checkout@v6",
@@ -82,7 +85,22 @@ def assert_read_only_uat_inspection(case, job, *, prepared=True):
             "export_environment_variables": True,
         },
     )
-    steps = job["steps"]
+    # The single permitted upload contains only the projected qualification pins.
+    steps = job["steps"][:-1]
+    case.assertEqual(
+        job["steps"][-1],
+        {
+            "name": "Publish exact inspection pins without serving inventory",
+            "if": "inputs.source_branch == 'uat'",
+            "uses": "actions/upload-artifact@v6",
+            "with": {
+                "name": "uat-inspection-${{ github.run_id }}-${{ github.run_attempt }}",
+                "path": "${{ runner.temp }}/uat-inspection.json",
+                "if-no-files-found": "error",
+                "retention-days": 1,
+            },
+        },
+    )
     case.assertEqual(len(steps), len(commands) + len(actions))
     case.assertEqual({step["run"] for step in steps if "run" in step}, commands)
     case.assertEqual({step["uses"] for step in steps if "uses" in step}, actions)
@@ -296,6 +314,19 @@ class DeploymentSecurityTest(unittest.TestCase):
             ("permissions", {"contents": "write", "id-token": "write"}),
             ("secrets", {"GH_SECURITY_ALERTS_TOKEN": "forbidden"}),
             ("steps", job["steps"] + [{"run": "gcloud run deploy forbidden"}]),
+            (
+                "steps",
+                job["steps"][:-1]
+                + [
+                    {
+                        **job["steps"][-1],
+                        "with": {
+                            **job["steps"][-1]["with"],
+                            "path": "${{ runner.temp }}/*",
+                        },
+                    }
+                ],
+            ),
         ]:
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 assert_read_only_uat_inspection(self, {**job, field: value})
@@ -339,6 +370,13 @@ class DeploymentSecurityTest(unittest.TestCase):
             inputs = (caller.get("on") or caller[True])["workflow_dispatch"]["inputs"]
             declared = (implementation.get("on") or implementation[True])["workflow_call"]["inputs"]
             self.assertEqual(set(inputs), set(declared))
+            sync = caller["jobs"].pop("release-control-center")
+            self.assertEqual(sync["uses"], "./.github/workflows/release-control-center-sync.yml")
+            self.assertEqual(
+                sync["permissions"], {"contents": "read", "id-token": "write", "issues": "write"}
+            )
+            self.assertEqual(sync["if"], "always() && inputs.operation == 'deploy'")
+            self.assertEqual(set(sync), {"name", "needs", "if", "permissions", "uses"})
             self.assertEqual(
                 set(caller["jobs"]),
                 {"release", "pod-publication"} if lane == "dev" else {"release"},
@@ -484,6 +522,22 @@ class DeploymentSecurityTest(unittest.TestCase):
                         self.assertEqual(job["uses"], "./.github/workflows/deployment-security.yml")
                         self.assertEqual(job["permissions"]["actions"], "read")
                         self.assertEqual(job["secrets"], protected_secrets)
+                        continue
+                    if key == "release-control-center" and name in (
+                        "deploy-production.yml",
+                        "ship-ios-testflight.yml",
+                        "ship-android-playstore-v1.yml",
+                    ):
+                        self.assertEqual(
+                            job["uses"], "./.github/workflows/release-control-center-sync.yml"
+                        )
+                        self.assertEqual(
+                            job["permissions"],
+                            {"contents": "read", "id-token": "write", "issues": "write"},
+                        )
+                        self.assertEqual(job["if"], "always()")
+                        self.assertNotIn("secrets", job)
+                        self.assertNotIn("environment", job)
                         continue
                     if key == "deployment-security" or (
                         name == "deploy-uat.yml" and key == "select-target"

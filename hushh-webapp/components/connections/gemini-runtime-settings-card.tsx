@@ -27,8 +27,8 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
-import { Button } from "@/lib/morphy-ux/button";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/button";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { BringYourOwnAiProviders } from "@/components/connections/byo-ai-providers";
 import { RUNTIME_PROVIDER_CATALOG } from "@/lib/connections/runtime-provider-catalog";
 import { notifyGeminiRuntimeConfigurationChanged } from "@/lib/connections/gemini-runtime-configuration";
@@ -75,6 +75,9 @@ import detailStyles from "@/components/profile/profile-preference-details.module
 
 const OPENAI_MARK = RUNTIME_PROVIDER_CATALOG.find(
   (entry) => entry.id === "openai",
+)!;
+const ANTHROPIC_MARK = RUNTIME_PROVIDER_CATALOG.find(
+  (entry) => entry.id === "anthropic",
 )!;
 
 export type GeminiRuntimeSettingsCardProps = {
@@ -238,6 +241,9 @@ export function useGeminiRuntimeSettingsModel({
   const [openaiDraftKey, setOpenaiDraftKey] = useOwnerPresentationState(visit, "");
   const [openaiNotice, setOpenaiNotice] = useOwnerPresentationState<OpenAiNotice>(visit, null);
   const [openaiChecking, setOpenaiChecking] = useOwnerPresentationState(visit, false);
+  const [anthropicDraftKey, setAnthropicDraftKey] = useOwnerPresentationState(visit, "");
+  const [anthropicNotice, setAnthropicNotice] = useOwnerPresentationState<OpenAiNotice>(visit, null);
+  const [anthropicChecking, setAnthropicChecking] = useOwnerPresentationState(visit, false);
 
   const [mode, setMode] = useOwnerPresentationState<RuntimeCredentialMode>(visit, "hushh_managed_vertex");
   const [hasSavedKey, setHasSavedKey] = useOwnerPresentationState<boolean | null>(visit, null);
@@ -317,9 +323,16 @@ export function useGeminiRuntimeSettingsModel({
   useEffect(() => {
     if (current()) {
       const editingDraft = requiresExplicitSelection && addingProvider !== null;
-      onCanContinueChange?.(hasExplicitSelection && !editingDraft && !isSaving && !isRemoving && !openaiChecking);
+      onCanContinueChange?.(
+        hasExplicitSelection &&
+          !editingDraft &&
+          !isSaving &&
+          !isRemoving &&
+          !openaiChecking &&
+          !anthropicChecking,
+      );
     }
-  }, [addingProvider, current, hasExplicitSelection, isSaving, isRemoving, openaiChecking, onCanContinueChange, requiresExplicitSelection]);
+  }, [addingProvider, anthropicChecking, current, hasExplicitSelection, isSaving, isRemoving, openaiChecking, onCanContinueChange, requiresExplicitSelection]);
 
   useEffect(() => {
     if (addingProvider !== null && requiresExplicitSelection) {
@@ -356,9 +369,17 @@ export function useGeminiRuntimeSettingsModel({
           : null;
         setMode(active ? "byok" : "hushh_managed_vertex");
         setSelectedOption(active ? "byok" : "hushh_managed_vertex");
-        setOtherProvider(active?.provider === "openai" ? "openai" : null);
+        setOtherProvider(
+          active?.provider === "openai" || active?.provider === "anthropic"
+            ? active.provider
+            : null,
+        );
         setHasSavedKey(staged.configurations.some((entry) => entry.provider === "gemini"));
-        setHasSavedProviderKey(staged.configurations.some((entry) => entry.provider === "openai"));
+        setHasSavedProviderKey(
+          staged.configurations.some(
+            (entry) => entry.provider === "openai" || entry.provider === "anthropic",
+          ),
+        );
       } else {
         if (!requiresExplicitSelection) setMode("hushh_managed_vertex");
         setSavedConfigurations(EMPTY_SAVED_CONFIGS);
@@ -381,12 +402,19 @@ export function useGeminiRuntimeSettingsModel({
         loaded.configurations.find((entry) => entry.provider === "gemini") ??
         null;
       const hasGemini = loaded.configurations.some((entry) => entry.provider === "gemini");
-      const hasOpenAi = loaded.configurations.some((entry) => entry.provider === "openai");
+      const hasExternalProvider = loaded.configurations.some(
+        (entry) => entry.provider === "openai" || entry.provider === "anthropic",
+      );
       setSavedConfigurations(loaded.configurations);
       setActiveConfigId(loaded.activeConfigId);
       setMode(loaded.mode);
-      setHasSavedProviderKey(hasOpenAi);
-      setOtherProvider(loaded.mode === "byok" && active?.provider === "openai" ? "openai" : null);
+      setHasSavedProviderKey(hasExternalProvider);
+      setOtherProvider(
+        loaded.mode === "byok" &&
+          (active?.provider === "openai" || active?.provider === "anthropic")
+          ? active.provider
+          : null,
+      );
       if (requiresExplicitSelection) {
         setSelectedOption(loaded.mode === "byok" && active ? "byok" : !privateCloud ? "hushh_managed_vertex" : "");
         if (loaded.mode === "byok" && !active) setHasExplicitSelection(false);
@@ -486,7 +514,7 @@ export function useGeminiRuntimeSettingsModel({
   const deactivateCustomAi = async (): Promise<boolean> => {
     const ownerIsCurrent = captureOwnerGuard();
     if (!ownerIsCurrent()) return false;
-    if (selectionPendingRef.current || validationPendingRef.current || externalAiPending || openaiChecking) {
+    if (selectionPendingRef.current || validationPendingRef.current || externalAiPending || openaiChecking || anthropicChecking) {
       return false;
     }
     const authorityIsCurrent = () => requiresExplicitSelection || !getCurrentVaultOwnerToken ||
@@ -561,7 +589,7 @@ export function useGeminiRuntimeSettingsModel({
     }
     const ownerIsCurrent = captureOwnerGuard();
     if (!ownerIsCurrent()) return false;
-    if (selectionPendingRef.current || validationPendingRef.current || externalAiPending || openaiChecking) return false;
+    if (selectionPendingRef.current || validationPendingRef.current || externalAiPending || openaiChecking || anthropicChecking) return false;
     const authorityIsCurrent = () => requiresExplicitSelection || !getCurrentVaultOwnerToken ||
       Boolean(vaultOwnerToken && getCurrentVaultOwnerToken() === vaultOwnerToken);
     const selectionIsCurrent = () => ownerIsCurrent() && authorityIsCurrent();
@@ -655,7 +683,7 @@ export function useGeminiRuntimeSettingsModel({
     options: { toggle?: boolean } = {},
   ) => {
     if (!privateCloud && placement !== "shared") return;
-    if (!current() || selectionPendingRef.current || validationPendingRef.current || openaiChecking) return;
+    if (!current() || selectionPendingRef.current || validationPendingRef.current || openaiChecking || anthropicChecking) return;
     if (!requiresExplicitSelection && vaultReady && (hasSavedKey === null || loadFailed)) return;
     if (!requiresExplicitSelection && !vaultReady) {
       requestVault();
@@ -674,11 +702,14 @@ export function useGeminiRuntimeSettingsModel({
     }
     setDraftLabel("");
     setOpenaiNotice(null);
+    setAnthropicNotice(null);
     if (provider === "gemini") {
       setDraftKey("");
       invalidateCredentialValidation();
-    } else {
+    } else if (provider === "openai") {
       setOpenaiDraftKey("");
+    } else {
+      setAnthropicDraftKey("");
     }
   };
 
@@ -691,6 +722,8 @@ export function useGeminiRuntimeSettingsModel({
     setDraftKey("");
     setOpenaiDraftKey("");
     setOpenaiNotice(null);
+    setAnthropicDraftKey("");
+    setAnthropicNotice(null);
     invalidateCredentialValidation();
   };
 
@@ -700,7 +733,7 @@ export function useGeminiRuntimeSettingsModel({
 
   const activateConfiguration = async (configId: string): Promise<boolean> => {
     const ownerIsCurrent = captureOwnerGuard();
-    if (!ownerIsCurrent() || selectionPendingRef.current || validationPendingRef.current || openaiChecking) {
+    if (!ownerIsCurrent() || selectionPendingRef.current || validationPendingRef.current || openaiChecking || anthropicChecking) {
       return false;
     }
     const target = savedConfigurations.find((entry) => entry.id === configId);
@@ -714,7 +747,12 @@ export function useGeminiRuntimeSettingsModel({
     setIsSaving(true);
     try {
       const plaintext = toPlaintextSelection(target);
-      const providerName = target.provider === "openai" ? "OpenAI" : "Gemini";
+      const providerName =
+        target.provider === "openai"
+          ? "OpenAI"
+          : target.provider === "anthropic"
+            ? "Claude"
+            : "Gemini";
       const sameProviderCount = savedConfigurations.filter(
         (entry) => entry.provider === target.provider,
       ).length;
@@ -781,7 +819,11 @@ export function useGeminiRuntimeSettingsModel({
       setActiveConfigId(configId);
       setMode("byok");
       setSelectedOption("byok");
-      setOtherProvider(target.provider === "openai" ? "openai" : null);
+      setOtherProvider(
+        target.provider === "openai" || target.provider === "anthropic"
+          ? target.provider
+          : null,
+      );
       setAddingProvider(null);
       setHasExplicitSelection(true);
       notifyGeminiRuntimeConfigurationChanged();
@@ -799,7 +841,7 @@ export function useGeminiRuntimeSettingsModel({
 
   const deleteConfiguration = async (configId: string): Promise<boolean> => {
     const ownerIsCurrent = captureOwnerGuard();
-    if (!ownerIsCurrent() || selectionPendingRef.current || validationPendingRef.current || openaiChecking) {
+    if (!ownerIsCurrent() || selectionPendingRef.current || validationPendingRef.current || openaiChecking || anthropicChecking) {
       return false;
     }
     const target = savedConfigurations.find((entry) => entry.id === configId);
@@ -849,7 +891,11 @@ export function useGeminiRuntimeSettingsModel({
 
       setSavedConfigurations(nextConfigs);
       setHasSavedKey(nextConfigs.some((entry) => entry.provider === "gemini"));
-      setHasSavedProviderKey(nextConfigs.some((entry) => entry.provider === "openai"));
+      setHasSavedProviderKey(
+        nextConfigs.some(
+          (entry) => entry.provider === "openai" || entry.provider === "anthropic",
+        ),
+      );
       if (isTargetActive) {
         setActiveConfigId(null);
         setMode("hushh_managed_vertex");
@@ -931,7 +977,10 @@ export function useGeminiRuntimeSettingsModel({
       setCredentialValidation({ status: "error", message: "Enter a Gemini key and any required Vertex project and location." });
       return false;
     }
-    if (privateCloud && !vaultReady) { requestVault(); return false; }
+    if (privateCloud && !vaultReady && !requiresExplicitSelection) {
+      requestVault();
+      return false;
+    }
     const validationIsFresh =
       credentialValidation.status === "ready" &&
       credentialValidation.revision === credentialRevisionRef.current &&
@@ -951,6 +1000,27 @@ export function useGeminiRuntimeSettingsModel({
       selectionPendingRef.current = true;
       selectionRevisionRef.current += 1;
       try {
+        if (privateCloud) {
+          const outcome = await sendAiSelectionToAgent({
+            provider: "gemini",
+            model: null,
+            apiKey: credential,
+            transport,
+            vertexProject: transport === "vertex_api_key" ? vertexProject.trim() : null,
+            vertexLocation: transport === "vertex_api_key" ? vertexLocation.trim() : null,
+          });
+          if (!ownerIsCurrent()) return false;
+          if (!outcome.ok) {
+            setCredentialValidation({
+              status: "error",
+              message:
+                aiSelectionRefusalMessage(outcome.code, "Gemini") ??
+                "Agent One could not check this connection.",
+            });
+            return false;
+          }
+          setCloudAiVerified(false);
+        }
         const now = Date.now();
         const newConfig: SavedAiConfiguration = {
           id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `cfg_${now}`,
@@ -1294,6 +1364,238 @@ export function useGeminiRuntimeSettingsModel({
     }
   };
 
+  const saveAnthropicConfiguration = async (): Promise<boolean> => {
+    const ownerIsCurrent = captureOwnerGuard();
+    if (
+      !visit.credentialCurrent() ||
+      !ownerIsCurrent() ||
+      selectionPendingRef.current ||
+      validationPendingRef.current ||
+      openaiChecking ||
+      anthropicChecking
+    ) {
+      return false;
+    }
+    if (!privateCloud && placement !== "shared") {
+      setAnthropicNotice({
+        tone: "error",
+        text: "Confirm your hosting before choosing AI.",
+      });
+      return false;
+    }
+    const apiKey = anthropicDraftKey.trim();
+    if (!apiKey) {
+      setAnthropicNotice({
+        tone: "error",
+        text: "Enter your Claude API key.",
+      });
+      return false;
+    }
+    if (
+      !requiresExplicitSelection &&
+      (!vaultReady || !userId || !vaultKey || !vaultOwnerToken)
+    ) {
+      requestVault();
+      return false;
+    }
+
+    const label = draftLabel.trim() || "Claude";
+    setAnthropicChecking(true);
+    setAnthropicNotice(null);
+    selectionPendingRef.current = true;
+    selectionRevisionRef.current += 1;
+    let agentAccepted = false;
+    try {
+      const validateAnthropicControlPlane = async (): Promise<{
+        ok: boolean;
+        model: string | null;
+      }> => {
+        if (typeof ApiService.apiFetch !== "function") {
+          return { ok: false, model: null };
+        }
+        try {
+          const token =
+            typeof ApiService.getFirebaseIdToken === "function"
+              ? await ApiService.getFirebaseIdToken()
+              : null;
+          const response = await ApiService.apiFetch(
+            "/api/one/runtime/anthropic/validate",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              body: JSON.stringify({ credential: apiKey }),
+            },
+          );
+          if (!ownerIsCurrent()) return { ok: false, model: null };
+          const body = (await response.json().catch(() => null)) as
+            | Record<string, unknown>
+            | null;
+          if (!response.ok) {
+            const detail =
+              body && typeof body.detail === "string"
+                ? body.detail
+                : body &&
+                    typeof body.detail === "object" &&
+                    body.detail !== null &&
+                    typeof (body.detail as { message?: unknown }).message ===
+                      "string"
+                  ? (body.detail as { message: string }).message
+                  : null;
+            setAnthropicNotice({
+              tone: "error",
+              text: detail || "Claude did not accept this key. Check it and try again.",
+            });
+            return { ok: false, model: null };
+          }
+          const model =
+            body && typeof body.model === "string" && body.model.trim()
+              ? body.model.trim()
+              : null;
+          return { ok: true, model };
+        } catch {
+          return { ok: false, model: null };
+        }
+      };
+
+      let validatedModel: string | null = null;
+      const outcome = await sendAiSelectionToAgent(
+        {
+          provider: "anthropic",
+          model: null,
+          apiKey,
+          transport: null,
+          vertexProject: null,
+          vertexLocation: null,
+        },
+        ownerIsCurrent,
+      );
+      if (!ownerIsCurrent()) return false;
+      if (!outcome.ok) {
+        if (
+          !privateCloud &&
+          (outcome.code === "AGENT_UNREACHABLE" ||
+            outcome.code === "PROVIDER_UNSUPPORTED")
+        ) {
+          const fallback = await validateAnthropicControlPlane();
+          if (!ownerIsCurrent()) return false;
+          if (!fallback.ok) {
+            setAnthropicNotice((prev) =>
+              prev ?? {
+                tone: "error",
+                text:
+                  aiSelectionRefusalMessage(outcome.code, "Claude") ??
+                  "Claude could not be set up. Try again.",
+              },
+            );
+            return false;
+          }
+          validatedModel = fallback.model;
+        } else {
+          setAnthropicNotice({
+            tone: "error",
+            text:
+              aiSelectionRefusalMessage(outcome.code, "Claude") ??
+              "Claude could not be set up. Try again.",
+          });
+          return false;
+        }
+      } else {
+        validatedModel = outcome.model;
+        agentAccepted = true;
+        setCloudAiVerified(false);
+        setCloudAiFailure(null);
+      }
+
+      if (requiresExplicitSelection && !vaultReady && userId) {
+        const now = Date.now();
+        const newConfig: SavedAiConfiguration = {
+          id:
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `cfg_${now}`,
+          provider: "anthropic",
+          label,
+          apiKey,
+          model: validatedModel,
+          transport: null,
+          vertexProject: null,
+          vertexLocation: null,
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        const nextConfigs = [...savedConfigurations, newConfig].slice(-10);
+        syncPreVaultDraft(nextConfigs, newConfig.id);
+        await onSelectionReadyChange?.("byok_pending_vault");
+        if (!ownerIsCurrent()) return false;
+        setSavedConfigurations(nextConfigs);
+        setActiveConfigId(newConfig.id);
+        setHasSavedProviderKey(true);
+        setAnthropicDraftKey("");
+        setDraftLabel("");
+        setAddingProvider(null);
+        setMode("byok");
+        setSelectedOption("byok");
+        setOtherProvider("anthropic");
+        setHasExplicitSelection(true);
+        notifyGeminiRuntimeConfigurationChanged();
+        toast.success("Claude access is ready to protect when you finish setup.");
+        return true;
+      }
+
+      if (!vaultReady || !userId || !vaultKey || !vaultOwnerToken) {
+        requestVault();
+        return false;
+      }
+
+      const savedResult = await saveAiConfiguration(
+        { userId, vaultKey, vaultOwnerToken },
+        {
+          provider: "anthropic",
+          label,
+          apiKey,
+          model: validatedModel,
+          transport: null,
+          vertexProject: null,
+          vertexLocation: null,
+        },
+        { activate: true, isCurrent: ownerIsCurrent },
+      );
+      if (!ownerIsCurrent()) return false;
+      setSavedConfigurations(savedResult.configurations);
+      setActiveConfigId(savedResult.saved.id);
+      setHasSavedProviderKey(true);
+      setAnthropicDraftKey("");
+      setDraftLabel("");
+      setAddingProvider(null);
+      setMode("byok");
+      setSelectedOption("byok");
+      setOtherProvider("anthropic");
+      if (requiresExplicitSelection) {
+        await onSelectionReadyChange?.("byok_pending_vault");
+        if (!ownerIsCurrent()) return false;
+      }
+      setHasExplicitSelection(true);
+      notifyGeminiRuntimeConfigurationChanged();
+      toast.success(`Using ${savedResult.saved.label} on your agent.`);
+      return true;
+    } catch {
+      if (!ownerIsCurrent()) return false;
+      setAnthropicNotice({
+        tone: "error",
+        text: agentAccepted
+          ? "Your agent accepted the key, but its vault backup could not be saved. Retry saving."
+          : "Claude key could not be saved.",
+      });
+      return false;
+    } finally {
+      selectionPendingRef.current = false;
+      setAnthropicChecking(false);
+    }
+  };
+
   const removeByok = async (): Promise<boolean> => {
     const activeGemini =
       (activeConfig?.provider === "gemini" ? activeConfig : null) ??
@@ -1361,7 +1663,7 @@ export function useGeminiRuntimeSettingsModel({
 
   const compactDefault = privateCloud && cloudAiVerified && !showAiAlternatives;
   useBackLayer(pathname, showAiAlternatives ? 1 : 0, () => {
-    if (isSaving || isRemoving || externalAiPending || openaiChecking) return true;
+    if (isSaving || isRemoving || externalAiPending || openaiChecking || anthropicChecking) return true;
     setShowAiAlternatives(false);
     if (cloudAiVerified) {
       setMode("hushh_managed_vertex");
@@ -1398,6 +1700,7 @@ export function useGeminiRuntimeSettingsModel({
       isRemoving ||
       externalAiPending ||
       openaiChecking ||
+      anthropicChecking ||
       (!privateCloud && placement !== "shared") ||
       (!requiresExplicitSelection && vaultReady && (hasSavedKey === null || loadFailed)),
     onRequestVaultUnlock,
@@ -1422,6 +1725,11 @@ export function useGeminiRuntimeSettingsModel({
     openaiNotice,
     openaiChecking,
     saveOpenAiConfiguration,
+    anthropicDraftKey,
+    setAnthropicDraftKey: (value: string) => { if (editable()) { setAnthropicDraftKey(value); setAnthropicNotice(null); } },
+    anthropicNotice,
+    anthropicChecking,
+    saveAnthropicConfiguration,
     activateConfiguration,
     deleteConfiguration,
     deactivateCustomAi,
@@ -1459,6 +1767,8 @@ export function useGeminiRuntimeSettingsModel({
       setDraftLabel("");
       setOpenaiDraftKey("");
       setOpenaiNotice(null);
+      setAnthropicDraftKey("");
+      setAnthropicNotice(null);
       setAddingProvider(null);
       setTransport(visit.savedConfiguration.transport);
       setVertexProject(visit.savedConfiguration.project);
@@ -1472,7 +1782,11 @@ export function useGeminiRuntimeSettingsModel({
       visit.draftEdited = true; setDraftKey(draft.credential); setTransport(draft.transport); setVertexProject(draft.project); setVertexLocation(draft.location);
       invalidateCredentialValidation(); return true;
     },
-    operationPending: () => selectionPendingRef.current || validationPendingRef.current || openaiChecking,
+    operationPending: () =>
+      selectionPendingRef.current ||
+      validationPendingRef.current ||
+      openaiChecking ||
+      anthropicChecking,
     mutationPending: () => selectionPendingRef.current,
   };
 }
@@ -1520,6 +1834,11 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
     openaiNotice,
     openaiChecking,
     saveOpenAiConfiguration,
+    anthropicDraftKey,
+    setAnthropicDraftKey,
+    anthropicNotice,
+    anthropicChecking,
+    saveAnthropicConfiguration,
     activateConfiguration,
     deleteConfiguration,
     deactivateCustomAi,
@@ -1548,13 +1867,15 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
   const settingsReadPending = !requiresExplicitSelection && Boolean(vaultKey && vaultOwnerToken) && (hasSavedKey === null || model.loadFailed);
   const byokExpanded = addingProvider === "gemini";
   const openaiExpanded = addingProvider === "openai";
+  const anthropicExpanded = addingProvider === "anthropic";
+  const anyExternalChecking = openaiChecking || anthropicChecking;
   const useRadioItems = privateCloud && requiresExplicitSelection;
 
   const groupDescription = privateCloud
     ? (requiresExplicitSelection ? undefined : "Available now")
     : activeConfig
       ? `Using ${activeConfig.label}. Turn off custom AI anytime to return to built-in sandbox AI.`
-      : "Built-in sandbox AI is active automatically. Add Gemini or OpenAI below to switch.";
+      : "Built-in sandbox AI is active automatically. Add Gemini, OpenAI, or Claude below to switch.";
 
   const geminiKeyChoice = (
     <GeminiKeyChoice
@@ -1597,7 +1918,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
         leading={<RuntimeProviderMark provider={OPENAI_MARK} className="!h-8 !w-8" />}
         title="OpenAI"
         disabled={
-          settingsReadPending || isSaving || isRemoving || openaiChecking || (!privateCloud && placement !== "shared")
+          settingsReadPending || isSaving || isRemoving || anyExternalChecking || (!privateCloud && placement !== "shared")
         }
         description={
           savedConfigurations.some((entry) => entry.provider === "openai")
@@ -1621,7 +1942,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
         <button
           type="button"
           disabled={
-            settingsReadPending || isSaving || isRemoving || openaiChecking || (!privateCloud && placement !== "shared")
+            settingsReadPending || isSaving || isRemoving || anyExternalChecking || (!privateCloud && placement !== "shared")
           }
           onClick={() => startAddingProvider("openai")}
           aria-expanded={openaiExpanded}
@@ -1635,7 +1956,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
             value={draftLabel}
             onChange={(event) => setDraftLabel(event.target.value)}
             placeholder="Configuration name (optional, e.g. Work OpenAI)"
-            disabled={isSaving || isRemoving || openaiChecking}
+            disabled={isSaving || isRemoving || anyExternalChecking}
             aria-label="OpenAI configuration name"
           />
           <Input
@@ -1644,7 +1965,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
             value={openaiDraftKey}
             onChange={(event) => setOpenaiDraftKey(event.target.value)}
             placeholder="Paste an OpenAI API key"
-            disabled={isSaving || isRemoving || openaiChecking}
+            disabled={isSaving || isRemoving || anyExternalChecking}
             aria-label="OpenAI API key"
             aria-invalid={openaiNotice?.tone === "error"}
           />
@@ -1672,7 +1993,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
               type="button"
               variant={requiresExplicitSelection ? "blue" : "blue-gradient"}
               onClick={() => void saveOpenAiConfiguration()}
-              disabled={isSaving || isRemoving || openaiChecking}
+              disabled={isSaving || isRemoving || anyExternalChecking}
             >
               {openaiChecking ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
@@ -1684,7 +2005,111 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
               variant="none"
               effect="fade"
               onClick={cancelAddingProvider}
-              disabled={isSaving || isRemoving || openaiChecking}
+              disabled={isSaving || isRemoving || anyExternalChecking}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  const anthropicKeyChoice = (
+    <>
+      <SettingsRow
+        asChild
+        leading={<RuntimeProviderMark provider={ANTHROPIC_MARK} className="!h-8 !w-8" />}
+        title="Claude"
+        disabled={
+          settingsReadPending || isSaving || isRemoving || anyExternalChecking || (!privateCloud && placement !== "shared")
+        }
+        description={
+          savedConfigurations.some((entry) => entry.provider === "anthropic")
+            ? "Add another Claude configuration."
+            : "Use your own Anthropic key."
+        }
+        trailing={
+          <span className="inline-flex items-center gap-2">
+            {activeConfig?.provider === "anthropic" ? <Badge variant="secondary">Active</Badge> : null}
+            <CaretDownIcon
+              aria-hidden
+              className={cn(
+                "h-4 w-4 transition-transform",
+                anthropicExpanded ? "rotate-180" : "",
+              )}
+            />
+          </span>
+        }
+        testId="profile-anthropic-key-row"
+      >
+        <button
+          type="button"
+          disabled={
+            settingsReadPending || isSaving || isRemoving || anyExternalChecking || (!privateCloud && placement !== "shared")
+          }
+          onClick={() => startAddingProvider("anthropic")}
+          aria-expanded={anthropicExpanded}
+        />
+      </SettingsRow>
+      {anthropicExpanded ? (
+        <div className="space-y-2 px-[var(--settings-row-px)] py-[var(--settings-row-py)]">
+          <Input
+            type="text"
+            autoComplete="off"
+            value={draftLabel}
+            onChange={(event) => setDraftLabel(event.target.value)}
+            placeholder="Configuration name (optional, e.g. Work Claude)"
+            disabled={isSaving || isRemoving || anyExternalChecking}
+            aria-label="Claude configuration name"
+          />
+          <Input
+            type="password"
+            autoComplete="off"
+            value={anthropicDraftKey}
+            onChange={(event) => setAnthropicDraftKey(event.target.value)}
+            placeholder="Paste a Claude API key"
+            disabled={isSaving || isRemoving || anyExternalChecking}
+            aria-label="Claude API key"
+            aria-invalid={anthropicNotice?.tone === "error"}
+          />
+          <HelperText
+            as="div"
+            className="min-h-5"
+            role={anthropicNotice?.tone === "error" ? "alert" : "status"}
+            aria-live="polite"
+          >
+            {anthropicChecking ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                Checking this key with Claude…
+              </span>
+            ) : anthropicNotice ? (
+              <span className={anthropicNotice.tone === "error" ? "text-destructive" : undefined}>
+                {anthropicNotice.text}
+              </span>
+            ) : (
+              "Agent One verifies this key with Anthropic before saving it."
+            )}
+          </HelperText>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant={requiresExplicitSelection ? "blue" : "blue-gradient"}
+              onClick={() => void saveAnthropicConfiguration()}
+              disabled={isSaving || isRemoving || anyExternalChecking}
+            >
+              {anthropicChecking ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+              ) : null}
+              Check and use
+            </Button>
+            <Button
+              type="button"
+              variant="none"
+              effect="fade"
+              onClick={cancelAddingProvider}
+              disabled={isSaving || isRemoving || anyExternalChecking}
             >
               Cancel
             </Button>
@@ -1703,7 +2128,9 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
             ? config.transport === "vertex_api_key"
               ? "Gemini · Google Cloud Vertex"
               : "Gemini · Google AI Studio"
-            : "OpenAI";
+            : config.provider === "anthropic"
+              ? "Claude"
+              : "OpenAI";
         return (
           <SettingsRow
             key={config.id}
@@ -1711,7 +2138,12 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
               config.provider === "gemini" ? (
                 <GeminiLogo className="h-8 w-8" />
               ) : (
-                <RuntimeProviderMark provider={OPENAI_MARK} className="!h-8 !w-8" />
+                <RuntimeProviderMark
+                  provider={
+                    config.provider === "anthropic" ? ANTHROPIC_MARK : OPENAI_MARK
+                  }
+                  className="!h-8 !w-8"
+                />
               )
             }
             title={config.label}
@@ -1725,7 +2157,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
                     type="button"
                     variant="muted"
                     size="sm"
-                    disabled={isSaving || isRemoving || openaiChecking}
+                    disabled={isSaving || isRemoving || anyExternalChecking}
                     onClick={() => void activateConfiguration(config.id)}
                   >
                     Switch
@@ -1736,7 +2168,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
                   variant="none"
                   size="sm"
                   aria-label={`Remove ${config.label}`}
-                  disabled={isSaving || isRemoving || openaiChecking}
+                  disabled={isSaving || isRemoving || anyExternalChecking}
                   onClick={() => void deleteConfiguration(config.id)}
                 >
                   <Trash2 className="h-4 w-4" aria-hidden />
@@ -1750,6 +2182,24 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
     </>
   ) : null;
 
+  const setupBuiltInDefaultRow =
+    requiresExplicitSelection &&
+    placement === "shared" &&
+    !settingsReadPending &&
+    !activeConfig &&
+    mode !== "byok" ? (
+      <SettingsRow
+        title="Built-in AI"
+        description="Works right away."
+        trailing={
+          <Badge variant="secondary">
+            {addingProvider === null ? "Selected" : "Default"}
+          </Badge>
+        }
+        testId="setup-builtin-ai-default"
+      />
+    ) : null;
+
   const builtInTurnOffRow = !privateCloud && !settingsReadPending && (activeConfig || mode === "byok") ? (
     <SettingsRow
       title="Use built-in sandbox AI"
@@ -1759,7 +2209,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
           type="button"
           variant="muted"
           size="sm"
-          disabled={isSaving || isRemoving || openaiChecking}
+          disabled={isSaving || isRemoving || anyExternalChecking}
           onClick={() => void deactivateCustomAi()}
           data-testid="turn-off-custom-ai"
         >
@@ -1774,7 +2224,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
     <BringYourOwnAiProviders
       ungrouped
       showConfigurable={false}
-      excludeComingSoonIds={["openai"]}
+      excludeComingSoonIds={["openai", "anthropic"]}
       onAccepted={() => { if (model.current()) { setCloudAiVerified(false); setCloudAiFailure(null); } }}
       onPendingChange={onProviderPendingChange}
       showUnavailable={!requiresExplicitSelection}
@@ -1829,10 +2279,12 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
           />
         ) : null}
 
+        {setupBuiltInDefaultRow}
         {builtInTurnOffRow}
         {savedConfigRows}
         {!compactDefault && !settingsReadPending ? geminiKeyChoice : null}
         {!compactDefault && !settingsReadPending ? openaiKeyChoice : null}
+        {!compactDefault && !settingsReadPending ? anthropicKeyChoice : null}
       </SettingsGroup>
       {unavailableProviderGroups}
       {placement === "azure" && cloudAiFailure && ["QUOTA_EXCEEDED", "MODEL_UNAVAILABLE", "KEY_REFUSED", "AI_DEFAULT_UNAVAILABLE"].includes(cloudAiFailure) ? (
@@ -1883,7 +2335,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
           }}
           role="radiogroup"
           aria-label="Choose your AI"
-          disabled={isSaving || isRemoving || openaiChecking}
+          disabled={isSaving || isRemoving || anyExternalChecking}
         >
           {innerContent}
         </RadioPrimitive.Root>

@@ -28,8 +28,8 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { Button } from "@/lib/morphy-ux/button";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { Button } from "@hushh/morphy/ui/button";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
 
@@ -270,7 +270,7 @@ export function PersonRequestHistorySheet({
       open={open}
       onOpenChange={onOpenChange}
       title={`Requests with ${personName}`}
-      description="Tap any request to view item statuses or open it in Consent Center."
+      description="Tap any request to view item statuses or open it in Access."
       backPathname={backPathname}
       footer={pagination}
     >

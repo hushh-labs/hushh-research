@@ -16,7 +16,7 @@ import {
   PageTitle,
   SectionLabel,
 } from "@/components/app-ui/typography";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 type SectionAccent =

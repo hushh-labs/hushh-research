@@ -125,7 +125,10 @@
       "consent-protocol/db/legacy_cloud_removal_adoption.py",
       ".agents/skills/skill-authoring/",
       ".agents/skills/",
-      "config/release-version.json"
+      "config/release-version.json",
+      ".agents/",
+      "hushh-webapp/AGENTS.md",
+      "llms.txt"
     ],
     "require_code_owner_reviews": true,
     "restrict_writes_to_merge_users": false,
@@ -253,11 +256,131 @@
       "consent-protocol/db/legacy_cloud_removal_adoption.py",
       ".agents/skills/skill-authoring/",
       ".agents/skills/",
-      "config/release-version.json"
+      "config/release-version.json",
+      ".agents/",
+      "hushh-webapp/AGENTS.md",
+      "llms.txt"
     ],
     "require_code_owner_reviews": true
   },
   "authorization": {
-    "native_teams": true
+    "native_teams": true,
+    "owner_ring_ceiling_users": [
+      "ankitkumarsingh1702",
+      "kushaltrivedi5"
+    ],
+    "owner_ring_teams": [
+      "pipeline-editors",
+      "deploy-production"
+    ]
+  },
+  "ci_compute_backend": {
+    "doc": "docs/operations/ci/cloud-build-compute-mirror.md",
+    "switch_variable": "CI_COMPUTE_BACKEND",
+    "modes": [
+      "github",
+      "cloudbuild",
+      "auto",
+      "shadow"
+    ],
+    "default_mode": "github",
+    "primary": "github",
+    "primary_target": "cloudbuild",
+    "cutover": {
+      "shadow_matching_runs_required": 20,
+      "backup_start_minutes": 10,
+      "steps": [
+        "shadow until 20 consecutive matching runs",
+        "create the Hussh CI GitHub App and re-pin rulesets (founder yes)",
+        "set primary to cloudbuild"
+      ]
+    },
+    "repository": "hushh-labs/hushh-research",
+    "project": "hussh-ci-compute",
+    "region": "us-central1",
+    "worker_pool": "projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror",
+    "worker_pool_machine_type": "e2-standard-4",
+    "fallback_machine_type": "E2_HIGHCPU_32",
+    "worker_service_account": "hussh-ci-cloudbuild-worker@hussh-ci-compute.iam.gserviceaccount.com",
+    "submitter_service_account": "hussh-ci-cloudbuild-submitter@hussh-ci-compute.iam.gserviceaccount.com",
+    "workload_identity_provider": "projects/834516781809/locations/global/workloadIdentityPools/github-actions-ci-mirror/providers/hushh-research-ci",
+    "logs_bucket": "hussh-ci-cloudbuild-logs-ci",
+    "developer_group": "developers@hushh.ai",
+    "lane_image": "us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base@sha256:1e32011c556582a20bd1a5b38c2325bf387f22409a0459f1f9cca7adaeae86fd",
+    "lanes": [
+      "web-core-check",
+      "web-targeted-check",
+      "web-full-suite-check",
+      "android-native-check",
+      "protocol-check",
+      "protocol-check-two",
+      "protocol-check-three",
+      "protocol-database-check",
+      "protocol-database-check-two",
+      "protocol-database-check-three",
+      "protocol-database-check-four",
+      "mcp-package-check",
+      "integration-check"
+    ],
+    "auto": {
+      "queued_jobs_threshold": 6,
+      "oldest_queued_seconds_threshold": 120,
+      "running_plus_planned_threshold": 12,
+      "runner_label_prefix": "ubuntu",
+      "max_runs_inspected": 30
+    },
+    "quota": {
+      "max_ongoing_builds": 96
+    },
+    "retry": {
+      "max_infra_retries": 1
+    },
+    "poll_seconds": 20,
+    "bootstrap_slack_minutes": 15,
+    "toolchain": {
+      "uv_bootstrap_version": "0.10.10"
+    },
+    "developer_defaults": {
+      "needs": {
+        "preflight-gate": {
+          "document": "true"
+        }
+      },
+      "unit_shards": [
+        "1/3",
+        "2/3",
+        "3/3"
+      ]
+    },
+    "outage": {
+      "status": "design_pending_founder_decision",
+      "doc_section": "docs/operations/ci/cloud-build-compute-mirror.md#full-outage-mode",
+      "merge_gate": {
+        "github_app": "Hussh CI (placeholder, not created)",
+        "check_name": "CI Status Gate",
+        "private_key_secret": "projects/hushh-pda-dev/secrets/hussh-ci-verdict-app-key (placeholder, not created)",
+        "secret_reader": "hussh-ci-verdict-publisher@hushh-pda-dev.iam.gserviceaccount.com (placeholder, not created)",
+        "ruleset_switch": "pending founder decision; never applied by agents",
+        "secret_reader_rule": "never the worker SA: worker builds execute pull request code, so a key readable there could be stolen and used to post a passing check"
+      },
+      "deploy_lanes": [
+        "dev",
+        "uat",
+        "production-dark"
+      ],
+      "deploy_entrypoint": "scripts/ops/cloudbuild_release.sh (design, not written)",
+      "ios_entrypoint": "local team Mac with the same scripts and signing inputs (design); upload stays gated",
+      "may_trigger": {
+        "ci": "developers@hushh.ai",
+        "dev": "developers@hushh.ai",
+        "uat": "developers@hushh.ai",
+        "production-dark": "@hushh-labs/deploy-production",
+        "production-traffic": "@hushh-labs/deploy-production, with the founder's explicit yes and only outside a production freeze"
+      },
+      "cutover_consumers": [
+        "scripts/ci/require-deploy-sha-on-main.sh (app id 15368 check)",
+        "scripts/ci/queue_combined_result.py (reads Actions jobs and artifacts)"
+      ]
+    }
   }
 }

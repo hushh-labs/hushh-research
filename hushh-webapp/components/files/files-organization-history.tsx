@@ -6,6 +6,21 @@ import { RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { FilesService, type OrganizationJob } from "@/lib/files/service";
 import { useFilesJobReconciliation } from "@/lib/files/use-files-job-reconciliation";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
+
+const ACTIVITY_READ_DEADLINE_MS = 15_000;
+
+async function readActivity(cursor: string, signal: AbortSignal) {
+  const result = await withAbortDeadline(
+    (readSignal) => FilesService.history(cursor, readSignal),
+    ACTIVITY_READ_DEADLINE_MS,
+    () => undefined,
+    signal,
+  );
+  signal.throwIfAborted();
+  if (!result) throw new Error("Activity read expired");
+  return result;
+}
 
 /** Paginated encrypted job records survive navigation and pod restarts. */
 export function FilesOrganizationHistory({ ownerId }: { ownerId: string }) {
@@ -24,7 +39,7 @@ export function FilesOrganizationHistory({ ownerId }: { ownerId: string }) {
     setCursor("");
     setMessage("");
     setBusy(true);
-    void FilesService.history("", operation.signal)
+    void readActivity("", operation.signal)
       .then((result) => {
         operation.signal.throwIfAborted();
         setEntries(result.entries);
@@ -44,7 +59,7 @@ export function FilesOrganizationHistory({ ownerId }: { ownerId: string }) {
   }, [ownerId]);
 
   async function load(next = "") {
-    const result = await FilesService.history(next, controller.signal);
+    const result = await readActivity(next, controller.signal);
     controller.signal.throwIfAborted();
     setEntries((previous) =>
       next ? [...previous, ...result.entries] : result.entries,

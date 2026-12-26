@@ -1,9 +1,11 @@
 "use client";
 
+import { afterFrame } from "@/lib/perf/idle-scheduler";
 import {
   getAgentChatHistory,
   listAgentChatConversations,
   type AgentChatConversation,
+  type AgentChatConversationList,
   type AgentChatHistoryList,
   type AgentChatMessage,
 } from "@/lib/services/agent-chat-client";
@@ -11,6 +13,7 @@ import {
   trackCacheResourceResolved,
   trackWarmupCompleted,
 } from "@/lib/observability/client";
+import { forgetOtherChatCardLedgers, rememberAnsweredChatCards } from "@/lib/agent/chat-card-ledger";
 import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
 import {
   snapshotValidatedAuthSessionOwner,
@@ -37,6 +40,7 @@ type ConversationPaginationState = {
 
 type AgentChatHistoryCacheEntry = {
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   messagesByConversation: Map<string, AgentChatMessage[]>;
   paginationByConversation?: Map<string, ConversationPaginationState>;
   locationRepliesByConversation?: Map<string, AgentChatMessage[]>;
@@ -45,6 +49,7 @@ type AgentChatHistoryCacheEntry = {
 
 type PersistedAgentChatHistoryEntry = {
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   messagesByConversation: Record<string, AgentChatMessage[]>;
   paginationByConversation?: Record<string, ConversationPaginationState>;
   locationRepliesByConversation?: Record<string, AgentChatMessage[]>;
@@ -54,6 +59,7 @@ export type AgentChatHistorySnapshot = {
   ownerId: string;
   cacheGeneration: string;
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   latestConversationId: string | null;
   latestMessages: AgentChatMessage[];
   isFresh: boolean;
@@ -95,6 +101,7 @@ if (typeof window !== "undefined") {
     const staleOwners = new Set([
       ...entriesByUser.keys(),
       ...warmupsByUser.keys(),
+      ...hydrationsByUser.keys(),
     ]);
     for (const userId of staleOwners) {
       if (userId !== owner.userId) {
@@ -102,6 +109,7 @@ if (typeof window !== "undefined") {
       }
     }
     void deleteEncryptedOwnerUiRecordsExceptOwner(owner.userId);
+    forgetOtherChatCardLedgers(owner.userId);
   });
 }
 
@@ -116,11 +124,17 @@ function assertCurrentGeneration(userId: string, generation: string): void {
 }
 
 function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatHistorySnapshot {
-  const latestConversationId = entry.conversations[0]?.id || null;
+  const latestConversationId =
+    entry.conversations.find((item) => item?.is_main_chat === true)?.id ??
+    entry.conversations[0]?.id ??
+    null;
   return {
     ownerId: userId,
     cacheGeneration: generationFor(userId),
     conversations: [...entry.conversations],
+    ...(typeof entry.totalFocusedCount === "number"
+      ? { totalFocusedCount: entry.totalFocusedCount }
+      : {}),
     latestConversationId,
     latestMessages: latestConversationId
       ? [...(entry.messagesByConversation.get(latestConversationId) || [])]
@@ -129,12 +143,7 @@ function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatH
   };
 }
 
-function persistEntryToEncryptedCache(
-  userId: string,
-  vaultKey: string | undefined,
-  entry: AgentChatHistoryCacheEntry,
-): void {
-  if (!userId || !canSealOwnerUiCache(vaultKey)) return;
+function persistedEntry(entry: AgentChatHistoryCacheEntry): PersistedAgentChatHistoryEntry {
   const boundedConversations = entry.conversations.slice(0, CONVERSATION_LIMIT);
   const main = entry.conversations.find(item => item.is_main_chat === true);
   if (main && !boundedConversations.includes(main)) boundedConversations[CONVERSATION_LIMIT - 1] = main;
@@ -152,19 +161,44 @@ function persistEntryToEncryptedCache(
       }
     }
   }
-  const payload: PersistedAgentChatHistoryEntry = {
+  return {
     conversations: boundedConversations,
+    ...(typeof entry.totalFocusedCount === "number"
+      ? { totalFocusedCount: entry.totalFocusedCount }
+      : {}),
     messagesByConversation,
     paginationByConversation,
     ...(entry.locationRepliesByConversation?.size ? { locationRepliesByConversation: Object.fromEntries(
       [...entry.locationRepliesByConversation].filter(([id]) => allowedIds.has(id)).slice(0, CONVERSATION_LIMIT),
     ) } : {}),
   };
+}
+
+function persistEntryToEncryptedCache(
+  userId: string,
+  vaultKey: string | undefined,
+  entry: AgentChatHistoryCacheEntry,
+  options?: { immediate?: boolean },
+): void {
+  if (!userId || !canSealOwnerUiCache(vaultKey)) return;
+  const generation = generationFor(userId);
+  if (options?.immediate) {
+    void writeEncryptedOwnerUiRecord({
+      ownerId: userId,
+      vaultKey,
+      namespace: CHAT_HISTORY_IDB_NAMESPACE,
+      value: persistedEntry(entry),
+      updatedAt: entry.cachedAt,
+    });
+    return;
+  }
   void writeEncryptedOwnerUiRecord({
     ownerId: userId,
     vaultKey,
     namespace: CHAT_HISTORY_IDB_NAMESPACE,
-    value: payload,
+    // Built when the page is idle: opening a chat never waits for this save,
+    // and a lock or clear before then drops it.
+    buildValue: () => generationFor(userId) === generation ? persistedEntry(entry) : null,
     updatedAt: entry.cachedAt,
   });
 }
@@ -184,11 +218,17 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
   if (inFlight) return inFlight;
 
   const generation = generationFor(input.userId);
-  const task = readEncryptedOwnerUiRecord<PersistedAgentChatHistoryEntry>({
-    ownerId: input.userId,
-    vaultKey: input.vaultKey,
-    namespace: CHAT_HISTORY_IDB_NAMESPACE,
-  })
+  // Reserve the flight immediately, but let the unlock surface paint before
+  // opening storage or deriving keys. A lock during that frame cancels the read.
+  const task = new Promise<void>(afterFrame)
+    .then(() => {
+      if (generationFor(input.userId) !== generation) return null;
+      return readEncryptedOwnerUiRecord<PersistedAgentChatHistoryEntry>({
+        ownerId: input.userId,
+        vaultKey: input.vaultKey,
+        namespace: CHAT_HISTORY_IDB_NAMESPACE,
+      });
+    })
     .then((stored) => {
       if (generationFor(input.userId) !== generation) {
         return peekAgentChatHistoryCache(input.userId);
@@ -216,6 +256,10 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
       }
       const hydrated: AgentChatHistoryCacheEntry = {
         conversations: stored.value.conversations,
+        ...(typeof stored.value.totalFocusedCount === "number" &&
+        Number.isFinite(stored.value.totalFocusedCount)
+          ? { totalFocusedCount: Math.max(0, Math.trunc(stored.value.totalFocusedCount)) }
+          : {}),
         messagesByConversation: messagesMap,
         paginationByConversation: paginationMap,
         locationRepliesByConversation: new Map(Object.entries(stored.value.locationRepliesByConversation ?? {})
@@ -302,15 +346,26 @@ export function upsertAgentChatHistoryConversation(input: {
   const locationRepliesByConversation = new Map(existing.locationRepliesByConversation);
   const replies = collectLocationReplies(input.conversationId, locationRepliesByConversation.get(input.conversationId) ?? [], safeMessages);
   if (replies.length) locationRepliesByConversation.set(input.conversationId, replies);
+  const nextTotalFocusedCount =
+    typeof existing.totalFocusedCount === "number"
+      ? !prior && updated.is_main_chat !== true
+        ? existing.totalFocusedCount + 1
+        : existing.totalFocusedCount
+      : undefined;
   const nextEntry: AgentChatHistoryCacheEntry = {
     conversations: nextConversations,
+    ...(typeof nextTotalFocusedCount === "number"
+      ? { totalFocusedCount: nextTotalFocusedCount }
+      : {}),
     messagesByConversation: nextMessagesByConversation,
     locationRepliesByConversation,
     paginationByConversation: existing.paginationByConversation,
     cachedAt: Date.now(),
   };
   entriesByUser.set(input.userId, nextEntry);
-  persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry);
+  persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry, {
+    immediate: replies.length > 0,
+  });
 }
 
 /** Presentation liveness only; cached history never grants request authority. */
@@ -359,6 +414,13 @@ export function evictInMemoryAgentChatHistoryForTests(userId?: string): void {
   hydrationsByUser.clear();
 }
 
+/** Join an existing owner list read without scheduling a refresh. */
+export function pendingAgentChatHistoryWarmup(
+  userId: string,
+): Promise<AgentChatHistorySnapshot> | undefined {
+  return warmupsByUser.get(userId)?.promise;
+}
+
 export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<AgentChatHistorySnapshot> {
   const existing = warmupsByUser.get(input.userId);
   if (existing) {
@@ -390,16 +452,26 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
   // Synchronous forced callers share a batch. After dispatch, a mutation
   // needs a newer list. Keep just one trailing read and never publish its
   // predecessor to RAM, encrypted storage, prefetch, or any waiting caller.
+  let dispatched = false;
   let batching = !!input.force;
   if (batching) queueMicrotask(() => { batching = false; });
   let pending: HistoryWarmupInput | undefined;
   const refresh = (next: HistoryWarmupInput) => {
-    if (!batching) pending = next;
+    if (!dispatched) input = next;
+    else if (!batching) pending = next;
   };
 
   const run = async () => {
     try {
-      let conversations: AgentChatConversation[];
+      // A stale device snapshot triggers a forced workspace revalidation.
+      // Let it join this warmup before dispatch instead of queuing a second GET.
+      if (!input.force) {
+        await hydrationPromise;
+        await new Promise<void>(afterFrame);
+        assertCurrentGeneration(input.userId, generation);
+      }
+      dispatched = true;
+      let conversations: AgentChatConversationList;
       for (;;) {
         try {
           conversations = await listAgentChatConversations({
@@ -425,8 +497,12 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
         if (!validIds.has(conversationId)) messagesByConversation.delete(conversationId);
       }
 
+      const fetchedFocusedCount = conversations._countMeta?.focusedCount;
       const next: AgentChatHistoryCacheEntry = {
         conversations,
+        ...(typeof fetchedFocusedCount === "number"
+          ? { totalFocusedCount: fetchedFocusedCount }
+          : {}),
         messagesByConversation,
         paginationByConversation: previous?.paginationByConversation,
         locationRepliesByConversation: new Map([...previous?.locationRepliesByConversation ?? []].filter(([id]) => validIds.has(id))),
@@ -444,21 +520,19 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
       // Prefetch at most the single primary conversation on cold cache only.
       // Force-refreshes (for example after a settled turn) must never fire
       // parallel GET /history storms against a single-worker personal pod.
-      const primaryConversation =
-        conversations.find((item) => item?.is_main_chat === true) ??
-        conversations[0];
-      if (primaryConversation && !messagesByConversation.has(primaryConversation.id)) {
+      const result = snapshot(next, input.userId);
+      if (result.latestConversationId && !messagesByConversation.has(result.latestConversationId)) {
         // The list is usable as soon as it arrives. Slow transcripts must not
         // hold the entire sidebar in its loading state.
         void loadAgentChatConversationHistory({
           userId: input.userId,
-          conversationId: primaryConversation.id,
+          conversationId: result.latestConversationId,
           vaultOwnerToken: input.vaultOwnerToken,
           vaultKey: input.vaultKey,
           force: false,
         }).catch(() => undefined);
       }
-      return snapshot(next, input.userId);
+      return result;
     } catch (error) {
       trackWarmupCompleted({
         result: "error",
@@ -488,13 +562,42 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
   for (const row of [...previous, ...latest]) {
     const origin = row.metadata?.locationChatProposal;
     const reply = row.metadata?.locationReplyFor;
+    const isLocalConversationText = Boolean(row.metadata?.locationConversationText);
+    const settlement = row.metadata?.locationSettlement?.status?.trim()
+      ? {
+          ...(row.metadata.locationSettlement.title?.trim()
+            ? { title: row.metadata.locationSettlement.title.trim() }
+            : {}),
+          status: row.metadata.locationSettlement.status.trim(),
+        }
+      : undefined;
     if (row.conversation_id !== conversationId || row.metadata?.consentAccessEnded ||
-        (!reply && (!origin || !row.metadata?.locationConversationText))) continue;
-    retained.set(origin ? `origin:${origin.id}` : row.id, {
-      id: row.id, conversation_id: conversationId, role: row.role, status: row.status, content: row.content,
+        (!reply && !isLocalConversationText && !settlement)) continue;
+    const key = origin ? `origin:${origin.id}` : row.id;
+    const existing = retained.get(key);
+    const keepExistingContent = Boolean(
+      !isLocalConversationText && existing?.metadata?.locationConversationText,
+    );
+    retained.set(key, {
+      id: row.id,
+      conversation_id: conversationId,
+      role: row.role,
+      status: row.status,
+      content: keepExistingContent ? existing!.content : row.content,
       ...(row.created_at ? { created_at: row.created_at } : {}), ...(row.completed_at ? { completed_at: row.completed_at } : {}),
-      metadata: { ...(origin ? { locationChatProposal: origin } : {}), ...(reply ? { locationReplyFor: reply } : {}),
-        ...(row.metadata?.locationConversationText ? { locationConversationText: true } : {}) },
+      metadata: {
+        ...(origin ? { locationChatProposal: origin } : {}),
+        ...(Array.isArray(row.metadata?.locationChatProposals) && row.metadata.locationChatProposals.length
+          ? { locationChatProposals: row.metadata.locationChatProposals }
+          : {}),
+        ...(reply ? { locationReplyFor: reply } : {}),
+        ...(isLocalConversationText || existing?.metadata?.locationConversationText
+          ? { locationConversationText: true }
+          : {}),
+        ...(settlement ?? existing?.metadata?.locationSettlement
+          ? { locationSettlement: settlement ?? existing?.metadata?.locationSettlement }
+          : {}),
+      },
     });
   }
   return [...retained.values()].slice(-PERSISTED_MESSAGE_CAP);
@@ -504,15 +607,68 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
 // Preserve its transcript only while this exact proposal still exists in the
 // authoritative conversation. Removed or redacted server turns stay removed.
 function restoreLocationReplies(server: AgentChatMessage[], local: AgentChatMessage[]) {
-  const reviews = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
+  const reviewsByProposalId = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
     message.metadata.locationChatProposal ? [[message.metadata.locationChatProposal.id, message] as const] : []));
-  if (!reviews.size) return server;
+  const settlementsByProposalId = new Map(local.flatMap(message => message.metadata?.locationSettlement?.status &&
+    message.metadata.locationChatProposal ? [[message.metadata.locationChatProposal.id, message.metadata.locationSettlement] as const] : []));
+  const repliesByProposalId = new Map<string, AgentChatMessage[]>();
+  for (const row of local) {
+    const replyFor = row.metadata?.locationReplyFor;
+    if (!replyFor) continue;
+    const bucket = repliesByProposalId.get(replyFor) ?? [];
+    bucket.push(row);
+    repliesByProposalId.set(replyFor, bucket);
+  }
+  const reviewsByMessageId = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
+    !message.metadata.locationChatProposal && !message.metadata.locationReplyFor ? [[message.id, message] as const] : []));
+  if (
+    !reviewsByProposalId.size &&
+    !settlementsByProposalId.size &&
+    !repliesByProposalId.size &&
+    !reviewsByMessageId.size
+  ) {
+    return server;
+  }
   return server.flatMap(message => {
-    const id = message.metadata?.locationChatProposal?.id;
-    const review = id && reviews.get(id);
-    if (!review || message.role !== "assistant" || message.metadata?.consentAccessEnded) return [message];
-    const replies = local.filter(reply => reply.conversation_id === message.conversation_id && reply.metadata?.locationReplyFor === id);
-    return [{ ...message, content: review.content, metadata: { ...message.metadata, locationConversationText: true } }, ...replies];
+    if (message.role !== "assistant" || message.metadata?.consentAccessEnded) return [message];
+    const proposalIds: string[] = [];
+    if (message.metadata?.locationChatProposal?.id) {
+      proposalIds.push(message.metadata.locationChatProposal.id);
+    }
+    if (Array.isArray(message.metadata?.locationChatProposals)) {
+      for (const prop of message.metadata.locationChatProposals) {
+        if (prop?.id && !proposalIds.includes(prop.id)) {
+          proposalIds.push(prop.id);
+        }
+      }
+    }
+    const primaryId = proposalIds[0];
+    const proposalReview = primaryId ? reviewsByProposalId.get(primaryId) : undefined;
+    const proposalSettlement = proposalIds
+      .map((id) => settlementsByProposalId.get(id))
+      .find((item): item is { title?: string; status: string } => Boolean(item));
+    const replies = proposalIds.flatMap((id) =>
+      (repliesByProposalId.get(id) ?? []).filter(
+        (reply) => reply.conversation_id === message.conversation_id,
+      ),
+    );
+    if (proposalReview || proposalSettlement || replies.length > 0) {
+      const updatedOrigin: AgentChatMessage = {
+        ...message,
+        ...(proposalReview ? { content: proposalReview.content } : {}),
+        metadata: {
+          ...message.metadata,
+          ...(proposalReview ? { locationConversationText: true } : {}),
+          ...(proposalSettlement ? { locationSettlement: proposalSettlement } : {}),
+        },
+      };
+      return [updatedOrigin, ...replies];
+    }
+    const messageReview = reviewsByMessageId.get(message.id);
+    if (messageReview) {
+      return [{ ...message, content: messageReview.content, metadata: { ...message.metadata, locationConversationText: true } }];
+    }
+    return [message];
   });
 }
 
@@ -544,19 +700,36 @@ export async function loadAgentChatConversationHistory(input: {
   if (existing) return existing;
 
   const generation = generationFor(input.userId);
-  const request = getAgentChatHistory({
+  // A direct transcript open can beat drawer hydration after a reload. Join
+  // the device read before publishing so a partial entry cannot shadow the list.
+  const hydration = !entry && canSealOwnerUiCache(input.vaultKey)
+    ? hydrateAgentChatHistoryFromEncryptedCache(input).catch(() => null)
+    : null;
+  const fetchPage = () => getAgentChatHistory({
     conversationId: input.conversationId,
     vaultOwnerToken: input.vaultOwnerToken,
     vaultKey: input.vaultKey,
     limit: MESSAGE_LIMIT,
-  })
-    .then((messages: AgentChatHistoryList) => {
+  });
+  // A switch sets the opening placeholder immediately. Give it a paint
+  // before starting cold work. List prefetch and warm reads already yielded.
+  const page = input.force && !cached
+    ? new Promise<void>(afterFrame).then(() => {
+        assertCurrentGeneration(input.userId, generation);
+        return fetchPage();
+      })
+    : fetchPage();
+  const request = page
+    .then(async (messages: AgentChatHistoryList) => {
+      if (hydration) await hydration;
       assertCurrentGeneration(input.userId, generation);
+      rememberAnsweredChatCards(input.userId, messages._answeredCards ?? []);
       const current = entriesByUser.get(input.userId) || {
         conversations: [],
         messagesByConversation: new Map<string, AgentChatMessage[]>(),
         paginationByConversation: new Map<string, ConversationPaginationState>(),
-        cachedAt: Date.now(),
+        // Only a list response can establish an authoritative empty list.
+        cachedAt: 0,
       };
       const overlays = current.locationRepliesByConversation ?? new Map<string, AgentChatMessage[]>();
       const local = discardRedactedLocationReplies(collectLocationReplies(input.conversationId,
@@ -624,6 +797,7 @@ export async function loadOlderAgentChatConversationHistory(input: {
   })
     .then((older: AgentChatHistoryList) => {
       assertCurrentGeneration(input.userId, generation);
+      rememberAnsweredChatCards(input.userId, older._answeredCards ?? []);
       const current = entriesByUser.get(input.userId);
       if (!current) return [];
       const existingMessages = current.messagesByConversation.get(input.conversationId) || [];

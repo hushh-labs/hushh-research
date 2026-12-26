@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
-import types
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -13,24 +11,6 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-# ---------------------------------------------------------------------------
-# Stub the rate-limit middleware *before* importing the route module so the
-# decorator is a no-op during tests.
-# ---------------------------------------------------------------------------
-rate_limit_module = types.ModuleType("api.middlewares.rate_limit")
-
-
-class _NoopLimiter:
-    def limit(self, *_args, **_kwargs):
-        def decorator(func):
-            return func
-
-        return decorator
-
-
-rate_limit_module.limiter = _NoopLimiter()
-sys.modules.setdefault("api.middlewares.rate_limit", rate_limit_module)
 
 import hushh_mcp.services.ria_iam_service as ria_iam_service_module  # noqa: E402
 from api.middleware import require_firebase_auth  # noqa: E402

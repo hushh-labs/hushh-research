@@ -161,6 +161,7 @@ from api.middlewares.observability import (  # noqa: E402
     observability_middleware,
 )
 from api.middlewares.rate_limit import limiter, rate_limit_exceeded_handler  # noqa: E402
+from api.middlewares.server_timing import CalendarServerTimingMiddleware  # noqa: E402
 from api.routes import (  # noqa: E402
     account,
     agents,
@@ -203,6 +204,8 @@ app = FastAPI(
 )
 
 app.middleware("http")(observability_middleware)
+# Calendar reads report their hops in Server-Timing and share identical in-flight Google reads.
+app.add_middleware(CalendarServerTimingMiddleware)
 
 # Rate limiting
 app.state.limiter = limiter
@@ -444,11 +447,10 @@ if not _is_production():
 else:
     logger.info("debug.routes_disabled environment=production")
 
-# Kai investor analysis routes (/api/kai/...) - NEW MODULAR STRUCTURE
-# This imports the combined router from the kai package which includes:
-# - health, consent, analyze, stream, decisions, preferences
-from api.routes.kai import router as kai_router  # noqa: E402
-from api.routes.kai.market_insights import (  # noqa: E402
+# Finance investor analysis routes (/api/finance/...) with /api/kai/... compatibility alias
+from api.routes.finance import finance_router  # noqa: E402
+from api.routes.finance import router as kai_router  # noqa: E402
+from api.routes.finance.market_insights import (  # noqa: E402
     start_market_insights_background_refresh,
     warm_market_insights_startup_once,
 )
@@ -461,6 +463,7 @@ from hushh_mcp.services.gmail_receipts_service import (  # noqa: E402
     start_gmail_receipts_background_sync,
 )
 
+app.include_router(finance_router)
 app.include_router(kai_router)
 app.include_router(one_router)
 
@@ -743,6 +746,14 @@ async def startup_pod_lifecycle_listener():
 app.on_event("shutdown")(shutdown_database_listeners)
 
 
+@app.on_event("shutdown")
+async def shutdown_calendar_http_clients():
+    """Close the keep-alive Google Calendar read clients."""
+    from hushh_mcp.services.calendar_read_runtime import close_calendar_http_clients
+
+    await close_calendar_http_clients()
+
+
 @app.on_event("startup")
 async def startup_ticker_cache():
     """Preload SEC tickers into an in-memory cache after server startup.
@@ -768,42 +779,14 @@ async def startup_ticker_cache():
 
 
 @app.on_event("startup")
-async def startup_action_retrieval_warmup() -> None:
-    """Load One's action-search model after startup so no first turn pays for it.
+async def startup_email_router_warmup() -> None:
+    """Load the email router's baked encoder after startup so no first turn pays for it.
 
-    ``list_app_actions`` ranks the generated action catalog with a small
-    embedding model. Loaded lazily, the first search on each instance paid for
-    the model load and for embedding the whole catalog. The image now bakes the
-    catalog's vectors (``scripts/ops/bake_action_catalog_vectors.py``), so this
-    loads the model and reads them; a missing or stale file falls back to
-    embedding here, as before. Only an image that
-    bakes the model warms it (the Dockerfile sets its directory), so local
-    runs and tests never load a model at startup. Runs in a worker thread and
-    never blocks readiness or health; a failure leaves the lazy path in place.
+    One's app action search no longer loads a local model at all: its catalog
+    vectors are a checked-in hosted-embedding artifact and a turn embeds only
+    its query in the owner's cloud (2026-12-18), so there is nothing to warm.
     """
-    from hushh_mcp.services.embedding_client_leaf import BAKED_MODEL_DIR, BAKED_MODEL_DIR_ENV
-
     await warm_email_router_for_startup(logger)
-
-    if os.getenv(BAKED_MODEL_DIR_ENV) != BAKED_MODEL_DIR or not os.path.isdir(BAKED_MODEL_DIR):
-        return
-
-    async def _warm() -> None:
-        started_at = time.perf_counter()
-        try:
-            from hushh_mcp.one_adk.action_retrieval import warm_action_retrieval
-
-            available = await asyncio.to_thread(warm_action_retrieval)
-        except Exception as exc:
-            logger.warning("startup.action_retrieval_warm_failed reason=%s", type(exc).__name__)
-            return
-        logger.info(
-            "startup.action_retrieval_warmed available=%s duration_ms=%.0f",
-            available,
-            (time.perf_counter() - started_at) * 1000,
-        )
-
-    _track_startup_background_task(asyncio.create_task(_warm(), name="action-retrieval-warmup"))
 
 
 @app.on_event("startup")
@@ -938,6 +921,35 @@ async def startup_required_schema_guard():
 
 
 @app.on_event("startup")
+async def startup_hub_custody_kms_guard():
+    """Fail closed when the custody backend names a Cloud KMS key that is missing or unusable.
+
+    New owner keys must never be wrapped under a weaker backend than the one configured,
+    so a revision with ``HUSSH_HUB_CUSTODY_KMS_BACKEND=gcp_kms`` and no reachable key
+    refuses to start; Cloud Run then keeps serving the previous revision.
+    """
+    from hushh_mcp.services.pod_capability_broker import (
+        probe_hub_gcp_kms_key,
+        validate_hub_custody_kms_config,
+    )
+
+    backend = validate_hub_custody_kms_config()
+    if backend != "gcp_kms":
+        return
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            await asyncio.to_thread(probe_hub_gcp_kms_key)
+            logger.info("startup.hub_custody_kms_ready backend=gcp_kms")
+            return
+        except RuntimeError as exc:
+            last_error = exc
+            await asyncio.sleep(0.5 * (attempt + 1))
+    logger.critical("startup.hub_custody_kms_unavailable backend=gcp_kms")
+    raise RuntimeError(str(last_error))
+
+
+@app.on_event("startup")
 async def startup_remote_mcp_transport():
     """Start the hosted remote MCP session manager."""
     await startup_remote_mcp()
@@ -1054,7 +1066,7 @@ async def shutdown_email_delivery_queue():
 @app.on_event("shutdown")
 async def shutdown_kai_retention():
     """Release the shared analyze manager's expiry worker and pooled market HTTP clients."""
-    from api.routes.kai.stream import shutdown_analyze_run_retention
+    from api.routes.finance.stream import shutdown_analyze_run_retention
     from hushh_mcp.market_data.http_pool import close_pooled_http_clients
 
     await shutdown_analyze_run_retention()
@@ -1746,6 +1758,11 @@ async def startup_feed_attention_push_worker() -> None:
 
 @app.on_event("startup")
 async def startup_circle_chat_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("startup.circle_chat_push_worker_disabled dark_stage_or_disabled=true")
+        return
     from hushh_mcp.services.circle_chat_notifications import run_circle_chat_push_worker
 
     _track_startup_background_task(
@@ -1755,6 +1772,11 @@ async def startup_circle_chat_push_worker() -> None:
 
 @app.on_event("startup")
 async def startup_direct_message_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("startup.direct_message_push_worker_disabled dark_stage_or_disabled=true")
+        return
     from hushh_mcp.services.direct_message_notifications import run_direct_message_push_worker
 
     _track_startup_background_task(
@@ -1764,6 +1786,11 @@ async def startup_direct_message_push_worker() -> None:
 
 @app.on_event("startup")
 async def startup_system_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("startup.system_push_worker_disabled dark_stage_or_disabled=true")
+        return
     from hushh_mcp.services.system_push_delivery import run_system_push_worker
 
     _track_startup_background_task(

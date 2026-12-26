@@ -76,11 +76,23 @@ describe("Release notices", () => {
     view.rerender(<AgentReleaseNotifier />);
     await screen.findByRole("button", { name: "What’s new in One" });
     fireEvent.click(screen.getByRole("button"));
-    await screen.findByRole("button", { name: "Agent One is updated" });
-    await waitFor(() => expect(state.seen).toEqual(new Set([
-      `owner-a:${currentManagedAppRelease()!.id}`,
-      `owner-a:${completedPodNotice(receipt)!.id}`,
-    ])));
+    await waitFor(() => expect(state.seen).toEqual(new Set([`owner-a:${currentManagedAppRelease()!.id}`])));
+  });
+
+  it("shows one announcement per visit and keeps the other, unread, for the next", async () => {
+    state.status.mockResolvedValue(receipt);
+    const visit = render(<AgentReleaseNotifier />);
+    fireEvent.click(await screen.findByRole("button", { name: "What’s new in One" }));
+    publishPodUpdateObservation("owner-a", receipt);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(state.seen).toEqual(new Set([`owner-a:${currentManagedAppRelease()!.id}`]));
+
+    visit.unmount();
+    render(<AgentReleaseNotifier />);
+    fireEvent.click(await screen.findByRole("button", { name: "Agent One is updated" }));
+    await waitFor(() => expect(state.seen).toContain(`owner-a:${completedPodNotice(receipt)!.id}`));
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("shows existing owners once across sibling instances and refresh", async () => {
@@ -159,6 +171,18 @@ describe("Release notices", () => {
     await act(async () => publishPodUpdateObservation("owner-a", receipt));
     expect(state.seen.has(`owner-a:${completedPodNotice(receipt)!.id}`)).toBe(true);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("defers announcements until the person leaves the Location map and Check-In", async () => {
+    state.pathname = "/one/location/map";
+    const view = render(<AgentReleaseNotifier />);
+    state.pathname = "/one/location/check-in";
+    view.rerender(<AgentReleaseNotifier />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(state.seen.size).toBe(0);
+    state.pathname = "/one/location";
+    view.rerender(<AgentReleaseNotifier />);
+    await screen.findByRole("button", { name: "What’s new in One" });
   });
 
   it("cancels queued dialogs on unmount so they cannot retain a sibling tab lock", async () => {

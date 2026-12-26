@@ -37,7 +37,8 @@ import { RiaSurface } from "@/components/ria/ria-page-shell";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { resolveAppEnvironment } from "@/lib/app-env";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import {
   isMarketplaceInvestorConnectable,
   isMarketplaceInvestorShortlistable,
@@ -138,30 +139,31 @@ function ProfileAvatar({
   return (
     <div
       className={cn(
-        "flex h-14 w-14 items-center justify-center rounded-[20px] border shadow-[0_20px_50px_-34px_rgba(15,23,42,0.28)]",
+        "relative flex size-11 items-center justify-center rounded-[10px] border bg-card text-foreground shadow-[0_20px_50px_-34px_rgba(15,23,42,0.28)]",
         riaSurface
-          ? "border-[color:var(--foundation-accent-border)] bg-[radial-gradient(circle_at_top,rgba(201,139,46,0.16),transparent_58%),linear-gradient(180deg,rgba(255,253,249,0.98),rgba(248,241,229,0.88))]"
+          ? "border-[color:var(--foundation-accent-border)] bg-[radial-gradient(circle_at_top,rgba(201,139,46,0.18),transparent_64%)]"
           : kind === "ria"
-          ? "border-accent-border bg-[radial-gradient(circle_at_top,rgba(212,165,116,0.18),transparent_58%),linear-gradient(180deg,rgba(255,255,255,0.96),rgba(248,250,252,0.92))]"
-          : "border-emerald-500/15 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.16),transparent_58%),linear-gradient(180deg,rgba(255,255,255,0.96),rgba(248,250,252,0.92))]",
+            ? "border-accent-border bg-accent-surface"
+            : "border-emerald-500/25 bg-emerald-500/10 dark:bg-emerald-400/15",
         className
       )}
     >
-      <div className="flex flex-col items-center justify-center gap-1">
-        <Icon
-          className={cn(
-            "h-4 w-4",
-            riaSurface
-              ? "text-[color:var(--ria-gold)]"
-              : kind === "ria"
-                ? "text-accent-strong"
-                : "text-emerald-700"
-          )}
-        />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-foreground/72">
-          {initials || (kind === "ria" ? "RIA" : "INV")}
-        </span>
-      </div>
+      <span className="text-one-heading font-semibold uppercase tracking-[0.04em] text-foreground">
+        {initials || (kind === "ria" ? "RIA" : "INV")}
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full border border-border/60 bg-card shadow-sm",
+          riaSurface
+            ? "text-[color:var(--ria-gold)]"
+            : kind === "ria"
+              ? "text-accent-strong"
+              : "text-emerald-700 dark:text-emerald-300"
+        )}
+      >
+        <Icon className="h-2.5 w-2.5" />
+      </span>
     </div>
   );
 }
@@ -224,7 +226,7 @@ export default function MarketplacePage() {
     personaState?.active_persona || personaState?.last_active_persona || "investor";
   const isRiaConnectSurface = currentPersona === "ria";
   const directoryKind = currentPersona === "ria" ? "investors" : "rias";
-  const searchPlaceholder = "Search people by name, advisor, or investor";
+  const searchPlaceholder = "Search people or advisors";
 
   const [view, setView] = useState<DiscoveryView>("list");
   const [query, setQuery] = useState("");
@@ -347,7 +349,7 @@ export default function MarketplacePage() {
       headline: investor.headline || "Open to advisor connections",
       summary:
         investor.strategy_summary ||
-        "Preloaded PKM-aligned explorer example for advisor-side Kai and data-view validation.",
+        "Preloaded PKM-aligned explorer example for advisor-side Finance and data-view validation.",
       metaLine: investor.location_hint || "Public discovery profile",
       canConnect: true,
       isTestProfile: true,
@@ -1160,7 +1162,7 @@ export default function MarketplacePage() {
   return (
     <AppPageShell
       as="main"
-      width="standard"
+      width="agent"
       className="pb-8"
       nativeTest={{
         routeId: "/marketplace",
@@ -1179,6 +1181,7 @@ export default function MarketplacePage() {
         <PageHeader
           eyebrow={RIA_COPY.connect.eyebrow}
           title={RIA_COPY.connect.title}
+          titleVisuallyHidden
           description={RIA_COPY.connect.description}
           icon={Compass}
           accent={isRiaConnectSurface ? "ria" : "marketplace"}
@@ -1282,7 +1285,7 @@ export default function MarketplacePage() {
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={searchPlaceholder}
-                  className="min-h-11 rounded-[22px] border-0 bg-card pl-10 text-sm"
+                  className="min-h-11 rounded-[22px] border-0 bg-card pl-10"
                 />
               </div>
               {contactScanSummary || contactMatchError ? (
@@ -1306,7 +1309,7 @@ export default function MarketplacePage() {
                 <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
                   Contacts
                 </p>
-                <h3 className="mt-1 line-clamp-1 text-[15px] font-semibold leading-snug tracking-normal text-foreground">
+                <h3 className="mt-1 line-clamp-1 text-one-heading font-semibold text-foreground">
                   Already on Hussh
                 </h3>
               </div>
@@ -1335,10 +1338,10 @@ export default function MarketplacePage() {
                     riaSurface={isRiaConnectSurface}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block line-clamp-1 text-sm font-medium text-foreground">
+                    <span className="block line-clamp-1 text-one-heading font-semibold text-foreground">
                       {match.display_name}
                     </span>
-                    <span className="block line-clamp-1 text-xs text-muted-foreground">
+                    <span className="block line-clamp-1 text-one-caption text-muted-foreground">
                       {match.kind === "ria" ? "Advisor" : "Investor"}
                     </span>
                   </span>
@@ -1355,7 +1358,7 @@ export default function MarketplacePage() {
               <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
                 Advisor Deck
               </p>
-              <h2 className="mt-1 text-[17px] font-semibold leading-snug tracking-normal text-foreground">
+              <h2 className="mt-1 text-one-title font-semibold text-foreground">
                 Saved investor leads
               </h2>
             </div>
@@ -1386,15 +1389,15 @@ export default function MarketplacePage() {
                         riaSurface={isRiaConnectSurface}
                       />
                       <div className="min-w-0 flex-1">
-                        <h3 className="break-words text-sm font-semibold leading-5 text-foreground">
+                        <h3 className="break-words text-one-heading font-semibold text-foreground">
                           {formatMarketplaceDisplayName(lead.investor.display_name)}
                         </h3>
-                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        <p className="mt-1 line-clamp-2 text-one-caption text-muted-foreground">
                           {lead.investor.headline ||
                             lead.investor.strategy_summary ||
                             "Saved investor lead"}
                         </p>
-                        <p className="mt-2 line-clamp-1 text-xs text-muted-foreground">
+                        <p className="mt-2 line-clamp-1 text-one-caption text-muted-foreground">
                           {[curationLabel, sourceLabel, lead.investor.location_hint]
                             .filter(Boolean)
                             .join(" - ") || "RIA Deck lead"}
@@ -1474,28 +1477,28 @@ export default function MarketplacePage() {
                       />
                       <div className="min-w-0 space-y-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-[22px] font-semibold leading-tight tracking-normal text-foreground sm:text-[24px]">
+                          <h3 className="text-one-title font-semibold text-foreground">
                             {swipeCard.title}
                           </h3>
                           {swipeCard.isTestProfile ? (
-                            <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-700">
+                            <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-amber-700">
                               Test
                             </span>
                           ) : null}
                           {swipeCard.kind === "ria" && swipeCard.verificationStatus && !swipeCard.isTestProfile ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-700">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-emerald-700">
                               <ShieldCheck className="h-3 w-3" />
                               Verified
                             </span>
                           ) : null}
                         </div>
-                        <p className="text-[14px] leading-[1.45] text-foreground/78">{swipeCard.headline}</p>
+                        <p className="text-one-body text-foreground/78">{swipeCard.headline}</p>
                       </div>
                     </div>
 
                     <div className="rounded-[var(--radius-md)] bg-background/50 p-5 dark:bg-white/5">
-                      <p className="text-[14px] leading-[1.5] text-foreground/86">{swipeCard.summary}</p>
-                      <div className="mt-4 flex flex-wrap items-center gap-3 text-[13px] text-muted-foreground">
+                      <p className="text-one-body text-foreground/86">{swipeCard.summary}</p>
+                      <div className="mt-4 flex flex-wrap items-center gap-3 text-one-caption text-muted-foreground">
                         <span className="inline-flex items-center gap-2.5">
                           {swipeCard.kind === "ria" ? (
                             <Building2 className="h-4 w-4" />
@@ -1569,7 +1572,7 @@ export default function MarketplacePage() {
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center gap-4 px-6 py-14 text-center">
-              <h3 className="text-[18px] font-semibold leading-tight tracking-normal text-foreground">
+              <h3 className="text-one-title font-semibold text-foreground">
                 {investorDeckComplete ? "Deck complete" : RIA_COPY.connect.deckComplete.title}
               </h3>
               <p className="max-w-xl text-sm leading-6 text-muted-foreground">
@@ -1629,27 +1632,27 @@ export default function MarketplacePage() {
                     />
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="break-words text-[15.5px] font-medium leading-[1.24] tracking-normal text-foreground sm:text-[16px]">
+                        <h3 className="break-words text-one-heading font-semibold text-foreground">
                           {item.title}
                         </h3>
                         {item.isTestProfile ? (
-                          <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-700">
+                          <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-one-caption font-semibold uppercase tracking-[0.16em] text-amber-700">
                             Test
                           </span>
                         ) : null}
                         {item.kind === "ria" && item.verificationStatus && !item.isTestProfile ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-700">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-one-caption font-semibold uppercase tracking-[0.16em] text-emerald-700">
                             <ShieldCheck className="h-3 w-3" />
                             Verified
                           </span>
                         ) : null}
                         {isPublicSecInvestor ? (
-                          <span className="rounded-full border border-accent-border bg-accent-surface px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-accent-strong">
+                          <span className="rounded-full border border-accent-border bg-accent-surface px-2 py-0.5 text-one-caption font-semibold uppercase tracking-[0.16em] text-accent-strong">
                             Public SEC
                           </span>
                         ) : null}
                       </div>
-                      <p className="break-words text-[14px] font-normal leading-[1.45] tracking-normal text-foreground/72">
+                      <p className="break-words text-one-caption text-muted-foreground">
                         {item.headline}
                       </p>
                     </div>
@@ -1659,12 +1662,12 @@ export default function MarketplacePage() {
                     data-testid="marketplace-client-card-body"
                     className="flex min-h-0 flex-1 flex-col rounded-[var(--radius-md)] bg-background/50 p-4 dark:bg-white/5"
                   >
-                    <p className="break-words text-[14px] font-normal leading-[1.45] tracking-normal text-foreground/82">
+                    <p className="break-words text-one-caption text-muted-foreground">
                       {item.summary}
                     </p>
                     <p
                       data-testid="marketplace-client-card-meta"
-                      className="mt-auto min-h-[18px] pt-3 text-[13px] text-muted-foreground"
+                      className="mt-auto min-h-[18px] pt-3 text-one-caption text-muted-foreground"
                     >
                       {item.metaLine}
                     </p>
@@ -1672,13 +1675,12 @@ export default function MarketplacePage() {
 
                   <div
                     data-testid="marketplace-client-card-actions"
-                    className="mt-auto grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2"
+                    className="mt-auto grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 xl:grid-cols-1"
                   >
-                    <Button
-                      variant="blue-gradient"
-                      effect="fill"
-                      size="sm"
-                      className="min-w-0 justify-center"
+                    <ActionButton
+                      variant={activeCards.length > 1 ? "secondary" : "default"}
+                      size="action"
+                      className="h-11 min-h-11 min-w-0 justify-center whitespace-nowrap px-3"
                       onClick={() => performPrimaryCardAction(item)}
                       disabled={
                         (Boolean(userId) && actionLoadingUserId === userId) ||
@@ -1698,12 +1700,12 @@ export default function MarketplacePage() {
                             shortlistedInvestorIds.includes(item.id),
                         })}
                       </span>
-                    </Button>
+                    </ActionButton>
                     <Button
                       variant="none"
                       effect="fade"
                       size="sm"
-                      className="min-w-0 justify-center"
+                      className="h-11 min-h-11 min-w-0 justify-center whitespace-nowrap px-3"
                       onClick={() => openDiscoveryProfile(item)}
                     >
                       <span className="min-w-0 truncate">View details</span>
@@ -1717,7 +1719,7 @@ export default function MarketplacePage() {
 
           {!loading && activeCards.length === 0 ? (
             <RiaSurface className="col-span-full p-6 text-center">
-              <h3 className="text-[17px] font-semibold leading-snug tracking-normal text-foreground">No profiles</h3>
+              <h3 className="text-one-heading font-semibold text-foreground">No profiles</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 Try a broader search.
               </p>
@@ -1727,6 +1729,7 @@ export default function MarketplacePage() {
       ) : null}
 
       <SettingsDetailPanel
+        taskSize="detail"
         open={Boolean(selectedProfile)}
         onOpenChange={(open) => {
           if (!open) setSelectedProfile(null);
@@ -1764,7 +1767,7 @@ export default function MarketplacePage() {
                 />
                 <div className="space-y-2">
                   {selectedInjectedRia ? (
-                    <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-700">
+                    <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-amber-700">
                       Test
                     </span>
                   ) : null}
@@ -1788,10 +1791,8 @@ export default function MarketplacePage() {
 
               <div className="flex flex-wrap gap-2">
                 {currentPersona === "investor" ? (
-                  <Button
-                    variant="blue-gradient"
-                    effect="fill"
-                    size="sm"
+                  <ActionButton
+                    size="flow"
                     onClick={() => void createConnectionToAdvisor(selectedAdvisor)}
                     disabled={actionLoadingUserId === selectedAdvisor.user_id || Boolean(selectedInjectedRia)}
                   >
@@ -1800,7 +1801,7 @@ export default function MarketplacePage() {
                       : actionLoadingUserId === selectedAdvisor.user_id
                         ? "Connecting..."
                         : "Request advisory"}
-                  </Button>
+                  </ActionButton>
                 ) : null}
                 {selectedAdvisor.disclosures_url ? (
                   <Button asChild variant="none" effect="fade" size="sm">
@@ -1833,17 +1834,17 @@ export default function MarketplacePage() {
                 />
                 <div className="space-y-2">
                   {selectedInvestorIsTest ? (
-                    <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-700">
+                    <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-amber-700">
                       Test
                     </span>
                   ) : null}
                   {isPublicSecMarketplaceInvestor(selectedInvestor) ? (
-                    <span className="inline-flex rounded-full border border-accent-border bg-accent-surface px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-accent-strong">
+                    <span className="inline-flex rounded-full border border-accent-border bg-accent-surface px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-accent-strong">
                       Public SEC profile
                     </span>
                   ) : null}
                   {selectedInvestorCurationLabel ? (
-                    <span className="inline-flex rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-700">
+                    <span className="inline-flex rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-emerald-700">
                       {selectedInvestorCurationLabel}
                     </span>
                   ) : null}

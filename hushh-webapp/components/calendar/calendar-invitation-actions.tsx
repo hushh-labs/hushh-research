@@ -8,7 +8,7 @@ import { CalendarCompactAction } from "./calendar-compact-action";
 import presentationStyles from "./calendar-presentation.module.css";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { MAX_CALENDAR_DECLINE_REASON_LENGTH, sameCalendarInvitationOccurrence } from "@/lib/calendar/calendar-recipient-copy";

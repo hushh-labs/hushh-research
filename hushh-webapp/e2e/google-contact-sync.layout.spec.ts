@@ -84,7 +84,7 @@ test.beforeAll(async () => {
           find: "@/components/connections/contact-invitation-sheet",
           replacement: "\0fixture-invitations",
         },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

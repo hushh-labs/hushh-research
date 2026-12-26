@@ -7,7 +7,6 @@ import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
-import { EmailOptInBanner } from "@/components/account/email-optin-banner";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import {
   LocationFunnelObserver,
@@ -55,8 +54,8 @@ import { ScopeCommerceHostedReturn } from "@/components/consent/scope-commerce-h
  */
 const AUTH_ONLY_ROUTE_PREFIXES = [
   ROUTES.PROFILE_GMAIL_OAUTH_RETURN,
-  ROUTES.PROFILE_GOOGLE_OAUTH_RETURN,
   ROUTES.KAI_PLAID_OAUTH_RETURN,
+  ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN,
   ROUTES.ONE_IDENTITY_VERIFICATION,
   // Calendar connection lifecycle must remain reachable after Google OAuth,
   // including disconnected onboarding. Schedule reads verify Firebase plus the
@@ -130,6 +129,8 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
     normalizeStaticExportPathname(pathname ?? "") ===
       ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN ||
     normalizeStaticExportPathname(pathname ?? "") ===
+      ROUTES.PROFILE_GOOGLE_OAUTH_RETURN ||
+    normalizeStaticExportPathname(pathname ?? "") ===
       ROUTES.PROFILE_SECURITY_DEVICE_AUTHORIZE ||
     normalizeStaticExportPathname(pathname ?? "") ===
       ROUTES.ONE_SETUP_CLOUD_AZURE_RETURN
@@ -167,7 +168,6 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
         <LocationVaultUnlockedObserver />
         <PhoneMandateGuard>
           {children}
-          <EmailOptInBanner />
         </PhoneMandateGuard>
       </VaultLockGuard>
     </>

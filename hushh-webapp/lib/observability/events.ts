@@ -127,6 +127,7 @@ export type ObservabilityEventName =
   | "agent_pkm_context_resolved"
   | "agent_pkm_context_unavailable"
   | "agent_pkm_save_confirmation_completed"
+  | "puppy_setup_completed"
   | "live_memory_source_verified"
   | "live_activity_consolidation_completed"
   | "one_location_foreground_retry"
@@ -341,6 +342,7 @@ const EVENT_CATEGORY_BY_NAME: Record<
   warmup_completed: "system",
   startup_readiness_warmup_completed: "system",
   agent_pkm_context_resolved: "system",
+  puppy_setup_completed: "feature",
   agent_pkm_context_unavailable: "system",
   agent_pkm_save_confirmation_completed: "system",
   live_memory_source_verified: "system",
@@ -746,6 +748,11 @@ export interface EventPayloadMap {
     retry_bucket: CountBucket;
   };
   live_activity_consolidation_completed: LiveActivityConsolidationPayload;
+  /** Pairing card first shown to the first local Puppy reply. Duration only. */
+  puppy_setup_completed: {
+    result: EventResult;
+    duration_bucket: MinuteDurationBucket;
+  };
   one_location_foreground_retry: {
     route_id: RouteId;
     operation: string;

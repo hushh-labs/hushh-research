@@ -42,7 +42,7 @@ vi.mock("@/components/vault/vault-unlock-dialog", () => ({
     open ? <div role="dialog" aria-label={title} /> : null,
 }));
 vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: vi.fn(), dismiss: vi.fn() } }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, ...props }: { children: ReactNode }) => <button {...props}>{children}</button>,
 }));
 

@@ -15,6 +15,7 @@ export const SLOW_NOTICE_TEST_ID = "agent-chat-slow-notice";
 
 const GLYPHS: Partial<Record<SlowNoticeState, typeof ProgressRowIcon>> = {
   connecting: SyncRowIcon,
+  moving: SyncRowIcon,
   waking: ResumeRowIcon,
 };
 
@@ -37,28 +38,6 @@ function SlowNoticeGlyph({ state }: { state: SlowNoticeState }) {
  * new store entry on every call (measured: three updates, three entries), and
  * only the `create` path behind `toast.message` updates an id in place.
  */
-/**
- * Mirror-symmetric on the 8 pt grid, measured from the toast's outer edge: the
- * glyph's centre sits 24 pt in on the left and the close control's centre 24 pt
- * in on the right, and the text column keeps 40 pt clear on both sides. The
- * close control is a 32 pt target centred on the text block, like the glyph.
- * The single title holds the full message in at most two lines.
- * Offsets of 15 and 7 are 16 and 8 from the outer edge, inside the 1 px border.
- *
- * Important modifiers because sonner's own attribute selectors
- * (`[data-sonner-toast][data-styled=true]`, `[data-close-button]`,
- * `[data-icon] svg`, `[data-title]`) outrank a plain utility class: without
- * them the close control hangs off the top-left corner at 20 px, the glyph
- * sits 13 px in, and line heights fall off the grid.
- */
-const SLOW_NOTICE_CLASS_NAMES = {
-  toast: "p-[15px]! pe-[39px]! gap-2!",
-  icon: "m-0! size-4! [&>svg]:m-0!",
-  title: "leading-5!",
-  closeButton:
-    "left-auto! right-[7px]! top-1/2! size-8! -translate-y-1/2! transform-none! rounded-full! border-0! bg-transparent! text-muted-foreground hover:bg-muted! hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-} as const;
-
 export function createSlowNoticeToastPort(onPersonDismiss: () => void): SlowNoticePort {
   return {
     show: (view) => {
@@ -69,7 +48,7 @@ export function createSlowNoticeToastPort(onPersonDismiss: () => void): SlowNoti
         dismissible: true,
         icon: <SlowNoticeGlyph state={view.state} />,
         testId: SLOW_NOTICE_TEST_ID,
-        classNames: SLOW_NOTICE_CLASS_NAMES,
+        classNames: { title: "leading-5!" },
         onDismiss: onPersonDismiss,
       }, "message");
     },

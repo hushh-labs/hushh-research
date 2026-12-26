@@ -1,7 +1,7 @@
 """Plaid Link product selection, read from the PLAID_*_PRODUCTS environment.
 
 Moved verbatim from the retired server-custody portfolio service so the
-zero-knowledge pass-through (api/routes/kai/plaid_vault.py) keeps the same
+zero-knowledge pass-through (api/routes/finance/plaid_vault.py) keeps the same
 product sets.
 """
 

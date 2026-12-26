@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,7 +18,7 @@ import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixture
  * desktop, then again with the text widened (CI's Linux faces set wider).
  * Set RESERVED_OFFER_SHOT_DIR to capture one screenshot per state and theme.
  */
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 
 test.beforeAll(async () => {
@@ -38,7 +39,7 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       // The save card reaches the Firebase config through the PKM save path; a
@@ -49,10 +50,10 @@ test.beforeAll(async () => {
     },
     build: {
       outDir, emptyOutDir: false,
-      lib: { entry: path.join(root, "e2e/fixtures/reserved-offer-card.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
+      lib: { entry: path.join(root, "e2e/fixtures/reserved-offer-card.tsx"), name: "Fixture", formats: ["es"], fileName: () => "fixture.js" },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
@@ -78,7 +79,7 @@ async function open(page: Page, theme: "light" | "dark", state: "offers" | "memo
     body: `<!doctype html><html class="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
   await page.goto(`http://localhost/reserved-offer-card?state=${state}`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
 }
 

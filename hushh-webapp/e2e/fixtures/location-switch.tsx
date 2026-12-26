@@ -4,7 +4,7 @@ import { TopBarRouteAccessoryHost } from "../../components/app-ui/top-bar-route-
 import { Switch } from "../../components/ui/switch";
 import { Button } from "../../components/ui/button";
 import { RefreshCw } from "../../components/icons";
-import { usePageEnterAnimation } from "../../lib/morphy-ux/hooks/use-page-enter";
+import { usePageEnterAnimation } from "../../packages/morphy/src/ui/hooks/use-page-enter";
 import { PageHeader } from "../../components/app-ui/page-sections";
 import { MapPin } from "lucide-react";
 import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "../../components/one-location/redesign/location-hub-summary";

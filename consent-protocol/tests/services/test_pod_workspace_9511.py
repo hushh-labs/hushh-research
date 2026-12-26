@@ -317,6 +317,8 @@ async def test_workspace_cli_runtime_enforces_takeover_fence_and_preserves_state
         host_kind="gcp_cloud_run",
         worker_configured=True,
         scratch_parent=tmp_path / "scratch",
+        # Fixed readings: a CI container's own memory use must not refuse these commands.
+        guard=WorkspaceResourceGuard(snapshot_fn=lambda: _synthetic_snapshot(current_mb=100)),
     )
 
     # Run 1 writes a file inside ephemeral scratch -> automatically checkpointed

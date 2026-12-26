@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./product-font";
 import { calendarBoardDayFixture } from "./calendar-board-day";
+import { HUSHH_MARK_PATH } from "../../lib/brand/hushh-mark";
 
 // Real component + actual typed Calendar transport; only authentication/router
 // and HTTP provider boundaries are synthetic. This is rendered UI evidence,
@@ -14,7 +15,7 @@ let fixtureDirectory: string;
 export const screenshotDirectory = process.env.CALENDAR_QA_SCREENSHOT_DIR
   || fs.mkdtempSync(path.join(os.tmpdir(), "calendar-qa-evidence-"));
 
-export function registerCalendarConnectedFixture() {
+export function registerCalendarConnectedFixture(entry = "e2e/fixtures/calendar-connected-workspace.tsx") {
   test.use({ timezoneId: "Asia/Kolkata" });
   test.beforeAll(async () => {
     const root = process.cwd();
@@ -38,11 +39,12 @@ export function registerCalendarConnectedFixture() {
         { find: "@/hooks/use-effective-avatar-url", replacement: identityBoundary },
         { find: /^(?:@\/lib\/services\/|\.\/)api-service$/, replacement: boundary },
         { find: /^(?:@\/lib\/services\/|\.\/)auth-service$/, replacement: boundary },
+        { find: "@/lib/services/private-agent-specialist-chat", replacement: boundary },
         { find: "next/navigation", replacement: boundary },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
-      build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/calendar-connected-workspace.tsx"), name: "CalendarFixture", formats: ["iife"], fileName: () => "fixture.js" } },
+      build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, entry), name: "CalendarFixture", formats: ["iife"], fileName: () => "fixture.js" } },
     });
     script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
     const { compile } = await import("tailwindcss");
@@ -136,7 +138,17 @@ function fixtureEvents(day: string, variant: "standard" | "long" | "empty" | "bu
   return variant === "long" ? events.map(event => event.calendar_id === "primary" && event.id === "shared-id"
     ? { ...event, title: privateLongTitle, location: privateLongLocation } : event) : events;
 }
-export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, workPhoto: "normal" | "broken" | "transparent" = "normal") {
+export function combinedMeetings(account_id: string, archive: unknown[] = [], activity: unknown[] = []) {
+  const data = { account_id, complete: true, memory_complete: true, next_offset: null };
+  return { account_id, activity: { ...data, events: activity }, archive: { ...data, events: archive } };
+}
+
+export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, options: {
+  workPhoto?: "normal" | "broken" | "transparent";
+  workMeetingTitle?: string;
+  beforeOpen?: () => Promise<void>;
+} = {}) {
+  const { workPhoto = "normal", workMeetingTitle, beforeOpen } = options;
   // Settle the previous fixture before registering the next fixture's error
   // collector: navigating away intentionally cancels its pending reads.
   await page.goto("about:blank");
@@ -160,6 +172,11 @@ export async function openFixture(page: Page, width: number, locked = false, var
   await page.route("https://calendar-fixture.test/one-calendar/calendar-desk-blue.webp", route => route.fulfill({
     contentType: "image/webp", body: fs.readFileSync(path.join(process.cwd(), "public/one-calendar/calendar-desk-blue.webp")),
   }));
+  const hushhMark = fs.readFileSync(path.join(process.cwd(), "public/brand/hushh-mark.png"));
+  const hushhMarkUrl = new URL(HUSHH_MARK_PATH, "https://calendar-fixture.test");
+  await page.route(url => url.pathname === hushhMarkUrl.pathname ||
+    (url.pathname === "/_next/image" && url.searchParams.get("url")?.startsWith(`${hushhMarkUrl.pathname}?`) === true),
+    route => route.fulfill({ contentType: "image/png", body: hushhMark }));
   await page.route("**/api/one/connections", route => route.fulfill({ json: { items: [
     { connectionId: "qa-manish", userId: "qa-manish", email: "manish@example.test", emailVerified: true, displayName: "Manish", photoUrl: fixturePortraits[2], createdAt: null },
     { connectionId: "qa-priya", userId: "qa-priya", email: "qa-organizer-0@example.test", emailVerified: true, displayName: "Priya Mehta", photoUrl: fixturePortraits[1], createdAt: null },
@@ -181,6 +198,12 @@ export async function openFixture(page: Page, width: number, locked = false, var
     const body = request.postDataJSON() as Record<string, unknown>;
     const call = { path: routePath, body, authorization: request.headers().authorization } as typeof calls[number];
     calls.push(call);
+    if (routePath.endsWith("/booking/owner") && body.action === "workspace") return route.fulfill({
+      json: { accounts: [], links: [], schedules: [], bookings: [] },
+    });
+    if (routePath.endsWith("/sync")) return route.fulfill({
+      json: { sync: { state: "ready" }, change_seq: 0, changes: [], complete: true },
+    });
     if (routePath.endsWith("/status/synthetic-calendar-owner")) return route.fulfill({ json: { connected: true, access_level: "manage", google_email: "qa-owner@example.com" } });
     // The Schedule also lists which days are booked and which meetings have files; the plain fixture has neither.
     if (boardMode && routePath.endsWith("/board/range")) {
@@ -197,12 +220,20 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return route.fulfill({ json: { model_ran: true, items: overlaps.length ? [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both need you in the room.", meeting_refs: overlaps[0] }] : [] } });
     }
     if (boardMode && routePath.endsWith("/meetings/workspace")) return route.fulfill({ json: { event: {}, availability: null, discovery: "checked", complete: true, has_notes: false, occurrence_ref: null, earlier_dates: [], original: null, developments: null } });
+    if (boardMode && routePath.endsWith("/meetings") && body.mode === "combined") {
+      return route.fulfill({ json: combinedMeetings(String(body.account_id)) });
+    }
+    if (boardMode && routePath.endsWith("/meetings") && (body.mode === "activity" || body.mode === "archive")) {
+      return route.fulfill({ json: { account_id: body.account_id, events: [], complete: true, memory_complete: true, next_offset: null } });
+    }
     if (boardMode && routePath.endsWith("/meetings")) return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, date: body.date, time_zone: body.time_zone, account_id: body.account_id, limitations: [], checked_events: 0, meetings: [], meeting_file_access: "ready" } });
     if (boardMode && routePath.endsWith("/board/day")) {
-      return route.fulfill({ json: { ...calendarBoardDayFixture({
+      const board = calendarBoardDayFixture({
         day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),
         now: qaNow, busy: variant === "busy", instant,
-      }), people: { "qa-work@example.com": { userId: "qa-work", displayName: "QA Work", photoUrl: workPhotoUrl } } } });
+      });
+      if (workMeetingTitle) board.accounts.find(account => account.account_id === "work")!.events[0]!.title = workMeetingTitle;
+      return route.fulfill({ json: { ...board, people: { "qa-work@example.com": { userId: "qa-work", displayName: "QA Work", photoUrl: workPhotoUrl } } } });
     }
     if (boardMode && routePath.endsWith("/conflicts/workspace/review")) {
       const keep = body.keep as Record<string, string>;
@@ -327,8 +358,10 @@ export async function openFixture(page: Page, width: number, locked = false, var
       background_available: false, scan_state: "off", incomplete_source_count: 0,
       notifications_enabled: false, historical_start_at: null, time_zone: null,
     } });
+    unexpectedRequests.push(routePath);
     return route.fulfill({ status: 500, json: { detail: "Unexpected fixture request" } });
   });
+  await beforeOpen?.();
   const query = boardMode ? "?board=1" : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
   await page.goto(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   expect(page.url()).toBe(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
@@ -345,12 +378,13 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return (nextVariant: typeof variant) => { scheduleVariant = nextVariant; scheduleGate = null; release(); };
     } };
 }
+export const disconnectCalendarButton = (page: Page) =>
+  page.getByRole("button", { name: "Disconnect Google Calendar", exact: true });
+
 export async function assertActionsClearChrome(page: Page, width: number, suffix: string) {
   await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
   const fixed = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
-  for (const name of ["Try Calendar Agent with One", "Disconnect Calendar"]) {
-    const bounds = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(fixed.y);
-  }
+  const bounds = (await disconnectCalendarButton(page).boundingBox())!;
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(fixed.y);
   await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-actions${suffix === "today" ? "" : "-free"}-${width}.png`) });
 }

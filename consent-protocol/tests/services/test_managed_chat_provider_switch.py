@@ -51,19 +51,19 @@ async def test_drive_vertex_never_acquires_or_falls_back_to_azure(monkeypatch):
             raise TimeoutError("synthetic Vertex outage")
         yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ready")]))
 
-    native = SimpleNamespace(model="gemini-4-hydrogen", generate_content_async=vertex)
+    native = SimpleNamespace(model="gemini-helium", generate_content_async=vertex)
     monkeypatch.setattr(ManagedGeminiRuntimeBinding, "build_adk_model", lambda *a, **k: native)
     current = AsyncMock()
     wrapped = managed.build_managed_text_model(
         scope="drive_document_requests", require_current=current
     )
-    assert wrapped.model == "gemini-4-hydrogen" and wrapped.primary_provider == "vertex"
+    assert wrapped.model == "gemini-helium" and wrapped.primary_provider == "vertex"
     assert wrapped.allow_fallback is False
     assert len([r async for r in wrapped.generate_content_async(request())]) == 1
     failure = True
     with pytest.raises(TimeoutError):
         _ = [r async for r in wrapped.generate_content_async(request())]
-    assert sent == [("gemini-4-hydrogen", types.ThinkingLevel.LOW)] * 2
+    assert sent == [("gemini-helium", types.ThinkingLevel.LOW)] * 2
     current.side_effect = PermissionError("revoked")
     with pytest.raises(managed.ManagedTextAuthorityError):
         _ = [r async for r in wrapped.generate_content_async(request())]
@@ -72,7 +72,7 @@ async def test_drive_vertex_never_acquires_or_falls_back_to_azure(monkeypatch):
     # Exercise every authored Documents gene through the shared single-turn builder.
     from google.adk.models import Gemini
 
-    native_adk = Gemini(model="gemini-4-hydrogen")
+    native_adk = Gemini(model="gemini-helium")
     monkeypatch.setattr(
         ManagedGeminiRuntimeBinding, "build_regional_adk_model", lambda *a, **k: native_adk
     )
@@ -248,7 +248,7 @@ async def test_configured_vertex_chat_preserves_completed_history_signatures_and
 
     vertex = managed.build_managed_text_model(scope="one_text_chat", require_current=AsyncMock())
     assert vertex.primary_provider == "vertex"
-    assert vertex.model == native.model == "gemini-4-hydrogen" and vertex.allow_fallback is False
+    assert vertex.model == native.model == "gemini-helium" and vertex.allow_fallback is False
     sessions = InMemorySessionService()
     session = await sessions.create_session(
         app_name="provider_switch", user_id="synthetic", session_id="conversation"
@@ -413,6 +413,27 @@ async def test_one_vertex_root_retries_a_timeout_only_before_receiving_a_respons
     if retries:
         assert calls[0] is not calls[1]
         assert calls[0].contents == calls[1].contents
+
+
+def test_a_silent_chat_step_is_retried_soon_but_a_web_search_keeps_its_time(monkeypatch):
+    """A stuck call used to hold the owner for 30 seconds before its one safe retry."""
+    from hushh_mcp.runtime_providers import managed_text as managed
+
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
+
+    async def current():
+        return None
+
+    root = managed.one_chat_root_model(
+        managed.build_managed_text_model(scope="one_text_chat", require_current=current)
+    )
+    assert root.primary_seconds == 60
+    plain, search = request(), request()
+    search.config.tools = [types.Tool(google_search=types.GoogleSearch())]
+    assert root._first_attempt_seconds(plain) == 15
+    searching = root.model_copy(update={"allow_web_search": True})
+    assert searching._first_attempt_seconds(search) == 30
 
 
 @pytest.mark.parametrize("scope", ["drive_document_requests", "one_text_chat"])

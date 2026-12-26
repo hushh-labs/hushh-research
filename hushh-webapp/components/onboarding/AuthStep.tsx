@@ -9,6 +9,7 @@ import lightStyles from "./AuthStepLight.module.css";
 import { AuthService, type AuthResult } from "@/lib/services/auth-service";
 import { EmailSignInSection } from "@/components/onboarding/EmailSignInSection";
 import { InitialContactsOnboardingService } from "@/lib/services/initial-contacts-onboarding-service";
+import { hasEnterpriseSsoCallbackParams } from "@/lib/auth/enterprise-sso";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -23,14 +24,14 @@ import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { OneWelcomeArtwork } from "@/components/onboarding/OneWelcomeStory";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { isAndroid, isWeb } from "@/lib/capacitor/platform";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { AppleIcon, GoogleIcon } from "@/lib/morphy-ux/social-icons";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { Icon } from "@hushh/morphy/ui";
+import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
 import { EnterpriseSsoSection } from "@/components/onboarding/EnterpriseSsoSection";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
@@ -160,15 +161,27 @@ async function signInFailureMessage(error: unknown): Promise<string> {
   }
 }
 
+/** Workspace names a signed-out link may open, keyed by route path. */
+const SIGN_IN_DESTINATION_LABELS: Readonly<Record<string, string>> = {
+  [ROUTES.ONE_FILES]: "Files",
+};
+
+function signInDestinationLabel(redirectPath: string): string | null {
+  const path = redirectPath.split(/[?#]/, 1)[0] ?? "";
+  return SIGN_IN_DESTINATION_LABELS[path] ?? null;
+}
+
 export function AuthStep({
   redirectPath,
+  browserHandoff,
 }: {
+  browserHandoff?: React.ReactElement | null;
   redirectPath: string;
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
   const [findInitialContacts, setFindInitialContacts] = useState(true);
-  const initialContactsEnabled = AuthService.canRequestInitialGoogleContacts();
+  const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
   const router = useRouter();
   const {
@@ -224,6 +237,9 @@ export function AuthStep({
     nativeTestConfig.enabled &&
     nativeTestConfig.expectedRoute === ROUTES.ONE_SETUP_FINANCE &&
     redirectPath === ROUTES.ONE_SETUP_FINANCE;
+  // A signed-out link into a private workspace says where it leads, so the
+  // person knows this sign-in opens Files rather than a generic One screen.
+  const signInDestination = signInDestinationLabel(redirectPath);
   const growthJourney = useMemo(
     () => resolveGrowthJourneyForPath(redirectPath),
     [redirectPath],
@@ -238,10 +254,10 @@ export function AuthStep({
   }, []);
 
   useEffect(() => {
-    if (isWeb()) {
+    if (isWeb() && !browserHandoff) {
       void preloadGoogleSignupAuth().catch(() => undefined);
     }
-  }, []);
+  }, [browserHandoff]);
 
   useEffect(() => () => providerAbortRef.current?.abort(), []);
 
@@ -721,6 +737,12 @@ export function AuthStep({
         directiveId?: string | null;
       },
     ) => {
+      if (browserHandoff) {
+        return Promise.resolve({
+          status: "blocked" as const,
+          summary: "Open this page in your browser to use that sign-in option.",
+        });
+      }
       const active = providerAttemptRef.current;
       if (emailExpanded || emailBusyRef.current || (active && active.phase !== "attention_required")) {
         return Promise.resolve({
@@ -845,6 +867,7 @@ export function AuthStep({
     [
       initialContactsEnabled,
       findInitialContacts,
+      browserHandoff,
       emailExpanded,
       finishAuthentication,
       publishProviderAttempt,
@@ -861,6 +884,12 @@ export function AuthStep({
   );
   useLocalOnboardingActionHandler("auth.sign_in_apple", (_slots, context) =>
     handleProviderLogin("apple", {
+      initiator: "voice_confirmation",
+      directiveId: context?.directiveId ?? null,
+    }),
+  );
+  useLocalOnboardingActionHandler("auth.sign_in_microsoft", (_slots, context) =>
+    handleProviderLogin("microsoft", {
       initiator: "voice_confirmation",
       directiveId: context?.directiveId ?? null,
     }),
@@ -885,14 +914,16 @@ export function AuthStep({
     };
   });
 
+  // Microsoft sign-in has no native bridge, so phones neither show nor offer it.
+  const microsoftOffered = isWeb();
   usePublishVoiceSurfaceMetadata(
     {
       screenId: "login",
       title: "Sign in to One",
       purpose:
-        "This is the sign-in screen. Help the person sign in with Apple or Google so they can open their private vault. Terms and Privacy Policy open as their own pages.",
+        `This is the sign-in screen. Help the person sign in with ${microsoftOffered ? "Apple, Google or Microsoft" : "Apple or Google"} so they can open their private vault. Terms and Privacy Policy open as their own pages.`,
       actions: [
-        ...(!providerBusy && !emailExpanded
+        ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth.sign_in_google",
@@ -906,6 +937,16 @@ export function AuthStep({
                 label: "Continue with Apple",
                 purpose: "Open the Apple sign-in popup.",
               },
+              ...(microsoftOffered
+                ? [
+                    {
+                      id: "auth.sign_in_microsoft",
+                      actionId: "auth.sign_in_microsoft",
+                      label: "Continue with Microsoft",
+                      purpose: "Open the Microsoft sign-in popup.",
+                    },
+                  ]
+                : []),
             ]
           : []),
         {
@@ -933,7 +974,7 @@ export function AuthStep({
           : []),
       ],
       controls: [
-        ...(!providerBusy && !emailExpanded
+        ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth_google",
@@ -949,6 +990,17 @@ export function AuthStep({
                 actionId: "auth.sign_in_apple",
                 role: "button",
               },
+              ...(microsoftOffered
+                ? [
+                    {
+                      id: "auth_microsoft",
+                      label: "Continue with Microsoft",
+                      purpose: "Open the Microsoft sign-in popup.",
+                      actionId: "auth.sign_in_microsoft",
+                      role: "button",
+                    },
+                  ]
+                : []),
             ]
           : []),
         {
@@ -1003,6 +1055,8 @@ export function AuthStep({
     );
   }
 
+  // An existing SSO return still owns its single-use callback and URL cleanup.
+  const showSso = !browserHandoff || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search));
   const authOptions = isAndroid()
     ? [
         {
@@ -1035,7 +1089,7 @@ export function AuthStep({
 
   const showReviewer = shouldAutoAuthenticateReviewer(nativeTestConfig) && nativeReviewerVisible;
 
-  if (isWeb()) {
+  if (microsoftOffered) {
     authOptions.push({
       id: "microsoft", label: "Continue with Microsoft",
       icon: <span aria-hidden="true" className={cn("grid size-6 grid-cols-2 gap-[2px]", lightStyles.microsoftProviderIcon)}>
@@ -1116,6 +1170,14 @@ export function AuthStep({
                 Welcome to One
                 <span className="text-[#387BF5]">.</span>
               </h1>
+              {signInDestination ? (
+                <p
+                  data-testid="auth-sign-in-destination"
+                  className="mt-2 text-sm text-[color:var(--app-secondary-label)]"
+                >
+                  Sign in to open {signInDestination}.
+                </p>
+              ) : null}
             </div>
 
             <div className={cn("relative mx-auto w-full max-w-[344px] space-y-3.5", lightStyles.actions)}>
@@ -1144,7 +1206,7 @@ export function AuthStep({
                     sign-in option securely.
                   </p>
                 ) : null}
-                {!emailExpanded && authOptions.map((option) => (
+                {!emailExpanded && (browserHandoff ?? authOptions.map((option) => (
                   <AuthProviderButton
                     key={option.id}
                     label={option.label}
@@ -1153,14 +1215,14 @@ export function AuthStep({
                       void option.onClick();
                     }}
                     disabled={providerBusy}
-                    voiceControlId={option.id === "microsoft" ? undefined : `auth_${option.id}`}
+                    voiceControlId={`auth_${option.id}`}
                     className={cn(
                       option.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
                       lightStyles.providerButton,
                     )}
                   />
-                ))}
-                {!emailExpanded ? <EnterpriseSsoSection
+                )))}
+                {!emailExpanded && showSso ? <EnterpriseSsoSection
                   redirectPath={redirectPath}
                   disabled={providerBusy}
                 /> : null}

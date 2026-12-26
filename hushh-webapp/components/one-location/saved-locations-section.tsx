@@ -1,24 +1,40 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { NativeLocationLayer } from "./redesign/native-location-workspace";
 import { SavedLocationCategoryIcon, savedLocationCategoryPresentation } from "./saved-location-category-icon";
 import { checkedInPlaceCategory, type CheckedInPlaceCategory } from "@/lib/one-location/nearby-places";
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ChevronRight,
   Loader2,
+  MapPin,
   Pencil,
   RefreshCw,
+  Send,
   ShieldCheck,
   Star,
   Trash2,
 } from "@/components/icons";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { ROUTES } from "@/lib/navigation/routes";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { SaveLocationModal } from "@/components/one-location/onboarding/save-location-modal";
 import type { PickedLocation } from "@/components/one-location/onboarding/location-picker-map";
+import { LocationPermissionRecoveryCard } from "./location-permission-recovery-card";
 import { SectionLabel } from "@/components/app-ui/typography";
+import { FRESH_FIX_MAX_AGE_MS, isLocationPermissionDeniedError, isUsableFixAge } from "@/lib/one-location/location-readiness";
 import { GOOGLE_MAPS_RENDERER_CONSENT_VERSION } from "@/lib/one-location/map-renderer-consent";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { useAuth } from "@/lib/firebase/auth-context";
@@ -49,6 +65,7 @@ import {
   readOneLocationControlState,
   updateOneLocationControlState,
 } from "@/lib/one-location/location-control-state";
+import { LocationBus } from "@/lib/one-location/location-bus";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
@@ -64,7 +81,51 @@ type SavedLocationsSession = {
 };
 const EMPTY_SAVED_LOCATIONS: SavedLocation[] = [];
 
-export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { nativeActive?: boolean; onNativeBack?: () => void } = {}) {
+export type SavedLocationInitialDraft = {
+  label?: string;
+  latitude?: number;
+  longitude?: number;
+};
+
+export function draftCategoryForLabel(label?: string): { category: SavedLocationCategory; label: string } {
+  const trimmed = (label ?? "").trim();
+  const normalized = trimmed.toLowerCase();
+  if (normalized === "home" || normalized === "my home") return { category: "home", label: "Home" };
+  if (normalized === "work" || normalized === "my work") return { category: "work", label: "Work" };
+  return { category: "other", label: trimmed };
+}
+
+export function saveLocationFailureMessage(error: unknown): string {
+  if (error instanceof DuplicateSavedLocationError) {
+    return error.message;
+  }
+  const raw = error instanceof Error ? error.message.trim() : "";
+  if (/vault|unlock|passphrase|key/i.test(raw)) {
+    return "Unlock your vault to save this place.";
+  }
+  if (/network|fetch|timeout|offline|abort/i.test(raw)) {
+    return "Could not reach your vault to save this place. Check your connection and try again.";
+  }
+  if (/address|coordinate|latitude|longitude|label/i.test(raw) && raw.length <= 140) {
+    return raw;
+  }
+  return "Could not save this location. Please try again.";
+}
+
+export function SavedLocationsSection({
+  nativeActive = false,
+  onNativeBack,
+  initialPlaceDraft,
+  initialDeletePlaceLabel,
+  deleteWithoutAsking = false,
+}: {
+  nativeActive?: boolean;
+  onNativeBack?: () => void;
+  initialPlaceDraft?: SavedLocationInitialDraft;
+  initialDeletePlaceLabel?: string;
+  /** The owner asked One to delete this place. It still asks unless exactly one place has that name. */
+  deleteWithoutAsking?: boolean;
+} = {}) {
   const [nativePage, setNativePage] = useState(0);
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
@@ -112,11 +173,18 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
   const [saveLocationAddressLoading, setSaveLocationAddressLoading] =
     useState(false);
   const [saveLocationSaving, setSaveLocationSaving] = useState(false);
+  const [saveLocationError, setSaveLocationError] = useState<string | null>(null);
+  const [locationBlocked, setLocationBlocked] = useState(false);
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   // When set, the modal is editing an existing saved place (Settings edit flow)
   // instead of adding a new one. Holds the id + pre-fill values for the modal.
   const [editingLocation, setEditingLocation] = useState<SavedLocation | null>(
     null,
   );
+  const handleRemoveRef = useRef<(id: string) => Promise<void>>(async () => undefined);
+  const [pendingDeleteLocation, setPendingDeleteLocation] =
+    useState<SavedLocation | null>(null);
+  const consumedDeleteLabelRef = useRef<string | null>(null);
   const [rendererDisclosureAccepted, setRendererDisclosureAccepted] =
     useState(false);
   // A chat offer ("Add as Home in Location") hands its category and name over
@@ -132,6 +200,7 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
   const addressResolutionIdRef = useRef(0);
   const reloadRequestIdRef = useRef(0);
   const pkmRevisionMountedRef = useRef(false);
+  const consumedPlaceDraftRef = useRef<string | null>(null);
   const reconcileTaskRef = useRef<Promise<void> | null>(null);
   const reconcileQueuedRef = useRef(false);
 
@@ -143,12 +212,15 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
     setLoadError(null);
     setExpandedId(null);
     setEditingLocation(null);
+    setPendingDeleteLocation(null);
     setOfferPrefill(null);
     setSaveLocationModalOpen(false);
     setSaveLocationPoint(null);
     setSaveLocationAddress(null);
     setSaveLocationAddressLoading(false);
     setSaveLocationSaving(false);
+    setSaveLocationError(null);
+    setLocationBlocked(false);
     setCapturing(false);
     setRemovingId(null);
     setFavoritingId(null);
@@ -377,6 +449,14 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
     rendererDisclosureAccepted, userId, vaultKey, vaultOwnerToken]);
 
   useEffect(() => {
+    if (!expandedId) return;
+    rowRefs.current[expandedId]?.scrollIntoView?.({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  }, [expandedId]);
+
+  useEffect(() => {
     if (!locationControl.paused) return;
     captureRequestIdRef.current += 1;
     addressResolutionIdRef.current += 1;
@@ -401,16 +481,32 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
 
     addressResolutionIdRef.current += 1;
     setCapturing(true);
+    setSaveLocationError(null);
     const captureRequestId = captureRequestIdRef.current + 1;
     captureRequestIdRef.current = captureRequestId;
     const session = { userId, vaultKey, vaultOwnerToken };
     try {
-      // Saving a place records where the user is standing right now — a fix
-      // from the last few seconds says the same thing and costs nothing.
-      const point = await OneLocationService.captureCurrentPosition({
-        fresh: true,
-        requireMeasurement: true,
-      });
+      // Reuse the already-captured fresh position when available so Settings ->
+      // Add place opens immediately instead of hanging on a desktop GPS timeout.
+      const busState = LocationBus.getState();
+      const alreadyCaptured: PlainLocationPoint | null =
+        busState.permission !== "denied" &&
+        busState.snapshot &&
+        isUsableFixAge(busState.snapshot.capturedAt, FRESH_FIX_MAX_AGE_MS)
+          ? {
+              latitude: busState.snapshot.latitude,
+              longitude: busState.snapshot.longitude,
+              accuracyM: busState.snapshot.accuracyM ?? null,
+              capturedAt: busState.snapshot.capturedAt,
+              sourcePlatform: busState.snapshot.sourcePlatform ?? "web",
+            }
+          : null;
+      const point =
+        alreadyCaptured ??
+        (await OneLocationService.captureCurrentPosition({
+          fresh: false,
+          fastNetworkFallback: true,
+        }));
       if (
         captureRequestIdRef.current !== captureRequestId ||
         !isCurrentVaultSession(session) ||
@@ -418,6 +514,7 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
       ) {
         return;
       }
+      setLocationBlocked(false);
       // A successful explicit acquisition uses the same per-owner switch
       // state as the hub. A later pause was rejected by the guards above.
       updateOneLocationControlState(userId, (current) => ({
@@ -466,14 +563,24 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
           setSaveLocationAddressLoading(false);
         }
       }
-    } catch {
+    } catch (error) {
       if (
         captureRequestIdRef.current !== captureRequestId ||
         !isCurrentVaultSession(session)
       ) {
         return;
       }
-      toast.error("Check location permission and try again.", { className: connectTypography.toast });
+      if (isLocationPermissionDeniedError(error)) {
+        setLocationBlocked(true);
+        return;
+      }
+      // On non-denial GPS/network capture failures (e.g. desktop timeout), fall
+      // back to opening the modal in manual place-search mode instead of failing
+      // silently so the user can still search and save a place.
+      setSaveLocationPoint(null);
+      setSaveLocationAddress(null);
+      setSaveLocationAddressLoading(false);
+      setSaveLocationModalOpen(true);
     } finally {
       if (
         captureRequestIdRef.current === captureRequestId &&
@@ -491,6 +598,57 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
     vaultOwnerToken,
   ]);
 
+  const searchSavedPlaces = useCallback(
+    async (input: string) => {
+      if (!vaultOwnerToken) {
+        throw new Error("Vault owner token required.");
+      }
+      return OneLocationService.placesAutocomplete({
+        vaultOwnerToken,
+        input,
+      });
+    },
+    [vaultOwnerToken],
+  );
+
+  const selectSavedPlace = useCallback(
+    async (placeId: string) => {
+      if (!vaultOwnerToken) {
+        throw new Error("Vault owner token required.");
+      }
+      const place = await OneLocationService.placeDetails({
+        vaultOwnerToken,
+        placeId,
+      });
+      if (
+        !Number.isFinite(place.latitude) ||
+        !Number.isFinite(place.longitude) ||
+        place.latitude < -90 ||
+        place.latitude > 90 ||
+        place.longitude < -180 ||
+        place.longitude > 180
+      ) {
+        throw new Error("The selected place did not return valid coordinates.");
+      }
+      const label = place.label.trim();
+      if (!label) {
+        throw new Error("The selected place did not return an address.");
+      }
+      addressResolutionIdRef.current += 1;
+      const selectedPoint: PlainLocationPoint = {
+        latitude: place.latitude,
+        longitude: place.longitude,
+        accuracyM: null,
+        capturedAt: new Date().toISOString(),
+        sourcePlatform: "web",
+      };
+      setSaveLocationPoint(selectedPoint);
+      setSaveLocationAddress(label);
+      setSaveLocationAddressLoading(false);
+    },
+    [vaultOwnerToken],
+  );
+
   useEffect(() => {
     if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen) return;
     const staged = takeReservedOfferPrefill({
@@ -504,6 +662,107 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
     void handleAdd();
   }, [capturing, handleAdd, hasVaultAccess, saveLocationModalOpen, userId]);
 
+  useEffect(() => {
+    if (!userId || !hasVaultAccess || !initialDeletePlaceLabel?.trim()) return;
+    if (loadedUserId !== userId || loading) return;
+    const rawTarget = initialDeletePlaceLabel.trim();
+    const deleteKey = `${userId}:${rawTarget.toLocaleLowerCase()}`;
+    if (consumedDeleteLabelRef.current === deleteKey) return;
+    consumedDeleteLabelRef.current = deleteKey;
+    const norm = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+    const needle = norm(rawTarget);
+    const hit = locations.find(
+      (loc) =>
+        norm(loc.placeName || loc.label) === needle ||
+        norm(loc.label) === needle ||
+        norm(loc.placeName || loc.label).includes(needle),
+    );
+    const named = locations.filter(
+      (loc) => norm(loc.placeName || loc.label) === needle || norm(loc.label) === needle,
+    );
+    if (deleteWithoutAsking && named.length === 1) {
+      void handleRemoveRef.current(named[0]!.id);
+    } else if (hit) {
+      setExpandedId(hit.id);
+      setPendingDeleteLocation(hit);
+    } else {
+      toast.info(`No saved place named “${rawTarget}” was found.`);
+    }
+  }, [deleteWithoutAsking, hasVaultAccess, initialDeletePlaceLabel, loadedUserId, loading, locations, userId]);
+
+  useEffect(() => {
+    if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft) return;
+    const hasCoords =
+      typeof initialPlaceDraft.latitude === "number" &&
+      Number.isFinite(initialPlaceDraft.latitude) &&
+      typeof initialPlaceDraft.longitude === "number" &&
+      Number.isFinite(initialPlaceDraft.longitude);
+    const hasLabel = Boolean(initialPlaceDraft.label?.trim());
+    if (!hasCoords && !hasLabel) return;
+    const draftKey = JSON.stringify([
+      userId,
+      initialPlaceDraft.label ?? "",
+      hasCoords ? initialPlaceDraft.latitude : null,
+      hasCoords ? initialPlaceDraft.longitude : null,
+    ]);
+    if (consumedPlaceDraftRef.current === draftKey) return;
+    consumedPlaceDraftRef.current = draftKey;
+    const prefill = draftCategoryForLabel(initialPlaceDraft.label);
+    setEditingLocation(null);
+    if (hasLabel) {
+      setOfferPrefill(prefill);
+    }
+    if (!hasCoords) {
+      void handleAdd();
+      return;
+    }
+    const point: PlainLocationPoint = {
+      latitude: initialPlaceDraft.latitude!,
+      longitude: initialPlaceDraft.longitude!,
+      accuracyM: 10,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web",
+    };
+    const session = { userId, vaultKey, vaultOwnerToken };
+    const addressResolutionId = addressResolutionIdRef.current + 1;
+    addressResolutionIdRef.current = addressResolutionId;
+    setSaveLocationPoint(point);
+    setSaveLocationAddress(null);
+    setSaveLocationAddressLoading(true);
+    setSaveLocationModalOpen(true);
+    void OneLocationService.reverseGeocode({
+      vaultOwnerToken,
+      lat: point.latitude,
+      lng: point.longitude,
+    })
+      .then((place) => {
+        if (
+          addressResolutionIdRef.current !== addressResolutionId ||
+          !isCurrentVaultSession(session)
+        ) {
+          return;
+        }
+        setSaveLocationAddress((place.formattedAddress || place.name || "").trim() || null);
+      })
+      .catch(() => {
+        if (
+          addressResolutionIdRef.current !== addressResolutionId ||
+          !isCurrentVaultSession(session)
+        ) {
+          return;
+        }
+        setSaveLocationAddress(null);
+      })
+      .finally(() => {
+        if (
+          addressResolutionIdRef.current === addressResolutionId &&
+          isCurrentVaultSession(session)
+        ) {
+          setSaveLocationAddressLoading(false);
+        }
+      });
+  }, [handleAdd, hasVaultAccess, initialPlaceDraft, isCurrentVaultSession, userId, vaultKey, vaultOwnerToken]);
+
   const handleSave = useCallback(
     async (
       category: SavedLocationCategory,
@@ -511,8 +770,11 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
       details?: SavedLocationAddressDetails,
       addressLine?: string | null,
     ) => {
+      setSaveLocationError(null);
       if (!userId || !vaultKey || !vaultOwnerToken || !saveLocationPoint) {
-        toast.error("Unlock your vault and capture the location again.", { className: connectTypography.toast });
+        const message = "Unlock your vault and capture the location again.";
+        setSaveLocationError(message);
+        toast.error(message, { className: connectTypography.toast });
         return;
       }
 
@@ -539,7 +801,9 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
         saveLocationPoint,
       );
       if (duplicate) {
-        toast.error(duplicateSavedLocationMessage(duplicate), { className: connectTypography.toast });
+        const message = duplicateSavedLocationMessage(duplicate);
+        setSaveLocationError(message);
+        toast.error(message, { className: connectTypography.toast });
         return;
       }
 
@@ -593,16 +857,16 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
         setSaveLocationPoint(null);
         setEditingLocation(null);
         setOfferPrefill(null);
+        setSaveLocationError(null);
         toast.success(
           editing ? "Location updated." : "Location saved securely.", { className: connectTypography.toast },
         );
       } catch (error) {
         if (!isCurrentVaultSession(session)) return;
-        toast.error(
-          error instanceof DuplicateSavedLocationError
-            ? error.message
-            : "Could not save this location. Please try again.", { className: connectTypography.toast },
-        );
+        console.error("[SavedLocationsSection] Save place failed:", error);
+        const message = saveLocationFailureMessage(error);
+        setSaveLocationError(message);
+        toast.error(message, { className: connectTypography.toast });
       } finally {
         if (isCurrentVaultSession(session)) {
           setSaveLocationSaving(false);
@@ -631,6 +895,7 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
       addressResolutionIdRef.current += 1;
       captureRequestIdRef.current += 1;
       setEditingLocation(location);
+      setSaveLocationError(null);
       setSaveLocationPoint({
         latitude: location.latitude,
         longitude: location.longitude,
@@ -673,6 +938,7 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
     },
     [isCurrentVaultSession, removingId, userId, vaultKey, vaultOwnerToken],
   );
+  useEffect(() => { handleRemoveRef.current = handleRemove; }, [handleRemove]);
 
   const handleFavorite = async (location: SavedLocation) => {
     if (!hasVaultAccess || !userId || !vaultKey || !vaultOwnerToken || favoritingId) return;
@@ -840,8 +1106,10 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
         ...(expandedId === location.id ? [
           { key: `${location.id}:date`, label: "Saved", detail: new Date(location.checkedInAt || location.savedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) },
           ...(!location.address && (resolvedAddresses[location.id] === null || (!address && !finding)) ? [{ key: `${location.id}:repair`, label: "Find address", enabled: repairingId === null, pending: repairingId === location.id, run: () => handleRepairAddress(location) }] : []),
+          { key: `${location.id}:check-in`, label: "Check in", enabled: removingId === null, run: () => { if (typeof window !== "undefined") window.location.assign(new URL(ROUTES.ONE_LOCATION_CHECK_IN, window.location.origin).toString()); } },
+          { key: `${location.id}:share`, label: "Share", enabled: removingId === null, run: () => { if (typeof window !== "undefined") window.location.assign(new URL(`${ROUTES.ONE_LOCATION}?action=share`, window.location.origin).toString()); } },
           checkedIn ? { key: `${location.id}:favorite`, label: "Add to favorites", enabled: favoritingId === null && removingId === null, pending: favoritingId === location.id, run: () => handleFavorite(location) } : { key: `${location.id}:edit`, label: "Edit", enabled: removingId === null && repairingId === null && !capturing && !locationControl.paused, run: () => handleEditSavedLocation(location) },
-          { key: `${location.id}:remove`, label: "Remove", destructive: true, enabled: removingId === null && favoritingId === null, pending: removingId === location.id, run: () => handleRemove(location.id) },
+          { key: `${location.id}:remove`, label: "Remove", destructive: true, enabled: removingId === null && favoritingId === null, pending: removingId === location.id, run: () => setPendingDeleteLocation(location) },
         ] : []),
       ];
     }) })),
@@ -855,9 +1123,14 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
       <section
         aria-label="Saved Locations"
         aria-busy={loading}
-        className="w-full min-w-0 space-y-6"
+        className="w-full min-w-0 space-y-6 pb-24"
         data-testid="settings-saved-locations"
       >
+        <LocationPermissionRecoveryCard
+          blocked={locationBlocked}
+          busy={capturing}
+          onRetry={() => void handleAdd()}
+        />
         {hasVaultAccess && locations.length > 0 && loadError ? (
           <div role="status" className="flex min-w-0 items-center justify-between gap-3">
             <p
@@ -970,7 +1243,11 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
                   return (
                     <div
                       key={location.id}
+                      ref={(node) => {
+                        rowRefs.current[location.id] = node;
+                      }}
                       className={cn(
+                        "scroll-mb-28",
                         index > 0 && "border-t border-[color:var(--app-separator)]",
                       )}
                     >
@@ -1030,6 +1307,30 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
                               Find address
                             </button>
                           ) : null}
+                          <Link
+                            href={ROUTES.ONE_LOCATION_CHECK_IN}
+                            data-location-type-role="utility-action"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-transparent px-3 text-[color:var(--app-accent)] transition-colors hover:text-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2"
+                          >
+                            <MapPin
+                              className="h-[15px] w-[15px]"
+                              strokeWidth={2}
+                              aria-hidden
+                            />
+                            Check in
+                          </Link>
+                          <Link
+                            href={`${ROUTES.ONE_LOCATION}?action=share`}
+                            data-location-type-role="utility-action"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-transparent px-3 text-[color:var(--app-accent)] transition-colors hover:text-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2"
+                          >
+                            <Send
+                              className="h-[15px] w-[15px]"
+                              strokeWidth={2}
+                              aria-hidden
+                            />
+                            Share
+                          </Link>
                           {checkedIn ? (
                             <button
                               type="button"
@@ -1060,7 +1361,7 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
                           </button>}
                           <button
                             type="button"
-                            data-location-type-role="compact-action" onClick={() => void handleRemove(location.id)}
+                            data-location-type-role="compact-action" onClick={() => setPendingDeleteLocation(location)}
                             disabled={removingId !== null || favoritingId !== null}
                             className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-transparent px-3 text-[color:var(--app-destructive)] transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:opacity-45"
                           >
@@ -1094,6 +1395,10 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
         address={saveLocationAddress}
         loadingAddress={saveLocationAddressLoading}
         saving={saveLocationSaving}
+        saveError={saveLocationError}
+        onClearSaveError={() => setSaveLocationError(null)}
+        onSearchPlaces={vaultOwnerToken ? searchSavedPlaces : undefined}
+        onSelectPlace={vaultOwnerToken ? selectSavedPlace : undefined}
         mapInitial={
           saveLocationPoint
             ? {
@@ -1118,11 +1423,9 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
         }
 
         initialCustomLabel={
-          editingLocation?.category === "other"
+          editingLocation
             ? editingLocation.placeName || editingLocation.label
-            : !editingLocation && offerPrefill?.category === "other"
-              ? offerPrefill.label
-              : null
+            : offerPrefill?.label || null
         }
         // What the person actually typed last time. This used to hand back an
         // empty houseOrFlat on every edit, which the modal required before it
@@ -1149,10 +1452,41 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
           setSaveLocationPoint(null);
           setSaveLocationAddress(null);
           setSaveLocationAddressLoading(false);
+          setSaveLocationError(null);
           setEditingLocation(null);
           setOfferPrefill(null);
         }}
       />
+      <AlertDialog
+        open={Boolean(pendingDeleteLocation)}
+        onOpenChange={(open) => {
+          if (!open && removingId === null) setPendingDeleteLocation(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete saved place?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDeleteLocation
+                ? `Remove “${pendingDeleteLocation.placeName || pendingDeleteLocation.label}” from your saved places? This cannot be undone.`
+                : "Remove this saved place?"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removingId !== null}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removingId !== null}
+              onClick={() => {
+                const target = pendingDeleteLocation;
+                setPendingDeleteLocation(null);
+                if (target) void handleRemove(target.id);
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </></NativeLocationLayer>
   );
 }

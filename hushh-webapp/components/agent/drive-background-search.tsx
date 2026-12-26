@@ -1,12 +1,13 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
-import { Button } from "@/lib/morphy-ux/button";
-import { Card } from "@/lib/morphy-ux/card";
+import { Button } from "@hushh/morphy/ui/button";
+import { Card } from "@hushh/morphy/ui/card";
 import { ArrowLeft, ChevronDown, ChevronRight, X } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { NativeFeaturePage } from "@/components/app-ui/native-feature-page";
@@ -51,7 +52,7 @@ function failure(cause: unknown): string {
 export function DriveBulkShareCard({ searchJobId, clientRequestId }: { searchJobId: string; clientRequestId: string }) {
   const { userId } = useAuth();
   const { isVaultUnlocked, getVaultOwnerToken } = useVault();
-  if (!userId || !isVaultUnlocked) return <HelperText role="status">Unlock One to review Drive sharing.</HelperText>;
+  if (!userId || !isVaultUnlocked) return <HelperText role="status">{vaultUnlockPrompt("to review Drive sharing.")}</HelperText>;
   return <DriveBulkShareReview key={`${userId}:${searchJobId}:${snapshotVaultSessionEpoch()}`}
     searchJobId={searchJobId} clientRequestId={clientRequestId} autoPrepare getToken={getVaultOwnerToken} />;
 }

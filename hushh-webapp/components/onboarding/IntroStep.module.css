@@ -17,6 +17,13 @@
 }
 
 .shell[data-preview-step="1"] { padding: 0; }
+.shell[data-agent-one-intro-shell="true"] {
+  padding: 0;
+  color-scheme: only light;
+  background: #fdf9fa;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
 .stage { width: 100%; min-height: 100%; flex: 1; }
 .composition {
   display: grid;
@@ -111,6 +118,27 @@
 }
 .heading > span { display: block; overflow-wrap: break-word; }
 .footer { margin-top: 28px; }
+.signIn { color: var(--welcome-ink); min-height: 48px; }
+.referralCopy {
+  max-width: 26rem;
+  margin: 14px auto 0;
+  color: var(--welcome-muted);
+  font-size: 1rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.shell[data-referral] .footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+@container one-welcome (max-width: 799px) {
+  .shell[data-referral] .artboard {
+    width: min(100%, 400px, max(160px, calc((100svh - 345px) * .858369)));
+  }
+}
 .welcomeCta {
   display: inline-flex;
   align-items: center;
@@ -205,6 +233,8 @@
   .artboard { width: min(100%, 440px, max(300px, calc((100svh - 80px) * .858369))); }
   .visual { padding: 12px 0; }
   .content { text-align: left; padding: 0; }
+  .referralCopy { margin-inline: 0; }
+  .shell[data-referral] .footer { justify-content: flex-start; }
   .heading {
     margin: 0;
     max-width: 470px;

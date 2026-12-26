@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PortfolioOverview } from "@/components/kai/views/portfolio-overview";
-import { SectorAllocationChart } from "@/components/kai/charts/sector-allocation-chart";
-import { PortfolioAnalysis, PortfolioBriefing, SavedPortfolioBriefing } from "@/components/kai/views/portfolio-briefing";
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { PortfolioOverview } from "@/components/finance/views/portfolio-overview";
+import { SectorAllocationChart } from "@/components/finance/charts/sector-allocation-chart";
+import { PortfolioAnalysis, PortfolioBriefing, SavedPortfolioBriefing } from "@/components/finance/views/portfolio-briefing";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 
 afterEach(cleanup);
 

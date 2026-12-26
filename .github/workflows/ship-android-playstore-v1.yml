@@ -115,6 +115,10 @@ jobs:
       name: production
       deployment: false
     timeout-minutes: 50
+    outputs:
+      play_upload: ${{ steps.play_upload.outcome }}
+      version_name: ${{ steps.versioning.outputs.version_name }}
+      version_code: ${{ steps.versioning.outputs.next_version_code }}
 
     steps:
       - name: Require current-attempt deployment security
@@ -342,6 +346,16 @@ jobs:
           get() {
             gcloud secrets versions access latest --secret="$1" --project="${PROD_GCP_PROJECT_ID}" 2>/dev/null || true
           }
+          first_secret() {
+            local name val err; err="$(mktemp)"
+            for name in "$@"; do
+              if ! val="$(gcloud secrets versions access latest --secret="$name" --project="${PROD_GCP_PROJECT_ID}" 2>"$err")"; then
+                grep -q NOT_FOUND "$err" || { echo "Could not read GCP secret: $name."; cat "$err"; return 1; } >&2
+              fi
+              val="${val//[[:space:]]/}"
+              [ -z "$val" ] || { printf '%s' "$val"; return; }
+            done
+          }
           require() {
             local name="$1" val="$2"
             if [ -z "$val" ]; then
@@ -363,7 +377,7 @@ jobs:
           [ "$PROD_FB_PROJECT_ID" = "hushh-pda" ] || { echo "Production Firebase authority must preserve existing hushh-pda accounts." >&2; exit 1; }
           PROD_FB_APP_ID="$(get NEXT_PUBLIC_FIREBASE_APP_ID)";                   require NEXT_PUBLIC_FIREBASE_APP_ID "$PROD_FB_APP_ID"
           PROD_FB_STORAGE="$(get NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)";          require NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET "$PROD_FB_STORAGE"
-          PROD_FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
+          PROD_FB_MEASUREMENT="$(first_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
           PROD_FB_API_KEY="$(get NEXT_PUBLIC_FIREBASE_API_KEY)";                 require NEXT_PUBLIC_FIREBASE_API_KEY "$PROD_FB_API_KEY"
           PROD_FB_AUTH_DOMAIN="$(get NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN)";          require NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN "$PROD_FB_AUTH_DOMAIN"
           PROD_FB_SENDER="$(get NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)";       require NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$PROD_FB_SENDER"
@@ -500,12 +514,25 @@ jobs:
       - name: Materialize Android frontend contract
         shell: bash
         env:
+          ONE_MAIL_PROD_ENABLED: "${{ (vars.ONE_MAIL_PROD_ENABLED == '' || vars.ONE_MAIL_PROD_ENABLED == 'true' || vars.ONE_MAIL_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_CALENDAR_PROD_ENABLED: "${{ (vars.ONE_CALENDAR_PROD_ENABLED == '' || vars.ONE_CALENDAR_PROD_ENABLED == 'true' || vars.ONE_CALENDAR_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_MAIN_CHAT_LOCATION_PROD_ENABLED: "${{ (vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == 'true' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '1') && 'true' || 'false' }}"
           PUPPY_ONE_PRODUCTION_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
           PUPPY_ONE_UAT_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: |
           set -euo pipefail
           get() {
             gcloud secrets versions access latest --secret="$1" --project="${GCP_PROJECT_ID}" 2>/dev/null || true
+          }
+          first_secret() {
+            local name val err; err="$(mktemp)"
+            for name in "$@"; do
+              if ! val="$(gcloud secrets versions access latest --secret="$name" --project="${GCP_PROJECT_ID}" 2>"$err")"; then
+                grep -q NOT_FOUND "$err" || { echo "Could not read GCP secret: $name."; cat "$err"; return 1; } >&2
+              fi
+              val="${val//[[:space:]]/}"
+              [ -z "$val" ] || { printf '%s' "$val"; return; }
+            done
           }
           require() {
             local name="$1" val="$2"
@@ -532,6 +559,9 @@ jobs:
             GOOGLE_ANDROID_CONNECTOR="${PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
+            ONE_MAIL_ENABLED="${ONE_MAIL_PROD_ENABLED:-true}"
+            ONE_CALENDAR_ENABLED="${ONE_CALENDAR_PROD_ENABLED:-true}"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="${ONE_MAIN_CHAT_LOCATION_PROD_ENABLED:-true}"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_PRODUCTION_ENABLED:-0}"
             PASSKEY_RP_ID="one.hushh.ai"
           else
@@ -546,7 +576,7 @@ jobs:
             FB_SENDER="$(get NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)"; require NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$FB_SENDER"
             FB_APP_ID="$(get NEXT_PUBLIC_FIREBASE_APP_ID)";              require NEXT_PUBLIC_FIREBASE_APP_ID "$FB_APP_ID"
             FB_VAPID="$(get NEXT_PUBLIC_FIREBASE_VAPID_KEY)";            require NEXT_PUBLIC_FIREBASE_VAPID_KEY "$FB_VAPID"
-            FB_MEASUREMENT="$(get NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
+            FB_MEASUREMENT="$(first_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
             MAPS_BROWSER_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"; require NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
             MAPS_ANDROID_KEY="$(get NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY)"; require NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$MAPS_ANDROID_KEY"
             GOOGLE_ANDROID_CONNECTOR="$(get GOOGLE_ANDROID_CONNECTOR_CLIENT_ID)"
@@ -556,6 +586,9 @@ jobs:
             fi
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
+            ONE_MAIL_ENABLED="true"
+            ONE_CALENDAR_ENABLED="true"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="true"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_UAT_ENABLED:-0}"
             PASSKEY_RP_ID="uat.one.hushh.ai"
           fi
@@ -633,7 +666,9 @@ jobs:
           put NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
           put NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$MAPS_ANDROID_KEY"
           put NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED "true"
-          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "true"
+          put NEXT_PUBLIC_ONE_MAIL_ENABLED "$ONE_MAIL_ENABLED"
+          put NEXT_PUBLIC_ONE_CALENDAR_ENABLED "$ONE_CALENDAR_ENABLED"
+          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "$ONE_MAIN_CHAT_LOCATION_ENABLED"
           put NEXT_PUBLIC_OBSERVABILITY_ENABLED "true"
           put NEXT_PUBLIC_OBSERVABILITY_DEBUG "false"
           put NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE "1"
@@ -975,3 +1010,17 @@ jobs:
             fi
             printf -- '- **Play Console**: [Google Play Console Releases](https://play.google.com/console)\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: ship
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml
+    with:
+      play_track: ${{ needs.ship.outputs.play_upload == 'success' && inputs.track || '' }}
+      play_version: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_name || '' }}
+      play_version_code: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_code || '' }}

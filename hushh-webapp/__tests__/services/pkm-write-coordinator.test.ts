@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PkmMetadataReviewRequired } from "@/lib/personal-knowledge-model/manifest";
-import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
+import { applyStatementHoldingsEdit } from "@/lib/finance/brokerage/statement-holdings-edit";
 import { PkmStoreDomainError } from "@/lib/services/pkm-store-domain-error";
-import { getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
+import { getStatementPortfolio } from "@/lib/finance/brokerage/financial-sources";
 
 /* ---------- mocks (before any real imports) ---------- */
 

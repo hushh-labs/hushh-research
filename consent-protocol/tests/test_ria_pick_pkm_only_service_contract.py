@@ -6,7 +6,9 @@ import ast
 import asyncio
 from pathlib import Path
 
+from hushh_mcp.services import ria_iam_service
 from hushh_mcp.services.ria_iam_service import RIAIAMService
+from hushh_mcp.services.symbol_master_service import get_symbol_master_service
 
 _SERVICE_PATH = (
     Path(__file__).resolve().parents[1] / "hushh_mcp" / "services" / "ria_iam_service.py"
@@ -38,7 +40,21 @@ def test_ria_picks_service_has_no_legacy_upload_or_migration_runtime() -> None:
     assert "ria_pick_legacy_migration" not in source
 
 
-def test_ria_picks_parser_and_bootstrap_remain_pkm_only() -> None:
+class _OfflineSymbolMaster:
+    """The SEC ticker list is database-backed; keep this contract offline."""
+
+    def __init__(self) -> None:
+        self._real = get_symbol_master_service()
+
+    def normalize(self, value):
+        return self._real.normalize(value)
+
+    def get_ticker_metadata(self, ticker):
+        return {"title": "NVIDIA Corp", "tradable": True} if ticker == "NVDA" else None
+
+
+def test_ria_picks_parser_and_bootstrap_remain_pkm_only(monkeypatch) -> None:
+    monkeypatch.setattr(ria_iam_service, "get_symbol_master_service", _OfflineSymbolMaster)
     source = _SERVICE_PATH.read_text(encoding="utf-8")
 
     assert "async def parse_ria_pick_csv" in source

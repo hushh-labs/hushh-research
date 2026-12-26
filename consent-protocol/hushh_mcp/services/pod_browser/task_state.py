@@ -55,6 +55,15 @@ class BrowserTaskState:
     checkpoint_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     code: str | None = None
     summary: str | None = field(default=None, repr=False)
+    # Memory-only findings for One in the same owner, pod and conversation.
+    # Never checkpointed: the sealed log keeps only the owner card summary.
+    findings: str | None = field(default=None, repr=False)
+    findings_private: bool = False
+    findings_delivered: bool = False
+    # The owner typed into this browser: a sign-in, a code or their own words.
+    # Its pages may show private values from then on, for this whole browser.
+    owner_typed: bool = False
+    sources: tuple[str, ...] = field(default=(), repr=False)
     activity_receipt: dict | None = None
     review: BrowserReviewOffer | None = field(default=None, repr=False)
     closed: bool = False
@@ -107,6 +116,9 @@ class BrowserTaskState:
         """Joined browser is gone; retain no bearer closure, goal or private port."""
         if snapshot.phase != "completed":
             self.clear_captured_login()
+            self.findings = None
+        if self.control is not None:
+            self.sources = tuple(getattr(self.control, "visited_pages", ()))
         self.terminal, self.revision, self.summary = snapshot, snapshot.revision, snapshot.summary
         self.request = self.access = self.processing = self.consent = None
         self.sessions = self.authority = self.control = None

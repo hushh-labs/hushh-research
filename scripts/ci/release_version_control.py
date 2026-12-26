@@ -33,6 +33,9 @@ CANONICAL_RELEASE_TIMEZONE = "UTC"
 CANONICAL_VERSION_REL = "config/release-version.json"
 WEB_PACKAGE_JSON_REL = "hushh-webapp/package.json"
 WEB_PACKAGE_LOCK_REL = "hushh-webapp/package-lock.json"
+# The in-repo @hushh/morphy design-system package ships on the same release version.
+# Optional so refs that predate the package still verify.
+MORPHY_PACKAGE_JSON_REL = "hushh-webapp/packages/morphy/package.json"
 BACKEND_PYPROJECT_REL = "consent-protocol/pyproject.toml"
 BACKEND_UV_LOCK_REL = "consent-protocol/uv.lock"
 POD_RELEASE_JSON_REL = "deploy/pod-release.json"
@@ -251,7 +254,7 @@ def classify_ring_status(ring: dict[str, Any]) -> str:
     backend_sha = str(ring.get("backend_sha") or "")
     target_sha = str(ring.get("branch_sha") or "")
     if posture == "stage_dark":
-        if int(ring.get("warm_pods", 0)) == 0 and int(ring.get("public_traffic_percent", 0)) == 0:
+        if int(ring.get("warm_pods") or 0) == 0 and int(ring.get("public_traffic_percent") or 0) == 0:
             return "DARK_STAGE_COLD_READY"
         return "DARK_STAGE_WARM"
     if web_sha and backend_sha and web_sha != backend_sha:
@@ -265,6 +268,31 @@ def classify_ring_status(ring: dict[str, Any]) -> str:
     return "IN_SYNC"
 
 
+def _shown(value: Any) -> Any:
+    """Zero is a real reading. Only a missing one shows as n/a."""
+    return "n/a" if value is None else value
+
+
+def _runtime_lines(rings: list[dict[str, Any]]) -> list[str]:
+    """Agent image, model and payment mode per ring. Omitted until a sync records one."""
+    keys = ("pod_image", "text_model", "payment_modes")
+    if not any(ring.get(key) for ring in rings for key in keys):
+        return []
+    lines = [
+        "",
+        "| Ring | Private Agent Image | Text Model | Payment Modes |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+    for ring in rings:
+        modes = ring.get("payment_modes") or {}
+        shown = ", ".join(f"`{name}={mode}`" for name, mode in sorted(modes.items())) or "`n/a`"
+        lines.append(
+            f"| **{ring.get('name', 'Unknown')}** | `{_shown(ring.get('pod_image'))}` | "
+            f"`{_shown(ring.get('text_model'))}` | {shown} |"
+        )
+    return lines
+
+
 def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
     """Render the human-first Pinned GitHub Release Control Center body + embedded JSON snapshot."""
     updated_at = snapshot.get("updated_at") or dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -273,6 +301,17 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
     stores: list[dict[str, Any]] = snapshot.get("mobile_stores", [])
     plans: list[dict[str, Any]] = snapshot.get("active_plans", [])
     rehearsal: dict[str, Any] = snapshot.get("production_rehearsal", {})
+    operator_notice = str(snapshot.get("operator_notice") or "").strip()
+    notice_lines = (
+        operator_notice.splitlines()
+        if operator_notice
+        else [
+            "> [!IMPORTANT]",
+            "> **Immutable Bundle & Dark-Stage Contract:** Cutting `vYY.M.N` freezes one signed bundle across Web, "
+            "Backend, and Private Pods. Live Production promotes strictly by verified bundle pointer, while Cold Dark "
+            "Stage (`stage.one.hussh.ai`) holds `0%` public traffic and `0` idle warm pods until cutover approval.",
+        ]
+    )
 
     lines = [
         "# Hussh Release Control Center",
@@ -282,10 +321,7 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
         f"**Live Metrics View:** [metrics.hussh.si/releases](https://metrics.hussh.si/releases) · "
         f"**Active Board:** [Hussh Action Items (Project 79)](https://github.com/orgs/hushh-labs/projects/79)",
         "",
-        "> [!IMPORTANT]",
-        "> **Immutable Bundle & Dark-Stage Contract:** Cutting `vYY.M.N` freezes one signed bundle across Web, "
-        "Backend, and Private Pods. Live Production promotes strictly by verified bundle pointer, while Cold Dark "
-        "Stage (`stage.one.hussh.ai`) holds `0%` public traffic and `0` idle warm pods until cutover approval.",
+        *notice_lines,
         "",
         "## 1. Live Environment Ring Matrix",
         "",
@@ -297,8 +333,9 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
         lines.append(
             f"| **{ring.get('name', 'Unknown')}** | `{ring.get('version', 'n/a')}` | `{status}` | "
             f"`{ring.get('web_revision', 'n/a')}` | `{ring.get('backend_revision', 'n/a')}` | "
-            f"`{ring.get('warm_pods', 'n/a')}` | `v{ring.get('db_schema', 'n/a')}` |"
+            f"`{_shown(ring.get('warm_pods'))}` | `v{ring.get('db_schema', 'n/a')}` |"
         )
+    lines.extend(_runtime_lines(rings))
 
     lines.extend(
         [
@@ -584,6 +621,16 @@ def evaluate_surface_version_texts(texts: dict[str, str | None]) -> dict[str, An
                     f"{IOS_PBXPROJ_REL} target '{bid}' MARKETING_VERSION '{ver}' != canonical '{expected_version}'"
                 )
 
+    # 4b. @hushh/morphy workspace package (optional surface)
+    morphy_raw = texts.get(MORPHY_PACKAGE_JSON_REL)
+    if morphy_raw is not None:
+        morphy_version = str(json.loads(morphy_raw).get("version") or "")
+        surfaces["morphy"] = {"path": MORPHY_PACKAGE_JSON_REL, "version": morphy_version}
+        if morphy_version != expected_version:
+            errors.append(
+                f"{MORPHY_PACKAGE_JSON_REL} version '{morphy_version}' != canonical '{expected_version}'"
+            )
+
     # 5. Android build.gradle (versionName + deterministic YYMMNNNNR versionCode)
     gradle_raw = texts.get(ANDROID_BUILD_GRADLE_REL)
     if gradle_raw is None:
@@ -624,6 +671,7 @@ def verify_version_parity(repo_root: Path) -> dict[str, Any]:
         CANONICAL_VERSION_REL,
         WEB_PACKAGE_JSON_REL,
         WEB_PACKAGE_LOCK_REL,
+        MORPHY_PACKAGE_JSON_REL,
         BACKEND_PYPROJECT_REL,
         BACKEND_UV_LOCK_REL,
         POD_RELEASE_JSON_REL,
@@ -639,6 +687,7 @@ def verify_version_parity_at_ref(repo_root: Path, git_ref: str) -> dict[str, Any
         CANONICAL_VERSION_REL,
         WEB_PACKAGE_JSON_REL,
         WEB_PACKAGE_LOCK_REL,
+        MORPHY_PACKAGE_JSON_REL,
         BACKEND_PYPROJECT_REL,
         BACKEND_UV_LOCK_REL,
         POD_RELEASE_JSON_REL,
@@ -702,6 +751,15 @@ def sync_versions(
         pkg_re = re.compile(r'("name"\s*:\s*"hushh-webapp"\s*,\s*\n\s*"version"\s*:\s*")([^"]+)(")')
         web_pkg_path.write_text(
             _replace_once(pkg_re, rf"\g<1>{new_version}\g<3>", web_pkg_path.read_text(encoding="utf-8"), WEB_PACKAGE_JSON_REL),
+            encoding="utf-8",
+        )
+
+    # 1b. @hushh/morphy package.json
+    morphy_pkg_path = repo_root / MORPHY_PACKAGE_JSON_REL
+    if morphy_pkg_path.is_file():
+        morphy_re = re.compile(r'("name"\s*:\s*"@hushh/morphy"\s*,\s*\n\s*"version"\s*:\s*")([^"]+)(")')
+        morphy_pkg_path.write_text(
+            _replace_once(morphy_re, rf"\g<1>{new_version}\g<3>", morphy_pkg_path.read_text(encoding="utf-8"), MORPHY_PACKAGE_JSON_REL),
             encoding="utf-8",
         )
 

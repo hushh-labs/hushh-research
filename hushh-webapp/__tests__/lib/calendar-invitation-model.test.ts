@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareDay, formatList, intervalOf, invitationGuidance, invitationStatus, occursOnDay, organizerFirstName, overlapMinutes,
+  compareDay, formatList, friendlyName, intervalOf, invitationGuidance, invitationStatus, occursOnDay, organizerFirstName, overlapMinutes,
   type InvitationCheck, type InvitationHold,
 } from "@/lib/calendar/calendar-invitation-model";
 
@@ -97,5 +97,14 @@ describe("the invitation decision", () => {
     expect(formatList(["A", "B", "C"])).toBe("A, B and C");
     expect(organizerFirstName({ email: "maya@example.test", displayName: "Maya Desai" })).toBe("Maya");
     expect(organizerFirstName({ email: "maya@example.test" })).toBe("maya");
+  });
+
+  it("shows a person by name, never by address", () => {
+    expect(friendlyName("jhumma@hushh.ai", "Jhumma Rao")).toBe("Jhumma Rao");
+    expect(friendlyName("jhumma@hushh.ai", "Jhumma Rao", true)).toBe("Jhumma");
+    // A display name that is only an address is no name: the part before the "@", capitalised, without trailing digits.
+    expect(friendlyName("jhumma@hushh.ai", "jhumma@hushh.ai")).toBe("Jhumma");
+    expect(friendlyName("kushal.shah42@gmail.com")).toBe("Kushal");
+    expect(friendlyName(null, "  ")).toBe("");
   });
 });

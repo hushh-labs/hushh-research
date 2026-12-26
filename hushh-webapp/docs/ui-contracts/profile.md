@@ -252,9 +252,9 @@ Web edit mode hides its own Back button; it has no equivalent wizard-step
 Back layer in the inspected hook. Native Back closes the horizon decision,
 then moves to the previous question, then parent. Unavailable web content
 asks to reopen; native provides **Try again**. Owners:
-[panel](../../components/profile/profile-kai-preferences-panel.tsx),
-[wizard](../../components/kai/onboarding/KaiPreferencesWizard.tsx), and
-[wizard model](../../components/kai/onboarding/use-kai-preferences-wizard.ts).
+[panel](../../components/profile/profile-finance-preferences-panel.tsx),
+[wizard](../../components/finance/onboarding/FinancePreferencesWizard.tsx), and
+[wizard model](../../components/finance/onboarding/use-finance-preferences-wizard.ts).
 
 ## Security, vault methods, and devices
 
@@ -433,7 +433,7 @@ using USD/viewer time for events and UTC calendar availability dates.
 
 Support kind/subject pairs: `bug_report`/`Bug report`,
 `support_request`/`Support request`, `developer_reachout`/`Developer feedback`.
-Backend [support](../../../consent-protocol/api/routes/kai/support.py) checks
+Backend [support](../../../consent-protocol/api/routes/finance/support.py) checks
 Firebase UID, reads verified email/name itself, keeps only bounded page path,
 and rejects unavailable/failed/uncertain provider outcomes. Error503/504/502/500
 does not certify delivery. Source [SupportService](../../lib/services/support-service.ts).
@@ -454,7 +454,7 @@ remain placeholders; native/provider strings have separate owners.
 | Native phone | `Save phone number`; `Resend code`; code footer `Back`, number footer `Cancel`. |
 | Reset | `Reset account?` / `Clears saved details and setup progress. Your sign-in and vault stay.` / `Cancel` / `Reset account`. |
 | Delete | `Delete account?` / `Deletes your account, vault, memory, chats, and connections.` / `Cancel` / `Delete account`. |
-| Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `Saved details reset. Account and vault stay.`; `Unlock vault` / `Unlock to continue.` |
+| Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `Saved details reset. Account and vault stay.`; `Unlock vault` / `Unlock your vault to continue.` |
 | Methods | `Create your vault` / `Secure saved details.`; `Loading vault methods...`; `Unlock vault` / `Change methods or password.`; `Add passkey`, `Add another passkey`, or capability-specific biometric label. |
 | Wrapper detail | `Website` when RP id exists; `Use as default`; confirmation `Remove passkey?` / `Cancel` / `Remove passkey`. Password/Browser passkey/Device passkey/device label are derived locally. |
 | Uncertain methods | `We couldn't confirm the change. Refresh your methods before trying again.`; mutations disabled until refresh. |

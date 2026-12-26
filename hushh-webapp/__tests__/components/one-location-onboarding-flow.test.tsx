@@ -146,6 +146,24 @@ describe("OneLocationOnboardingFlow introduction", () => {
       },
     );
 
+    it("waits for a real user tap before showing the blocked-browser recovery card on web, without a duplicate Check again button", async () => {
+      const deniedError = Object.assign(new Error("User denied Geolocation"), { code: 1 });
+      const onPrepareLocation = vi.fn().mockRejectedValue(deniedError);
+      render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
+
+      await screen.findByText(/Couldn't find your location/);
+      expect(onPrepareLocation).toHaveBeenCalledWith("entry");
+      // Background non-gesture mount probe must not dump the blocked-browser card before the user taps.
+      expect(screen.queryByTestId("location-permission-recovery")).toBeNull();
+
+      // User taps Retry location capture (real gesture) and browser still returns PERMISSION_DENIED.
+      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(2, "retry"));
+      expect(await screen.findByTestId("location-permission-recovery")).toBeInTheDocument();
+      // Onboarding already provides the primary Retry location capture button, so no duplicate Check again CTA.
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    });
+
     it("recaptures with an existing point and saves a manually entered address when the map is offline", async () => {
       const onSave = vi.fn().mockResolvedValue(true);
       const capture = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -174,8 +192,9 @@ describe("OneLocationOnboardingFlow introduction", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit address details" }));
       fireEvent.change(screen.getByRole("textbox", { name: "Address", exact: true }), { target: { value: "15 Lake Road" } });
       fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      fireEvent.click(screen.getByRole("button", { name: "Home" }));
       fireEvent.click(screen.getByRole("button", { name: "Save & continue" }));
-      await waitFor(() => expect(onSave).toHaveBeenCalledWith("home", "", expect.any(Object), "15 Lake Road", { ...recaptured, address: null }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith("home", "Home", expect.any(Object), "15 Lake Road", { ...recaptured, address: null }));
       expect(screen.getByTestId("one-location-onboarding-ready")).toBeTruthy();
     });
 
@@ -250,7 +269,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
 
     expect(screen.getByText("Your circle code")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Join with a code" }),
+      screen.getByRole("button", { name: "Join a circle with a code" }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(
       screen.getByRole("button", { name: "Find contacts" }),
@@ -278,7 +297,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       onSyncOnboardingContacts: vi.fn(),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Join with a code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join a circle with a code" }));
     expect(screen.getByLabelText("Circle code")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
@@ -594,7 +613,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
   it("previews and accepts a Circle code", async () => {
     const onAcceptCircleCode = vi.fn().mockResolvedValue(undefined);
     await renderReady({ onAcceptCircleCode });
-    fireEvent.click(screen.getByRole("button", { name: "Join with a code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join a circle with a code" }));
     fireEvent.change(screen.getByLabelText("Circle code"), {
       target: { value: "ZXCVBNMASDFG" },
     });
@@ -613,7 +632,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
   it("rejects the owner's own invite code without a lookup", async () => {
     const onPreviewCircleCode = vi.fn();
     await renderReady({ onPreviewCircleCode });
-    fireEvent.click(screen.getByRole("button", { name: "Join with a code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join a circle with a code" }));
     fireEvent.change(screen.getByLabelText("Circle code"), {
       target: { value: "ABCD-EFGH-JKLM" },
     });
@@ -665,7 +684,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
   it("keeps the map claim honest", async () => {
     await renderReady({ mapPoint: null });
     expect(
-      screen.getByRole("heading", { name: "Find your circle" }),
+      screen.getByRole("heading", { name: "Build your circle" }),
     ).toBeTruthy();
     expect(screen.getByText("Turn on Location when you're ready.")).toBeTruthy();
   });

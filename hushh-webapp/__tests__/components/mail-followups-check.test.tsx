@@ -4,15 +4,16 @@
  * read and confirmed completes it with no review to do.
  */
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupDocument } from "@/components/gmail/mail-followup-document";
 import { MailFollowupsBoard } from "@/components/gmail/mail-followups-board";
+import { drawFollowups } from "../utils/followups-page";
 import { checkMailFollowup, confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 
-const todos = vi.hoisted(() => ({ load: vi.fn(), updateMail: vi.fn() }));
+const todos = vi.hoisted(() => ({ load: vi.fn(), updateMail: vi.fn(), applyMailReply: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: todos }));
 vi.mock("@/lib/services/private-google-connections", () => ({
   PRIVATE_MAIL_GRANTS_CHANGED: "grants",
@@ -94,6 +95,9 @@ describe("a promised file arrives", () => {
   });
 });
 
+const rest = { onDraft: vi.fn(), onMarkDone: vi.fn(), onMove: vi.fn(), onSnooze: vi.fn(), onDismiss: vi.fn() };
+const openDone = () => fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+
 describe("a later email in another conversation settles or moves the request", () => {
   const later = sid("later");
 
@@ -125,10 +129,10 @@ describe("a later email in another conversation settles or moves the request", (
       ...(task as object), status: "done", completedAt: new Date().toISOString(),
       mailFollowup: { ...item, watching: false, received: { source: later, filename: null, outcome: "cancelled" } },
     } as never;
-    render(<MailFollowupsBoard tasks={[withdrawn]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    render(<MailFollowupsBoard tasks={[withdrawn]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    openDone();
     const done = screen.getByRole("region", { name: "Done" });
     expect(within(done).getByText("A later email withdrew the request.")).toBeVisible();
-    expect(within(done).getByRole("button", { name: "View email" })).toBeVisible();
   });
 });
 
@@ -138,22 +142,24 @@ describe("how the owner sees it", () => {
     mailFollowup: { ...item, watching: false, received: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf", ...(review ? { review: true } : {}) } },
   }) as never;
 
-  it("keeps a file it could not read in To Do, for the owner to check", () => {
+  it("keeps a file it could not read in Needs you, for the owner to check", () => {
     const waiting = { ...(task as object), mailFollowup: { ...item, arrived: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf" } } } as never;
-    render(<MailFollowupsBoard tasks={[waiting]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
-    const toDo = screen.getByRole("region", { name: "To Do" });
+    render(<MailFollowupsBoard tasks={[waiting]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    const toDo = screen.getByRole("region", { name: "Needs you" });
     expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
     expect(within(toDo).getByRole("button", { name: "Review docs" })).toBeVisible();
-    expect(within(screen.getByRole("region", { name: "Done" })).queryByText("A file arrived. Check it is the right one.")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Done" })).toBeNull();
   });
 
   it("says the owner confirmed a file that is in Done, and never that it still needs checking", () => {
-    render(<MailFollowupsBoard tasks={[done(true)]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    render(<MailFollowupsBoard tasks={[done(true)]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    openDone();
     expect(within(screen.getByRole("region", { name: "Done" })).getByText("You confirmed the file is the right one.")).toBeVisible();
   });
 
   it("says the requested document arrived when it was confirmed", () => {
-    render(<MailFollowupsBoard tasks={[done(false)]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    render(<MailFollowupsBoard tasks={[done(false)]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    openDone();
     expect(screen.getByText("The requested document arrived.")).toBeVisible();
   });
 
@@ -164,4 +170,16 @@ describe("how the owner sees it", () => {
     expect(screen.getByText(/One could not read it, so check it is the right one/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Open Signed-Lease-Copy.pdf" })).toBeVisible();
   });
+});
+
+it("checks the current mailbox and writes a completed reply and its new asks together", async () => {
+  const source = sid("reply");
+  const ask = { ...item, source, key: "d".repeat(64), waiting_on: "owner" as const };
+  const client = { check: vi.fn(async () => ({ source, filename: null, asks: [ask] })) };
+  todos.applyMailReply.mockResolvedValue({ success: true });
+  expect(await checkMailFollowup(session, task, box, scheduler, new AbortController().signal, client as never)).toBe(true);
+  expect(todos.applyMailReply).toHaveBeenCalledWith(session, task, expect.objectContaining({
+    received: expect.objectContaining({ source }), asks: [ask],
+  }), expect.any(Function), expect.any(Function));
+  expect(todos.updateMail).not.toHaveBeenCalled();
 });

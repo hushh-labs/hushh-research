@@ -95,7 +95,8 @@ cd consent-protocol
   tests/test_pod_capability_broker.py \
   tests/test_pod_activation_and_upgrade_clearance.py \
   tests/services/test_wiki_phase5_floci_conformance.py \
-  tests/services/test_pod_workspace_9511.py -q
+  tests/services/test_pod_workspace_9511.py \
+  tests/test_floci_files_purge_wire.py -q
 ```
 
 To test explicitly against an external `floci` daemon when installed locally:

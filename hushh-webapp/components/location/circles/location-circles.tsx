@@ -24,18 +24,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { hrefForLocationAction } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   AvatarBubble,
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
@@ -54,7 +54,7 @@ import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const SCREEN_ID = "one_location_circles";
 const VOICE_ACTIONS = deriveLocationVoiceActions(SCREEN_ID);

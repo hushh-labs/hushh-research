@@ -88,11 +88,14 @@ export function useScheduleBrief(inputs: Omit<BriefInputs, "observed"> & {
 
   return useMemo(() => {
     const current = state.key === key ? state.value : null;
-    if (!key) return IDLE;
-    if (!current) return { status: "loading", items: [], facts: [] };
-    return current.status === "unavailable" ? { ...current, facts: overlapFacts(inputs.events, now, zone) } : current;
+    if (!key) {
+      const facts = enabled ? overlapFacts(inputs.events, now, zone) : [];
+      return facts.length ? { status: "loading", items: [], facts } : IDLE;
+    }
+    if (current?.status === "ready") return current;
+    return { status: current?.status ?? "loading", items: [], facts: overlapFacts(inputs.events, now, zone) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, key, inputs.events, Math.floor(now / 60_000), zone]);
+  }, [state, key, enabled, inputs.events, Math.floor(now / 60_000), zone]);
 }
 
 /**
@@ -104,12 +107,20 @@ export function useFocusBlockEvents(params: Parameters<typeof useFocusBlockState
 }
 
 /** The same read, and whether it has answered (or has nothing to read). */
-export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, revision }: {
+export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, revision, existingRange }: {
   enabled: boolean; tasks: { id: string; focusBlock?: { start: string; end: string; account: string } }[]; today: string; zone: string; getIdToken: () => Promise<string>; revision: number;
+  existingRange?: { start_date: string; end_date: string; time_zone: string; complete: boolean; accounts: { account_id: string; status: string; events: CalendarEventSummary[] }[] } | null;
 }): { events: ReadonlyMap<string, CalendarEventSummary[]>; settled: boolean } {
   const blocks = tasks.filter(task => task.focusBlock && Date.parse(task.focusBlock.end) > Date.now() - 86_400_000);
   const days = blocks.map(task => bookingLocalFields(task.focusBlock!.start, zone).date).filter(day => day >= today && day <= shiftDate(today, 40));
-  const key = enabled && days.length ? `${zone}:${today}:${revision}:${blocks.map(task => `${task.id}@${task.focusBlock!.start}`).join("|")}` : "";
+  const start = days.length ? [today, ...days].sort()[0]! : "";
+  const end = days.length ? [...days].sort().at(-1)! : "";
+  const coveredByExistingRange = Boolean(
+    enabled && days.length && existingRange?.complete &&
+    existingRange.time_zone === zone &&
+    existingRange.start_date <= start && existingRange.end_date >= end,
+  );
+  const key = enabled && days.length && !coveredByExistingRange ? `${zone}:${today}:${revision}:${blocks.map(task => `${task.id}@${task.focusBlock!.start}`).join("|")}` : "";
   const [read, setRead] = useState<{ key: string; events: CalendarEventSummary[]; complete: string[]; start: string; end: string } | null>(null);
   const token = useRef(getIdToken);
   useEffect(() => { token.current = getIdToken; });
@@ -118,7 +129,6 @@ export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, re
     const controller = new AbortController();
     const owner = snapshotValidatedAuthSessionOwner();
     const isCurrent = () => !controller.signal.aborted && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
-    const start = [today, ...days].sort()[0]!, end = [...days].sort().at(-1)!;
     void (async () => {
       try {
         const firebaseIdToken = await token.current();
@@ -133,8 +143,20 @@ export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, re
     return () => controller.abort();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => {
-    const events = read && read.key === key ? read : null;
     const map = new Map<string, CalendarEventSummary[]>();
+    if (coveredByExistingRange && existingRange) {
+      const complete = existingRange.accounts.filter(account => account.status === "complete");
+      const completeIds = complete.map(account => account.account_id);
+      const allEvents = complete.flatMap(account => account.events);
+      for (const task of blocks) {
+        const day = bookingLocalFields(task.focusBlock!.start, zone).date;
+        if (day >= existingRange.start_date && day <= existingRange.end_date && completeIds.includes(task.focusBlock!.account)) {
+          map.set(task.id, allEvents);
+        }
+      }
+      return { events: map, settled: true };
+    }
+    const events = read && read.key === key ? read : null;
     if (!events) return { events: map, settled: !key };
     for (const task of blocks) {
       const day = bookingLocalFields(task.focusBlock!.start, zone).date;
@@ -142,5 +164,5 @@ export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, re
     }
     return { events: map, settled: true };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read, key, zone]);
+  }, [read, key, zone, coveredByExistingRange, existingRange]);
 }

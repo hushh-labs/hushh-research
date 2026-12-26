@@ -34,7 +34,7 @@ not copy Apple branding or substitute a separate palette for Hussh.
 | Morphy AX | redacted interaction state and lifecycle presentation posture | visual primitives, routing, or action authority |
 | feature routes | content and domain-specific tabs using the shared shell | custom fixed chrome or token overrides |
 
-Use `components/ui` for stock shadcn primitives, `lib/morphy-ux` for reusable
+Use `components/ui` for stock shadcn primitives, `packages/morphy/src` for reusable
 visual behavior, and `components/app-ui` for One-specific composition. A route
 must not recreate shell chrome, safe-area math, an icon well, or a list row.
 

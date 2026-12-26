@@ -9,16 +9,22 @@ const { service, location } = vi.hoisted(() => ({
     getState: vi.fn(),
     getSmsRecipientRoster: vi.fn(),
     captureCurrentPosition: vi.fn(),
+    getRecentSosPosition: vi.fn(),
     createGrant: vi.fn(),
     storeEnvelope: vi.fn(),
     sendSosEmails: vi.fn(),
     revokeGrant: vi.fn(),
   },
-  location: { generation: 0 },
+  location: { generation: 0, recentFix: null as null | { latitude: number; longitude: number; accuracyM: number | null; capturedAt: string; sourcePlatform: "web" } },
 }));
 
 vi.mock("../service", () => ({ OneLocationService: service }));
-vi.mock("../location-bus", () => ({ LocationBus: { getAccountGeneration: () => location.generation } }));
+vi.mock("../location-bus", () => ({
+  LocationBus: {
+    getAccountGeneration: () => location.generation,
+    getRecentMeasuredFix: () => location.recentFix,
+  },
+}));
 vi.mock("@/lib/cache/cache-sync-service", () => ({ CacheSyncService: { onOneLocationStateMutated: vi.fn() } }));
 vi.mock("../encryption", () => ({ encryptLocationForRecipient: vi.fn(async () => ({ ciphertext: "opaque" })) }));
 
@@ -47,6 +53,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
   location.generation = 0;
+  location.recentFix = null;
   service.getState.mockResolvedValue({ ownerGrants: [] });
   service.getSmsRecipientRoster.mockResolvedValue(roster(recipient("Maya")));
   service.captureCurrentPosition.mockImplementation(async () => ({
@@ -143,4 +150,54 @@ it("reviews new SOS grants before revocation and retains only failed revocations
   expect(loadSosIncident(session.ownerId)).toBeNull();
   expect(service.getSmsRecipientRoster).not.toHaveBeenCalled();
   expect(service.revokeGrant).not.toHaveBeenCalledWith({ vaultOwnerToken: session.token, grantId: regular.id });
+});
+
+it("falls back to a fresh recent SOS position on transient GPS timeout, but still rejects permission denial", async () => {
+  const maya = grant("Maya");
+  service.createGrant.mockResolvedValue(maya);
+  service.storeEnvelope.mockResolvedValue({ recipientAlerted: true });
+  service.sendSosEmails.mockResolvedValue({ emailed: 1, withoutEmail: [] });
+  service.captureCurrentPosition.mockRejectedValueOnce(new Error("Location timeout"));
+  service.getRecentSosPosition.mockReturnValueOnce({
+    latitude: 37.777,
+    longitude: -122.411,
+    capturedAt: new Date(Date.now() - 10_000).toISOString(),
+    sourcePlatform: "web",
+  });
+
+  const review = await loadChatSosReview(session);
+  const result = await sendChatSos({ ...session, review, note: "I am not safe" });
+  expect(result.delivery).toEqual([{ userId: "Maya", displayName: "Maya", alerted: true }]);
+  expect(service.getRecentSosPosition).toHaveBeenCalledWith(session.ownerId);
+
+  const denied = new Error("Location permission is blocked for this site.");
+  denied.name = "LocationPermissionDeniedError";
+  service.captureCurrentPosition.mockRejectedValueOnce(denied);
+  service.getRecentSosPosition.mockReturnValueOnce({
+    latitude: 37.777,
+    longitude: -122.411,
+    capturedAt: new Date().toISOString(),
+    sourcePlatform: "web",
+  });
+  await expect(sendChatSos({ ...session, review })).rejects.toThrow(/blocked/i);
+});
+
+it("recovers Save My Soul using a same-session LocationBus fix up to 5 min old on transient GPS timeout (Rows 10 & 13)", async () => {
+  const maya = grant("Maya");
+  service.createGrant.mockResolvedValue(maya);
+  service.storeEnvelope.mockResolvedValue({ recipientAlerted: true });
+  service.sendSosEmails.mockResolvedValue({ emailed: 1, withoutEmail: [] });
+  service.captureCurrentPosition.mockRejectedValueOnce(new Error("Location timeout"));
+  service.getRecentSosPosition.mockReturnValueOnce(null);
+  location.recentFix = {
+    latitude: 25.18,
+    longitude: 75.86,
+    accuracyM: 42,
+    capturedAt: new Date(Date.now() - 120_000).toISOString(),
+    sourcePlatform: "web",
+  };
+
+  const review = await loadChatSosReview(session);
+  const result = await sendChatSos({ ...session, review, note: "Need help" });
+  expect(result.delivery).toEqual([{ userId: "Maya", displayName: "Maya", alerted: true }]);
 });

@@ -23,6 +23,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import uuid
 import wave
@@ -37,8 +38,11 @@ from sqlalchemy import text
 
 from db.db_client import get_db
 from hushh_mcp.runtime_settings import get_core_security_settings
+from hushh_mcp.services.answer_request_presentation import answer_request_presentation
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.message_reactions import REACTION_EMOJIS
+from hushh_mcp.services.message_safety import MessageSafetyAction, report_message
+from hushh_mcp.services.pkm_answer_receiving_queries import PARTICIPANT_PRESENTATIONS
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +56,10 @@ MAX_MESSAGE_PAGE_SIZE = 100
 DIRECT_MESSAGE_ALGORITHM = "aes-256-gcm-aad-v1"
 DIRECT_MESSAGE_KEY_ENV = "DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
 MAX_INBOX_CURSOR_LENGTH = 512
+_ANSWER_REQUEST_REF_RE = re.compile(
+    r"^\[answer-request:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]$",
+    re.IGNORECASE,
+)
 
 
 def _inbox_cursor_mac(viewer: str, encoded: str) -> str:
@@ -925,6 +933,9 @@ class DirectMessagesService:
             "peerPhotoUrl": str(row.get("peer_photo_url") or "").strip() or None,
             "createdAt": _iso(row.get("created_at")),
             "lastMessageAt": _iso(row.get("last_message_at")),
+            "pinnedAt": _iso(row.get("pinned_at")),
+            "archivedAt": _iso(row.get("archived_at")),
+            "muted": _truthy(row.get("muted")),
             "canSend": can_send,
             "disconnectedNotice": not can_send,
             # This is intentionally used only internally when callers need to
@@ -1001,6 +1012,9 @@ class DirectMessagesService:
             "createdAt": _iso(row.get("created_at")),
             "readAt": _iso(row.get("read_at")),
             "deliveredAt": _iso(row.get("delivered_at") or row.get("read_at")),
+            # Keep the legacy status fallback while exposing a real recorded
+            # acknowledgement separately for participant-authorized details.
+            "deliveryAcknowledgedAt": _iso(row.get("delivered_at")),
             "editedAt": _iso(row.get("edited_at")),
             "deletedForEveryoneAt": deleted_for_everyone_at,
             "replyTo": reply_to,
@@ -1270,6 +1284,23 @@ class DirectMessagesService:
         )
         return bool(row)
 
+    def message_safety(self, user: str, conversation: str, payload: MessageSafetyAction) -> dict:
+        row = self._message_for_participant(user, conversation, str(payload.message_id))
+        if (
+            not row
+            or not row["sender_user_id"]
+            or row["sender_user_id"] == user
+            or row["deleted_for_everyone_at"] is not None
+        ):
+            raise DirectMessagesError(
+                "MESSAGE_UNAVAILABLE", "Message unavailable.", status_code=404
+            )
+        sender = row["sender_user_id"]
+        if payload.action == "block":
+            receipt = self.block_user(user, blocked_user_id=sender)
+            return {"blocked": receipt["blocked"]}
+        return report_message("direct", user, sender, conversation, payload)
+
     def block_user(
         self,
         blocker_user_id: str,
@@ -1332,6 +1363,10 @@ class DirectMessagesService:
                 "Messaging preferences could not be updated. Please try again.",
                 status_code=503,
             ) from exc
+        if not row:
+            raise DirectMessagesError(
+                "DIRECT_MESSAGE_BLOCK_FAILED", "Block could not be verified.", status_code=503
+            )
         return {
             "blocked": True,
             "peerPersonRef": person_ref,
@@ -1759,7 +1794,7 @@ class DirectMessagesService:
                         "message_id": f"direct-message-action:{message_id}:{uuid.uuid4()}",
                         "conversation_id": conversation_id,
                         "direct_message_id": message_id,
-                        "at": _iso(datetime.now()) or "",
+                        "at": _iso(datetime.now(UTC)) or "",
                         "deep_link": f"/one/messages?token={DirectMessageRouteCipher().seal(participant, 'conversation', conversation_id)}",
                         "request_url": f"/one/messages?token={DirectMessageRouteCipher().seal(participant, 'conversation', conversation_id)}",
                     },
@@ -1845,7 +1880,27 @@ class DirectMessagesService:
                     require_sender=True,
                     deleted_error_message="A deleted message cannot be edited.",
                 )
-                _, attachment = _opened_message_content(self._cipher.open(current))
+                previous_content, attachment = _opened_message_content(self._cipher.open(current))
+                read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + (
+                    "[wallet-access:",
+                    "[advisor-review:",
+                    "[finance-share:",
+                )
+                read_only_document = (
+                    attachment
+                    and attachment.get("kind") == "document"
+                    and not str(attachment.get("mimeType") or "").startswith("audio/")
+                )
+                if (
+                    read_only_document
+                    or previous_content.strip().lower().startswith(read_only_prefixes)
+                    or normalized_content.lower().startswith(read_only_prefixes)
+                ):
+                    raise DirectMessagesError(
+                        "DIRECT_MESSAGE_EDIT_UNSUPPORTED",
+                        "Documents and shared request cards cannot be edited in Messages.",
+                        status_code=409,
+                    )
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
                     conversation_id=conversation_key,
@@ -2002,8 +2057,29 @@ class DirectMessagesService:
             ) from exc
         if result["scope"] == "everyone":
             self._notify_message_action(updated)
+            badge_targets = {
+                str(updated.get("participant_a_user_id") or "").strip(),
+                str(updated.get("participant_b_user_id") or "").strip(),
+            } - {""}
         else:
             self._notify_message_action(current, owner_user_id=viewer)
+            badge_targets = {viewer}
+        if self._transaction_connection is None:
+            from hushh_mcp.services.chat_notification_state import sync_chat_read
+
+            for target_user_id in sorted(badge_targets):
+                try:
+                    sync_chat_read(
+                        target_user_id,
+                        conversation=conversation_key,
+                        message_id=message_key,
+                        db=self.db,
+                    )
+                except Exception as exc:  # noqa: BLE001 - deletion is already committed
+                    logger.warning(
+                        "direct_messages.delete_badge_sync_failed error=%s",
+                        type(exc).__name__,
+                    )
         return result
 
     def react_to_message(
@@ -2245,9 +2321,11 @@ class DirectMessagesService:
         inbox_filter: str = "all",
     ) -> dict[str, Any]:
         viewer = self._normalize_user_id(viewer_user_id, field="viewerUserId")
-        if inbox_filter not in {"all", "unread", "favorites"}:
+        if inbox_filter not in {"all", "unread", "favorites", "archived"}:
             raise DirectMessagesError(
-                "DIRECT_MESSAGE_FILTER_INVALID", "Choose All, Unread or Favorites.", status_code=422
+                "DIRECT_MESSAGE_FILTER_INVALID",
+                "Choose All, Unread, Favorites, or Archived.",
+                status_code=422,
             )
         bounded_limit = max(1, min(int(limit or 100), 100))
         position = (
@@ -2264,6 +2342,9 @@ class DirectMessagesService:
               conversation.created_at,
               conversation.last_message_at,
               COALESCE(preferences.favorite, FALSE) AS favorite,
+              COALESCE(preferences.muted, FALSE) AS muted,
+              preferences.pinned_at AS pinned_at,
+              preferences.archived_at AS archived_at,
               peer_profile.public_person_ref AS peer_person_ref,
               peer_identity.display_name AS peer_display_name,
               COALESCE(peer_identity.custom_photo_url, peer_identity.photo_url) AS peer_photo_url,
@@ -2336,6 +2417,7 @@ class DirectMessagesService:
               AND latest.id IS NOT NULL
               AND (:inbox_filter <> 'unread' OR COALESCE(unread.unread_count, 0) > 0)
               AND (:inbox_filter <> 'favorites' OR COALESCE(preferences.favorite, FALSE))
+              AND (:inbox_filter <> 'archived' OR preferences.archived_at IS NOT NULL)
               AND (
                 CAST(:cursor_time AS TIMESTAMPTZ) IS NULL
                 OR (COALESCE(conversation.last_message_at, conversation.created_at), conversation.id)
@@ -2384,6 +2466,14 @@ class DirectMessagesService:
                     "favorite": row.get("favorite") is True,
                 }
             )
+        self._attach_answer_request_presentations(
+            viewer,
+            [
+                item["latestMessage"]
+                for item in items
+                if isinstance(item.get("latestMessage"), dict)
+            ],
+        )
         unread = self._execute_one(
             """
             SELECT COUNT(*)::INTEGER AS unread_count
@@ -2409,6 +2499,130 @@ class DirectMessagesService:
             **({"filter": inbox_filter} if inbox_filter != "all" else {}),
         }
 
+    _OPAQUE_SHARE_PREFIXES = (
+        "[answer-request:",
+        "[info-request:",
+        "[location-share:",
+        "[wallet-request:",
+        "[wallet-card:",
+        "hushh-wallet-card:v1:",
+        "hushh-advisor-review:v1:",
+        "hushh-finance:v1:",
+    )
+
+    def _attach_answer_request_presentations(
+        self,
+        viewer: str,
+        messages: list[dict[str, Any]],
+    ) -> None:
+        """Batch-hydrate participant-visible answer request metadata on message payloads."""
+        refs: list[tuple[dict[str, Any], str]] = []
+        seen_ids: list[str] = []
+        seen_set: set[str] = set()
+        for message in messages:
+            if not isinstance(message, dict) or message.get("deletedForEveryoneAt"):
+                continue
+            content = str(message.get("content") or "").strip()
+            match = _ANSWER_REQUEST_REF_RE.fullmatch(content)
+            if not match:
+                continue
+            req_id = match.group(1).lower()
+            refs.append((message, req_id))
+            if req_id not in seen_set:
+                seen_set.add(req_id)
+                seen_ids.append(req_id)
+        if not seen_ids:
+            return
+        try:
+            rows = self._execute_many(
+                PARTICIPANT_PRESENTATIONS,
+                {"requests": seen_ids, "user": viewer},
+            )
+        except Exception:
+            return
+        by_id: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            req_id = str(row.get("request_id") or "").lower()
+            if not req_id:
+                continue
+            by_id[req_id] = answer_request_presentation(row, viewer, request_id=req_id)
+        for message, req_id in refs:
+            presentation = by_id.get(req_id)
+            if presentation is not None:
+                message["requestPresentation"] = presentation
+
+    def search_conversations(
+        self,
+        viewer_user_id: str,
+        *,
+        query: str,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Search decrypted human plaintext messages across the viewer's conversations."""
+        viewer = self._normalize_user_id(viewer_user_id, field="viewerUserId")
+        needle = str(query or "").strip().lower()
+        bounded_limit = max(1, min(int(limit or 50), 100))
+        if not needle:
+            return {"conversationIds": [], "snippets": {}}
+        rows = self._execute_many(
+            """
+            SELECT
+              message.id,
+              message.conversation_id,
+              message.sender_user_id,
+              message.content_ciphertext,
+              message.content_iv,
+              message.content_algorithm,
+              message.created_at,
+              message.read_at,
+              message.delivered_at,
+              message.edited_at,
+              message.deleted_for_everyone_at
+            FROM messages message
+            JOIN conversations conversation ON conversation.id = message.conversation_id
+            LEFT JOIN direct_message_conversation_preferences preferences
+              ON preferences.conversation_id = conversation.id
+             AND preferences.user_id = :viewer_user_id
+            WHERE :viewer_user_id IN (
+              conversation.participant_a_user_id,
+              conversation.participant_b_user_id
+            )
+              AND message.deleted_for_everyone_at IS NULL
+              AND (
+                (message.sender_user_id = :viewer_user_id AND message.deleted_for_sender_at IS NULL)
+                OR (message.sender_user_id <> :viewer_user_id AND message.deleted_for_recipient_at IS NULL)
+              )
+              AND (
+                preferences.cleared_before_at IS NULL
+                OR message.created_at > preferences.cleared_before_at
+              )
+            ORDER BY message.created_at DESC, message.id DESC
+            LIMIT 2500
+            """,
+            {"viewer_user_id": viewer},
+        )
+        matched_ids: list[str] = []
+        snippets: dict[str, str] = {}
+        seen: set[str] = set()
+        for row in rows:
+            conv_id = str(row.get("conversation_id") or "")
+            if not conv_id or conv_id in seen:
+                continue
+            projected = self._message_projection(row, viewer)
+            content = str(projected.get("content") or "").strip()
+            if not content:
+                continue
+            lowered = content.lower()
+            if any(lowered.startswith(prefix) for prefix in self._OPAQUE_SHARE_PREFIXES):
+                continue
+            if needle in lowered:
+                seen.add(conv_id)
+                matched_ids.append(conv_id)
+                snippets[conv_id] = content[:160]
+                if len(matched_ids) >= bounded_limit:
+                    break
+        return {"conversationIds": matched_ids, "snippets": snippets}
+
     def list_messages(
         self,
         viewer_user_id: str,
@@ -2421,7 +2635,7 @@ class DirectMessagesService:
         conversation_key = self._normalize_conversation_id(conversation_id)
         bounded_limit = max(1, min(int(limit or DEFAULT_MESSAGE_PAGE_SIZE), MAX_MESSAGE_PAGE_SIZE))
         if before is not None:
-            before = self._normalize_conversation_id(before)
+            before = self._normalize_message_id(before)
         conversation_row = self._conversation_for_participant(viewer, conversation_key)
         if not conversation_row:
             raise DirectMessagesError(
@@ -2506,6 +2720,7 @@ class DirectMessagesService:
         # The index wants DESC (newest first); bubbles want chronological order.
         rows.reverse()
         messages = [self._message_projection(row, viewer) for row in rows]
+        self._attach_answer_request_presentations(viewer, messages)
         conversation = self._public_conversation(
             self._conversation_projection(conversation_row, viewer)
         )

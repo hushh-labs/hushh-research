@@ -11,10 +11,11 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
-
 
 LIFECYCLE_PREFIXES = (
     "deploy/account-deletion/",
@@ -49,6 +50,43 @@ SAFE_CIRCLE_MIGRATION_FILES = {
 SAFE_CIRCLE_CHANGE_SET = {*SAFE_CIRCLE_MIGRATION_FILES, MIGRATION_MANIFEST}
 
 
+DARK_STAGE_504_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
+# After reviewing the frozen train, run this script with
+# --print-dark-stage-504-digest <full-main-sha> and review both
+# this pin and the classifier hash in review_dark_lifecycle.py.
+# No runtime input may set this pin. Empty keeps the exception disabled.
+REVIEWED_DARK_STAGE_504_SHA256 = (
+    "a539ef46e8fc066334f11e33cb787dec178d598a4af9a01709b43abfd4858260"
+)
+DARK_STAGE_504_MIGRATIONS = (
+    "495_gmail_mailbox_portrait",
+    "496_calendar_booking_short_links",
+    "497_gmail_request_monitor_grant",
+    "498_calendar_followup_same_subject_mail",
+    "499_feed_attention_settings",
+    "500_one_signup_campaign_attributions",
+    "501_one_signup_campaign_attributions_erasure_safe",
+    "502_consent_history_cleared_at",
+    "503_gmail_request_monitor_expand",
+    "504_omnichannel_push_preferences_and_telemetry",
+)
+DARK_STAGE_504_FILES = {
+    MIGRATION_MANIFEST,
+    "consent-protocol/db/migration_authority.py",
+    "consent-protocol/db/contracts/dev_minimum_schema.json",
+    "consent-protocol/db/contracts/prod_core_schema.json",
+    "consent-protocol/db/contracts/uat_integrated_schema.json",
+    *(
+        f"consent-protocol/db/migrations/{name}.sql"
+        for name in DARK_STAGE_504_MIGRATIONS
+    ),
+    *(
+        f"consent-protocol/db/migrations/rollback/{name}.rollback.sql"
+        for name in DARK_STAGE_504_MIGRATIONS
+    ),
+}
+
+
 def revision_contracts_are_v201(revisions: object) -> bool:
     if not isinstance(revisions, list) or not revisions:
         return False
@@ -72,7 +110,7 @@ def changes_lifecycle_boundary(path: str) -> bool:
 
 
 def git_file(sha: str, path: str) -> bytes | None:
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - validated SHA and fixed repository path
         ["git", "show", f"{sha}:{path}"], capture_output=True, check=False
     )
     return result.stdout if result.returncode == 0 else None
@@ -111,28 +149,123 @@ def is_reviewed_circle_migration_only(
         )
     except (KeyError, TypeError, ValueError):
         return False
-    return after == expected
+    return bool(after == expected)
 
 
-def changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
+def raw_changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base_sha, target_sha)):
         return None
     # An intentional rollback to older code is not a routine forward release.
-    ancestor = subprocess.run(
+    ancestor = subprocess.run(  # noqa: S603 - full hex SHAs only
         ["git", "merge-base", "--is-ancestor", base_sha, target_sha],
         check=False,
     )
     if ancestor.returncode != 0:
         return None
-    result = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-only", f"{base_sha}..{target_sha}"],
+    result = subprocess.run(  # noqa: S603 - full hex SHAs only
+        [
+            "git",
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            f"{base_sha}..{target_sha}",
+        ],
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
         return None
-    paths = [path for path in result.stdout.splitlines() if path]
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
+
+
+def dark_stage_504_digest(base_sha: str, target_sha: str) -> str | None:
+    """Bind the unfiltered lifecycle and contract delta to regular target blobs."""
+    if base_sha != DARK_STAGE_504_BASE:
+        return None
+    paths = raw_changed_paths(base_sha, target_sha)
+    if paths is None:
+        return None
+    selected = {
+        path
+        for path in paths
+        if changes_lifecycle_boundary(path)
+        or path.startswith("consent-protocol/db/contracts/")
+    }
+    if selected != DARK_STAGE_504_FILES:
+        return None
+    tree = subprocess.run(  # noqa: S603 - validated SHA and exact path allowlist
+        ["git", "ls-tree", "-z", target_sha, "--", *sorted(selected)],
+        capture_output=True,
+        check=False,
+    )
+    if tree.returncode != 0:
+        return None
+    blobs = {
+        os.fsdecode(entry.partition(b"\t")[2])
+        for entry in tree.stdout.split(b"\0")
+        if entry.startswith(b"100644 blob ")
+    }
+    if blobs != selected:
+        return None
+    digest = hashlib.sha256()
+    for path in sorted(selected):
+        contents = git_file(target_sha, path)
+        if contents is None:
+            return None
+        digest.update(
+            path.encode()
+            + b"\0"
+            + hashlib.sha256(contents).hexdigest().encode()
+            + b"\n"
+        )
+    return digest.hexdigest()
+
+
+def eligible_for_dark_stage_504(
+    revisions: object, base_sha: str, target_sha: str
+) -> bool:
+    """Static candidate only. The protected workflow owns approval and live checks."""
+    if (
+        not REVIEWED_DARK_STAGE_504_SHA256
+        or not revision_contracts_are_v201(revisions)
+        or os.getenv("TRAFFIC_POSTURE") != "stage_dark"
+        or os.getenv("PHONE_DEPLOY_PHASE") != "standard"
+        or os.getenv("HELD_REVIEW") not in ("", "false")
+    ):
+        return False
+    try:
+        inputs = json.loads(os.getenv("DARK_DISPATCH_INPUTS", ""))
+    except ValueError:
+        return False
+    required = {
+        "operation": "deploy",
+        "sha": target_sha,
+        "traffic_posture": "stage_dark",
+        "phone_phase": "standard",
+        "scope": "all",
+        "drive_live_mode": "preserve",
+        "promote_dark_train": "false",
+    }
+    must_be_empty = (
+        "restoration_validation_run",
+        "restoration_activation_run_id",
+        "restoration_activation_attempt",
+        "emergency_source_ref",
+    )
+    return (
+        isinstance(inputs, dict)
+        and required.items() <= inputs.items()
+        and all(inputs.get(key, "") == "" for key in must_be_empty)
+        and dark_stage_504_digest(base_sha, target_sha)
+        == REVIEWED_DARK_STAGE_504_SHA256
+    )
+
+
+def changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
+    paths = raw_changed_paths(base_sha, target_sha)
+    if paths is None:
+        return None
     if READ_ONLY_VERIFIER in paths and is_reviewed_verifier(target_sha):
         paths.remove(READ_ONLY_VERIFIER)
     if is_reviewed_circle_migration_only(base_sha, target_sha, paths):
@@ -150,6 +283,20 @@ def eligible_for_unfenced_release(revisions: object, paths: list[str] | None) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["--print-dark-stage-504-digest"]:
+        parser.add_argument(
+            "--print-dark-stage-504-digest", required=True, metavar="MAIN_SHA"
+        )
+        digest = dark_stage_504_digest(
+            DARK_STAGE_504_BASE, parser.parse_args().print_dark_stage_504_digest
+        )
+        if digest is None:
+            parser.error(
+                "expected exact 495-504 lifecycle and contract delta from serving base"
+            )
+        print(digest)
+        return
+    parser.add_argument("--dark-stage-504", action="store_true")
     parser.add_argument("--revisions-json", type=Path, required=True)
     parser.add_argument("--backend-base-sha", required=True)
     parser.add_argument("--target-sha", required=True)
@@ -160,8 +307,13 @@ def main() -> None:
         revisions = json.loads(args.revisions_json.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         revisions = None
-    paths = changed_paths(args.backend_base_sha, args.target_sha)
-    eligible = eligible_for_unfenced_release(revisions, paths)
+    if args.dark_stage_504:
+        eligible = eligible_for_dark_stage_504(
+            revisions, args.backend_base_sha, args.target_sha
+        )
+    else:
+        paths = changed_paths(args.backend_base_sha, args.target_sha)
+        eligible = eligible_for_unfenced_release(revisions, paths)
     with args.github_output.open("a", encoding="utf-8") as output:
         output.write(f"eligible_for_unfenced={'true' if eligible else 'false'}\n")
     print("unfenced_candidate" if eligible else "fence_required")

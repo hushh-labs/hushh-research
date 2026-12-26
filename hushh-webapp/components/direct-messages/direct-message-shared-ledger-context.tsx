@@ -67,9 +67,15 @@ export type SharedLocationLedgerValue = {
   applyOwnerGrant: (grant: OneLocationGrant, replacedGrants?: OneLocationReplacedGrant[]) => void;
 };
 
+export type SharedAnswerCardLedgerValue = {
+  read: (requestId: string) => unknown;
+  write: (requestId: string, snapshot: unknown) => void;
+};
+
 type SharedLedgerContextValue = {
   consent: SharedConsentLedgerValue;
   location: SharedLocationLedgerValue;
+  answerCards: SharedAnswerCardLedgerValue;
 };
 
 export const DirectMessageSharedLedgerContext =
@@ -118,6 +124,24 @@ export function DirectMessageSharedLedgerProvider({
   const locationDemandedRef = useRef(false);
   const ownerScopeKey = `${userId ?? ""}|${vaultOwnerToken ?? ""}|${isVaultUnlocked}`;
   const currentScopeRef = useRef(ownerScopeKey);
+  const answerCardCacheRef = useRef<{ scope: string; entries: Map<string, unknown> }>({
+    scope: ownerScopeKey,
+    entries: new Map(),
+  });
+  const readAnswerCard = useCallback((requestId: string): unknown => {
+    if (answerCardCacheRef.current.scope !== currentScopeRef.current) return null;
+    return answerCardCacheRef.current.entries.get(requestId) ?? null;
+  }, []);
+  const writeAnswerCard = useCallback((requestId: string, snapshot: unknown): void => {
+    if (answerCardCacheRef.current.scope !== currentScopeRef.current) {
+      answerCardCacheRef.current = { scope: currentScopeRef.current, entries: new Map() };
+    }
+    if (answerCardCacheRef.current.entries.size > 64) {
+      const oldestKey = answerCardCacheRef.current.entries.keys().next().value;
+      if (oldestKey) answerCardCacheRef.current.entries.delete(oldestKey);
+    }
+    answerCardCacheRef.current.entries.set(requestId, snapshot);
+  }, []);
   currentScopeRef.current = ownerScopeKey;
   const prevConsentScopeRef = useRef(ownerScopeKey);
   const prevLocationScopeRef = useRef(ownerScopeKey);
@@ -544,6 +568,10 @@ export function DirectMessageSharedLedgerProvider({
         refresh: refreshLocation,
         applyOwnerGrant,
       },
+      answerCards: {
+        read: readAnswerCard,
+        write: writeAnswerCard,
+      },
     }),
     [
       applyOwnerGrant,
@@ -562,8 +590,10 @@ export function DirectMessageSharedLedgerProvider({
       locationLoading,
       locationState,
       ownerScopeKey,
+      readAnswerCard,
       refreshConsent,
       refreshLocation,
+      writeAnswerCard,
     ],
   );
 

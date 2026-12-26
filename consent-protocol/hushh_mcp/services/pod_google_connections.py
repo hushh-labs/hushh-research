@@ -26,6 +26,7 @@ from hushh_mcp.services.google_calendar_account_status import (
     account_coverage,
     calendar_account_capacity,
 )
+from hushh_mcp.services.google_calendar_meeting_grant import CalendarGrantIdentity
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     _SERVICE_SCOPES,
@@ -78,8 +79,10 @@ class PodGoogleConnections:
         owner_user_id: str = "",
         account_id: str = "default",
         expected_email: str | None = None,
+        local_only: bool = False,
     ) -> None:
         self._source = token_source
+        self._local_only = local_only
         self._owner = owner_user_id
         self._account_id = (account_id or "default").strip() or "default"
         self._expected_email = expected_email.strip().casefold() if expected_email else None
@@ -108,6 +111,7 @@ class PodGoogleConnections:
             owner_user_id=self._owner,
             account_id=account_id,
             expected_email=expected_email,
+            local_only=self._local_only,
         )
 
     def _local_sealed_credential(
@@ -131,12 +135,19 @@ class PodGoogleConnections:
                     (
                         item
                         for item in all_local
-                        if not item.account_id and item.status == credentials.STATUS_CONNECTED
+                        if not item.account_id
+                        and credentials.effective_credential_status(item)
+                        == credentials.STATUS_CONNECTED
                     ),
                     None,
                 )
                 or next(
-                    (item for item in all_local if item.status == credentials.STATUS_CONNECTED),
+                    (
+                        item
+                        for item in all_local
+                        if credentials.effective_credential_status(item)
+                        == credentials.STATUS_CONNECTED
+                    ),
                     None,
                 )
                 or next((item for item in all_local if not item.account_id), all_local[0])
@@ -221,13 +232,13 @@ class PodGoogleConnections:
         import asyncio  # noqa: PLC0415
 
         from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-            PodHubClient,
             PodHubUnavailable,
+            get_pod_hub_client,
         )
 
         try:
             body = await asyncio.to_thread(
-                PodHubClient().broker_google_connector_token,
+                get_pod_hub_client().broker_google_connector_token,
                 service="calendar",
                 action="accounts",
             )
@@ -253,50 +264,27 @@ class PodGoogleConnections:
     def _brokered_additional_grant(self, service: str) -> credentials.ConnectorCredential | None:
         if self._account_id == "default" or not self._hosted_ace_brokered():
             return None
-        from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-            PodHubClient,
-            PodHubUnavailable,
-        )
-
         try:
-            body = PodHubClient().broker_google_connector_token(
-                service=service,
-                action="grant",
-                account_id=self._account_id,
-            )
-        except PodHubUnavailable:
+            bridged = credentials._hub_bridged_credential(service, account_id=self._account_id)
+        except credentials.ConnectorCredentialsUnavailable:
             raise GoogleConnectionError(
                 "Google connection lookup unavailable", status_code=503
             ) from None
-        status = str(body.get("status") or credentials.STATUS_ABSENT)
-        if status not in {credentials.STATUS_CONNECTED, credentials.STATUS_NEEDS_REAUTH}:
+        if bridged is None:
             return None
-        email = str(body.get("accountEmail") or "")
+        email = bridged.account_email
         if self._expected_email and email.casefold() != self._expected_email:
             raise GoogleConnectionError(
                 "Calendar connection changed",
                 status_code=409,
                 reason_code="calendar_account_mismatch",
             )
-        return credentials.ConnectorCredential(
-            credential_id=str(body.get("credentialId") or f"hub-{service}:{self._account_id}"),
-            connector_id=service,
-            provider="google",
-            account_subject=str(body.get("accountSubject") or ""),
-            granted_scopes=tuple(str(s) for s in (body.get("grantedScopes") or ())),
-            client_profile=credentials.HUB_BRIDGED_PROFILE,
-            client_id="",
-            generation=max(1, int(body.get("generation") or 1)),
-            status=status,
-            connected_at_ms=int(body.get("connectedAtMs") or 1),
-            issued_at_ms=0,
-            refresh_token="",
-            account_id=self._account_id,
-            account_email=email,
-        )
+        return bridged
 
     def require_current(self, service: str = "calendar") -> credentials.ConnectorCredential:
-        if self._account_id != "default":
+        if self._local_only:
+            held = self._local_sealed_credential(service, self._account_id)
+        elif self._account_id != "default":
             held = self._local_sealed_credential(service, self._account_id)
             if held is None:
                 held = self._brokered_additional_grant(service)
@@ -320,13 +308,14 @@ class PodGoogleConnections:
                         status_code=409,
                         reason_code="calendar_account_mismatch",
                     )
-        if held is None or held.status != credentials.STATUS_CONNECTED:
+        held_status = credentials.effective_credential_status(held)
+        if held is None or held_status != credentials.STATUS_CONNECTED:
             raise GoogleConnectionError(
                 "Connect Google first",
                 status_code=401,
                 reason_code=_REASONS[
                     NEEDS_REAUTH
-                    if held and held.status == credentials.STATUS_NEEDS_REAUTH
+                    if held and held_status == credentials.STATUS_NEEDS_REAUTH
                     else NOT_CONNECTED
                 ],
             )
@@ -340,6 +329,8 @@ class PodGoogleConnections:
     ) -> credentials.ConnectorCredential | None:
         if not user_id or user_id != (self._owner or _pod_owner()) or service not in _SERVICES:
             return None
+        if self._local_only:
+            return self._local_sealed_credential(service, self._account_id)
         if self._account_id != "default":
             local_held = self._local_sealed_credential(service, self._account_id)
             return (
@@ -357,7 +348,7 @@ class PodGoogleConnections:
         self, *, user_id: str, service: Literal["drive", "calendar"]
     ) -> tuple[str, ...] | None:
         await credentials.ensure_loaded()
-        held = self._owner_credential(user_id, service)
+        held = await credentials.read_login(self._owner_credential, user_id, service)
         required = set(_SERVICE_SCOPES.get(service, {}).get("read", ()))
         if (
             held is None
@@ -381,14 +372,10 @@ class PodGoogleConnections:
         self, *, user_id: str, account_id: str = "default"
     ) -> Any:
         """The agent's own Calendar login as the one grant a meeting read is checked against."""
-        from hushh_mcp.services.google_calendar_meeting_grant import (  # noqa: PLC0415
-            CalendarGrantIdentity,
-        )
-
         if account_id != self._account_id:
             return None
         binding = await self.read_grant_binding(user_id=user_id, service="calendar")
-        held = self._owner_credential(user_id, "calendar")
+        held = await credentials.read_login(self._owner_credential, user_id, "calendar")
         subject = held.account_subject if held else None
         if not binding or not subject:
             return None
@@ -396,7 +383,7 @@ class PodGoogleConnections:
 
     async def has_service_scope(self, *, user_id: str, service: str, scope: str) -> bool:
         await credentials.ensure_loaded()
-        held = self._owner_credential(user_id, service)
+        held = await credentials.read_login(self._owner_credential, user_id, service)
         return bool(
             held
             and held.status == credentials.STATUS_CONNECTED
@@ -405,7 +392,7 @@ class PodGoogleConnections:
 
     async def status(self, *, user_id: str, service: str) -> dict[str, Any]:
         await credentials.ensure_loaded()
-        held = self._owner_credential(user_id, service)
+        held = await credentials.read_login(self._owner_credential, user_id, service)
         connected = bool(held and held.status == credentials.STATUS_CONNECTED)
         # The hub's service names the connected account in this answer, and Invitations and RSVPs
         # refuse to read or answer for an account they cannot name. The login already records it
@@ -433,6 +420,12 @@ class PodGoogleConnections:
         await credentials.ensure_loaded()
         target_account = (account_id or self._account_id or "default").strip() or "default"
         local_target = self._local_sealed_credential(service, target_account)
+        if self._local_only:
+            if target_account != self._account_id:
+                return await self.for_calendar_account(target_account).access_token(
+                    user_id=user_id, service=service, access_level=access_level
+                )
+            return await self._local_access_token(service, access_level)
         brokered = target_account != "default" and local_target is None
         if brokered and not self._hosted_ace_brokered():
             raise GoogleConnectionError(
@@ -444,7 +437,7 @@ class PodGoogleConnections:
             return await self.for_calendar_account(target_account).access_token(
                 user_id=user_id, service=service, access_level=access_level
             )
-        held = self.require_current(service)
+        held = await credentials.read_login(self.require_current, service)
         slot_account_id = local_target.account_id if local_target is not None else ""
         try:
             if brokered:
@@ -464,8 +457,54 @@ class PodGoogleConnections:
                 status_code=status,
                 reason_code=_REASONS.get(exc.code),
             ) from None
-        self.require_current(service)
+        await credentials.read_login(self.require_current, service)
         return token
+
+    async def meeting_drive_token(
+        self, *, user_id: str, grant: CalendarGrantIdentity, force_refresh: bool = False
+    ) -> str | None:
+        """Match the selected Calendar subject to its own independently sealed Drive login."""
+        del force_refresh  # The local token source owns renewal.
+        if (
+            not user_id
+            or user_id != (self._owner or _pod_owner())
+            or grant.user_id != user_id
+            or grant.account_id != self._account_id
+            or not grant.provider_subject
+        ):
+            return None
+        await credentials.ensure_loaded()
+        # Keep Calendar's credential_id pinned. Drive has its own connector slot
+        # and cannot be resolved by the Calendar account ID or email address.
+        for held in credentials.connector_account_credentials("drive", include_hub_bridge=False):
+            if (
+                held.account_subject == grant.provider_subject
+                and credentials.effective_credential_status(held) == credentials.STATUS_CONNECTED
+            ):
+                drive = self.for_calendar_account(held.account_id or "default")
+                drive.credential_id = held.credential_id
+                return await drive.access_token(
+                    user_id=user_id, service="drive", access_level="read"
+                )
+        return None
+
+    async def _local_access_token(self, service: str, access_level: str) -> str:
+        held = await credentials.read_login(self.require_current, service)
+        source = self._source if self._source is not None else google_token_source()
+        try:
+            token = await source.access_token(
+                service, access_level, account_id=held.account_id, local_only=True
+            )
+        except ConnectorTokenError as exc:
+            raise GoogleConnectionError(
+                "Google connection is not ready on your agent",
+                status_code=_STATUS.get(exc.code, 403),
+                reason_code=_REASONS.get(exc.code),
+            ) from None
+        current = await credentials.read_login(self.require_current, service)
+        if current.credential_id != held.credential_id:
+            raise GoogleConnectionError("Google Calendar connection changed", status_code=409)
+        return str(token)
 
     async def calendar_list_access_token(
         self, *, user_id: str, account_id: str | None = None
@@ -478,6 +517,8 @@ class PodGoogleConnections:
             return await self.for_calendar_account(target_account).calendar_list_access_token(
                 user_id=user_id
             )
+        if self._local_only:
+            return await self._local_access_token("calendar", "read_calendar_list")
         local_target = self._local_sealed_credential("calendar", target_account)
         if target_account != "default" and local_target is None:
             return await self.access_token(
@@ -486,7 +527,7 @@ class PodGoogleConnections:
                 access_level="read",
                 account_id=target_account,
             )
-        held = self.require_current("calendar")
+        held = await credentials.read_login(self.require_current, "calendar")
         slot_account_id = local_target.account_id if local_target is not None else held.account_id
         source = self._source if self._source is not None else google_token_source()
         try:
@@ -506,7 +547,7 @@ class PodGoogleConnections:
                 if exc.code == SCOPE_NOT_GRANTED
                 else _REASONS.get(exc.code),
             ) from None
-        self.require_current("calendar")
+        await credentials.read_login(self.require_current, "calendar")
         return token
 
 
@@ -534,7 +575,7 @@ class PodCalendarProposalStore:
         self, *, user_id: str, action: str, plan: dict[str, Any], expected_etag: Optional[str]
     ) -> tuple[str, datetime]:
         await credentials.ensure_loaded()
-        bound = self._connections.require_current().credential_id
+        bound = (await credentials.read_login(self._connections.require_current)).credential_id
         issued = await self._proposals().issue(
             kind=self.KIND,
             owner_id=user_id,
@@ -545,9 +586,16 @@ class PodCalendarProposalStore:
                 "credential_id": bound,
             },
         )
-        self._connections.require_current()
+        await credentials.read_login(self._connections.require_current)
         expires_at = datetime.fromtimestamp(issued["expires_at_ms"] / 1000, tz=UTC)
         return issued["proposal_id"], expires_at
+
+    async def supersede(
+        self, *, user_id: str, proposal_id: str, expire: bool = True
+    ) -> Optional[str]:
+        return await self._proposals().supersede(
+            proposal_id=proposal_id, owner_id=user_id, kind=self.KIND, expire=expire
+        )
 
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
         await credentials.ensure_loaded()
@@ -565,7 +613,7 @@ class PodCalendarProposalStore:
             self._connections._account_id = plan_account_id
         self._connections.credential_id = str(payload.get("credential_id") or "")
         try:
-            self._connections.require_current()
+            await credentials.read_login(self._connections.require_current)
         except GoogleConnectionError:
             await self._proposals().settle(proposal_id=proposal_id, status="failed")
             raise
@@ -578,6 +626,26 @@ class PodCalendarProposalStore:
     async def finish(self, *, user_id: str, proposal_id: str, executed: bool) -> None:
         await self._proposals().settle(
             proposal_id=proposal_id, status="executed" if executed else "failed"
+        )
+
+    async def finish_with_receipt(
+        self,
+        *,
+        user_id: str,
+        proposal_id: str,
+        receipt: dict[str, Any],
+        calendar_event_id: str | None = None,
+    ) -> None:
+        await self._proposals().settle(
+            proposal_id=proposal_id,
+            status="executed",
+            calendar_event_id=calendar_event_id,
+            receipt=receipt,
+        )
+
+    async def executed_receipt(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
+        return await self._proposals().executed_receipt(
+            proposal_id=proposal_id, owner_id=user_id, kind=self.KIND
         )
 
     async def record_calendar_reply(self, **receipt: Any) -> bool:
@@ -622,11 +690,15 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
     return await refusal(tool_context)
 
 
-def pod_calendar_service() -> Any:
-    """A ``GoogleCalendarService`` on the agent's own login and log, or None off owner cloud."""
+def pod_calendar_service(account_id: str = "default") -> Any:
+    """A ``GoogleCalendarService`` on the agent's own login and log, or None off owner cloud.
+
+    ``account_id`` names one of the owner's own held Calendar accounts. It is never a way to reach
+    another login: an account the pod does not hold is refused when the service is first used.
+    """
     if not calendar_runs_locally():
         return None
-    connections = PodGoogleConnections()
+    connections = PodGoogleConnections(account_id=account_id)
     return PodCalendarService(
         connections=connections, proposals=PodCalendarProposalStore(connections=connections)
     )
@@ -668,7 +740,7 @@ class PodCalendarService(GoogleCalendarService):
                 or page_token
             ):
                 raise
-            held = self.connections.require_current("calendar")
+            held = await credentials.read_login(self.connections.require_current, "calendar")
             binding = await self.connections.read_grant_binding(user_id=user_id, service="calendar")
             if binding is None:
                 raise
@@ -726,6 +798,21 @@ class PodCalendarService(GoogleCalendarService):
                 if plan_account and plan_account != "default":
                     self.connections._account_id = plan_account
                     resolved_account = plan_account
+            else:
+                prior = await self.proposals.executed_receipt(
+                    user_id=user_id, proposal_id=proposal_id
+                )
+                if isinstance(prior, dict):
+                    prior_account = str(prior.get("account_id") or "default").strip() or "default"
+                    if account_id is not None and account_id != prior_account:
+                        raise GoogleConnectionError(
+                            "Calendar account changed. Review again.",
+                            status_code=409,
+                            reason_code="calendar_account_mismatch",
+                        )
+                    if prior_account != "default":
+                        self.connections._account_id = prior_account
+                        resolved_account = prior_account
         return dict(
             await super().execute(
                 user_id=user_id,
@@ -739,9 +826,9 @@ class PodCalendarService(GoogleCalendarService):
     async def _request(self, **options: Any) -> dict[str, Any]:
         result = await super()._request(**options)
         try:
-            self.connections.require_current()
+            await credentials.read_login(self.connections.require_current)
         except GoogleConnectionError:
-            if options.get("method") != "GET":
+            if options.get("method") != "GET" and options.get("access") != "read":
                 raise GoogleConnectionError(
                     "Calendar change outcome is unknown; check Calendar before retrying",
                     status_code=502,

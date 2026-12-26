@@ -15,6 +15,7 @@ export type DockAction =
   | "attach-photos"
   | "attach-files"
   | "attach-one-files"
+  | "open-chat-tasks"
   | "send"
   | "send-now"
   | "mic"
@@ -38,6 +39,7 @@ export type DockProjection = {
   expanded: boolean;
   editable: boolean;
   attachEnabled?: boolean;
+  chatTasksAvailable?: boolean;
   sendEnabled: boolean;
   sendNowEnabled?: boolean;
   micEnabled: boolean;
@@ -154,6 +156,7 @@ const actions: readonly DockAction[] = [
   "attach-photos",
   "attach-files",
   "attach-one-files",
+  "open-chat-tasks",
   "send",
   "send-now",
   "mic",

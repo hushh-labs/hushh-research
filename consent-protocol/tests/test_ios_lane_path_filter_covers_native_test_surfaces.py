@@ -319,7 +319,11 @@ def test_queue_combined_checks_reuse_the_existing_lane_owner() -> None:
     # copy of native/browser jobs. Exact matching evidence can still be reused.
     workflow = _load_workflow(QUEUE_WORKFLOW_PATH)
     jobs = workflow["jobs"]
-    assert set(jobs) == {"admission", "combined-checks", "ci-status"}, sorted(jobs)
+    assert set(jobs) == {"request-admission", "admission", "combined-checks", "ci-status"}, sorted(
+        jobs
+    )
+    assert jobs["admission"]["needs"] == "request-admission"
+    assert jobs["request-admission"]["runs-on"] == "ubuntu-24.04"
     assert jobs["ci-status"]["name"] == "CI Status Gate"
     combined = jobs["combined-checks"]
     assert combined["uses"] == "./.github/workflows/ci.yml"
@@ -340,6 +344,206 @@ def test_queue_combined_checks_reuse_the_existing_lane_owner() -> None:
             "python3 .queue-authority/scripts/ci/queue_combined_result.py "
         )
     assert "orchestrate.sh" not in QUEUE_WORKFLOW_PATH.read_text(encoding="utf-8")
+
+
+def _step_index(steps: list[dict], name: str) -> int:
+    matches = [index for index, step in enumerate(steps) if step.get("name") == name]
+    assert len(matches) == 1, f"expected one step named {name!r}, found {len(matches)}"
+    return matches[0]
+
+
+def test_mac_job_never_builds_the_web_export() -> None:
+    """macOS is 5 of the org's 20 job slots; Linux builds the export for it."""
+    jobs = _load_workflow(MONO_WORKFLOW_PATH)["jobs"]
+    native, export = jobs["ios-native-check"], jobs["ios-web-export"]
+    for step in native["steps"]:
+        run = str(step.get("run") or "")
+        assert not re.search(r"\b(?<!pre)cap:build\b|\bnext build\b|\bios:run\b", run), (
+            f"ios-native-check builds the web export again in {step.get('name')!r}"
+        )
+
+    assert str(export["runs-on"]).startswith("ubuntu-")
+    _step_running(export["steps"], "cap:build")
+    # Same selection, settings, Node major and candidate/recovery source.
+    assert export["if"] == native["if"]
+    assert export["env"] == native["env"]
+    for action in ("actions/checkout", "actions/setup-node"):
+        assert (
+            _first_step_using(export["steps"], action)["with"]
+            == _first_step_using(native["steps"], action)["with"]
+        )
+    for name in ("Prepare isolated UAT source", "Checkout exact production recovery application"):
+        exported = export["steps"][_step_index(export["steps"], name)]
+        assert exported == native["steps"][_step_index(native["steps"], name)]
+
+    upload = _first_step_using(export["steps"], "actions/upload-artifact")["with"]
+    download = _first_step_using(native["steps"], "actions/download-artifact")["with"]
+    assert upload["name"] == download["name"]
+    assert upload["if-no-files-found"] == "error"
+
+
+def test_mac_job_keeps_the_proof_the_linux_export_cannot_run() -> None:
+    """The pre-build hook's CryptoKit proof does nothing off macOS."""
+    hook = json.loads((WEBAPP_DIR / "package.json").read_text(encoding="utf-8"))["scripts"][
+        "precap:build"
+    ]
+    assert "verify-calling-native-build.mjs" in hook
+    steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
+    proof = steps[_step_index(steps, "Verify native calling against CryptoKit")]
+    assert proof["run"] == "npm run --prefix hushh-webapp --if-present precap:build"
+    assert "if" not in proof and "continue-on-error" not in proof
+
+
+@pytest.mark.parametrize(
+    "result,expected",
+    [("success", 0), ("failure", 1), ("cancelled", 1), ("skipped", 1), ("", 1)],
+)
+def test_failed_web_export_fails_the_mac_job_instead_of_skipping_it(result, expected) -> None:
+    native = _load_workflow(MONO_WORKFLOW_PATH)["jobs"]["ios-native-check"]
+    assert native["needs"] == ["preflight-gate", "ios-web-export"]
+    # Naming the export here would skip the job, which reads as "not selected".
+    assert "ios-web-export" not in native["if"] and "!cancelled()" in native["if"]
+    # Straight after source preparation, which the isolated UAT proof wants first.
+    step = native["steps"][3]
+    assert step["name"] == "Require the native web export"
+    assert step["env"] == {"WEB_EXPORT": "${{ needs['ios-web-export'].result }}"}
+    completed = subprocess.run(  # noqa: S603 - executes the repository's own workflow step
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],  # noqa: S607
+        env={**os.environ, "WEB_EXPORT": result},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert completed.returncode == expected, completed.stdout + completed.stderr
+
+
+def test_export_archive_round_trips_between_the_two_jobs(tmp_path) -> None:
+    jobs = _load_workflow(MONO_WORKFLOW_PATH)["jobs"]
+    pack = jobs["ios-web-export"]["steps"]
+    pack = pack[_step_index(pack, "Pack the native web export")]["run"]
+    unpack = jobs["ios-native-check"]["steps"]
+    unpack = unpack[_step_index(unpack, "Unpack the native web export")]["run"]
+    linux, mac, temp = tmp_path / "linux", tmp_path / "mac", tmp_path / "temp"
+    (mac / "hushh-webapp").mkdir(parents=True)
+    (temp / "ios-web-export").mkdir(parents=True)
+
+    def run(script: str, cwd: Path) -> int:
+        return subprocess.run(  # noqa: S603 - executes the repository's own workflow step
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
+            cwd=cwd,
+            env={**os.environ, "RUNNER_TEMP": str(temp), "NEXT_DIST_DIR": ".next-native-ci"},
+            capture_output=True,
+            timeout=10,
+            check=False,
+        ).returncode
+
+    files = {
+        "index.html": "<html>",
+        "hushh-native-runtime-contract.json": "{}",
+        "one/[...slug]/__next.$oc$slug.txt": "route",
+        "_next/static/css/app.css": "a{}",
+    }
+    export = linux / "hushh-webapp" / ".next-native-ci"
+    export.mkdir(parents=True)
+    assert run(pack, linux) != 0, "an empty export must not be packed"
+    for name, text in files.items():
+        (export / name).parent.mkdir(parents=True, exist_ok=True)
+        (export / name).write_text(text, encoding="utf-8")
+    assert run(pack, linux) == 0
+    assert run(unpack, mac) != 0, "a missing archive must fail the Mac job"
+    (temp / "ios-web-export.tgz").rename(temp / "ios-web-export" / "ios-web-export.tgz")
+    assert run(unpack, mac) == 0
+    received = mac / "hushh-webapp" / ".next-native-ci"
+    assert {
+        str(path.relative_to(received)): path.read_text(encoding="utf-8")
+        for path in received.rglob("*")
+        if path.is_file()
+    } == files
+
+
+def test_simulator_boots_after_package_resolution() -> None:
+    """Booting beside the cache restore and resolve slowed both several times over."""
+    steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
+    order = [
+        _step_index(steps, name)
+        for name in (
+            "Restore Swift binary downloads from main",
+            "Resolve Swift package dependencies",
+            "Boot the iPhone Simulator in the background",
+            "Compile app and run native iOS unit tests",
+        )
+    ]
+    assert order == sorted(order)
+    assert [
+        index for index, step in enumerate(steps) if "simctl" in str(step.get("run") or "")
+    ] == [order[2]]
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected", "calls"),
+    [
+        ("none", 0, ["unit", "cleanup", "ui", "cleanup"]),
+        ("unit", 65, ["unit", "cleanup"]),
+        ("cleanup", 1, ["unit", "cleanup"]),
+        ("ui", 65, ["unit", "cleanup", "ui", "cleanup"]),
+    ],
+)
+def test_ios_ci_verifies_host_exit_before_ui_launch(tmp_path, failure, expected, calls):
+    """Execute the workflow shell, with no Xcode or simulator side effects."""
+    steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
+    run = _step_running(steps, "xcodebuild test")["run"]
+    device = "12345678-1234-1234-1234-123456789abc"
+    for tool in ("python3", "xcodebuild"):
+        stub = tmp_path / tool
+        stub.write_text(
+            """#!/bin/bash
+set -eu
+echo "$0 $*" >> "$RUNNER_TEMP/commands"
+if [[ "$0" == */python3 ]]; then
+    [[ "$1" == hushh-webapp/scripts/native/ios-simulator-cleanup.py && "$2" == "$SIMULATOR_ID" ]]
+    stage=cleanup
+elif [[ "$*" == *"-only-testing:AppTests"* ]]; then
+    stage=unit
+else
+    stage=ui
+fi
+echo "$stage" >> "$RUNNER_TEMP/stages"
+echo "$stage"
+if [[ "$FAIL_STAGE" == "$stage" ]]; then
+    if [[ "$stage" == cleanup ]]; then exit 1; fi
+    exit 65
+fi
+"""
+        )
+        stub.chmod(0o700)
+    result = subprocess.run(  # noqa: S603 - repository workflow step with stub tools
+        ["bash", "--noprofile", "--norc", "-c", run],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "RUNNER_TEMP": str(tmp_path),
+            "XCODE_PROJECT": "App.xcodeproj",
+            "XCODE_SCHEME": "App",
+            "SIMULATOR_ID": device,
+            "FAIL_STAGE": failure,
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == expected, result.stderr
+    assert (tmp_path / "stages").read_text().splitlines() == calls
+    commands = (tmp_path / "commands").read_text().splitlines()
+    for stage, command in zip(calls, commands, strict=True):
+        if stage == "cleanup":
+            continue
+        assert command.count("-only-testing:") == 1
+        assert f"platform=iOS Simulator,id={device}" in command
+        assert f"-derivedDataPath {tmp_path}/derived-data" in command
+        suite = "AppTests" if stage == "unit" else "AppUITests"
+        assert f"-resultBundlePath {tmp_path}/{suite}.xcresult" in command
+        assert stage in (tmp_path / "xcodebuild-ios-tests.log").read_text().splitlines()
 
 
 def test_editor_performance_stays_local_without_an_automatic_job() -> None:

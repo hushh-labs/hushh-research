@@ -8,16 +8,24 @@ import {
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
 import {
+  invalidatePrivateGoogleConnectionCache,
   PRIVATE_GOOGLE_CONNECTOR_CHANGED,
   type PrivateGoogleConnectorChangedDetail,
 } from "@/lib/services/private-google-connections";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const MAX_SETTLED_CALENDAR_SNAPSHOTS = 8;
-const settledCalendarStatuses = new Map<string, GoogleCalendarStatus>();
+const SETTLED_CALENDAR_STATUS_TTL_MS = 15_000;
+const settledCalendarStatuses = new Map<string, { status: GoogleCalendarStatus; cachedAt: number }>();
 const calendarStatusListeners = new Set<(userId: string | null) => void>();
 
+export function subscribeCalendarConnectionChanged(listener: (userId: string | null) => void) {
+  calendarStatusListeners.add(listener);
+  return () => { calendarStatusListeners.delete(listener); };
+}
+
 export function notifyCalendarConnectionChanged(userId: string | null = null): void {
+  invalidatePrivateGoogleConnectionCache("calendar");
   if (userId) {
     const key = calendarCacheKey(userId);
     if (key) settledCalendarStatuses.delete(key);
@@ -46,7 +54,7 @@ export function seedCalendarConnectionStatus(
     const oldest = settledCalendarStatuses.keys().next().value;
     if (oldest !== undefined) settledCalendarStatuses.delete(oldest);
   }
-  settledCalendarStatuses.set(key, status);
+  settledCalendarStatuses.set(key, { status, cachedAt: Date.now() });
 }
 
 export type UseCalendarConnectionStatusParams = {
@@ -78,7 +86,9 @@ export function useCalendarConnectionStatus({
   providerRef.current = idTokenProvider;
   const requestRef = useRef(0);
   const warmKey = canLoad ? calendarCacheKey(userId) : null;
-  const warmStatus = warmKey ? settledCalendarStatuses.get(warmKey) : undefined;
+  const warmEntry = warmKey ? settledCalendarStatuses.get(warmKey) : undefined;
+  const warmStatus = warmEntry?.status;
+  const warmFresh = Boolean(warmEntry && Date.now() - warmEntry.cachedAt < SETTLED_CALENDAR_STATUS_TTL_MS);
   const [snapshot, setSnapshot] = useState<{
     identity: symbol;
     status: GoogleCalendarStatus | null;
@@ -98,13 +108,20 @@ export function useCalendarConnectionStatus({
     requestRef.current += 1;
   }, [identity]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     if (!canLoad || !userId || !providerRef.current || identityRef.current !== identity) return;
+    const key = calendarCacheKey(userId);
+    const cachedEntry = key ? settledCalendarStatuses.get(key) : undefined;
+    if (!force && cachedEntry && Date.now() - cachedEntry.cachedAt < SETTLED_CALENDAR_STATUS_TTL_MS) {
+      setSnapshot({ identity, status: cachedEntry.status, loading: false, error: null, loaded: true });
+      return;
+    }
+    if (force) {
+      invalidatePrivateGoogleConnectionCache("calendar");
+    }
     const request = ++requestRef.current;
     const isCurrent = () => requestRef.current === request && identityRef.current === identity;
-    const cached = calendarCacheKey(userId)
-      ? settledCalendarStatuses.get(calendarCacheKey(userId)!)
-      : undefined;
+    const cached = cachedEntry?.status;
     setSnapshot((prev) =>
       prev.identity === identity && prev.loaded
         ? { ...prev, loading: true, error: null }
@@ -129,31 +146,31 @@ export function useCalendarConnectionStatus({
         error: "Calendar connection details couldn’t load. Refresh to try again.", loaded: true });
     }
   }, [canLoad, userId, identity]);
-  const refresh = useCallback(() => void load(), [load]);
+  const refresh = useCallback(() => void load(true), [load]);
 
   useEffect(() => {
-    if (canLoad && (!current || !snapshot.loading)) void load();
-  }, [canLoad, current, load]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (canLoad && (!current || (!snapshot.loading && !warmFresh))) void load(false);
+  }, [canLoad, current, load, warmFresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!canLoad || !userId) return;
     const handleChange = (changedUserId: string | null) => {
       if (changedUserId && changedUserId !== userId) return;
-      void load();
+      void load(true);
     };
     const handlePrivateConnectorEvent = (event: Event) => {
       const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
       if (detail?.connector && detail.connector !== "calendar") return;
       const key = calendarCacheKey(userId);
       if (key) settledCalendarStatuses.delete(key);
-      void load();
+      void load(true);
     };
-    calendarStatusListeners.add(handleChange);
+    const unsubscribe = subscribeCalendarConnectionChanged(handleChange);
     if (typeof window !== "undefined") {
       window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, handlePrivateConnectorEvent);
     }
     return () => {
-      calendarStatusListeners.delete(handleChange);
+      unsubscribe();
       if (typeof window !== "undefined") {
         window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, handlePrivateConnectorEvent);
       }

@@ -170,6 +170,7 @@ async def _journey(calendar_pg, monkeypatch):
     assert ids["A"] == "default" and len(set(ids.values())) == 3
     calls = []
     unavailable = set()
+    events = {}
 
     async def transport(calendar, _client, *, method, path, access, payload=None, **_):
         account_id = calendar.connections.account_id
@@ -202,8 +203,11 @@ async def _journey(calendar_pg, monkeypatch):
                     for item in payload["items"]
                 }
             }
-        elif path == "/calendars/primary/events" and access == "manage":
-            body = {"id": "synthetic-created-event", "summary": "Planning", "status": "confirmed"}
+        elif path == "/calendars/primary/events" and method == "POST" and access == "manage":
+            body = {**payload, "status": "confirmed"}
+            events[account_id, f"{path}/{payload['id']}"] = body
+        elif method == "GET" and (account_id, path) in events:
+            body = events[account_id, path]
         else:
             pytest.fail("Unexpected provider request in shared availability journey")
         return httpx.Response(
@@ -311,13 +315,16 @@ async def test_postgres_shared_offer_recovers_and_confirms_one_exact_account(
     service = tools._calendar_service(ids["B"])
     later = time.time() + 2
     monkeypatch.setattr(time, "time", lambda: later)
-    await service.execute(user_id=OWNER, proposal_id=review["proposal_id"], account_id=ids["B"])
+    result = await service.execute(
+        user_id=OWNER, proposal_id=review["proposal_id"], account_id=ids["B"]
+    )
     assert [item for item in calls if item[3] == "manage"] == [
-        (ids["B"], "POST", "/calendars/primary/events", "manage")
+        (ids["B"], "POST", "/calendars/primary/events", "manage"),
+        (ids["B"], "GET", f"/calendars/primary/events/{result['event']['id']}", "manage"),
     ]
     with pytest.raises(GoogleConnectionError, match="already used"):
         await service.execute(user_id=OWNER, proposal_id=review["proposal_id"], account_id=ids["B"])
-    assert len([item for item in calls if item[3] == "manage"]) == 1
+    assert len([item for item in calls if item[3] == "manage"]) == 2
 
 
 @pytest.mark.parametrize("change", ["revoked", "scope", "partial", "expired"])

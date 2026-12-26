@@ -5,6 +5,7 @@ Supports: PNG, JPG, JPEG, WEBP image formats.
 Extracts text via OCR then applies regex and LLM extraction.
 """
 
+import asyncio
 import io
 import logging
 import re
@@ -18,6 +19,7 @@ from hushh_mcp.runtime_providers import (
 from ..agent import EnhancedHolding, EnhancedPortfolio
 
 logger = logging.getLogger(__name__)
+_LLM_EXTRACTION_TIMEOUT_SECONDS = 75.0
 
 # Sector mapping
 SECTOR_MAP = {
@@ -130,7 +132,7 @@ class ImageParser:
             portfolio.total_unrealized_gain_loss += h.unrealized_gain_loss
             portfolio.ending_value += h.market_value
 
-        logger.info(f"Image Parser: {len(holdings)} holdings, ${portfolio.ending_value:,.2f}")
+        logger.info("Image Parser: %d holdings", len(holdings))
         return portfolio
 
     def extract_text(self, image_bytes: bytes) -> str:
@@ -303,11 +305,12 @@ Text:
                 max_output_tokens=4096,
             )
 
-            response = await self.gemini_client.aio.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=prompt,
-                config=config,
-            )
+            async with asyncio.timeout(_LLM_EXTRACTION_TIMEOUT_SECONDS):
+                response = await self.gemini_client.aio.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=prompt,
+                    config=config,
+                )
 
             import json
 
@@ -413,11 +416,12 @@ Return as JSON with structure:
                 types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
             ]
 
-            response = await self.gemini_client.aio.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=contents,
-                config=config,
-            )
+            async with asyncio.timeout(_LLM_EXTRACTION_TIMEOUT_SECONDS):
+                response = await self.gemini_client.aio.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=contents,
+                    config=config,
+                )
 
             import json
 

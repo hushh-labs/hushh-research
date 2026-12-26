@@ -4,7 +4,7 @@ import {
   readSelectedMarketRegion,
   resolveMarketRegion,
   storeSelectedMarketRegion,
-} from "@/lib/kai/market-region";
+} from "@/lib/finance/market-region";
 
 const indian = [{ symbol: "RELIANCE.NS" }, { symbol: "INFY", currency: "INR" }, { symbol: "AAPL", currency: "USD" }];
 const american = [{ symbol: "AAPL", currency: "USD" }, { symbol: "MSFT", currency: "USD" }];

@@ -15,9 +15,44 @@ import {
   DIRECT_MESSAGE_MAX_LENGTH,
   DirectMessagesService,
   DirectMessagesServiceRequestError,
+  FORWARDED_MESSAGE_PREFIX,
   normalizeDirectMessageContent,
 } from "@/lib/services/direct-messages-service";
-import { inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
+import { appendVoiceMessage, inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
+import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
+
+describe("People notification preferences", () => {
+  it("requires a server-confirmed favorite and never sends unrelated settings", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat", muted: true, favorite: true }));
+    await expect(DirectMessagePreferencesService.setFavorite({ idToken: "token", conversationId: "chat", favorite: true }))
+      .resolves.toEqual({ conversationId: "chat", muted: true, favorite: true });
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/one/messages/conversations/chat/preferences", expect.objectContaining({ method: "PATCH", body: '{"favorite":true}' }));
+    apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat", muted: false }));
+    await expect(DirectMessagePreferencesService.setFavorite({ idToken: "token", conversationId: "chat", favorite: false }))
+      .rejects.toThrow("favorites could not be confirmed");
+  });
+  it("uses the participant endpoint and sends only an explicit boolean setter", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat/1", muted: true }));
+    await expect(DirectMessagePreferencesService.setMuted({ idToken: "owner-token", conversationId: "chat/1", muted: true }))
+      .resolves.toEqual({ conversationId: "chat/1", muted: true });
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/one/messages/conversations/chat%2F1/preferences", expect.objectContaining({
+      method: "PATCH", cache: "no-store", body: '{"muted":true}',
+      headers: expect.objectContaining({ Authorization: "Bearer owner-token" }),
+    }));
+  });
+
+  it.each([
+    [503, { conversationId: "chat", muted: false }],
+    [200, { conversationId: "other", muted: false }],
+    [200, { conversationId: "chat", muted: "false" }],
+    [200, { conversationId: "chat" }],
+    [200, null],
+  ])("refuses unavailable, unrelated or unverified saved settings (%s)", async (status, payload) => {
+    apiFetch.mockResolvedValueOnce(Response.json(payload, { status }));
+    await expect(DirectMessagePreferencesService.get({ idToken: "token", conversationId: "chat" }))
+      .rejects.toThrow("could not be confirmed");
+  });
+});
 
 function voiceWav(durationMs = 1000): Uint8Array {
   const bytes = new Uint8Array(44 + durationMs * 32), view = new DataView(bytes.buffer);
@@ -48,7 +83,44 @@ const conversation = {
   unreadCount: 1,
 };
 
+describe("Server-filtered People inbox", () => {
+  it.each(["unread", "favorites"] as const)("requests and verifies the whole %s collection", async filter => {
+    apiFetch.mockResolvedValueOnce(Response.json({ filter, items: [{ ...conversation, favorite: true }], unreadCount: 1, nextCursor: null }));
+    const result = await DirectMessagesService.listConversations({ idToken: "auth", filter, cursor: "continuation" });
+    expect(result.items[0]?.favorite).toBe(true);
+    expect(apiFetch).toHaveBeenLastCalledWith(`/api/one/messages/conversations?cursor=continuation&filter=${filter}`, expect.objectContaining({ method: "GET", cache: "no-store" }));
+  });
+
+  it("does not treat a legacy response that ignored the filter as an empty or matching collection", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ items: [], unreadCount: 0 }));
+    await expect(DirectMessagesService.listConversations({ idToken: "auth", filter: "favorites" }))
+      .rejects.toThrow("filter could not be confirmed");
+  });
+
+  it.each(["unread", "favorites"] as const)("refuses rows that contradict the acknowledged %s filter", async filter => {
+    apiFetch.mockResolvedValueOnce(Response.json({ filter, items: [{ ...conversation, favorite: false, unreadCount: 0 }], nextCursor: null }));
+    await expect(DirectMessagesService.listConversations({ idToken: "auth", filter }))
+      .rejects.toThrow("filter could not be confirmed");
+  });
+
+  it("keeps an omitted favorite unknown in older conversation responses", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ items: [conversation], unreadCount: 1 }));
+    const result = await DirectMessagesService.listConversations({ idToken: "auth" });
+    expect(result.items[0]).not.toHaveProperty("favorite");
+  });
+});
+
 describe("DirectMessagesService", () => {
+  it.each([undefined, null, "2026-10-02T10:03:30Z", 42])("keeps recorded delivery distinct from a read fallback (%s)", async recorded => {
+    const readAt = "2026-10-02T10:04:00Z";
+    const message = { ...conversation.latestMessage, senderIsViewer: true, deliveredAt: readAt, readAt,
+      ...(recorded === undefined ? {} : { deliveryAcknowledgedAt: recorded }) };
+    apiFetch.mockResolvedValueOnce(Response.json({ conversation, items: [message], canSend: true }));
+    const result = await DirectMessagesService.getConversationMessages({ idToken: "auth", conversationId: conversation.id });
+    expect(result.items[0]?.deliveredAt).toBe(readAt);
+    expect(result.items[0]?.readAt).toBe(readAt);
+    expect(result.items[0]?.deliveryAcknowledgedAt).toBe(typeof recorded === "string" ? recorded : recorded === undefined ? undefined : null);
+  });
   it("deletes the whole chat through the authenticated service and verifies the acknowledgment", async () => {
     apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat/1", deleted: true, scope: "me" }));
     await expect(DirectMessagesService.deleteConversation({ idToken: "auth", conversationId: "chat/1" }))
@@ -88,6 +160,43 @@ describe("DirectMessagesService", () => {
       expect(result.message.attachment?.kind).toBe(durationMs ? "audio" : "document");
       expect(result.message.attachment?.name).toBe("Voice message.wav");
     }
+  });
+
+  it("joins paused audio in sample order without including RIFF metadata or paused silence", () => {
+    const first = voiceWav();
+    const second = voiceWav();
+    const metadata = new Uint8Array(second.length + 12);
+    metadata.set(second.subarray(0, 36));
+    metadata.set(new TextEncoder().encode("JUNK"), 36);
+    const metadataView = new DataView(metadata.buffer);
+    metadataView.setUint32(40, 3, true);
+    metadata.set([1, 2, 3], 44);
+    metadata.set(second.subarray(36), 48);
+    metadataView.setUint32(4, metadata.length - 8, true);
+    metadataView.setInt16(56, -8192, true);
+    const combined = appendVoiceMessage(first, metadata);
+    const expected = new Uint8Array(64000);
+    expected.set(first.subarray(44));
+    expected.set(metadata.subarray(56), 32000);
+    expect(combined.durationMs).toBe(2000);
+    expect(combined.bytes.subarray(44)).toEqual(expected);
+    expect(inspectVoiceMessage(combined.bytes).durationMs).toBe(2000);
+    const invalid = new Uint8Array(second);
+    new DataView(invalid.buffer).setUint32(24, 48000, true);
+    expect(() => appendVoiceMessage(first, invalid)).toThrow("valid voice recording");
+  });
+
+  it("bounds resumed audio to one minute and retains sub-millisecond sample durations", () => {
+    const combined = appendVoiceMessage(voiceWav(59999), voiceWav());
+    expect(combined.durationMs).toBe(60000);
+    expect(inspectVoiceMessage(combined.bytes).durationMs).toBe(60000);
+    expect(combined.bytes.length).toBe(44 + 60000 * 32);
+    const sample = voiceWav().slice(0, 46);
+    const view = new DataView(sample.buffer);
+    view.setUint32(4, 38, true);
+    view.setUint32(40, 2, true);
+    expect(appendVoiceMessage(null, sample).durationMs).toBe(0.0625);
+    expect(appendVoiceMessage(sample, sample).durationMs).toBe(0.125);
   });
 
   it("sends bounded delivery acknowledgment with the owner fence and rejects unverified counts", async () => {
@@ -430,5 +539,32 @@ describe("preflight sendMessage validation errors", () => {
     });
 
     expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("encodes and unwraps forwarded message markers cleanly", async () => {
+    const wire = `${FORWARDED_MESSAGE_PREFIX}Hello forwarded`;
+    apiFetch.mockResolvedValueOnce(
+      Response.json({
+        conversation: { ...conversation, latestMessage: { ...conversation.latestMessage, content: wire } },
+        message: { ...conversation.latestMessage, senderIsViewer: true, content: wire },
+      }),
+    );
+    const result = await DirectMessagesService.sendMessage({
+      idToken: "firebase-token",
+      recipientPersonRef: "person-public-ref",
+      content: "Hello forwarded",
+      forwarded: true,
+    });
+    expect(apiFetch).toHaveBeenLastCalledWith(
+      "/api/one/messages",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.stringContaining(JSON.stringify(wire)),
+      }),
+    );
+    expect(result.message.content).toBe("Hello forwarded");
+    expect(result.message.forwarded).toBe(true);
+    expect(result.conversation.latestMessage?.content).toBe("Hello forwarded");
+    expect(result.conversation.latestMessage?.forwarded).toBe(true);
   });
 });

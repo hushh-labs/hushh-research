@@ -1,17 +1,29 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown } from "@/components/icons";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { ChevronDown, Laptop } from "@/components/icons";
 import { PuppyComposer, PuppyControlRibbon } from "@/components/agent/puppy-chat-controls";
+import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
+import { clearPuppySetupTiming, markPuppyFirstLocalText } from "@/lib/agent/puppy-setup-timing";
 
 import { useAuth } from "@/lib/firebase";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import {
+  buildProfilePaneHref,
+  openProfilePane,
+  type ProfilePaneLocation,
+} from "@/lib/navigation/profile-pane";
 import { ApiService } from "@/lib/services/api-service";
+import { usePuppyConnectionCheck } from "@/lib/agent/use-puppy-connection-check";
 import { PodMemoryConsentRow } from "@/components/agent/pod-memory-consent-row";
 import { PuppyChatMessage } from "@/components/agent/puppy-chat-message";
+import { PuppyMenuModels } from "@/components/agent/puppy-menu-models";
 import { PuppyRemoteModelPicker, type PuppyMachineState } from "@/components/agent/puppy-remote-model-picker";
+import type { PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { puppyMachineNoun } from "@/lib/agent/puppy-turn-copy";
 import { usePuppyTurn, type PuppyChatModel, type PuppyChatTurn, type SavedPuppyTurn } from "@/lib/agent/use-puppy-turn";
 import { podMemoryConsentPhrase, usePodMemoryConsentWord } from "@/lib/agent/use-pod-memory-consent-word";
@@ -22,8 +34,14 @@ import { CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, CHAT_JUMP_CLASSNAME, 
 import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
 import { computeSendRevealScrollTop, measureTranscriptReveal, TRANSCRIPT_FOLLOW_SLACK_PX, TRANSCRIPT_REVEAL_GAP_PX, transcriptRevealScrollTop } from "@/lib/agent/agent-chat-transcript-scroll";
 import { AgentDockExtrasPortal, AgentDockPortal, useAgentDockFrame } from "@/components/agent/agent-dock";
+import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import type { PuppyCatalog } from "@/lib/agent/use-puppy-catalog";
 
 const SUGGESTIONS = ["What do you remember about me?", "Help me plan my day", "Draft a short thank-you note"];
+const TRUSTED_DEVICES: ProfilePaneLocation = {
+  panel: "security",
+  detail: "trusted-devices",
+};
 
 /** Revocations the pod has not received yet, read from the owner-pod store. */
 function usePendingRevocations(uid: string | null, linkKey: string) {
@@ -148,16 +166,22 @@ function PuppyGreeting({ machine, onPick }: { machine: string; onPick: (prompt: 
  * the conversation, not its settings, fills the screen.
  */
 export function PrivatePuppyInferencePanel({
-  className, pickerHost, saved, initialModel, loadOlder, olderFailed, onBusy,
+  className, pickerHost, modelMenu, onReturnToCloud, saved, initialModel, loadOlder, olderFailed, onBusy,
   conversationId = "puppy-private-relay",
   accessory,
   composerDisabled = false,
   active = true,
   sharedDock = false,
+  referenceAttachments = [],
+  onClearReferenceAttachments,
+  leadingControls,
 }: {
   className?: string;
   conversationId?: string;
+  /** Where the chat's model menu places this computer's own controls. */
   pickerHost?: HTMLDivElement | null;
+  modelMenu?: PuppyModelMenu;
+  onReturnToCloud?: () => void;
   saved?: SavedPuppyTurn;
   initialModel?: PuppyChatModel;
   olderFailed?: boolean;
@@ -168,13 +192,23 @@ export function PrivatePuppyInferencePanel({
   composerDisabled?: boolean;
   active?: boolean;
   sharedDock?: boolean;
+  referenceAttachments?: readonly AgentMediaAttachment[];
+  onClearReferenceAttachments?: () => void;
+  leadingControls?: ReactNode;
 }) {
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
   const link = usePuppyLink();
+  const pathname = usePathname() || "/";
+  const searchParams = useSearchParams();
   const [chatModel, setChatModel] = useState<PuppyChatModel>(initialModel ?? null);
   const machine = puppyMachineNoun(link?.device?.name);
-  const { turns, busy, stage, elapsedSeconds, send, stop, prepend } = usePuppyTurn({ conversationId, chatModel, machine, saved });
+  // Per account, so a switch in this tab cannot reuse another owner's start.
+  const timingScopeKey = `pod:${userId ?? ""}`;
+  // Only a reply streaming now counts; reopening saved history is not setup.
+  const onFirstToken = useCallback(() => markPuppyFirstLocalText(timingScopeKey), [timingScopeKey]);
+  const { turns, busy, stage, elapsedSeconds, send, stop, prepend } = usePuppyTurn({ conversationId, chatModel, machine, saved, onFirstToken });
+  const stopTurn = useCallback(() => { clearPuppySetupTiming(timingScopeKey); stop(); }, [stop, timingScopeKey]);
   useEffect(() => { onBusy?.(conversationId, busy); }, [onBusy, conversationId, busy]);
   const hushhId = useActiveAgentId(userId);
   const pending = usePendingRevocations(userId, `${link?.state ?? ""}:${link?.device?.id ?? ""}`);
@@ -188,44 +222,101 @@ export function PrivatePuppyInferencePanel({
   const [menuCloses, setMenuCloses] = useState(0);
   const memoryWord = usePodMemoryConsentWord(hushhId, menuCloses);
 
-  const picker = (
-        <PuppyRemoteModelPicker
-          hushhId={hushhId}
-          deviceId={link?.device?.id ?? null}
-          vaultOwnerToken={vaultOwnerToken ?? null}
-          chatModel={chatModel?.model ?? null}
-          inline={pickerHost?.hasAttribute("data-puppy-inline-picker")}
-          active={active && !composerDisabled}
-          busy={busy}
-          hasTurns={turns.length > 0}
-          machineState={machineState}
-          machine={machine}
-          lastKnownModel={link?.device?.heartbeat?.current_model ?? null}
-          onChatModel={(model, catalogVersion) => setChatModel({ model, catalogVersion })}
-          onGlobalModel={(previousDefault, catalog) => {
-            if (!turns.length) return;
-            // A global change applies to future chats. This chat keeps its
-            // model even if the device removed it: the next turn refuses it
-            // plainly instead of silently switching models.
-            const model = chatModel?.model ?? previousDefault;
-            if (model) setChatModel({ model, catalogVersion: catalog.catalogVersion });
-          }}
-          footer={<>
-            {inWorkspace ? <div ref={setMachineHost} className="flex px-2" /> : null}
-            <PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-2" />
-          </>}
-          memoryPhrase={hushhId ? podMemoryConsentPhrase(memoryWord) : undefined}
-          onOpenChange={(open) => { if (!open) setMenuCloses((count) => count + 1); }}
-        />
+  // Only show pairing setup and lock the composer when the link is confirmed
+  // unlinked or revoked; null (initial poll), live, quiet, and unavailable keep
+  // frame-1 greeting and pod wake behavior unchanged.
+  const pairingMode =
+    link?.state === "unlinked" || link?.state === "revoked" ? link.state : null;
+  const composerLocked = composerDisabled || !active || pairingMode !== null;
+
+  const connection = usePuppyConnectionCheck(userId ?? null);
+  const clearCheckNote = connection.clearNote;
+  useEffect(() => {
+    if (pairingMode === null) clearCheckNote();
+  }, [pairingMode, clearCheckNote]);
+
+  const trustedDevicesHref = buildProfilePaneHref(
+    pathname,
+    searchParams,
+    TRUSTED_DEVICES,
   );
+  const openTrustedDevices = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openProfilePane(pathname, searchParams, TRUSTED_DEVICES, {
+        returnsToOrigin: true,
+      });
+    },
+    [pathname, searchParams],
+  );
+
+  const pairingLinks = (
+    <>
+      {onReturnToCloud && (
+        <button type="button" onClick={onReturnToCloud}
+          className="min-h-11 font-medium text-primary">
+          Back to One
+        </button>
+      )}
+      <Link
+        href={trustedDevicesHref}
+        onClick={openTrustedDevices}
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        Trusted devices
+      </Link>
+    </>
+  );
+
+  const models = {
+    hushhId,
+    deviceId: link?.device?.id ?? null,
+    vaultOwnerToken: vaultOwnerToken ?? null,
+    chatModel: chatModel?.model ?? null,
+    busy,
+    hasTurns: turns.length > 0,
+    machineState,
+    machine,
+    lastKnownModel: link?.device?.heartbeat?.current_model ?? null,
+    onChatModel: (model: string, catalogVersion: string) => setChatModel({ model, catalogVersion }),
+    onGlobalModel: (previousDefault: string, catalog: PuppyCatalog) => {
+      if (!turns.length) return;
+      // A global change applies to future chats. This chat keeps its
+      // model even if the device removed it: the next turn refuses it
+      // plainly instead of silently switching models.
+      const model = chatModel?.model ?? previousDefault;
+      if (model) setChatModel({ model, catalogVersion: catalog.catalogVersion });
+    },
+  };
   return (
     // One's chat tokens (bubble greys) apply here too, also on /one/puppy,
     // which sits outside the workspace that normally scopes them.
     <div data-one-chat-surface className={cn("flex min-h-0 flex-1 flex-col", className)}>
       {inWorkspace ? (
-        active && pickerHost ? createPortal(picker, pickerHost) : null
+        active ? <>
+          {modelMenu ? <PuppyMenuModels menu={modelMenu} onScreen ready={!composerLocked} {...models} /> : null}
+          {pickerHost ? createPortal(<>
+            <div ref={setMachineHost} className="flex px-3 empty:hidden" />
+            <PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-3" />
+          </>, pickerHost) : null}
+        </> : null
       ) : (
-        <PuppyControlRibbon accessory={accessory}>{picker}</PuppyControlRibbon>
+        <PuppyControlRibbon accessory={accessory}>
+          <PuppyRemoteModelPicker {...models} active={!composerLocked}
+            footer={<PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-2" />}
+            memoryPhrase={hushhId ? podMemoryConsentPhrase(memoryWord) : undefined}
+            onOpenChange={(open) => { if (!open) setMenuCloses((count) => count + 1); }} />
+        </PuppyControlRibbon>
       )}
       <div ref={scroller} data-testid="puppy-transcript" data-puppy-chat-viewport={sharedDock ? "true" : undefined}
         data-puppy-chat-active={sharedDock && active ? "true" : undefined}
@@ -235,7 +326,26 @@ export function PrivatePuppyInferencePanel({
           {inWorkspace ? <PuppyMachineSheet active={active && !composerDisabled} triggerHost={machineHost} className="contents" /> : null}
           {loadOlder ? <button type="button" className="self-center py-2 text-sm" disabled={busy}
             onClick={() => void loadOlder(prepend)}>{olderFailed ? "Couldn’t load earlier messages. Try again" : "Load earlier messages"}</button> : null}
-          {turns.length === 0 ? <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} /> : null}
+          {turns.length === 0 ? (
+            pairingMode ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-8 text-center">
+                <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
+                <PuppyPairingCard
+                  active={active}
+                  mode={pairingMode}
+                  checking={connection.checking}
+                  checkNote={connection.note}
+                  onCheckConnection={() => void connection.check()}
+                  trustedDevicesLink={pairingLinks}
+                  trackSetupTiming={active}
+                  timingScopeKey={timingScopeKey}
+                  className="max-w-md text-sm text-muted-foreground"
+                />
+              </div>
+            ) : (
+              <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerLocked) void send(prompt); }} />
+            )
+          ) : null}
           {turns.map((turn, index) => (
             <ChatTranscriptRowErrorBoundary key={turn.id} resetKey={turn.id}>
               <PuppyChatMessage
@@ -244,10 +354,23 @@ export function PrivatePuppyInferencePanel({
                 stage={stage}
                 elapsedSeconds={elapsedSeconds}
                 machine={machine}
-                onRetry={!composerDisabled && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
+                onRetry={!composerLocked && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
               />
             </ChatTranscriptRowErrorBoundary>
           ))}
+          {turns.length > 0 && pairingMode ? (
+            <div className="mt-4 flex justify-center rounded-2xl border border-border/60 bg-foreground/[0.02] px-4 py-5 text-center">
+              <PuppyPairingCard
+                active={active}
+                mode={pairingMode}
+                checking={connection.checking}
+                checkNote={connection.note}
+                onCheckConnection={() => void connection.check()}
+                trustedDevicesLink={pairingLinks}
+                className="max-w-md text-sm text-muted-foreground"
+              />
+            </div>
+          ) : null}
           {pendingForDevice.length > 0 ? (
             <p className="mt-4 text-xs text-muted-foreground" data-testid="puppy-revocation-pending">
               Removing this computer&apos;s access. It takes effect the next time your agent checks in.
@@ -257,7 +380,7 @@ export function PrivatePuppyInferencePanel({
       </div>
       {active && away && turns.length > 0 ? (
         <AgentDockExtrasPortal enabled={sharedDock} active={active}>
-          <div className={cn("pointer-events-none flex w-full justify-center", sharedDock && "one-card-swap-enter absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5")}>
+          <div className={cn("pointer-events-none flex w-full justify-center", sharedDock && "one-card-swap-enter absolute inset-x-0 bottom-full z-20 mx-auto mb-[var(--agent-chat-jump-gap)]")}>
             <button type="button" onClick={jump} className={CHAT_JUMP_CLASSNAME}>
               Jump to latest <ChevronDown className="h-4 w-4" aria-hidden />
             </button>
@@ -265,7 +388,18 @@ export function PrivatePuppyInferencePanel({
         </AgentDockExtrasPortal>
       ) : null}
       <AgentDockPortal enabled={sharedDock} active={active} visible>
-        <PuppyComposer embedded={sharedDock} active={active} disabled={composerDisabled || !active} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stop} />
+        <PuppyComposer
+          embedded={sharedDock}
+          active={active}
+          disabled={composerLocked}
+          busy={busy}
+          stopping={stage === "stopping"}
+          referenceAttachments={referenceAttachments}
+          onClearReferenceAttachments={onClearReferenceAttachments}
+          leadingControls={leadingControls}
+          onSend={(message) => void send(message)}
+          onStop={stopTurn}
+        />
       </AgentDockPortal>
     </div>
   );

@@ -2,7 +2,7 @@
  * One Location redesign tokens.
  *
  * The Location redesign was the reference implementation for the app-wide
- * surface grammar; its tokens were PROMOTED to lib/morphy-ux/tokens/surfaces
+ * surface grammar; its tokens were PROMOTED to packages/morphy/src/tokens/surfaces
  * so every feature composes the same system. This module re-exports them to
  * keep existing imports stable. Accent usage flows through the
  * --app-accent-* family (iOS Blue default, Molten Gold opt-in), never a
@@ -27,4 +27,4 @@ export {
   SUBCARD_SURFACE,
   TRUST_SURFACE,
   WARNING_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";

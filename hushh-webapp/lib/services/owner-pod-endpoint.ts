@@ -16,7 +16,7 @@ import { isPrivatePodBinding } from "@/lib/one/owner-cloud";
 import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 
-import { MAX_BINDING_CLOCK_SKEW_MS, POD_SESSION_PREFIX, OwnerPodError, canonicalJson, p1363ToDer, readJson, subtle, verifyHubSignature } from "./owner-pod-crypto";
+import { MAX_BINDING_CLOCK_SKEW_MS, POD_SESSION_PREFIX, OwnerPodEnrollmentError, OwnerPodError, canonicalJson, p1363ToDer, readJson, subtle, verifyHubSignature } from "./owner-pod-crypto";
 export { POD_SESSION_PREFIX, OwnerPodError, canonicalJson, p1363ToDer } from "./owner-pod-crypto";
 
 export { OWNER_POD_DB_NAME } from "./owner-pod-storage";
@@ -222,6 +222,12 @@ async function ensureAppEnrollmentUnlocked(
     }),
   });
   if (!response.ok) {
+    if (response.status === 403) {
+      const { detail } = await readJson(response);
+      throw new OwnerPodEnrollmentError(
+        detail && typeof detail === "object" && "code" in detail ? detail.code : null,
+      );
+    }
     throw new OwnerPodError(`SELF_ENROLL_FAILED:${response.status}`);
   }
   const body = await readJson(response);

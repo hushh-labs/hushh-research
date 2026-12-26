@@ -11,7 +11,7 @@ export function registerMessagesReactionCases({ mount, fixture, holdMessage }: {
   for (const width of [320, 393, 1440]) {
     for (const dark of [false, true]) {
       for (const emoji of ["🐱", "👩🏽‍💻", "🇮🇳"]) {
-        test(`message menu is action-only and full reactions fit at ${width}px ${dark ? "dark" : "light"} using ${emoji}`, async ({ page }) => {
+        test(`message menu offers quick reactions and the full picker fits at ${width}px ${dark ? "dark" : "light"} using ${emoji}`, async ({ page }) => {
           await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
           const errors = await mount(page, dark);
           await fixture(page, "fixture.remoteChange('maya-78', 'Choose any reaction')");
@@ -20,8 +20,14 @@ export function registerMessagesReactionCases({ mount, fixture, holdMessage }: {
           await holdMessage(page, message);
           const menu = page.getByRole("menu");
           await expect(menu.getByRole("menuitem", { name: "Reply", exact: true })).toBeVisible();
-          await expect(menu.getByRole("group", { name: "Quick reactions" })).toHaveCount(0);
-          await expect(menu.getByRole("button")).toHaveCount(0);
+          const quick = menu.getByRole("group", { name: "Quick reactions" });
+          await expect(quick.getByRole("menuitem", { name: "React ❤️", exact: true })).toBeVisible();
+          await expect(quick.getByRole("menuitem", { name: "More reactions…" })).toBeVisible();
+          const targets = await quick.getByRole("menuitem").evaluateAll((nodes) =>
+            nodes.map(node => ({ width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })),
+          );
+          expect(targets).toHaveLength(6);
+          expect(targets.every(({ width, height }) => width >= 44 && height >= 44)).toBe(true);
           await page.screenshot({ path: test.info().outputPath(`message-menu-${width}-${dark ? "dark" : "light"}.png`), animations: "disabled" });
           await page.keyboard.press("Escape");
           // Radix restores focus after its exit animation. Wait before fill(),
@@ -41,20 +47,14 @@ export function registerMessagesReactionCases({ mount, fixture, holdMessage }: {
             return avatar.y + avatar.height - bubble.y - bubble.height;
           };
           const originalAvatarOffset = await avatarOffset();
-          const useMenu = await page.evaluate(() => matchMedia("(max-width: 767px), (hover: none)").matches);
-          if (useMenu) {
-            await holdMessage(page, message);
-            await expect(page.getByRole("menuitem", { name: "React", exact: true })).toHaveCount(0);
-            await page.keyboard.press("Escape");
-            await message.getByRole("button", { name: "React to message", exact: true }).click();
-          } else {
-            await message.hover();
-            await message.getByRole("button", { name: "React to message", exact: true }).click();
-          }
+          await holdMessage(page, message);
+          await quick.getByRole("menuitem", { name: "More reactions…" }).click();
           const picker = page.getByRole("dialog", { name: "Emoji picker", exact: true });
           await expect(picker).toBeVisible();
           await expect(picker.getByRole("tab", { name: "Animals and nature", exact: true })).toBeVisible();
           const box = (await picker.boundingBox())!;
+          expect(box.width, "compact reaction picker width").toBeLessThanOrEqual(352);
+          expect(box.height, "compact reaction picker height").toBeLessThanOrEqual(352);
           expect(box.x).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width).toBeLessThanOrEqual(width);
           expect(box.y).toBeGreaterThanOrEqual(0);

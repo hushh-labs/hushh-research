@@ -40,6 +40,10 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from slowapi import _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
 
+from api.middlewares.agent_chat_drain import (  # noqa: E402
+    POD_AGENT_CHAT_STREAM_PATHS,
+    AgentChatDrainMiddleware,
+)
 from api.middlewares.chat_key import ChatKeyMiddleware, chat_key_error_handler  # noqa: E402
 from api.middlewares.observability import (  # noqa: E402
     configure_opentelemetry,
@@ -48,6 +52,7 @@ from api.middlewares.observability import (  # noqa: E402
 from api.middlewares.pod_ingress import PodIngressPolicy  # noqa: E402
 from api.middlewares.pod_role_guard import PodRoleGuard  # noqa: E402
 from api.middlewares.rate_limit import limiter  # noqa: E402
+from api.middlewares.server_timing import CalendarServerTimingMiddleware  # noqa: E402
 from api.routes import health  # noqa: E402
 from api.routes.one.a2a import router as a2a_router  # noqa: E402
 from api.routes.one.a2a import well_known_router as a2a_well_known_router  # noqa: E402
@@ -57,6 +62,7 @@ from api.routes.one.pod_agent_chat import router as pod_agent_chat_router
 from api.routes.one.pod_ai_selection import router as pod_ai_selection_router
 from api.routes.one.pod_answer_composition import router as pod_answer_composition_router
 from api.routes.one.pod_browser import router as pod_browser_router
+from api.routes.one.pod_calendar_booking import router as pod_calendar_booking_router
 from api.routes.one.pod_calendar_invitations import router as pod_calendar_invitations_router
 from api.routes.one.pod_calendar_meetings import router as pod_calendar_meetings_router
 from api.routes.one.pod_calendar_schedule import router as pod_calendar_schedule_router
@@ -66,20 +72,24 @@ from api.routes.one.pod_capabilities import (
     connectors_capability,
     pod_capabilities,
 )
+from api.routes.one.pod_chat_tasks import router as pod_chat_tasks_router
 from api.routes.one.pod_circle_rules import router as pod_circle_rules_router
 from api.routes.one.pod_commands import router as pod_commands_router
 from api.routes.one.pod_connectors import router as pod_connectors_router
 from api.routes.one.pod_files import router as pod_files_router
+from api.routes.one.pod_first_tool_replay import router as pod_first_tool_replay_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
 from api.routes.one.pod_goals_plan import router as pod_goals_plan_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
 from api.routes.one.pod_live_direct import router as pod_live_direct_router
+from api.routes.one.pod_mail_compose import router as pod_mail_compose_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
 from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
 from api.routes.one.pod_maintenance import (
     scheduled_router as pod_scheduled_maintenance_router,  # noqa: E402
 )
 from api.routes.one.pod_memory import router as pod_memory_router  # noqa: E402
+from api.routes.one.pod_memory_document import router as pod_memory_document_router
 from api.routes.one.pod_migration import router as pod_migration_router  # noqa: E402
 from api.routes.one.pod_pkm_preparation import router as pod_pkm_preparation_router
 from api.routes.one.pod_plaid_vault import router as pod_plaid_vault_router
@@ -99,6 +109,7 @@ from hushh_mcp.services.pod_hub_client import (  # noqa: E402
     PodHubUnavailable,
     hub_base_url,
 )
+from hushh_mcp.services.pod_owner_receipts import receipts_stored, waiting_receipts
 from hushh_mcp.services.pod_platform import pod_revision_name  # noqa: E402
 from hushh_mcp.services.pod_self_registration import (  # noqa: E402
     pod_key_is_durable,
@@ -171,6 +182,8 @@ _POD_ROUTERS = (
     pod_turn_router,
     pod_live_direct_router,
     pod_agent_chat_router,
+    pod_chat_tasks_router,
+    pod_first_tool_replay_router,
     # The learning loop's doors: conversation close (review on the conversation's
     # model), owner revoke, provider consent and memory status. Same admission as
     # the turn route; see api/routes/one/pod_memory.py.
@@ -180,8 +193,10 @@ _POD_ROUTERS = (
     pod_todo_sources_router,
     pod_calendar_invitations_router,
     pod_calendar_meetings_router,
+    pod_calendar_booking_router,
     pod_calendar_schedule_router,
     pod_calendar_sync_router,
+    pod_mail_compose_router,
     pod_mail_followups_router,
     pod_actions_router,
     pod_gmail_push_router,
@@ -203,6 +218,7 @@ _POD_ROUTERS = (
     pod_session_router,
     pod_circle_rules_router,
     pod_goals_plan_router,
+    pod_memory_document_router,
     pod_files_router,
     pod_scheduled_tasks_router,
     pod_commands_router,
@@ -263,12 +279,56 @@ def _pod_cors_origins() -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip() and item.strip() != "*"]
 
 
+POD_CORS_ALLOW_HEADERS: tuple[str, ...] = (
+    "Authorization",
+    "Content-Type",
+    "Accept",
+    "Cache-Control",
+    "Pragma",
+    "Last-Event-ID",
+    "X-Consent-Token",
+    "X-Session-Token",
+    "X-Pod-Session",
+    "X-Request-Id",
+    "X-Correlation-Id",
+    "X-Trace-Id",
+    "X-Cloud-Trace-Context",
+    "X-Request-Timestamp-Ms",
+    "X-Idempotency-Key",
+    "X-Hussh-Client-Version",
+    "X-Hushh-Client-Version",
+    "X-Hushh-Consent",
+    "X-Hushh-Deploy-Sha",
+    "X-Hushh-Web-Release",
+    "X-Hushh-Auth-Refresh-Retry",
+    "X-Hussh-Chat-Key",
+    "X-Hussh-Local-Uid",
+    "X-One-Chat-Transport",
+    "X-Browser-Pod-Incarnation",
+    "X-Browser-Task-Id",
+    "X-Browser-Pod-Id",
+    "X-Browser-Control-Epoch",
+    "X-Browser-Sequence",
+    "X-Browser-Revision",
+    "X-Files-Library-Id",
+    "X-Files-Mutation-Lease",
+    "X-Cipher-Mime-Type",
+    "X-Cipher-Plaintext-Bytes",
+    "X-Cipher-Sha256",
+    "X-Cipher-Ttl-Seconds",
+    "X-PKM-Chunk-Index",
+    "X-PKM-Ingestion-Id",
+    "X-Voice-Turn-Id",
+)
+POD_CORS_MAX_AGE_SECONDS = 86400
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_pod_cors_origins(),
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    allow_headers=list(POD_CORS_ALLOW_HEADERS),
+    max_age=POD_CORS_MAX_AGE_SECONDS,
     expose_headers=[
         "X-Browser-Pod-Incarnation",
         "X-Browser-Task-Id",
@@ -282,6 +342,12 @@ app.add_middleware(
     ],
 )
 app.middleware("http")(observability_middleware)
+# Calendar reads report their hops in Server-Timing and share identical in-flight Google reads.
+app.add_middleware(CalendarServerTimingMiddleware)
+# Outermost, outside every BaseHTTPMiddleware, so it writes to the server's own
+# ``send``: a chat stream cut by SIGTERM (deploy, scale-down, Spot preemption)
+# still ends with the transport's retryable restart error, never a bare close.
+app.add_middleware(AgentChatDrainMiddleware, paths=POD_AGENT_CHAT_STREAM_PATHS)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
@@ -553,6 +619,21 @@ def pod_public_key() -> dict:
 
 
 @app.on_event("startup")
+async def _watch_shutdown_for_chat_drain() -> None:
+    # Registered before the owner startup so even a pod still recovering drains.
+    from hushh_mcp.one_adk.pod_chat_transport import (
+        drain_pod_chat_on_shutdown,
+        reset_pod_chat_drain,
+    )
+    from hushh_mcp.one_adk.run_errors import server_is_draining
+
+    reset_pod_chat_drain()
+    app.state.chat_drain_watcher = asyncio.create_task(
+        drain_pod_chat_on_shutdown(server_is_draining)
+    )
+
+
+@app.on_event("startup")
 async def _pod_startup() -> None:
     # The HusshID is logged as a VALUE, not a presence bit. It is the opaque public
     # handle (personal_agent_identity_service) -- it is already this pod's Cloud Run
@@ -622,6 +703,10 @@ async def _pod_startup() -> None:
 
     await warm_private_pod_turn_path()
     _start_heartbeat_loop()
+    from hushh_mcp.services.pod_loop_stall import LoopStallRecorder
+
+    app.state.loop_stall_recorder = LoopStallRecorder()
+    app.state.loop_stall_recorder.start()
     # Bounded restart continuation; no polling worker or model inference. The
     # direct push and authenticated maintenance tick own subsequent wakes.
     app.state.gmail_restart_consumer = asyncio.create_task(_continue_gmail_notifications())
@@ -651,34 +736,23 @@ async def _pod_startup() -> None:
     # Memory Bank, off the boot path. Creating the engine is a slow LRO in the
     # person's project; until it resolves, turns recall from the sealed log.
     asyncio.get_running_loop().create_task(_ensure_memory_bank_task())
-    # Pre-warm baked offline ONNX Finance semantic pre-router off the boot path so
-    # Turn 1 resolves in <15ms instead of hitting the 40ms cold-start timeout.
-    if os.getenv("TESTING", "").strip().lower() not in {"1", "true", "yes"}:
-        asyncio.get_running_loop().create_task(_warm_finance_prerouter_task())
-
-
-async def _warm_finance_prerouter_task() -> None:
-    try:
-        from hushh_mcp.one_adk.semantic_prerouter import get_finance_semantic_prerouter
-        from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
-        from hushh_mcp.services.embedding_client_leaf import BAKED_MODEL_DIR, BAKED_MODEL_DIR_ENV
-
-        if not one_finance_chat_semantic_brain_enabled():
-            return
-        if os.getenv(BAKED_MODEL_DIR_ENV) != BAKED_MODEL_DIR and not os.path.isdir(BAKED_MODEL_DIR):
-            return
-        router = get_finance_semantic_prerouter()
-        await asyncio.to_thread(router.classify_sync, "how is NVDA stock doing today")
-        logger.info("pod.finance_prerouter_warmed")
-    except Exception as exc:  # noqa: BLE001 - never block or fail pod startup
-        logger.debug("pod.finance_prerouter_warm_skipped reason=%s", type(exc).__name__)
 
 
 @app.on_event("shutdown")
 async def _stop_files_queue() -> None:
     from hushh_mcp.market_data.http_pool import close_pooled_http_clients
+    from hushh_mcp.one_adk.pod_chat_transport import drain_pod_chat_turns
+    from hushh_mcp.services.calendar_read_runtime import close_calendar_http_clients
+
+    recorder = getattr(app.state, "loop_stall_recorder", None)
+    if recorder is not None:
+        recorder.stop()
+
+    # Usually already done by the watcher; bounded and idempotent either way.
+    await drain_pod_chat_turns()
 
     await close_pooled_http_clients()
+    await close_calendar_http_clients()
     names = ("files_queue_consumer", "gmail_restart_consumer")
     tasks = [task for name in names if (task := getattr(app.state, name, None)) is not None]
     for task in tasks:
@@ -766,6 +840,7 @@ async def _heartbeat_once(client: Any) -> bool:
     connectors = connectors_capability()
     if connectors is not None:
         body["connectors"] = connectors
+    authority = None
     try:
         from hushh_mcp.services.pod_consent_revocation import current_revocation_binding
         from hushh_mcp.services.pod_session_authority import active_session_authority
@@ -773,6 +848,11 @@ async def _heartbeat_once(client: Any) -> bool:
         authority = active_session_authority()
         if authority is not None:
             await authority.require_held()
+            receipts = await waiting_receipts()
+            if receipts:
+                # Finding them takes time. A pod replaced meanwhile says nothing about its owner.
+                await authority.require_held(force=True)
+                body["ownerReceipts"] = receipts
             body["consentIncarnation"] = current_revocation_binding().to_dict()
     except PodSessionRefused as exc:
         if exc.code == "fenced":
@@ -816,6 +896,7 @@ async def _heartbeat_once(client: Any) -> bool:
     # The courier leg: owner-signed revocations the hub held while this pod was
     # unreachable. Verified here against this pod's own trust record, never taken
     # on the hub's word; see pod_session_authority.apply_pending_tombstones.
+    payload: Any = None
     try:
         payload = response.json() if callable(getattr(response, "json", None)) else None
         if isinstance(payload, dict) and payload.get("pendingTombstones"):
@@ -838,6 +919,17 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 - the beat was recorded; courier work is best effort
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
+    if authority is not None and "ownerReceipts" in body and isinstance(payload, dict):
+        try:
+            # The pod may have been replaced during the request. The list is then not its own.
+            await authority.require_held(force=True)
+            await receipts_stored(payload.get("storedReceipts"))
+        except PodSessionRefused as exc:
+            if exc.code == "fenced":
+                schedule_fenced_pod_retirement("heartbeat_fenced")
+            logger.info("pod.receipts_not_settled reason=%s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - offered again on the next beat
+            logger.info("pod.receipts_not_settled reason=%s", type(exc).__name__)
     return True
 
 

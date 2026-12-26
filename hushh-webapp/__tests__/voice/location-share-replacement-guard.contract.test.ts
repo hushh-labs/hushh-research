@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 
 /**
  * The hands-free lane has to say the same thing the screen says.
@@ -130,10 +130,9 @@ describe("the tapped share cannot post past its own warning", () => {
     // people arrives with a ten-minute-old "now", and the comparison below
     // decides whether a live share is about to be cut short.
     expect(HUB_SOURCE).toContain("shareReplacementsLosingTime");
-    const effect = HUB_SOURCE.slice(
-      HUB_SOURCE.indexOf('if (step !== "details") return;'),
-    ).slice(0, 260);
-    expect(effect).toContain("setNowMs(Date.now());");
+    expect(HUB_SOURCE).toContain(
+      'useCoarseClock(30_000, { enabled: step === "details" })',
+    );
   });
 
   it("closes the dialog when there is no longer anything to confirm", () => {
@@ -145,13 +144,15 @@ describe("the tapped share cannot post past its own warning", () => {
 
   it("keeps the share confirmation actions without a horizontal divider line", () => {
     const shareActionsIdx = HUB_SOURCE.indexOf(
-      "className={SHARE_CONFIRM_ACTIONS_CLASSNAME}",
+      "className={cn(SHARE_CONFIRM_ACTIONS_CLASSNAME",
     );
     expect(shareActionsIdx).toBeGreaterThan(-1);
     const actionsBlock = HUB_SOURCE.slice(
       shareActionsIdx,
-      shareActionsIdx + 300,
+      shareActionsIdx + 600,
     );
-    expect(actionsBlock).toContain("separateSecondary={false}");
+    expect(actionsBlock).toContain("grid-cols-2");
+    expect(actionsBlock).not.toContain("separateSecondary={true}");
+    expect(actionsBlock).not.toContain("border-t");
   });
 });

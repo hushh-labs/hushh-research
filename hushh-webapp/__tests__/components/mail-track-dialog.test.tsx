@@ -5,12 +5,13 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailTrackDialog, TRACK_SEARCH_DELAY_MS } from "@/components/gmail/mail-track-dialog";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 
-const todos = vi.hoisted(() => ({ trackMail: vi.fn(), load: vi.fn() }));
+const todos = vi.hoisted(() => ({ trackMail: vi.fn(), load: vi.fn(), remove: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
 
 const sid = (name: string) => `ms1.${name.padEnd(24, "x")}`;
@@ -29,10 +30,14 @@ function services() {
     recent: vi.fn(async () => ({ items: RECENT })),
     search: vi.fn(async (_box: unknown, query: string) => ({ items: RECENT.filter((item) => item.subject.toLowerCase().includes(query.toLowerCase())) })),
     track: vi.fn(async () => finding()),
+    conversation: vi.fn(async (_box: unknown, source: string) => ({ truncated: false, items: [
+      { source: sid("first"), subject: "Proposal", sender: "Neha", to: null, received_at: "2026-11-19T10:00:00Z", body: "Here is the proposal.", body_truncated: false, files: [] },
+      { source, subject: "Re: Proposal", sender: "Priya Shah", to: null, received_at: "2026-11-20T10:00:00Z", body: "I will send the signed proposal.", body_truncated: false, files: [] },
+    ] })),
   };
 }
 function mount(mail = services(), extra: Partial<Parameters<typeof MailTrackDialog>[0]> = {}) {
-  const handlers = { onClose: vi.fn(), onTracked: vi.fn() };
+  const handlers = { onClose: vi.fn(), onTracked: vi.fn(), onReply: vi.fn() };
   const view = render(
     <MailTrackDialog open mail={mail as never} box={box} session={session} existing={[]} {...handlers} {...extra} />,
   );
@@ -57,6 +62,25 @@ describe("opening the picker", () => {
     expect(todos.trackMail).not.toHaveBeenCalled();
   });
 
+  it("shows a conversation's subject once and still tracks the exact email chosen from it", async () => {
+    const mail = services();
+    const at = (day: number) => `2026-12-${day}T15:00:00+00:00`;
+    mail.recent.mockResolvedValue({ items: [
+      { ...row("newest", "Re: Head start", "Bryan"), received_at: at(18), thread_ref: "thread:1" },
+      // The same subject in another conversation stays separate.
+      { ...row("other", "Re: Head start", "Neha"), received_at: at(17), thread_ref: "thread:2" },
+      { ...row("older", "Head start", "Priya"), received_at: at(16), thread_ref: "thread:1" },
+    ] });
+    mount(mail);
+    const list = await screen.findByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getAllByText("Re: Head start")).toHaveLength(2);
+    expect(within(list).getAllByRole("button")).toHaveLength(3);
+    const thread = within(list).getByRole("group", { name: "Re: Head start" });
+    expect(within(list).getByText("2 emails")).toBeInTheDocument();
+    fireEvent.click(within(thread).getByRole("button", { name: /Priya.*16/ }));
+    await waitFor(() => expect(mail.track).toHaveBeenCalledWith(box, sid("older"), expect.anything(), expect.anything(), []));
+  });
 });
 
 describe("searching", () => {
@@ -81,6 +105,12 @@ describe("searching", () => {
   });
 });
 
+it("says which emails are tracked already", async () => {
+  mount(services(), { existing: [{ id: "t", title: "x", status: "pending", mailFollowup: finding() }] as never });
+  expect(await screen.findByRole("button", { name: /Proposal approved.*Tracked/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Payment pending/ })).not.toHaveTextContent("Tracked");
+});
+
 describe("confirming", () => {
   /** Choosing an email reads it at once; the owner only confirms. */
   async function toReview(mail = services()) {
@@ -100,6 +130,50 @@ describe("confirming", () => {
     expect(todos.trackMail).toHaveBeenCalledTimes(1);
     expect(todos.trackMail).toHaveBeenCalledWith(session, expect.objectContaining({ source: sid("priya"), connection: box.connection }));
     expect(onTracked).toHaveBeenCalledWith({ tasks: [{ id: "task-1" }] });
+  });
+
+  it("answers an email of the conversation through the mail window, over the picker", async () => {
+    const { mail, onClose, onReply } = await toReview();
+    fireEvent.click((await screen.findAllByRole("button", { name: /^Reply/ }))[0]!);
+    expect(onReply).toHaveBeenCalledWith(expect.stringMatching(/^ms1\./));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mail.track).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the conversation first and keeps it on screen, then who acts next and what One watches for", async () => {
+    const mail = services();
+    let settle!: (value: MailFollowup) => void;
+    mail.track.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
+    mount(mail);
+    fireEvent.click(await screen.findByRole("button", { name: /Proposal approved/ }));
+    const emails = await screen.findByRole("list", { name: "Emails in this conversation" });
+    expect(within(emails).getAllByRole("listitem")[1]).toHaveTextContent("The email this came from");
+    expect(screen.getByRole("status")).toHaveTextContent("Working out what to watch for");
+    settle(finding());
+    const facts = await screen.findByRole("region", { name: "This follow-up" });
+    expect(emails.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Emails in this conversation" })).toBe(emails);
+    expect(facts).toHaveTextContent("Watching forThe signed proposal");
+    expect(facts).toHaveTextContent("Next to actPriya Shah");
+    expect(facts).toHaveTextContent("ReminderNone set");
+    fireEvent.click(screen.getByRole("button", { name: "Choose another" }));
+    expect(await screen.findByPlaceholderText("Person or topic")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Emails in this conversation" })).toBeNull();
+  });
+
+  it("offers Undo once it is tracked, and stops tracking when pressed", async () => {
+    render(<Toaster />);
+    const { onTracked } = await toReview();
+    const saved = { id: "task-1", revision: 1, status: "pending", mailFollowup: finding() };
+    todos.load.mockResolvedValue({ tasks: [saved] });
+    todos.remove.mockResolvedValue({ success: true });
+    fireEvent.click(screen.getByRole("button", { name: "Track" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    todos.load.mockResolvedValue({ tasks: [] });
+    await waitFor(() => expect(onTracked).toHaveBeenLastCalledWith({ tasks: [] }));
+    expect(todos.remove).toHaveBeenCalledWith({ ...session, task: saved, isCurrent: expect.any(Function) });
+    // Its closing timer must run while the page still exists.
+    await waitFor(() => expect(screen.queryByText(/^Tracking “/)).toBeNull());
   });
 
   it("asks what the owner is waiting for only when the email alone is not enough, and keeps it for a retry", async () => {

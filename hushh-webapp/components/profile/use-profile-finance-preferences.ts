@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/kai-profile-service";
-import { useKaiPreferencesWizard, type WizardCompletePayload } from "@/components/kai/onboarding/use-kai-preferences-wizard";
+import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/finance-profile-service";
+import { useKaiPreferencesWizard, type WizardCompletePayload } from "@/components/finance/onboarding/use-finance-preferences-wizard";
 
 type Ports = { userId: string | null; vaultKey: string | null; vaultOwnerToken: string | null; canEdit: boolean; active?: boolean };
 

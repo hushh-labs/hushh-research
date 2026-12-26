@@ -3,8 +3,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { InformationRequestReviewFields } from "@/components/consent/information-request-review-fields";
-import { Button } from "@/lib/morphy-ux/button";
-import { TaskDialogContent, TaskSurfaceHeader, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
+import { Button } from "@hushh/morphy/ui/button";
+import { TaskDialogContent, TaskSurfaceHeader, TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 
 type Props = ComponentProps<typeof InformationRequestReviewFields> & {
   open: boolean;

@@ -23,6 +23,7 @@ import hashlib
 import logging
 import os
 import secrets
+from dataclasses import replace
 from typing import Any, Optional
 
 from hushh_mcp.services import pod_connector_credentials as store
@@ -38,6 +39,7 @@ from hushh_mcp.services.gmail_receipts_service import (
     GmailReceiptsService,
     _clean_text,
 )
+from hushh_mcp.services.pod_all_mail_reader import MAIN, AllMailReader, Mailbox
 from hushh_mcp.services.pod_connector_tokens import (
     NEEDS_REAUTH,
     NOT_CONNECTED,
@@ -87,13 +89,21 @@ class PodLocalMetadataReader(GmailMetadataReader):
         await store.ensure_loaded()
         bell = pod_gmail_doorbell()
         delivery = None
+        account_id = ""
         if operation != "list_needs_reply":
             try:
                 async with asyncio.timeout(_DOORBELL_PRE_TIMEOUT_S):
                     await self._require_access()
-                    delivery = await bell.queued_work()
+                    held = await store.read_login(self._gmail._credential)
+                    if held is not None:
+                        account_id = held.account_id
+                        delivery = await bell.queued_work(account_id=account_id)
+                        if delivery and delivery["credentialId"] != held.credential_id:
+                            delivery = None
                     if delivery:
-                        await bell.reconcile_missing(delivery, self._require_access)
+                        await bell.reconcile_missing(
+                            delivery, self._require_access, account_id=account_id
+                        )
             except (
                 Exception
             ):  # An unavailable receipt cannot authorize or suppress the normal read.
@@ -103,7 +113,9 @@ class PodLocalMetadataReader(GmailMetadataReader):
         if delivery and self.offered_message_ids():
             try:
                 async with asyncio.timeout(_DOORBELL_POST_TIMEOUT_S):
-                    await bell.acknowledge_read(delivery, self.offered_message_ids())
+                    await bell.acknowledge_read(
+                        delivery, self.offered_message_ids(), account_id=account_id
+                    )
             except Exception as exc:
                 # Keep the work pending; do not claim a durable receipt for a failed save.
                 logger.info("pod_gmail_read.receipt_pending reason=%s", type(exc).__name__)
@@ -125,7 +137,7 @@ def _hosted_ace_brokered_gmail() -> bool:
     return bool(hosted_ace_runtime() and not owner_cloud_agent() and hub_base_url())
 
 
-def _brokered_gmail_accounts() -> list[dict[str, Any]]:
+def _brokered_gmail_accounts(include_lost: bool = False) -> list[dict[str, Any]]:
     if not _hosted_ace_brokered_gmail():
         return []
     from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable  # noqa: PLC0415
@@ -134,7 +146,12 @@ def _brokered_gmail_accounts() -> list[dict[str, Any]]:
         body = PodHubClient().broker_google_connector_token(service=GMAIL, action="accounts")
     except PodHubUnavailable:
         return []
-    return [a for a in (body.get("accounts") or []) if isinstance(a, dict) and a.get("connected")]
+    return [
+        a
+        for a in (body.get("accounts") or [])
+        if isinstance(a, dict)
+        and (a.get("connected") or (include_lost and a.get("status") == store.STATUS_NEEDS_REAUTH))
+    ]
 
 
 def _held(account_id: str = "") -> Optional[store.ConnectorCredential]:
@@ -185,6 +202,19 @@ def _held(account_id: str = "") -> Optional[store.ConnectorCredential]:
         return cred
     except store.ConnectorCredentialsUnavailable:
         raise GmailMetadataError("retryable") from None
+
+
+def _write_token_refusal(exc: GmailMetadataError, *, code: str, message: str) -> GmailApiError:
+    """Why no write token was issued. A slow or unreachable Google is not a missing permission."""
+    if exc.code == "retryable":
+        return GmailApiError(
+            "Gmail is temporarily unavailable. Nothing was changed. Please try again.",
+            status_code=503,
+            code="GMAIL_PROVIDER_UNAVAILABLE",
+        )
+    if exc.code == "reconnect_required":
+        message = "Reconnect Gmail to continue."
+    return GmailApiError(message, status_code=409, code=code)
 
 
 def _satisfies(credential: store.ConnectorCredential, level: str) -> bool:
@@ -283,7 +313,7 @@ class PodGmailConnection(GmailReceiptsService):
             raise GmailMetadataError("permission_denied")
         await store.ensure_loaded()
         if self._local_selection is not None:
-            self._credential()
+            await store.read_login(self._credential)
         elif self._account_id and self._account_id != "default" and _hosted_ace_brokered_gmail():
             try:
                 async with asyncio.timeout(_BROKER_TIMEOUT_S):
@@ -303,7 +333,7 @@ class PodGmailConnection(GmailReceiptsService):
                 self._account_id if self._account_id and self._account_id != "default" else ""
             )
             if not effective_account_id:
-                held_cred = self._credential()
+                held_cred = await store.read_login(self._credential)
                 if held_cred is not None and held_cred.account_id:
                     effective_account_id = held_cred.account_id
             if effective_account_id:
@@ -321,7 +351,7 @@ class PodGmailConnection(GmailReceiptsService):
         if not self._email:
             # Google supplied this address with the selected account's OAuth grant.
             # Older grants without an address still resolve it from Gmail.
-            held = self._credential()
+            held = await store.read_login(self._credential)
             self._email = held.account_email if held else ""
         if not self._email:
             try:
@@ -330,7 +360,7 @@ class PodGmailConnection(GmailReceiptsService):
             except TimeoutError:
                 raise GmailMetadataError("retryable") from None
             self._email = _clean_text(profile.get("emailAddress")).lower()
-        row = self._fetch_connection_row(user_id=user_id)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
         if row is None:
             raise GmailMetadataError("connect_required")
         return token, row
@@ -342,11 +372,11 @@ class PodGmailConnection(GmailReceiptsService):
         await self.assert_send_ready(user_id=user_id)
         try:
             access_token, row = await self._ensure_access_token(user_id=user_id, level="manage")
-        except GmailMetadataError:
-            raise GmailApiError(
-                "Allow Gmail sending before sending mail.",
-                status_code=409,
+        except GmailMetadataError as exc:
+            raise _write_token_refusal(
+                exc,
                 code="GMAIL_SEND_PERMISSION_REQUIRED",
+                message="Allow Gmail sending before sending mail.",
             ) from None
         self._assert_send_row_ready(row)
         if expected_sender is not None:
@@ -364,7 +394,7 @@ class PodGmailConnection(GmailReceiptsService):
         self, *, user_id: str, expected_sender: dict[str, Any] | None = None
     ) -> str:
         """Mint a compose-capable (``manage``) Gmail token even when ``gmail.readonly`` is also held."""
-        row = self._fetch_connection_row(user_id=user_id)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
         if not row or self._derive_connection_state(row) != "connected":
             raise GmailApiError("Connect Gmail first", status_code=409, code="GMAIL_NOT_CONNECTED")
         if _COMPOSE not in self._granted_scopes(row):
@@ -375,11 +405,11 @@ class PodGmailConnection(GmailReceiptsService):
             )
         try:
             access_token, current = await self._ensure_access_token(user_id=user_id, level="manage")
-        except GmailMetadataError:
-            raise GmailApiError(
-                "Enable Gmail drafts before saving a draft.",
-                status_code=409,
+        except GmailMetadataError as exc:
+            raise _write_token_refusal(
+                exc,
                 code="GMAIL_COMPOSE_PERMISSION_REQUIRED",
+                message="Enable Gmail drafts before saving a draft.",
             ) from None
         if _COMPOSE not in self._granted_scopes(current):
             raise GmailApiError(
@@ -414,8 +444,10 @@ class PodGmailConnection(GmailReceiptsService):
 
     async def get_status(self, *, user_id: str) -> dict[str, Any]:
         await store.ensure_loaded()
-        row = self._fetch_connection_row(user_id=user_id)
-        payload = self._serialize_status_payload(user_id=user_id, row=row, latest_run=None)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
+        payload = await store.read_login(
+            self._serialize_status_payload, user_id=user_id, row=row, latest_run=None
+        )
         payload["receipt_history_available"] = False
         payload["receipt_sync_available"] = False
         payload["private_agent_required"] = True
@@ -431,7 +463,7 @@ class PodGmailConnection(GmailReceiptsService):
         )
 
     async def get_modify_access_token(self, *, user_id: str, expected_google_sub: str) -> str:
-        row = self._fetch_connection_row(user_id=user_id)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
         if not row or self._derive_connection_state(row) != "connected":
             raise GmailApiError("Connect Gmail first", status_code=409, code="GMAIL_NOT_CONNECTED")
         if not expected_google_sub or row.get("google_sub") != expected_google_sub:
@@ -442,11 +474,11 @@ class PodGmailConnection(GmailReceiptsService):
             )
         try:
             return await self._token(user_id, "manage")
-        except GmailMetadataError:
-            raise GmailApiError(
-                "Allow Gmail changes before organizing mail.",
-                status_code=409,
+        except GmailMetadataError as exc:
+            raise _write_token_refusal(
+                exc,
                 code="GMAIL_MODIFY_PERMISSION_REQUIRED",
+                message="Allow Gmail changes before organizing mail.",
             ) from None
 
 
@@ -494,12 +526,16 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         try:
             status = await self._connection.preflight_mail_read_status(user_id=user_id)
             if status == "connect_required" and not self._connection._account_id:
-                extra = [a for a in _brokered_gmail_accounts() if a.get("account_id") != "default"]
+                brokered = await store.read_login(_brokered_gmail_accounts)
+                extra = [a for a in brokered if a.get("account_id") != "default"]
                 if extra:
                     self._connection = PodGmailConnection(
                         self._owner, account_id=str(extra[0]["account_id"])
                     )
                     return await self._connection.preflight_mail_read_status(user_id=user_id)
+            main = self._connection._account_id or MAIN
+            if status and any(box.gmail and box.key != main for box in await self.mailboxes()):
+                return None  # Another mailbox can still answer. The answer names the lost one.
             return status
         except GmailMetadataError as exc:
             return exc.code if exc.code in MAIL_READ_ERROR_CODES else "unavailable"
@@ -512,9 +548,19 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         self.require_owner_session()
         if user_id != self._owner or gmail is not self:
             raise PermissionError("Email owner mismatch")
+        return self.bound_reader(self._connection, user_id, require_access, expect_account)
+
+    def bound_reader(
+        self,
+        connection: PodGmailConnection,
+        user_id: str,
+        require_access: Any,
+        expect_account: str = "",
+    ) -> GmailMetadataReader:
+        """A reader held to the login this mailbox has now."""
         bound_ref: list[str | None] = [None]
         try:
-            held = _held()
+            held = connection._credential()
         except GmailMetadataError as exc:
             if exc.code == "retryable" and not expect_account:
                 held = None
@@ -528,18 +574,86 @@ class PodLocalEmailReadPort(PodEmailReadPort):
             self.require_owner_session()
             await require_access()
             await store.ensure_loaded()
-            current = _held()
+            current = await store.read_login(connection._credential)
             if bound_ref[0] is None and current is not None and not expect_account:
                 bound_ref[0] = current.credential_id
             if bound_ref[0] and (current is None or current.credential_id != bound_ref[0]):
                 raise GmailMetadataError("connection_changed")
 
         return PodLocalMetadataReader(
-            gmail=self._connection,
+            gmail=connection,
             user_id=user_id,
             require_access=authorized,
             expect_account=expect_account or None,
             expose_message_links=True,
+        )
+
+    async def mailboxes(self) -> list[Mailbox]:
+        """The main mailbox, then every other one the owner connected for reading."""
+        self.require_owner_session()
+        await store.ensure_loaded()
+        main_id = self._connection._account_id
+        found, absent = None, False
+        try:
+            found = await store.read_login(self._connection._credential)
+            absent = found is None
+        except GmailMetadataError:
+            pass  # It could not be looked up just now, so the read itself says why.
+        main = Mailbox(main_id or MAIN, found.account_email if found else "", self._connection)
+        others: dict[str, Mailbox] = {}
+        for held in store.mail_account_credentials():
+            if found and held.credential_id == found.credential_id:
+                continue
+            status = store.effective_credential_status(held)
+            if not held.account_id and not (found and status == store.STATUS_NEEDS_REAUTH):
+                continue
+            # When another mailbox stands in for a lost main one, the lost one is still named.
+            key = store.public_account_id(held) if held.account_id else held.credential_id
+            if status == store.STATUS_NEEDS_REAUTH:
+                others[key] = Mailbox(key, held.account_email or "", None, "reconnect_required")
+            elif status == store.STATUS_CONNECTED and _satisfies(held, "read"):
+                connection = PodGmailConnection(self._owner, local_grant=held)
+                others[key] = Mailbox(key, held.account_email or "", connection)
+        for item in await store.read_login(_brokered_gmail_accounts, True):
+            key = str(item.get("account_id") or "")
+            email = str(item.get("google_email") or "").strip()
+            if key == main.key:
+                main = replace(main, email=main.email or email)
+            elif key and not item.get("connected"):
+                others.setdefault(key, Mailbox(key, email, None, "reconnect_required"))
+            elif key and key != MAIN:
+                connection = PodGmailConnection(self._owner, account_id=key)
+                others.setdefault(key, Mailbox(key, email, connection))
+        # One address can be connected twice. It is read once, by a login that still works.
+        boxes: dict[str, Mailbox] = {}
+        for box in [*([] if absent and others else [main]), *others.values()]:
+            same = box.email.casefold() or box.key
+            if same not in boxes or (box.gmail and not boxes[same].gmail):
+                boxes[same] = box
+        return list(boxes.values())
+
+    def all_mail_reader(
+        self,
+        *,
+        gmail: Any,
+        user_id: str,
+        require_access: Any,
+        expect_account: str = "",
+        mailbox: str = "",
+    ) -> Any:
+        """The chat's reader: every mailbox, unless ids or the owner name one."""
+        if expect_account:
+            return self.metadata_reader(
+                gmail=gmail,
+                user_id=user_id,
+                require_access=require_access,
+                expect_account=expect_account,
+            )
+        self.require_owner_session()
+        if user_id != self._owner or gmail is not self:
+            raise PermissionError("Email owner mismatch")
+        return AllMailReader(
+            port=self, user_id=user_id, require_access=require_access, only=mailbox
         )
 
     def _context(self) -> tuple[Any, str]:
@@ -573,10 +687,10 @@ class PodLocalEmailReadPort(PodEmailReadPort):
 
         query = EmailReadOptions.model_validate(options)
         try:
-            context, bound = self._context()
+            context, bound = await store.read_login(self._context)
 
             async def still_bound() -> None:
-                held = _held(self._connection._account_id)
+                held = await store.read_login(_held, self._connection._account_id)
                 if held is None or held.status != store.STATUS_CONNECTED:
                     raise GmailMetadataError("connection_changed")
                 if held.credential_id != bound:
@@ -594,7 +708,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                 active_slot = self._connection._account_id or "default"
                 extras = [
                     a
-                    for a in _brokered_gmail_accounts()
+                    for a in await store.read_login(_brokered_gmail_accounts)
                     if str(a.get("account_id") or "") not in {"", active_slot}
                 ]
                 if extras:
@@ -609,7 +723,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                         extra_id = str(extra_acct["account_id"])
                         extra_email = str(extra_acct.get("google_email") or "").strip()
                         extra_conn = PodGmailConnection(self._owner, account_id=extra_id)
-                        extra_cred = _held(extra_id)
+                        extra_cred = await store.read_login(_held, extra_id)
                         if extra_cred is None or extra_cred.status != store.STATUS_CONNECTED:
                             return extra_email, None
                         extra_cred_id = extra_cred.credential_id
@@ -624,7 +738,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                         async def extra_bound(
                             cid: str = extra_cred_id, aid: str = extra_id
                         ) -> None:
-                            cur = _held(aid)
+                            cur = await store.read_login(_held, aid)
                             if (
                                 cur is None
                                 or cur.status != store.STATUS_CONNECTED
@@ -724,13 +838,19 @@ async def calendar_mail_source(
 ) -> tuple[dict[str, Any], str]:
     async def authorized() -> None:
         await require_access()
-        if not current_calendar_mail_grant(owner_id, credential_id, account):
+        if not await store.read_login(
+            current_calendar_mail_grant, owner_id, credential_id, account
+        ):
             raise GmailMetadataError("connection_changed")
 
     await authorized()
     port = PodLocalEmailReadPort(owner_id, owner_session=True)
-    reader = port.metadata_reader(
-        gmail=port, user_id=owner_id, require_access=authorized, expect_account=account
+    reader = await store.read_login(
+        port.metadata_reader,
+        gmail=port,
+        user_id=owner_id,
+        require_access=authorized,
+        expect_account=account,
     )
     message = await reader.reply_source(message_id)
     await authorized()

@@ -161,6 +161,8 @@ RiskSnapshot.load(str(manifest))
     _check("release-controller-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
            "python", "-m", "pytest", "-q", *RELEASE_CONTROLLER_TESTS, groups=("controller",)),
     _check("skill-lint", "python3", ".agents/skills/skill-authoring/scripts/skill_lint.py", diagnostic=True),
+    # Vendor discovery and new package instructions can appear under any product path.
+    _check("agent-map-integrity", "python3", "scripts/ci/test_agent_map_integrity.py"),
     _check("agent-orchestration", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", groups=("agent",)),
     _check("agent-orchestration-selftest", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", "--self-test", groups=("agent",)),
     _check("memory-judge-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
@@ -168,7 +170,9 @@ RiskSnapshot.load(str(manifest))
     _check("architecture-fitness-selftest", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--self-test", diagnostic=True),
     _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
+    _check("worktree-hygiene", "python3", "scripts/ci/test_worktree_hygiene.py", groups=("operations",)),
     _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
+    _check("ci-compute-mirror", "python3", "scripts/ci/test_ci_compute_backend.py", groups=("operations",)),
     _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
     _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
     _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
@@ -179,8 +183,10 @@ RiskSnapshot.load(str(manifest))
     _check("live-memory-pr-context", "python3", "scripts/ci/test_live_memory_pr_context.py", groups=("operations",)),
     _check("github-security-authority", "python3", "scripts/ci/test_github_security_authority.py", groups=("operations",)),
     _check("github-security-receipt", "python3", "scripts/ci/test_github_security_receipt.py", groups=("operations",)),
-    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py", groups=("controller", "operations")),
+    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py",
+           "scripts/ci/test_pr_review_routing_workflow.py", "scripts/ci/test_auto_deploy_rings.py", groups=("controller", "operations")),
     _check("pr-base-policy", "python3", "scripts/ci/verify-pr-base-policy.py", "--self-test", groups=("operations",)),
+    _check("pr-base-policy-tests", "python3", "scripts/ci/test_verify_pr_base_policy.py", groups=("controller", "operations")),
     _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
     _check("queue-entry-reuse", "python3", "scripts/ci/verify-queue-entry-reuses-pr-validation.py", "--self-test", groups=("operations",)),
     _check("branch-governance-docs", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", diagnostic=True),
@@ -188,6 +194,7 @@ RiskSnapshot.load(str(manifest))
     _check("deployment-environment-governance", "python3", "scripts/ci/test_verify_deployment_environment_governance.py", groups=("controller", "release", "operations")),
     _check("release-cadence", "python3", "scripts/ci/test_release_cadence.py", groups=("controller", "release")),
     _check("release-version-control", "python3", "scripts/ci/test_release_version_control.py", groups=("controller", "release")),
+    _check("release-control-center-sync", "python3", "scripts/ci/test_release_control_center_sync.py", groups=("controller", "release")),
     _check("release-version-parity", "python3", "scripts/ci/release_version_control.py", "verify-versions"),
     _check("android-build-number", "python3", "scripts/ci/test_resolve_android_build_number.py", groups=("controller", "release")),
     _check("release-cadence-qualification", "python3", "scripts/ci/test_release_cadence_qualification.py", groups=("controller", "release")),
@@ -255,6 +262,10 @@ RiskSnapshot.load(str(manifest))
     _check("uat-verification-plan", "python3", "scripts/ci/test_resolve_uat_verification_plan.py"),
     _check("change-aware-verification-wiring", "python3", "scripts/ci/test_change_aware_verification_wiring.py"),
     _check("main-sync", "python3", "scripts/ci/test_check_main_sync.py"),
+    _check("sync-base-regenerate", "python3", "scripts/ci/test_sync_base_regenerate.py"),
+    _check("database-lane-selection", "python3", "scripts/ci/test_database_lane_selection.py"),
+    _check("owner-route-selection", "python3", "scripts/ci/test_owner_route_selection.py"),
+    _check("backend-test-selection", "python3", "scripts/ci/test_backend_test_selection.py"),
     _check("ui-contract-gate", "python3", "scripts/ci/test_ui_contract_gate.py"),
     _check("web-lane-partition", "python3", "scripts/ci/test_web_ci_lane_partition.py"),
     _check("local-dependency-reuse", "node", "--test", "scripts/ci/test_reuse_local_node_modules.mjs", groups=("controller",)),
@@ -409,12 +420,14 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
     if root not in KNOWN_ROOTS and path not in KNOWN_ROOT_FILES:
         return frozenset(), f"unrecognized changed path: {path}"
     if path in {
+        "scripts/ci/account-deletion-fence-decision.py",
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
         "scripts/ci/review_dark_lifecycle.py",
         "scripts/ci/verify_dark_schema.py",
         "scripts/ci/verify_dark_inventory.py",
         "scripts/ci/qualify_dark_lifecycle.py",
+        "scripts/ops/dark_stage_schema.py",
         "consent-protocol/tests/helpers/drive_worker_gcloud.py",
         "consent-protocol/config/email-auth/disposable-domains.txt",
         "consent-protocol/config/email-auth/risk-manifest.json",
@@ -442,6 +455,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         return frozenset({"controller"}), None
     if path == "consent-protocol/tests/test_memory_judge.py":
         return frozenset({"agent"}), None
+    if path == ".agents/skills/repo-operations/scripts/pr_review_routing.py":
+        return frozenset({"agent", "controller"}), None
+    if path == "scripts/ci/test_pr_review_routing_workflow.py":
+        return frozenset({"controller"}), None
     if root == ".agents":
         return frozenset({"agent"}), None
     if root in {".github", "config", "deploy", "bin"}:
@@ -482,6 +499,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/validation-results.sh",
             "scripts/ci/check-dco-signoff.sh",
             "scripts/ci/verify-pr-base-policy.py",
+            "scripts/ci/test_verify_pr_base_policy.py",
             "scripts/ci/resolve-android-build-number.py",
             "scripts/ci/test_resolve_android_build_number.py",
             "scripts/ci/submit-appstore-version.py",
@@ -506,8 +524,22 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ops/reconcile_oauth_and_mail_posture.py",
             "scripts/ops/hushh_az_cli.py",
             "scripts/ci/test_pr_inbox.py",
+            "scripts/ci/test_worktree_hygiene.py",
             "scripts/ci/watch_ci_window.py",
             "scripts/ci/test_watch_ci_window.py",
+            "scripts/git/sync_base_regenerate.py",
+            "scripts/ci/test_sync_base_regenerate.py",
+            "scripts/ci/database_lane_selection.py",
+            "scripts/ci/test_database_lane_selection.py",
+            "scripts/ci/owner_route_selection.py",
+            "scripts/ci/test_owner_route_selection.py",
+            "scripts/ci/backend_test_selection.py",
+            "scripts/ci/test_backend_test_selection.py",
+            "scripts/ci/ci_compute_backend.py",
+            "scripts/ci/cloudbuild_lane_runner.py",
+            "scripts/ci/cloudbuild-lane-bootstrap.sh",
+            "scripts/ci/gha_workflow.py",
+            "scripts/ci/test_ci_compute_backend.py",
         }:
             return frozenset({"controller"}), None
         if path in {

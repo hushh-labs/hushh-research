@@ -3,24 +3,24 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { KaiPreferencesWizard } from "@/components/kai/onboarding/KaiPreferencesWizard";
-import { KaiInviteHandshake } from "@/components/kai/onboarding/kai-invite-handshake";
+import { KaiPreferencesWizard } from "@/components/finance/onboarding/FinancePreferencesWizard";
+import { KaiInviteHandshake } from "@/components/finance/onboarding/finance-invite-handshake";
 import {
   SetupCapabilityLoading,
   SetupCapabilityTerminalFooter,
   useSetupCapabilityCoordinator,
 } from "@/components/onboarding/setup/setup-capability-coordinator";
-import { useKaiPreferencesWizard } from "@/components/kai/onboarding/use-kai-preferences-wizard";
+import { useKaiPreferencesWizard } from "@/components/finance/onboarding/use-finance-preferences-wizard";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   usePublishVoiceSurfaceMetadata,
   type VoiceSurfacePublisherRole,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   KaiProfileService,
   computeRiskScore,
@@ -30,7 +30,7 @@ import {
   type DrawdownResponse,
   type InvestmentHorizon,
   type VolatilityPreference,
-} from "@/lib/services/kai-profile-service";
+} from "@/lib/services/finance-profile-service";
 import {
   PreVaultOnboardingService,
   type PreVaultOnboardingAnswers,
@@ -55,8 +55,8 @@ import {
   setOnboardingRequiredCookie,
 } from "@/lib/services/onboarding-route-cookie";
 import { trackEvent } from "@/lib/observability/client";
-import { Card } from "@/lib/morphy-ux/card";
-import { Button } from "@/lib/morphy-ux/button";
+import { Card } from "@hushh/morphy/ui/card";
+import { Button } from "@hushh/morphy/ui/button";
 import { AlertTriangle } from "@/components/icons";
 import { useNativeTestConfig } from "@/lib/testing/native-test";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
@@ -99,7 +99,7 @@ function pendingToAnswers(
  */
 function SetupKaiStageRegion({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-[100dvh] w-full max-w-full flex-col items-center justify-center px-4 sm:px-6 pt-[var(--top-content-pad)] pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))]">
+    <div data-one-type-scale="16-14-12" className="flex min-h-[100dvh] w-full max-w-full flex-col items-center justify-center px-4 sm:px-6 pt-[var(--top-content-pad)] pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))]">
       {children}
     </div>
   );
@@ -498,7 +498,7 @@ function KaiOnboardingPageContent({
               <AlertTriangle className="h-7 w-7 text-red-500 dark:text-red-400" />
             </div>
             <div className="space-y-1.5">
-              <h2 className="text-lg font-semibold tracking-tight">
+              <h2 data-one-type-role="title" className="text-one-title font-semibold tracking-tight">
                 Couldn&apos;t load onboarding
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
@@ -578,7 +578,7 @@ function KaiOnboardingPageContent({
   }
 
   return (
-    <>
+    <div className="contents" data-one-type-scale="16-14-12">
       <NativeTestBeacon
         routeId={ROUTES.ONE_SETUP_KAI}
         marker="native-route-one-setup-kai"
@@ -602,7 +602,7 @@ function KaiOnboardingPageContent({
           }
 
         />
-    </>
+    </div>
   );
 }
 

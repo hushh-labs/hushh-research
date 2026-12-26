@@ -634,9 +634,7 @@ def test_a2ui_surface_composition_lazy_skill_loads_cleanly() -> None:
         assert archetype in skill.instructions
 
 
-def test_zero_hop_finance_a2ui_auto_projection_respects_flag_and_records_timing(
-    monkeypatch,
-) -> None:
+def test_zero_hop_finance_a2ui_auto_projection_records_timing() -> None:
     import time
 
     from hushh_mcp.one_adk import agui_turn_timing
@@ -645,24 +643,7 @@ def test_zero_hop_finance_a2ui_auto_projection_respects_flag_and_records_timing(
         project_post_tool_a2ui_surfaces,
     )
 
-    # Negative control: flag OFF produces zero new Finance auto-projections.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-    assert (
-        project_post_tool_a2ui_surfaces(
-            "read_portfolio_snapshot", {"status": "ok", "section": "performance"}
-        )
-        == []
-    )
-    assert (
-        project_post_tool_a2ui_surfaces(
-            "get_market_quotes",
-            {"status": "ok", "quotes": [{"ticker": "NVDA", "name": "NVIDIA", "price": 142.5}]},
-        )
-        == []
-    )
-
-    # Flag ON projects validated hussh.ai:morphy-one/v1 surfaces in <1ms.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    # Finance tool results project validated hussh.ai:morphy-one/v1 surfaces in <1ms.
     timing = agui_turn_timing.TurnTiming(head="one", run="a2ui0001", started_at=time.perf_counter())
     token = agui_turn_timing._CURRENT_TURN.set(timing)
     try:

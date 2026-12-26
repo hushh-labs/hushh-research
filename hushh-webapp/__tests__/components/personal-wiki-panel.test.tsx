@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { files, session } from "../fixtures/files-workspace";
 
@@ -117,21 +117,20 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
       /PKM|manifest|wcl_|wsr_|wpr_|visibility_posture/i,
     );
 
-    // 1. Toggle opt-in
-    const optSwitch = screen.getByRole("switch", {
-      name: "Remember from conversations",
-    });
-    expect(optSwitch).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(optSwitch);
-    await waitFor(() =>
-      expect(files.wikiSetOptIn).toHaveBeenCalledWith(
-        true,
-        expect.any(AbortSignal),
-      ),
-    );
+    // 1. Saving is always on: no switch, and an old opt-out is moved back on
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Optimize memory")).toBeNull();
+    expect(files.wikiSetOptIn).toHaveBeenCalledWith(true);
 
-    // 2. Confirm pending candidate update
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    // 2. Review the pending update in full before it is saved
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    const review = await screen.findByTestId("pending-memory-review");
+    expect(review.textContent).toContain("Prefers aisle seats");
+    expect(review.textContent).toContain("Goes to Travel.");
+    expect(review.textContent).toContain("Only you can see this.");
+    expect(files.wikiConfirmCandidate).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", { name: "Confirm" }));
     await waitFor(() =>
       expect(files.wikiConfirmCandidate).toHaveBeenCalledWith(
         "wpr_aaaa1111bbbb2222",
@@ -270,19 +269,37 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     await waitFor(() => expect(onConsumed).toHaveBeenCalled());
   });
 
-  it("runs grant-safe Optimize memory from Personal wiki and renders the consolidation receipt", async () => {
+  it("searches whole words inside every file and shows the matching line", async () => {
     render(<FilesWorkspace />);
-
     fireEvent.click(await screen.findByRole("tab", { name: /Personal wiki/i }));
-    const optimizeBtn = await screen.findByTestId("wiki-optimize-memory-button");
-    fireEvent.click(optimizeBtn);
+    await screen.findByText("Travel Preferences");
+    const search = screen.getByRole("searchbox", { name: "Search words in all files" });
 
-    await waitFor(() => expect(files.wikiOptimize).toHaveBeenCalledTimes(1));
-    const receipt = await screen.findByTestId("wiki-optimize-memory-receipt");
-    expect(receipt).toHaveTextContent("Optimized 8 pages");
-    expect(receipt).toHaveTextContent("2 duplicates merged");
-    expect(receipt).toHaveTextContent("1 stale retired");
-    expect(receipt).toHaveTextContent("1 shared/paid scope protected");
+    // "Austin" is only in the page text, never in its title or summary.
+    fireEvent.change(search, { target: { value: "austin" } });
+    expect(await screen.findByText("Austin", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.getByTestId("wiki-matched-line")).toHaveTextContent("Prefers morning flights from Austin.");
+    expect(screen.queryByTestId("wiki-core-doc-memory.md")).toBeNull();
+
+    // Part of a word is not a match.
+    fireEvent.change(search, { target: { value: "aust" } });
+    expect(await screen.findByText(/No file contains that/)).toBeInTheDocument();
+
+    // Core files are searched too.
+    fireEvent.change(search, { target: { value: "verified notes" } });
+    expect(await screen.findByTestId("wiki-core-doc-soul.md")).toBeInTheDocument();
+    expect(screen.queryByText("Travel Preferences")).toBeNull();
+  });
+
+  it("opens Edit memory from the toolbar", async () => {
+    render(<FilesWorkspace />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Personal wiki/i }));
+    const button = await screen.findByTestId("wiki-edit-memory-button");
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByTestId("edit-memory-sheet")).toBeInTheDocument();
+    expect(unwindBackLayer("/one/files")).toBe(true);
+    await waitFor(() => expect(screen.queryByTestId("edit-memory-sheet")).toBeNull());
   });
 
   it("hydrates Personal Wiki overview and note detail from encrypted IDB offline without skeleton hangs", async () => {

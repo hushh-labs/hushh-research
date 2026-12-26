@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { cloudReturnReason } from "@/lib/connections/cloud-return-reason";
 import { ApiService } from "@/lib/services/api-service";
 
 import {
@@ -13,7 +14,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   buildProfileGmailReturnPath,
@@ -335,23 +336,8 @@ export default function ProfileGmailOAuthReturnPageClient({
           router.replace(ROUTES.ONE_SETUP_CLOUD);
         })
         .catch((byocError: unknown) => {
-          const raw =
-            byocError instanceof Error &&
-            byocError.message &&
-            byocError.message !== "BYOC_AUTHORIZE_FAILED"
-              ? byocError.message
-              : "";
-          // A transport timeout is not a server verdict: the completion keeps
-          // running server-side and usually lands moments later. Say that,
-          // instead of leaking "Request timed out after 60000ms" into the
-          // alert (audit finding, 2026-08-21).
-          const reason = /timed out|timeout/i.test(raw)
-            ? "This is taking longer than expected, and your cloud may still be " +
-              "finishing in the background. Wait a moment, then press Continue " +
-              "again; if it already finished, the setup list will show it."
-            : "We could not finish setting up your cloud. Try again.";
           router.replace(
-            `/one/setup/cloud?authorize_error=${encodeURIComponent(reason)}`,
+            `/one/setup/cloud?authorize_error=${encodeURIComponent(cloudReturnReason(byocError))}`,
           );
         });
       return;
@@ -652,7 +638,7 @@ export default function ProfileGmailOAuthReturnPageClient({
                     : calendar ? ROUTES.CALENDAR : buildProfileGmailReturnPath(),
               );
             }}
-            className="mt-4 w-full"
+            className="mt-4 min-h-11 w-full"
           >
             {returnToSetup ? "Back to setup" : returnToKyc ? "Back to KYC" : calendar ? "Back to Google Calendar" : "Back to Gmail"}
           </Button>

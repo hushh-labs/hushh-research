@@ -1087,6 +1087,46 @@ def test_reaction_route_rejects_unsupported_emoji_before_database_access():
     assert "no-store" in response.headers["cache-control"]
 
 
+def test_revision_uses_for_share_while_writers_keep_for_update():
+    from contextlib import contextmanager
+
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def mappings(self):
+            return iter(self._rows)
+
+        def all(self):
+            return self._rows
+
+    class _FakeConn:
+        def execute(self, statement, _params=None):
+            sql = str(statement)
+            executed_sql.append(sql)
+            if "one_location_circles" in sql:
+                return _FakeResult([{"name": "Team", "joined_at": "2026-01-01T00:00:00Z"}])
+            return _FakeResult([{"latest": 42}])
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            yield _FakeConn()
+
+    service = CircleChatService(SimpleNamespace(engine=_FakeEngine()))
+    result = service.revision("alice", str(uuid.uuid4()))
+    assert result == {"latestSequence": 42}
+    circle_lock_sql = next(sql for sql in executed_sql if "one_location_circles" in sql)
+    assert "FOR SHARE OF c" in circle_lock_sql
+    assert "FOR UPDATE OF c" not in circle_lock_sql
+
+    executed_sql.clear()
+    service._circle(_FakeConn(), "alice", str(uuid.uuid4()))
+    assert "FOR UPDATE OF c" in executed_sql[0]
+
+
 def test_large_reconnect_gap_is_ordered_unique_and_independent_of_doorbell_delivery(
     chat_db, monkeypatch
 ):
@@ -2177,3 +2217,135 @@ def test_initial_owner_join_is_hidden_but_real_membership_events_remain(chat_db)
     assert (
         sum(e["subjectName"] == "Alice" for e in service.messages("alice", circle)["events"]) == 1
     )
+
+
+def test_inbox_projects_only_current_membership_visible_messages_and_unread(chat_db):
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    first = service.send("alice", circle, _payload(service, circle))
+    latest = service.send("alice", circle, _payload(service, circle))
+    rows = service.inbox("bob", [circle])["items"]
+    assert len(rows) == 1 and rows[0]["circleId"] == circle
+    assert rows[0]["latest"]["id"] == latest["id"]
+    assert rows[0]["unreadCount"] == 2
+    assert rows[0]["latest"]["envelope"] == service.messages("bob", circle)["items"][-1]["envelope"]
+    assert service.inbox("outsider", [circle])["items"] == []
+    service.read("bob", circle, first["sequence"])
+    assert service.inbox("bob", [circle])["items"][0]["unreadCount"] == 1
+    service.mutate("bob", circle, latest["id"], {}, scope="me")
+    row = service.inbox("bob", [circle])["items"][0]
+    assert row["latest"]["id"] == first["id"] and row["unreadCount"] == 0
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE one_location_circle_memberships SET joined_at=clock_timestamp() WHERE circle_id=CAST(:circle AS uuid) AND user_id='bob'"
+            ),
+            {"circle": circle},
+        )
+    assert service.inbox("bob", [circle])["items"] == []
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE one_location_circles SET status='deleted' WHERE id=CAST(:circle AS uuid)"),
+            {"circle": circle},
+        )
+    assert service.inbox("alice", [circle])["items"] == []
+
+
+def test_inbox_rejects_unbounded_batches_before_database_access():
+    service = CircleChatService(SimpleNamespace())
+    for ids in [[], [str(uuid.uuid4()) for _ in range(51)]]:
+        with pytest.raises(CircleChatError) as error:
+            service.inbox("alice", ids)
+        assert error.value.status == 422
+
+
+def test_circle_safety_authorizes_inbound_only_and_excludes_blocked_delivery(chat_db, monkeypatch):
+    from unittest.mock import Mock
+
+    from hushh_mcp.services import message_safety
+
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("ALTER TABLE direct_message_blocks ADD UNIQUE(blocker_user_id, blocked_user_id)")
+        )
+        conn.execute(
+            text(
+                "INSERT INTO one_location_circle_memberships(circle_id,user_id) VALUES (:id,'carol')"
+            ),
+            {"id": circle},
+        )
+    original = service.send("alice", circle, _payload(service, circle))
+    mail = Mock()
+    mail.send_message.return_value = {"accepted": True, "message_id": "verified"}
+    monkeypatch.setattr(message_safety, "get_support_email_service", lambda: mail)
+    monkeypatch.setattr(chat_routes, "CircleChatService", lambda: service)
+    app = FastAPI()
+    app.include_router(router)
+    owner = {"user_id": "alice"}
+    app.dependency_overrides[require_vault_owner_token] = lambda: owner
+    client = TestClient(app)
+    path = f"/api/one/circles/{circle}/chat/safety"
+    report = {"messageId": original["id"], "action": "report", "reason": "spam"}
+    assert client.post(path, json=report).status_code == 404
+    owner["user_id"] = "bob"
+    assert client.post(path, json={**report, "sender": "carol"}).status_code == 422
+    mail.send_message.assert_not_called()
+    assert client.post(path, json=report).json() == {"reported": True}
+    sent = mail.send_message.call_args.kwargs
+    assert sent["user_id"] == "bob" and "alice" in sent["message"]
+    assert original["ciphertext"] not in str(sent)
+    for _ in range(2):
+        assert client.post(path, json={"messageId": original["id"], "action": "block"}).json() == {
+            "blocked": True
+        }
+    assert service.resolve("bob", circle, [original["id"]])["items"]
+    for sender, excluded in [("alice", "bob"), ("bob", "alice")]:
+        outgoing = _payload(service, circle, sender)
+        outgoing["notificationPreviews"] = {str(uuid.uuid4()): "unregistered-device"}
+        new = service.send(sender, circle, outgoing)
+        assert not service.resolve(excluded, circle, [new["id"]])["items"]
+        assert service.resolve("carol", circle, [new["id"]])["items"]
+        with chat_db.engine.begin() as conn:
+            assert not conn.execute(
+                text("SELECT 1 FROM feed_events WHERE source_row_id=:source"),
+                {"source": f"circle-chat:{new['id']}:{excluded}"},
+            ).first()
+    with chat_db.engine.begin() as conn:
+        assert conn.execute(
+            text("SELECT blocker_user_id,blocked_user_id FROM direct_message_blocks")
+        ).all() == [("bob", "alice")]
+        conn.execute(
+            text(
+                "UPDATE one_location_circle_memberships SET joined_at=clock_timestamp() WHERE user_id='bob'"
+            )
+        )
+    assert client.post(path, json=report).status_code == 404
+    mail.send_message.assert_called_once()
+
+
+def test_dm_block_rejects_strangers_then_persists_and_fences_both_directions(chat_db):
+    from hushh_mcp.services.direct_messages_service import (
+        DirectMessagesError,
+        DirectMessagesService,
+    )
+
+    _seed(chat_db)
+    service = DirectMessagesService(db=chat_db)
+    with pytest.raises(DirectMessagesError) as denial:
+        service.block_user("bob", blocked_user_id="alice")
+    assert denial.value.status_code == 403
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("""
+            ALTER TABLE direct_message_blocks ADD COLUMN id UUID DEFAULT gen_random_uuid(),
+                ADD COLUMN created_at TIMESTAMPTZ DEFAULT now(),
+                ADD UNIQUE(blocker_user_id, blocked_user_id);
+            INSERT INTO connections(user_a_id,user_b_id) VALUES('alice','bob');
+        """)
+        )
+    assert service.block_user("bob", blocked_user_id="alice")["blocked"]
+    assert service._pair_is_blocked("bob", "alice")
+    assert service._pair_is_blocked("alice", "bob")
+    assert not service._pair_is_blocked("alice", "carol")

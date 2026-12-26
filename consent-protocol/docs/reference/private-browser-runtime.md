@@ -224,8 +224,16 @@ expiry and per-call authority checks still apply. A supported environment alone
 does not enable Browser, and a missing hand must not be described as a running
 task or replaced with another execution provider.
 
-`start_browser_task` returns invocation metadata. Its acceptance is not execution
-or completion: the existing owner UI must approve model/screen processing before
+`start_browser_task` returns invocation metadata. One then calls
+`wait_for_browser_task` once in the same reply. It waits, within the turn's
+remaining lifetime and at most 120 seconds, for this conversation's tasks to
+finish or need the owner, and returns their state, a plain reason, findings and
+source links. Owner, pod, incarnation and conversation must match. The result is
+website text under the external-read boundary: no tool may act on it later in
+that model turn, and durable history keeps only a redacted receipt. Findings from
+a task that used selected owner information or a signed-in page are withheld. A
+task that outlives the reply is delivered later through a hidden `browser`
+continuation turn. Acceptance is not execution or completion: the existing owner UI must approve model/screen processing before
 the worker allocates Chromium. The same task opens the workspace when verified
 active work starts. Close and Back hide it without cancelling; subsequent status
 refreshes respect that dismissal. Reconnect discovers the existing task rather

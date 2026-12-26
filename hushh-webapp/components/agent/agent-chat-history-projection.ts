@@ -135,6 +135,14 @@ export function storedMessageToAgentMessage(
     role: message.role,
     text: displayText,
     ...(message.metadata?.locationChatProposal ? { locationChatProposal: message.metadata.locationChatProposal } : {}),
+    ...(Array.isArray(message.metadata?.locationChatProposals) && message.metadata.locationChatProposals.length
+      ? { locationChatProposals: message.metadata.locationChatProposals }
+      : {}),
+    ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+    ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
+    ...(message.metadata?.locationSettlement?.status
+      ? { locationSettlement: message.metadata.locationSettlement }
+      : {}),
     ...(attachments.length ? { attachments } : {}),
     structuredExperience: connectorRead,
     timestamp:

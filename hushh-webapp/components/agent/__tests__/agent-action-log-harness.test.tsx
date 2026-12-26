@@ -231,14 +231,14 @@ describe("Antigravity Chat Harness & Encrypted Run-Tree Action Log", () => {
     const calPhase = screen.getByRole("button", { name: /Google Calendar.*2 steps/i });
     expect(gmailPhase).toHaveAttribute("aria-expanded", "true");
     expect(calPhase).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("gmail_read_attachment")).toBeInTheDocument();
-    expect(screen.getByText("calendar_event_detail")).toBeInTheDocument();
+    expect(screen.getByText("Mail attachment")).toHaveAttribute("data-adk-tool-badge", "gmail_read_attachment");
+    expect(screen.getByText("Event details")).toHaveAttribute("data-adk-tool-badge", "calendar_event_detail");
 
     // Collapsing one phase hides its substeps while keeping the other phase intact.
     fireEvent.click(gmailPhase);
     expect(gmailPhase).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("gmail_read_attachment")).not.toBeInTheDocument();
-    expect(screen.getByText("calendar_event_detail")).toBeInTheDocument();
+    expect(screen.queryByText("Mail attachment")).not.toBeInTheDocument();
+    expect(screen.getByText("Event details")).toHaveAttribute("data-adk-tool-badge", "calendar_event_detail");
   });
 
   it("persists encrypted run trees, lazy-loads 20-item pages, and expands substeps in Action logs", async () => {
@@ -303,8 +303,8 @@ describe("Antigravity Chat Harness & Encrypted Run-Tree Action Log", () => {
     expect(run25Button).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(run25Button);
     expect(screen.getByTestId("action-log-substeps-turn:msg-25")).toBeVisible();
-    expect(screen.getByText("gmail_search_mail")).toBeInTheDocument();
-    expect(screen.getByText("calendar_event_detail")).toBeInTheDocument();
+    expect(screen.getByText("Mail search")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
+    expect(screen.getByText("Event details")).toHaveAttribute("data-adk-tool-badge", "calendar_event_detail");
 
     // Clicking Load earlier activity lazily decrypts the remaining encrypted chunk.
     fireEvent.click(screen.getByRole("button", { name: "Load earlier activity" }));

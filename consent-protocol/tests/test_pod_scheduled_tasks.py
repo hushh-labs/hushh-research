@@ -1304,7 +1304,8 @@ async def test_active_schedule_renews_its_claim_without_extending_the_approved_d
 
     from hushh_mcp.services import pod_scheduled_lease
 
-    monkeypatch.setattr(pod_scheduled_lease, "RENEW_SECONDS", 0.001)
+    # Every renewal is a durable append. Leave the reader time to finish on a slow disk.
+    monkeypatch.setattr(pod_scheduled_lease, "RENEW_SECONDS", 0.05)
     world = scheduled_tasks
     world.capability.max_active_seconds = 300
     await world.runtime.create(schedule_request(), grant={"subject_id": "browser", "version": 1})
@@ -1536,3 +1537,32 @@ async def test_a_schedule_that_could_not_confirm_its_send_is_not_replaced_until_
     assert stopped["state"] == "cancelled"
     again = await world.runtime.create(schedule_request(first_run_at=1500), grant=grant)
     assert (again["state"], again["next_run_at"]) == ("scheduled", 1500)
+
+
+@pytest.mark.asyncio
+async def test_approved_work_does_not_belong_to_the_device_that_woke_it(monkeypatch):
+    """A phone's chat arms timers for schedules a browser approved. Removing the phone must
+    not refuse their tools: each runs under its own approval."""
+    from hushh_mcp.services.pod_files import jobs
+    from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
+    from hushh_mcp.services.pod_subject_work import CURRENT_SUBJECT, run_until_revoked
+
+    ran_for = {}
+
+    async def scheduled(*_ids):
+        ran_for["schedule"] = CURRENT_SUBJECT.get()
+
+    async def organize(*_ids):
+        ran_for["files"] = CURRENT_SUBJECT.get()
+
+    monkeypatch.setattr(jobs, "run_job", organize)
+    delivery = ResidentScheduledDelivery(clock=lambda: 1000, runner=scheduled)
+
+    async def phone_chat():
+        delivery._arm("schedule_" + "a" * 32, 1, "b" * 32, 1000)
+        jobs._schedule_resident_job("job", "delivery")
+
+    await run_until_revoked("phone", phone_chat())
+    while len(ran_for) < 2:
+        await asyncio.sleep(0)
+    assert ran_for == {"schedule": "", "files": ""}

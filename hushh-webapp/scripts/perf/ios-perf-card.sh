@@ -11,7 +11,8 @@
 #
 # Knobs: HUSHH_PERF_REPS (default 3), HUSHH_PERF_TIER (default ios-sim on a
 # simulator; REQUIRED on a device, redacted like ios-mid-2024), PERF_OUT_DIR
-# (default tmp/perf/<timestamp>), PERF_SKIP_BUILD=1 to reuse the last test bundle.
+# (default tmp/perf/<timestamp>), PERF_SKIP_BUILD=1 to reuse the last test bundle,
+# PERF_SURFACE=IPHONE|ANDROID|SIMULATOR|BROWSER to resolve surface credentials.
 #
 # Reviewer identity: the passphrase comes from the env resolver
 # (REVIEWER_VAULT_PASSPHRASE); the uid is asked of the backend the bundle
@@ -26,6 +27,10 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+# Hardware mode attaches only. Dispatch before any build, sign-in or install.
+if [[ "${PERF_SECTION:-}" == hardware || "$#" -gt 0 ]]; then
+  exec node scripts/perf/hardware-sweep.mjs ios "$@"
+fi
 WEB_DIR="$(pwd)"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_DIR="${PERF_OUT_DIR:-$WEB_DIR/tmp/perf/$STAMP}"
@@ -124,7 +129,11 @@ if [[ "$SECTION" == "plaid" || "$SECTION" == "plaid-vault" ]]; then
 fi
 
 REVIEWER_UID=""
-eval "$(node scripts/testing/export-reviewer-test-env.mjs)"
+if [[ -n "${PERF_SURFACE:-}" ]]; then
+  eval "$(node scripts/testing/export-reviewer-test-env.mjs --surface "$PERF_SURFACE")"
+else
+  eval "$(node scripts/testing/export-reviewer-test-env.mjs)"
+fi
 if [[ -z "${REVIEWER_VAULT_PASSPHRASE:-}" ]]; then
   echo "Reviewer passphrase did not resolve (REVIEWER_VAULT_PASSPHRASE)." >&2
   exit 1
@@ -257,6 +266,7 @@ env "$ENABLE_VAR=true" \
     TEST_RUNNER_HUSHH_PLAID_START_INDEX="${PLAID_START_INDEX:-0}" \
     TEST_RUNNER_HUSHH_PERF_ROUTES="$PERF_ROUTE_LIST" \
     TEST_RUNNER_HUSHH_UI_TEST_REVIEWER_UID="$REVIEWER_UID" \
+    TEST_RUNNER_HUSHH_UI_TEST_REVIEWER_EMAIL="${HUSHH_UI_TEST_REVIEWER_EMAIL:-}" \
     TEST_RUNNER_HUSHH_UI_TEST_REVIEWER_VAULT_PASSPHRASE="${HUSHH_UI_TEST_REVIEWER_VAULT_PASSPHRASE:-$REVIEWER_VAULT_PASSPHRASE}" \
     TEST_RUNNER_REVIEWER_UID="$REVIEWER_UID" \
     TEST_RUNNER_REVIEWER_VAULT_PASSPHRASE="$REVIEWER_VAULT_PASSPHRASE" \
@@ -306,11 +316,13 @@ rm -rf "$RESULT_BUNDLE"
 find "$DERIVED/Logs/Test" -maxdepth 1 -name '*.xcresult' -newer "$OUT_DIR/.run-start" -print0 2>/dev/null | xargs -0 rm -rf 2>/dev/null || true
 cd "$WEB_DIR"
 
-if [[ -n "$REVIEWER_VAULT_PASSPHRASE" ]] && grep -q -F -- "$REVIEWER_VAULT_PASSPHRASE" "$OUT_DIR/test.log"; then
-  echo "The test log contained the vault passphrase; removing the log." >&2
-  rm -f "$OUT_DIR/test.log"
-  exit 1
-fi
+for secret in "${REVIEWER_VAULT_PASSPHRASE:-}" "${HUSHH_UI_TEST_REVIEWER_VAULT_PASSPHRASE:-}"; do
+  if [[ -n "$secret" ]] && grep -q -F -- "$secret" "$OUT_DIR/test.log"; then
+    echo "The test log contained the vault passphrase; removing the log." >&2
+    rm -f "$OUT_DIR/test.log"
+    exit 1
+  fi
+done
 grep -E "PERF_|Test Case.*(passed|failed|skipped)|\*\* TEST" "$OUT_DIR/test.log" | sed 's/^.*AppUITests\[[0-9:]*\] //' > "$OUT_DIR/gestures.log" || true
 
 # Pull the probe's exports from the app container.

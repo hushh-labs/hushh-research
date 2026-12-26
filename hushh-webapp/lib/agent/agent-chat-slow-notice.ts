@@ -12,6 +12,8 @@
  * - `waking`: the person's own private agent is starting up after sleeping
  *   (it scales to zero). The turn is sent once it answers, so the silence is
  *   explained and the `connecting` notice never replaces it.
+ * - `moving`: the agent restarted on a new machine mid-turn (a deploy or a
+ *   preemption) before the turn ran any tool, so it is being sent once more.
  * - `busy` / `unavailable`: the server said so, with its authored capacity,
  *   unavailable or restarting code, or the request was refused with 429 / 503.
  *
@@ -42,7 +44,7 @@ export const CONNECTION_QUIET_MS = 35_000;
 
 export const SLOW_NOTICE_TOAST_ID = "one-chat-slow-notice";
 
-export type SlowNoticeState = "slow" | "waking" | "connecting" | "busy" | "unavailable";
+export type SlowNoticeState = "slow" | "waking" | "moving" | "connecting" | "busy" | "unavailable";
 export type BackendStrain = "busy" | "unavailable";
 
 export type SlowNoticeView = {
@@ -57,6 +59,8 @@ export type AgentStreamHealthSignal =
   | { kind: "activity" }
   /** The owner's private agent is starting up; the turn is sent once it answers. */
   | { kind: "waking" }
+  /** The agent restarted on a new machine before the turn acted; it is being resent once. */
+  | { kind: "moving" }
   /** The server refused or ended the turn for capacity, availability or a restart. */
   | { kind: "backend_strain"; strain: BackendStrain };
 
@@ -83,6 +87,9 @@ export const SLOW_NOTICE_COPY: Record<SlowNoticeState, Omit<SlowNoticeView, "sta
   waking: {
     title: "Starting One…",
   },
+  moving: {
+    title: "Your agent moved to a new machine. Retrying…",
+  },
   connecting: {
     title: "Reconnecting to One…",
   },
@@ -97,6 +104,7 @@ export const SLOW_NOTICE_COPY: Record<SlowNoticeState, Omit<SlowNoticeView, "sta
 const SEVERITY: Record<SlowNoticeState, number> = {
   slow: 1,
   waking: 2,
+  moving: 2,
   connecting: 2,
   busy: 3,
   unavailable: 3,
@@ -169,8 +177,8 @@ export class SlowTurnNotice {
       this.escalate(signal.strain);
       return;
     }
-    if (signal.kind === "waking") {
-      this.escalate("waking");
+    if (signal.kind === "waking" || signal.kind === "moving") {
+      this.escalate(signal.kind);
       return;
     }
     this.lastBytesAt = this.timers.now();
@@ -182,7 +190,7 @@ export class SlowTurnNotice {
     }
     // Bytes are flowing again: the connection is back (or the agent is awake).
     // Say what is still true.
-    if (this.shown === "connecting" || this.shown === "waking") {
+    if (this.shown === "connecting" || this.shown === "waking" || this.shown === "moving") {
       if (!this.activitySeen && this.slowElapsed) this.replace("slow");
       else this.hide();
     }
@@ -238,8 +246,8 @@ export class SlowTurnNotice {
     if (severity <= this.dismissedSeverity) return;
     if (this.shown === state) return;
     if (this.shown !== null && severity < SEVERITY[this.shown]) return;
-    // A waking agent explains the quiet; "still connecting" would contradict it.
-    if (state === "connecting" && this.shown === "waking") return;
+    // A waking or moving agent explains the quiet; "still connecting" would contradict it.
+    if (state === "connecting" && (this.shown === "waking" || this.shown === "moving")) return;
     this.shown = state;
     this.port.show(slowNoticeView(state));
   }

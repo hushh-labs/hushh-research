@@ -179,5 +179,12 @@ describe("app bottom navigation", () => {
     );
     expect(resolveBottomNavContextKey(ROUTES.RIA_HOME, "ria")).toBe("ria-home");
     expect(resolveBottomNavActiveKey(ROUTES.ONE_FEED, "one")).toBe("feed");
+    expect(resolveBottomNavActiveKey("/people/person-123", "one")).toBe(
+      "connect",
+    );
+    expect(resolveBottomNavActiveKey("/people/person-123", "investor")).toBe(
+      "connect",
+    );
+    expect(resolveOneActiveNav("/people/person-123")).toBe("connect");
   });
 });

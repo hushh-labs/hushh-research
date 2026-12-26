@@ -22,7 +22,7 @@ import {
 } from "@/lib/connections/gemini-runtime-configuration";
 import { RUNTIME_PROVIDER_CATALOG } from "@/lib/connections/runtime-provider-catalog";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import {
   agentUpdateApprovalToast,
   approveAgentUpdate,
@@ -36,14 +36,14 @@ import {
   type AgentAiReadiness,
   type AgentAiSelection,
 } from "@/lib/one/ai-selection-agent";
-import {
-  hasSavedOpenAiKey,
-  recordOpenAiSelection,
-  removeOpenAiSelection,
-} from "@/lib/one/ai-selection-vault";
+import * as AiSelectionVault from "@/lib/one/ai-selection-vault";
+import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 
 const OPENAI_MARK = RUNTIME_PROVIDER_CATALOG.find(
   (entry) => entry.id === "openai",
+)!;
+const ANTHROPIC_MARK = RUNTIME_PROVIDER_CATALOG.find(
+  (entry) => entry.id === "anthropic",
 )!;
 
 export type OpenAiKeyCardProps = {
@@ -59,25 +59,30 @@ export type OpenAiKeyCardProps = {
   onAccepted?: () => void;
   onPendingChange?: (
     pending: boolean,
-    provider: "openai",
+    provider: "openai" | "anthropic",
   ) => void;
-  provider?: "openai";
+  provider?: "openai" | "anthropic";
   /** Reuse the connection rows inside the single AI selection section. */
   ungrouped?: boolean;
 };
+
+export type OwnerKeyCardProps = OpenAiKeyCardProps;
 
 type Notice = KeyNotice;
 
 export function OpenAiKeyCard(props: OpenAiKeyCardProps) {
   // A typed key and owner-specific results must not survive an account switch.
   const owner = snapshotValidatedAuthSessionOwner();
+  const provider = props.provider ?? "openai";
   return (
     <OwnerOpenAiKeyCard
-      key={`${props.userId ?? "signed-out"}:${owner?.generation ?? "unresolved"}:openai`}
+      key={`${props.userId ?? "signed-out"}:${owner?.generation ?? "unresolved"}:${provider}`}
       {...props}
     />
   );
 }
+
+export const OwnerKeyCard = OpenAiKeyCard;
 
 function OwnerOpenAiKeyCard({
   userId,
@@ -90,11 +95,12 @@ function OwnerOpenAiKeyCard({
   onChanged,
   onAccepted,
   onPendingChange,
+  provider = "openai",
   ungrouped = false,
 }: OpenAiKeyCardProps) {
-  const provider = "openai" as const;
-  const providerName = "OpenAI";
-  const statusId = "openai-key-status";
+  const providerName = provider === "anthropic" ? "Claude" : "OpenAI";
+  const providerMark = provider === "anthropic" ? ANTHROPIC_MARK : OPENAI_MARK;
+  const statusId = `${provider}-key-status`;
   const [expanded, setExpanded] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -129,6 +135,7 @@ function OwnerOpenAiKeyCard({
     userId && vaultKey && vaultOwnerToken
       ? { userId, vaultKey, vaultOwnerToken }
       : null;
+  const canStagePreVault = Boolean(!vault && needsVaultCreation && userId);
   const inUse = Boolean(
     selection?.configured && selection.provider === provider,
   );
@@ -136,21 +143,44 @@ function OwnerOpenAiKeyCard({
   const load = useCallback(async () => {
     const ownerIsCurrent = captureOwnerGuard();
     if (!ownerIsCurrent()) return;
+    const savedKeyCheck =
+      userId && vaultKey && vaultOwnerToken
+        ? provider === "anthropic" &&
+          "hasSavedAnthropicKey" in AiSelectionVault
+          ? AiSelectionVault.hasSavedAnthropicKey({
+              userId,
+              vaultKey,
+              vaultOwnerToken,
+            })
+          : AiSelectionVault.hasSavedOpenAiKey({
+              userId,
+              vaultKey,
+              vaultOwnerToken,
+            })
+        : needsVaultCreation && userId
+          ? Promise.resolve(
+              PreVaultSensitiveDraftService.hasStagedProviderKey?.(
+                userId,
+                provider,
+              ) ?? false,
+            )
+          : Promise.resolve(false);
     const [state, saved] = await Promise.all([
       loadAgentAiState(provider),
-      userId && vaultKey && vaultOwnerToken
-        ? hasSavedOpenAiKey({
-            userId,
-            vaultKey,
-            vaultOwnerToken,
-          })
-        : Promise.resolve(false),
+      savedKeyCheck,
     ]);
     if (!ownerIsCurrent()) return;
     setReadiness(state.readiness);
     setSelection(state.selection);
     setHasSavedKey(saved);
-  }, [captureOwnerGuard, userId, vaultKey, vaultOwnerToken, provider]);
+  }, [
+    captureOwnerGuard,
+    needsVaultCreation,
+    provider,
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+  ]);
 
   useEffect(() => {
     void load();
@@ -172,7 +202,7 @@ function OwnerOpenAiKeyCard({
   const checkAndUse = async () => {
     const ownerIsCurrent = captureOwnerGuard();
     if (!ownerIsCurrent() || busy) return;
-    if (!vault) return requestVault();
+    if (!vault && !canStagePreVault) return requestVault();
     const apiKey = draftKey.trim();
     if (!apiKey)
       return setNotice({
@@ -182,8 +212,8 @@ function OwnerOpenAiKeyCard({
     setBusy("checking");
     setNotice(null);
     try {
-      // The agent's live check with OpenAI is the validation; the Vault records
-      // only a selection the agent has accepted.
+      // The agent's live check is the validation; the Vault (or pre-vault memory
+      // draft during first-run setup) records only a selection the agent accepted.
       const outcome = await sendAiSelectionToAgent({
         provider,
         model: null,
@@ -210,17 +240,48 @@ function OwnerOpenAiKeyCard({
         checkedAtMs: outcome.checkedAtMs,
         lastFailure: null,
       });
-      try {
-        await recordOpenAiSelection({ ...vault, apiKey, model: null });
-      } catch {
-        // The pod already durably owns the accepted choice. A vault backup failure
-        // must not silently switch a working private agent onto another provider.
-        if (ownerIsCurrent())
-          setNotice({
-            tone: "error",
-            text: "Your agent accepted the key, but its vault backup could not be saved. Retry saving before changing devices.",
-          });
-        return;
+      if (vault) {
+        try {
+          if (
+            provider === "anthropic" &&
+            "recordAnthropicSelection" in AiSelectionVault
+          ) {
+            await AiSelectionVault.recordAnthropicSelection({
+              ...vault,
+              apiKey,
+              model: null,
+            });
+          } else {
+            await AiSelectionVault.recordOpenAiSelection({
+              ...vault,
+              apiKey,
+              model: null,
+            });
+          }
+        } catch {
+          // The pod already durably owns the accepted choice. A vault backup failure
+          // must not silently switch a working private agent onto another provider.
+          if (ownerIsCurrent())
+            setNotice({
+              tone: "error",
+              text: "Your agent accepted the key, but its vault backup could not be saved. Retry saving before changing devices.",
+            });
+          return;
+        }
+      } else if (canStagePreVault && userId) {
+        PreVaultSensitiveDraftService.setAiConfigDraft(
+          userId,
+          {
+            provider,
+            label: providerName,
+            apiKey,
+            model: outcome.model,
+            transport: null,
+            vertexProject: null,
+            vertexLocation: null,
+          },
+          { activate: true },
+        );
       }
       if (!ownerIsCurrent()) return;
       setDraftKey("");
@@ -241,7 +302,7 @@ function OwnerOpenAiKeyCard({
   const remove = async () => {
     const ownerIsCurrent = captureOwnerGuard();
     if (!ownerIsCurrent() || busy) return;
-    if (!vault) return requestVault();
+    if (!vault && !canStagePreVault) return requestVault();
     setBusy("removing");
     setNotice(null);
     try {
@@ -254,7 +315,21 @@ function OwnerOpenAiKeyCard({
           });
         return;
       }
-      await removeOpenAiSelection(vault);
+      if (vault) {
+        if (
+          provider === "anthropic" &&
+          "removeAnthropicSelection" in AiSelectionVault
+        ) {
+          await AiSelectionVault.removeAnthropicSelection(vault);
+        } else {
+          await AiSelectionVault.removeOpenAiSelection(vault);
+        }
+      } else if (canStagePreVault && userId) {
+        PreVaultSensitiveDraftService.removeAiConfigDraftByProvider(
+          userId,
+          provider,
+        );
+      }
       if (!ownerIsCurrent()) return;
       setHasSavedKey(false);
       setSelection((current) =>
@@ -315,7 +390,7 @@ function OwnerOpenAiKeyCard({
     <>
       <SettingsRow
         asChild={ungrouped}
-        leading={<RuntimeProviderMark provider={OPENAI_MARK} className="!h-8 !w-8" />}
+        leading={<RuntimeProviderMark provider={providerMark} className="!h-8 !w-8" />}
         title={ungrouped ? providerName : "Use your own key"}
         description={
           inUse
@@ -329,7 +404,7 @@ function OwnerOpenAiKeyCard({
           onClick={() => setExpanded((value) => !value)} /> : null}
       </SettingsRow>
       {!ungrouped || expanded ? <div className="space-y-2 px-[var(--settings-row-px)] py-[var(--settings-row-py)]">
-        <OwnerKeyContent readiness={readiness} providerName={providerName} busy={busy} vault={Boolean(vault)} needsVaultCreation={needsVaultCreation} lastFailure={lastFailure} provider={provider} draftKey={draftKey} notice={notice} defaultModel={defaultModel} statusId={statusId} hasSavedKey={hasSavedKey} inUse={inUse} load={load} approveUpdate={approveUpdate} requestVault={requestVault} setDraftKey={setDraftKey} setNotice={setNotice} checkAndUse={checkAndUse} remove={remove} />
+        <OwnerKeyContent readiness={readiness} providerName={providerName} busy={busy} vault={Boolean(vault)} canStagePreVault={canStagePreVault} needsVaultCreation={needsVaultCreation} lastFailure={lastFailure} provider={provider} draftKey={draftKey} notice={notice} defaultModel={defaultModel} statusId={statusId} hasSavedKey={hasSavedKey} inUse={inUse} load={load} approveUpdate={approveUpdate} requestVault={requestVault} setDraftKey={setDraftKey} setNotice={setNotice} checkAndUse={checkAndUse} remove={remove} />
       </div> : null}
     </>
   );

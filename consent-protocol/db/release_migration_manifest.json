@@ -421,7 +421,16 @@
     "488_one_product_activity_surface.sql",
     "489_one_location_circle_trip_duration_720h.sql",
     "492_calendar_booking_links.sql",
-    "494_direct_message_conversation_preferences.sql"
+    "494_direct_message_conversation_preferences.sql",
+    "495_gmail_mailbox_portrait.sql",
+    "496_calendar_booking_short_links.sql",
+    "497_gmail_request_monitor_grant.sql",
+    "498_calendar_followup_same_subject_mail.sql",
+    "500_one_signup_campaign_attributions.sql",
+    "501_one_signup_campaign_attributions_erasure_safe.sql",
+    "502_consent_history_cleared_at.sql",
+    "503_gmail_request_monitor_expand.sql",
+    "504_omnichannel_push_preferences_and_telemetry.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -431,7 +440,8 @@
       "455_uat_account_cleanup_prior_drive_revocation.sql",
       "459_feed_request_realtime.sql",
       "483_one_matrix_referral_period_reader.sql",
-      "491_feed_attention.sql"
+      "491_feed_attention.sql",
+      "499_feed_attention_settings.sql"
     ]
   },
   "groups": {
@@ -604,7 +614,12 @@
       "466_location_auto_approve_window.sql",
       "467_one_location_chat_e2e.sql",
       "468_browser_credential_fill_authority.sql",
-      "489_one_location_circle_trip_duration_720h.sql"
+      "489_one_location_circle_trip_duration_720h.sql",
+      "497_gmail_request_monitor_grant.sql",
+      "498_calendar_followup_same_subject_mail.sql",
+      "500_one_signup_campaign_attributions.sql",
+      "501_one_signup_campaign_attributions_erasure_safe.sql",
+      "504_omnichannel_push_preferences_and_telemetry.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -905,6 +920,16 @@
     "489_one_location_circle_trip_duration_720h.sql": "rollback/489_one_location_circle_trip_duration_720h.rollback.sql",
     "491_feed_attention.sql": "rollback/491_feed_attention.rollback.sql",
     "492_calendar_booking_links.sql": "rollback/492_calendar_booking_links.rollback.sql",
-    "494_direct_message_conversation_preferences.sql": "rollback/494_direct_message_conversation_preferences.rollback.sql"
+    "494_direct_message_conversation_preferences.sql": "rollback/494_direct_message_conversation_preferences.rollback.sql",
+    "495_gmail_mailbox_portrait.sql": "rollback/495_gmail_mailbox_portrait.rollback.sql",
+    "496_calendar_booking_short_links.sql": "rollback/496_calendar_booking_short_links.rollback.sql",
+    "497_gmail_request_monitor_grant.sql": "rollback/497_gmail_request_monitor_grant.rollback.sql",
+    "498_calendar_followup_same_subject_mail.sql": "rollback/498_calendar_followup_same_subject_mail.rollback.sql",
+    "499_feed_attention_settings.sql": "rollback/499_feed_attention_settings.rollback.sql",
+    "500_one_signup_campaign_attributions.sql": "rollback/500_one_signup_campaign_attributions.rollback.sql",
+    "501_one_signup_campaign_attributions_erasure_safe.sql": "rollback/501_one_signup_campaign_attributions_erasure_safe.rollback.sql",
+    "502_consent_history_cleared_at.sql": "rollback/502_consent_history_cleared_at.rollback.sql",
+    "503_gmail_request_monitor_expand.sql": "rollback/503_gmail_request_monitor_expand.rollback.sql",
+    "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql"
   }
 }

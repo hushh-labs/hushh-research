@@ -108,7 +108,7 @@ def _join_requests(columns, joins, facts):
           'person',CASE WHEN {alias}.{participants[0]}=:user_id THEN {alias}.{participants[1]} ELSE {alias}.{participants[0]} END,
           'expires_at',{expires},'revision',COALESCE(to_jsonb({alias})->>'revision',''),
           'created_at',to_jsonb({alias})->>'created_at',
-          'price',COALESCE(to_jsonb({alias})->>'quoted_amount_cents',to_jsonb({alias})->>'agreed_amount_cents',''),
+          'price',COALESCE(to_jsonb({alias})->>'quoted_amount_cents',to_jsonb({alias})->>'agreed_amount_cents',to_jsonb({alias})->>'amount_cents',''),
           'negotiation',COALESCE(to_jsonb({alias})->>'negotiation_state','')) ELSE '{{}}'::jsonb END""")
 
 
@@ -116,7 +116,7 @@ def read_source_rows(reader, owner: str) -> list[dict]:
     columns = _source_columns(reader)
     peer_select, location_select, joins, facts = _projection(columns)
     cte = reader._grouped_feed_sql(
-        count=False, historical=True, include_dismissed=True
+        count=False, historical=False, include_dismissed=True
     ).removesuffix(_GROUPED_FEED_PAGE_SELECT)
     # Legacy rows represent whole Check-Ins. Keep the same eligible threads,
     # but select the highest ranked authorized event for each verified grant.
@@ -154,10 +154,11 @@ def read_source_rows(reader, owner: str) -> list[dict]:
     # Reuse the participant-scoped payment/permission receipt adapter. Its
     # failure path removes stale delivery counts rather than trusting snapshots.
     # Keep its existing bounded query contract when reading full history.
+    enrich = getattr(reader, "_present_activity_rows", reader._with_drive_payment_status)
     result = [
         row
         for offset in range(0, len(result), 100)
-        for row in reader._with_drive_payment_status(owner, result[offset : offset + 100])
+        for row in enrich(owner, result[offset : offset + 100])
     ]
     result.extend(_request_rows(reader, owner, columns))
     return result

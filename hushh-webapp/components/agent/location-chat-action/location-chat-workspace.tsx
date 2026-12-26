@@ -16,21 +16,32 @@ import type { LocationConversationProps } from "./use-location-conversation-turn
 type Mode = "circles" | "saved_places" | "ratings" | "contacts" | "settings";
 const TITLES: Record<Mode, string> = { circles: "Circles", saved_places: "Saved places", ratings: "Place ratings", contacts: "Find contacts", settings: "Location settings" };
 
+export type LocationChatPlaceDraft = {
+  label?: string;
+  latitude?: number;
+  longitude?: number;
+};
+
 export function LocationChatWorkspace({
-  mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged,
+  sendHost, mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, initialPlaceDraft, initialDeletePlaceLabel, autoApprovalIntent, autoApprovalHours, autoExecute, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
   onConversationReply, onConversationText,
 }: {
+  sendHost?: HTMLElement | null;
   mode: Mode;
   token: string;
   ownerId: string;
   vaultKey: string;
   suggestedCircleName?: string;
   suggestedPersonName?: string;
+  initialPlaceDraft?: LocationChatPlaceDraft;
+  initialDeletePlaceLabel?: string;
   autoApprovalIntent?: "enable" | "disable";
   autoApprovalHours?: number;
+  autoExecute?: boolean;
   suggestedAutoApprovalCircles?: readonly string[];
   onBack: () => void;
   onChanged?: () => void;
+  onFinished?: (finished: boolean) => void;
 } & LocationConversationProps) {
   const titleId = useId();
   useEffect(() => {
@@ -41,8 +52,10 @@ export function LocationChatWorkspace({
   }, [mode, onChanged, ownerId, vaultKey]);
   if (mode === "contacts") return <LocationChatContacts ownerId={ownerId} onBack={onBack} onChanged={onChanged} />;
   if (mode === "settings" && autoApprovalIntent && onConversationText) {
-    return <LocationChatSettings token={token} ownerId={ownerId} onChanged={onChanged}
-      autoApprovalIntent={autoApprovalIntent} autoApprovalHours={autoApprovalHours} suggestedCircles={suggestedAutoApprovalCircles}
+    return <LocationChatSettings sendHost={sendHost} token={token} ownerId={ownerId} onChanged={onChanged}
+      onClose={onBack} onFinished={onFinished}
+      autoApprovalIntent={autoApprovalIntent} autoApprovalHours={autoApprovalHours} autoExecute={autoExecute}
+      suggestedCircles={suggestedAutoApprovalCircles}
       onConversationReply={onConversationReply} onConversationText={onConversationText} />;
   }
   return (
@@ -55,7 +68,15 @@ export function LocationChatWorkspace({
         {mode === "circles" ? (
           <LocationChatCircles token={token} ownerId={ownerId} suggestedCircleName={suggestedCircleName} suggestedPersonName={suggestedPersonName} onChanged={onChanged} />
         ) : mode === "saved_places" ? (
-          vaultKey ? <SavedLocationsSection /> : <p className="text-sm">Unlock your vault to see saved places.</p>
+          vaultKey ? (
+            <SavedLocationsSection
+              initialPlaceDraft={initialPlaceDraft}
+              initialDeletePlaceLabel={initialDeletePlaceLabel}
+              deleteWithoutAsking={autoExecute}
+            />
+          ) : (
+            <p className="text-sm">Unlock your vault to see saved places.</p>
+          )
         ) : mode === "ratings" ? (
           <PlaceRatings embeddedInChat />
         ) : (

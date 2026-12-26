@@ -35,9 +35,10 @@ import {
 } from "@/lib/consent/location-consent";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { OneLocationService } from "@/lib/one-location/service";
-import type {
-  ConsentActionKind,
-  ConsentActionState,
+import {
+  isStoppingGrant,
+  type ConsentActionKind,
+  type ConsentActionState,
 } from "@/lib/consent/use-consent-actions";
 import { trackOneLocationJourneyAction } from "@/lib/observability/location-events";
 
@@ -143,13 +144,8 @@ export function useOneLocationConsentActions(
   );
 
   const isScopeBusy = useCallback(
-    (scope?: string | null) => {
-      const normalized = String(scope || "").trim();
-      if (!normalized) return false;
-      return activeActions.some(
-        (action) => action.kind === "revoke" && action.scope === normalized,
-      );
-    },
+    (scope?: string | null, requestId?: string | null) =>
+      activeActions.some((action) => isStoppingGrant(action, scope, requestId)),
     [activeActions],
   );
 
@@ -308,16 +304,26 @@ export function useOneLocationConsentActions(
    * endpoint. Mirrors the revoke handlers in the One Location page.
    */
   const handleRevoke = useCallback(
-    (entry: LocationConsentActionEntry): Promise<void> => {
+    (entry: LocationConsentActionEntry, options?: { quiet?: boolean }): Promise<void> => {
       const ref: LocationConsentEntryRef = parseLocationConsentEntry(entry);
       const scope = String(entry.scope || "").trim();
+      const requestId = entry.request_id || entry.id;
       const actionKey = `revoke:${ref.kind}:${ref.id || scope}`;
       return runWithLock(
-        { key: actionKey, kind: "revoke", scope: scope || ref.id || undefined },
+        {
+          key: actionKey,
+          kind: "revoke",
+          scope: scope || ref.id || undefined,
+          requestId,
+        },
         async () => {
-          const vaultOwnerToken = requireToken();
-          if (!vaultOwnerToken) return;
+          const vaultOwnerToken = options?.quiet ? getVaultOwnerToken() : requireToken();
+          if (!vaultOwnerToken) {
+            if (options?.quiet) throw new Error("Unlock your vault to stop sharing.");
+            return;
+          }
           if (!ref.id) {
+            if (options?.quiet) throw new Error("This location grant can no longer be stopped here.");
             toast.error("This location grant can no longer be revoked here.");
             return;
           }
@@ -347,7 +353,7 @@ export function useOneLocationConsentActions(
             throw new Error("This location item cannot be revoked here.");
           })();
 
-          toast.promise(promise, {
+          if (!options?.quiet) toast.promise(promise, {
             id: actionKey,
             loading: "Revoking location access...",
             success: (message) => `🔒 ${message}`,
@@ -357,15 +363,20 @@ export function useOneLocationConsentActions(
 
           try {
             await promise;
-            emitComplete({ action: "revoke", scope: scope || undefined });
+            emitComplete({
+              action: "revoke",
+              scope: scope || undefined,
+              requestId,
+            });
           } catch (error) {
             console.error("[OneLocationConsent] revoke failed:", error);
+            if (options?.quiet) throw new Error("Could not stop sharing. Try again.");
             throw error;
           }
         },
       );
     },
-    [emitComplete, requireToken, runWithLock],
+    [emitComplete, getVaultOwnerToken, requireToken, runWithLock],
   );
 
   return {

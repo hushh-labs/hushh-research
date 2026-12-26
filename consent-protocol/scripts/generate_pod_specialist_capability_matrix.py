@@ -48,6 +48,8 @@ POD_SPECIALIST_ROUTE_PATH = ROOT / "api" / "routes" / "one" / "pod_specialist.py
 TEXT_RUNTIME_PATH = ROOT / "hushh_mcp" / "one_adk" / "text_runtime.py"
 MEMORY_ROUTE_PATH = ROOT / "api" / "routes" / "one" / "pod_pkm_preparation.py"
 MEMORY_SERVICE_PATH = ROOT / "hushh_mcp" / "services" / "chat_memory_manager.py"
+CHAT_SUMMARY_PATH = ROOT / "hushh_mcp" / "one_adk" / "chat_memory.py"
+POD_CHAT_PATH = ROOT / "hushh_mcp" / "one_adk" / "pod_chat_memory.py"
 DELEGATION_PATH = ROOT / "hushh_mcp" / "adk_bridge" / "delegation.py"
 LEDGER_PATH = REPO_ROOT / "config" / "pod-completion-ledger.yaml"
 LEDGER_ITEM_ID = "specialists-run-in-pod"
@@ -407,6 +409,33 @@ def local_memory_helpers() -> set[str]:
     return {"agent_chat_memory_manager"} if invokes and loads_manifest else set()
 
 
+def local_chat_helpers() -> set[str]:
+    """The chat summarizer runs in the pod only when a pod turn switches it on.
+
+    Proven from source: the single-memory chat sets the summary key for its turn,
+    and the summary loads the summarizer's own manifest.
+    """
+    chats = [
+        node
+        for node in ast.walk(_module(POD_CHAT_PATH))
+        if isinstance(node, ast.ClassDef) and node.name == "PodSingleMemoryChat"
+    ]
+    switched_on = any(
+        isinstance(node, ast.Dict)
+        and any(isinstance(key, ast.Name) and key.id == "SHARED_CHAT_KEY" for key in node.keys)
+        for chat in chats
+        for node in ast.walk(_function_named(chat, "prepare_turn"))
+    )
+    if not switched_on:
+        return set()
+    summary = _function_named(_module(CHAT_SUMMARY_PATH), "generate_summary")
+    loads_manifest = any(
+        isinstance(node, ast.Constant) and node.value == "agents/chat_stm/agent.yaml"
+        for node in ast.walk(summary)
+    )
+    return {"agent_chat_stm"} if loads_manifest else set()
+
+
 def build_matrix(declarations: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     if declarations is None:
         declarations = declaration_table()
@@ -415,6 +444,7 @@ def build_matrix(declarations: dict[str, dict[str, Any]] | None = None) -> dict[
     accepted = service_for_accepts()
     agent_tools = local_agent_tools()
     memory_helpers = local_memory_helpers()
+    chat_helpers = local_chat_helpers()
     ports = pod_port_hub_reads()
     doors = specialist_door_names()
     door_names = pod_data_door_names()
@@ -452,6 +482,7 @@ def build_matrix(declarations: dict[str, dict[str, Any]] | None = None) -> dict[
             "pod_dispatchable": manifest.id in accepted,
             "pod_agent_tool": manifest.id in agent_tools,
             "pod_memory_helper": manifest.id in memory_helpers,
+            "pod_chat_helper": manifest.id in chat_helpers,
             "hub_doors": sorted(hub_doors_by_agent.get(manifest.id, set())),
             "door": doors.get(manifest.id),
             "door_required_scope": door_scopes.get(doors.get(manifest.id, ""), None),

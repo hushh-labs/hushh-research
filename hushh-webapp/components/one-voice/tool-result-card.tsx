@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { PersonRow } from "@/components/one-voice/tool-result-person-row";
 
 /**
@@ -40,7 +41,7 @@ import type {
   OpenedDraft,
   OpenedMailMessage,
 } from "@/lib/one-voice/mail-open";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import {
   NOT_SUCCESS_STATUSES,
   SOS_GRANTS_CREATED,
@@ -828,7 +829,7 @@ function SosDetail({ result }: { result: ToolResultPublic }) {
 }
 
 const OPEN_FAILURES: Record<string, string> = {
-  auth_missing: "Unlock Hushh to open your mail.",
+  auth_missing: vaultUnlockPrompt("to open your mail."),
   disabled: "Opening mail isn't available right now.",
   unauthorized: "Mail didn't allow that.",
   offer_superseded:

@@ -17,10 +17,12 @@ Unifies pod DEK custody behind one explicit ``KeyCustodyPort`` contract across:
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol, runtime_checkable
 
@@ -714,3 +716,97 @@ def resolve_key_custody_port(
         CUSTODY_FLEET_HKDF if (os.getenv("HUSSH_POD_LOG_KEY") or "").strip() else CUSTODY_EPHEMERAL
     )
     return EnvLogKeyCustodyAdapter(custody_mode=mode)
+
+
+# --- Process-local log key cache -------------------------------------------------
+#
+# Every remote custodian (hub broker, ACE object store, owner KMS, Key Vault) answers
+# ``resolve_log_key`` with a blocking network round trip: read the wrapped key object,
+# then unwrap it. Measured live on 2026-12-21, one hub-broker unwrap held the pod's
+# event loop for 1.1 to 1.6 s, and about 35 request paths resolve storage per call.
+# The unwrapped key is the same for the life of a provisioned identity, so the process
+# keeps it once it has been proven, under these rules:
+#
+# * Keyed on the exact custody inputs (custodian class and mode, owner and pod id,
+#   key ids, wrapped key object path, storage location, and a digest of any key
+#   material in the environment). A warm-spare claim or handoff sets a new identity,
+#   so it misses by construction, and ``clear_pod_log_key_cache`` is also called there.
+# * Failures are never cached: an unwrap that raises leaves the cache unchanged.
+# * One resolve at a time per identity (single flight), so concurrent first callers
+#   share one unwrap instead of each paying the round trip.
+# * The wrapped key object is create-only and never rotated in place. Crypto-erasure
+#   clears the cache before and after it destroys the key, so a destroyed key is never
+#   served from memory; any future rotation path must call ``clear_pod_log_key_cache``.
+# * Env/HKDF custody is a local read and is not cached.
+_CACHED_CUSTODY_MODES = frozenset(
+    {CUSTODY_HUB_BROKER, CUSTODY_ACE_ENVELOPE, CUSTODY_OWNER_KMS, CUSTODY_OWNER_VAULT}
+)
+_CUSTODY_IDENTITY_ENVS = (
+    CUSTODY_MODE_ENV,
+    "HUSSH_ID",
+    ACE_OWNER_ID_ENV,
+    ACE_KEY_ID_ENV,
+    ACE_SEAL_SCALAR_ENV,
+    AWS_KMS_KEY_ENV,
+    "HUSSH_POD_KMS_KEY",
+    "HUSSH_POD_KEY_VAULT_KEY",
+    "HUSSH_POD_WRAPPED_LOG_KEY_OBJECT",
+    "HUSSH_POD_PRIVATE_KEY",
+    "HUSSH_POD_PRIVATE_KEY_FILE",
+    "POD_STORAGE_BACKEND",
+    "POD_STORAGE_LOCAL_ROOT",
+    "POD_STORAGE_GCS_BUCKET",
+    "POD_STORAGE_GCS_PREFIX",
+    "POD_STORAGE_AZURE_BLOB_URL",
+    "POD_STORAGE_PREFIX_TOKEN_URL",
+)
+_log_key_cache: dict[str, bytes] = {}
+_log_key_locks: dict[str, threading.Lock] = {}
+_log_key_guard = threading.Lock()
+_log_key_epoch = 0
+
+
+def cacheable_custody_identity(port: KeyCustodyPort) -> Optional[str]:
+    """A digest of every input that selects this port's key, or None if not cacheable."""
+    mode = str(getattr(port, "custody_mode", "") or "")
+    if mode not in _CACHED_CUSTODY_MODES:
+        return None
+    digest = hashlib.sha256()
+    digest.update(type(port).__name__.encode())
+    digest.update(b"\0" + mode.encode())
+    for name in _CUSTODY_IDENTITY_ENVS:
+        value = (os.getenv(name) or "").strip()
+        digest.update(b"\0" + name.encode() + b"=" + value.encode())
+    return digest.hexdigest()
+
+
+def resolve_cached_log_key(port: KeyCustodyPort) -> bytes:
+    """``port.resolve_log_key()``, unwrapped at most once per custody identity."""
+    identity = cacheable_custody_identity(port)
+    if identity is None:
+        return bytes(port.resolve_log_key())
+    with _log_key_guard:
+        cached = _log_key_cache.get(identity)
+        if cached is not None:
+            return cached
+        lock = _log_key_locks.setdefault(identity, threading.Lock())
+        epoch = _log_key_epoch
+    with lock:
+        with _log_key_guard:
+            cached = _log_key_cache.get(identity)
+            if cached is not None:
+                return cached
+        key = bytes(port.resolve_log_key())
+        with _log_key_guard:
+            # A clear that ran while this unwrap was in flight wins: do not repopulate.
+            if _log_key_epoch == epoch:
+                _log_key_cache[identity] = key
+        return key
+
+
+def clear_pod_log_key_cache() -> None:
+    """Forget every cached log key (erasure, rotation, warm-spare claim, tests)."""
+    global _log_key_epoch
+    with _log_key_guard:
+        _log_key_epoch += 1
+        _log_key_cache.clear()

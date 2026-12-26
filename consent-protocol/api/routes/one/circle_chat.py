@@ -22,6 +22,7 @@ from api.consent_listener import (
 from api.middleware import require_vault_owner_token
 from api.middlewares.rate_limit import limiter
 from hushh_mcp.services.circle_chat_service import MAX_SEQUENCE, CircleChatError, CircleChatService
+from hushh_mcp.services.message_safety import MessageSafetyAction, ReportDeliveryError
 from hushh_mcp.services.one_location_circle_service import (
     OneLocationCircleError,
     OneLocationCircleService,
@@ -198,10 +199,11 @@ class CirclePhoto(StrictModel):
     photoUrl: str | None = Field(max_length=410000)
 
 
-def _call(response: Response, method: str, owner: dict, circle: UUID, *args, **kwargs):
+def _call(response: Response, method: str, owner: dict, circle: UUID | None, *args, **kwargs):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return getattr(CircleChatService(), method)(owner["user_id"], str(circle), *args, **kwargs)
+        scope = [str(circle)] if circle is not None else []
+        return getattr(CircleChatService(), method)(owner["user_id"], *scope, *args, **kwargs)
     except CircleChatError as exc:
         raise HTTPException(
             exc.status,
@@ -218,6 +220,17 @@ def _call(response: Response, method: str, owner: dict, circle: UUID, *args, **k
             },
             headers={"Cache-Control": "private, no-store"},
         ) from None
+
+
+@router.get("/chat-inbox")
+@limiter.limit(AUTOMATIC_READ_LIMIT)
+def chat_inbox(
+    request: Request,
+    response: Response,
+    circleIds: list[UUID] = Query(min_length=1, max_length=50),
+    owner: dict = Depends(require_vault_owner_token),
+):
+    return _call(response, "inbox", owner, None, [str(circle) for circle in circleIds])
 
 
 @router.get("/{circle}/chat")
@@ -373,6 +386,21 @@ def chat_send(
     owner: dict = Depends(require_vault_owner_token),
 ):
     return _call(response, "send", owner, circle, payload.model_dump(mode="json"))
+
+
+@router.post("/{circle}/chat/safety")
+@limiter.limit("10/minute")
+def circle_message_safety(
+    request: Request,
+    response: Response,
+    circle: UUID,
+    payload: MessageSafetyAction,
+    owner: dict = Depends(require_vault_owner_token),
+):
+    try:
+        return _call(response, "message_safety", owner, circle, payload)
+    except ReportDeliveryError as exc:
+        raise HTTPException(504 if exc.uncertain else 503, detail=str(exc)) from None
 
 
 @router.post("/{circle}/chat/messages/resolve")

@@ -182,7 +182,7 @@ function NativeFeedBody({ model, presentation, runWeb, activationRevision, view,
     setArmed(null);
     setPendingAction(`decision:${item.id}:${value.key}`);
     try {
-      if (value.presentation === "web") await runWeb(value.run);
+      if (value.presentation === "web") await runWeb(async () => { await value.run(); });
       else await value.run();
     } finally { if (mounted.current) setPendingAction(null); }
   }, { enabled: !busy && !value.disabled, pending: pendingAction === `decision:${item.id}:${value.key}`, destructive: value.tone === "danger" });
@@ -252,6 +252,6 @@ function NativeFeedBody({ model, presentation, runWeb, activationRevision, view,
   useLayoutEffect(() => { if (armed && !activeArmed) setArmed(null); }, [armed, activeArmed]);
   const phase = useNativeWorkspace({ owner: model.owner!, content: { workspace: "feed", page: "overview", title: selected ? "Activity" : "Feed", enabled: true, backEnabled: false, sections }, actions, current, back,
     presentationOwner: presentation.owner, contentFrame, active: pathname === "/one/feed", activationRevision });
-  return <AppPageShell as="main" ref={contentFrame} width="reading" data-native-feed-workspace={phase} aria-busy={phase !== "native"}
+  return <AppPageShell as="main" ref={contentFrame} width="agent" data-native-feed-workspace={phase} aria-busy={phase !== "native"}
     nativeTest={{ routeId: "/one/feed", marker: phase === "native" ? "native-route-feed" : "native-feed-admission", authState: "authenticated", dataState: phase === "blocked" ? "error" : phase !== "native" ? "booting" : model.loading ? "loading" : model.records.length ? "loaded" : model.errors.length ? "unavailable-valid" : "empty-valid" }} />;
 }

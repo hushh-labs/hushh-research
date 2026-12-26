@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from google.genai import types
@@ -179,6 +180,7 @@ def test_all_14_morphy_one_a2ui_builders_pass_strict_catalog_validation() -> Non
         "contacts",
         "plaid",
         "stripe",
+        "stripe_paying",
         "location",
         "custom",
     }
@@ -301,9 +303,9 @@ def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane)
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
-    ]
+    [part] = decoded["content"]["parts"]
+    assert UUID(part["functionResponse"].pop("id"))
+    assert part == {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
     assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
     assert "7:30 AM PST" in proposal["display_time"]
 
@@ -343,8 +345,13 @@ def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeyp
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    # An offered card nobody can read says only that, so the app can offer it again.
+    assert [
+        (part["functionResponse"]["name"], part["functionResponse"]["response"])
+        for part in decoded["content"]["parts"]
+    ] == [
+        ("review_pod_schedule_control", control),
+        ("propose_pod_schedule", {"status": "card_unavailable"}),
     ]
 
 
@@ -405,9 +412,9 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 15
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 16
     skills = load_one_domain_skills()
-    assert len(skills) == 15
+    assert len(skills) == 16
     assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
@@ -426,7 +433,7 @@ def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> N
     )
     static_a, static_b = parts_a[0], parts_b[0]
     assert static_a == static_b
-    assert 8192 <= len(static_a) <= 12_000
+    assert 8192 <= len(static_a) <= 13_000
 
     # Presenter tool (`send_a2ui_json_to_client`) is never blocked by unfinished external read gate
     presenter = build_morphy_a2ui_presenter_tool()
@@ -643,3 +650,448 @@ def test_location_has_only_the_gated_review_path(enabled):
         assert b"validated_a2ui_json" not in frame
     else:
         assert frame == b""
+
+
+def test_a_calendar_review_with_its_own_card_is_not_rendered_twice() -> None:
+    """R207-09: the confirmation directive already renders the review card in chat."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    response = {
+        "status": "confirmation_required",
+        "proposal_id": "gcal_" + "a" * 20,
+        "plan": {
+            "title": "Planning",
+            "date": "Fri, Dec 18",
+            "time_window": "3:00 PM - 3:30 PM IST",
+        },
+        "directive": {
+            "kind": "action",
+            "delegateAgentId": "agent_calendar",
+            "payload": {"type": "calendar.execute_proposal", "proposalId": "gcal_" + "a" * 20},
+        },
+    }
+    assert _enriched_tool_a2ui_surfaces("propose_calendar_event", response) == []
+
+
+def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2ui() -> None:
+    """#11466: Interactive mail drafts open the editable EmailDraftCard, never an empty A2UI card."""
+    import json
+
+    from google.adk.events import Event
+
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    compose_resp = {
+        "status": "draft_opened",
+        "prefilled": True,
+        "envelope": {"to": "pat@example.com", "cc": "priya@example.com", "bcc": ""},
+        "draft": {
+            "instruction": "Email Pat about launch",
+            "to": "pat@example.com",
+            "cc": "priya@example.com",
+            "bcc": "",
+            "subject": "Launch notes",
+            "body": "Hi Pat,\n\nHere are the launch notes.",
+            "drive_file_id": "drive-file-1",
+        },
+        "gmail_send": "ready",
+        "primary_action": "save_draft",
+        "credential_warning": True,
+    }
+    assert _enriched_tool_a2ui_surfaces("open_gmail_email_draft", compose_resp) == []
+
+    compose_event = Event(
+        id="evt-mail-1",
+        invocation_id="inv-mail-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-mail-1",
+                        name="open_gmail_email_draft",
+                        response=compose_resp,
+                    )
+                )
+            ],
+        ),
+    )
+    raw_compose = encode_native_chat_output(compose_event)
+    assert raw_compose.startswith(b"data: ")
+    parsed = json.loads(raw_compose.removeprefix(b"data: "))
+    part = parsed["content"]["parts"][0]["functionResponse"]
+    assert part["id"] == "call-mail-1"
+    assert part["name"] == "open_gmail_email_draft"
+    assert part["response"]["status"] == "draft_opened"
+    assert part["response"]["envelope"] == {
+        "to": "pat@example.com",
+        "cc": "priya@example.com",
+        "bcc": "",
+    }
+    assert part["response"]["draft"]["subject"] == "Launch notes"
+    assert part["response"]["draft"]["body"] == "Hi Pat,\n\nHere are the launch notes."
+    assert part["response"]["draft"]["drive_file_id"] == "drive-file-1"
+    assert part["response"]["gmail_send"] == "ready"
+    assert part["response"]["primary_action"] == "save_draft"
+    assert part["response"]["credential_warning"] is True
+    assert b"validated_a2ui_json" not in raw_compose
+
+    # Reply draft emits bounded source_mail_ref + body for the interactive reply card.
+    reply_ref = "rs1." + "A" * 32
+    reply_event = Event(
+        id="evt-reply-1",
+        invocation_id="inv-reply-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-reply-1",
+                        name="open_gmail_reply_draft",
+                        response={
+                            "status": "draft_opened",
+                            "source_mail_ref": reply_ref,
+                            "to": "ravi@example.com",
+                            "recipient_display": "Ravi",
+                            "subject": "Re: Catchup",
+                            "body": "Tuesday 3pm works.",
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+    raw_reply = encode_native_chat_output(reply_event)
+    parsed_reply = json.loads(raw_reply.removeprefix(b"data: "))
+    reply_fr = parsed_reply["content"]["parts"][0]["functionResponse"]
+    assert reply_fr["name"] == "open_gmail_reply_draft"
+    assert reply_fr["response"]["source_mail_ref"] == reply_ref
+    assert reply_fr["response"]["body"] == "Tuesday 3pm works."
+
+    # Forward draft emits envelope + draft body cleanly.
+    fwd_event = Event(
+        id="evt-fwd-1",
+        invocation_id="inv-fwd-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-fwd-1",
+                        name="open_gmail_forward_draft",
+                        response={
+                            "status": "draft_opened",
+                            "envelope": {"to": "ca@example.com", "cc": "", "subject": "Fwd: Tax"},
+                            "draft": {
+                                "instruction": "Forward: Fwd: Tax",
+                                "to": "ca@example.com",
+                                "cc": "",
+                                "bcc": "",
+                                "subject": "Fwd: Tax",
+                                "body": "FYI\n\nOriginal invoice",
+                            },
+                            "attachments_omitted": ["inv.pdf"],
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+    raw_fwd = encode_native_chat_output(fwd_event)
+    parsed_fwd = json.loads(raw_fwd.removeprefix(b"data: "))
+    fwd_fr = parsed_fwd["content"]["parts"][0]["functionResponse"]
+    assert fwd_fr["name"] == "open_gmail_forward_draft"
+    assert fwd_fr["response"]["draft"]["body"] == "FYI\n\nOriginal invoice"
+    assert fwd_fr["response"]["attachments_omitted"] == ["inv.pdf"]
+
+    # Refusals do NOT emit an open-draft frame, while connect_required still emits a connector card.
+    refused_event = Event(
+        id="evt-refused",
+        invocation_id="inv-refused",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="open_gmail_email_draft",
+                    response={"status": "recipient_choice_needed", "choices": []},
+                )
+            ],
+        ),
+    )
+    assert encode_native_chat_output(refused_event) == b""
+
+    connect_event = Event(
+        id="evt-connect",
+        invocation_id="inv-connect",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="open_gmail_email_draft",
+                    response={"status": "connect_required", "message": "Connect Gmail."},
+                )
+            ],
+        ),
+    )
+    raw_connect = encode_native_chat_output(connect_event)
+    assert b"validated_a2ui_json" in raw_connect
+
+
+@pytest.mark.parametrize("status", ["sent", "already_sent", "outcome_unknown", "failed"])
+def test_a_typed_send_tells_the_app_only_which_draft_it_used(status) -> None:
+    """The open card for that draft must stop offering Send, so the app has to hear about it."""
+    import json
+
+    from google.adk.events import Event
+
+    draft_id = "gmod_" + "d" * 32
+
+    def encode(name: str, response: dict) -> bytes:
+        part = types.Part(
+            function_response=types.FunctionResponse(id="call-1", name=name, response=response)
+        )
+        content = types.Content(role="user", parts=[part])
+        return encode_native_chat_output(
+            Event(id="evt", invocation_id="inv", author="one", content=content)
+        )
+
+    opened = encode(
+        "open_gmail_email_draft",
+        {
+            "status": "draft_opened",
+            "envelope": {"to": "pat@example.com"},
+            "draft": {"body": "Hi", "proposalId": draft_id},
+        },
+    )
+    draft = json.loads(opened.removeprefix(b"data: "))["content"]["parts"][0]["functionResponse"]
+    assert draft["response"]["draft"]["proposalId"] == draft_id
+
+    raw = encode(
+        "gmail_manage_drafts",
+        {"status": status, "proposal_id": draft_id, "to": "pat@example.com", "subject": "Private"},
+    )
+    if status == "failed":
+        assert raw == b""
+        return
+    sent = json.loads(raw.removeprefix(b"data: "))["content"]["parts"][0]["functionResponse"]
+    assert sent["response"] == {"status": status, "proposal_id": draft_id}
+
+
+def test_matched_mail_card_gated_off_for_receipts_single_reads_and_question_searches() -> None:
+    """Cause 4: spend/receipt scans, thread/message reads, and question lookups emit zero Matched mail cards."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    twelve_sources = [
+        {
+            "source_ref": f"mail:{idx}",
+            "thread_id": f"thread-{idx}",
+            "subject": f"Pinterest alert {idx}",
+            "sender": "Pinterest",
+            "snippet": "Pins you might like",
+            "account_email": "owner@hussh.si",
+        }
+        for idx in range(1, 13)
+    ]
+
+    # 1. Receipt/spend scan emits zero Matched mail cards even with 12 live_sources.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_scan_receipts",
+            {
+                "status": "ok",
+                "totals_by_currency": {"USD": "142.50"},
+                "live_sources": twelve_sources,
+            },
+        )
+        == []
+    )
+
+    # 2. Thread and single-message reads emit zero Matched mail cards.
+    for tool_name in ("gmail_read_thread", "gmail_read_message"):
+        assert (
+            _enriched_tool_a2ui_surfaces(
+                tool_name,
+                {"status": "ok", "live_sources": twelve_sources[:3]},
+            )
+            == []
+        )
+
+    # 3. Single-item search lookup emits zero Matched mail cards even with show_list.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_search_mail",
+            {
+                "status": "ok",
+                "presentation_intent": "show_list",
+                "live_sources": twelve_sources[:1],
+            },
+        )
+        == []
+    )
+
+    # 4. Non-list presentation_intent emits zero Matched mail cards.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_search_mail",
+            {
+                "status": "ok",
+                "presentation_intent": "answer_question",
+                "live_sources": twelve_sources,
+                "structured": {"metadata_only": True},
+            },
+        )
+        == []
+    )
+
+    # 5. Semantic body-hydrated search (spend/follow-up answer) emits zero Matched mail cards.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_search_mail",
+            {
+                "status": "ok",
+                "semantic_reranked": True,
+                "live_sources": twelve_sources,
+                "structured": {"metadata_only": False},
+            },
+        )
+        == []
+    )
+
+    # 6. Empty live_sources emits zero Matched mail cards.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_list_needs_reply",
+            {"status": "ok", "live_sources": []},
+        )
+        == []
+    )
+
+
+def test_matched_mail_card_deduplicates_threads_and_caps_compactly() -> None:
+    """Cause 4: explicit mail list/browse cards deduplicate threads and stay capped at 5 rows."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    # Duplicate thread_id rows + Re:/Fwd: subject duplicates collapse to unique threads.
+    dup_sources = [
+        {
+            "source_ref": "mail:1",
+            "thread_id": "t-alpha",
+            "subject": "Q4 Plan",
+            "sender": "Priya",
+            "snippet": "Latest reply",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:2",
+            "thread_id": "t-alpha",
+            "subject": "Re: Q4 Plan",
+            "sender": "Priya",
+            "snippet": "Earlier reply",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:3",
+            "thread_id": "t-alpha",
+            "subject": "Q4 Plan",
+            "sender": "Priya",
+            "snippet": "Original note",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:4",
+            "subject": "Re: Board Deck",
+            "sender": "Manish",
+            "snippet": "Updated slides",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:5",
+            "subject": "Board Deck",
+            "sender": "Manish",
+            "snippet": "First draft",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:6",
+            "thread_id": "t-gamma",
+            "subject": "Investor intro",
+            "sender": "Asha",
+            "snippet": "Can we meet Thursday?",
+            "account_email": "owner@hussh.si",
+        },
+    ]
+
+    surfaces = _enriched_tool_a2ui_surfaces(
+        "gmail_list_needs_reply",
+        {"status": "ok", "live_sources": dup_sources},
+    )
+    assert len(surfaces) == 1
+    table = next(
+        c for c in surfaces[0]["createSurface"]["components"] if c.get("component") == "DataTable"
+    )
+    assert len(table["rows"]) == 3
+    assert [row[0] for row in table["rows"]] == ["Q4 Plan", "Re: Board Deck", "Investor intro"]
+
+    # Three messages all from one thread collapse to 1 thread -> no card spam.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_list_needs_reply",
+            {"status": "ok", "live_sources": dup_sources[:3]},
+        )
+        == []
+    )
+
+    # Ten distinct threads in an explicit show_list search cap compactly at 5 rows.
+    ten_distinct = [
+        {
+            "source_ref": f"mail:{idx}",
+            "thread_id": f"thread-{idx}",
+            "subject": f"Topic {idx}",
+            "sender": f"Sender {idx}",
+            "snippet": f"Preview {idx}",
+        }
+        for idx in range(1, 11)
+    ]
+    capped = _enriched_tool_a2ui_surfaces(
+        "gmail_search_mail",
+        {
+            "status": "ok",
+            "presentation_intent": "show_list",
+            "live_sources": ten_distinct,
+        },
+    )
+    assert len(capped) == 1
+    capped_table = next(
+        c for c in capped[0]["createSurface"]["components"] if c.get("component") == "DataTable"
+    )
+    assert len(capped_table["rows"]) == 5
+
+
+def test_sensitive_code_reveal_otp_card_always_emits_without_matched_mail_spam() -> None:
+    """Cause 4: OTP reveal surfaces remain unconditional on all direct mail read tools."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    otp_payload = {
+        "status": "ok",
+        "presentation_intent": "show_list",
+        "sensitive_code_reveal": {
+            "secretRef": "one_secret_ref:otp_123",
+            "sender": "Chase Security",
+        },
+        "live_sources": [
+            {"source_ref": "mail:1", "thread_id": "t1", "subject": "Code", "sender": "Chase"},
+            {"source_ref": "mail:2", "thread_id": "t2", "subject": "Promo", "sender": "Shop"},
+        ],
+    }
+    for tool_name in ("gmail_search_mail", "gmail_read_thread", "gmail_read_message"):
+        surfaces = _enriched_tool_a2ui_surfaces(tool_name, otp_payload)
+        assert len(surfaces) == 1
+        surface = surfaces[0]["createSurface"]
+        assert surface["dataModel"]["surfaceKind"] == "sensitive_code"
+        otp_field = next(c for c in surface["components"] if c.get("component") == "OtpField")
+        assert otp_field["secretRef"] == "one_secret_ref:otp_123"

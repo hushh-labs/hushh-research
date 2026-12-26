@@ -1,40 +1,40 @@
 "use client";
 
 /**
- * One's onboarding conversation, rendered as ordinary chat.
+ * One's 2-beat generative A2UI onboarding conversation.
  *
- * Every turn goes through the SAME assistant/user bubble the workspace uses
- * for real replies (`renderBubble` is the workspace's `AgentBubble`), so the
- * typed-out animation, markdown and spacing are the real ones, not a card that
- * imitates them. Turns are local and ephemeral: they are never added to the
- * conversation sent to the model, and they carry no rate/report controls
- * because no model produced them.
- *
- * Typing reuses `useAnimatedAssistantText` inside the bubble: a turn mounts as
- * `streaming` (text types out from empty) and flips to `done` on the next
- * frame, which the hook finishes typing. Reduced motion mounts it `done`, so
- * the text appears at once.
+ * Assistant turns progressively reveal over ~200-240ms (reduced-motion safe)
+ * and mount high-craft Morphy-One A2UI cards (`rounded-[18px]` outer card,
+ * concentric `rounded-[12px]` inner controls, `0ms` optimistic selection).
  */
+import { Capacitor } from "@capacitor/core";
 import {
   Fragment,
+  useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { CheckCircle2, ChevronRight, X } from "@/components/icons";
-
-import { OneNameForm } from "@/components/agent/one-name-form";
+import { useConsentNotificationState } from "@/components/consent/notification-provider";
+import { Bell, CheckCircle2, ChevronRight, X } from "@/components/icons";
 import { ConnectorBrandMark } from "@/components/agent/connector-brand-mark";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import type { ChatOnboardingController } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import type { ChatOnboardingTurn } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
-import { CHAT_ONBOARDING_QUESTIONS, CHAT_ONBOARDING_SKIP_HELP, suggestedOneName } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
-import type {
-  ChatOnboardingChip,
-  ChatOnboardingChipId,
-  ChatOnboardingConnectAction,
+import {
+  ONE_NAME_QUESTION,
+  suggestedOneName,
+  type ChatOnboardingChip,
+  type ChatOnboardingChipId,
+  type ChatOnboardingConnectAction,
 } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
+import { normalizeOneName, ONE_NAME_MAX_LENGTH } from "@/lib/agent/one-name-preference";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 /** Structurally a subset of the workspace's `AgentMessage`. */
@@ -50,12 +50,6 @@ export type ChatOnboardingBubbleMessage = {
   renderAsPlainAssistantMessage: true;
 };
 
-/**
- * Where onboarding turns sit among real messages. A turn is anchored to the
- * last real message when it was created, so it renders right after that one:
- * before the NEXT message, or at the end when its anchor is the last message.
- * A turn whose anchor is not on screen (another conversation) also goes last.
- */
 export type ChatOnboardingSlot =
   | { kind: "top" }
   | { kind: "before"; messageId: string; visibleMessageIds: readonly string[] }
@@ -77,12 +71,12 @@ export function turnsForSlot(
   );
 }
 
-/** Mirrors the bubble hook's base rate (620 chars/s) for pacing chips and turns. */
+/** Crisp ~180-250ms generative reveal cadence so first-run feels alive and snappy. */
 export function estimateTypingMs(text: string): number {
-  return Math.min(1600, Math.round((text.length / 620) * 1000));
+  return Math.max(180, Math.min(250, Math.round(text.length * 2.2)));
 }
 
-/** Consecutive new assistant turns type one after another, not over each other. */
+/** Consecutive new assistant turns reveal one after another, never overlapping. */
 export function turnRevealDelays(
   turns: readonly ChatOnboardingTurn[],
   shown: ReadonlyMap<string, string>,
@@ -93,7 +87,7 @@ export function turnRevealDelays(
   for (const turn of turns) {
     const typed = !reducedMotion && turn.role === "assistant" && !shown.has(turn.id);
     delays.push(typed ? elapsed : 0);
-    if (typed) elapsed += estimateTypingMs(turn.text) + 120;
+    if (typed) elapsed += estimateTypingMs(turn.text) + 60;
   }
   return delays;
 }
@@ -112,10 +106,273 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function handleArrowKeyNavigation(event: KeyboardEvent<HTMLElement>) {
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+    return;
+  }
+  const buttons = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"),
+  );
+  const index = buttons.findIndex((node) => node === document.activeElement);
+  if (index < 0) return;
+  const last = buttons.length - 1;
+  const next =
+    event.key === "ArrowRight" || event.key === "ArrowDown"
+      ? Math.min(last, index + 1)
+      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+        ? Math.max(0, index - 1)
+        : event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? last
+            : null;
+  if (next === null) return;
+  event.preventDefault();
+  buttons[next]?.focus();
+}
+
 const CHIP_CLASS =
-  "inline-flex min-h-11 max-w-full items-center rounded-2xl border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-4 py-2.5 text-left text-sm font-medium leading-5 text-foreground shadow-[var(--app-glass-shadow)] transition-colors duration-150 hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:opacity-90 disabled:pointer-events-none disabled:opacity-60";
+  "inline-flex min-h-11 max-w-full items-center rounded-[12px] border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-4 py-2.5 text-left text-sm font-medium leading-5 text-foreground shadow-[var(--app-glass-shadow)] transition-colors duration-150 hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 active:opacity-85 disabled:pointer-events-none disabled:opacity-60";
 const QUIET_CHIP_CLASS =
-  "inline-flex min-h-11 items-center rounded-2xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 disabled:pointer-events-none disabled:opacity-60";
+  "inline-flex min-h-9 items-center rounded-[10px] px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 disabled:pointer-events-none disabled:opacity-60";
+
+function OnboardingNameA2uiCard({
+  chips,
+  customExpanded,
+  disabled,
+  autoFocus,
+  onChip,
+  onCustomName,
+}: {
+  chips: readonly ChatOnboardingChip[];
+  customExpanded: boolean;
+  disabled: boolean;
+  autoFocus: boolean;
+  onChip: (chipId: ChatOnboardingChipId) => void;
+  onCustomName: (name: string) => void;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const [showCustomField, setShowCustomField] = useState(customExpanded);
+  const [customValue, setCustomValue] = useState("");
+  const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => {
+    if (customExpanded) setShowCustomField(true);
+  }, [customExpanded]);
+
+  useEffect(() => {
+    if (showCustomField) {
+      inputRef.current?.focus();
+      return;
+    }
+    const active = typeof document === "undefined" ? null : document.activeElement;
+    if (autoFocus && (!active || active === document.body)) {
+      cardRef.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+    }
+  }, [autoFocus, showCustomField]);
+
+  const presetChips = chips.filter((chip) => Boolean(suggestedOneName(chip.id)));
+  const hasCustomTrigger = chips.some((chip) => chip.id === "name_other");
+  const skipChip = chips.find((chip) => chip.id === "skip");
+
+  const handleSubmitCustom = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (disabled) return;
+    const normalized = normalizeOneName(customValue);
+    setInvalid(!normalized);
+    if (normalized) onCustomName(normalized);
+  };
+
+  return (
+    <div
+      ref={cardRef}
+      role="group"
+      aria-label="Choose a name for your private agent"
+      data-testid="chat-onboarding-name-card"
+      onKeyDown={handleArrowKeyNavigation}
+      className="mt-2.5 w-full max-w-md rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default)] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
+    >
+      {/* No step counter: a first hello is a conversation, not a survey. */}
+      <div className="flex items-center justify-end gap-2">
+        {skipChip ? (
+          <button
+            type="button"
+            disabled={disabled}
+            data-chip-id="skip"
+            onClick={() => onChip("skip")}
+            className={QUIET_CHIP_CLASS}
+          >
+            {skipChip.label}
+          </button>
+        ) : null}
+      </div>
+
+      <p className="mt-1 text-[14.5px] font-semibold leading-5 text-foreground">
+        {ONE_NAME_QUESTION}
+      </p>
+
+      {presetChips.length > 0 ? (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {presetChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              disabled={disabled}
+              data-chip-id={chip.id}
+              onClick={() => onChip(chip.id)}
+              className="relative isolate flex min-h-11 items-center justify-center overflow-hidden rounded-[12px] border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-2 text-[13.5px] font-semibold text-foreground transition-colors duration-150 hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 active:opacity-85 disabled:pointer-events-none disabled:opacity-60"
+            >
+              <span>{chip.label}</span>
+              <MaterialRipple variant="none" effect="fade" disableHover />
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {showCustomField ? (
+        <form className="mt-2.5 grid gap-2" onSubmit={handleSubmitCustom}>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={inputId} className="text-xs font-medium text-foreground">
+              Name for your private agent
+            </label>
+            <span
+              data-testid="chat-onboarding-name-counter"
+              aria-live="polite"
+              className="text-[11px] tabular-nums text-muted-foreground"
+            >
+              {customValue.length}/{ONE_NAME_MAX_LENGTH}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              ref={inputRef}
+              id={inputId}
+              value={customValue}
+              onChange={(event) => {
+                setCustomValue(event.target.value.slice(0, ONE_NAME_MAX_LENGTH));
+                setInvalid(false);
+              }}
+              maxLength={ONE_NAME_MAX_LENGTH}
+              placeholder="e.g. Jarvis"
+              autoComplete="off"
+              aria-invalid={invalid}
+              aria-describedby={invalid ? `${inputId}-error` : undefined}
+              disabled={disabled}
+              className="h-10 rounded-[12px]"
+            />
+            <Button
+              type="submit"
+              disabled={disabled || !customValue.trim()}
+              className="h-10 shrink-0 rounded-[12px] px-3.5"
+            >
+              Save name
+            </Button>
+          </div>
+          {invalid ? (
+            <p id={`${inputId}-error`} role="alert" className="text-xs text-destructive">
+              Use up to {ONE_NAME_MAX_LENGTH} letters, numbers, spaces, apostrophes, periods, or hyphens.
+            </p>
+          ) : null}
+        </form>
+      ) : hasCustomTrigger ? (
+        <button
+          type="button"
+          disabled={disabled}
+          data-chip-id="name_other"
+          onClick={() => {
+            setShowCustomField(true);
+            onChip("name_other");
+          }}
+          className="mt-2 flex min-h-10 w-full items-center justify-between rounded-[12px] border border-dashed border-[color:var(--app-glass-border)] px-3 py-2 text-left text-[13px] font-medium text-muted-foreground transition-colors duration-150 hover:border-foreground/20 hover:bg-foreground/[0.03] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0"
+        >
+          <span>Custom name</span>
+          <span aria-hidden="true" className="text-[11px] tabular-nums text-muted-foreground/80">
+            Up to {ONE_NAME_MAX_LENGTH} chars
+          </span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function OnboardingToneA2uiCard({
+  chips,
+  disabled,
+  autoFocus,
+  onChip,
+}: {
+  chips: readonly ChatOnboardingChip[];
+  disabled: boolean;
+  autoFocus: boolean;
+  onChip: (chipId: ChatOnboardingChipId) => void;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const active = typeof document === "undefined" ? null : document.activeElement;
+    if (autoFocus && (!active || active === document.body)) {
+      cardRef.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+    }
+  }, [autoFocus]);
+
+  const toneOptions = chips.filter((chip) => chip.id.startsWith("tone_"));
+  const skipChip = chips.find((chip) => chip.id === "skip");
+
+  return (
+    <div
+      ref={cardRef}
+      role="group"
+      aria-label="Choose your reply style"
+      data-testid="chat-onboarding-tone-card"
+      onKeyDown={handleArrowKeyNavigation}
+      className="mt-2.5 w-full max-w-md rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default)] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
+    >
+      {/* No step counter: a first hello is a conversation, not a survey. */}
+      <div className="flex items-center justify-end gap-2">
+        {skipChip ? (
+          <button
+            type="button"
+            disabled={disabled}
+            data-chip-id="skip"
+            onClick={() => onChip("skip")}
+            className={QUIET_CHIP_CLASS}
+          >
+            {skipChip.label}
+          </button>
+        ) : null}
+      </div>
+
+      <div className="mt-2 grid gap-2">
+        {toneOptions.map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            disabled={disabled}
+            data-chip-id={chip.id}
+            onClick={() => onChip(chip.id)}
+            className="relative isolate flex min-h-[56px] w-full items-center justify-between gap-3 overflow-hidden rounded-[12px] border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 active:opacity-85 disabled:pointer-events-none disabled:opacity-60"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-semibold leading-5 text-foreground">
+                {chip.label}
+              </span>
+              {chip.subtitle ? (
+                <span className="mt-0.5 block text-[12px] leading-4 text-muted-foreground">
+                  {chip.subtitle}
+                </span>
+              ) : null}
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground/75" aria-hidden="true" />
+            <MaterialRipple variant="none" effect="fade" disableHover />
+          </button>
+        ))}
+      </div>
+
+    </div>
+  );
+}
 
 export function ChatOnboardingChips({
   chips,
@@ -133,37 +390,13 @@ export function ChatOnboardingChips({
   onChip: (chipId: ChatOnboardingChipId) => void;
 }) {
   const group = useRef<HTMLDivElement>(null);
-  const isFocusChoice = chips.some((chip) => chip.id.startsWith("focus_"));
-  const isNameChoice = chips.some((chip) => suggestedOneName(chip.id));
 
   useEffect(() => {
-    // Only recover focus the previous chip group dropped when it unmounted;
-    // never pull focus out of the composer or anywhere else.
     const active = typeof document === "undefined" ? null : document.activeElement;
-    if (autoFocus && (!active || active === document.body))
+    if (autoFocus && (!active || active === document.body)) {
       group.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+    }
   }, [autoFocus]);
-
-  // Arrow keys move between chips; Tab still leaves the group as usual.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
-    const index = buttons.findIndex((node) => node === document.activeElement);
-    if (index < 0) return;
-    const last = buttons.length - 1;
-    const next =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? Math.min(last, index + 1)
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? Math.max(0, index - 1)
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? last
-              : null;
-    if (next === null) return;
-    event.preventDefault();
-    buttons[next]?.focus();
-  };
 
   return (
     <div
@@ -171,11 +404,8 @@ export function ChatOnboardingChips({
       role="group"
       aria-label={label}
       data-testid="chat-onboarding-chips"
-      onKeyDown={onKeyDown}
-      className={cn("mt-2 gap-2 px-1",
-        isNameChoice ? "grid grid-cols-2 justify-items-start" : "flex flex-wrap",
-        isFocusChoice && "grid grid-cols-3 sm:flex sm:flex-wrap",
-      )}
+      onKeyDown={handleArrowKeyNavigation}
+      className="mt-2 flex flex-wrap gap-2 px-1"
     >
       {action}
       {chips.map((chip) => (
@@ -186,10 +416,7 @@ export function ChatOnboardingChips({
           data-chip-id={chip.id}
           onClick={() => onChip(chip.id)}
           className={cn(
-            chip.id === "skip" || chip.id === "dont_save" || chip.id === "name_other" ? QUIET_CHIP_CLASS : CHIP_CLASS,
-            chip.id === "skip" && !isNameChoice && "col-span-3 basis-full",
-            isFocusChoice && chip.id !== "skip" && "justify-center px-2 sm:px-4",
-            suggestedOneName(chip.id) && "col-span-2 w-full border-dashed bg-transparent shadow-none",
+            chip.id === "skip" || chip.id === "dont_save" ? QUIET_CHIP_CLASS : CHIP_CLASS,
           )}
         >
           {chip.label}
@@ -212,11 +439,13 @@ function ConnectActionButton({
 }) {
   const brand = action.kind === "connector" ? action.provider : null;
   if (brand === "gmail" && gmailConnected) {
-    return <div role="status" className="mt-1 flex min-h-11 items-center gap-2.5 px-1 text-sm text-muted-foreground">
-      <ConnectorBrandMark brand="gmail" size="sm" className="size-4" />
-      <span>Gmail connected</span>
-      <CheckCircle2 className="size-4 text-[color:var(--app-accent-deep)]" aria-hidden="true" />
-    </div>;
+    return (
+      <div role="status" className="mt-1 flex min-h-11 items-center gap-2.5 px-1 text-sm text-muted-foreground">
+        <ConnectorBrandMark brand="gmail" size="sm" className="size-4" />
+        <span>Gmail connected</span>
+        <CheckCircle2 className="size-4 text-[color:var(--app-accent-deep)]" aria-hidden="true" />
+      </div>
+    );
   }
   return (
     <div className="mt-1 px-1">
@@ -273,12 +502,13 @@ function OnboardingTurnView({
   gmailConnected: boolean;
 }) {
   const typed = animate && turn.role === "assistant";
+  const revealDurationMs = estimateTypingMs(turn.text);
   const [phase, setPhase] = useState<"waiting" | "streaming" | "done">(
     typed ? (delayMs > 0 ? "waiting" : "streaming") : "done",
   );
+  const [revealedChars, setRevealedChars] = useState(typed ? Math.min(18, turn.text.length) : turn.text.length);
   const [extrasReady, setExtrasReady] = useState(!typed);
   const [shownAt] = useState(() => timestamp ?? formatTimeLabel());
-  // A turn restamped on remount keeps its first time; a first showing is now.
   const [firstShownAtMs] = useState(() => shownAtMs ?? (timestamp ? undefined : Date.now()));
 
   useEffect(() => {
@@ -287,21 +517,34 @@ function OnboardingTurnView({
       return () => window.clearTimeout(timer);
     }
     if (phase === "streaming") {
-      // The bubble's hook keeps typing after `done`; this only ends the
-      // live-region/streaming posture once the first frame has painted.
-      const frame = window.requestAnimationFrame(() => setPhase("done"));
-      return () => window.cancelAnimationFrame(frame);
+      const startedAt = Date.now();
+      const total = turn.text.length;
+      const stepMs = 40;
+      const interval = window.setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= revealDurationMs) {
+          window.clearInterval(interval);
+          setRevealedChars(total);
+          setPhase("done");
+          setExtrasReady(true);
+          return;
+        }
+        const ratio = Math.min(1, elapsed / revealDurationMs);
+        const nextCount = Math.max(18, Math.ceil(total * ratio));
+        // Snap cleanly to the nearest word boundary when possible so words do not jitter.
+        const nextSpace = turn.text.indexOf(" ", nextCount);
+        setRevealedChars(nextSpace > 0 && nextSpace - nextCount <= 10 ? nextSpace : nextCount);
+      }, stepMs);
+      return () => window.clearInterval(interval);
     }
+    setRevealedChars(turn.text.length);
     return undefined;
-  }, [phase, delayMs]);
+  }, [phase, delayMs, revealDurationMs, turn.text]);
 
   useEffect(() => {
     if (phase === "waiting") return;
     onShown(turn.id, shownAt, firstShownAtMs);
-    if (extrasReady) return;
-    const timer = window.setTimeout(() => setExtrasReady(true), estimateTypingMs(turn.text));
-    return () => window.clearTimeout(timer);
-  }, [phase, extrasReady, onShown, turn.id, turn.text, shownAt, firstShownAtMs]);
+  }, [phase, onShown, turn.id, shownAt, firstShownAtMs]);
 
   const hasCompletion = Boolean(afterTurn);
   useEffect(() => {
@@ -309,19 +552,15 @@ function OnboardingTurnView({
   }, [extrasReady, hasCompletion, onCompletionShown]);
 
   if (phase === "waiting") return null;
+
+  const displayedText = phase === "streaming" ? turn.text.slice(0, revealedChars) : turn.text;
+
   return (
     <div data-testid="chat-onboarding-turn" data-turn-role={turn.role}>
-      {turn.question ? (
-        <p className="mb-1 px-1 text-xs text-muted-foreground">
-          Question {CHAT_ONBOARDING_QUESTIONS.indexOf(turn.question) + 1} of {CHAT_ONBOARDING_QUESTIONS.length}
-        </p>
-      ) : turn.chips?.some(chip => chip.id === "save") ? (
-        <p className="mb-1 px-1 text-xs text-muted-foreground">Review before saving</p>
-      ) : null}
       {renderBubble({
         id: turn.id,
         role: turn.role,
-        text: turn.text,
+        text: displayedText,
         timestamp: shownAt,
         sentAtMs: firstShownAtMs,
         status: phase === "streaming" ? "streaming" : "done",
@@ -329,24 +568,41 @@ function OnboardingTurnView({
         renderAsPlainAssistantMessage: true,
       })}
       {extrasReady && controlsLive && turn.chips?.length ? (
-        <>
-          {turn.customName ? (
-            <div className="mt-2 px-1">
-              <OneNameForm busy={busy} focusOnMount={autoFocusChips} onSave={onCustomName} />
-            </div>
-          ) : null}
+        turn.question === "name" ? (
+          <OnboardingNameA2uiCard
+            chips={turn.chips}
+            customExpanded={Boolean(turn.customName)}
+            disabled={busy}
+            autoFocus={autoFocusChips}
+            onChip={onChip}
+            onCustomName={onCustomName}
+          />
+        ) : turn.question === "tone" ? (
+          <OnboardingToneA2uiCard
+            chips={turn.chips}
+            disabled={busy}
+            autoFocus={autoFocusChips}
+            onChip={onChip}
+          />
+        ) : (
           <ChatOnboardingChips
             chips={turn.chips}
             label={turn.action ? "Continue setup" : "Reply options"}
-            action={turn.action ? (
-              <ConnectActionButton action={turn.action} onConnect={onConnect} gmailConnected={gmailConnected} disabled={busy} />
-            ) : undefined}
+            action={
+              turn.action ? (
+                <ConnectActionButton
+                  action={turn.action}
+                  onConnect={onConnect}
+                  gmailConnected={gmailConnected}
+                  disabled={busy}
+                />
+              ) : undefined
+            }
             disabled={busy}
-            autoFocus={autoFocusChips && !turn.customName}
+            autoFocus={autoFocusChips}
             onChip={onChip}
           />
-          {turn.question ? <p className="mt-1 px-1 text-xs leading-5 text-muted-foreground">{CHAT_ONBOARDING_SKIP_HELP[turn.question]}</p> : null}
-        </>
+        )
       ) : null}
       {extrasReady ? afterTurn : null}
     </div>
@@ -371,7 +627,6 @@ export function ChatOnboardingTurns({
   onCompletionShown?: () => void;
 }) {
   const turns = turnsForSlot(controller.turns, slot);
-  // Keyboard continuity: after a chip is chosen, focus moves to the next set.
   const [chipChosen, setChipChosen] = useState(false);
   const [reducedMotion] = useState(prefersReducedMotion);
   if (!turns.length) return null;
@@ -403,12 +658,157 @@ export function ChatOnboardingTurns({
           if (controller.isActiveTurn(turn)) onConnect(action, trigger);
         }}
         gmailConnected={gmailConnected}
-        afterTurn={controller.resolved && turn.id === controller.turns.at(-1)?.id ? completion : undefined}
+        afterTurn={
+          controller.resolved && turn.id === controller.turns.at(-1)?.id ? completion : undefined
+        }
         onCompletionShown={onCompletionShown}
       />
     );
   });
   return <Fragment>{views}</Fragment>;
+}
+
+const ONBOARDING_NOTIFICATION_DISMISS_PREFIX = "hushh:onboarding-notification-card-dismissed:v1:";
+
+function readOnboardingNotificationDismissed(userId: string | null | undefined): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.localStorage.getItem(
+        `${ONBOARDING_NOTIFICATION_DISMISS_PREFIX}${userId?.trim() || "signed-in"}`,
+      ) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function persistOnboardingNotificationDismissed(userId: string | null | undefined): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      `${ONBOARDING_NOTIFICATION_DISMISS_PREFIX}${userId?.trim() || "signed-in"}`,
+      "1",
+    );
+  } catch {
+    // Session state still dismisses cleanly when storage is restricted.
+  }
+}
+
+/**
+ * Compact, non-invasive, dismissible inline A2UI notification card shown in the
+ * closing beat of Chat Onboarding when push notifications are supported and
+ * permission is still `"default"` (undecided).
+ */
+export function ChatOnboardingNotificationCard({
+  userId,
+}: {
+  userId?: string | null;
+}) {
+  const consentNotification = useConsentNotificationState();
+  const isNative = Capacitor.isNativePlatform();
+  const [dismissed, setDismissed] = useState(() => readOnboardingNotificationDismissed(userId));
+  const [requesting, setRequesting] = useState(false);
+  const [permission, setPermission] = useState<NotificationPermission | "unsupported">(() => {
+    if (isNative) {
+      if (consentNotification?.deliveryMode === "push_active") return "granted";
+      if (consentNotification?.deliveryMode === "push_blocked") return "denied";
+      return "default";
+    }
+    if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+    return Notification.permission;
+  });
+
+  useEffect(() => {
+    setDismissed(readOnboardingNotificationDismissed(userId));
+  }, [userId]);
+
+  useEffect(() => {
+    if (isNative) {
+      if (consentNotification?.deliveryMode === "push_active") setPermission("granted");
+      else if (consentNotification?.deliveryMode === "push_blocked") setPermission("denied");
+      return;
+    }
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setPermission("unsupported");
+      return;
+    }
+    setPermission(Notification.permission);
+  }, [consentNotification?.deliveryMode, isNative]);
+
+  const handleDismiss = useCallback(() => {
+    persistOnboardingNotificationDismissed(userId);
+    setDismissed(true);
+  }, [userId]);
+
+  const handleAllow = useCallback(async () => {
+    if (requesting) return;
+    setRequesting(true);
+    try {
+      if (isNative) {
+        consentNotification?.retryPushRegistration?.();
+        persistOnboardingNotificationDismissed(userId);
+        setDismissed(true);
+        return;
+      }
+      if (typeof window !== "undefined" && "Notification" in window) {
+        const result = await Notification.requestPermission();
+        setPermission(result);
+        if (result === "granted") {
+          consentNotification?.retryPushRegistration?.();
+        }
+      }
+      persistOnboardingNotificationDismissed(userId);
+      setDismissed(true);
+    } catch {
+      setDismissed(true);
+    } finally {
+      setRequesting(false);
+    }
+  }, [consentNotification, isNative, requesting, userId]);
+
+  if (dismissed || permission !== "default") return null;
+
+  return (
+    <div
+      data-testid="chat-onboarding-notification-card"
+      className="mt-3 w-full max-w-md rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default)] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]">
+          <Bell className="size-[18px]" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] font-semibold leading-5 text-foreground">
+            Stay in the loop when you step away
+          </p>
+          <p className="mt-0.5 text-[12.5px] leading-[18px] text-muted-foreground">
+            Get a quiet heads-up when background work finishes or someone asks for your information.
+          </p>
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          disabled={requesting}
+          onClick={handleDismiss}
+          className="relative isolate flex min-h-10 items-center justify-center overflow-hidden rounded-[12px] border border-[color:var(--app-glass-border)] bg-transparent px-3 py-2 text-[13px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.045] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0"
+        >
+          <span>Not now</span>
+          <MaterialRipple variant="none" effect="fade" disableHover />
+        </button>
+        <button
+          type="button"
+          disabled={requesting}
+          onClick={() => void handleAllow()}
+          className="relative isolate flex min-h-10 items-center justify-center overflow-hidden rounded-[12px] bg-[color:var(--app-accent)] px-3 py-2 text-[13px] font-semibold text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-opacity duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0 active:opacity-85 disabled:opacity-60"
+        >
+          <span>Allow notifications</span>
+          <MaterialRipple variant="none" effect="fade" disableHover />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** A light, dismissible tip for the first few days. Tapping it fills the composer. */
@@ -431,8 +831,12 @@ export function ChatOnboardingDailyTip({
         onClick={() => onUse(tip)}
         className="min-h-11 min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
       >
-        <span data-profile-role="group-label" className="block text-foreground">Tip of the day</span>
-        <span data-profile-role="description" className="mt-1 block break-words">Try asking “{tip}”</span>
+        <span data-profile-role="group-label" className="block text-foreground">
+          Tip of the day
+        </span>
+        <span data-profile-role="description" className="mt-1 block break-words">
+          Try asking “{tip}”
+        </span>
       </button>
       <button
         type="button"

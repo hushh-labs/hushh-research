@@ -4,28 +4,80 @@ import { bumpFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoc
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import type { FeedItem } from "./feed-service";
 
-export type AttentionView = "for_you" | "needs_you" | "digest";
-export type AttentionFeedback = "seen" | "dismiss" | "mute_person" | "mute_category" | "not_interested" | "snooze";
+export type AttentionView = "for_you" | "following" | "needs_you" | "digest";
+export type AttentionFeedback =
+  | "seen"
+  | "dismiss"
+  | "mute_person"
+  | "mute_category"
+  | "not_interested"
+  | "snooze"
+  | "favourite_person"
+  | "unfavourite_person";
+export type AttentionSubagentTier = "default" | "digest" | "workspace";
+export type AttentionMutedEntry = {
+  kind: "mute_person" | "mute_category" | "not_interested";
+  scope_key: string;
+  updated_at: string;
+};
+export type AttentionPreferences = {
+  digest_times: string[];
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  focus_mode: boolean;
+  subagent_tiers: Record<string, AttentionSubagentTier>;
+  favourite_people: string[];
+  favourite_circles: string[];
+  muted: AttentionMutedEntry[];
+};
+export type AttentionPreferencesPatch = {
+  digest_times?: string[];
+  quiet_hours_start?: string | null;
+  quiet_hours_end?: string | null;
+  clear_quiet_hours?: boolean;
+  focus_mode?: boolean;
+  subagent_tiers?: Record<string, AttentionSubagentTier>;
+};
 export type AttentionCapabilities = { enabled: boolean; admitted?: boolean; revision: string; policy_revision: string };
 export type AttentionChild = { source_id: string; receipt_id: string; operation_key: string; state: string; destination: string; item: FeedItem | null };
+export type AttentionMoney = { price_cents: number; hussh_fee_cents: number; hussh_fee_bps: number;
+  processing_fee_cents: number | null; net_cents: number | null; currency: "usd" };
+export type AttentionProof = { people_count: number; scope: string; money: AttentionMoney | null;
+  term_expires_at: string | null; payout_state: string | null; negotiation: string | null;
+  history: { state: string; at: string }[] };
 export type AttentionCase = {
   id: string; material_version: string; intent: string; object_id: string; session_id: string;
-  agent: string; category: string; person_key: string | null; tier: number; why: string;
-  state: string; needs_you: boolean; protected: boolean; at: string; expires_at: string | null;
+  agent: string; category: string; person_key: string | null; is_favourite?: boolean; tier: number; why: string;
+  state: string; needs_you: boolean; protected: boolean; is_urgent?: boolean; at: string; expires_at: string | null;
   destination: string; next_action: string | null; child_count: number; children: AttentionChild[]; unread: boolean;
+  proof?: AttentionProof;
+};
+export type AttentionSellerDigest = {
+  subscriber_count: number;
+  earned_cents: number;
+  scopes: string[];
+  window_days: number;
 };
 export type AttentionPage = { items: AttentionCase[]; live: AttentionCase[]; next_cursor: string | null;
-  revision: string; view: AttentionView; overflow_count: number; needs_you_count: number; unread_count: number;
-  covered_operation_keys: string[]; config: { snooze_days: number } };
+  remaining_count?: number; total_count?: number; urgent_count?: number;
+  revision: string; view: AttentionView; overflow_count: number; following_count?: number; needs_you_count: number; unread_count: number;
+  needs_you_preview?: AttentionCase[];
+  seller_digest?: AttentionSellerDigest | null;
+  covered_operation_keys: string[]; config: { snooze_days: number; act_today_cap?: number } };
 type RequestScope = { idToken: string; isCurrent: () => boolean; signal?: AbortSignal };
 
-async function request<T>(path: string, scope: RequestScope, body?: object): Promise<T> {
+async function request<T>(
+  path: string,
+  scope: RequestScope,
+  options?: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: object },
+): Promise<T> {
   if (!scope.isCurrent()) throw new DOMException("Session changed", "AbortError");
+  const method = options?.method ?? (options?.body ? "POST" : "GET");
   const response = await ApiService.apiFetch(`/api/one/feed/attention${path}`, {
-    method: body ? "POST" : "GET", cache: "no-store", signal: scope.signal,
+    method, cache: "no-store", signal: scope.signal,
     isEffectCurrent: scope.isCurrent,
-    headers: { Authorization: `Bearer ${scope.idToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    headers: { Authorization: `Bearer ${scope.idToken}`, ...(options?.body ? { "Content-Type": "application/json" } : {}) },
+    ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
   });
   const value = await response.json().catch(() => null);
   if (!scope.isCurrent()) throw new DOMException("Session changed", "AbortError");
@@ -33,19 +85,55 @@ async function request<T>(path: string, scope: RequestScope, body?: object): Pro
   return value as T;
 }
 
+export const FEED_ATTENTION_MAX_LIMIT = 50;
+
 export const FeedAttentionService = {
   capabilities: (scope: RequestScope) => request<AttentionCapabilities>("/capabilities", scope),
-  page: (scope: RequestScope, view: AttentionView, cursor?: string | null) => {
+  page: (scope: RequestScope, view: AttentionView, cursor?: string | null, limit?: number) => {
     const query = new URLSearchParams({ view });
     if (cursor) query.set("cursor", cursor);
+    if (typeof limit === "number" && Number.isFinite(limit) && limit >= 1) {
+      query.set("limit", String(Math.min(FEED_ATTENTION_MAX_LIMIT, Math.floor(limit))));
+    }
     return request<AttentionPage>(`?${query}`, scope);
   },
   detail: (scope: RequestScope, id: string) => request<AttentionCase>(`/${encodeURIComponent(id)}`, scope),
   feedback: async (scope: RequestScope, owner: string, item: AttentionCase, operation: AttentionFeedback) => {
-    await request(`/${encodeURIComponent(item.id)}/feedback`, scope, { material_version: item.material_version, operation });
+    await request(`/${encodeURIComponent(item.id)}/feedback`, scope, {
+      method: "POST",
+      body: { material_version: item.material_version, operation },
+    });
+    if (!scope.isCurrent()) return;
+    CacheSyncService.onFeedChanged(owner);
+    if (operation !== "seen") {
+      bumpFeedPresentationRevision(owner);
+    }
+    dispatchFeedStateChanged(operation === "seen" ? "read" : "action");
+  },
+  preferences: (scope: RequestScope) => request<AttentionPreferences>("/preferences", scope),
+  updatePreferences: async (scope: RequestScope, owner: string, patch: AttentionPreferencesPatch) => {
+    const updated = await request<AttentionPreferences>("/preferences", scope, {
+      method: "PATCH",
+      body: patch,
+    });
+    if (!scope.isCurrent()) return updated;
+    CacheSyncService.onFeedChanged(owner);
+    bumpFeedPresentationRevision(owner);
+    dispatchFeedStateChanged("action");
+    return updated;
+  },
+  deletePreference: async (
+    scope: RequestScope,
+    owner: string,
+    kind: AttentionMutedEntry["kind"],
+    scopeKey: string,
+  ) => {
+    await request(`/preferences/${encodeURIComponent(kind)}/${encodeURIComponent(scopeKey)}`, scope, {
+      method: "DELETE",
+    });
     if (!scope.isCurrent()) return;
     CacheSyncService.onFeedChanged(owner);
     bumpFeedPresentationRevision(owner);
-    dispatchFeedStateChanged(operation === "seen" ? "read" : "action");
+    dispatchFeedStateChanged("action");
   },
 };

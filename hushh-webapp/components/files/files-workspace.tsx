@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search } from "@/components/icons";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
-import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
   AppPageContentRegion,
@@ -27,6 +27,7 @@ import {
   isFilesWakingError,
   transientFilesRead,
 } from "@/lib/files/local-error";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
 import { ROUTES } from "@/lib/navigation/routes";
 import { FilesToolbar } from "./files-toolbar";
 import { FilesMoveDialog, FilesDetailsDialog } from "./files-workspace-dialogs";
@@ -39,7 +40,18 @@ import {
   classifyMediaPreviewKind,
   type FilesMediaPreviewTarget,
 } from "./files-media-preview-sheet";
+import { MemoryPagesPanel } from "./memory-pages-panel";
 import { PersonalWikiPanel } from "./personal-wiki-panel";
+import { FilesLinkNotice } from "./files-link-notice";
+import { FilesEmptyTrash } from "./files-delete-forever";
+import { useFileTextSave } from "@/lib/files/use-file-text-save";
+import { useFilesContentSearch } from "@/lib/files/use-files-content-search";
+import { FilesSearchResults } from "./files-search-results";
+import {
+  classifyFileLinkFailure,
+  isFileLinkId,
+  type FileLinkProblem,
+} from "@/lib/files/file-link";
 import { BookOpen, Check, CheckCircle2, Loader2, Trash2, X } from "@/components/icons";
 import {
   FilesEntryRow,
@@ -59,7 +71,11 @@ import {
   peekFilesSettingsCache,
   peekFilesTextCache,
   peekFilesWikiOverviewCache,
+  peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
+import { memoryPagePreview, searchMemoryPages } from "@/lib/pkm/memory-pages";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 
 const PERSONAL_WIKI_FOLDER_ID = "__personal_wiki__";
 
@@ -70,6 +86,8 @@ const WIKI_FOLDERS = [
 ];
 
 const FILES_WAKE_RETRY_DELAYS_MS = [800, 1500, 2500, 3500, 4500, 5500, 6700, 0] as const;
+const FILES_OPEN_DEADLINE_MS = 30_000;
+const FILES_SLOW_LOAD_NOTICE_MS = 5_000;
 const FILES_FAST_RETRY_DELAYS_MS = [600, 1800, 0] as const;
 
 export function FilesWorkspace({
@@ -78,12 +96,21 @@ export function FilesWorkspace({
   initialPage,
   onInitialSelectionConsumed,
   wakeRetryDelaysMs = FILES_WAKE_RETRY_DELAYS_MS,
+  initialFile,
+  initialAction,
+  onLinkCleared,
 }: {
   initialFolder?: string | null;
   initialDoc?: string | null;
   initialPage?: string | null;
   onInitialSelectionConsumed?: () => void;
   wakeRetryDelaysMs?: readonly number[];
+  /** `?file=<id>` from chat cards and shared links. */
+  initialFile?: string | null;
+  /** `?action=upload` from chat when nothing matched. */
+  initialAction?: string | null;
+  /** Drop link parameters from the URL once the person moves on. */
+  onLinkCleared?: () => void;
 } = {}) {
   const routeFolder = initialFolder ?? null;
   const routeDoc = initialDoc ?? null;
@@ -109,11 +136,13 @@ export function FilesWorkspace({
     useState<FilesMediaPreviewTarget | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  // One number drives both the percentage label and the bar, so they can
+  // never disagree. `statusText` is only for states that are not a percentage.
   const [uploadDock, setUploadDock] = useState<{
     name: string;
     percent: number;
     state: "uploading" | "organizing" | "done" | "error";
-    statusText: string;
+    statusText?: string;
     destinationFolderId?: string;
     destinationFolderName?: string;
   } | null>(null);
@@ -130,7 +159,6 @@ export function FilesWorkspace({
     return !peekFilesListCache(userId, "root", "", false);
   });
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
   const [resume, setResume] = useState<FileEntry | undefined>();
   const [edit, setEdit] = useState<FileEdit | null>(null);
   const [movePickerLoading, setMovePickerLoading] = useState(true);
@@ -141,32 +169,68 @@ export function FilesWorkspace({
   const inWikiFolder = parent === PERSONAL_WIKI_FOLDER_ID && !trash;
   const vaultUnlocked = Boolean(userId && vaultKey && vaultOwnerToken);
   const available = Boolean(vaultUnlocked && hosting);
+  const memoryFormat = useMemoryFormat(userId, vaultUnlocked);
+  const { pages: memoryPageList } = useMemoryPages({
+    userId, vaultKey, vaultOwnerToken, enabled: memoryFormat === "v2",
+  });
   const trimmedQuery = query.trim().toLocaleLowerCase();
   const visibleEntries = entries.filter((entry) =>
     entry.name.toLocaleLowerCase().includes(trimmedQuery),
   );
   const wikiSearchHits = useMemo(() => {
     if (!trimmedQuery || !userId || inWikiFolder || trash) return [];
+    if (memoryFormat === "v2") {
+      return searchMemoryPages(memoryPageList, trimmedQuery).slice(0, 5).map(({ page, lines }) => ({
+        pageId: page.slug,
+        title: page.title,
+        tldr: lines[0]?.text.trim() ?? memoryPagePreview(page),
+      }));
+    }
     const overview = peekFilesWikiOverviewCache(userId);
     if (!overview?.pages?.length) return [];
     return overview.pages
-      .filter((page) =>
-        `${page.title} ${page.tldr ?? ""}`
+      .filter((page) => {
+        const cachedDetail = peekFilesWikiPageCache(userId, page.pageId);
+        const cachedBody = cachedDetail
+          ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
+          : "";
+        return `${page.title} ${page.tldr ?? ""} ${cachedBody}`
           .toLocaleLowerCase()
-          .includes(trimmedQuery),
-      )
+          .includes(trimmedQuery);
+      })
       .slice(0, 5);
-  }, [inWikiFolder, trash, trimmedQuery, userId]);
+  }, [inWikiFolder, trash, trimmedQuery, userId, memoryFormat, memoryPageList]);
+  const [slowColdLoad, setSlowColdLoad] = useState(false);
+  const showColdSkeleton =
+    loading && !hydratingCache && entries.length === 0 && !inWikiFolder;
+  useEffect(() => {
+    if (!showColdSkeleton) {
+      setSlowColdLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setSlowColdLoad(true),
+      FILES_SLOW_LOAD_NOTICE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [showColdSkeleton]);
+  const contentHits = useFilesContentSearch({
+    query,
+    hosting,
+    owner: userId,
+    entries,
+    enabled: available && !trash && !inWikiFolder,
+  });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
     setSelectedIds(new Set());
     setTrash(false);
     setSelectedWikiPageFromSearch(null);
-    setFolders(value === "wiki" ? WIKI_FOLDERS : ROOT_FOLDERS);
+    setFolders(value === "wiki" ? [...WIKI_FOLDERS] : ROOT_FOLDERS);
   }, []);
 
   const load = useCallback(
-    async (next = "") => {
+    async (next = "", signal = work.current.signal) => {
       if (!available) return;
       if (parent === PERSONAL_WIKI_FOLDER_ID) {
         setEntries([]);
@@ -174,7 +238,6 @@ export function FilesWorkspace({
         setMessage("");
         return;
       }
-      const signal = work.current.signal;
       // Existing owner pods may admit one request at a time. Render the
       // library list immediately once it arrives, then hydrate settings softly.
       const page = await FilesService.list(parent, next, trash, signal);
@@ -211,13 +274,11 @@ export function FilesWorkspace({
     setSettings(warmSettings);
     setEdit(null);
     setResume(undefined);
-    setProgress(null);
     setQuery("");
     setBusy(false);
     actionPending.current = false;
     const signal = work.current.signal;
     let hasRenderedCachedList = Boolean(warmList);
-    let idbHydrationPromise: Promise<void> | null = null;
     if (
       !warmList &&
       canPeekWarm &&
@@ -225,10 +286,11 @@ export function FilesWorkspace({
       parent === "root" &&
       typeof hydrateFilesCacheFromEncryptedCache === "function"
     ) {
-      idbHydrationPromise = hydrateFilesCacheFromEncryptedCache(userId!, vaultKey)
+      void hydrateFilesCacheFromEncryptedCache(userId!, vaultKey)
         .then((hydrated) => {
           if (signal.aborted || !hydrated.rootList) return;
           hasRenderedCachedList = true;
+          setMessage(current => current === "Couldn't reach Files right now." ? "" : current);
           setEntries((current) =>
             current.length > 0 ? current : hydrated.rootList!.entries,
           );
@@ -246,7 +308,7 @@ export function FilesWorkspace({
       parent !== PERSONAL_WIKI_FOLDER_ID &&
       typeof hydrateFilesListFolderFromEncryptedCache === "function"
     ) {
-      idbHydrationPromise = hydrateFilesListFolderFromEncryptedCache(
+      void hydrateFilesListFolderFromEncryptedCache(
         userId!,
         vaultKey,
         parent,
@@ -254,6 +316,7 @@ export function FilesWorkspace({
         .then((hydratedFolder) => {
           if (signal.aborted || !hydratedFolder) return;
           hasRenderedCachedList = true;
+          setMessage(current => current === "Couldn't reach Files right now." ? "" : current);
           setEntries((current) =>
             current.length > 0 ? current : hydratedFolder.entries,
           );
@@ -263,16 +326,16 @@ export function FilesWorkspace({
         .catch(() => undefined);
     }
     if (available)
-      void (async () => {
+      void withAbortDeadline(async (readSignal) => {
         let wokeOnce = false;
         let reconnectedOnce = false;
         let attempt = 0;
         while (true) {
           try {
-            await load();
-            return;
+            await load("", readSignal);
+            return true;
           } catch (error) {
-            signal.throwIfAborted();
+            readSignal.throwIfAborted();
             if (!transientFilesRead(error)) throw error;
             const wakingNow = isFilesWakingError(error);
             const schedule = wakingNow ? wakeRetryDelaysMs : FILES_FAST_RETRY_DELAYS_MS;
@@ -293,7 +356,7 @@ export function FilesWorkspace({
             ) {
               reconnectedOnce = true;
               await ApiService.reconnectOwnerPod().catch(() => undefined);
-              signal.throwIfAborted();
+              readSignal.throwIfAborted();
             }
             if (!delay) {
               if (
@@ -303,22 +366,20 @@ export function FilesWorkspace({
               ) {
                 reconnectedOnce = true;
                 await ApiService.reconnectOwnerPod().catch(() => undefined);
-                signal.throwIfAborted();
-                await load();
-                return;
+                readSignal.throwIfAborted();
+                await load("", readSignal);
+                return true;
               }
               throw error;
             }
             // Retry only idempotent reads while the private library wakes.
             await new Promise((resolve) => setTimeout(resolve, delay));
-            signal.throwIfAborted();
+            readSignal.throwIfAborted();
           }
         }
-      })()
-        .catch(async (error: unknown) => {
-          if (idbHydrationPromise) {
-            await idbHydrationPromise.catch(() => undefined);
-          }
+      }, FILES_OPEN_DEADLINE_MS, () => false, signal)
+        .then(completed => { if (!completed) throw new Error("FILES_OPEN_TIMEOUT"); })
+        .catch((error: unknown) => {
           if (!signal.aborted) {
             setWaking(false);
             if (!hasRenderedCachedList) {
@@ -379,7 +440,8 @@ export function FilesWorkspace({
 
   useBackLayer(
     ROUTES.ONE_FILES,
-    edit ? 2 : folders.length > 1 || trash ? 1 : 0,
+    // A link straight to the wiki folder leaves the way it came, not through the Files list.
+    edit ? 2 : (folders.length > 1 && !(routeFolder === "personal-wiki" && folders === WIKI_FOLDERS)) || trash ? 1 : 0,
     () => {
       if (busy) return true;
       if (edit) setEdit(null);
@@ -389,6 +451,147 @@ export function FilesWorkspace({
       else return false;
       return true;
     },
+  );
+
+  // One open path for rows and for links (chat cards, notifications).
+  const openEntry = (entryItem: FileEntry) => {
+    if (entryItem.kind === "folder") {
+      setFolders([
+        ...folders,
+        { id: entryItem.id, name: entryItem.name },
+      ]);
+      return;
+    }
+    if (
+      entryItem.kind === "file" &&
+      entryItem.state === "ready" &&
+      isPreviewableTextFilename(entryItem.name) &&
+      FilesService.readText
+    ) {
+      const warmText = userId
+        ? peekFilesTextCache(
+            userId,
+            entryItem.id,
+            entryItem.revision,
+          )
+        : null;
+      if (warmText !== null) {
+        setPreviewTarget({
+          kind: "file",
+          entry: entryItem,
+          text: warmText,
+        });
+        return;
+      }
+      const activeSignal = work.current.signal;
+      // Silent read-only open: never spam "Updating Files…" on reads.
+      void (async () => {
+        try {
+          const text = await FilesService.readText(
+            entryItem,
+            activeSignal,
+          );
+          activeSignal.throwIfAborted();
+          setPreviewTarget({
+            kind: "file",
+            entry: entryItem,
+            text,
+          });
+        } catch (error) {
+          if (!activeSignal.aborted) {
+            morphyToast.error(
+              error instanceof FilesLocalError
+                ? error.message
+                : "Could not open document.",
+            );
+          }
+        }
+      })();
+      return;
+    }
+    const mediaKind =
+      entryItem.kind === "file" && entryItem.state === "ready"
+        ? classifyMediaPreviewKind(entryItem.name, undefined, {
+            includeTextAndBinary: true,
+          })
+        : null;
+    if (mediaKind && typeof FilesService.readBytes === "function") {
+      const activeSignal = work.current.signal;
+      void (async () => {
+        try {
+          const maxBytes =
+            mediaKind === "video" ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
+          const bytes = await FilesService.readBytes(
+            entryItem,
+            activeSignal,
+            maxBytes,
+          );
+          activeSignal.throwIfAborted();
+          setMediaPreview({ entry: entryItem, kind: mediaKind, bytes });
+        } catch (error) {
+          if (!activeSignal.aborted) {
+            morphyToast.error(
+              error instanceof FilesLocalError
+                ? error.message
+                : "Could not preview file.",
+            );
+          }
+        }
+      })();
+    }
+  };
+
+  // Links into Files (chat cards, the chat Upload offer, pasted URLs) must
+  // land on the file or say plainly why not; never a silent ordinary screen.
+  const routeFile = initialFile ?? null;
+  const [linkNotice, setLinkNotice] = useState<FileLinkProblem | "upload" | null>(
+    () => (initialAction === "upload" ? "upload" : null),
+  );
+  const [linkAttempt, setLinkAttempt] = useState(0);
+  const dismissedLink = useRef<string | null>(null);
+  const searchBox = useRef<HTMLDivElement>(null);
+  const openEntryRef = useRef(openEntry);
+  openEntryRef.current = openEntry;
+  useEffect(() => {
+    if (dismissedLink.current === `${routeFile}|${initialAction}`) return;
+    dismissedLink.current = null;
+    if (!routeFile) {
+      setLinkNotice(initialAction === "upload" ? "upload" : null);
+      return;
+    }
+    if (!isFileLinkId(routeFile)) {
+      setLinkNotice("missing");
+      return;
+    }
+    if (!available) return;
+    const controller = new AbortController();
+    setLinkNotice(null);
+    void FilesService.entry(routeFile, controller.signal)
+      .then((entry) => {
+        if (controller.signal.aborted) return;
+        if (entry.state === "trashed") {
+          setTrash(true);
+          morphyToast.info(`${entry.name} is in Trash. Restore it to use it again.`);
+          return;
+        }
+        openEntryRef.current(entry);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setLinkNotice(classifyFileLinkFailure(error));
+      });
+    return () => controller.abort();
+  }, [routeFile, initialAction, available, linkAttempt]);
+  const clearLink = useCallback(() => {
+    dismissedLink.current = `${routeFile}|${initialAction}`;
+    setLinkNotice(null);
+    onLinkCleared?.();
+  }, [initialAction, onLinkCleared, routeFile]);
+
+  const saveFileText = useFileTextSave(
+    useCallback((saved: FileEntry, text: string) => {
+      setPreviewTarget({ kind: "file", entry: saved, text });
+      setEntries((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    }, []),
   );
 
   const activeToasts = useRef<Set<string | number>>(new Set());
@@ -484,7 +687,7 @@ export function FilesWorkspace({
   };
 
   return (
-    <AppPageShell as="div" width="reading" fitContent>
+    <AppPageShell as="div" width="agent" fitContent data-one-type-scale="16-14-12">
       <AppPageHeaderRegion>
         <PageHeader title="Files" titleVisuallyHidden className="sr-only" />
       </AppPageHeaderRegion>
@@ -518,17 +721,34 @@ export function FilesWorkspace({
                   <span>Waking your private library…</span>
                 </div>
               ) : null}
+              {linkNotice && !message ? (
+                <FilesLinkNotice
+                  notice={linkNotice}
+                  busy={busy}
+                  onOpenFiles={clearLink}
+                  onSearch={() => {
+                    clearLink();
+                    searchBox.current?.querySelector("input")?.focus();
+                  }}
+                  onRetry={() => setLinkAttempt((count) => count + 1)}
+                  onUpload={() => {
+                    clearLink();
+                    setResume(undefined);
+                    input.current?.click();
+                  }}
+                />
+              ) : null}
               {message ? (
                 <div
                   data-testid="files-retry-card"
                   className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-default)] p-4 sm:p-5 space-y-3"
                 >
                   <div className="space-y-1">
-                    <p role="status" className="text-sm font-medium text-foreground">
+                    <p role="status" data-one-type-role="body" className="text-sm font-medium text-foreground">
                       {message}
                     </p>
                     {message === "Couldn't reach Files right now." ? (
-                      <p className="text-xs leading-relaxed text-muted-foreground">
+                      <p data-one-type-role="caption" className="text-xs leading-relaxed text-muted-foreground">
                         Your private library took longer than usual to respond. Try again, or check Hosting.
                       </p>
                     ) : null}
@@ -553,28 +773,29 @@ export function FilesWorkspace({
                   </div>
                 </div>
               ) : null}
-              <TopBarRouteExtension width="reading">
+              <TopBarRouteExtension width="agent">
               <div
                 data-testid="files-section-switcher"
                 data-top-chrome-collapse-consumer=""
                 className="space-y-1.5"
               >
-                <TopShellTabs
+                {/* Files and Personal wiki are two folders of one workspace, not
+                    hubs: the compact segmented style keeps them a step below
+                    the primary hub strip (36px, accent label). */}
+                <SegmentedTabs
+                  variant="compact"
+                  ariaLabel="Files sections navigation"
                   disabled={busy || Boolean(edit)}
-                  tabSet={{
-                    id: "files",
-                    label: "Files sections navigation",
-                    queryParam: null,
-                    activeValue: inWikiFolder ? "wiki" : "files",
-                    tabs: [
-                      { value: "files", label: "Files", href: "/one/files" },
-                      { value: "wiki", label: "Personal wiki", href: "/one/files?folder=personal-wiki" },
-                    ],
-                  }}
+                  value={inWikiFolder ? "wiki" : "files"}
+                  className="[&_[role=tab]]:text-one-label"
+                  options={[
+                    { value: "files", label: "Files" },
+                    { value: "wiki", label: "Personal wiki" },
+                  ]}
                   onValueChange={(next) => switchFilesSection(next as "files" | "wiki")}
                 />
                 {!inWikiFolder ? (
-                  <div className="relative min-w-0">
+                  <div ref={searchBox} className="relative min-w-0">
                     <Search
                       className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
                       aria-hidden="true"
@@ -584,7 +805,7 @@ export function FilesWorkspace({
                       placeholder="Search files and wiki"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
+                      className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
                     />
                   </div>
                 ) : null}
@@ -645,11 +866,11 @@ export function FilesWorkspace({
                   const destinationFolderName =
                     folders[folders.length - 1]?.name || "Files";
                   let uploadOutcome = "Upload complete";
+                  let lastPercent = 0;
                   setUploadDock({
                     name: file.name,
                     percent: 0,
                     state: "uploading",
-                    statusText: "Uploading…",
                     destinationFolderId,
                     destinationFolderName,
                   });
@@ -665,17 +886,15 @@ export function FilesWorkspace({
                           (received) => {
                             if (!signal.aborted) {
                               const pct = file.size
-                                ? Math.round((received / file.size) * 100)
+                                ? Math.min(100, Math.round((received / file.size) * 100))
                                 : 100;
-                              setProgress(pct);
+                              lastPercent = pct;
+                              const organizing = pct >= 100 && Boolean(settings?.automatic);
                               setUploadDock({
                                 name: file.name,
                                 percent: pct,
-                                state: pct >= 100 && settings?.automatic ? "organizing" : "uploading",
-                                statusText:
-                                  pct >= 100 && settings?.automatic
-                                    ? "Organizing into library…"
-                                    : `Uploading ${pct}%`,
+                                state: organizing ? "organizing" : "uploading",
+                                statusText: organizing ? "Organizing into library…" : undefined,
                                 destinationFolderId,
                                 destinationFolderName,
                               });
@@ -712,7 +931,7 @@ export function FilesWorkspace({
                       } catch (error) {
                         setUploadDock({
                           name: file.name,
-                          percent: progress ?? 0,
+                          percent: lastPercent,
                           state: "error",
                           statusText: "Upload paused or failed",
                           destinationFolderId,
@@ -723,7 +942,6 @@ export function FilesWorkspace({
                         throw error;
                       }
                       signal.throwIfAborted();
-                      setProgress(null);
                       setResume(undefined);
                     },
                     () => uploadOutcome,
@@ -734,7 +952,7 @@ export function FilesWorkspace({
                 <div
                   role="status"
                   data-testid="files-upload-dock"
-                  className="fixed bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] right-4 z-30 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:border-white/[0.12] dark:shadow-[0_14px_36px_-8px_rgba(0,0,0,0.6)]"
+                  className="fixed inset-x-4 top-[calc(var(--top-inset,0px)+0.75rem)] z-[calc(var(--z-chrome)+2)] mx-auto max-w-[22rem] rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:border-white/[0.12] dark:shadow-[0_14px_36px_-8px_rgba(0,0,0,0.6)]"
                 >
                   <div className="flex items-start gap-2.5">
                     <span className="mt-0.5 shrink-0">
@@ -747,11 +965,13 @@ export function FilesWorkspace({
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] font-semibold leading-4 text-foreground">
+                      <p className="truncate text-one-label font-semibold text-foreground">
                         {uploadDock.name}
                       </p>
-                      <p className="mt-1 text-[11.5px] text-muted-foreground">
-                        {uploadDock.statusText}
+                      <p className="mt-1 text-[11.5px] tabular-nums text-muted-foreground">
+                        {uploadDock.state === "uploading"
+                          ? `Uploading ${uploadDock.percent}%`
+                          : uploadDock.statusText}
                       </p>
                     </div>
                     <Button
@@ -765,10 +985,22 @@ export function FilesWorkspace({
                       <X className="size-3.5" />
                     </Button>
                   </div>
-                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                  <div
+                    role="progressbar"
+                    aria-label={`Upload progress for ${uploadDock.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={uploadDock.percent}
+                    data-testid="files-upload-progress"
+                    className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]"
+                  >
+                    {/* Painted at the same value as the label in the same frame:
+                        an eased transition let "Uploading 100%" sit over a bar
+                        that was still near empty. */}
                     <div
-                      className="h-full w-full origin-left rounded-full bg-[color:var(--app-accent)] transition-transform duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]"
-                      style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, uploadDock.percent / 100))})` }}
+                      data-testid="files-upload-progress-fill"
+                      className="h-full w-full origin-left rounded-full bg-[color:var(--app-accent)]"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, uploadDock.percent / 100))})` }}
                     />
                   </div>
                   {uploadDock.state === "done" && uploadDock.destinationFolderId ? (
@@ -798,7 +1030,7 @@ export function FilesWorkspace({
                   ) : null}
                 </div>
               ) : null}
-              {loading && !hydratingCache && entries.length === 0 && !inWikiFolder ? (
+              {showColdSkeleton ? (
                 <div
                   role="status"
                   aria-label="Loading files"
@@ -806,6 +1038,22 @@ export function FilesWorkspace({
                   className="overflow-hidden rounded-xl border border-border/60"
                 >
                   <span className="sr-only">Opening Files…</span>
+                  {slowColdLoad ? (
+                    <div className="flex items-center justify-between gap-3 border-b border-border/50 px-3.5 py-2.5 text-xs text-muted-foreground">
+                      <span>Still loading your files...</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSlowColdLoad(false);
+                          void load();
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="divide-y divide-border/50">
                     {[0, 1, 2].map((row) => (
                       <div
@@ -827,6 +1075,19 @@ export function FilesWorkspace({
                   aria-label="Personal wiki folder"
                   data-testid="files-personal-wiki-view"
                 >
+                  {memoryFormat === null && vaultUnlocked ? (
+                    <p role="status" className="px-1 text-xs text-muted-foreground">Opening Personal wiki…</p>
+                  ) : memoryFormat === "v2" ? (
+                  <MemoryPagesPanel
+                    key={`memory-inline:${userId}`}
+                    ownerId={userId ?? undefined}
+                    initialPage={selectedWikiPageFromSearch ?? routeDoc ?? routePage}
+                    onInitialSelectionConsumed={() => {
+                      if (selectedWikiPageFromSearch) setSelectedWikiPageFromSearch(null);
+                      if (routeDoc || routePage) onInitialSelectionConsumed?.();
+                    }}
+                  />
+                  ) : (
                   <PersonalWikiPanel
                     key={`wiki-inline:${userId}`}
                     ownerId={userId ?? undefined}
@@ -844,6 +1105,7 @@ export function FilesWorkspace({
                       }
                     }}
                   />
+                  )}
                 </div>
               ) : (
               <div
@@ -867,6 +1129,11 @@ export function FilesWorkspace({
                     onCancel={() => setEdit(null)}
                   />
                 ) : null}
+                <FilesSearchResults
+                  hits={contentHits}
+                  shownIds={new Set(visibleEntries.map((item) => item.id))}
+                  onOpen={(hit) => openEntryRef.current(hit)}
+                />
                 {wikiSearchHits.length > 0 ? (
                   <div className="bg-foreground/[0.015]" data-testid="files-wiki-search-hits">
                     <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
@@ -880,18 +1147,24 @@ export function FilesWorkspace({
                         onClick={() => {
                           setSelectedWikiPageFromSearch(page.pageId);
                           setQuery("");
-                          setFolders(WIKI_FOLDERS);
+                          setFolders([...WIKI_FOLDERS]);
                         }}
                       >
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                        <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
                           <BookOpen className="size-4" aria-hidden="true" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13.5px] font-medium text-foreground">
+                          <span
+                            data-one-type-role="label"
+                            className="block truncate text-one-label font-medium text-foreground"
+                          >
                             {page.title}
                           </span>
                           {page.tldr ? (
-                            <span className="block truncate text-[12px] text-muted-foreground">
+                            <span
+                              data-one-type-role="caption"
+                              className="block truncate text-one-caption text-muted-foreground"
+                            >
                               {page.tldr}
                             </span>
                           ) : null}
@@ -950,90 +1223,7 @@ export function FilesWorkspace({
                         });
                         return;
                       }
-                      if (entryItem.kind === "folder") {
-                        setFolders([
-                          ...folders,
-                          { id: entryItem.id, name: entryItem.name },
-                        ]);
-                        return;
-                      }
-                      if (
-                        entryItem.kind === "file" &&
-                        entryItem.state === "ready" &&
-                        isPreviewableTextFilename(entryItem.name) &&
-                        FilesService.readText
-                      ) {
-                        const warmText = userId
-                          ? peekFilesTextCache(
-                              userId,
-                              entryItem.id,
-                              entryItem.revision,
-                            )
-                          : null;
-                        if (warmText !== null) {
-                          setPreviewTarget({
-                            kind: "file",
-                            entry: entryItem,
-                            text: warmText,
-                          });
-                          return;
-                        }
-                        const activeSignal = work.current.signal;
-                        // Silent read-only open: never spam "Updating Files…" on reads.
-                        void (async () => {
-                          try {
-                            const text = await FilesService.readText(
-                              entryItem,
-                              activeSignal,
-                            );
-                            activeSignal.throwIfAborted();
-                            setPreviewTarget({
-                              kind: "file",
-                              entry: entryItem,
-                              text,
-                            });
-                          } catch (error) {
-                            if (!activeSignal.aborted) {
-                              morphyToast.error(
-                                error instanceof FilesLocalError
-                                  ? error.message
-                                  : "Could not open document.",
-                              );
-                            }
-                          }
-                        })();
-                        return;
-                      }
-                      const mediaKind =
-                        entryItem.kind === "file" && entryItem.state === "ready"
-                          ? classifyMediaPreviewKind(entryItem.name, undefined, {
-                              includeTextAndBinary: true,
-                            })
-                          : null;
-                      if (mediaKind && typeof FilesService.readBytes === "function") {
-                        const activeSignal = work.current.signal;
-                        void (async () => {
-                          try {
-                            const maxBytes =
-                              mediaKind === "video" ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
-                            const bytes = await FilesService.readBytes(
-                              entryItem,
-                              activeSignal,
-                              maxBytes,
-                            );
-                            activeSignal.throwIfAborted();
-                            setMediaPreview({ entry: entryItem, kind: mediaKind, bytes });
-                          } catch (error) {
-                            if (!activeSignal.aborted) {
-                              morphyToast.error(
-                                error instanceof FilesLocalError
-                                  ? error.message
-                                  : "Could not preview file.",
-                              );
-                            }
-                          }
-                        })();
-                      }
+                      openEntry(entryItem);
                     }}
                     onResume={(file) => {
                       setResume(file);
@@ -1069,8 +1259,16 @@ export function FilesWorkspace({
                     </div>
                   );
                 })}
-                {!visibleEntries.length && !wikiSearchHits.length && !message && !loading ? (
-                  <p className="p-6 text-sm text-muted-foreground">
+                {trash && !loading && !message ? (
+                  <FilesEmptyTrash
+                    entries={visibleEntries}
+                    busy={busy}
+                    act={act}
+                    signal={work.current.signal}
+                  />
+                ) : null}
+                {!visibleEntries.length && !wikiSearchHits.length && !contentHits.length && !message && !loading ? (
+                  <p className="p-6 text-one-body text-muted-foreground">
                     {query
                       ? "No matching files or wiki notes found."
                       : trash
@@ -1085,7 +1283,7 @@ export function FilesWorkspace({
                   data-testid="files-bulk-action-bar"
                   className="sticky bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
                 >
-                  <span className="text-[13px] font-semibold tabular-nums text-foreground">
+                  <span className="text-one-label font-semibold tabular-nums text-foreground">
                     {selectedIds.size} selected
                   </span>
                   <div className="flex items-center gap-2">
@@ -1179,6 +1377,7 @@ export function FilesWorkspace({
           busy={busy}
           initialMode="preview"
           onClose={() => setPreviewTarget(null)}
+          onSaveFile={hosting === "pod" ? saveFileText : undefined}
         />
         <FilesMediaPreviewSheet
           target={available ? mediaPreview : null}

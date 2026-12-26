@@ -12,9 +12,9 @@ import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { AgentUpdateProgress } from "@/components/agent/agent-update-progress";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
 import { ownerFacingConsentError } from "@/lib/consent/consent-owner-copy";
 import { FeedRowMetadata, FeedRowTimestamp, FEED_INLINE_ROW_CLASSNAME } from "./feed-row-metadata";
@@ -116,10 +116,10 @@ function ActionButton({
         glyph
           ? // The button is the 44px target; the glyph drawn inside is 28px.
             "!size-11 !min-w-11 shrink-0 !bg-transparent !p-0 hover:!bg-transparent"
-          : "w-auto min-w-[4.75rem] max-w-full shrink-0 whitespace-nowrap px-3.5 text-[12.5px] font-semibold tracking-[-0.01em]",
+          : "w-auto min-w-[4.75rem] max-w-full shrink-0 whitespace-nowrap px-3.5 font-semibold",
         !glyph &&
           compact &&
-          "h-8 min-h-8 min-w-[4.25rem] rounded-full px-3.5 [@media(pointer:coarse)]:min-h-9",
+          "min-h-11 min-w-[4.25rem] rounded-full px-3.5 py-2",
         dense && "max-sm:px-3",
         // Below 375px the row itself opens the same Details (see onSelect),
         // so the icon steps aside and the two decisions keep one line.
@@ -318,6 +318,44 @@ function ActionButtons({
   );
 }
 
+function CompactFeedRowCopy({
+  source,
+  title,
+  description,
+  indicator,
+}: {
+  source?: string;
+  title: ReactNode;
+  description?: ReactNode;
+  indicator?: ReactNode;
+}) {
+  const hasDescription = Boolean(description);
+  const hasMetaLine = Boolean(source || hasDescription);
+  return (
+    <span data-slot="feed-inline-copy" className="flex min-w-0 items-start gap-1.5 whitespace-normal">
+      {indicator}
+      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+        <span data-profile-role="name" className="block leading-snug">{title}</span>
+        {hasMetaLine ? (
+          <span className="mt-0.5 block text-one-caption leading-snug text-[color:var(--app-secondary-label)]">
+            {source ? (
+              <span data-slot="feed-source-label" className="font-medium text-[color:var(--app-secondary-label)]">
+                {source}
+              </span>
+            ) : null}
+            {source && hasDescription ? <span aria-hidden="true"> · </span> : null}
+            {hasDescription ? (
+              <span data-slot="feed-event-description" data-profile-role="description">
+                {description}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
 function FeedActionableIdentity({
   person,
   compact = false,
@@ -331,7 +369,7 @@ function FeedActionableIdentity({
       photoUrl={person.photoUrl}
       size={compact ? "compact" : "list"}
       className={cn(
-        "bg-[color:var(--app-neutral-fill)] text-[13px] font-semibold text-[color:var(--app-secondary-label)]",
+        "bg-[color:var(--app-neutral-fill)] text-one-label font-semibold text-[color:var(--app-secondary-label)]",
         compact && "size-[26px]",
       )}
       testId="feed-actionable-avatar"
@@ -387,13 +425,13 @@ export function FeedActionableRow({ item, onNavigate }: { item: FeedActionable; 
         <FeedRowMetadata source={item.sourceLabel} title={item.title} description={item.description} indicator={indicator} />
         <AgentUpdateProgress update={item.updateProgress} />
       </span>
-    ) : <FeedRowMetadata source={item.sourceLabel} title={item.title} description={item.description} indicator={indicator} />,
+    ) : <CompactFeedRowCopy source={item.sourceLabel} title={item.title} description={item.description} indicator={indicator} />,
     ariaLabel: item.smsEmergency ? undefined : [item.title, item.description].filter(Boolean).join(". "),
     textOverflow: "wrap",
     trailing: hasActions ? (
       <div
         data-slot="feed-actionable-trailing"
-        className="flex shrink-0 flex-col items-end justify-center gap-1.5"
+        className="flex shrink-0 flex-col items-end justify-center gap-1"
       >
         {!item.smsEmergency ? <FeedRowTimestamp timestamp={item.displayTimestamp} /> : null}
         <ActionButtons actions={item.actions} phoneActions={item.phoneActions} compact />
@@ -402,7 +440,10 @@ export function FeedActionableRow({ item, onNavigate }: { item: FeedActionable; 
       <FeedRowTimestamp timestamp={item.displayTimestamp} />
     ) : null,
     trailingInteractive: hasActions,
-    className: FEED_INLINE_ROW_CLASSNAME,
+    className: cn(
+      FEED_INLINE_ROW_CLASSNAME,
+      "[--settings-row-py:8px] [&>button]:min-h-[64px] [&>a]:min-h-[64px] [&>div.grid]:min-h-[64px]",
+    ),
     stackTrailingOnMobile: false,
     testId: `feed-actionable-${item.id}`,
   } as const;

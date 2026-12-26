@@ -176,6 +176,20 @@ def _resolve_offered_message_ids(
                     ),
                 },
             )
+        if offer.account_id_at(ordinal) not in {None, "default"}:
+            return (
+                None,
+                None,
+                None,
+                {
+                    "status": "invalid_argument",
+                    "message": (
+                        f"Email {ordinal} is in another connected mailbox. Only email in the main "
+                        "mailbox can be changed or added to To-dos from chat. Nothing was changed. Say which emails "
+                        "those are, and offer to change the rest."
+                    ),
+                },
+            )
         if msg_id not in resolved:
             resolved.append(msg_id)
     return tuple(resolved), offer.account, offer.mailbox, None
@@ -276,6 +290,8 @@ async def propose_gmail_mailbox_change(
         except GmailApiError as exc:
             if exc.code == "GMAIL_MODIFY_PERMISSION_REQUIRED":
                 return _connection_directive(tool_context)
+            if exc.code in {"GMAIL_NOT_CONNECTED", "GMAIL_REAUTH_REQUIRED"}:
+                return _todo_read_error(exc)
             return {"status": "failed", "message": exc.message}
 
     if raw_action in _FRIENDLY_ACTION_MAP:
@@ -345,8 +361,8 @@ async def propose_gmail_mailbox_change(
     except GmailApiError as exc:
         if exc.code == "GMAIL_MODIFY_PERMISSION_REQUIRED":
             return _connection_directive(tool_context)
-        if exc.code == "GMAIL_NOT_CONNECTED":
-            return {"status": "connect_required", "message": _READ_ERRORS["connect_required"]}
+        if exc.code in {"GMAIL_NOT_CONNECTED", "GMAIL_REAUTH_REQUIRED"}:
+            return _todo_read_error(exc)
         logger.warning("one_adk_gmail_mailbox_propose_failed code=%s", exc.code)
         return {"status": "failed", "message": _UNAVAILABLE}
     except GmailMetadataError as exc:

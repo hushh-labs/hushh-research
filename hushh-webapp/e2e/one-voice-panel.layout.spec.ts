@@ -122,8 +122,8 @@ function extractSource(): Source {
 
   const labels = required(
     toggle,
-    /<span>\{expanded \? "([^"]+)" : "([^"]+)"\}<\/span>/,
-    "visible Minimize/Expand labels",
+    /<span className="([^"]+)">\{expanded \? "([^"]+)" : "([^"]+)"\}<\/span>/,
+    "Minimize/Expand label markup",
     VOICE_PILL_PATH,
   );
   const aria = required(
@@ -158,9 +158,10 @@ function extractSource(): Source {
       // its conditional surface and dock geometry, not just the next literal.
       required(dockSurface, /className=\{cn\(\s*!embedded && !nativeOwned && "([^"]+)"/,
         "non-embedded AgentBarSurface classes", AGENT_BAR_SURFACE_PATH)[1],
-      required(dockSurface, /className=\{cn\(\s*!embedded && !nativeOwned && "[^"]+",\s*"([^"]+)"/,
+      required(dockSurface, /className=\{cn\(\s*!embedded && !nativeOwned && "[^"]+",\s*!embedded && "[^"]+",\s*"([^"]+)"/,
         "shared AgentBarSurface classes", AGENT_BAR_SURFACE_PATH)[1],
-      required(dockSurface, /dock && "([^"]+)"/,
+      required(dockSurface, /!embedded && "(min-h-[^"]+)"/, "minimum shared dock height", AGENT_BAR_SURFACE_PATH)[1],
+      required(dockSurface, /dock && "(min-h-\[[^"]+)"/,
         "active AgentBarSurface dock classes", AGENT_BAR_SURFACE_PATH)[1],
       required(control,
         /<AgentBarSurface\s+data-testid="one-voice-agent-bar"[\s\S]*?className="([^"]+)"/,
@@ -186,8 +187,9 @@ function extractSource(): Source {
     toggleIconClass: icons[0][1],
     minimizeAriaLabel: aria[1],
     expandAriaLabel: aria[2],
-    minimizeLabel: labels[1],
-    expandLabel: labels[2],
+    toggleLabelClass: labels[1],
+    minimizeLabel: labels[2],
+    expandLabel: labels[3],
     conversationTitle: required(
       panel,
       /data-testid="one-voice-panel-title"[\s\S]*?\n\s*>\s*\n\s*([^<]+)\s*\n\s*<\/h2>/,
@@ -234,7 +236,7 @@ function extractSource(): Source {
       "one-voice-panel-layout: the shipped Clear view utility must disappear after the history is cleared.",
     );
   }
-  if (!panel.includes("showEmptyState={!hasRenderedLiveContent}")) {
+  if (!panel.includes("showEmptyState={!hasRenderedLiveContent && !pendingUserText}")) {
     throw new Error(
       "one-voice-panel-layout: live work must suppress the generic empty conversation copy.",
     );
@@ -306,6 +308,7 @@ async function buildFixture(): Promise<string> {
         SOURCE.iconButtonClass,
         SOURCE.toggleButtonClass,
         SOURCE.toggleIconClass,
+        SOURCE.toggleLabelClass,
         SOURCE.clearButtonClass,
         SOURCE.panelHeaderClass,
         SOURCE.panelContentClass,
@@ -355,7 +358,7 @@ function render(expanded) {
     '<div data-testid="one-voice-agent-bar" data-voice-panel="' + (expanded ? 'open' : 'collapsed') + '" data-stop-calls="' + stopCalls + '" role="group" aria-label="One Agent One" class="' + source.dockClass + ' ' + source.dockWidthClass + '">' +
       '<button type="button" data-testid="one-voice-agent-bar-start-icon" aria-label="Voice activity: Listening" class="' + source.primaryClass + '"><span aria-hidden="true" class="h-6 min-w-6 flex-1 rounded-full bg-[color:var(--app-neutral-fill)]"></span><span class="flex min-w-0 flex-col leading-tight"><span class="truncate text-[13px] font-medium">Listening</span>' + (!expanded ? '<span data-testid="one-voice-status-line">One: A complete transcript line stays available.</span>' : '') + '</span></button>' +
       '<button type="button" data-testid="one-voice-mute" aria-label="Mute microphone" class="' + source.iconButtonClass + '"><span aria-hidden="true"></span></button>' +
-      '<button type="button" data-testid="one-voice-toggle-panel" aria-label="' + toggleAria + '" aria-expanded="' + expanded + '" class="' + source.toggleButtonClass + '"><span aria-hidden="true" data-icon="' + (expanded ? 'minimize' : 'maximize') + '" class="' + source.toggleIconClass + '"></span><span>' + toggleLabel + '</span></button>' +
+      '<button type="button" data-testid="one-voice-toggle-panel" aria-label="' + toggleAria + '" aria-expanded="' + expanded + '" class="' + source.toggleButtonClass + '"><span aria-hidden="true" data-icon="' + (expanded ? 'minimize' : 'maximize') + '" class="' + source.toggleIconClass + '"></span><span class="' + source.toggleLabelClass + '">' + toggleLabel + '</span></button>' +
       '<button type="button" data-testid="one-voice-stop" aria-label="Stop" class="' + source.iconButtonClass + ' rounded-r-full"><span aria-hidden="true"></span></button>' +
     '</div></div>';
   root.querySelector('[data-testid="one-voice-toggle-panel"]').addEventListener("click", () => render(!expanded));

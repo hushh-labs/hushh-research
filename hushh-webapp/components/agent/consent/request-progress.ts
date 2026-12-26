@@ -41,6 +41,7 @@ export type RequestProgress = {
   requestedAt: string;
   deliveredAt: string | null;
   decidedAt: string | null;
+  cancelledAt?: string | null;
   outcome: RequestOutcome;
   accessEndsAt: string | null;
   endedAt: string | null;
@@ -118,6 +119,8 @@ export function parseRequestProgress(value: unknown): RequestProgress | null {
     requestedAt,
     deliveredAt: isoOrNull(pick(record, "delivered_at", "deliveredAt")),
     decidedAt: isoOrNull(pick(record, "decided_at", "decidedAt")),
+    ...(pick(record, "cancelled_at", "cancelledAt") !== undefined
+      ? { cancelledAt: isoOrNull(pick(record, "cancelled_at", "cancelledAt")) } : {}),
     outcome: outcome as RequestOutcome,
     accessEndsAt: isoOrNull(pick(record, "access_ends_at", "accessEndsAt")),
     endedAt: isoOrNull(pick(record, "ended_at", "endedAt")),

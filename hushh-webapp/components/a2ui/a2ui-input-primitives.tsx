@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useState } from "react";
 import { format, isValid, parseISO } from "date-fns";
 
-import { FilterChip, FilterChipRow } from "@/lib/morphy-ux/ui/filter-chip";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { FilterChip, FilterChipRow } from "@hushh/morphy/ui/filter-chip";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { Button } from "@/components/ui/button";
 import { Calendar, type DateRangeValue } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -60,7 +60,25 @@ export interface A2uiInputContext {
   hasSecretRefValue: (secretRef: string) => boolean;
   triggerAction: (intent: string) => void;
   triggerFollowUp?: (prompt: string) => void;
+  /**
+   * The message holding this surface is no longer the latest one. Its
+   * follow-up chips ("Read thread 1", "Draft a reply to email 1") point at
+   * that turn's results, so they are hidden instead of left as a dead bar.
+   */
+  followUpsRetired?: boolean;
+  /** Stable host ids for commitment buttons, keyed by intent. */
+  hostControls?: A2uiHostControls;
 }
+
+export type A2uiHostControls = Readonly<
+  Record<string, { testId?: string; voiceControlId?: string; voiceActionId?: string }>
+>;
+
+/**
+ * True for surfaces inside a chat message that a newer message has replaced.
+ * Provided by the chat transcript; every other host leaves it false.
+ */
+export const A2uiFollowUpsRetiredContext = createContext(false);
 
 function renderActionButton(
   action: A2uiActionItem,
@@ -70,8 +88,15 @@ function renderActionButton(
     uniformSize?: "compact" | "standard" | "prominent";
     fullWidth?: boolean;
     pendingIntent?: string | null;
+    hostControls?: A2uiHostControls;
   },
 ) {
+  const hostControl = options?.hostControls?.[action.intent];
+  const hostAttributes = {
+    "data-testid": hostControl?.testId,
+    "data-voice-control-id": hostControl?.voiceControlId,
+    "data-voice-action-id": hostControl?.voiceActionId,
+  };
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
   const isBusy = Boolean(options?.pendingIntent);
   const isThisPending = options?.pendingIntent === action.intent;
@@ -97,6 +122,7 @@ function renderActionButton(
         disabled={isDisabled}
         aria-busy={isThisPending || undefined}
         data-a2ui-intent={action.intent}
+        {...hostAttributes}
         className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
       >
@@ -126,6 +152,7 @@ function renderActionButton(
       disabled={isDisabled}
       aria-busy={isThisPending || undefined}
       data-a2ui-intent={action.intent}
+      {...hostAttributes}
       className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
     >
@@ -449,6 +476,7 @@ export function renderA2uiInputPrimitive(
                 uniformSize: resolveStockButtonSize(action.density),
                 fullWidth: isPair,
                 pendingIntent: ctx.pendingIntent,
+                hostControls: ctx.hostControls,
               },
             ),
           )}
@@ -469,6 +497,9 @@ export function renderA2uiInputPrimitive(
         </div>
       );
     case "FollowUpChips":
+      // A retired message's chips can never run again, so none are drawn. The
+      // latest message keeps them, disabled only while a turn is in flight.
+      if (ctx.followUpsRetired) return null;
       return (
         <FilterChipRow data-slot="a2ui-follow-up-chips" className="gap-2 pt-0.5">
           {node.chips.map((chip, index) => (

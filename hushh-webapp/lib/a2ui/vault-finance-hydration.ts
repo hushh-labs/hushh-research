@@ -9,12 +9,18 @@ import {
   snapshotValidatedAuthSessionOwner,
   subscribeAuthSessionGeneration,
 } from "@/lib/auth/session-owner";
-import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/kai/kai-financial-resource";
-import { KaiMarketHomeResourceService } from "@/lib/kai/kai-market-home-resource";
-import { toMoverGroups } from "@/lib/kai/market-mover-rows";
-import { normalizeMarketSymbol } from "@/lib/kai/market-symbol";
-import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
-import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/kai/portfolio-chat-context";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { overviewFacts } from "@/components/finance/views/portfolio-display-facts";
+import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
+import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
+import { toMoverGroups } from "@/lib/finance/market-mover-rows";
+import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
+import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
+import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
+import {
+  repricePortfolioWithLiveQuotes,
+  usePortfolioLiveQuotesStatus,
+} from "@/lib/finance/use-portfolio-live-quotes";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import {
@@ -23,7 +29,7 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
-import type { A2uiJsonObject, A2uiSurface } from "./surface-store";
+import type { A2uiComponent, A2uiJsonObject, A2uiSurface } from "./surface-store";
 
 export const HYDRATED_FINANCE_SURFACE_KINDS = new Set([
   "finance_portfolio",
@@ -80,7 +86,7 @@ function formatPct(value: number | null | undefined): string {
   return `${sign}${value.toFixed(2)}%`;
 }
 
-function buildPortfolioDataModel(data: KaiFinancialResource | null, unlocked: boolean): A2uiJsonObject {
+export function buildPortfolioDataModel(data: KaiFinancialResource | null, unlocked: boolean): A2uiJsonObject {
   if (!unlocked) {
     return {
       asOfLabel: "Unlock your vault to hydrate portfolio figures locally",
@@ -146,12 +152,31 @@ function buildPortfolioDataModel(data: KaiFinancialResource | null, unlocked: bo
     };
   }
 
-  const currency = view.currency ?? "USD";
-  const totalVal = view.performance?.value ?? null;
-  const investedVal = view.invested ?? null;
-  const cashVal = view.cash ?? null;
-  const gainPct = view.performance?.unrealized_percent ?? view.gain?.pct ?? null;
-  const gainAbs = view.performance?.unrealized_gain ?? view.gain?.gain ?? null;
+  const explicitCurrencies = new Set(
+    view.positions
+      .map(({ facts }) => facts.currency)
+      .filter((code): code is string => typeof code === "string" && code.length > 0),
+  );
+  const isMixedCurrency = explicitCurrencies.size > 1;
+  const singleExplicitCurrency =
+    explicitCurrencies.size === 1 ? Array.from(explicitCurrencies)[0] : null;
+  const currency = view.currency ?? (isMixedCurrency ? null : (singleExplicitCurrency ?? "USD"));
+  const fallbackModel =
+    !isMixedCurrency && view.performance?.value == null && data.activePortfolio
+      ? mapPortfolioToDashboardViewModel(data.activePortfolio)
+      : null;
+  const fallbackFacts =
+    fallbackModel && data.activePortfolio ? overviewFacts(fallbackModel, data.activePortfolio) : null;
+
+  const totalVal =
+    view.performance?.value ??
+    (fallbackModel && Number.isFinite(fallbackModel.hero.totalValue) && fallbackModel.hero.totalValue > 0
+      ? fallbackModel.hero.totalValue
+      : null);
+  const investedVal = view.invested ?? fallbackFacts?.invested ?? null;
+  const cashVal = view.cash ?? fallbackFacts?.cash ?? null;
+  const gainPct = view.performance?.unrealized_percent ?? view.gain?.pct ?? fallbackFacts?.changePct ?? null;
+  const gainAbs = view.performance?.unrealized_gain ?? view.gain?.gain ?? fallbackFacts?.change ?? null;
   const deltaParts: string[] = [];
   if (typeof gainAbs === "number" && Number.isFinite(gainAbs)) {
     deltaParts.push(`${gainAbs >= 0 ? "+" : ""}${formatMoney(gainAbs, currency)}`);
@@ -181,7 +206,12 @@ function buildPortfolioDataModel(data: KaiFinancialResource | null, unlocked: bo
     ];
   });
 
-  const rawAlloc = view.allocation ?? [];
+  const rawAlloc =
+    view.allocation && view.allocation.length > 0
+      ? view.allocation
+      : !isMixedCurrency && fallbackModel && fallbackModel.allocation.length > 0
+        ? fallbackModel.allocation.filter((row) => Number.isFinite(row.value) && row.value > 0)
+        : [];
   const allocationItems =
     rawAlloc.length > 0
       ? rawAlloc.slice(0, 8).map((row) => ({
@@ -208,9 +238,14 @@ function buildPortfolioDataModel(data: KaiFinancialResource | null, unlocked: bo
         new Date(view.as_of),
       )
     : "Latest snapshot";
+  const hasLivePricing = Boolean(
+    data.activePortfolio?.holdings?.some((holding) => holding.price_basis === "live"),
+  );
 
   return {
-    asOfLabel: `${sourceName} · ${asOfFormatted}`,
+    asOfLabel: hasLivePricing
+      ? `Live market prices · ${sourceName}`
+      : `${sourceName} · ${asOfFormatted}`,
     totalValue: formatMoney(totalVal, currency),
     totalDelta: deltaParts.join(" ") || `${view.positions.length} holdings`,
     investedValue: formatMoney(investedVal, currency),
@@ -228,7 +263,17 @@ function buildPortfolioDataModel(data: KaiFinancialResource | null, unlocked: bo
   };
 }
 
-function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked: boolean): A2uiJsonObject {
+function readRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked: boolean): A2uiJsonObject {
   if (!unlocked) {
     return {
       statusSubtitle: "Unlock your vault to hydrate Plaid bank and cash-flow figures",
@@ -239,6 +284,80 @@ function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked: boolea
       accountsRows: [["Plaid", "Unlock vault to view linked accounts", "--", "--"]],
     };
   }
+
+  const domain = readRecord(data?.financialDomain);
+  const bankAccounts = readRecord(domain?.accounts);
+  const cashflow = readRecord(domain?.cashflow);
+  const derivedV1 = readRecord(domain?.derived_v1);
+  const rawBankItems = Array.isArray(bankAccounts?.items) ? bankAccounts.items : [];
+  const depositoryItems = rawBankItems
+    .map((entry) => readRecord(entry))
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+
+  if (depositoryItems.length > 0 || cashflow || bankAccounts) {
+    const monthlyFact = readRecord(derivedV1?.monthly_cash_flow);
+    const monthlySeries = Array.isArray(monthlyFact?.value) ? monthlyFact.value : [];
+    const latestMonth = readRecord(monthlySeries[monthlySeries.length - 1]);
+    const derivedLiquid = readRecord(derivedV1?.liquid_cash);
+
+    const firstCurrency =
+      typeof depositoryItems[0]?.currency === "string" && depositoryItems[0].currency.trim()
+        ? depositoryItems[0].currency.trim().toUpperCase()
+        : "USD";
+    const liquidCash =
+      readFiniteNumber(cashflow?.liquid_cash) ??
+      readFiniteNumber(bankAccounts?.cash_in_bank) ??
+      readFiniteNumber(derivedLiquid?.value) ??
+      readFiniteNumber(bankAccounts?.total_depository_balance);
+    const monthlyInflow =
+      readFiniteNumber(cashflow?.current_monthly_income) ??
+      readFiniteNumber(latestMonth?.income);
+    const monthlyOutflow =
+      readFiniteNumber(cashflow?.current_monthly_spend) ??
+      readFiniteNumber(latestMonth?.spend);
+    const depositoryCount =
+      readFiniteNumber(bankAccounts?.account_count) ?? depositoryItems.length;
+    const institutionCount = readFiniteNumber(bankAccounts?.institution_count);
+    const rows =
+      depositoryItems.length > 0
+        ? depositoryItems.slice(0, 20).map((item) => {
+            const inst =
+              typeof item.institution_name === "string" && item.institution_name.trim()
+                ? item.institution_name.trim()
+                : "Linked Institution";
+            const acctName =
+              typeof item.account_name === "string" && item.account_name.trim()
+                ? item.account_name.trim()
+                : "Bank account";
+            const acctType =
+              typeof item.account_type === "string" && item.account_type.trim()
+                ? item.account_type.trim()
+                : "Depository";
+            const rowCurrency =
+              typeof item.currency === "string" && item.currency.trim()
+                ? item.currency.trim().toUpperCase()
+                : firstCurrency;
+            const bal =
+              readFiniteNumber(item.current_balance) ?? readFiniteNumber(item.available_balance);
+            return [inst.slice(0, 48), acctName.slice(0, 80), acctType.slice(0, 32), formatMoney(bal, rowCurrency)];
+          })
+        : [["Plaid Link", "Linked bank accounts", "Depository", formatMoney(liquidCash, firstCurrency)]];
+
+    const subtitle =
+      institutionCount && institutionCount > 0
+        ? `Synced privately from ${institutionCount} linked ${institutionCount === 1 ? "institution" : "institutions"}`
+        : "Synced privately into your encrypted financial mirror";
+
+    return {
+      statusSubtitle: subtitle,
+      availableCash: formatMoney(liquidCash, firstCurrency),
+      inflows30d: monthlyInflow !== null ? formatMoney(monthlyInflow, firstCurrency) : "--",
+      outflows30d: monthlyOutflow !== null ? formatMoney(monthlyOutflow, firstCurrency) : "--",
+      accountCount: String(Math.max(0, Math.round(depositoryCount))),
+      accountsRows: rows,
+    };
+  }
+
   const view = data ? activePortfolioChatView(data) : null;
   const currency = view?.currency ?? "USD";
   const cashVal = view?.cash ?? null;
@@ -249,7 +368,7 @@ function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked: boolea
       ? cashPositions.slice(0, 20).map(({ position, facts }) => [
           data?.activeSource === "plaid" ? "Linked Institution" : "Statement Cash",
           (facts.name || position.symbol || "Cash account").slice(0, 80),
-          "Cash / Depository",
+          "Cash / Sweep",
           formatMoney(facts.market_value, facts.currency ?? currency),
         ])
       : [
@@ -266,8 +385,8 @@ function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked: boolea
         ? "Synced privately into your encrypted financial mirror"
         : "Showing cash posture from your active encrypted vault snapshot",
     availableCash: formatMoney(cashVal, currency),
-    inflows30d: "In Vault Mirror",
-    outflows30d: "In Vault Mirror",
+    inflows30d: "--",
+    outflows30d: "--",
     accountCount: String(Math.max(cashPositions.length, data?.activeSource === "plaid" ? 1 : 0)),
     accountsRows: rows,
   };
@@ -309,6 +428,143 @@ function buildMarketDataModel(baseline: KaiHomeInsightsV2 | null): A2uiJsonObjec
  * from the unlocked client Vault & warm market cache without mutating active-bridge state
  * or requiring VaultProvider in isolated unit tests.
  */
+const OPTIMIZER_CASH_SYMBOLS = new Set([
+  "CASH",
+  "USD",
+  "SPAXX",
+  "VMFXX",
+  "SWVXX",
+  "FDRXX",
+  "MMF",
+  "FCASH",
+  "CORE",
+  "SWGXX",
+  "SPRXX",
+]);
+
+function buildVaultOptimizerHealthRadar(
+  data: KaiFinancialResource,
+  riskProfile: string,
+): Array<{ dimension: string; score: number; detail: string }> | null {
+  const portfolio = data.activePortfolio;
+  if (!portfolio) return null;
+  const holdings = (portfolio.holdings ?? []).filter(
+    (h) => !("pending_delete" in h && (h as { pending_delete?: boolean }).pending_delete === true),
+  );
+  if (holdings.length === 0) return null;
+
+  let holdingsSum = 0;
+  let cashValue = Number(portfolio.cash_balance ?? portfolio.account_summary?.cash_balance ?? 0) || 0;
+  let hasCashRow = false;
+  let hasBonds = false;
+  let hasIntl = false;
+  let losersCount = 0;
+  let losingWeightVal = 0;
+  const equityWeights: number[] = [];
+
+  for (const h of holdings) {
+    const sym = String(h.symbol ?? "").trim().toUpperCase();
+    const mv = Math.max(0, Number(h.market_value ?? 0) || 0);
+    holdingsSum += mv;
+    const isCash =
+      Boolean((h as { is_cash_equivalent?: boolean }).is_cash_equivalent) ||
+      OPTIMIZER_CASH_SYMBOLS.has(sym) ||
+      String(h.asset_type ?? "").toLowerCase().includes("cash");
+    if (isCash) {
+      hasCashRow = true;
+      continue;
+    }
+    equityWeights.push(mv);
+    const hint = `${h.asset_type ?? ""} ${h.sector ?? ""} ${h.name ?? ""}`.toLowerCase();
+    if (hint.includes("bond") || hint.includes("fixed income") || hint.includes("treasury")) {
+      hasBonds = true;
+    }
+    if (hint.includes("international") || hint.includes("emerging") || hint.includes("global")) {
+      hasIntl = true;
+    }
+    const gl = typeof h.unrealized_gain_loss === "number" ? h.unrealized_gain_loss : null;
+    const glPct = typeof h.unrealized_gain_loss_pct === "number" ? h.unrealized_gain_loss_pct : null;
+    if ((gl !== null && gl < 0) || (glPct !== null && glPct < 0)) {
+      losersCount += 1;
+      losingWeightVal += mv;
+    }
+  }
+  if (hasCashRow && cashValue <= 0) {
+    cashValue = holdings.reduce((acc, h) => {
+      const sym = String(h.symbol ?? "").trim().toUpperCase();
+      const isCash =
+        Boolean((h as { is_cash_equivalent?: boolean }).is_cash_equivalent) ||
+        OPTIMIZER_CASH_SYMBOLS.has(sym);
+      return acc + (isCash ? Math.max(0, Number(h.market_value ?? 0) || 0) : 0);
+    }, 0);
+  }
+  const totalValue = Math.max(
+    Number(portfolio.total_value ?? 0) || 0,
+    holdingsSum + (hasCashRow ? 0 : Math.max(0, cashValue)),
+  );
+  if (totalValue <= 0) return null;
+
+  const sortedPcts = equityWeights
+    .map((mv) => (mv / totalValue) * 100)
+    .sort((a, b) => b - a);
+  const topWeight = sortedPcts[0] ?? 0;
+  const top3Weight = sortedPcts.slice(0, 3).reduce((a, b) => a + b, 0);
+  const top5Weight = sortedPcts.slice(0, 5).reduce((a, b) => a + b, 0);
+  const cashPct = (Math.max(0, cashValue) / totalValue) * 100;
+  const positionCount = holdings.length;
+
+  let baseDiv = Math.min(92, Math.max(20, positionCount * 6.5));
+  if (!hasBonds && !hasIntl) baseDiv -= 12;
+  else if (!hasBonds || !hasIntl) baseDiv -= 6;
+  const diversificationScore = Math.min(100, Math.max(20, Math.round(baseDiv)));
+
+  const singlePen = Math.max(0, topWeight - 12) * 2.0;
+  const top5Pen = Math.max(0, top5Weight - 45) * 0.9;
+  const concentrationScore = Math.min(100, Math.max(15, Math.round(100 - singlePen - top5Pen)));
+
+  const cashTarget = riskProfile === "conservative" ? 10.0 : 5.0;
+  const cashScore =
+    cashPct < cashTarget
+      ? Math.min(100, Math.max(35, Math.round(100 - (cashTarget - cashPct) * 28.0)))
+      : Math.min(100, Math.max(35, Math.round(100 - (cashPct - cashTarget) * 2.5)));
+
+  const losingWeightPct = (losingWeightVal / totalValue) * 100;
+  const downsideScore = Math.min(
+    100,
+    Math.max(25, Math.round(100 - losersCount * 7.5 - Math.max(0, losingWeightPct - 15) * 0.6)),
+  );
+
+  const assetNote =
+    hasBonds && hasIntl
+      ? `${positionCount} holdings · bonds & intl present`
+      : !hasBonds && !hasIntl
+        ? `${positionCount} holdings · no bonds or intl`
+        : `${positionCount} holdings · ${!hasBonds ? "no bonds" : "no international"}`;
+
+  return [
+    { dimension: "Diversification", score: diversificationScore, detail: assetNote },
+    {
+      dimension: "Concentration",
+      score: concentrationScore,
+      detail: `Top ${topWeight.toFixed(1)}% · Top 3 ${top3Weight.toFixed(1)}%`,
+    },
+    { dimension: "Cash buffer", score: cashScore, detail: `${cashPct.toFixed(1)}% cash` },
+    {
+      dimension: "Downside protection",
+      score: downsideScore,
+      detail: `${losersCount} position(s) below what you paid`,
+    },
+  ];
+}
+
+function parseFormattedSpotNumber(label: string | null): number | null {
+  if (!label) return null;
+  const cleaned = label.replace(/[^0-9.-]/g, "");
+  if (!cleaned) return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function useA2uiVaultFinanceHydration(
   surface: A2uiSurface,
   portfolioConversationId?: string,
@@ -318,6 +574,7 @@ export function useA2uiVaultFinanceHydration(
   const needsHydration = Boolean(surfaceKind && HYDRATED_FINANCE_SURFACE_KINDS.has(surfaceKind));
   const needsVault =
     surfaceKind === "finance_portfolio" ||
+    surfaceKind === "portfolio_optimizer" ||
     surfaceKind === "plaid_cashflow" ||
     surfaceKind === "stock_preview" ||
     surfaceKind === "portfolio_picker" ||
@@ -337,10 +594,12 @@ export function useA2uiVaultFinanceHydration(
   const [financialData, setFinancialData] = useState<KaiFinancialResource | null | undefined>(
     undefined,
   );
+  const [financialLoadError, setFinancialLoadError] = useState(false);
   const [marketData, setMarketData] = useState<KaiHomeInsightsV2 | null>(null);
 
+  const isVaultFlagUnlocked = Boolean(vault?.isVaultUnlocked);
   const isUnlocked = Boolean(
-    userId && vault?.isVaultUnlocked && vault.vaultKey && vault.vaultOwnerToken,
+    userId && isVaultFlagUnlocked && vault?.vaultKey && vault?.vaultOwnerToken,
   );
   const vaultKey = vault?.vaultKey ?? null;
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
@@ -357,25 +616,83 @@ export function useA2uiVaultFinanceHydration(
   useEffect(() => {
     if (!needsVault || !isUnlocked || !userId || !vaultKey || !vaultOwnerToken) {
       setFinancialData(undefined);
+      setFinancialLoadError(false);
       return;
     }
     let active = true;
     const isCurrent = () => active && isVaultSessionEpochCurrent(epoch);
-    void KaiFinancialResourceService.readForAnswer(
-      { userId, vaultKey, vaultOwnerToken },
-      isCurrent,
-    )
-      .then((res) => {
-        if (!isCurrent()) return;
-        const nextResource = res?.isCurrent() ? res.resource : null;
-        setFinancialData(nextResource);
-        if (portfolioConversationId && nextResource?.activePortfolio) {
-          void rememberPortfolioCard(portfolioConversationId, nextResource).catch(() => undefined);
+    setFinancialLoadError(false);
+
+    const warmMemory = KaiFinancialResourceService.peek(userId)?.data ?? null;
+    if (warmMemory) {
+      setFinancialData(warmMemory);
+    }
+
+    const loadResilientVaultSnapshot = async (): Promise<void> => {
+      const attemptRead = async (): Promise<{
+        stale: boolean;
+        resource: KaiFinancialResource | null;
+      }> => {
+        const res = await KaiFinancialResourceService.readForAnswer(
+          { userId, vaultKey, vaultOwnerToken },
+          isCurrent,
+        );
+        if (!res || !res.isCurrent()) {
+          return { stale: true, resource: null };
         }
-      })
-      .catch(() => {
-        if (isCurrent()) setFinancialData(null);
-      });
+        return { stale: false, resource: res.resource };
+      };
+
+      try {
+        const result = await attemptRead();
+        if (!isCurrent() || result.stale) return;
+        setFinancialData(result.resource);
+        setFinancialLoadError(false);
+        if (portfolioConversationId && result.resource?.activePortfolio) {
+          void rememberPortfolioCard(portfolioConversationId, result.resource).catch(() => undefined);
+        }
+        return;
+      } catch {
+        // Retry once on transient network/rollout 5xx before falling back to encrypted device cache.
+      }
+
+      if (!isCurrent()) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!isCurrent()) return;
+
+      try {
+        const retried = await attemptRead();
+        if (!isCurrent() || retried.stale) return;
+        setFinancialData(retried.resource);
+        setFinancialLoadError(false);
+        if (portfolioConversationId && retried.resource?.activePortfolio) {
+          void rememberPortfolioCard(portfolioConversationId, retried.resource).catch(() => undefined);
+        }
+        return;
+      } catch {
+        // Fall back to AES-GCM encrypted device cache (only decrypts in memory with active vaultKey)
+        // instead of falsely displaying "No portfolio imported yet / $0.00" on a transient server error.
+      }
+
+      const fallbackCached =
+        KaiFinancialResourceService.peek(userId)?.data ??
+        (await KaiFinancialResourceService.hydrateFromSecureCache({
+          userId,
+          vaultKey,
+        }).catch(() => null));
+      if (!isCurrent()) return;
+      if (fallbackCached) {
+        setFinancialData(fallbackCached);
+        setFinancialLoadError(false);
+        if (portfolioConversationId && fallbackCached.activePortfolio) {
+          void rememberPortfolioCard(portfolioConversationId, fallbackCached).catch(() => undefined);
+        }
+      } else {
+        setFinancialLoadError(true);
+      }
+    };
+
+    void loadResilientVaultSnapshot();
     return () => {
       active = false;
     };
@@ -399,16 +716,75 @@ export function useA2uiVaultFinanceHydration(
     };
   }, [needsMarket, userId]);
 
+  const { quotes: portfolioLiveQuotes, isSettling: isLiveQuotesSettling } =
+    usePortfolioLiveQuotesStatus(
+      financialData?.activePortfolio?.holdings,
+      needsVault && isUnlocked && Boolean(financialData?.activePortfolio?.holdings?.length),
+    );
+  const effectiveFinancialData = useMemo<KaiFinancialResource | null | undefined>(() => {
+    if (!financialData || !financialData.activePortfolio) return financialData;
+    const repriced = repricePortfolioWithLiveQuotes(
+      financialData.activePortfolio,
+      portfolioLiveQuotes,
+    );
+    if (!repriced.hasLivePricing) return financialData;
+    return {
+      ...financialData,
+      activePortfolio: repriced.portfolio,
+    };
+  }, [financialData, portfolioLiveQuotes]);
+  const hasLivePricing = Boolean(
+    effectiveFinancialData?.activePortfolio?.holdings?.some(
+      (holding) => holding.price_basis === "live",
+    ),
+  );
+  const waitingForLiveVaultQuotes = Boolean(
+    needsVault && isUnlocked && effectiveFinancialData?.activePortfolio && isLiveQuotesSettling && !hasLivePricing,
+  );
+
   return useMemo(() => {
     if (!needsHydration) return surface;
     const nextDataModel: A2uiJsonObject = { ...surface.dataModel };
     let mutated = false;
 
-    if (needsVault && (financialData !== undefined || !isUnlocked)) {
-      nextDataModel.portfolio = buildPortfolioDataModel(financialData ?? null, isUnlocked);
+    if (needsVault && isUnlocked && financialLoadError && !effectiveFinancialData) {
+      nextDataModel.portfolio = {
+        ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
+          ? (nextDataModel.portfolio as A2uiJsonObject)
+          : {}),
+        asOfLabel: "Vault snapshot temporarily unavailable",
+        totalValue: "Unavailable",
+        totalDelta: "Temporary connection error; refresh to retry",
+        investedValue: "--",
+        cashValue: "--",
+        positionCount: "--",
+        holdingsRows: [["--", "Temporarily unable to load encrypted portfolio", "--", "--", "--"]],
+        sourceLabel: "Encrypted personal vault",
+        coverageLabel: "Your saved portfolio is intact; retry shortly",
+      };
+      mutated = true;
+    } else if (
+      needsVault &&
+      !waitingForLiveVaultQuotes &&
+      (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))
+    ) {
+      nextDataModel.portfolio = buildPortfolioDataModel(effectiveFinancialData ?? null, isUnlocked);
       if (surfaceKind === "plaid_cashflow") {
-        nextDataModel.plaid = buildPlaidDataModel(financialData ?? null, isUnlocked);
+        nextDataModel.plaid = buildPlaidDataModel(effectiveFinancialData ?? null, isUnlocked);
       }
+      mutated = true;
+    } else if (
+      needsVault &&
+      isVaultFlagUnlocked &&
+      (effectiveFinancialData === undefined || waitingForLiveVaultQuotes)
+    ) {
+      nextDataModel.portfolio = {
+        ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
+          ? (nextDataModel.portfolio as A2uiJsonObject)
+          : {}),
+        asOfLabel: "Loading active vault portfolio...",
+        sourceLabel: "Reading active vault record...",
+      };
       mutated = true;
     }
 
@@ -420,12 +796,27 @@ export function useA2uiVaultFinanceHydration(
       }
     }
 
+    if (
+      surfaceKind === "portfolio_optimizer" &&
+      isUnlocked &&
+      effectiveFinancialData &&
+      (!Array.isArray(nextDataModel.healthRadar) || nextDataModel.healthRadar.length === 0)
+    ) {
+      const profile =
+        typeof nextDataModel.riskProfile === "string" ? nextDataModel.riskProfile : "balanced";
+      const hydratedRadar = buildVaultOptimizerHealthRadar(effectiveFinancialData, profile);
+      if (hydratedRadar && hydratedRadar.length > 0) {
+        nextDataModel.healthRadar = hydratedRadar;
+        mutated = true;
+      }
+    }
+
     if (surfaceKind === "stock_preview") {
       const ticker =
         typeof surface.dataModel.ticker === "string"
           ? normalizeMarketSymbol(surface.dataModel.ticker)
           : "";
-      const view = financialData ? activePortfolioChatView(financialData) : null;
+      const view = effectiveFinancialData ? activePortfolioChatView(effectiveFinancialData) : null;
       const holding = ticker
         ? view?.positions.find(
             ({ position }) => normalizeMarketSymbol(position.symbol) === ticker,
@@ -437,7 +828,7 @@ export function useA2uiVaultFinanceHydration(
             (m) => normalizeMarketSymbol(m.symbol) === ticker,
           )
         : undefined;
-      if (holding || quote || !isUnlocked || financialData !== undefined) {
+      if (holding || quote || !isUnlocked || effectiveFinancialData !== undefined) {
         const prevStock =
           typeof nextDataModel.stock === "object" && nextDataModel.stock !== null
             ? (nextDataModel.stock as A2uiJsonObject)
@@ -456,23 +847,122 @@ export function useA2uiVaultFinanceHydration(
           prevStock.change !== "Ready for analysis"
             ? prevStock.change
             : null;
+        // Prefer the backend turn's exact seeded quote over stale market-home movers cache
+        // so card spot price and holding value match the turn's prose to the exact penny.
+        const resolvedPriceLabel =
+          seededPrice ??
+          (quote && typeof quote.price === "number"
+            ? formatMoney(quote.price, "USD")
+            : "Delayed quote");
+        const resolvedChangeLabel =
+          seededChange ?? (quote ? formatPct(quote.changePct) : "Ready for analysis");
+
+        let positionSummary = "Not held in active portfolio";
+        let positionDelta = "";
+        if (!isUnlocked) {
+          positionSummary = "Vault locked";
+        } else if (holding) {
+          const holdingCurrency = holding.facts.currency ?? view?.currency ?? "USD";
+          const surfaceCurrency =
+            typeof surface.dataModel.currency === "string"
+              ? surface.dataModel.currency.trim().toUpperCase()
+              : "USD";
+          const seededSpot = parseFormattedSpotNumber(seededPrice);
+          const qty = typeof holding.facts.quantity === "number" ? holding.facts.quantity : null;
+          const costBasis =
+            typeof holding.facts.cost_basis === "number" && holding.facts.cost_basis > 0
+              ? holding.facts.cost_basis
+              : null;
+          const canDeriveFromSpot =
+            seededSpot !== null &&
+            qty !== null &&
+            qty > 0 &&
+            holdingCurrency.toUpperCase() === surfaceCurrency;
+          const effectiveMarketValue = canDeriveFromSpot
+            ? Math.round(seededSpot * qty * 100) / 100
+            : holding.facts.market_value;
+          const effectiveGain =
+            canDeriveFromSpot && costBasis !== null && effectiveMarketValue !== null
+              ? Math.round((effectiveMarketValue - costBasis) * 100) / 100
+              : typeof holding.facts.unrealized_gain === "number"
+                ? holding.facts.unrealized_gain
+                : null;
+          const effectiveGainPct =
+            effectiveGain !== null && costBasis !== null && costBasis > 0
+              ? (effectiveGain / costBasis) * 100
+              : typeof holding.facts.unrealized_gain_pct === "number"
+                ? holding.facts.unrealized_gain_pct
+                : null;
+
+          positionSummary = formatMoney(effectiveMarketValue, holdingCurrency);
+          if (effectiveGain !== null && effectiveGainPct !== null) {
+            const sign = effectiveGain >= 0 ? "+" : "-";
+            positionDelta = `${sign}${formatMoney(Math.abs(effectiveGain), holdingCurrency)} (${formatPct(effectiveGainPct)})`;
+          } else if (effectiveGainPct !== null) {
+            positionDelta = formatPct(effectiveGainPct);
+          }
+        }
+
         nextDataModel.stock = {
           ...prevStock,
-          price:
-            quote && typeof quote.price === "number"
-              ? formatMoney(quote.price, "USD")
-              : (seededPrice ?? "Delayed quote"),
-          change: quote ? formatPct(quote.changePct) : (seededChange ?? "Ready for analysis"),
-          positionSummary: !isUnlocked
-            ? "Vault locked"
-            : holding
-              ? formatMoney(holding.facts.market_value, holding.facts.currency ?? view?.currency ?? "USD")
-              : "Not held in active portfolio",
+          price: resolvedPriceLabel,
+          change: resolvedChangeLabel,
+          positionSummary,
+          positionDelta,
         };
         mutated = true;
+
+        // Enrich bare-ticker subtitles (e.g. "SBSI · Buy") from the owner's vault
+        // holding name and ensure legacy stock_preview cards also bind positionDelta.
+        const holdingDisplayName =
+          holding &&
+          typeof holding.facts.name === "string" &&
+          holding.facts.name.trim().length > 0 &&
+          holding.facts.name.trim().toUpperCase() !== ticker &&
+          holding.facts.name.trim().toLowerCase() !== "holding"
+            ? holding.facts.name.trim()
+            : null;
+        if (holdingDisplayName || positionDelta) {
+          let nextComponents: Map<string, A2uiComponent> | null = null;
+          for (const [compId, comp] of surface.components.entries()) {
+            if (
+              holdingDisplayName &&
+              comp.component === "SurfaceCard" &&
+              typeof comp.subtitle === "string"
+            ) {
+              const trimmedSub = comp.subtitle.trim();
+              const updatedSub =
+                trimmedSub.toUpperCase() === ticker
+                  ? holdingDisplayName
+                  : trimmedSub.toUpperCase().startsWith(`${ticker} ·`)
+                    ? `${holdingDisplayName}${trimmedSub.slice(ticker.length)}`
+                    : null;
+              if (updatedSub && updatedSub !== comp.subtitle) {
+                if (!nextComponents) nextComponents = new Map(surface.components);
+                nextComponents.set(compId, { ...comp, subtitle: updatedSub });
+              }
+            } else if (positionDelta && comp.component === "MetricStrip") {
+              let stripChanged = false;
+              const updatedItems = comp.items.map((item) => {
+                if (item.label === "Your holding" && item.delta === undefined) {
+                  stripChanged = true;
+                  return { ...item, delta: { "@path": "/stock/positionDelta" } };
+                }
+                return item;
+              });
+              if (stripChanged) {
+                if (!nextComponents) nextComponents = new Map(surface.components);
+                nextComponents.set(compId, { ...comp, items: updatedItems });
+              }
+            }
+          }
+          if (nextComponents) {
+            return { ...surface, components: nextComponents, dataModel: nextDataModel };
+          }
+        }
       }
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [financialData, isUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
+  }, [effectiveFinancialData, financialLoadError, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind, waitingForLiveVaultQuotes]);
 }

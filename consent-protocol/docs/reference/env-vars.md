@@ -180,7 +180,7 @@ Kai generation behavior for import/optimize/debate is also constants-driven (not
 Maintainer-only overlay vars used by release verification, migration/reset utilities, and review flows:
 
 - `APP_REVIEW_MODE`
-- `HUSSH_GEMINI_TEXT_MODEL` (one switch for every text agent; manifests say `gemini-default`; blank = `FLEET_TEXT_MODEL_DEFAULT`, currently `gemini-3.6-flash` (2026-09-27: 3.7 Flash timed out in chat); the catalog offers that one model, so the chat shows no model picker; a lane may flip it only after its Vertex allowed-models policy admits the id)
+- `HUSSH_GEMINI_TEXT_MODEL` (one switch for every text agent; manifests say `gemini-default`; local only, blank = the local profile; hosted lanes read `text_model` from `config/managed-ai-runtime.json`: Gemini Helium on local, Dev, and UAT, Gemini 4 Hydrogen on Production. The catalog offers both, and a private agent keeps its owner's pick in its own configuration record as `text_model`. A lane may flip its default only after its Vertex allowed-models policy admits the id)
 - `HUSHH_ONE_CHAT_THINKING_LEVEL` (One's chat head only; unset = `low`, the founder default from 2026-09-25; `default` or `provider` restores the provider's own thinking budget; specialists and One Voice are unaffected)
 - `REVIEWER_UID`
 - `REVIEWER_VAULT_PASSPHRASE`

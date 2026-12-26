@@ -1,7 +1,7 @@
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
-import { canonicalJson } from "@/lib/services/owner-pod-crypto";
+import { canonicalJson, OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { agentChatRequest, ownerPodRequest } from "@/lib/services/pod-app-access";
 import { requestPkmMemoryPreparation } from "@/lib/agent/agent-pkm-memory-preparation";
 import { canonical, openAsAgent } from "../lib/one/open-ai-selection";
@@ -193,7 +193,7 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pod.act"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  const routes = ["actions/calendar/invitation-response", "actions/calendar/invitation-offer", "actions/calendar/holds", "actions/calendar/holds/release"];
+  const routes = ["actions/calendar/invitation-response", "actions/calendar/invitation-offer", "actions/calendar/holds", "actions/calendar/holds/release", `actions/gcal_${"a".repeat(24)}/cancel`];
   for (const route of routes) {
     connection.session.role = "device"; connection.session.scopes = ["pod.act"];
     await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
@@ -208,7 +208,23 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
-it("delivers a Plaid result only to the admitted Dev Chat Pod with the original app scope", async () => {
+it("writes the memory copy only from the owner's app session", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" }, session: { session: "synthetic", role: "app", scopes: ["pkm.read"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const put = () => ownerPodRequest("memory/document", { method: "PUT", body: "{}" }, ports);
+  await expect(put()).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  Object.assign(connection.session, { role: "device", scopes: ["pod.config"] });
+  await expect(put()).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  connection.session.role = "app";
+  await expect(ownerPodRequest("memory/document", { method: "GET" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await put();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the original app scope", async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
   const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
   const route = "agent-chat/plaid-context";
@@ -220,7 +236,7 @@ it("delivers a Plaid result only to the admitted Dev Chat Pod with the original 
   };
   pod.currentPodConnection.mockResolvedValue({ endpoint, session });
   try {
-    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     await expect(ownerPodRequest(route + "/other", request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
@@ -240,9 +256,41 @@ it("delivers a Plaid result only to the admitted Dev Chat Pod with the original 
       endpoint.url + "/api/one/pod/" + route,
       expect.objectContaining({ ...request, cache: "no-store", credentials: "omit" }),
     );
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    const uatResponse = await ownerPodRequest(route, request, ports, endpoint.hushhId);
+    expect(uatResponse.status).toBe(204);
+    expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it("delivers a receipt result only to the admitted Chat Pod with the original app scope, in every environment", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
+  const route = "agent-chat/receipt-context";
+  const endpoint = { hushhId: "ha1_owner", url: "https://owner.a.run.app" };
+  const session = { session: "synthetic", role: "app", scopes: ["pkm.read"] };
+  const request = { method: "POST", body: "{}" };
+  pod.currentPodConnection.mockResolvedValue({ endpoint, session });
+  await expect(ownerPodRequest(route, request, ports)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  await expect(ownerPodRequest(route, request, ports, "ha1_other")).rejects.toThrow("POD_DIRECT_OWNER_MISMATCH");
+  await expect(ownerPodRequest(route, { method: "GET" }, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  session.role = "device";
+  await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  Object.assign(session, { role: "app", scopes: [] });
+  await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  expect(fetch).not.toHaveBeenCalled();
+  session.scopes = ["pkm.read"];
+  try {
+    for (const environment of ["development", "uat", "production"]) {
+      vi.stubEnv("NEXT_PUBLIC_APP_ENV", environment);
+      expect((await ownerPodRequest(route, request, ports, endpoint.hushhId)).status).toBe(204);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it("admits typed Calendar/Mail reads only with app pkm.read authority and exact methods", async () => {
@@ -251,7 +299,7 @@ it("admits typed Calendar/Mail reads only with app pkm.read authority and exact 
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pkm.read", "pod.status"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["calendar/invitations/draft", "POST"], ["gmail/todos", "GET"]]) {
+  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/insights", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["calendar/invitations/draft", "POST"], ["gmail/todos", "GET"]]) {
     await expect(ownerPodRequest(path!, { method }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   }
   connection.session.role = "app";
@@ -262,11 +310,13 @@ it("admits typed Calendar/Mail reads only with app pkm.read authority and exact 
   await ownerPodRequest("calendar/events", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("calendar/schedule/today", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("calendar/schedule/availability", { method: "POST", body: "{}" }, ports);
+  await ownerPodRequest("calendar/insights", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("gmail/todos", { method: "GET" }, ports);
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(fetch).toHaveBeenCalledTimes(5);
   fetch.mockClear();
   await expect(ownerPodRequest("calendar/schedule/today", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("calendar/schedule/availability", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
+  await expect(ownerPodRequest("calendar/insights", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("gmail/todos", { method: "POST" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("calendar/events", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   expect(fetch).not.toHaveBeenCalled();
@@ -430,7 +480,7 @@ it("seals an AI selection to the hub-signed key of the addressed pod, and refuse
     .rejects.toThrow('POD_CONNECTOR_REQUEST_REFUSED');
 });
 
-it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and Web and auto-refreshes stale bindings", async () => {
+it("enforces unified ACE Private Sandbox custody across iOS, Android, and Web and auto-refreshes stale bindings", async () => {
   const issuer = generateKeyPairSync("ed25519");
   const issuerRaw = issuer.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
   const x25519 = { name: "X25519" } as unknown as AlgorithmIdentifier;
@@ -504,7 +554,7 @@ it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and W
     scopes: ["openid", "email", scope],
   });
 
-  // 1. Stale GET binding auto-refreshes via POST and allows iOS Gmail on ACE Confidential Sandbox.
+  // 1. Stale GET binding auto-refreshes via POST and allows iOS Gmail on ACE Private Sandbox.
   await ownerPodRequest(
     "connectors/gmail",
     { method: "PUT", body: JSON.stringify(baseLogin("hussh_ios", "https://www.googleapis.com/auth/gmail.modify")) },
@@ -513,7 +563,7 @@ it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and W
   expect(postCount).toBe(1);
   expect(fetch).toHaveBeenCalledOnce();
 
-  // 2. Fresh GET binding allows Android Calendar and Web Drive on ACE Confidential Sandbox with no POST refresh.
+  // 2. Fresh GET binding allows Android Calendar and Web Drive on ACE Private Sandbox with no POST refresh.
   getPodKeyId = "podk_fresh";
   fetch.mockClear();
   await ownerPodRequest(
@@ -748,6 +798,19 @@ it("keeps only exact credential prepare/lease routes behind browser.control", as
   await expect(ownerPodRequest(root, { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   await expect(ownerPodRequest("credentials/cred_" + "a".repeat(32), { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   await expect(ownerPodRequest(root + "/unreviewed", { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+});
+
+it("stops stale 401 recovery when endpoint refresh refuses enrollment", async () => {
+  const refusal = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+  pod.currentPodConnection.mockResolvedValue({ ...credentialRetryConnection(), directVerifiedAt: Date.now() });
+  pod.refreshEndpointFromHub.mockClear().mockRejectedValueOnce(refusal);
+  pod.openPodSession.mockClear();
+  const fetch = vi.fn(async () => Response.json({}, { status: 401 }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  await expect(ownerPodRequest("agent-chat/capabilities", { method: "GET" }, ports)).rejects.toBe(refusal);
+  expect(pod.refreshEndpointFromHub).toHaveBeenCalledOnce();
+  expect(pod.openPodSession).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it("re-opens pod session transparently on 401 when pooled sandbox recycles without endpointVersion bump", async () => {

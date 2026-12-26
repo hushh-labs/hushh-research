@@ -66,7 +66,7 @@ test.beforeAll(async () => {
             "e2e/fixtures/one-voice-mail-open-boundaries.ts",
           ),
         },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

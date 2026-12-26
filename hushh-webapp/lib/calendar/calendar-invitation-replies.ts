@@ -1,3 +1,4 @@
+import { privateGoogleAccounts } from "@/lib/services/private-google-connections";
 import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryError, EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
 import {
@@ -24,6 +25,8 @@ import { dayBounds } from "./calendar-schedule-model";
  * requested.
  */
 
+import { invitationAccountField } from "./calendar-invitation-reads";
+
 export type ReplyContext = {
   event: CalendarInvitation; custody: "private" | "shared"; zone: string; startAt: string; endAt: string;
   accountId: string; expectedAccountEmail?: string | null; getIdToken: () => Promise<string>; isEffectCurrent?: () => boolean;
@@ -48,7 +51,7 @@ export async function answerPrivately(ctx: ReplyContext, answer: { response: "ac
   const response = await ApiService.ownerPodRequest("actions/calendar/invitation-response", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
+      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
       ...(reason ? { reason } : {}), ...(answer.acceptConflicts ? { accept_conflicts: true } : {}),
       ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
     }),
@@ -112,6 +115,13 @@ export async function declineWithoutEmail(ctx: ReplyContext, reason = ""): Promi
   return confirmReview(ctx, review, "rsvp");
 }
 
+/** Mark an invitation as tentative (`Maybe`) on Calendar for the matching account. */
+export async function answerTentative(ctx: ReplyContext): Promise<CalendarAttendanceResult> {
+  if (ctx.custody === "private") return answerPrivately(ctx, { response: "tentative" });
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "tentative" });
+  return confirmReview(ctx, review, "rsvp");
+}
+
 /* ---------------------------------------------------------------------------------------------
  * The email: drafted from one line, edited by the owner, prepared, then sent after Calendar.
  * ------------------------------------------------------------------------------------------- */
@@ -132,17 +142,29 @@ export function offerReason(title: string): string {
   return `I can’t make the requested time for ${title.trim() || "our meeting"}, but I can offer another.`;
 }
 
+// A new message uses the private agent's active Gmail grant. Never silently
+// substitute that mailbox for another Calendar account.
+async function privateSender(ctx: ReplyContext) {
+  const expected = ctx.expectedAccountEmail?.trim().toLowerCase();
+  const accounts = await privateGoogleAccounts("gmail").catch(() => []);
+  const sender = accounts.find(account => account.isDefault && account.status === "connected" &&
+    account.capabilities.manage && expected && account.email?.trim().toLowerCase() === expected);
+  if (!sender?.email) throw new EmailDeliveryError(MAIL_UNAVAILABLE, 409, "GMAIL_NOT_CONNECTED");
+  return sender.email;
+}
+
 /** One writes the email from the owner's one line. Nothing is sent and nothing changes. */
 export async function draftEmail(ctx: ReplyContext, input: { reason: string; opening?: InvitationOpening | null }): Promise<EmailPlan> {
   const reason = input.reason.trim(), opening = input.opening ?? null;
   if (!reason) throw new GoogleCalendarError("Add a one-line reason first.", "calendar_reason_required", 422);
   if (ctx.custody === "private") {
+    const senderLabel = await privateSender(ctx);
     const result = await privateScheduleRead<{ recipient?: string; subject?: string; body?: string; reason?: string }>("calendar/invitations/draft", {
-      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, reason,
+      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, reason,
       ...(opening ? { offer_start: opening.start_at, offer_end: opening.end_at } : {}),
     }, ctx);
     if (!result?.recipient || !result.subject || !result.body) throw new GoogleCalendarError("The email could not be drafted. Nothing was changed or sent.", "calendar_invalid_response", 502);
-    return { draft: { recipient: result.recipient, subject: result.subject, body: result.body, senderLabel: null }, reason: result.reason || reason, opening, review: null };
+    return { draft: { recipient: result.recipient, subject: result.subject, body: result.body, senderLabel }, reason: result.reason || reason, opening, review: null };
   }
   const terms = eventTerms(ctx);
   const slot = opening ? intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at }) : null;
@@ -201,7 +223,7 @@ async function offerPrivately(ctx: ReplyContext, plan: EmailPlan, body: string):
   const response = await ApiService.ownerPodRequest("actions/calendar/invitation-offer", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, offer_start: opening.start_at, offer_end: opening.end_at,
+      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, offer_start: opening.start_at, offer_end: opening.end_at,
       reason: plan.reason, ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
     }),
   }, false, undefined, undefined, ctx.isEffectCurrent);
@@ -243,7 +265,13 @@ async function sendDeclineShared(ctx: ReplyContext, plan: EmailPlan, body: strin
 /** Answer the invitation and send the owner's reviewed email. A decline, or an offered time held while the organizer decides. */
 export async function sendEmailReply(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
   if (!body.trim()) throw new GoogleCalendarError("The message can’t be empty.", "calendar_reason_required", 422);
-  if (ctx.custody === "private") return plan.opening ? offerPrivately(ctx, plan, body) : declinePrivatelyWithEmail(ctx, plan, body);
+  if (ctx.custody === "private") {
+    if (!plan.draft.senderLabel || (await privateSender(ctx)) !== plan.draft.senderLabel) {
+      throw new EmailDeliveryError(MAIL_UNAVAILABLE, 409, "GMAIL_MAILBOX_CONNECTION_CHANGED");
+    }
+    return plan.opening ? offerPrivately(ctx, plan, body) : declinePrivatelyWithEmail(ctx, plan, body);
+  }
+  if (!plan.review) throw new EmailDeliveryError(MAIL_UNAVAILABLE, 409, "GMAIL_NOT_CONNECTED");
   return plan.opening ? sendOfferShared(ctx, plan, body) : sendDeclineShared(ctx, plan, body);
 }
 
@@ -255,7 +283,7 @@ export async function sendEmailReply(ctx: ReplyContext, plan: EmailPlan, body: s
 export async function withdrawOffer(ctx: ReplyContext, holdId: string): Promise<CalendarHold> {
   if (ctx.custody === "private") {
     const response = await ApiService.ownerPodRequest("actions/calendar/holds/release", {
-      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hold_id: holdId }),
+      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hold_id: holdId, ...invitationAccountField(ctx.accountId) }),
     }, false, undefined, undefined, ctx.isEffectCurrent);
     if (!response.ok) throw await calendarError(response, "The hold could not be released. Check your calendar.");
     const result = await response.json() as { hold?: CalendarHold };

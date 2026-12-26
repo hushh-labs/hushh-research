@@ -269,7 +269,7 @@ vi.mock("@/hooks/use-auth", () => ({
   useAuth: mocks.useAuth,
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: mocks.toast,
 }));
 

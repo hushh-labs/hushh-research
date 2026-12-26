@@ -31,6 +31,7 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 
 logger = logging.getLogger(__name__)
 CHECKPOINT_KEY = "hussh:chat_stm_v1"
+MEMORY_DELETION_EPOCH_KEY = "temp:hussh:memory_deletion_epoch"
 USAGE_KEY = "temp:hussh:chat_context_usage"
 _CALIBRATION_KEY = "hussh:chat_token_calibration_v1"
 _REQUEST_BYTES_KEY = "temp:hussh:chat_context_request_bytes"
@@ -39,9 +40,46 @@ _MAX_PENDING = 64
 _RECENT_TURNS = 4
 
 
+def cancel_pending_summaries_for_owner(owner_id: str) -> int:
+    """Cancel any in-flight rolling-summary tasks for ``owner_id`` after memory deletion."""
+    if not owner_id:
+        return 0
+    cancelled = 0
+    for key, task in tuple(_PENDING.items()):
+        if key[1] == owner_id and not task.done():
+            task.cancel()
+            cancelled += 1
+    return cancelled
+
+
+def _active_deletion_fence(session: Any, state: Any = None) -> tuple[int, Any]:
+    from hushh_mcp.one_adk.rolling_horizon import _active_memory_deletion_fence
+
+    return _active_memory_deletion_fence(session.state if state is None else state, session=session)
+
+
+# Typed chat for owners on the one memory.md. The hub route sets this flag on
+# every request, and the Confidential Sandbox sets it when the app asks for single
+# memory. Own-cloud and on-device runs never carry it and keep their own policy.
+SHARED_CHAT_KEY = "temp:hussh:shared_hub_chat"
+_ATTEMPT_KEY = "temp:hussh:chat_summary_attempt"
+SHARED_SUMMARY_TOKENS = 24_000
+SHARED_SUMMARY_MESSAGES = 40
+SHARED_RECENT_MESSAGES = 10
+# The token trigger waits for two exchanges, so one long pasted document inside
+# the verbatim tail cannot start a new summary on every turn.
+_SHARED_MIN_FOLD_MESSAGES = 4
+# First summary of a very long old chat: the newest part that fits one call.
+_SHARED_SUMMARY_INPUT_CHARS = 400_000
+# The model is asked for 12,000 characters. A longer answer is clipped, not thrown
+# away: losing the summary would resend the whole chat and pay for another one.
+_SUMMARY_KEEP_CHARS = 16_000
+_SUMMARY_HARD_CHARS = 64_000
+
+
 class SummaryResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    summary: str = Field(min_length=1, max_length=12000)
+    summary: str = Field(min_length=1, max_length=_SUMMARY_HARD_CHARS)
     cutoff: str = Field(min_length=1, max_length=128)
 
 
@@ -55,7 +93,7 @@ class ContextBudget:
 def context_budget(model: str) -> ContextBudget:
     """Published supported-model limits, checked 2026-11-14.
 
-    Vertex AI Model Garden gemini-4-hydrogen and gemini-3.8-flash;
+    Vertex AI Model Garden gemini-4-hydrogen;
     developers.openai.com/api/docs/models/gpt-5.1, gpt-5.6-luna and gpt-6-luna;
     learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/models (GPT-5.4 mini);
     platform.claude.com/docs/en/build-with-claude/context-windows.
@@ -63,15 +101,41 @@ def context_budget(model: str) -> ContextBudget:
     """
     name = str(model).lower().rsplit("/", 1)[-1]
     budgets = {
-        **dict.fromkeys(("gemini-4-hydrogen", "gemini-3.8-flash"), ContextBudget(1048576, 65536)),
+        "gemini-4-hydrogen": ContextBudget(1048576, 65536),
+        # gemini-helium: input 1,048,576 and max output 65,536 tokens, as supplied on
+        # 2026-12-18 by the release Orchestrator from the Vertex model card; not yet
+        # independently verified against the published card.
+        "gemini-helium": ContextBudget(1048576, 65536),
         **dict.fromkeys(
             ("gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.4-mini"), ContextBudget(400000, 128000)
         ),
         **dict.fromkeys(("gpt-5.6-luna", "gpt-6-luna"), ContextBudget(1050000, 128000)),
-        **dict.fromkeys(("claude-sonnet-4-5", "claude-haiku-4-5"), ContextBudget(200000, 64000)),
+        **dict.fromkeys(
+            (
+                "claude-sonnet-4-5",
+                "claude-sonnet-4-6",
+                "claude-opus-4-5",
+                "claude-opus-4-6",
+                "claude-haiku-4-5",
+            ),
+            ContextBudget(200000, 64000),
+        ),
+        "claude-opus-4-1": ContextBudget(200000, 32000),
     }
     if name in budgets:
         return budgets[name]
+    if name.startswith(
+        (
+            "claude-sonnet-4-5-",
+            "claude-sonnet-4-6-",
+            "claude-opus-4-5-",
+            "claude-opus-4-6-",
+            "claude-haiku-4-5-",
+        )
+    ):
+        return ContextBudget(200000, 64000)
+    if name.startswith("claude-opus-4-1-"):
+        return ContextBudget(200000, 32000)
     from hushh_mcp.managed_ai_config import load_managed_runtime_policy
 
     # Azure deployment IDs are arbitrary. Resolve only descriptors in the
@@ -114,9 +178,16 @@ def estimate_request_tokens(request: Any) -> int:
     return len(_json(material).encode("utf-8"))
 
 
+def _is_gemini(model: Any) -> bool:
+    return isinstance(model, str) and model.rsplit("/", 1)[-1].startswith("gemini-")
+
+
 def _calibration_ratio(request: Any, state: Any) -> float:
     prior = state.get(_CALIBRATION_KEY)
-    if not isinstance(prior, dict) or prior.get("model") != request.model:
+    if not isinstance(prior, dict):
+        return 1.0
+    switched = prior.get("model") != request.model
+    if switched and not (_is_gemini(prior.get("model")) and _is_gemini(request.model)):
         return 1.0
     byte_count, tokens = prior.get("bytes"), prior.get("tokens")
     if (
@@ -128,7 +199,11 @@ def _calibration_ratio(request: Any, state: Any) -> float:
         return 1.0
     # Density can change. Keep a margin, label this an estimate, and reconcile
     # against authoritative provider usage after every completed model call.
-    return min(1.0, max(0.25, tokens / byte_count * 1.15))
+    # After a switch between Gemini models the density is still a close guide.
+    # Counting every byte as a token instead would drop most of a long chat on
+    # the switch alone, so use the same estimate with a wider margin.
+    margin = 1.15 * (1.25 if switched else 1.0)
+    return min(1.0, max(0.25, tokens / byte_count * margin))
 
 
 def _event_identity(event: Any) -> str:
@@ -159,10 +234,21 @@ def _consent_digest(state: Any, events: list[Any]) -> str:
     )
 
 
-def checkpoint_prefix(session: Any, checkpoint: Any) -> list[Any] | None:
+def checkpoint_prefix(session: Any, checkpoint: Any, *, state: Any = None) -> list[Any] | None:
     if not isinstance(checkpoint, dict) or checkpoint.get("version") != 1:
         return None
     if not isinstance(checkpoint.get("summary"), str) or not checkpoint["summary"].strip():
+        return None
+    deletion_epoch, fence = _active_deletion_fence(session, state)
+    if deletion_epoch > 0:
+        ckpt_epoch = checkpoint.get("memoryDeletionEpoch")
+        if (
+            not isinstance(ckpt_epoch, int)
+            or isinstance(ckpt_epoch, bool)
+            or ckpt_epoch < deletion_epoch
+        ):
+            return None
+    if fence is not None and fence.matches_text(checkpoint["summary"]):
         return None
     for index, event in enumerate(session.events):
         if _event_identity(event) != checkpoint.get("cutoff"):
@@ -181,6 +267,42 @@ def checkpoint_prefix(session: Any, checkpoint: Any) -> list[Any] | None:
     return None
 
 
+def _turn_key(event: Any) -> str:
+    return str(event.invocation_id or _event_identity(event))
+
+
+def summary_coverage(session: Any) -> frozenset[str]:
+    """The turns a still-valid rolling summary stands for."""
+    prefix = checkpoint_prefix(session, session.state.get(CHECKPOINT_KEY))
+    return frozenset(_turn_key(event) for event in prefix or [])
+
+
+def rebind_summary(session: Any, covered: frozenset[str]) -> Any:
+    """Keep the rolling summary after storage trimmed some of the turns it covers.
+
+    Its text already stands for those turns; only the fence around the stored
+    events has to follow. ``covered`` comes from the session before the trim.
+    """
+    checkpoint = session.state.get(CHECKPOINT_KEY)
+    if not covered or not isinstance(checkpoint, dict):
+        return session
+    prefix: list[Any] = []
+    for event in session.events:
+        if _turn_key(event) not in covered:
+            break
+        prefix.append(event)
+    if not prefix or not _event_identity(prefix[-1]):
+        return session
+    state = dict(session.state)
+    state[CHECKPOINT_KEY] = {
+        **checkpoint,
+        "cutoff": _event_identity(prefix[-1]),
+        "prefixDigest": prefix_digest(prefix),
+        "consentDigest": _consent_digest(state, prefix),
+    }
+    return session.model_copy(update={"state": state})
+
+
 def _text(event: Any) -> str:
     if event.author not in {"user", "one"}:
         return ""
@@ -197,10 +319,68 @@ def _text(event: Any) -> str:
     )
 
 
-def summary_snapshot(session: Any) -> dict[str, Any] | None:
-    """A fixed prefix before four recent user turns, fenced by exact event content."""
-    from hushh_mcp.one_adk.consent_redaction import tagged_bundles
+def is_shared_chat(state: Any) -> bool:
+    """True only for a typed-chat turn that uses the rolling summary."""
+    return bool(state is not None and hasattr(state, "get") and state.get(SHARED_CHAT_KEY) is True)
 
+
+def _chat_messages(events: list[Any]) -> list[tuple[int, int]]:
+    """``(first event index, text bytes)`` per visible chat message.
+
+    Only what the person and One said counts. Tool calls, tool results, thoughts
+    and the memory packet are not messages, and the several text pieces One
+    writes around its tool calls in one turn are a single message.
+    """
+    messages: list[tuple[int, int]] = []
+    last: tuple[str, str] | None = None
+    for index, event in enumerate(events):
+        text = _text(event)
+        if not text.strip() or text.startswith("[CURRENT_TURN_CONTEXT]"):
+            continue
+        key = (event.author, str(event.invocation_id or _event_identity(event)))
+        size = len(text.encode("utf-8"))
+        if key == last:
+            start, total = messages[-1]
+            messages[-1] = (start, total + size)
+        else:
+            messages.append((index, size))
+        last = key
+    return messages
+
+
+def _invocation_start(events: list[Any], index: int) -> int:
+    invocation = events[index].invocation_id
+    if not invocation:
+        return index
+    return next(at for at, event in enumerate(events) if event.invocation_id == invocation)
+
+
+def shared_summary_boundary(session: Any) -> int | None:
+    """Where the next rolling summary should end, or None when none is due."""
+    covered = len(checkpoint_prefix(session, session.state.get(CHECKPOINT_KEY)) or [])
+    messages = [item for item in _chat_messages(session.events) if item[0] >= covered]
+    if len(messages) <= SHARED_RECENT_MESSAGES:
+        return None
+    tokens = math.ceil(sum(size for _, size in messages) / 4)
+    boundary = _invocation_start(session.events, messages[-SHARED_RECENT_MESSAGES][0])
+    folded = sum(1 for index, _ in messages if index < boundary)
+    due = len(messages) >= SHARED_SUMMARY_MESSAGES or (
+        tokens >= SHARED_SUMMARY_TOKENS and folded >= _SHARED_MIN_FOLD_MESSAGES
+    )
+    return boundary if due and boundary > covered else None
+
+
+def _newest_within(messages: list[dict], limit: int) -> list[dict]:
+    kept: list[dict] = []
+    for message in reversed(messages):
+        limit -= len(message["content"])
+        if kept and limit < 0:
+            break
+        kept.append(message)
+    return kept[::-1]
+
+
+def _recent_turns_boundary(session: Any) -> int | None:
     starts = [
         index
         for index, event in enumerate(session.events)
@@ -208,15 +388,25 @@ def summary_snapshot(session: Any) -> dict[str, Any] | None:
     ]
     if len(starts) <= _RECENT_TURNS:
         return None
-    boundary = starts[-_RECENT_TURNS]
-    invocation = session.events[boundary].invocation_id
-    if invocation:
-        boundary = next(
-            index for index, event in enumerate(session.events) if event.invocation_id == invocation
-        )
+    return _invocation_start(session.events, starts[-_RECENT_TURNS])
+
+
+def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, Any] | None:
+    """A fixed prefix before the recent messages, fenced by exact event content.
+
+    Without a boundary the prefix ends before the four most recent user turns.
+    """
+    from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages
+    from hushh_mcp.one_adk.consent_redaction import tagged_bundles
+
+    if boundary is None:
+        boundary = _recent_turns_boundary(session)
+    if boundary is None:
+        return None
     prefix = session.events[:boundary]
     if not prefix or not _event_identity(prefix[-1]):
         return None
+    deletion_epoch, fence = _active_deletion_fence(session)
     expected = session.state.get(CHECKPOINT_KEY)
     previous = expected
     previous_prefix = checkpoint_prefix(session, previous)
@@ -226,14 +416,29 @@ def summary_snapshot(session: Any) -> dict[str, Any] | None:
     tagged = {item for values in tagged_bundles(session.state).values() for item in values}
     tagged |= account_private_invocations(session.state, session.events)
     tagged |= portfolio_private_invocations(session.state, session.events)
-    messages = [
-        {"role": "user" if event.author == "user" else "assistant", "content": text}
+    stages = turn_stages(prefix)
+
+    def said(event: Any, text: str) -> str:
+        # One's words about a draft read like a finished booking without its stage beside them.
+        stage = stages.get(event.invocation_id)
+        if stage is None or event.author == "user":
+            return text
+        return f"{stage_note(stage[1], stage[0])} {text}"
+
+    turns = [
+        (event.invocation_id, event, text)
         for event in prefix[offset:]
-        if event.invocation_id not in tagged and (text := _text(event))
+        if event.invocation_id not in tagged
+        and (text := _text(event))
+        and (fence is None or not fence.matches_text(text))
+    ]
+    messages = [
+        {"role": "user" if event.author == "user" else "assistant", "content": said(event, text)}
+        for _, event, text in turns
     ]
     if not messages or offset >= len(prefix):
         return None
-    return {
+    result = {
         "version": 1,
         "cutoff": _event_identity(prefix[-1]),
         "prefixDigest": prefix_digest(prefix),
@@ -243,13 +448,20 @@ def summary_snapshot(session: Any) -> dict[str, Any] | None:
         "messages": messages,
         "previousSummary": previous["summary"] if previous else "",
     }
+    if any(stage != "completed" for _, stage in stages.values()):
+        # What settling needs later. Never sent to the model.
+        result["turns"] = [turn for turn, _, _ in turns]
+        result["prefix"] = list(prefix)
+    if deletion_epoch > 0:
+        result["memoryDeletionEpoch"] = deletion_epoch
+    return result
 
 
-def _apply_checkpoint(request: Any, session: Any) -> bool:
+def _apply_checkpoint(request: Any, session: Any, *, state: Any = None) -> bool:
     from hushh_mcp.one_adk.consent_redaction import _align_turns
 
     checkpoint = session.state.get(CHECKPOINT_KEY)
-    prefix = checkpoint_prefix(session, checkpoint)
+    prefix = checkpoint_prefix(session, checkpoint, state=state)
     if not prefix:
         return False
     covered = {event.invocation_id for event in prefix if event.invocation_id}
@@ -402,7 +614,7 @@ async def generate_summary(*, model: Any, owner: str, snapshot: dict) -> Summary
         agent,
         user_id=owner,
         consent_token="chat-stm",  # noqa: S106 - tool-free invocation label, no authority
-        timeout_seconds=30,
+        timeout_seconds=60,
         prompt_parts=_json(
             {key: snapshot[key] for key in ("cutoff", "previousSummary", "messages")}
         ),
@@ -410,6 +622,29 @@ async def generate_summary(*, model: Any, owner: str, snapshot: dict) -> Summary
     if not isinstance(result, SummaryResult) or result.cutoff != snapshot["cutoff"]:
         raise ValueError("Summary cutoff mismatch")
     return result
+
+
+async def settled_snapshot(snapshot: dict, *, owner: str) -> dict:
+    """The snapshot with each draft the owner carried out by tapping its card marked done.
+
+    The pod's log is read here, in the background, so no reply waits for it.
+    """
+    from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages, with_app_receipts
+
+    prefix = snapshot.get("prefix")
+    if not prefix:
+        return snapshot
+    before = turn_stages(prefix)
+    after = turn_stages(await with_app_receipts(prefix, owner=owner))
+    messages = [dict(message) for message in snapshot["messages"]]
+    # The oldest messages may have been left out since, so the two are lined up from the end.
+    for turn, message in zip(reversed(snapshot["turns"]), reversed(messages), strict=False):
+        if before.get(turn) == after.get(turn):
+            continue
+        was, now = (stage_note(stages[turn][1], stages[turn][0]) for stages in (before, after))
+        if message["content"].startswith(was):
+            message["content"] = now + message["content"][len(was) :]
+    return {**snapshot, "messages": messages}
 
 
 async def _summarize(
@@ -421,11 +656,28 @@ async def _summarize(
         resolver = getattr(getattr(invocation, "agent", None), "canonical_model_async", None)
         if callable(resolver):
             model = await resolver(invocation)
-        result = await generate_summary(model=model, owner=identity["user_id"], snapshot=snapshot)
+        owner = identity["user_id"]
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+        # The log files a tap under the owner's account id, as in every other memory writer.
+        snapshot = await settled_snapshot(snapshot, owner=pod_owner_user_id() or owner)
+        result = await generate_summary(model=model, owner=owner, snapshot=snapshot)
+        from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+
+        live_fence = get_cached_deletion_fence(owner_user_id=str(identity.get("user_id") or ""))
+        snap_epoch = int(snapshot.get("memoryDeletionEpoch") or 0)
+        if live_fence is not None and live_fence.epoch > snap_epoch:
+            logger.info("one.chat_stm outcome=superseded_by_memory_deletion")
+            return
+        if live_fence is not None and live_fence.matches_text(result.summary):
+            logger.info("one.chat_stm outcome=blocked_deleted_fact_in_summary")
+            return
         checkpoint = {
             key: snapshot[key] for key in ("version", "cutoff", "prefixDigest", "consentDigest")
         }
-        checkpoint["summary"] = result.summary
+        if snap_epoch > 0:
+            checkpoint["memoryDeletionEpoch"] = snap_epoch
+        checkpoint["summary"] = result.summary[:_SUMMARY_KEEP_CHARS]
         await service.commit_chat_summary(
             **identity,
             expected_checkpoint=snapshot["expected"],
@@ -480,6 +732,21 @@ def _record_usage(value: dict) -> None:
     record_chat_context_usage(value)
 
 
+def _schedule_shared_summary(context: Any, session: Any) -> bool:
+    """Start at most one background summary per turn; the reply never waits for it."""
+    state, invocation = context.state, str(context.invocation_id)
+    if state.get(_ATTEMPT_KEY) == invocation:
+        return False
+    state[_ATTEMPT_KEY] = invocation
+    boundary = shared_summary_boundary(session)
+    if boundary is None:
+        return False
+    snapshot = summary_snapshot(session, boundary=boundary)
+    if snapshot is not None:
+        snapshot["messages"] = _newest_within(snapshot["messages"], _SHARED_SUMMARY_INPUT_CHARS)
+    return _schedule(context, snapshot)
+
+
 def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     """Final root callback: account, schedule without awaiting, then fit context."""
     session = callback_context.session
@@ -500,7 +767,7 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     reserve = getattr(llm_request.config, "max_output_tokens", None) or budget.output
     state = callback_context.state
     ratio = _calibration_ratio(llm_request, state)
-    applied = _apply_checkpoint(llm_request, session)
+    applied = _apply_checkpoint(llm_request, session, state=state)
     estimated_bytes = estimate_request_tokens(llm_request)
     pending = False
     method = "calibrated_estimate" if ratio != 1.0 else "conservative_utf8_bytes"
@@ -512,7 +779,9 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
         )
         method = "device_prefix_estimate"
     else:
-        if math.ceil(estimated_bytes * ratio) + reserve >= int(budget.context * 0.75):
+        if is_shared_chat(state):
+            pending = _schedule_shared_summary(callback_context, session)
+        elif math.ceil(estimated_bytes * ratio) + reserve >= int(budget.context * 0.75):
             pending = _schedule(callback_context, summary_snapshot(session))
         final_bytes = fit_recent_context(
             llm_request,
@@ -577,7 +846,9 @@ def chat_memory_after_model(callback_context: Any, llm_response: Any) -> None:
         measured = callback_context.state.get(_REQUEST_BYTES_KEY)
         if isinstance(measured, dict) and count > 0:
             callback_context.state[_CALIBRATION_KEY] = {**measured, "tokens": count}
-        if count + actual["outputReserveTokens"] >= int(actual["contextBudgetTokens"] * 0.75):
+        if not is_shared_chat(callback_context.state) and count + actual[
+            "outputReserveTokens"
+        ] >= int(actual["contextBudgetTokens"] * 0.75):
             actual["summaryPending"] = _schedule(
                 callback_context, summary_snapshot(callback_context.session)
             )

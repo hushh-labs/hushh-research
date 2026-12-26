@@ -4,6 +4,48 @@ Current reconciliation: fetched `origin/main` at `163ddb96a33e05cae95d3329f396e6
 
 Source baseline: `6e6563f32ed2360bdb008cc6daaf82e180b7e598` (fetched `origin/main`, 24 October 2026). Reference supplied for comparison: `dcc4f611e39c80a0001df0ada3f47e85b445421e`. The Consent owners listed below have no source diff between those revisions; the governance tree moved from `.codex` to `.agents` on current main. The presentation branch was rebased onto `origin/main` `689b4c9d35afb8c478a75641b247bd657d013341` and then merged `4f1dd4a4aea16c103a8395b1c04758f9ff9ec30a`, retaining the newer Drive packet, Mail and Calendar presentation work. This ledger was recorded before presentation code changes. It describes mounted source and conditions; browser-computed values and device acceptance require separate evidence.
 
+## Current Access behavior
+
+Profile and Dashboard put **Access** first and show pending requests when the
+count is known. The three tabs are **Requests**, **Shared** and **History**.
+The stored route keys and legacy deep links remain compatible. Memory sharing
+is a separate settings panel, opened from one button beside search; its Back
+returns to Access. The primary four navigation tabs stay unchanged.
+
+The page opens on the list. Search, Memory sharing and Refresh sit in the top
+bar under the tabs, and no summary card repeats the counts above the rows.
+
+- **Requests** has one **Received | Sent** control above its list. It moves on
+  the press, keeps the search, and clears the page and any open request. Sent
+  rows never offer a decision.
+- **Rows** show the person, the information, the time and one quiet status with
+  a small coloured dot. A row that can be stopped shows **Stop sharing** in
+  place of a status. Contact details stay on rows that can decide or stop;
+  elsewhere they are in the sheet.
+- **History** is grouped into Today, This week (from Monday) and Earlier, in the
+  reader's own time zone. An entry with no readable time is Earlier.
+- **Pagination** sits in normal flow as a grouped card beneath the list rows so
+  it never floats over a section card, and clears the floating bottom dock
+  through the scroll root's bottom padding.
+- **Sheets** carry the exact request ID and every recorded step. A Shared sheet
+  lists only the steps of that access. A Shared row that groups several items
+  expands first, because each item stays separately revocable.
+- **Swiping** works from the whole page body: rows, gutters and the empty space
+  below a short list. The page is the only vertical scroller. The section that
+  holds the pager stays `relative`, because the pager measures its stops from
+  the nearest positioned box.
+- A list that failed to load shows the retry note and never an empty message.
+
+Shared rows, groups, individual items, details and History confirm the person
+and information before **Stop sharing**. Confirmation begins a five-second
+**Undo** window. A group has one Undo action. No revoke is sent during the
+window. Undo restores the items. A different signed-in owner cannot execute a
+previous decision. After dispatch only confirmed grants leave Shared. Failed
+items return for review. Closing the browser before dispatch can leave access
+active. Check Shared again after returning.
+
+The dated inventory below describes the earlier baseline.
+
 ## Visual Map
 
 | Placement | Visible composition | Presentation owner |
@@ -17,7 +59,7 @@ Source baseline: `6e6563f32ed2360bdb008cc6daaf82e180b7e598` (fetched `origin/mai
 
 `/one/consent` is the only Consent workspace. `app/one/consent/page.tsx` mounts `ConsentCenterPage` behind the signed-in guard and shows “Loading access manager…” while its Suspense branch loads. `/consents` shows “Opening access manager…” while preserving supported query parameters and replacing the route. `consent-sheet-controller.tsx` translates retained legacy sheet and Profile entry parameters into this route. No Shield inbox or separate modal workspace is mounted in `top-app-bar.tsx`.
 
-The route uses the shared Back, Profile and navigation owners. The active actor is One for missing `actor`, `actor=one` and legacy investor input. Only exact `actor=ria&view=outgoing` admits the supported advisor context. The selected tab is `requests`, `active`, `history` or `connections`; `pending`, `previous` and `relationships` are compatibility aliases. `requestView=sent` selects Sent documents outside the RIA compatibility route. `requestId` or `selected`, with `bundleId` fallback, selects the detail. `page`, deferred `q`, `notificationAction`, `commerceRequestId` and validated internal `from` have their existing owners. Tab switches clear list/search/detail state while retaining the supported RIA and `from` context; detail close removes its own selection parameters and preserves tab/page/search. See `lib/navigation/top-shell-tabs.ts`, `lib/consent/consent-sheet-route.ts` and `components/consent/consent-center-page.tsx`.
+The route uses the shared Back, Profile and navigation owners. The active actor is One for missing `actor`, `actor=one` and legacy investor input. Only exact `actor=ria&view=outgoing` admits the supported advisor context. The selected tab is `requests`, `active`, `history` or `connections`; `pending`, `previous` and `relationships` are compatibility aliases. `requestView=sent` selects Sent outside the RIA compatibility route. `requestId` or `selected`, with `bundleId` fallback, selects the detail. `page`, deferred `q`, `notificationAction`, `commerceRequestId` and validated internal `from` have their existing owners. Tab switches clear list/search/detail state while retaining the supported RIA and `from` context; detail close removes its own selection parameters and preserves tab/page/search. See `lib/navigation/top-shell-tabs.ts`, `lib/consent/consent-sheet-route.ts` and `components/consent/consent-center-page.tsx`.
 
 ### Pre-edit page/state/action ledger
 
@@ -27,10 +69,10 @@ The table distinguishes a component being mounted from its pane being visible or
 | --- | --- | --- | --- |
 | `/one/consent`, One or supported RIA | `consent-center-page.tsx:3734`; “Consent Center”, Requests, Active, History, Connections | Shared Back/Profile; `TopShellTabs` changes `tab` through its query/pager owner. No direct API for a tab tap; active-pane reads may follow. | Auth/vault guards remain outside the page; shell Back unwinds top overlay, registered feature layer, selected detail, then `/one` or validated origin. |
 | Root toolbar, every tab | `consent-center-page.tsx:3745`; “Search requests”, “Search active access”, “Search history”, “Search connections”; Refresh has aria “Refresh consent entries” and a phone icon-only form. | Search changes deferred `q` and resets page/selection. Refresh calls existing list/graph/summary resource refresh; a shared read is not a call per row. | Loading, retained “Showing saved consent information”, “Consent service is unavailable”, session recovery, and quiet refresh differ. Failure is not empty success; toolbar owns recovery when a generic banner omits Retry. |
-| Requests, Received | `consent-center-page.tsx:3843`, `ConsentSurfaceListSection:1882`, `consent-pending-row.tsx:177`; server counterpart, information summary, purpose, duration, price, status. Bundle template: “{first label} and {N} more”. | Received and Sent documents are local/query direction controls; each row opens its actual detail. Complete, eligible generic incoming rows alone show icon-only “Don’t allow” and “Allow”. | “Loading consent entries”, “No requests need your review.”, dynamic no-match, page footer “Page {page} of {count}”, Previous and Next. Partial bundles have no quick decision. |
-| Requests, Sent documents | Same list owner, `requestView=sent`; document, answer, Drive and other specialized projections stay distinct. | Direction change resets page and selection. Opening uses the specialized review selected by the entry kind. | “No document requests are waiting for a response.” and current error/paging branches. |
+| Requests, Received | `consent-center-page.tsx:3843`, `ConsentSurfaceListSection:1882`, `consent-pending-row.tsx:177`; server counterpart, information summary, purpose, duration, price, status. Bundle template: “{first label} and {N} more”. | Received and Sent are one local/query direction control; each row opens its actual detail. Complete, eligible generic incoming rows alone show icon-only “Don’t allow” and “Allow”. | “Loading consent entries”, “No requests need your review.”, dynamic no-match, page footer “Page {page} of {count}”, Previous and Next. Partial bundles have no quick decision. |
+| Requests, Sent | Same list owner, `requestView=sent`; document, answer, Drive and other specialized projections stay distinct. | Direction change resets page and selection. Opening uses the specialized review selected by the entry kind. | “Nothing you sent is waiting for a response.” and current error/paging branches. |
 | Active | `consent-center-page.tsx:842,3916`; grouped request rows and per-field Shared rows with recipient/system, information, duration and expiry. | Row opens existing detail; eligible owner access exposes exact Stop sharing. Opening itself grants or reads no secret. | “No one currently has active access.”, stale/partial/paging and expired access remain distinct. Paid but unprepared is not active. |
-| History | `consent-center-page.tsx:916,1813,3932`; counterpart scope chains, Recent changes, Access timeline and `HandshakeTimeline`. | Row opens lifecycle. History “Stop active access” invokes its exact-scope action directly, distinct from Active detail’s confirmation. | “No consent activity has been recorded yet.”, real server times, opened audit events, error and paging. |
+| History | `consent-center-page.tsx:916,1813,3932`; counterpart scope chains, Recent changes, Access timeline and `HandshakeTimeline`. | Row opens lifecycle. History “Stop active access” invokes its exact-scope action directly, distinct from Active detail’s confirmation. | “No history to show.”, real server times, opened audit events, error and paging. |
 | Connections | `consent-center-page.tsx:2765,3947`; live connection graph, relationship fields and proposal groups. Selected legacy request lookup is a deep-link supplement. | Row opens detail; offered scopes require deliberate opt-in, requested scopes keep selected defaults. Accept/reject uses the connection service, not generic consent approval. | “Could not check connections”, Retry, “No connections are available yet.” and pagination; request logs never replace the live graph. |
 | Selected generic detail | `ConsentEntryDetail:1132` inside `SettingsDetailPanel:4013`; counterpart, information, purpose, requested time, duration, bundle items, preview and lifecycle. | Exact selected request/bundle; “What they’ll see” is local preview only. Selection, duration and model-processing choice change local state, no direct API. | Selected loading, “Unlock vault to review”, “Could not load request”, “Request not found” / View list, “Nothing to review here” / Open History. `closeDetailPanel` clears owned selection and is not itself busy-guarded; deeper owners enforce their own dismissal rules. |
 | Pending generic decision | `consent-center-page.tsx:1641–1754`; Allow/Allowing…, Accept/Accepting…, count labels, Don’t allow/Decline, Sure?, Rejecting…/Declining…. | Allow dispatches eligible selected members; unselected bundle members are declined. Optional model-processing checkbox is off by default and bound to the exact review/selection/duration/vault epoch. First detail decline tap arms for 3.5 seconds and sends nothing; second tap commits. | Zero selected disables Allow. Changed context/timeout disarms. Independent member settlement can be partial; no atomic rollback or duplicate settled-item replay. |
@@ -107,9 +149,9 @@ The following are literal English copies or explicit templates at the current so
 | State / host | Exact copy, template or accessibility text | Source owner |
 | --- | --- | --- |
 | Route entry and redirect | “Loading access manager…”; “Opening access manager…” | `app/one/consent/page.tsx`; `app/consents/page.tsx` |
-| Shell and tabs | “Consent Center”; “Requests”; “Active”; “History”; “Connections” | `lib/navigation/back-navigation-graph.ts`; `lib/navigation/top-shell-tabs.ts` |
+| Shell and tabs | “Access”, “Requests”, “Shared”, “History” | `lib/navigation/back-navigation-graph.ts`; `lib/navigation/top-shell-tabs.ts` |
 | Search and refresh | “Search requests”; “Search active access”; “Search history”; “Search connections”; refresh aria “Refresh consent entries” | `components/consent/consent-center-page.tsx` toolbar |
-| List and paging | “Loading consent entries”; “No requests need your review.”; “No document requests are waiting for a response.”; “No one currently has active access.”; “No consent activity has been recorded yet.”; “No connections are available yet.”; “Page {page} of {count}”; “Previous”; “Next” | `ConsentSurfaceListSection`, root pane projections |
+| List and paging | “Loading consent entries”; “No requests need your review.”; “Nothing you sent is waiting for a response.”; “No one currently has active access.”; “No history to show.”; “No connections are available yet.”; “Page {page} of {count}”; “Previous”; “Next” | `ConsentSurfaceListSection`, root pane projections |
 | Recovery and live announcements | “Showing saved consent information”; “Consent service is unavailable”; “Session expired”; “Sign in again”; “Could not check connections”; “Retry”; live “Consent entries are loading.” / “Consent entries are refreshing.” / “Consent entries failed to refresh.” | `consent-center-page.tsx` resource and connection branches |
 | Selected title | “Request scope”; “Drive question”; “Document request”; `{resolveCounterpartLabel(entry)}`; “Consent details” | `consent-center-page.tsx` selected `SettingsDetailPanel` |
 | Selected description | “Memory”; “A question about Google Drive.”; “Google Drive”; “Connection details”; “Active access”; “{formatStatus(status)} access”; “Request awaiting your decision”; “{formatStatus(status)} request”; “Resolving the selected consent request.”; “Choose a consent entry from the list to review details and next actions.” | same selected owner |
@@ -137,7 +179,7 @@ Payout copy stays separately mapped in `components/consent/payouts/payout-copy.t
 | Allow → unlock → cancel | A locked eligible decision opens `OwnerConsentUnlockPrompt`. Closing unlock cancels the waiting decision and sends no approval; successful unlock resumes only the bound action. | Vault key stays client-memory only; export preparation and owner token stay in existing service hooks. |
 | Partial bundle Allow | Chosen members approve, unselected members decline independently, with bounded concurrency three. Zero chosen disables Allow; partial failure retains independently settled results. | No invented atomic rollback, generic fallback, or replay of settled members. |
 | Share → unknown acknowledgement → retry | Drive/answer/commerce preparation and provider handoff retain exact request/revision/digest/idempotency guards. Unknown outcome triggers authoritative reread before any retry. | A successful local click or hosted return alone is not a confirmed grant/payment. |
-| Active Stop sharing → Keep sharing | First tap opens the existing AlertDialog. “Keep sharing” or Escape dismisses with no direct revoke. Outside interaction is prevented; this dialog has no X. Confirm invokes exact-scope revoke and rereads access. | History Stop active access retains its separate direct exact-scope action. |
+| Shared or History → Stop sharing | Keep sharing or Escape cancels. Confirm offers five seconds to Undo. | The existing owner sends the exact revoke after the deadline and rereads access. |
 | Hosted payment → return | Opening a secure Stripe session is a separate owner action; close returns to One without claiming cancellation. Authenticated return reconciles payment, preparation and receipt status. | Quote, preview token, idempotency key, live/test state and pending/unknown outcomes retain financial service authority. |
 | Tab, selection, Back and local controls | No new direct API for tab, search typing, selection, first confirmation tap, preview, Show/Hide or dismiss. Deferred search and visited-pane changes may trigger existing shared reads; selected request may trigger lookup/opened audit. | Tab change drops list/search/selection but retains supported RIA/from context. Detail close drops only owned selection. Feature layer and overlay Back precede route parent. |
 

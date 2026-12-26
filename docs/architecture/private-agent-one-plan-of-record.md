@@ -162,7 +162,7 @@ available. **The product is not blocked on engineering. It is blocked on choosin
 **Correction to an earlier draft of this file, and to the published narrative.** Commerce
 was treated as Phase 4. It is not a future phase. A funds-transfer rail exists and is
 wired end to end — ACH between a person's bank and their brokerage account
-(`api/routes/kai/plaid.py` → `broker_funding_service.py`, Plaid Transfer + Alpaca). It has
+(`api/routes/finance/plaid.py` → `broker_funding_service.py`, Plaid Transfer + Alpaca). It has
 been there throughout.
 
 **One precision, because overclaiming here would be its own failure.** `PLAID_ENV`

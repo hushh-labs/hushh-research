@@ -21,6 +21,8 @@ from hushh_mcp.agents.calendar.read_projection import local_read_result, turn_cl
 from hushh_mcp.one_adk import agent_tree
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 A07 = (
     "For owner@example.test, show my meetings on 6 November 2026, "
     "using Asia/Kolkata. Include exact start/end times and identify the account "
@@ -31,6 +33,15 @@ A02 = (
     "non-overlapping 30-minute free slots between 09:00 and 18:00 Asia/Kolkata. "
     "State whether the availability check is complete. Do not book anything."
 )
+
+
+@pytest.fixture(autouse=True)
+def _openings_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These cases use fixed 2026 dates, so hold the openings clock before them."""
+    monkeypatch.setattr(
+        "hushh_mcp.services.calendar_opening_selection.next_minute",
+        lambda: datetime(2026, 1, 1, tzinfo=UTC),
+    )
 
 
 class CalendarModel(BaseLlm):

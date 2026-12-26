@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from secrets import compare_digest, token_hex
@@ -15,6 +17,7 @@ from google.adk.events import Event
 from google.adk.tools import ToolContext
 
 from hushh_mcp.one_adk.agui_turn_timing import record_finance_stage
+from hushh_mcp.one_adk.finance_live_valuation import mark_portfolio_read_live
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_TOOL,
     Section,
@@ -25,11 +28,15 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
-from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+logger = logging.getLogger(__name__)
 
 PORTFOLIO_READ_TIMEOUT = 20
 STATE_IN_POD_PORTFOLIO_MIRROR = "temp:one_in_pod_portfolio_mirror"
 STATE_PORTFOLIO_THREAD_ID = "temp:one_thread_id"
+# Set by run_portfolio_optimizer when it must hand off to read_portfolio_context
+# so the decrypted read renders the optimizer card in the same turn.
+STATE_PORTFOLIO_OPTIMIZER_REQUESTED = "temp:one_portfolio_optimizer_requested"
 _EPHEMERAL_MIRROR_TTL_SECONDS = 900.0
 _EPHEMERAL_MIRROR_MAX_ENTRIES = 64
 _ephemeral_mirrors: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
@@ -37,6 +44,59 @@ _OPTIMIZER_SURFACE_TTL_SECONDS = 30.0
 _OPTIMIZER_SURFACE_MAX_ENTRIES = 32
 _pending_optimizer_surfaces: dict[str, tuple[float, dict[str, Any]]] = {}
 _pending: dict[str, NativePortfolioContext] = {}
+# A repeat of the same read in the same conversation is answered from the last
+# validated device answer instead of asking the phone again. Live Dev 2026-12-22:
+# 3 of 3 reads went to the phone (in-pod mirror never written, #10829) and a repeat
+# in one conversation paid 1.8 s again. Statement basis only: live prices are applied
+# again on every answer. Short-lived so a new statement or sync is seen within minutes.
+_RECENT_READ_TTL_SECONDS = 300.0
+_RECENT_READ_MAX_ENTRIES = 64
+_recent_device_reads: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def _recent_read_key(
+    owner: str, thread: str, request: dict[str, Any]
+) -> tuple[str, str, str] | None:
+    clean_owner = str(owner or "").strip()
+    clean_thread = str(thread or "").strip()
+    if not clean_owner or not clean_thread:
+        return None
+    return clean_owner, clean_thread, json.dumps(request, sort_keys=True, separators=(",", ":"))
+
+
+def remember_device_read(
+    owner: str, thread: str, request: dict[str, Any], value: dict[str, Any]
+) -> None:
+    """Keep a validated device answer for this owner, conversation and exact request."""
+    key = _recent_read_key(owner, thread, request)
+    if key is None or not isinstance(value, dict) or value.get("status") != "ok":
+        return
+    now = time.monotonic()
+    for stale in [
+        k for k, (ts, _) in _recent_device_reads.items() if now - ts > _RECENT_READ_TTL_SECONDS
+    ]:
+        _recent_device_reads.pop(stale, None)
+    if key not in _recent_device_reads and len(_recent_device_reads) >= _RECENT_READ_MAX_ENTRIES:
+        oldest = min(_recent_device_reads.items(), key=lambda item: item[1][0])[0]
+        _recent_device_reads.pop(oldest, None)
+    _recent_device_reads[key] = (now, copy.deepcopy(value))
+
+
+def recent_device_read(owner: str, thread: str, request: dict[str, Any]) -> dict[str, Any] | None:
+    """The last validated device answer to this exact request, if still fresh."""
+    key = _recent_read_key(owner, thread, request)
+    entry = _recent_device_reads.get(key) if key is not None else None
+    if entry is None:
+        return None
+    ts, value = entry
+    if time.monotonic() - ts > _RECENT_READ_TTL_SECONDS:
+        _recent_device_reads.pop(key, None)  # type: ignore[arg-type]
+        return None
+    return copy.deepcopy(value)
+
+
+def clear_recent_device_reads() -> None:
+    _recent_device_reads.clear()
 
 
 def stage_ephemeral_optimizer_surface(call_id: str, surface: dict[str, Any]) -> None:
@@ -146,29 +206,34 @@ class NativePortfolioContext:
         self._handoff: str | None = None
         self._bounce_started_at: float | None = None
         self._in_pod_calls: dict[str, dict[str, Any]] = {}
+        self._repeat_calls: dict[str, dict[str, Any]] = {}
 
     @property
     def has_in_pod_mirror_path(self) -> bool:
-        return one_finance_chat_semantic_brain_enabled() and (
-            self._prefetched_mirror is not None or self._mirror_reader is not None
-        )
+        return self._prefetched_mirror is not None or self._mirror_reader is not None
 
     def _can_serve_in_pod(self, request: dict[str, Any]) -> bool:
-        if not self.has_in_pod_mirror_path or request.get("source") != "active":
-            return False
+        return self._in_pod_skip_reason(request) is None
+
+    def _in_pod_skip_reason(self, request: dict[str, Any]) -> str | None:
+        """Why the in-pod mirror cannot answer this read, as a content-free code."""
+        if not self.has_in_pod_mirror_path:
+            return "no_mirror_path"
+        if request.get("source") != "active":
+            return "source_not_active"
         if self._prefetched_mirror is not None:
             snapshot = self._prefetched_mirror.get("portfolio_snapshot")
             if not isinstance(snapshot, dict):
-                return False
+                return "no_snapshot"
             section = request["section"]
             section_data = snapshot.get(section)
             if section_data is None:
-                return False
+                return "section_missing"
             if section == "holdings" and (
                 not isinstance(section_data, dict) or not section_data.get("positions")
             ):
-                return False
-        return True
+                return "holdings_empty"
+        return None
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial:
@@ -191,6 +256,27 @@ class NativePortfolioContext:
                     self._in_pod_calls[call.id] = request
                     return None
 
+        repeat_routed = False
+        for call in calls:
+            if call.name != PORTFOLIO_CONTEXT_TOOL or not call.id:
+                continue
+            try:
+                request = validate_portfolio_context_request(call.args)
+            except ValueError:
+                continue
+            if (
+                request.get("detail") == "expanded"
+                and not self._can_serve_in_pod(request)
+                and self._recent_read(request) is not None
+            ):
+                self._repeat_calls[call.id] = request
+                repeat_routed = True
+                logger.info(
+                    "finance.portfolio_read_route route=recent_read section=%s", request["section"]
+                )
+        if repeat_routed:
+            return None
+
         if self._request_id is not None:
             return None
         if len(calls) != 1 or calls[0].name != PORTFOLIO_CONTEXT_TOOL or not calls[0].id:
@@ -205,6 +291,13 @@ class NativePortfolioContext:
         request_id = token_hex(24)
         self._request_id, self._call_id, self._request = request_id, call.id, request
         self._bounce_started_at = time.perf_counter()
+        # Live Dev 2026-12-21: a device read took 11.9 s with no record of why the
+        # in-pod mirror was skipped. Codes and the section name only, no values.
+        logger.info(
+            "finance.portfolio_read_route route=device section=%s reason=%s",
+            request["section"],
+            self._in_pod_skip_reason(request) or "not_offered_in_pod",
+        )
         loop = asyncio.get_running_loop()
         self._result = loop.create_future()
         self._expiry = loop.call_later(PORTFOLIO_READ_TIMEOUT, self.close)
@@ -234,6 +327,10 @@ class NativePortfolioContext:
         self._result = None
         self._request = None
         self._in_pod_calls.clear()
+        self._repeat_calls.clear()
+
+    def _recent_read(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        return recent_device_read(self.owner, self.thread, request)
 
     async def _resolve_in_pod_portfolio_result(
         self, request: dict[str, Any]
@@ -339,6 +436,62 @@ class NativePortfolioContext:
         validated["mirror_source"] = "pod_pkm_store"
         return validated
 
+    async def _answer_without_device(
+        self,
+        in_pod: dict[str, Any],
+        call_id: str,
+        section: Section,
+        tool_context: ToolContext,
+        *,
+        mirror_source: str,
+    ) -> dict:
+        """Deliver a portfolio answer the pod already holds, with live prices applied."""
+        if registry.stop_requested(self.owner, self.thread, self.run):
+            return {"status": "unavailable", "reason": "source_unavailable"}
+        in_pod = await mark_portfolio_read_live(in_pod)
+        self._handoff = store_request_secret(
+            json.dumps(
+                {
+                    "owner": self.owner,
+                    "conversation": self.thread,
+                    "results": [
+                        {
+                            "operation": PORTFOLIO_CONTEXT_TOOL,
+                            "call_id": call_id or "in_pod_mirror",
+                            "result": in_pod,
+                        }
+                    ],
+                }
+            ),
+            ttl_seconds=60,
+        )
+        tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
+        optimizer_call_id: str | None = None
+        optimizer_history_meta: dict[str, Any] | None = None
+        if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
+            cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
+            merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(in_pod)
+            tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
+            # Tool call IDs can be absent or reused across simultaneous turns.
+            # Keep the receipt ID intact and give each live card its own lookup key.
+            optimizer_call_id, optimizer_history_meta = _stage_optimizer_surface_with_meta(
+                tool_context, merged_mirror, token_hex(24)
+            )
+        record_finance_stage("portfolio_bounce", 0.0)
+        resp: dict[str, Any] = {
+            "status": "read_complete",
+            "content_redacted": True,
+            "section": section,
+            "mirror_source": mirror_source,
+            "observation_date": in_pod.get("observation_date"),
+            "is_stale_gt_30d": bool(in_pod.get("is_stale_gt_30d")),
+        }
+        if optimizer_call_id:
+            resp["optimizer_surface_call_id"] = optimizer_call_id
+        if optimizer_history_meta:
+            resp["optimizer_history_meta"] = optimizer_history_meta
+        return resp
+
     async def read_portfolio_context(
         self,
         section: Section,
@@ -360,6 +513,18 @@ class NativePortfolioContext:
             return {"status": "unavailable", "reason": "source_unavailable"}
 
         call_id = tool_context.function_call_id or ""
+        if (
+            call_id != self._call_id
+            and (call_id in self._repeat_calls or self._result is None)
+            and not self._can_serve_in_pod(request)
+        ):
+            repeat = self._recent_read(request)
+            self._repeat_calls.pop(call_id, None)
+            if repeat is not None:
+                return await self._answer_without_device(
+                    repeat, call_id, section, tool_context, mirror_source="recent_device_read"
+                )
+
         if self._can_serve_in_pod(request) and (
             call_id in self._in_pod_calls or self._result is None
         ):
@@ -369,49 +534,9 @@ class NativePortfolioContext:
             except PermissionError:
                 return {"status": "unavailable", "reason": "source_unavailable"}
             if in_pod is not None:
-                if registry.stop_requested(self.owner, self.thread, self.run):
-                    return {"status": "unavailable", "reason": "source_unavailable"}
-                self._handoff = store_request_secret(
-                    json.dumps(
-                        {
-                            "owner": self.owner,
-                            "conversation": self.thread,
-                            "results": [
-                                {
-                                    "operation": PORTFOLIO_CONTEXT_TOOL,
-                                    "call_id": call_id or "in_pod_mirror",
-                                    "result": in_pod,
-                                }
-                            ],
-                        }
-                    ),
-                    ttl_seconds=60,
+                return await self._answer_without_device(
+                    in_pod, call_id, section, tool_context, mirror_source="pod_pkm_store"
                 )
-                tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
-                optimizer_call_id: str | None = None
-                if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
-                    cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
-                    merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(
-                        in_pod
-                    )
-                    tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
-                    # Tool call IDs can be absent or reused across simultaneous turns.
-                    # Keep the receipt ID intact and give each live card its own lookup key.
-                    optimizer_call_id = _maybe_stage_optimizer_surface(
-                        tool_context, merged_mirror, token_hex(24)
-                    )
-                record_finance_stage("portfolio_bounce", 0.0)
-                resp: dict[str, Any] = {
-                    "status": "read_complete",
-                    "content_redacted": True,
-                    "section": section,
-                    "mirror_source": "pod_pkm_store",
-                    "observation_date": in_pod.get("observation_date"),
-                    "is_stale_gt_30d": bool(in_pod.get("is_stale_gt_30d")),
-                }
-                if optimizer_call_id:
-                    resp["optimizer_surface_call_id"] = optimizer_call_id
-                return resp
 
         if (
             self._result is None
@@ -431,6 +556,7 @@ class NativePortfolioContext:
                 return {"status": "unavailable", "reason": "source_unavailable"}
             # Only the existing ephemeral receipt callback gives values to the
             # model. The ADK FunctionResponse itself remains value-free.
+            result = await mark_portfolio_read_live(result)
             self._handoff = store_request_secret(
                 json.dumps(
                     {
@@ -449,14 +575,15 @@ class NativePortfolioContext:
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
             device_optimizer_call_id: str | None = None
+            device_optimizer_history_meta: dict[str, Any] | None = None
             if isinstance(result, dict) and result.get("status") == "ok":
                 cache_ephemeral_portfolio_mirror(self.owner, self.thread, result)
                 merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(
                     result
                 )
                 tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
-                device_optimizer_call_id = _maybe_stage_optimizer_surface(
-                    tool_context, merged_mirror, token_hex(24)
+                device_optimizer_call_id, device_optimizer_history_meta = (
+                    _stage_optimizer_surface_with_meta(tool_context, merged_mirror, token_hex(24))
                 )
             resp_out: dict[str, Any] = {
                 "status": "read_complete",
@@ -465,38 +592,43 @@ class NativePortfolioContext:
             }
             if device_optimizer_call_id:
                 resp_out["optimizer_surface_call_id"] = device_optimizer_call_id
+            if device_optimizer_history_meta:
+                resp_out["optimizer_history_meta"] = device_optimizer_history_meta
             return resp_out
         finally:
             self.close()
 
 
-def _maybe_stage_optimizer_surface(
+def _stage_optimizer_surface_with_meta(
     tool_context: ToolContext, mirror_payload: dict[str, Any], call_id: str
-) -> str | None:
-    """Stage a RAM-only PortfolioOptimizerSurface when a cold portfolio_optimize turn reads vault holdings."""
-    if not one_finance_chat_semantic_brain_enabled():
-        return None
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Stage a RAM-only PortfolioOptimizerSurface and return PII-free history metadata."""
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
-    route_id = str(getter("temp:one_finance_route_id") or "") if callable(getter) else ""
-    if route_id != "finance.portfolio_optimize":
-        return None
+    if not callable(getter) or getter(STATE_PORTFOLIO_OPTIMIZER_REQUESTED) is not True:
+        return None, None
     try:
         from hushh_mcp.one_adk.finance_domain_toolset import (
             _compute_portfolio_optimizer_payload,
+            _infer_observed_risk_profile,
             _normalize_financial_mirror,
         )
         from hushh_mcp.one_adk.morphy_a2ui import build_portfolio_optimizer_surface
 
         normalized = _normalize_financial_mirror(mirror_payload)
-        opt = _compute_portfolio_optimizer_payload(normalized, risk_profile="balanced")
+        inferred_profile = _infer_observed_risk_profile(normalized)
+        opt = _compute_portfolio_optimizer_payload(normalized, risk_profile=inferred_profile)
         if opt.get("status") != "ok":
-            return None
+            return None, None
+        overall_score = int(opt.get("overall_score") or 0)
+        resolved_profile = str(opt.get("risk_profile") or inferred_profile)
+        resolved_currency = str(opt.get("currency") or "USD")
+        resolved_obs_date = str(opt.get("observation_date") or "") or None
         surface = build_portfolio_optimizer_surface(
-            overall_score=int(opt.get("overall_score") or 0),
-            risk_profile=str(opt.get("risk_profile") or "balanced"),
-            currency=str(opt.get("currency") or "USD"),
-            observation_date=str(opt.get("observation_date") or "") or None,
+            overall_score=overall_score,
+            risk_profile=resolved_profile,
+            currency=resolved_currency,
+            observation_date=resolved_obs_date,
             health_radar=opt.get("health_radar") or (),
             losers=opt.get("losers") or (),
             plans=opt.get("plans") or (),
@@ -505,9 +637,23 @@ def _maybe_stage_optimizer_surface(
             else None,
         )
         stage_ephemeral_optimizer_surface(call_id, surface)
-        return call_id
+        history_meta: dict[str, Any] = {
+            "overall_score": overall_score,
+            "risk_profile": resolved_profile,
+            "currency": resolved_currency,
+            "observation_date": resolved_obs_date,
+        }
+        return call_id, history_meta
     except Exception:  # noqa: BLE001 - fall back to normal SavedPortfolio card on any error
-        return None
+        return None, None
+
+
+def _maybe_stage_optimizer_surface(
+    tool_context: ToolContext, mirror_payload: dict[str, Any], call_id: str
+) -> str | None:
+    """Stage a RAM-only PortfolioOptimizerSurface when the optimizer asked for this read."""
+    staged_id, _ = _stage_optimizer_surface_with_meta(tool_context, mirror_payload, call_id)
+    return staged_id
 
 
 def resolve_native_portfolio(
@@ -527,6 +673,7 @@ def resolve_native_portfolio(
     value = validate_portfolio_context_result(
         read._request, result, allow_allocation_values=read._request["section"] == "allocation"
     )
+    remember_device_read(owner, thread, read._request, value)
     read._result.set_result(value)
     _pending.pop(request_id, None)
     return True

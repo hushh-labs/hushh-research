@@ -24,8 +24,8 @@ import {
   PreVaultUserStateService,
   type PreVaultUserState,
 } from "@/lib/services/pre-vault-user-state-service";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 
 type Settlement = {

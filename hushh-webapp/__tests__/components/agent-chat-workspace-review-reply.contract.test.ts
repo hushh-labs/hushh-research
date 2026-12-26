@@ -120,3 +120,123 @@ describe("typed reply to a connector review card", () => {
     expect(writer).toContain("setMessages(applyLocationText)");
   });
 });
+
+describe("completion signals", () => {
+  it("clears only the current follow-up's output before failure or cancellation ends streaming", () => {
+    const followUp = source.slice(source.indexOf("const sendFollowUpTurn ="), source.indexOf("const runIntroTurn ="));
+    const reset = source.slice(source.indexOf("const resetResponseOutput ="), source.indexOf("const markResponseOutput ="));
+    expect(reset).toContain("responseOutputRef.current = false");
+    expect(reset).toContain("setHasResponseOutput(false)");
+    expect(reset).not.toMatch(/setMessages|setPending|setActiveToolCalls/);
+    expect(followUp).toContain("chatSessionRef.current.isCurrent(chatEpoch) && streamAbortControllerRef.current === streamAbortController");
+    const callbacks = followUp.slice(followUp.indexOf("onComplete:"));
+    expect(callbacks.slice(0, callbacks.indexOf("onError:"))).not.toContain("resetResponseOutput()");
+    for (const start of ["onError:", "if (streamAbortController.signal.aborted) {", "} catch (error) {"]) {
+      const branch = callbacks.slice(callbacks.indexOf(start));
+      const terminal = branch.slice(0, branch.indexOf("setIsStreaming(false)"));
+      expect(terminal).toContain("resetResponseOutput()");
+    }
+  });
+
+  it("prevents retained partial messages or a late mirror stop from marking the next turn done", () => {
+    expect(source).toContain("const streamingHasOutput = active.isStreaming && active.messages.some(");
+    const stop = source.slice(source.indexOf("const requestStop = async"), source.indexOf("const outcome = liveQueue"));
+    expect(stop).toMatch(/if \(isTurnSessionActive\(\)\)[\s\S]*resetResponseOutput\(\);[\s\S]*isStreaming: false/);
+    const mirror = source.slice(source.indexOf("const stopMirror ="), source.indexOf("stopActiveTurnRef.current = stopMirror;"));
+    const resumed = mirror.slice(mirror.indexOf("await stopMirroredPodTurn"));
+    expect(resumed).toContain("if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;");
+    expect(resumed).toMatch(/resetResponseOutput\(\);[\s\S]*setIsStreaming\(false\)/);
+  });
+
+  it("keeps an inconclusive observation distinct from a new session and active work", () => {
+    const confirmedStart = source.slice(
+      source.indexOf("const isConfirmedStart ="),
+      source.indexOf("const agentFault ="),
+    );
+    expect(confirmedStart).not.toContain('livePresence === "unknown"');
+    const status = source.slice(source.indexOf("const statusText = useMemo"), source.indexOf("const pendingReplyPhase:"));
+    const unknown = status.indexOf('if (appOpening || chatWake.livePresence === "unknown") return wakeStatus');
+    expect(unknown).toBeGreaterThan(status.indexOf("if (isChatLoading || isStreaming)"));
+    expect(unknown).toBeGreaterThan(status.indexOf("if (activeActionRun)"));
+    expect(unknown).toBeGreaterThan(status.indexOf("if (agentFault)"));
+    expect(unknown).toBeLessThan(status.indexOf('return "Ready"'));
+    expect(source).toContain("livePresence: chatWake.livePresence,\n    isStreaming,");
+  });
+});
+
+describe("typed yes on a waiting card", () => {
+  const handler = source.slice(
+    source.indexOf("const answerWaitingCards ="),
+    source.indexOf("const interceptBareReviewReply ="),
+  );
+
+  it("confirms through the same path as the tap", () => {
+    expect(handler).toContain("confirmAppActionCard(appCard)");
+    expect(handler).toContain("enqueueCalendarDirective(directive, token, applicationOwnerId)");
+    const tap = source.slice(source.indexOf('{pendingReview === "app" && pendingAppAction ? ('));
+    expect(tap.slice(0, tap.indexOf("onCancel="))).toContain("await confirmAppActionCard(pending)");
+  });
+
+  it("asks which card with two or more, keeps restricted cards tap only, and repeats the first result", () => {
+    expect(handler).toContain("typedYesDecision(cards, {");
+    expect(handler).toContain('decision.kind === "ask_which"');
+    expect(handler).toContain("typedYesAllowed(");
+    expect(handler).toContain("readVoicePreferences(applicationOwnerId).requireTapConfirmation");
+    expect(handler).toContain("calendarProposalNeedsTap(calendarPayload)");
+    expect(handler).toContain("repeatedConfirmation(last, conversation, Date.now())");
+    // Connector approvals are never confirmed by text; they only count toward "which one".
+    expect(handler).not.toMatch(/confirmMcpCall|setPendingMcpReviews|resume\(/);
+  });
+});
+
+describe("the repeat window for a typed yes", () => {
+  it("ends on every new turn source, chat change, new message and new card", () => {
+    const turn = source.slice(source.indexOf("const runAgentTurn = async ("), source.indexOf("runAgentTurnRef.current = runAgentTurn"));
+    expect(turn.indexOf('noteChatActivity({ kind: "turn" })')).toBeGreaterThan(turn.indexOf("interceptBareReviewReply(text)"));
+    const followUp = source.slice(source.indexOf("const sendFollowUpTurn ="), source.indexOf("const runIntroTurn ="));
+    expect(followUp).toContain('noteChatActivity({ kind: "turn" })');
+    const intro = source.slice(source.indexOf("const runIntroTurn ="));
+    expect(intro.slice(0, 200)).toContain('noteChatActivity({ kind: "turn" })');
+    expect(source).toContain('useEffect(() => { forgetTypedConfirmationOn({ kind: "chat" }); }, [conversationId]);');
+    expect(source).toContain('forgetTypedConfirmationOn({ kind: "message", id: latestChatMessageId })');
+    expect(source).toContain('forgetTypedConfirmationOn({ kind: "card" })');
+  });
+});
+
+describe("the connection card for someone on Hussh", () => {
+  const between = (from: string, to: string) =>
+    source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+
+  it("answers only for people still waiting, through the same function as the tap", () => {
+    const reply = between("const answerWaitingCards =", "const interceptBareReviewReply =");
+    expect(reply).toContain('answerConnectCard(connectCard.pending, connectCard.unanswered, { kind: "declined" })');
+    // A word list can turn a card down, never approve it. One's reading approves, by the tap's own path.
+    expect(reply).not.toContain("sendAllFromConnectCard(");
+    expect(between("const cardForWords = (", "standingAskNoteRef.current =")).toContain("sendAllFromConnectCard(connect.pending,");
+    expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}");
+  });
+
+  it("has one route for a typed answer, with no second listener on a card", () => {
+    expect(source).not.toContain("confirm-active-ask-proposal");
+    const askCard = readFileSync(join(process.cwd(), "components/agent/consent/ask-proposal-card.tsx"), "utf8");
+    expect(askCard).not.toMatch(/window\.addEventListener|CustomEvent/);
+  });
+
+  it("stays only for the owner's own words, and never for a turn the app started", () => {
+    const start = between("const runAgentTurn = async (", "setPendingMcpReviews([]);");
+    expect(start).toContain("if (!plainWords || !connectCardStays()) retireConnectCard();");
+    expect(start).toContain("const plainWords = options.typedAtMs !== undefined");
+    // Only the message box counts, not a suggestion, a quote or text another screen handed over.
+    expect(source).toContain("typedAtMs: options.ownWords ? current.createdAtMs : undefined");
+    expect(source.match(/ownWords: /g)).toHaveLength(2);
+    expect(source).toContain("ownWords: !activeReply && !attachment");
+  });
+
+  it("records a receipt only for a sent request and resumes only a waiting task", () => {
+    const receipt = between("const showConnectReceipt = (", "const answerConnectCard = (");
+    expect(receipt.indexOf("if (!sent.length) return")).toBeLessThan(receipt.indexOf('actionReceipt: "completed"'));
+    const settle = between("const settleConnectCard = (", "const sendFromConnectCard");
+    expect(settle.indexOf("if (!settled) return")).toBeLessThan(settle.indexOf("showConnectReceipt(sent, id.proposalId)"));
+    expect(settle.indexOf("open.card.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
+  });
+});

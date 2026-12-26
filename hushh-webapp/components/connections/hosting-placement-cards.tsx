@@ -8,6 +8,12 @@ import type { HostingChoiceOption } from "@/components/connections/hosting-choic
 import { PodCloudBadge } from "@/components/connections/hussh-pods-cloud-card";
 import { hostedPodProvider } from "@/lib/one/owner-cloud";
 import {
+  AZURE_OWN_CLOUD_NOTE,
+  FIRST_RUN_HOSTED_NOTE,
+  OWN_CLOUD_TRUST_NOTE,
+  PRIVATE_SANDBOX_TRUST_NOTE,
+} from "@/lib/one/private-sandbox-copy";
+import {
   DedicatedHostingRowIcon,
   OwnCloudRowIcon,
   PauseRowIcon,
@@ -38,33 +44,40 @@ function isSandboxChoiceEnabled(): boolean {
   return explicit !== "0" && explicit !== "false";
 }
 
-/** Private Pod tier cards: Hussh Confidential Sandbox and Bring Your Own Cloud. */
+/** Private Pod tier cards: Hussh Private Sandbox and Bring Your Own Cloud. */
 export function hostingOptionsFor({
   azureSelectable,
   hostedUnderMaintenance,
   ownCloudAvailable,
+  ownCloudComingSoon = false,
   pooledSandboxAvailable = isSandboxChoiceEnabled(),
+  firstRun = false,
 }: {
   azureSelectable: boolean;
   hostedUnderMaintenance: boolean;
   ownCloudAvailable: boolean;
+  /** This build has not opened Bring your own cloud yet; the card stays, disabled. */
+  ownCloudComingSoon?: boolean;
   pooledSandboxAvailable?: boolean;
+  /** First-run setup describes the hosted tier in plain words (UAT-04). */
+  firstRun?: boolean;
 }): HostingChoiceOption[] {
+  const ownSelectable = ownCloudAvailable && !ownCloudComingSoon;
   const ownOption: HostingChoiceOption = {
     value: "own",
     icon: OwnCloudRowIcon,
     title: "Bring your own cloud",
     description: azureSelectable
-      ? "Your agent runs in your own Google Cloud Platform or Microsoft Azure account. You own it and pay for it."
-      : "Your agent runs in your own Google Cloud Platform account. You own it and pay for it.",
-    supporting: !ownCloudAvailable ? "Cloud setup is unavailable in this environment." : (
+      ? `Runs in your own Google Cloud or Microsoft Azure account, which you pay for. ${OWN_CLOUD_TRUST_NOTE} ${AZURE_OWN_CLOUD_NOTE}`
+      : `Runs in your own Google Cloud account, which you pay for. ${OWN_CLOUD_TRUST_NOTE}`,
+    supporting: ownCloudComingSoon ? "Coming soon" : !ownCloudAvailable ? "Cloud setup is unavailable in this environment." : (
       <>
         <GoogleCloudLogo decorative className="h-4" />
         {azureSelectable ? <MicrosoftAzureLogo decorative className="h-4 w-4" /> : null}
       </>
     ),
-    supportingDecorative: ownCloudAvailable,
-    unavailable: !ownCloudAvailable,
+    supportingDecorative: ownSelectable,
+    unavailable: !ownSelectable,
     testId: "cloud-tier-own",
   };
 
@@ -73,8 +86,8 @@ export function hostingOptionsFor({
       {
         value: "hosted",
         icon: DedicatedHostingRowIcon,
-        title: "Hussh Confidential Sandbox",
-        description: "Isolated Confidential Sandbox managed by Hussh on Google Cloud.",
+        title: "Hussh Private Sandbox",
+        description: firstRun ? FIRST_RUN_HOSTED_NOTE : PRIVATE_SANDBOX_TRUST_NOTE,
         supporting: <GoogleCloudLogo decorative className="h-4 w-auto" />,
         supportingDecorative: true,
         unavailable: false,
@@ -136,7 +149,7 @@ export function ConsentPendingCard({
         {showSandboxFallback && onChooseSandbox ? (
           <button type="button" className={ACTION} disabled={busy} onClick={onChooseSandbox}
             data-testid="hosting-consent-choose-sandbox">
-            Use Hussh Confidential Sandbox instead
+            Use Hussh Private Sandbox instead
           </button>
         ) : null}
       </div>

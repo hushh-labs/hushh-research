@@ -30,6 +30,7 @@ from hushh_mcp.services.gmail_receipts_service import (
     GmailReceiptsService,
     get_gmail_receipts_service,
 )
+from hushh_mcp.services.pod_connector_credentials import read_login
 
 MailboxAction = Literal["archive", "add_label", "remove_label", "mark_read", "mark_unread", "trash"]
 logger = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
         row = await asyncio.to_thread(self._gmail._fetch_connection_row, user_id=user_id)
         if not row or self._gmail._derive_connection_state(row) != "connected":
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
-        if not self._gmail.modify_permission_granted(row):
+        if not await read_login(self._gmail.modify_permission_granted, row):
             raise _error(
                 "GMAIL_MODIFY_PERMISSION_REQUIRED", "Allow Gmail changes before organizing mail."
             )

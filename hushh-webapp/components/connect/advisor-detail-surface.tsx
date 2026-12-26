@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   AdvisorDirectoryService,
   type AdvisorCard,

@@ -21,7 +21,7 @@ flowchart TB
   subgraph Control["Control plane"]
     gate["Identity, consent and placement"]
   end
-  subgraph Private["Private Pod · Confidential Sandbox or owner cloud"]
+  subgraph Private["Private Pod · Private Sandbox or owner cloud"]
     admit["Check owner, grant and active session"]
     wake["Approved schedule and execution lease"]
     one["One · Google ADK"]
@@ -53,7 +53,7 @@ The arrows show who makes each decision. Network relays can carry the connection
 | Situation | What the owner should see |
 | --- | --- |
 | Opening history | A local view where available. Opening a pane should not start a model or mutate a grant. Locking the vault removes protected views. |
-| Asking One | Eligible owners use Confidential Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
+| Asking One | Eligible owners use Private Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
 | Using a linked account | Distinguish connected, authorized, readable, empty and temporarily unavailable. A failed read cannot establish that permission is missing. |
 | Switching tabs or devices | Attach to the existing run when available. After worker loss, recover the last supported outcome or explain what is unknown. |
 | Working in the background | An approved schedule has its own authority and deadline. Leaving a chat open does not create one. |
@@ -148,10 +148,10 @@ The [chat playbook](../../../consent-protocol/hushh_mcp/agents/one/skills/chat-m
 | --- | --- |
 | Identify a thread | Resolve the exact ID and encrypted role. A secondary chat named One stays secondary. Missing or conflicting roles block changes. |
 | Open or create | Wait for owner confirmation. Verify the selected history before reporting a switch. A new draft acquires a saved title only after its first successful reply. |
-| Rename | Use the server receipt once and refresh by ID. A previous title alone cannot authorize undo. |
+| Rename | Use the server receipt once and refresh by ID. Undo sends the matching server title revision once. The server rejects stale revisions, protected chats and other owners. A previous title alone cannot authorize undo. |
 | Discover | Search and list use the same visible history as inspection, including inferred titles. A result allows one inspection of a returned chat. It cannot authorize a write. |
 | Inspect | A typed pod turn can inspect a different owned chat. Return activity or up to six attributed excerpts. Exclude consent-linked turns. Treat excerpts as data and block follow-up actions. Inactivity alone proves no outcome. |
-| Delegate | Inspection grants no authority to send. Keep cross-chat dispatch unavailable until task scope, child authority, cancellation and completion can be verified independently. |
+| Delegate | Inspection grants no authority to send. On an enabled Pod, review the target, instructions and scope in Chat tasks. Confirm one isolated child with at most six excerpts. It can answer or suggest a note or personal task. Each write requires a separate owner review and persisted readback. A dispatch is pending until a verified result arrives. |
 
 For Goals, compare a cold rebuild with a verified checkpoint plus the new log records. Count decryptions and test a concurrent clear, a delayed older save and an owner change. Check that a warm save validates the current policy. For sandbox startup, match the activation receipt to the assigned owner, lease and key before caching a route. Measure admission, first visible reply and first durable write separately.
 
@@ -159,6 +159,9 @@ For Goals, compare a cold rebuild with a verified checkpoint plus the new log re
 
 - The app can be opening before a pod exists. Show the app title first. In Chat, distinguish a pending connection check from a reported wake or provisioning step. Keep the composer available. A fast check should finish inside the existing 200 ms reveal window without flashing a label.
 - Measure `hushh:wake:{mount|foreground|interaction}:verdict` for a completed physical probe. Coalesced callers share the measurement. This browser-local duration ends at the wake reply. Measure the first usable response separately. Report errors and missing observations alongside successful timings.
+- When a pod stops (deploy, scale-down or Spot preemption), new turns get the busy refusal and each open turn ends with the retryable `SERVER_RESTARTING` error before its run is cancelled. The app resends a native turn once only when no tool had started; otherwise Retry checks history first. The edge logs a chat stream with no terminal event as `outcome=unterminated`. See the [drain test](../../../consent-protocol/tests/test_pod_agent_chat_runs.py).
+- Revoking a device ends the work it started; other devices keep going. List new long-running work under its device with [`ends_on_revoke`](../../../consent-protocol/hushh_mcp/services/pod_subject_work.py). If that end is dropped or ignored, `RevokedDevicePlugin` still refuses the next tool, in helpers too. A new runner gets that check from [`product_activity_plugins`](../../../consent-protocol/hushh_mcp/hushh_adk/product_activity.py).
+- Stop cannot recall a step that already left. Its reply then carries `stepMayHaveFinished`, and the app says so.
 - End the text cursor at AG-UI `TEXT_MESSAGE_END` or a settled native message. A later text segment may resume writing. A card without text replaces the pending dots. Preserve actual tool activity, Stop, pending owner review and the terminal receipt gate.
 - Exercise [delayed replies and startup](../../../hushh-webapp/e2e/agent-new-chat.layout.spec.ts) with Chromium and WebKit. Verify brief, cold and interrupted returns with the [wake hook](../../../hushh-webapp/lib/feed/__tests__/use-proactive-agent-wake.test.ts). Confirm on hardware before reporting native timing.
 
@@ -220,7 +223,7 @@ For transcript reviews, count visible rows, action promises, matching enabled co
 <details>
 <summary><strong>Runtime invariants and checks</strong></summary>
 
-- For the 4-tier progressive ADK prompt and A2UI contract, keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), and keep live Core Files in the uncached Tier 3 tail.
+- For the 4-tier progressive ADK prompt and A2UI contract, keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), keep live Core Files in the uncached Tier 3 tail, and declare root tools as a core set plus families that join from session state through `load_tools` or prior use (`one_adk/tool_scoping.py`).
 - Preserve invocation-local external-read barriers and 6-surface background tool quarantine when adding or modifying specialist tools.
 - For offline scheduled Goals, keep `consent-protocol/hushh_mcp/services/pod_wake_coalescer.py` (`scheduled_goal` surface) and `consent-protocol/hushh_mcp/services/pod_scheduled_runtime.py` aligned so scheduled Goals run under DEK-sealed `pod_mode()` custody without Hub or disk plaintext.
 - Run affected ADK/orchestration pytest suites and `mypy --config-file pyproject.toml --ignore-missing-imports`.

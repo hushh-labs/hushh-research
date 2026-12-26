@@ -1,3 +1,5 @@
+"use client";
+
 import {
   AppPageContentRegion,
   AppPageHeaderRegion,
@@ -6,6 +8,8 @@ import {
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { SurfaceInset, SurfaceStack } from "@/components/app-ui/surfaces";
 import { Skeleton } from "@/components/ui/skeleton";
+import { MailHero } from "./mail-hero";
+import { MailInboxLoading } from "./mail-inbox-frame";
 import mailStyles from "./mail-workspace.module.css";
 
 /**
@@ -19,18 +23,42 @@ export function GmailWorkspaceSkeleton({
   /** Match the workspace it stands in for; see GmailReceiptsPage. */
   titleVisuallyHidden?: boolean;
 } = {}) {
+  // The workspace can render its tabs and banner before the vault is readable.
+  // Never guess a mailbox count, scan state or first connection here.
+  if (titleVisuallyHidden) {
+    return (
+      <AppPageShell
+        as="div"
+        width="agent"
+        data-one-type-scale="16-14-12"
+        className={mailStyles.typography}
+        aria-busy="true"
+        aria-label="Checking your Gmail status"
+      >
+        <AppPageHeaderRegion>
+          <PageHeader title="Gmail" titleVisuallyHidden titleRole="agent" />
+        </AppPageHeaderRegion>
+        <AppPageContentRegion>
+          <div className={mailStyles.places} inert>
+            <MailInboxLoading place="overview" onPlace={() => undefined} />
+            <MailHero variant="overview"><h2>Your mail</h2></MailHero>
+          </div>
+        </AppPageContentRegion>
+      </AppPageShell>
+    );
+  }
   return (
     <AppPageShell
       as="div"
       width="reading"
-      className={`${mailStyles.typography} ${titleVisuallyHidden ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.25rem)] sm:pb-10 md:pb-8`}
+      data-one-type-scale="16-14-12"
+      className={`${mailStyles.typography} ${mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.25rem)] sm:pb-10 md:pb-8`}
       aria-busy="true"
       aria-label="Checking your Gmail status"
     >
       <AppPageHeaderRegion>
         <PageHeader
           title="Gmail"
-          titleVisuallyHidden={titleVisuallyHidden}
           description="Checking your Gmail status"
           actions={<Skeleton className="h-10 w-36" />}
         />
@@ -42,7 +70,7 @@ export function GmailWorkspaceSkeleton({
             <p className={`${mailStyles.sourceGroup} text-muted-foreground`}>
               Gmail
             </p>
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">
+            <h2 className="text-one-heading font-semibold tracking-tight text-foreground" data-one-type-role="heading">
               Checking your Gmail status
             </h2>
             <p className={`${mailStyles.support} text-muted-foreground`}>

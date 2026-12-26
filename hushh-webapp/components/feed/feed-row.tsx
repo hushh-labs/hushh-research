@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
-import { FeedRowMetadata, FeedRowTimestamp } from "./feed-row-metadata";
+import { FeedRowTimestamp } from "./feed-row-metadata";
 import type { FeedItem } from "@/lib/services/feed-service";
 
 const SWIPE_LIMIT_PX = 132;
@@ -70,16 +70,21 @@ export const FeedRow = memo(function FeedRow({
   openable?: boolean;
 }) {
   const presentation = presentFeedItem(item);
+  const sourceLabel = presentation.domainLabel === "Circle chat" ? "Circle chat" : feedScopeLabel(feedItemScope(item));
+  const hasDescription = Boolean(presentation.description);
+  const hasMetaLine = Boolean(sourceLabel || hasDescription);
   const read = unread === undefined ? item.read : !unread;
   const hasRoute = openable || Boolean(presentation.href);
   const canRemove = Boolean(onRemove);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  // Defer the dialog tree until first use. Keep it mounted on close for
+  // its exit animation and focus restoration.
+  const [confirmOpen, setConfirmOpen] = useState<boolean | null>(null);
   const [mutating, setMutating] = useState(false);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const surfaceRef = useRef<HTMLButtonElement | null>(null);
   const paintedSurfaceRef = useRef<HTMLDivElement | null>(null);
-  const keepRevealRef = useRef<HTMLDivElement | null>(null);
-  const removeRevealRef = useRef<HTMLDivElement | null>(null);
+  const [swiping, setSwiping] = useState(false);
+  const swipingRef = useRef(false);
   const gestureRef = useRef<Gesture | null>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClickRef = useRef(false);
@@ -97,28 +102,26 @@ export const FeedRow = memo(function FeedRow({
 
   useEffect(() => () => {
     if (holdTimerRef.current !== null) clearTimeout(holdTimerRef.current);
+    // React Activity can hide the pane before pointerup or pointercancel.
+    gestureRef.current = null;
   }, []);
 
-  const paintSwipe = (offset: number) => {
-    const surface = paintedSurfaceRef.current;
-    if (surface) surface.style.transform = `translate3d(${offset}px,0,0)`;
-    if (removeRevealRef.current) {
-      removeRevealRef.current.style.opacity = String(
-        Math.max(0, Math.min(1, (offset * removeSign) / SWIPE_COMMIT_PX)),
-      );
-    }
-    if (keepRevealRef.current) {
-      keepRevealRef.current.style.opacity = String(
-        Math.max(0, Math.min(1, (-offset * removeSign) / SWIPE_COMMIT_PX)),
-      );
-    }
+  const paintSwipe = (offset: number | null) => {
+    const active = offset !== null;
+    if (active) rowRef.current?.style.setProperty("--feed-swipe-x", String(offset));
+    if (active === swipingRef.current) return;
+    swipingRef.current = active;
+    if (!active) rowRef.current?.style.removeProperty("--feed-swipe-x");
+    // Mount the reveals and translate the surface together. Subsequent moves
+    // only update their shared offset, without rendering on every pointer event.
+    setSwiping(active);
   };
 
   const resetGesture = () => {
     clearHold();
     gestureRef.current = null;
     if (paintedSurfaceRef.current) paintedSurfaceRef.current.style.transition = "";
-    paintSwipe(0);
+    paintSwipe(null);
   };
 
   const runRemove = async () => {
@@ -149,7 +152,7 @@ export const FeedRow = memo(function FeedRow({
       timer = undefined;
       offset = 0;
       if (paintedSurfaceRef.current) paintedSurfaceRef.current.style.transition = "";
-      wheelActionsRef.current.paint(0);
+      wheelActionsRef.current.paint(null);
     };
     cancelWheelRef.current = cancel;
     const onWheel = (event: WheelEvent) => {
@@ -267,23 +270,21 @@ export const FeedRow = memo(function FeedRow({
       data-swipe-direction={removeDirection}
       className="group/feed-row relative isolate overflow-hidden bg-transparent after:pointer-events-none after:absolute after:bottom-0 after:left-11 after:right-0 after:h-px after:bg-[color:var(--app-separator)] after:content-[''] last:after:hidden"
     >
-      {canRemove ? (
+      {canRemove && swiping ? (
         <>
           <div
-            ref={keepRevealRef}
             data-slot="feed-swipe-keep"
             aria-hidden="true"
-            style={{ opacity: 0 }}
+            style={{ opacity: `calc(var(--feed-swipe-x, 0) / ${-removeSign * SWIPE_COMMIT_PX})` }}
             className={`pointer-events-none absolute inset-0 flex items-center gap-2 bg-[color:var(--app-accent-tint)] px-[18px] text-xs font-semibold text-[color:var(--app-accent)] ${removeDirection === "left" ? "justify-start" : "justify-end"}`}
           >
             <svg viewBox="0 0 24 24" className="size-[17px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>
             Keep
           </div>
           <div
-            ref={removeRevealRef}
             data-slot="feed-swipe-remove"
             aria-hidden="true"
-            style={{ opacity: 0 }}
+            style={{ opacity: `calc(var(--feed-swipe-x, 0) / ${removeSign * SWIPE_COMMIT_PX})` }}
             className={`pointer-events-none absolute inset-0 flex items-center gap-2 bg-[color:var(--app-destructive-tint)] px-[18px] text-xs font-semibold text-[color:var(--app-destructive)] ${removeDirection === "left" ? "justify-end" : "justify-start"}`}
           >
             Remove
@@ -322,8 +323,8 @@ export const FeedRow = memo(function FeedRow({
           event.preventDefault();
           setConfirmOpen(true);
         }}
-        style={{ transform: "translate3d(0px,0,0)" }}
-        className={`relative z-[1] grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 border-0 bg-[color:var(--app-card-surface-default-solid)] px-3 py-2.5 text-left text-[color:var(--app-label)] outline-none transition-transform duration-300 ease-[cubic-bezier(.2,.9,.2,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] data-[disabled=false]:cursor-pointer [&:not([data-disabled])]:hover:bg-[color:var(--app-accent-tint)] data-[disabled=true]:cursor-default motion-reduce:transition-none max-[360px]:gap-x-[7px] max-[360px]:px-[9px] ${canRemove ? "touch-pan-y" : ""}`}
+        style={{ transform: swiping ? "translate3d(calc(var(--feed-swipe-x, 0) * 1px),0,0)" : "translateX(0)" }}
+        className={`relative z-[1] grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 border-0 bg-[color:var(--app-card-surface-default-solid)] px-3 py-2 text-left text-[color:var(--app-label)] outline-none transition-transform duration-300 ease-[cubic-bezier(.2,.9,.2,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] data-[disabled=false]:cursor-pointer [&:not([data-disabled])]:hover:bg-[color:var(--app-accent-tint)] data-[disabled=true]:cursor-default motion-reduce:transition-none max-[360px]:gap-x-[7px] max-[360px]:px-[9px] ${canRemove ? "touch-pan-y" : ""}`}
       >
         <span className="grid w-[30px] place-items-center">
           {presentation.person && presentation.domainLabel !== "Location" ? (
@@ -337,8 +338,22 @@ export const FeedRow = memo(function FeedRow({
             <FeedEntityIcon icon={presentation.icon} symbol={presentation.symbol} />
           )}
         </span>
-        <FeedRowMetadata source={presentation.domainLabel === "Circle chat" ? "Circle chat" : feedScopeLabel(feedItemScope(item))} title={<span data-slot="settings-row-title" data-profile-role="name" data-feed-unread={!read ? "true" : undefined} className="inline break-words">{!read ? <span className="sr-only">Unread: </span> : null}{presentation.label}</span>}
-          description={presentation.description} descriptionId={descriptionId} />
+        <span data-slot="feed-inline-copy" className="flex min-w-0 items-start gap-1.5 whitespace-normal">
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+            <span data-slot="settings-row-title" data-profile-role="name" data-feed-unread={!read ? "true" : undefined} className="block leading-snug break-words [overflow-wrap:anywhere]">{!read ? <span className="sr-only">Unread: </span> : null}{presentation.label}</span>
+            {hasMetaLine ? (
+              <span className="mt-0.5 block text-one-caption leading-snug text-[color:var(--app-secondary-label)]">
+                {sourceLabel ? <span data-slot="feed-source-label" className="font-medium text-[color:var(--app-secondary-label)]">{sourceLabel}</span> : null}
+                {sourceLabel && hasDescription ? <span aria-hidden="true"> · </span> : null}
+                {hasDescription ? (
+                  <span id={descriptionId} data-slot="feed-event-description" data-profile-role="description">
+                    {presentation.description}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </span>
+        </span>
         <span className="flex shrink-0 items-center gap-1">
           {!read ? <span data-slot="feed-unread-marker" data-state="unread" aria-hidden="true" className="size-1.5 rounded-full bg-[color:var(--app-accent)]" /> : null}
           <FeedRowTimestamp timestamp={item.created_at} />
@@ -348,7 +363,7 @@ export const FeedRow = memo(function FeedRow({
         </span>
       </PersonSelectionSurface>
       {canRemove ? <span id={hintId} className="sr-only">Swipe {removeDirection} to remove, swipe {removeDirection === "left" ? "right" : "left"} to keep, or press and hold to confirm removal.</span> : null}
-      {canRemove ? (
+      {canRemove && confirmOpen !== null ? (
         <AlertDialog open={confirmOpen} onOpenChange={(open) => {
           setConfirmOpen(open);
           if (!open) suppressClickRef.current = false;

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
-import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
+import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import type { AttentionItem, BriefEvidence, MailBrief, MailOrigin, UpdateItem } from "@/lib/mail/mail-brief-client";
 import { mergeAttention, mergeBriefs, mergeReminderRows, mergeUpdates } from "@/lib/mail/mail-all-mail";
 import {
@@ -22,68 +22,49 @@ import {
   type ReminderRow,
 } from "@/lib/mail/mail-reminder-model";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
-import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { usePrivateMailSession, type LaneError } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
+import { keepDraftOnCard, recordSentOnCard, removeDraftFromCard, trackedFor } from "@/lib/mail/mail-card-record";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
+import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
+import { MailUnreadNotice } from "@/components/gmail/mail-unread-notice";
+import { MailThread } from "./mail-thread";
+import { MailComposer, type MailComposerRequest } from "./mail-composer";
+import { MailTrackDialog } from "./mail-track-dialog";
 import type { DraftRequest } from "./mail-brief";
+import { emailDays, type FollowupsBoard } from "./mail-followups-board";
+import { MailFollowupsScreen } from "./mail-followups-screen";
 import { MailBriefPanel } from "./mail-brief-panel";
-import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
-import { MailScanWindowChoice } from "./mail-scan-window";
+import type { UpdateActions } from "./mail-updates";
+import { MailWhySheet, threadTarget, type WhyTarget } from "./mail-brief-why";
 import { MailMailboxStatus } from "./mail-mailbox-status";
 import type { CardActions } from "./mail-card-menu";
 import type { ReminderActions } from "./mail-reminders";
 
-/** What a draft needs: the message it is written on, and what the owner is asking for. */
-export type PrivateDraftRequest = {
-  /** The mailbox the message belongs to. In All Mail the screen moves to it before the draft opens. */
-  account?: string;
-  sourceId: string;
-  title: string;
-  expectation: string;
-  /** What One already worked out about this conversation, so the reply is written from it. */
-  obligations: DraftObligation[];
-  /** The card's own verified finding, so recording the follow-up never needs a model. */
-  known?: KnownPromise;
-};
-
 type Mailbox = MailOrigin;
+type CardMessage = { box: Mailbox; evidence: BriefEvidence; title: string; scope: string };
 /** One mailbox as this screen shows it: its brief, and whether that is being refreshed or could not be read. */
-type Lane = { mailbox: PrivateMailAccount; box: Mailbox; brief?: MailBrief; updating: boolean; error: boolean };
+type Lane = { mailbox: PrivateMailAccount; box: Mailbox; brief?: MailBrief; updating: boolean; error: LaneError };
 
 const boxOf = (mailbox: PrivateMailAccount): Mailbox => ({ account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email ?? "" });
 const placeOf = (box: Mailbox) => ({ account: box.account, connection: box.connection });
 const sameBox = (a: Mailbox, b: Mailbox) => a.account === b.account && a.connection === b.connection;
-
-const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
-/** Pauses between tries when the private agent drops a read; the owner sees none of them. */
-const READ_RETRY_MS = [700, 1_600] as const;
-
-/** Tries a read again a couple of times before it counts as failed. */
-async function withRetry<T>(run: () => Promise<T>, signal: AbortSignal, tries: number = READ_RETRY_MS.length): Promise<T> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await run();
-    } catch (error) {
-      const pause = READ_RETRY_MS[attempt];
-      if (aborted(error) || signal.aborted || attempt >= tries || pause === undefined) throw error;
-      await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(resolve, pause);
-        signal.addEventListener("abort", () => { window.clearTimeout(timer); resolve(); }, { once: true });
-      });
-      signal.throwIfAborted();
-    }
-  }
-}
 
 function briefPart(session: NonNullable<ReturnType<typeof usePrivateMailSession>>): BriefPart<MailBrief> {
   const data = session.brief ?? null;
   return {
     status: data ? "ready" : session.briefError ? "error" : "loading",
     data,
-    error: session.briefError ? new MailOverviewError("retryable") : null,
+    error: session.briefError ? new MailOverviewError(session.briefError === "no_credit" ? "no_credit" : "retryable") : null,
     refreshing: Boolean(data && session.briefUpdating),
     fetchedAt: data ? Date.parse(data.generatedAt) || 0 : 0,
   };
@@ -106,7 +87,7 @@ function sourceEvidence(row: ReminderRow): BriefEvidence | null {
 }
 
 /**
- * The private mailbox's Overview: Needs your attention, Reminders and Recent updates, filled from this one
+ * The private mailbox's Overview: Needs your attention, Follow-ups, Reminders and Recent updates, filled from this one
  * mailbox on the owner's private runtime, and nothing else. Reading, searching and opening mail
  * stay available to what needs them (a card's evidence, Track a conversation); they are no longer
  * a list on this screen. A section that cannot be filled says why; none is shown as empty when it
@@ -114,16 +95,12 @@ function sourceEvidence(row: ReminderRow): BriefEvidence | null {
  */
 export function PrivateMailOverview({
   mailbox,
-  onDraft,
-  onOpenFollowups,
-  onOpenReceipt,
+  view,
   onReconnect,
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
-  onDraft: (request: PrivateDraftRequest) => void;
-  onOpenFollowups: () => void;
-  onOpenReceipt: (findingId: string) => void;
+  view?: ComponentProps<typeof MailBriefPanel>["view"];
   onReconnect: () => void;
   onUnlock: () => void;
 }) {
@@ -133,6 +110,9 @@ export function PrivateMailOverview({
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
   );
   const [why, setWhy] = useState<WhyTarget | null>(null);
+  const [request, setRequest] = useState<MailComposerRequest | null>(null);
+  /** Any email in an open conversation can be answered. It opens empty, over the conversation. */
+  const reply = (from: Mailbox) => (source: string) => setRequest({ kind: "reply", box: from, source, subject: "", to: null });
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const persistence = useMemo(
@@ -214,18 +194,82 @@ export function PrivateMailOverview({
           read.map((lane) => ({ origin: lane.box, brief: lane.brief! })),
           cards ?? [],
           mergeUpdates(read.map((lane) => ({ origin: lane.box, items: lane.brief!.updates }))),
+          read.length !== lanes.length || lanes.some(lane => lane.error),
         )
       : null;
     const failed = lanes.length > 0 && lanes.every((lane) => lane.error);
+    const noCredit = lanes.some((lane) => lane.error === "no_credit");
     return {
       status: data ? "ready" : failed ? "error" : "loading",
       data,
-      error: !data && failed ? new MailOverviewError("retryable") : null,
+      error: noCredit ? new MailOverviewError("no_credit") : !data && failed ? new MailOverviewError("retryable") : null,
       refreshing: Boolean(data && lanes.some((lane) => lane.updating)),
       fetchedAt: data ? Date.parse(data.generatedAt) || 0 : 0,
     };
   }, [session, viewAll, lanes, cards]);
+  // Until the owner's own choices are read, a card they put away would show for a moment and then pull the others up.
+  const deciding = Boolean(persistence && brief?.data && session?.decisionsReady === false && !session.decisionsFailed);
   const retry = session?.retryBrief;
+  const scope = JSON.stringify([userId, box.account, box.connection, viewAll]);
+  const liveScope = useRef<string | null>(scope);
+  useEffect(() => {
+    liveScope.current = scope;
+    return () => { liveScope.current = null; };
+  }, [scope]);
+  const [trackTarget, setTrackTarget] = useState<CardMessage | null>(null);
+  const [savedTasks, setSavedTasks] = useState<readonly TodoItem[]>([]);
+  useEffect(() => {
+    let active = true;
+    setSavedTasks([]);
+    void session?.savedTasks?.then(
+      (value) => { if (active) setSavedTasks(value.tasks); },
+      () => undefined,
+    );
+    return () => { active = false; };
+  }, [session?.savedTasks]);
+  const [deleteTarget, setDeleteTarget] = useState<CardMessage | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteFlight = useRef(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [trashBlocked, setTrashBlocked] = useState(new Set<string>());
+
+  const cardMessage = useCallback((card: AttentionItem): CardMessage | null => {
+    const origin = card.origin ?? (viewAll ? null : box);
+    const evidence = card.evidence.find((row) => row.sourceId === card.action.sourceId);
+    if (!origin || !evidence || !lanes.some((lane) => sameBox(lane.box, origin))) return null;
+    return { box: origin, evidence, title: card.title, scope };
+  }, [box, lanes, scope, viewAll]);
+
+  async function moveToTrash() {
+    const target = deleteTarget;
+    if (!target || !persistence || target.scope !== scope || deleteFlight.current) return;
+    const source = target.evidence.sourceId;
+    if (trashBlocked.has(source)) return;
+    const epoch = snapshotVaultSessionEpoch();
+    const current = () => liveScope.current === target.scope && isVaultSessionEpochCurrent(epoch);
+    deleteFlight.current = true;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await EmailDeliveryService.trashOverviewMessage({
+        userId: persistence.userId, ...placeOf(target.box), source, isCurrent: current,
+      });
+      if (current()) {
+        setTrashBlocked(previous => new Set(previous).add(source));
+        setDeleteTarget(null);
+        retry?.();
+      }
+    } catch (failure) {
+      if (!current()) return;
+      if (failure instanceof EmailDeliveryError && failure.code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN") {
+        setTrashBlocked(previous => new Set(previous).add(source));
+      }
+      setDeleteError(failure instanceof EmailDeliveryError ? failure.message : "Couldn’t review this message. Try again.");
+    } finally {
+      deleteFlight.current = false;
+      setDeleteBusy(false);
+    }
+  }
 
   // Every decision is one Task; saving it is the whole effect. None of them touches an email.
   const decide = useCallback(
@@ -269,6 +313,19 @@ export function PrivateMailOverview({
           notes: row.reason,
           status: "deleted",
         }),
+      // The time it had, when that is still ahead. A plain suggestion only needs its marker lifted.
+      restore: (row) => {
+        const again = row.remindAt && row.remindAt.getTime() > Date.now() ? row.remindAt : null;
+        return decide({
+          meta: metaOf(row.origin, "reminder", row.key, "set", row.date, row.source, row.manual),
+          title: row.title,
+          date: row.date,
+          time: row.task?.time,
+          notes: row.reason,
+          ...(again ? { remindAt: reminderInstant(again) } : {}),
+          status: again || row.manual ? "pending" : "deleted",
+        });
+      },
       add: ({ title, day, time }) => {
         const when = localInstant(day, time);
         if (!when || when.getTime() <= Date.now()) return Promise.reject(new Error("Choose a time that has not passed."));
@@ -283,23 +340,25 @@ export function PrivateMailOverview({
       },
       openEmail: (row) => {
         const evidence = sourceEvidence(row);
-        if (evidence) setWhy({ title: row.title, reason: row.reason ?? undefined, evidence: [evidence], openFirst: true });
+        if (evidence) setWhy(threadTarget(row.title, evidence));
       },
     }),
     [decide, metaOf],
   );
   // Removing a Recent update only hides it. It never touches the email, and it returns if the same notice comes again.
-  const updateActions = useMemo(
-    () => ({
-      remove: (update: UpdateItem) =>
-        decide({
-          meta: metaOf(update.origin, "update", update.id, "dismissed", updateStamp(update), update.evidence[0]?.sourceId ?? null),
-          title: update.title,
-          status: "deleted",
-        }),
-    }),
-    [decide, metaOf],
-  );
+  // Bringing it back replaces that marker with one that hides nothing. Many are one save.
+  const updateActions = useMemo<UpdateActions<UpdateItem>>(() => {
+    const mark = (state: MailReminder["state"]) => async (items: UpdateItem[]) => {
+      if (!persistence) throw new Error("Unlock your vault to save this.");
+      const result = await TodoListPkmService.decideMailItems(persistence, items.map((update) => ({
+        meta: metaOf(update.origin, "update", update.id, state, updateStamp(update), update.evidence[0]?.sourceId ?? null),
+        title: update.title,
+        status: "deleted" as const,
+      })));
+      if (!result.success) throw new Error("That did not save. Try again.");
+    };
+    return { remove: mark("dismissed"), restore: mark("set") };
+  }, [persistence, metaOf]);
   const cardActions = useMemo<CardActions>(
     () => ({
       snooze: (card, when) =>
@@ -315,6 +374,12 @@ export function PrivateMailOverview({
           title: card.title,
           status: "deleted",
         }),
+      restore: (card) =>
+        decide({
+          meta: metaOf(card.origin, "attention", card.id, "set", cardStamp(card), card.action.sourceId),
+          title: card.title,
+          status: "deleted",
+        }),
       remindDue: (card, when) =>
         decide({
           meta: metaOf(card.origin, "reminder", `${CARD_DUE_ITEM}${card.id}`, "set", card.due?.date ?? null, card.action.sourceId, true),
@@ -324,12 +389,27 @@ export function PrivateMailOverview({
           remindAt: reminderInstant(when),
           status: "pending",
         }),
+      track: (card) => {
+        const message = cardMessage(card);
+        if (!message) return;
+        if (!persistence) { onUnlock(); return; }
+        setTrackTarget(message);
+      },
+      deleteEmail: (card) => {
+        const message = cardMessage(card);
+        if (!message) return;
+        if (!persistence) { onUnlock(); return; }
+        setDeleteError(trashBlocked.has(message.evidence.sourceId)
+          ? "Check Gmail for the result before trying this change again."
+          : "");
+        setDeleteTarget(message);
+      },
       openEmail: (card: AttentionItem) => {
         const source = card.evidence.find((row) => row.sourceId === card.action.sourceId);
-        setWhy(source ? { title: card.title, evidence: [source], openFirst: true } : { title: card.title, evidence: card.evidence });
+        setWhy(source ? threadTarget(card.title, source) : { title: card.title, evidence: card.evidence });
       },
     }),
-    [decide, metaOf],
+    [cardMessage, decide, metaOf, onUnlock, persistence, trashBlocked],
   );
 
   // A decision stays true to the mail: a snooze whose conversation moved on is lifted, and a reminder
@@ -339,7 +419,7 @@ export function PrivateMailOverview({
   const settled = useMemo(
     () =>
       lanes.flatMap((lane) =>
-        lane.brief && !lane.updating && !lane.error && !lane.brief.scanInProgress && !lane.brief.incomplete?.length && !lane.brief.window?.needed
+        lane.brief && !lane.updating && !lane.error && !lane.brief.scanInProgress && !lane.brief.incomplete?.length
           ? [{ box: lane.box, brief: lane.brief }]
           : [],
       ),
@@ -396,67 +476,10 @@ export function PrivateMailOverview({
     };
   }, [settled, decided, persistence, decide]);
 
-  // An email opens from its own text, which never needs the model; the summary is asked for
-  // beside it. Both are remembered while the Overview is open, so a second look is instant.
-  const remembered = useRef(new Map<string, { message?: OpenedOverviewMessage; summary?: string }>());
-  // Remembered by mailbox and message, so a message id is never read as another mailbox's.
-  const memoryKey = (from: Mailbox, sourceId: string) => `${from.account}/${from.connection}/${sourceId}`;
-  const remember = useCallback((key: string, part: { message?: OpenedOverviewMessage; summary?: string }) => {
-    const known = remembered.current;
-    known.set(key, { ...known.get(key), ...part });
-    if (known.size > 40) known.delete(known.keys().next().value as string);
-  }, []);
-  const readMessage = useCallback(
-    async (sourceId: string, signal: AbortSignal): Promise<OpenedOverviewMessage> => {
-      const from = originOf(sourceId);
-      const key = memoryKey(from, sourceId);
-      const known = remembered.current.get(key)?.message;
-      if (known) return known;
-      try {
-        const opened = await withRetry(() => MailFollowupsService.open(from, sourceId, signal), signal);
-        const message: OpenedOverviewMessage = { sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated, ...(opened.file_details?.length ? { files: opened.file_details } : {}) };
-        remember(key, { message });
-        return message;
-      } catch (error) {
-        if (aborted(error) || signal.aborted) throw new MailOverviewError("aborted");
-        throw new MailOverviewError("retryable", { cause: error });
-      }
-    },
-    [originOf, remember],
-  );
-  // Reaching for a card's email (hover, focus, the start of a tap) reads it ahead, at most two at once, so
-  // the click finds it. A failure is silent: the click reads it again as it always did.
-  const readingAhead = useRef(new Set<string>());
-  const openAhead = useCallback(
-    (sourceId: string) => {
-      const from = originOf(sourceId);
-      const key = memoryKey(from, sourceId);
-      const ahead = readingAhead.current;
-      if (remembered.current.get(key)?.message || ahead.has(key) || ahead.size >= 2) return;
-      ahead.add(key);
-      void readMessage(sourceId, new AbortController().signal)
-        .catch(() => undefined)
-        .finally(() => ahead.delete(key));
-    },
-    [originOf, readMessage],
-  );
-  const readSummary = useCallback(
-    async (sourceId: string, signal: AbortSignal): Promise<string> => {
-      const from = originOf(sourceId);
-      const key = memoryKey(from, sourceId);
-      const known = remembered.current.get(key)?.summary;
-      if (known) return known;
-      const { summary } = await withRetry(() => MailFollowupsService.summary(from, sourceId, signal), signal, 1);
-      remember(key, { summary });
-      return summary;
-    },
-    [originOf, remember],
-  );
-
   const draftInfo = useMemo(() => {
-    const all = new Map<string, Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>>();
+    const all = new Map<string, Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise; purpose?: "reply" | "follow_up" }>>();
     for (const lane of lanes) {
-    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>();
+    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise; purpose?: "reply" | "follow_up" }>();
     all.set(`${lane.box.account}/${lane.box.connection}`, map);
     for (const item of lane.brief?.attention ?? []) {
       const open = item.obligations.filter((obligation) => obligation.status === "open");
@@ -465,6 +488,7 @@ export function PrivateMailOverview({
       const asked = lead.map((obligation) => obligation.title).join("; ");
       map.set(item.id, {
         title: item.title,
+        purpose: item.kind === "follow_up" ? "follow_up" : "reply",
         expectation: (
           lead.length > 1
             ? `Reply covering these open requests: ${asked}`
@@ -498,96 +522,174 @@ export function PrivateMailOverview({
   }, [lanes]);
 
   if (!session || !brief) return null;
-  const ownerInitial = (box.address || "").trim().charAt(0).toUpperCase() || "Y";
-  // A mailbox not yet read asks how far back to look, on its own, without holding the others back.
-  const asking = viewAll ? lanes.filter((lane) => lane.brief?.window?.needed) : [];
+  const sections = (followups?: FollowupsBoard) => (
+    <MailBriefPanel
+      followups={followups}
+      view={view}
+      banner={{
+        name: user?.displayName,
+        snapshot: session.overviewBanner,
+        extendHistory: session.extendHistory,
+        mailboxCount: viewAll ? lanes.length : 1,
+        checkingMailbox: lanes.some(lane => !lane.brief && lane.updating),
+        mailboxFailed: lanes.some(lane => lane.error),
+      }}
+      verifiedMailbox={box}
+      mailboxes={lanes.map(({ box }) => box)}
+      brief={deciding ? { ...brief, status: "loading", data: null } : brief}
+      attention={deciding ? undefined : cards}
+      updates={updates}
+      updateActions={persistence ? updateActions : undefined}
+      now={now}
+      cardActions={cardActions}
+      reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
+      mailboxAddress={box.address}
+      draftBusy={null}
+      draftFailure={null}
+      onWhy={setWhy}
+      onOpenIntent={(sourceId: string) => MailFollowupsService.conversationAhead(originOf(sourceId), sourceId)}
+      // The owner reaching for Draft (hover, focus or the start of a tap) starts the draft already, with
+      // the same ask the click will make, so the click finds it written. Nothing is sent or saved.
+      onDraftIntent={(request: DraftRequest) => {
+        const from = originOf(request.sourceId);
+        if (!from.address || !persistence) return;
+        // A card from All Mail can belong to another connected mailbox. Use only
+        // its own verified source mapping, and never start a board check here.
+        if (from !== box && !lanes.some(lane => lane.box === from &&
+            (lane.brief?.attention.some(card => card.action.sourceId === request.sourceId) ||
+             lane.brief?.updates.some(item => item.action.sourceId === request.sourceId)))) return;
+        const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
+        MailFollowupsService.draftAhead(
+          from,
+          request.sourceId,
+          info?.expectation ?? "Reply to this message.",
+          { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, from.address) },
+        );
+      }}
+      onDraft={(request: DraftRequest) => {
+        const from = originOf(request.sourceId);
+        const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
+        const base = info?.expectation ?? "Reply to this message.";
+        const instruction = request.instructions?.trim();
+        // Keep the owner's instruction whole. All open obligations travel separately.
+        const expectation = instruction && !request.tone
+          ? `${base.slice(0, 499 - instruction.length)} ${instruction}`
+          : base;
+        if (!persistence) return onUnlock();
+        const known = info?.known;
+        const target = known && { source: request.sourceId, expectation, known };
+        const stored = known && !request.tone ? trackedFor(savedTasks, from, request.sourceId, known.quote)?.mailFollowup?.draft : undefined;
+        const kept = usableSavedDraft(stored);
+        // Saving the draft turns what One found into a follow-up, with a row of its own.
+        let followup = "";
+        const opener = () => (request.trigger?.isConnected ? request.trigger
+          : followup ? document.querySelector<HTMLElement>(`[data-task="${CSS.escape(followup)}"] button`) : null);
+        setRequest({
+          kind: "reply", box: from, source: request.sourceId, subject: "", to: null, opener,
+          ask: {
+            expectation,
+            obligations: info?.obligations ?? [],
+            ...(request.tone ? { writing: {
+              tone: request.tone,
+              purpose: info?.purpose ?? "reply",
+              ...(instruction ? { note: instruction } : {}),
+            } } : {}),
+          },
+          // A thank-you has no follow-up to keep or record.
+          ...(target ? { card: {
+            draft: kept,
+            remove: kept && (() => removeDraftFromCard(persistence, from, target, stored!)),
+            canWait: info.purpose === "reply",
+            keep: async (draft, signal) => { followup = (await keepDraftOnCard(persistence, from, target, draft, signal)).task.id; },
+            sent: async (draft, sent) => Boolean(await recordSentOnCard(persistence, from, target, draft, sent)),
+          } } : {}),
+        });
+      }}
+      onRetry={() => {
+        retry?.();
+      }}
+      onReconnect={onReconnect}
+      onUnlock={onUnlock}
+    />
+  );
+  // In All Mail the mailbox chosen last can be one that has to be connected again.
+  const followed = viewAll ? lanes.find((lane) => sameBox(lane.box, box))?.box ?? lanes[0]?.box : box;
   return (
     <>
+      {persistence && followed ? (
+        <MailFollowupsScreen
+          session={persistence}
+          account={followed.account}
+          connection={followed.connection}
+          verifiedAddress={followed.address || undefined}
+          allMailAccounts={viewAll ? lanes.map((lane) => lane.mailbox) : undefined}
+          savedTasks={viewAll ? session.allMailTasks : session.savedTasks}
+          known={decided}
+          days={emailDays([...(cards ?? []), ...(brief.data?.attention ?? [])])}
+          draw={sections}
+        />
+      ) : sections()}
+      <MailUnreadNotice
+        pending={lanes.flatMap(lane => lane.brief?.pending ?? [])}
+        busy={lanes.some(lane => lane.updating)}
+        onReadNow={session.readNow}
+      />
+      {/* Below the cards, so a mailbox that fails late moves none of them. The banner says that Mail is not complete. */}
       {viewAll ? (
         <MailMailboxStatus
           lanes={lanes.map((lane) => ({
             id: lane.mailbox.accountId,
             address: lane.box.address,
-            waiting: cards ? cards.filter((card) => card.origin && sameBox(card.origin, lane.box)).length : null,
+            waiting: session.attentionCounts[lane.box.account] ?? null,
             updating: lane.updating,
             failed: lane.error && !lane.brief,
-            window: Boolean(lane.brief?.window?.needed),
           }))}
           onOpen={session.choose}
           onRetry={() => retry?.()}
         />
       ) : null}
-      {asking.map((lane) => (
-        <MailScanWindowChoice
-          key={`${lane.box.account}/${lane.box.connection}`}
-          mailbox={lane.box.address}
-          busy={lane.updating}
-          onChoose={(days) => session.chooseScanWindow(days, { accountId: lane.mailbox.accountId, credentialId: lane.mailbox.credentialId })}
-        />
-      ))}
-      <MailBriefPanel
-        inlineSuggestions
-        brief={brief}
-        attention={cards}
-        updates={updates}
-        updateActions={persistence ? updateActions : undefined}
-        now={now}
-        cardActions={cardActions}
-        reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
-        scanWindow={{ onChoose: session.chooseScanWindow, updating: session.briefUpdating }}
-        ownerInitial={ownerInitial}
-        draftBusy={null}
-        draftFailure={null}
-        onWhy={setWhy}
-        // The owner reaching for Draft (hover, focus or the start of a tap) starts the draft already, with
-        // the same ask the click will make, so the click finds it written. Nothing is sent or saved.
-        onOpenIntent={openAhead}
-        onDraftIntent={(request: DraftRequest) => {
-          const from = originOf(request.sourceId);
-          if (!from.address || !persistence) return;
-          // A card from All Mail can belong to another connected mailbox. Use only
-          // its own verified source mapping, and never start a board check here.
-          if (from !== box && !lanes.some(lane => lane.box === from &&
-              (lane.brief?.attention.some(card => card.action.sourceId === request.sourceId) ||
-               lane.brief?.updates.some(item => item.action.sourceId === request.sourceId)))) return;
-          const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
-          MailFollowupsService.draftAhead(
-            from,
-            request.sourceId,
-            info?.expectation ?? "Reply to this message.",
-            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, from.address) },
-          );
-        }}
-        onDraft={(request: DraftRequest) => {
-          const from = originOf(request.sourceId);
-          const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
-          onDraft({
-            account: from.account,
-            sourceId: request.sourceId,
-            title: info?.title ?? "Follow up",
-            expectation: info?.expectation ?? "Reply to this message.",
-            obligations: info?.obligations ?? [],
-            ...(info?.known ? { known: info.known } : {}),
-          });
-        }}
-        onOpenReceipt={onOpenReceipt}
-        onOpenFollowups={onOpenFollowups}
-        onRetry={() => {
-          retry?.();
-        }}
-        onReconnect={onReconnect}
-        onUnlock={onUnlock}
-      />
+      {persistence && trackTarget?.scope === scope ? (
+        <MailTrackDialog open box={trackTarget.box} session={persistence}
+          initialMessage={{ source: trackTarget.evidence.sourceId, subject: trackTarget.title, sender: trackTarget.evidence.from }}
+          existing={savedTasks} onTracked={(state) => setSavedTasks(state.tasks)}
+          onReply={reply(trackTarget.box)}
+          onClose={() => setTrackTarget(null)} />
+      ) : null}
+      <AlertDialog
+        open={Boolean(persistence && deleteTarget?.scope === scope)}
+        onOpenChange={(open) => { if (!open && !deleteFlight.current) setDeleteTarget(null); }}
+      >
+        <TaskAlertDialogContent taskSize="confirm" onEscapeKeyDown={(event) => {
+          if (deleteFlight.current) event.preventDefault();
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete email?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address || "this mailbox"}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError ? <p role="alert">{deleteError}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action" disabled={deleteBusy}>Cancel</AlertDialogCancel>
+            <Button type="button" size="flow" variant="destructive" onClick={() => void moveToTrash()}
+              disabled={deleteBusy || !deleteTarget || trashBlocked.has(deleteTarget.evidence.sourceId)}>
+              {deleteBusy ? "Moving to Trash…" : "Move to Trash"}
+            </Button>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
       <MailWhySheet
         target={why}
         vaultOwnerToken={null}
         expectedAccount={mailbox.accountId}
-        readMessage={readMessage}
-        readSummary={readSummary}
+        thread={({ sourceId, from, at }) => (
+          <MailThread box={originOf(sourceId)} source={sourceId} sender={from || undefined} receivedAt={at} marked={sourceId} onReply={reply(originOf(sourceId))} />
+        )}
         onClose={() => setWhy(null)}
         onReconnect={onReconnect}
         onUnlock={onUnlock}
       />
+      <MailComposer request={request} boxes={lanes.map((lane) => lane.box)} onClose={() => setRequest(null)} />
     </>
   );
 }

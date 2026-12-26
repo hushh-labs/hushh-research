@@ -55,7 +55,7 @@ from mcp_modules.public_contract import (
 )
 from mcp_modules.tools.campaign_context_tools import handle_prepare_campaign_context
 from mcp_modules.tools.definitions import get_tool_definitions
-from mcp_modules.tools.kai_tools import (
+from mcp_modules.tools.finance_tools import (
     handle_kai_analyze_stock,
     handle_kai_cancel_active_analysis,
     handle_kai_navigate_back,

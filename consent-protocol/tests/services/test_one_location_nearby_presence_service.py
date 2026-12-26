@@ -949,3 +949,190 @@ def test_postgres_connection_pair_projects_consent_version(monkeypatch):
         "participant_alias": "00000000-0000-0000-0000-000000000001",
         "consent_version": NEARBY_PRESENCE_CONSENT_VERSION,
     }
+
+
+def test_postgres_expire_due_closes_exact_visits_and_isolates_visit_failures(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import one_location_nearby_presence_service as presence_mod
+    from hushh_mcp.services import one_location_place_rating_service as rating_mod
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    visit_1 = "00000000-0000-0000-0000-000000000011"
+    visit_2 = "00000000-0000-0000-0000-000000000022"
+    expired_rows = [
+        {
+            "id": "p-1",
+            "owner_user_id": "owner-1",
+            "expires_at": now - timedelta(minutes=5),
+            "prev_rating_visit_id": visit_1,
+        },
+        {
+            "id": "p-2",
+            "owner_user_id": "owner-2",
+            "expires_at": now - timedelta(minutes=3),
+            "prev_rating_visit_id": None,
+        },
+        {
+            "id": "p-3",
+            "owner_user_id": "owner-3",
+            "expires_at": now - timedelta(minutes=1),
+            "prev_rating_visit_id": visit_2,
+        },
+    ]
+
+    executed_sql: list[str] = []
+    ended_calls: list[dict] = []
+
+    class _FakeResult:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return expired_rows
+
+    class _FakeConnection:
+        def execute(self, statement, _params=None):
+            executed_sql.append(str(statement))
+            return _FakeResult()
+
+    @contextmanager
+    def _fake_begin():
+        yield _FakeConnection()
+
+    @contextmanager
+    def _fake_optional(_conn):
+        yield
+
+    def _fake_end_exact_visit(self, *, connection, user_id, visit_id, ended_at):
+        ended_calls.append({"user_id": user_id, "visit_id": visit_id, "ended_at": ended_at})
+        if visit_id == visit_1:
+            raise RuntimeError("simulated visit lock timeout")
+        return {"id": visit_id}
+
+    monkeypatch.setattr(
+        presence_mod,
+        "get_db",
+        lambda: SimpleNamespace(engine=SimpleNamespace(begin=_fake_begin)),
+    )
+    monkeypatch.setattr(presence_mod, "_optional_rating_write", _fake_optional)
+    monkeypatch.setattr(
+        rating_mod.PostgresPlaceRatingStore,
+        "end_exact_visit",
+        _fake_end_exact_visit,
+    )
+
+    store = PostgresNearbyPresenceStore()
+    assert store._expire_due() == 3
+
+    normalized_sql = " ".join(executed_sql[0].split()).lower()
+    assert "with due as materialized" in normalized_sql
+    assert "for update skip locked" in normalized_sql
+    assert "due.rating_visit_id as prev_rating_visit_id" in normalized_sql
+    # Even though visit_1 raised, visit_2 still ran and presence expiry returned 3.
+    assert [c["visit_id"] for c in ended_calls] == [visit_1, visit_2]
+    assert ended_calls[1]["user_id"] == "owner-3"
+    assert ended_calls[1]["ended_at"] == now - timedelta(minutes=1)
+
+
+def test_upsert_presence_closes_superseded_visit_only_when_visit_id_changes(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import one_location_nearby_presence_service as presence_mod
+    from hushh_mcp.services import one_location_place_rating_service as rating_mod
+
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    visit_a = "00000000-0000-0000-0000-0000000000a1"
+    visit_b = "00000000-0000-0000-0000-0000000000b2"
+    state = {"prev": visit_a, "inserted": visit_b}
+    ended_calls: list[dict] = []
+    executed_sql: list[str] = []
+
+    class _FakeRowResult:
+        def mappings(self):
+            return self
+
+        def first(self):
+            return {
+                "id": "p-1",
+                "owner_user_id": "owner-1",
+                "version": 2,
+                "checked_in_at": now,
+                "expires_at": now + timedelta(minutes=30),
+                "prev_rating_visit_id": state["prev"],
+            }
+
+    class _FakeConnection:
+        def execute(self, statement, _params=None):
+            executed_sql.append(str(statement))
+            return _FakeRowResult()
+
+    @contextmanager
+    def _fake_begin():
+        yield _FakeConnection()
+
+    @contextmanager
+    def _fake_optional(_conn):
+        yield
+
+    monkeypatch.setattr(
+        presence_mod,
+        "get_db",
+        lambda: SimpleNamespace(engine=SimpleNamespace(begin=_fake_begin)),
+    )
+    monkeypatch.setattr(presence_mod, "_optional_rating_write", _fake_optional)
+    monkeypatch.setattr(PostgresNearbyPresenceStore, "_expire_due", lambda self: 0)
+    monkeypatch.setattr(
+        rating_mod.PostgresPlaceRatingStore,
+        "insert_visit",
+        lambda self, **_kwargs: {"id": state["inserted"]},
+    )
+    monkeypatch.setattr(
+        rating_mod.PostgresPlaceRatingStore,
+        "end_exact_visit",
+        lambda self, *, connection, user_id, visit_id, ended_at: (
+            ended_calls.append({"user_id": user_id, "visit_id": visit_id, "ended_at": ended_at})
+            or {"id": visit_id}
+        ),
+    )
+
+    prepared_visit = SimpleNamespace(
+        owner_user_id="owner-1",
+        envelope={"ciphertext": "c", "iv": "i", "tag": "t", "algorithm": "a", "key_id": "k"},
+        place_token_value="tok-b",  # noqa: S106
+        checked_in_at=now,
+        expires_at=now + timedelta(days=7),
+    )
+    store = PostgresNearbyPresenceStore()
+    kwargs = dict(
+        user_id="owner-1",
+        allow_connection_requests=False,
+        consent_version="v1",
+        duration_minutes=30,
+        radius_meters=500,
+        anchor_envelope={
+            "ciphertext": "c",
+            "iv": "i",
+            "tag": "t",
+            "algorithm": "a",
+            "key_id": "k",
+        },
+        anchor_cell_epoch=1,
+        anchor_cell_token="cell",  # noqa: S106
+        prepared_rating_visit=prepared_visit,
+    )
+
+    # Different venue: prev_rating_visit_id (visit_a) != new_visit_id (visit_b) -> close visit_a.
+    result_switch = store.upsert_presence(**kwargs)
+    assert "prev_rating_visit_id" not in result_switch
+    assert "with prev as materialized" in " ".join(executed_sql[0].split()).lower()
+    assert ended_calls == [{"user_id": "owner-1", "visit_id": visit_a, "ended_at": now}]
+
+    # Same venue refresh: prev_rating_visit_id == new_visit_id -> must NOT close the visit.
+    ended_calls.clear()
+    state["prev"] = visit_b
+    state["inserted"] = visit_b
+    store.upsert_presence(**kwargs)
+    assert ended_calls == []

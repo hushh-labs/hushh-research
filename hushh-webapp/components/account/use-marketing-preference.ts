@@ -4,8 +4,28 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "reac
 import { Capacitor } from "@capacitor/core";
 import { getAuthSessionGeneration, isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { nativePrivacyObservation, subscribeNativePrivacyObservation } from "@/lib/capacitor/session-privacy";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { EmailVerificationRequired, MarketingPreferenceService, type EmailFrequency, type MarketingPreference } from "@/lib/services/marketing-preference-service";
+
+type MarketingPreferenceListener = (
+  sourceScope: object,
+  ownerId: string,
+  sessionGeneration: number,
+  value: MarketingPreference,
+) => void;
+
+const marketingPreferenceListeners = new Set<MarketingPreferenceListener>();
+
+function publishMarketingPreferenceUpdate(
+  sourceScope: object,
+  ownerId: string,
+  sessionGeneration: number,
+  value: MarketingPreference,
+): void {
+  for (const listener of marketingPreferenceListeners) {
+    listener(sourceScope, ownerId, sessionGeneration, value);
+  }
+}
 
 export function useMarketingPreference(userId: string | null, surface: "setup" | "account") {
   const generation = getAuthSessionGeneration();
@@ -19,8 +39,44 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
       scope.toast = undefined;
     };
     const unsubscribe = Capacitor.isNativePlatform() ? subscribeNativePrivacyObservation(retireToast) : () => undefined;
-    return () => { scope.active = false; scope.sequence++; scope.action++; retireToast(); unsubscribe(); };
-  }, [scope]);
+    const onPeerUpdate: MarketingPreferenceListener = (sourceScope, ownerId, sessionGeneration, value) => {
+      if (
+        sourceScope === scope ||
+        !userId ||
+        ownerId !== userId ||
+        sessionGeneration !== generation ||
+        !scope.active ||
+        !scope.owner ||
+        scope.owner.userId !== userId ||
+        scope.owner.generation !== generation ||
+        !isValidatedAuthSessionOwnerCurrent(scope.owner) ||
+        scope.saving
+      ) {
+        return;
+      }
+      scope.sequence++;
+      scope.action++;
+      setSnapshot({
+        scope,
+        value,
+        enabledDraft: value.enabled,
+        frequencyDraft: value.frequency,
+        loading: false,
+        busy: false,
+        error: null,
+        saved: false,
+      });
+    };
+    marketingPreferenceListeners.add(onPeerUpdate);
+    return () => {
+      scope.active = false;
+      scope.sequence++;
+      scope.action++;
+      marketingPreferenceListeners.delete(onPeerUpdate);
+      retireToast();
+      unsubscribe();
+    };
+  }, [scope, userId, generation]);
   const current = useCallback(() => scope.active && !!scope.owner && scope.owner.userId === userId &&
     scope.owner.generation === generation && isValidatedAuthSessionOwnerCurrent(scope.owner), [scope, userId, generation]);
   const canAct = () => {
@@ -66,7 +122,10 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
       scope.toast = morphyToast.promise(operation, { isCurrent: effectCurrent, loading: "Saving email preference…", success: "Email preference saved.",
         error: "Couldn’t confirm the email preference. Review the form before trying again." });
       const value = await operation;
-      if (isCurrent()) setSnapshot((s) => ({ ...s, value, enabledDraft: value.enabled, frequencyDraft: value.frequency, busy: false, saved: true }));
+      if (isCurrent()) {
+        setSnapshot((s) => ({ ...s, value, enabledDraft: value.enabled, frequencyDraft: value.frequency, busy: false, saved: true }));
+        if (userId && generation !== null) publishMarketingPreferenceUpdate(scope, userId, generation, value);
+      }
       return true;
     } catch (error) {
       if (isCurrent()) {

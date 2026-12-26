@@ -18,21 +18,37 @@ from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_firebase_auth, verify_user_id_match
+from api.routes.one._connector_guards import require_one_mail_enabled
 from hushh_mcp.consent.kyc_reply_authorization import issue_kyc_reply_authorization
 from hushh_mcp.services.gmail_personal_information_request_service import (
     PersonalGmailInformationRequestError,
     get_personal_gmail_information_request_service,
+    require_gmail_request_monitor_available,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.owner_placement_guard import hub_content_inline, hub_content_owner
 
-router = APIRouter(prefix="/api/one/email/information-requests", tags=["Email Agent"])
+
+async def _require_monitor_available() -> None:
+    # Reject before streaming headers or a background scan can start.
+    try:
+        require_gmail_request_monitor_available()
+    except PersonalGmailInformationRequestError as exc:
+        raise _as_http_error(exc) from exc
+
+
+router = APIRouter(
+    prefix="/api/one/email/information-requests",
+    tags=["Email Agent"],
+    dependencies=[Depends(require_one_mail_enabled), Depends(_require_monitor_available)],
+)
 logger = logging.getLogger(__name__)
 
 
 class MonitoringPreferenceRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     enabled: bool
+    mailbox_grant_revision: str | None = Field(default=None, max_length=36)
 
 
 class ScanRequest(BaseModel):
@@ -276,7 +292,11 @@ async def set_monitoring_preference(
     try:
         return cast(
             dict[str, Any],
-            await _service().set_preference(user_id=user_id, enabled=payload.enabled),
+            await _service().set_preference(
+                user_id=user_id,
+                enabled=payload.enabled,
+                mailbox_grant_revision=payload.mailbox_grant_revision,
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - HTTP boundary sanitizes provider/database details
         logger.exception(

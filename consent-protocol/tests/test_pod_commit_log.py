@@ -41,6 +41,10 @@ from hushh_mcp.services.pod_commit_log import (
     object_key_segments,
 )
 from hushh_mcp.services.pod_pkm_store import PodPkmStore
+from hushh_mcp.services.pod_s3_object_store import (
+    PodMultiCloudStorageError,
+    PodMultiCloudStorageForbidden,
+)
 from hushh_mcp.services.pod_storage import (
     BACKEND_COMMIT_LOG,
     CommitLogPodStorage,
@@ -383,6 +387,68 @@ async def test_snapshot_mutations_cannot_silently_rebase_after_a_competing_commi
 
 
 # --- the GCS client's conditional write ----------------------------------------------
+
+
+class _HeadCountingStore(LocalObjectStore):
+    head_reads = 0
+
+    async def get_with_generation(self, key: str):
+        if key == PodCommitLog.HEAD:
+            self.head_reads += 1
+        return await super().get_with_generation(key)
+
+
+async def _folded(tmp_path: Path) -> tuple[_HeadCountingStore, PodCommitLog, int]:
+    """A remote-like log (it has a read lease) whose caller has just folded it."""
+    store = _HeadCountingStore(str(tmp_path / "store"))
+    log = PodCommitLog(store, KEY, owner_id="synthetic-owner", open_lease_seconds=2.0)
+    await log.append("seed", {"n": 1})
+    cursor = await log.fold_since(None, lambda _record: None)
+    assert cursor is not None
+    store.head_reads = 0
+    return store, log, cursor.seq
+
+
+async def test_a_save_computed_from_a_fold_reads_the_head_once(tmp_path: Path):
+    store, log, seq = await _folded(tmp_path)
+    await log.append("save", {"n": 2}, expected_seq=seq)
+    assert store.head_reads == 0  # the fold already read it
+    # Used once, and only by a caller that names the snapshot it computed from.
+    with pytest.raises(PodLogConflict):
+        await log.append("save", {"n": 3}, expected_seq=seq)
+    assert store.head_reads == 1
+    assert [record["payload"]["n"] for record in await log.replay()] == [1, 2]
+
+
+async def test_a_competing_commit_still_refuses_a_save_on_the_seen_head(tmp_path: Path):
+    store, log, seq = await _folded(tmp_path)
+    await PodCommitLog(store, KEY, owner_id="synthetic-owner").append("other", {"n": 9})
+    with pytest.raises(PodLogConflict):
+        await log.append("save", {"n": 2}, expected_seq=seq)
+    assert [record["payload"]["n"] for record in await log.replay()] == [1, 9]
+
+
+async def test_an_erasure_fence_still_refuses_a_save_on_the_seen_head(tmp_path: Path):
+    store, log, seq = await _folded(tmp_path)
+    await PodCommitLog(store, KEY, owner_id="synthetic-owner").fence_for_erasure(
+        owner_id="synthetic-owner", attempt_id="synthetic-attempt"
+    )
+    with pytest.raises(PodLogFenced):
+        await log.append("save", {"n": 2}, expected_seq=seq)
+
+
+async def test_an_old_seen_head_is_read_again_before_anything_is_uploaded(
+    tmp_path: Path, monkeypatch
+):
+    store, log, seq = await _folded(tmp_path)
+    await PodCommitLog(store, KEY, owner_id="synthetic-owner").fence_for_erasure(
+        owner_id="synthetic-owner", attempt_id="synthetic-attempt"
+    )
+    monkeypatch.setattr(pod_commit_log, "_SEEN_HEAD_SECONDS", 0.0)
+    objects = sorted((tmp_path / "store" / "records").iterdir())
+    with pytest.raises(PodLogFenced):
+        await log.append("save", {"n": 2}, expected_seq=seq)
+    assert sorted((tmp_path / "store" / "records").iterdir()) == objects
 
 
 class _FakeResponse:
@@ -1536,3 +1602,259 @@ async def test_gcs_write_retries_rate_limited_and_transient_responses(monkeypatc
     assert transport.attempts == 3
     assert transport.closed_statuses == [429, 503]
     assert len(sleeps) == 2
+
+
+class _CappedBatchStore:
+    """A remote store whose bulk read stops at a byte cap, like the prefix gateway."""
+
+    def __init__(self, *, cap: int) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.cap = cap
+        self.reading = 0
+        self.most_at_once = 0
+        self.single_reads: list[str] = []
+        self.batches: list[tuple[int, int]] = []
+
+    async def get_with_generation(self, key: str):
+        data = self.objects.get(key)
+        return data, len(data or b"")
+
+    async def get(self, key: str) -> Optional[bytes]:
+        self.single_reads.append(key)
+        self.reading += 1
+        self.most_at_once = max(self.most_at_once, self.reading)
+        await asyncio.sleep(0.001)
+        self.reading -= 1
+        return self.objects.get(key)
+
+    async def put(self, key: str, data: bytes) -> None:
+        self.objects[key] = data
+
+    async def put_if_generation(self, key: str, data: bytes, expected: Any):
+        self.objects[key] = data
+        return len(data)
+
+    async def list_page(self, prefix: str, cursor: str = "", limit: int = 100):
+        keys = sorted(k for k in self.objects if k.startswith(prefix + "/") and k > cursor)
+        page = keys[:limit]
+        return page, (page[-1] if len(keys) > limit else "")
+
+    async def get_many(self, keys, *, prefix: str = "records") -> dict[str, Optional[bytes]]:
+        await asyncio.sleep(0)
+        out: dict[str, Optional[bytes]] = {}
+        total = 0
+        for key in keys:
+            data = self.objects.get(key)
+            if data is None:
+                out[key] = None
+                continue
+            if out and total + len(data) > self.cap:
+                continue
+            out[key] = data
+            total += len(data)
+        self.batches.append((len(keys), len(out)))
+        return out
+
+
+async def _capped_history(count: int, *, cap_records: int) -> _CappedBatchStore:
+    store = _CappedBatchStore(cap=1 << 40)
+    writer = PodCommitLog(store, KEY)
+    for index in range(count):
+        await writer.append("note", {"index": index, "body": "x" * 4_000})
+    largest = max(len(v) for k, v in store.objects.items() if k.startswith("records/"))
+    store.cap = largest * cap_records
+    store.single_reads.clear()
+    return store
+
+
+async def test_large_records_left_out_of_a_bulk_read_are_read_side_by_side():
+    store = await _capped_history(400, cap_records=13)
+
+    records = await PodCommitLog(store, KEY).replay()
+
+    assert [record["payload"]["index"] for record in records] == list(range(400))
+    # Each left-out record is read once, many at a time.
+    assert len(store.single_reads) == len(set(store.single_reads))
+    assert store.most_at_once >= 8
+
+
+async def test_one_large_record_does_not_end_bulk_reads_for_the_rest():
+    """Dev, 2026-12-20: 6,913 single reads of a history that mostly fits bulk replies."""
+    store = await _capped_history(1_000, cap_records=1_000)
+    large = sorted(key for key in store.objects if key.startswith("records/"))[-50]
+    store.cap = 120 * len(store.objects[large])
+    get_many = store.get_many
+
+    async def leave_out_large(keys, *, prefix: str = "records"):
+        result = await get_many(keys, prefix=prefix)
+        result.pop(large, None)
+        return result
+
+    store.get_many = leave_out_large  # type: ignore[method-assign]
+
+    assert len(await PodCommitLog(store, KEY).replay()) == 1_000
+    assert store.single_reads == [large]
+
+
+async def test_a_read_that_fails_once_does_not_discard_the_whole_history():
+    store = await _capped_history(200, cap_records=13)
+    read, failed = store.get, []
+
+    async def fail_once(key: str) -> Optional[bytes]:
+        if not failed:
+            failed.append(key)
+            raise PodMultiCloudStorageError("prefix object store unreachable")
+        return await read(key)
+
+    store.get = fail_once  # type: ignore[method-assign]
+
+    assert len(await PodCommitLog(store, KEY).replay()) == 200
+    assert failed
+
+
+async def test_a_refused_read_is_not_retried():
+    store = await _capped_history(200, cap_records=13)
+    refused: list[str] = []
+
+    async def refuse(key: str) -> Optional[bytes]:
+        refused.append(key)
+        raise PodMultiCloudStorageForbidden("refused")
+
+    store.get = refuse  # type: ignore[method-assign]
+
+    with pytest.raises(PodMultiCloudStorageForbidden):
+        await PodCommitLog(store, KEY).replay()
+    assert len(refused) == len(set(refused))
+
+
+async def test_records_that_fit_still_use_only_bulk_reads():
+    store = await _capped_history(250, cap_records=1_000)
+
+    assert len(await PodCommitLog(store, KEY).replay()) == 250
+    assert store.single_reads == []
+
+
+async def test_side_by_side_reads_still_refuse_a_changed_record():
+    store = await _capped_history(120, cap_records=13)
+    victim = next(key for key in store.objects if key.startswith("records/000000000040-"))
+    blob = bytearray(store.objects[victim])
+    blob[-1] ^= 1
+    store.objects[victim] = bytes(blob)
+
+    with pytest.raises(PodLogTampered):
+        await PodCommitLog(store, KEY).replay()
+
+
+class _GatedCountingStore(LocalObjectStore):
+    """Counts record reads; ``hold`` parks the next record read until it is set."""
+
+    def __init__(self, root: str) -> None:
+        super().__init__(root)
+        self.record_reads = 0
+        self.hold: Optional[asyncio.Event] = None
+        self.entered = asyncio.Event()
+
+    async def get(self, key: str) -> Optional[bytes]:
+        if key.startswith("records/"):
+            self.record_reads += 1
+            gate, self.hold = self.hold, None
+            if gate is not None:
+                self.entered.set()
+                await gate.wait()
+        return await super().get(key)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_replays_share_one_walk_and_give_each_caller_its_own_list(tmp_path):
+    store = _GatedCountingStore(str(tmp_path / "flight"))
+    log = PodCommitLog(store, KEY)
+    for n in range(20):
+        await log.append("synthetic", {"n": n})
+    unseal = log._unseal
+    decrypted = 0
+
+    def counting_unseal(blob: bytes) -> dict[str, Any]:
+        nonlocal decrypted
+        decrypted += 1
+        return unseal(blob)
+
+    log._unseal = counting_unseal  # type: ignore[method-assign]
+    store.record_reads = 0
+
+    results = await asyncio.gather(*(log.replay() for _ in range(10)))
+
+    # One decrypted history in memory, not ten (downloads were already shared).
+    assert decrypted == 20
+    assert store.record_reads == 20
+    assert all(result == results[0] for result in results)
+    assert [record["payload"]["n"] for record in results[0]] == list(range(20))
+    assert len({id(result) for result in results}) == 10
+    assert log._replay_flight is None  # nothing keeps the history after the walk
+
+
+@pytest.mark.asyncio
+async def test_joined_replay_still_sees_a_commit_made_before_it_called(tmp_path):
+    store = _GatedCountingStore(str(tmp_path / "flight"))
+    log = PodCommitLog(store, KEY)
+    await log.append("synthetic", {"n": 0})
+    gate = store.hold = asyncio.Event()
+    first = asyncio.create_task(log.replay())
+    await store.entered.wait()  # the shared walk is parked on the old head
+
+    await log.append("synthetic", {"n": 1})
+    joined = asyncio.create_task(log.replay())
+    await asyncio.sleep(0)
+    flight = log._replay_flight
+    assert flight is not None and flight.waiters == 2  # it joined, it did not start its own
+    gate.set()
+
+    assert [r["payload"]["n"] for r in await first] == [0]
+    assert [r["payload"]["n"] for r in await joined] == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_replays_all_receive_the_same_refusal(tmp_path):
+    root = tmp_path / "flight"
+    log = PodCommitLog(LocalObjectStore(str(root)), KEY)
+    for n in range(3):
+        await log.append("synthetic", {"n": n})
+    record = next((root / "records").iterdir())
+    data = bytearray(record.read_bytes())
+    data[-1] ^= 0x01
+    record.write_bytes(bytes(data))
+
+    outcomes = await asyncio.gather(*(log.replay() for _ in range(5)), return_exceptions=True)
+    assert all(isinstance(outcome, PodLogTampered) for outcome in outcomes)
+
+
+@pytest.mark.asyncio
+async def test_shared_replay_outlives_a_cancelled_caller_but_not_the_last_one(tmp_path):
+    store = _GatedCountingStore(str(tmp_path / "flight"))
+    log = PodCommitLog(store, KEY)
+    for n in range(3):
+        await log.append("synthetic", {"n": n})
+
+    gate = store.hold = asyncio.Event()
+    starter = asyncio.create_task(log.replay())
+    await store.entered.wait()
+    waiter = asyncio.create_task(log.replay())
+    await asyncio.sleep(0)
+    starter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starter
+    flight = log._replay_flight
+    assert flight is not None and not flight.task.done()  # another waiter still needs it
+    gate.set()
+    assert len(await waiter) == 3
+
+    store.entered.clear()
+    store.hold = asyncio.Event()
+    lone = asyncio.create_task(log.replay())
+    await store.entered.wait()
+    shared = log._replay_flight
+    lone.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await lone
+    await asyncio.sleep(0)
+    assert shared is not None and shared.task.cancelled()  # no waiter left: walk stopped
+    assert log._replay_flight is None

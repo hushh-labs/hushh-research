@@ -13,7 +13,7 @@ describe("Connect canonical surface contract", () => {
     expect(source).toContain("<AppPageShell");
     // The shared shell owns layout and navigation; Connect scopes its v14
     // workspace measure without changing the application's global reading width.
-    expect(source).toContain('width="reading"');
+    expect(source).toContain('width="agent"');
     expect(source).toContain('styles.workspace');
     // Rendered workspace width is proved by connect-page-grid.layout.spec.ts.
     // The shared top bar owns the single "Connect" title (as on Feed), so the

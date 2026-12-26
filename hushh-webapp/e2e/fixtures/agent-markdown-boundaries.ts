@@ -5,8 +5,13 @@
  */
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
+export { isMarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
+export { PUPPY_INFERENCE_DEADLINE_MS, PUPPY_TURN_DEADLINE_MS } from "@/lib/services/puppy-pod-stream";
+
 const user = { uid: "fixture-puppy-owner" };
 publishValidatedAuthSessionPrincipal({ firebaseUid: user.uid, ownerId: user.uid, accountGeneration: 0 });
+export const app = {};
+export const auth = { currentUser: user };
 export function useAuth() { return { user, userId: user.uid }; }
 export const AuthService = { getCurrentUser: () => user };
 export const ApiService = {
@@ -27,12 +32,19 @@ export function AgentStructuredExperienceView() {
   throw new Error("Structured experiences are outside the chat typography/activity fixture.");
 }
 
+export function AgentTurnSurface() {
+  throw new Error("Structured turn rendering is outside the chat typography fixture.");
+}
+
 // Synthetic device/transport boundaries; the Puppy surface and transcript are real.
 export function usePathname() { return "/"; }
 export function useSearchParams() { return new URLSearchParams(); }
-export function usePuppyLink() {
+function readFixturePuppyLink() {
   return { state: document.body.dataset.puppyConnected === "true" ? "live" : "unlinked", device: null, activeCount: 0, checkedAt: 0 };
 }
+export function usePuppyLink() { return readFixturePuppyLink(); }
+export async function refreshPuppyLink() { return readFixturePuppyLink(); }
+export function puppyConnectCommand() { return "fixture-puppy-connect"; }
 export async function fetchPuppyStatus() {
   return { connected: document.body.dataset.puppyConnected === "true", reason: "not_configured" };
 }

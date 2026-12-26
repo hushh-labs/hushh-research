@@ -1,10 +1,11 @@
+import { mountBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import { awaitProductFont } from "./fixtures/product-font";
 import { buildPersonProfileBrowserFixture, type PersonProfileBrowserFixture } from "./fixtures/person-profile-browser";
 
 let fixture: PersonProfileBrowserFixture | undefined;
 let css: string;
-let requestScript: string;
+let requestScript: BrowserFixtureModule | undefined;
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   fixture = await buildPersonProfileBrowserFixture({ includePresentation: false });
@@ -20,7 +21,7 @@ async function openFinancialPackets(page: Page, width: number, mode: "owner" | "
     body: `<html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
   await page.goto(`https://profile-fixture.test/?packets=${mode}`);
-  await page.addScriptTag({ content: requestScript });
+  await mountBrowserFixtureModule(page, requestScript!);
   if (zoom !== 1) await page.evaluate(scale => { document.documentElement.style.zoom = String(scale); }, zoom);
   await awaitProductFont(page);
   return errors;

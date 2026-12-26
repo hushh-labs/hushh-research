@@ -94,7 +94,9 @@ export function isUpdateJobRecord(
 export function updateFailureSentence(job: SetupStatus): string {
   return job.stale
     ? "The update stopped partway (our side restarted) before it was confirmed."
-    : job.errorMessage || "The update stopped before it was confirmed.";
+    : typeof job.errorMessage === "string" && job.errorMessage.trim()
+      ? job.errorMessage
+      : "The update stopped before it was confirmed.";
 }
 
 function failedJobVerdict(job: SetupStatus, status: AgentStatus | null): AzureUpdateVerdict {

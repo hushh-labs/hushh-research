@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import hmac
 import inspect
+import json
 import logging
 import os
 import re
@@ -23,11 +24,14 @@ from typing import Any
 
 import httpx
 import websockets
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.types import Receive, Scope, Send
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
@@ -38,7 +42,13 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     SentinelControlClient,
 )
 from hushh_mcp.services.http_security_headers import create_hardened_edge_gateway
-from hushh_mcp.services.sandbox_timing import EdgeRequestTiming, edge_failure, edge_phase
+from hushh_mcp.services.sandbox_timing import (
+    CHAT_STREAM_SUBPATH,
+    ChatStreamTerminalWatch,
+    EdgeRequestTiming,
+    edge_failure,
+    edge_phase,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,17 +57,103 @@ _PRIVATE_MEETING_FILE_DOORS = "api/one/pod/calendar/meetings/"
 
 SANDBOX_INTERNAL_PATH_FORBIDDEN = "SANDBOX_INTERNAL_PATH_FORBIDDEN"
 SANDBOX_OWNER_ID_INVALID = "SANDBOX_OWNER_ID_INVALID"
+SANDBOX_CALLER_UNAUTHORIZED = "SANDBOX_CALLER_UNAUTHORIZED"
+SANDBOX_OWNER_MISMATCH = "SANDBOX_OWNER_MISMATCH"
 SANDBOX_WAKING_CODE = "SANDBOX_WAKING"
 SANDBOX_HYDRATION_FAILED_CODE = "SANDBOX_HYDRATION_FAILED"
 SANDBOX_EDGE_PLACEMENT_TS_HEADER = "x-hussh-sandbox-edge-ts"
 SANDBOX_EDGE_PLACEMENT_SIG_HEADER = "x-hussh-sandbox-edge-sig"
 _OWNER_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_EDGE_JWT_OWNER_RE = re.compile(r"/u/([a-zA-Z0-9_-]{1,128})(?:/|$)")
+_EDGE_PUBLIC_HEALTH_PATHS = frozenset({"health", "health/ready"})
+_EDGE_SESSION_CHALLENGE_PATH = "api/one/pod/session/challenge"
+_EDGE_SESSION_ADMIT_PATH = "api/one/pod/session/admit"
+_EDGE_HANDSHAKE_MAX_BODY_BYTES = 64 * 1024
+_EDGE_CLOCK_SKEW_S = 30
 _POD_IDENTITY_SALT = b"hussh-sandbox-pod-identity-v1"
 _EDGE_PLACEMENT_SIG_CONTEXT = b"hussh-sandbox-edge-placement-v1"
 _EDGE_PLACEMENT_WINDOW_SECONDS = 60
 _TERMINAL_HEALTH_STATUSES = frozenset(
     {"hydration_failed", "storage_unavailable", "error", "failed", "unhealthy"}
 )
+
+# Per-owner bulkhead (#9744 decision record, rule 1). The edge is one Cloud Run instance with
+# 80 request slots. On 2026-12-16 one owner's hung requests filled all 80 and every other
+# owner got 429s. No owner may hold more than this many proxied HTTP requests at once; the
+# next one is refused immediately with a retryable "waking" answer the app already handles.
+OWNER_INFLIGHT_LIMIT = 8
+# Slots only person-driven requests (chat, wake, actions) may use, so background reads can
+# never take an owner's last slots away from a chat turn.
+OWNER_RESERVED_INTERACTIVE_SLOTS = 2
+# Background reads answer in milliseconds from a running agent. A stuck agent must not hold
+# a slot for the 240 s chat stream deadline.
+BACKGROUND_READ_TIMEOUT_S = 20.0
+SANDBOX_OWNER_BUSY_CODE = "SANDBOX_OWNER_BUSY"
+SANDBOX_NOT_RUNNING_CODE = "SANDBOX_NOT_RUNNING"
+_OWNER_BUSY_RETRY_AFTER_S = 2
+_NOT_RUNNING_RETRY_AFTER_S = 10
+
+
+@dataclass(frozen=True)
+class BackgroundRoute:
+    """A read the app makes on its own, not because the person asked (rule 2).
+
+    It never starts or keeps awake a private agent: on a stopped agent the edge answers
+    "not running" without claiming a pod, and on a running agent it does not reset the idle
+    timer. ``read_timeout_s`` of ``None`` keeps the normal stream deadline.
+    """
+
+    method: str
+    path: re.Pattern[str]
+    read_timeout_s: float | None
+
+
+# The one explicit set, matched on method and the path under /u/{owner}/. Everything else is
+# interactive and keeps today's behaviour. Callers (hushh-webapp):
+#   live/readiness  lib/one-voice/readiness.tsx, polled for the voice button
+#   goals-plan      lib/services/pod-goals-plan-sync.ts, base read before a sync
+#   connectors      lib/services/private-google-connections.ts; on "waking" the app itself
+#                   asks POST /api/one/pod/wake, the explicit door, before reading again
+#   followups/brief lib/services/mail-followups-service.ts, same explicit-wake reader; it
+#                   streams without a heartbeat, so it keeps the stream deadline
+BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
+    BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
+    BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
+    BackgroundRoute(
+        "GET",
+        re.compile(r"api/one/pod/connectors/(?:gmail|drive|contacts)(?:/accounts)?"),
+        BACKGROUND_READ_TIMEOUT_S,
+    ),
+    BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
+)
+
+
+def background_route(method: str, subpath: str) -> BackgroundRoute | None:
+    """Return the background route a request matches, or ``None`` for interactive work."""
+    clean_method = str(method or "").upper()
+    clean_path = str(subpath or "").strip("/")
+    for route in BACKGROUND_ROUTES:
+        if route.method == clean_method and route.path.fullmatch(clean_path):
+            return route
+    return None
+
+
+class OwnerSlot:
+    """One admitted request in an owner's bulkhead. ``release`` is idempotent."""
+
+    __slots__ = ("_manager", "_owner", "_released")
+
+    def __init__(self, manager: SandboxEdgeGatewayManager, owner: str) -> None:
+        self._manager = manager
+        self._owner = owner
+        self._released = False
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._manager._release_owner_slot(self._owner)
 
 
 class SandboxActivationError(RuntimeError):
@@ -282,6 +378,7 @@ class SandboxEdgeGatewayManager:
         self.schedule_worker_email = (schedule_worker_email or "").strip()
         self.deploy_env = (deploy_env or "").strip().lower()
         self.consent_ed25519_public_keys = (consent_ed25519_public_keys or "").strip()
+        self._consent_ed25519_keys = _parse_ed25519_public_keys(self.consent_ed25519_public_keys)
         self.owner_feed_ed25519_public_keys = (owner_feed_ed25519_public_keys or "").strip()
         self.ios_connector_client_id = (ios_connector_client_id or "").strip()
         self.android_connector_client_id = (android_connector_client_id or "").strip()
@@ -301,6 +398,7 @@ class SandboxEdgeGatewayManager:
         self._leases: dict[str, ActiveOwnerLease] = {}
         self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
+        self._owner_inflight: dict[str, int] = {}
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
         self._proxy_http_client: httpx.AsyncClient | None = None
@@ -369,6 +467,35 @@ class SandboxEdgeGatewayManager:
 
     def active_count(self) -> int:
         return len(self._leases)
+
+    def owner_inflight(self, hushh_id: str) -> int:
+        return self._owner_inflight.get(hushh_id, 0)
+
+    def try_acquire_owner_slot(self, hushh_id: str, *, background: bool) -> OwnerSlot | None:
+        """Admit one request into the owner's bulkhead, or refuse it when the owner is full.
+
+        Check and increment run without an await between them, so they are atomic on the
+        event loop. Background requests stop short of the slots reserved for interactive work.
+        """
+        reserved = OWNER_RESERVED_INTERACTIVE_SLOTS if background else 0
+        used = self._owner_inflight.get(hushh_id, 0)
+        if used >= OWNER_INFLIGHT_LIMIT - reserved:
+            return None
+        self._owner_inflight[hushh_id] = used + 1
+        return OwnerSlot(self, hushh_id)
+
+    def _release_owner_slot(self, hushh_id: str) -> None:
+        remaining = self._owner_inflight.get(hushh_id, 0) - 1
+        if remaining > 0:
+            self._owner_inflight[hushh_id] = remaining
+        else:
+            self._owner_inflight.pop(hushh_id, None)
+
+    def running_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
+        """The owner's lease if its agent is running now. Never claims, never renews."""
+        if hushh_id in self._retiring:
+            return None
+        return self._leases.get(hushh_id)
 
     def get_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
         return self._leases.get(hushh_id)
@@ -909,6 +1036,31 @@ class SandboxEdgeGatewayManager:
         return reaped
 
 
+class _GuardedStreamingResponse(StreamingResponse):
+    """A stream that runs ``on_close`` once however the response ends.
+
+    A generator's ``finally`` never runs when the client is gone before the first body
+    chunk, so per-request counters are settled here as well.
+    """
+
+    def __init__(
+        self,
+        content: AsyncIterator[bytes],
+        *,
+        on_close: Callable[[], Awaitable[None]],
+        status_code: int,
+        headers: dict[str, str],
+    ) -> None:
+        super().__init__(content, status_code=status_code, headers=headers)
+        self._on_close = on_close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._on_close()
+
+
 def _filter_headers(headers: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for k, v in headers.items():
@@ -937,6 +1089,192 @@ def _overlay_response_headers(
         resp_headers.pop(existing, None)
     resp_headers["X-Hussh-Pod-Key-Id"] = pod_key_id
     resp_headers.update(cors_hdrs)
+
+
+def _b64url_decode_strict(segment: str) -> bytes | None:
+    if not segment or not _B64URL_RE.fullmatch(segment):
+        return None
+    try:
+        return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _parse_ed25519_public_keys(raw: str) -> dict[str, bytes]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    keys: dict[str, bytes] = {}
+    for kid, value in parsed.items():
+        if not isinstance(kid, str) or not kid.strip():
+            continue
+        material = str(value or "").strip()
+        decoded: bytes | None = None
+        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                candidate = decoder(material + "=" * (-len(material) % 4))
+            except Exception:  # noqa: BLE001
+                continue
+            if len(candidate) == 32:
+                decoded = candidate
+                break
+        if decoded is not None:
+            keys[kid.strip()] = decoded
+    return keys
+
+
+def _verify_ed25519_if_key_held(payload: bytes, signature: str, keys: dict[str, bytes]) -> bool:
+    if not signature.startswith("ed25519."):
+        return False
+    kid, sep, encoded = signature[len("ed25519.") :].partition(".")
+    if not sep or not kid or not encoded:
+        return False
+    sig_bytes = _b64url_decode_strict(encoded)
+    if sig_bytes is None or len(sig_bytes) != 64:
+        return False
+    public_raw = keys.get(kid)
+    if public_raw is None:
+        return True
+    try:
+        Ed25519PublicKey.from_public_bytes(public_raw).verify(sig_bytes, payload)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def _validate_pst1_token(token: str, *, owner: str, now_s: int) -> tuple[int, str] | None:
+    if not token.startswith("pst1.") or len(token) > 4096:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    body_b64, sep, mac_b64 = token[5:].partition(".")
+    if not sep or "." in mac_b64:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    body_bytes = _b64url_decode_strict(body_b64)
+    mac_bytes = _b64url_decode_strict(mac_b64)
+    if body_bytes is None or mac_bytes is None or len(mac_bytes) < 16:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        claims = json.loads(body_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if not isinstance(claims, dict):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    claim_owner = str(claims.get("hushh_id") or "").strip()
+    sid = str(claims.get("sid") or "").strip()
+    role = str(claims.get("role") or "").strip()
+    exp = claims.get("exp")
+    if (
+        not claim_owner
+        or not sid
+        or not role
+        or isinstance(exp, bool)
+        or not isinstance(exp, (int, float))
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if claim_owner != owner:
+        return 403, SANDBOX_OWNER_MISMATCH
+    if int(exp) <= now_s - _EDGE_CLOCK_SKEW_S:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    return None
+
+
+def _validate_hct_token(
+    token: str, *, now_ms: int, ed25519_keys: dict[str, bytes]
+) -> tuple[int, str] | None:
+    if not token.startswith("HCT:") or len(token) > 4096:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    encoded, sep, sig = token[4:].partition(".")
+    if not sep or not encoded or not sig:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    raw_bytes = _b64url_decode_strict(encoded)
+    if raw_bytes is None:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    parts = raw.split("|")
+    if not (len(parts) == 5 or (len(parts) == 6 and parts[5] == "commercial")):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    user_id, agent_id, scope, issued, expires = parts[:5]
+    if not user_id.strip() or not agent_id.strip() or not scope.strip():
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        int(issued)
+        expires_ms = int(expires)
+    except ValueError:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if expires_ms <= now_ms - _EDGE_CLOCK_SKEW_S * 1000:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if sig.startswith("ed25519.") and not _verify_ed25519_if_key_held(
+        raw.encode("utf-8"), sig, ed25519_keys
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    return None
+
+
+def _validate_oidc_jwt(token: str, *, owner: str, now_s: int) -> tuple[int, str] | None:
+    if len(token) > 8192:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    parts = token.split(".")
+    if len(parts) != 3:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    hdr_bytes = _b64url_decode_strict(parts[0])
+    pay_bytes = _b64url_decode_strict(parts[1])
+    sig_bytes = _b64url_decode_strict(parts[2])
+    if hdr_bytes is None or pay_bytes is None or sig_bytes is None or len(sig_bytes) < 16:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        hdr = json.loads(hdr_bytes.decode("utf-8"))
+        payload = json.loads(pay_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if not isinstance(hdr, dict) or not isinstance(payload, dict):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    alg = hdr.get("alg")
+    exp = payload.get("exp")
+    if (
+        not isinstance(alg, str)
+        or not alg.strip()
+        or alg.strip().lower() == "none"
+        or isinstance(exp, bool)
+        or not isinstance(exp, (int, float))
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if int(exp) <= now_s - _EDGE_CLOCK_SKEW_S:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if not any(
+        isinstance(payload.get(field), str) and str(payload.get(field) or "").strip()
+        for field in ("iss", "sub", "aud", "email")
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    raw_aud = payload.get("aud")
+    audiences = (
+        [raw_aud]
+        if isinstance(raw_aud, str)
+        else list(raw_aud)
+        if isinstance(raw_aud, list)
+        else []
+    )
+    for aud_item in audiences:
+        if not isinstance(aud_item, str):
+            continue
+        match = _EDGE_JWT_OWNER_RE.search(aud_item)
+        if match and match.group(1) != owner:
+            return 403, SANDBOX_OWNER_MISMATCH
+    return None
+
+
+def _extract_bearer(raw_auth: str) -> tuple[bool, str]:
+    scheme, _, value = raw_auth.strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return False, ""
+    cleaned = value.strip()
+    return (bool(cleaned), cleaned)
 
 
 def _authorize_admin(request: Request, manager: SandboxEdgeGatewayManager) -> None:
@@ -1141,17 +1479,24 @@ def create_sandbox_edge_gateway_app(
     async def puppy_relay_bridge(websocket: WebSocket, hushh_id: str) -> None:
         from hushh_mcp.services.puppy_placement import puppy_sandbox_relay_enabled
 
-        # The pod authenticates the bearer. Reject unrelated traffic before claiming a lease.
+        # Reject unrelated or cross-owner traffic before claiming an owner lease.
         auth = websocket.headers.get("authorization", "")
+        owner = str(hushh_id or "").strip()
         if (
-            not puppy_sandbox_relay_enabled(manager.deploy_env)
+            not _OWNER_ID_RE.fullmatch(owner)
+            or not puppy_sandbox_relay_enabled(manager.deploy_env)
             or websocket.scope.get("query_string")
             or not re.fullmatch(r"Bearer pst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", auth)
         ):
             await websocket.close(code=1008, reason="Puppy relay unavailable")
             return
+        pst_err = _validate_pst1_token(auth[7:], owner=owner, now_s=int(time.time()))
+        if pst_err is not None:
+            reason = "Owner mismatch" if pst_err[0] == 403 else "Puppy relay unauthorized"
+            await websocket.close(code=1008, reason=reason)
+            return
         await _bridge_pod_websocket(
-            websocket, hushh_id, upstream_path="/api/one/puppy/relay", include_voice_headers=False
+            websocket, owner, upstream_path="/api/one/puppy/relay", include_voice_headers=False
         )
 
     @gateway.websocket("/u/{hushh_id}/api/one/pod/live")
@@ -1180,27 +1525,34 @@ def create_sandbox_edge_gateway_app(
             include_voice_headers=False,
         )
 
+    _STATIC_CORS_ALLOW_HEADERS = (
+        "Authorization, Content-Type, Accept, Cache-Control, Pragma, Last-Event-ID, "
+        "X-Consent-Token, X-Session-Token, X-Pod-Session, X-Request-Id, X-Correlation-Id, "
+        "X-Trace-Id, X-Cloud-Trace-Context, X-Request-Timestamp-Ms, X-Idempotency-Key, "
+        "X-Hussh-Client-Version, X-Hushh-Client-Version, X-Hushh-Consent, X-Hushh-Deploy-Sha, "
+        "X-Hushh-Web-Release, X-Hushh-Auth-Refresh-Retry, X-Hussh-Chat-Key, X-Hussh-Local-Uid, "
+        "X-One-Chat-Transport, X-Browser-Pod-Incarnation, X-Browser-Task-Id, X-Browser-Pod-Id, "
+        "X-Browser-Control-Epoch, X-Browser-Sequence, X-Browser-Revision, X-Files-Library-Id, "
+        "X-Files-Mutation-Lease, X-Cipher-Mime-Type, X-Cipher-Plaintext-Bytes, X-Cipher-Sha256, "
+        "X-Cipher-Ttl-Seconds, X-PKM-Chunk-Index, X-PKM-Ingestion-Id, X-Voice-Turn-Id"
+    )
+
     def _cors_headers(request: Request) -> dict[str, str]:
         origin = str(request.headers.get("origin") or "").strip().rstrip("/")
         if not origin or origin not in manager.allowed_app_origins:
             return {}
-        req_headers = str(request.headers.get("access-control-request-headers") or "").strip()
-        allow_headers = (
-            req_headers
-            or "Authorization, Content-Type, Accept, X-Hussh-Client-Version, X-Request-Id, X-Browser-Pod-Incarnation, X-Pod-Session, X-Consent-Token"
-        )
         return {
             "Access-Control-Allow-Origin": origin,
             "Vary": "Origin",
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-            "Access-Control-Allow-Headers": allow_headers,
+            "Access-Control-Allow-Headers": _STATIC_CORS_ALLOW_HEADERS,
             "Access-Control-Expose-Headers": (
                 "X-Hussh-Pod-Key-Id, X-Hussh-Pod-State, "
                 "X-Browser-Pod-Incarnation, X-Browser-Task-Id, X-Browser-Pod-Id, "
                 "X-Browser-Control-Epoch, X-Browser-Sequence, X-Browser-Next-Sequence, "
                 "X-Browser-Revision, X-Browser-Width, X-Browser-Height"
             ),
-            "Access-Control-Max-Age": "600",
+            "Access-Control-Max-Age": "86400",
         }
 
     def _waking_response(request: Request) -> JSONResponse:
@@ -1212,6 +1564,41 @@ def create_sandbox_edge_gateway_app(
         return JSONResponse(
             status_code=503,
             content={"code": SANDBOX_WAKING_CODE, "message": "Personal sandbox is waking up"},
+            headers=headers,
+        )
+
+    def _owner_busy_response(request: Request) -> JSONResponse:
+        # "waking" tells the app the request never reached the agent, so retrying is safe.
+        headers = {
+            "X-Hussh-Pod-State": "waking",
+            "Retry-After": str(_OWNER_BUSY_RETRY_AFTER_S),
+            "Cache-Control": "no-store",
+            **_cors_headers(request),
+        }
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": SANDBOX_OWNER_BUSY_CODE,
+                "message": "Your private agent is busy with other requests. Try again shortly.",
+            },
+            headers=headers,
+        )
+
+    def _not_running_response(request: Request) -> JSONResponse:
+        # Same retryable shape as "waking": the request never reached an agent. The code says
+        # nothing is starting; only chat, the app opening or POST /api/one/pod/wake starts it.
+        headers = {
+            "X-Hussh-Pod-State": "waking",
+            "Retry-After": str(_NOT_RUNNING_RETRY_AFTER_S),
+            "Cache-Control": "no-store",
+            **_cors_headers(request),
+        }
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": SANDBOX_NOT_RUNNING_CODE,
+                "message": "Your private agent is not running. It starts when you open One.",
+            },
             headers=headers,
         )
 
@@ -1232,6 +1619,231 @@ def create_sandbox_edge_gateway_app(
             content={"detail": {"code": code, "phase": phase, "message": message}},
             headers=headers,
         )
+
+    def _caller_refused_response(
+        request: Request, *, status_code: int, code: str, message: str
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status_code,
+            content={"detail": {"code": code, "message": message}},
+            headers={"Cache-Control": "no-store", **_cors_headers(request)},
+        )
+
+    async def _authorize_owner_edge_caller(
+        request: Request,
+        owner: str,
+        clean_sub: str,
+        *,
+        scheduled_worker: bool,
+    ) -> Response | None:
+        """Fail closed before allocating an owner slot or waking a cold sandbox.
+
+        Rejects unauthenticated, malformed, expired, or cross-owner callers at the edge
+        while preserving legitimate signed-in Web/iOS/Android pod sessions, Hub OIDC
+        relays, session bootstrap handshakes, health probes, and verified worker calls.
+        """
+        if scheduled_worker:
+            return None
+
+        asserted_pod_id = str(request.headers.get("x-hushh-pod-id") or "").strip()
+        if asserted_pod_id and asserted_pod_id != owner:
+            return _caller_refused_response(
+                request,
+                status_code=403,
+                code=SANDBOX_OWNER_MISMATCH,
+                message="Caller identity does not match target owner",
+            )
+
+        now_s = int(time.time())
+        now_ms = now_s * 1000
+        has_valid_credential = False
+
+        raw_pod_session = str(request.headers.get("x-pod-session") or "").strip()
+        if raw_pod_session:
+            err = _validate_pst1_token(raw_pod_session, owner=owner, now_s=now_s)
+            if err is not None:
+                return _caller_refused_response(
+                    request,
+                    status_code=err[0],
+                    code=err[1],
+                    message="Caller pod session is not authorized for this owner",
+                )
+            has_valid_credential = True
+
+        raw_consent = str(request.headers.get("x-consent-token") or "").strip()
+        if raw_consent:
+            err = _validate_hct_token(
+                raw_consent,
+                now_ms=now_ms,
+                ed25519_keys=manager._consent_ed25519_keys,
+            )
+            if err is not None:
+                return _caller_refused_response(
+                    request,
+                    status_code=err[0],
+                    code=err[1],
+                    message="Caller consent token is invalid or expired",
+                )
+            has_valid_credential = True
+
+        raw_auth = str(request.headers.get("authorization") or "").strip()
+        if raw_auth:
+            is_bearer, token = _extract_bearer(raw_auth)
+            if not is_bearer:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Valid bearer credential is required",
+                )
+            if token.startswith("pst1."):
+                err = _validate_pst1_token(token, owner=owner, now_s=now_s)
+            elif token.startswith("HCT:"):
+                err = _validate_hct_token(
+                    token,
+                    now_ms=now_ms,
+                    ed25519_keys=manager._consent_ed25519_keys,
+                )
+            elif token.count(".") == 2:
+                err = _validate_oidc_jwt(token, owner=owner, now_s=now_s)
+            else:
+                err = (401, SANDBOX_CALLER_UNAUTHORIZED)
+            if err is not None:
+                return _caller_refused_response(
+                    request,
+                    status_code=err[0],
+                    code=err[1],
+                    message=(
+                        "Caller identity does not match target owner"
+                        if err[0] == 403
+                        else "Caller credential is invalid or expired"
+                    ),
+                )
+            has_valid_credential = True
+
+        norm_sub = clean_sub.rstrip("/")
+        method = request.method.upper()
+
+        if method in {"GET", "HEAD"} and norm_sub in _EDGE_PUBLIC_HEALTH_PATHS:
+            return None
+
+        if method == "POST" and norm_sub == _EDGE_SESSION_CHALLENGE_PATH:
+            raw_len = str(request.headers.get("content-length") or "").strip()
+            if raw_len.isdigit() and int(raw_len) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session challenge request",
+                )
+            raw_body = await request.body()
+            if len(raw_body) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session challenge request",
+                )
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else None
+            except (UnicodeDecodeError, ValueError):
+                payload = None
+            subject = (
+                str(payload.get("subjectId") or payload.get("subject_id") or "").strip()
+                if isinstance(payload, dict)
+                else ""
+            )
+            if not subject or len(subject) > 128:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Valid subjectId is required for session challenge",
+                )
+            return None
+
+        if method == "POST" and norm_sub == _EDGE_SESSION_ADMIT_PATH:
+            raw_len = str(request.headers.get("content-length") or "").strip()
+            if raw_len.isdigit() and int(raw_len) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session admission request",
+                )
+            raw_body = await request.body()
+            if len(raw_body) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session admission request",
+                )
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else None
+            except (UnicodeDecodeError, ValueError):
+                payload = None
+            binding = payload.get("binding") if isinstance(payload, dict) else None
+            signature = (
+                str(payload.get("signature") or "").strip() if isinstance(payload, dict) else ""
+            )
+            if not isinstance(binding, dict) or not signature.startswith("ed25519."):
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Signed owner binding is required for session admission",
+                )
+            binding_owner = str(binding.get("hushh_id") or "").strip()
+            if not binding_owner:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Signed owner binding is missing owner identifier",
+                )
+            if binding_owner != owner:
+                return _caller_refused_response(
+                    request,
+                    status_code=403,
+                    code=SANDBOX_OWNER_MISMATCH,
+                    message="Signed binding does not match target owner",
+                )
+            expires_at_ms = binding.get("expires_at_ms")
+            if expires_at_ms is not None:
+                if (
+                    isinstance(expires_at_ms, bool)
+                    or not isinstance(expires_at_ms, int)
+                    or expires_at_ms <= now_ms - _EDGE_CLOCK_SKEW_S * 1000
+                ):
+                    return _caller_refused_response(
+                        request,
+                        status_code=401,
+                        code=SANDBOX_CALLER_UNAUTHORIZED,
+                        message="Signed owner binding has expired",
+                    )
+            canonical_binding = json.dumps(
+                binding, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+            if not _verify_ed25519_if_key_held(
+                canonical_binding, signature, manager._consent_ed25519_keys
+            ):
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Signed owner binding signature is invalid",
+                )
+            return None
+
+        if not has_valid_credential:
+            return _caller_refused_response(
+                request,
+                status_code=401,
+                code=SANDBOX_CALLER_UNAUTHORIZED,
+                message="Caller authentication is required",
+            )
+        return None
 
     async def _proxy_owner_http(request: Request, hushh_id: str, subpath: str) -> Response:
         clean_sub = str(subpath or "").lstrip("/")
@@ -1303,32 +1915,87 @@ def create_sandbox_edge_gateway_app(
                 headers={**_cors_headers(request), "Cache-Control": "private, no-store"},
             )
 
+        owner = str(hushh_id or "").strip()
+        if not _OWNER_ID_RE.fullmatch(owner):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": SANDBOX_OWNER_ID_INVALID, "message": "Invalid owner identifier"},
+            )
+        refused = await _authorize_owner_edge_caller(
+            request,
+            owner,
+            clean_sub,
+            scheduled_worker=scheduled_worker,
+        )
+        if refused is not None:
+            return refused
+        background = background_route(request.method, clean_sub)
+        slot = manager.try_acquire_owner_slot(owner, background=background is not None)
+        if slot is None:
+            return _owner_busy_response(request)
+        handed_over = False
+        try:
+            response = await _forward_owner_http(
+                request,
+                owner,
+                clean_sub,
+                background=background,
+                scheduled_worker=scheduled_worker,
+                dispatch_deadline_s=float(DISPATCH_DEADLINE_SECONDS),
+                slot=slot,
+            )
+            # A stream keeps its slot until the person's connection closes.
+            handed_over = isinstance(response, _GuardedStreamingResponse)
+            return response
+        finally:
+            if not handed_over:
+                slot.release()
+
+    async def _forward_owner_http(
+        request: Request,
+        hushh_id: str,
+        clean_sub: str,
+        *,
+        background: BackgroundRoute | None,
+        scheduled_worker: bool,
+        dispatch_deadline_s: float,
+        slot: OwnerSlot,
+    ) -> Response:
         body = await request.body()
         req_headers = _filter_headers(request.headers)
         req_headers["X-Forwarded-Prefix"] = f"/u/{hushh_id}"
         qs = request.url.query
         cors_hdrs = _cors_headers(request)
+        # Only the person (chat, the app opening, an explicit wake) keeps an agent awake.
+        keeps_awake = background is None
 
         for attempt in range(2):
-            try:
-                edge_phase("lease")
-                lease = await manager.ensure_owner_lease(hushh_id)
-            except HTTPException:
-                raise
-            except SandboxActivationError as exc:
-                edge_failure(exc)
-                return _unavailable_response(
-                    request,
-                    code=exc.code,
-                    phase=exc.phase,
-                    message="Personal sandbox could not finish starting. Try again shortly.",
-                )
-            except (TimeoutError, httpx.HTTPError, RuntimeError) as exc:
-                edge_failure(exc)
-                return _waking_response(request)
+            if background is not None:
+                running = manager.running_lease(hushh_id)
+                if running is None:
+                    return _not_running_response(request)
+                lease = running
+            else:
+                try:
+                    edge_phase("lease")
+                    lease = await manager.ensure_owner_lease(hushh_id)
+                except HTTPException:
+                    raise
+                except SandboxActivationError as exc:
+                    edge_failure(exc)
+                    return _unavailable_response(
+                        request,
+                        code=exc.code,
+                        phase=exc.phase,
+                        message="Personal sandbox could not finish starting. Try again shortly.",
+                    )
+                except (TimeoutError, httpx.HTTPError, RuntimeError) as exc:
+                    edge_failure(exc)
+                    return _waking_response(request)
 
             lease.active_http_count += 1
-            lease.last_activity_s = manager._clock_s()
+            if keeps_awake:
+                lease.last_activity_s = manager._clock_s()
             target = f"http://{lease.pod_ip}:{lease.port}/{clean_sub}" + (f"?{qs}" if qs else "")
             client = manager._get_proxy_http_client()
             try:
@@ -1338,12 +2005,17 @@ def create_sandbox_edge_gateway_app(
                     content=body if body else None,
                     headers=req_headers,
                 )
+                read_timeout_s: float | None = None
                 if scheduled_worker:
                     # A verified Cloud Tasks wake can outlive the interactive read timeout.
                     # Keep normal connect, write, pool and owner-request limits in place.
+                    read_timeout_s = dispatch_deadline_s
+                elif background is not None:
+                    read_timeout_s = background.read_timeout_s
+                if read_timeout_s is not None:
                     built.extensions["timeout"] = {
                         **built.extensions["timeout"],
-                        "read": float(DISPATCH_DEADLINE_SECONDS),
+                        "read": read_timeout_s,
                     }
                 edge_phase("upstream_headers")
                 upstream = await client.send(built, stream=True)
@@ -1370,7 +2042,8 @@ def create_sandbox_edge_gateway_app(
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 raise
 
-            lease.last_activity_s = manager._clock_s()
+            if keeps_awake:
+                lease.last_activity_s = manager._clock_s()
             resp_headers = _filter_headers(upstream.headers)
             _overlay_response_headers(
                 resp_headers,
@@ -1383,24 +2056,53 @@ def create_sandbox_edge_gateway_app(
                 resp_headers.setdefault("Cache-Control", "no-cache, no-store, no-transform")
                 resp_headers.setdefault("X-Accel-Buffering", "no")
                 edge_phase("stream")
+                finished = False
+
+                async def _finish(
+                    upstream_resp: httpx.Response = upstream,
+                    active_lease: ActiveOwnerLease = lease,
+                ) -> None:
+                    # Runs once whether the stream ends, fails, or the person disconnects
+                    # before or during the body, so neither counter can leak.
+                    nonlocal finished
+                    if finished:
+                        return
+                    finished = True
+                    active_lease.active_http_count = max(0, active_lease.active_http_count - 1)
+                    if keeps_awake:
+                        active_lease.last_activity_s = manager._clock_s()
+                    slot.release()
+                    with contextlib.suppress(Exception):
+                        await upstream_resp.aclose()
+
+                chat_watch = (
+                    ChatStreamTerminalWatch()
+                    if request.method.upper() == "POST"
+                    and clean_sub.strip("/") == CHAT_STREAM_SUBPATH
+                    else None
+                )
 
                 async def _stream_sse(
                     upstream_resp: httpx.Response = upstream,
                     active_lease: ActiveOwnerLease = lease,
+                    watch: ChatStreamTerminalWatch | None = chat_watch,
                 ) -> AsyncIterator[bytes]:
                     try:
                         async for chunk in upstream_resp.aiter_raw():
-                            active_lease.last_activity_s = manager._clock_s()
+                            if keeps_awake:
+                                active_lease.last_activity_s = manager._clock_s()
                             if chunk:
+                                if watch is not None:
+                                    watch.feed(chunk)
                                 yield chunk
+                        if watch is not None:
+                            watch.upstream_closed()
                     finally:
-                        active_lease.active_http_count = max(0, active_lease.active_http_count - 1)
-                        active_lease.last_activity_s = manager._clock_s()
-                        with contextlib.suppress(Exception):
-                            await upstream_resp.aclose()
+                        await _finish()
 
-                return StreamingResponse(
+                return _GuardedStreamingResponse(
                     _stream_sse(),
+                    on_close=_finish,
                     status_code=upstream.status_code,
                     headers=resp_headers,
                 )
@@ -1409,7 +2111,8 @@ def create_sandbox_edge_gateway_app(
                 raw_content = await upstream.aread()
             finally:
                 lease.active_http_count = max(0, lease.active_http_count - 1)
-                lease.last_activity_s = manager._clock_s()
+                if keeps_awake:
+                    lease.last_activity_s = manager._clock_s()
                 with contextlib.suppress(Exception):
                     await upstream.aclose()
 
@@ -1500,6 +2203,10 @@ def create_edge_gateway_from_env() -> FastAPI:
         android_connector_client_id=os.environ.get("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"),
         private_meeting_files_enabled=(
             (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
+            or (
+                "ONE_PRIVATE_MEETING_FILES_ENABLED" not in os.environ
+                and (os.environ.get("HUSHH_DEPLOY_ENV") or "").strip().lower() == "dev"
+            )
         ),
         owner_feed_ed25519_public_keys=os.environ.get("OWNER_FEED_ED25519_PUBLIC_KEYS"),
         allowed_app_origins=(

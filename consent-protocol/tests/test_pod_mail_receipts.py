@@ -57,7 +57,7 @@ def mail(monkeypatch):
     monkeypatch.setattr(pod_commands, "pod_incarnation", lambda: "synthetic-incarnation")
 
     # Test the real account adapter and route; replace only model/extraction I/O.
-    def factory(connection, require_access):
+    def factory(connection, require_access, **_):
         async def current():
             await require_access()
             connection.current()
@@ -181,7 +181,7 @@ async def test_disconnect_cancels_extraction_and_releases_admission_and_scan_loc
     started = asyncio.Event()
     disconnected = asyncio.Event()
 
-    def factory(connection, require_access):
+    def factory(connection, require_access, **_):
         async def scan(**kwargs):
             started.set()
             await asyncio.Event().wait()
@@ -254,7 +254,7 @@ async def test_overlapping_scan_fails_fast_409_without_queueing_behind_admission
     release = asyncio.Event()
     scan_calls = 0
 
-    def factory(connection, require_access):
+    def factory(connection, require_access, **_):
         async def scan(**kwargs):
             nonlocal scan_calls
             scan_calls += 1
@@ -305,7 +305,7 @@ async def test_overlapping_scan_fails_fast_409_without_queueing_behind_admission
 async def test_scan_refuses_llm_launch_when_admission_queue_ate_budget(mail, monkeypatch):
     scan_calls = 0
 
-    def factory(connection, require_access):
+    def factory(connection, require_access, **_):
         async def scan(**kwargs):
             nonlocal scan_calls
             scan_calls += 1
@@ -340,18 +340,15 @@ async def test_scan_refuses_llm_launch_when_admission_queue_ate_budget(mail, mon
     assert scan_calls == 0
 
 
-def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatch):
+@pytest.mark.parametrize("kind", ["receipt_prefs", "receipt_answers"])
+def test_private_mail_state_ingress_and_roundtrip(mail, monkeypatch, kind):
     from api.middlewares.pod_ingress import is_app_surface
     from hushh_mcp.services import pod_mail_private_state, pod_memory_service
     from hushh_mcp.services.pod_commit_log import PodLogConflict
 
     acct_id = public_account_id(mail.first)
-    assert is_app_surface(
-        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/read"
-    )
-    assert is_app_surface(
-        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write"
-    )
+    assert is_app_surface(f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/{kind}/read")
+    assert is_app_surface(f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/{kind}/write")
     assert not is_app_surface(
         f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/unreviewed/write"
     )
@@ -395,7 +392,7 @@ def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatc
     }
 
     write_resp = client.post(
-        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write",
+        f"/connectors/gmail/accounts/{acct_id}/state/{kind}/write",
         headers=headers,
         json={"credential_id": mail.first.credential_id, "expected_revision": 0, "sealed": sealed},
     )
@@ -403,7 +400,7 @@ def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatc
     assert write_resp.json() == {"revision": 1}
 
     conflict_resp = client.post(
-        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write",
+        f"/connectors/gmail/accounts/{acct_id}/state/{kind}/write",
         headers=headers,
         json={"credential_id": mail.first.credential_id, "expected_revision": 0, "sealed": sealed},
     )
@@ -411,7 +408,7 @@ def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatc
     assert conflict_resp.json()["detail"]["code"] == "MAIL_STATE_CONFLICT"
 
     read_resp = client.post(
-        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/read",
+        f"/connectors/gmail/accounts/{acct_id}/state/{kind}/read",
         headers=headers,
         json={"credential_id": mail.first.credential_id},
     )
@@ -472,7 +469,7 @@ async def test_pod_resolve_route_succeeds_and_returns_503_when_semaphore_saturat
         "reason_code": "resolved",
     }
 
-    def factory(connection, require_access):
+    def factory(connection, require_access, **_):
         async def current():
             await require_access()
             connection.current()
@@ -688,3 +685,117 @@ async def test_pod_resolve_semaphore_concurrent_race_and_cancel_timeout_permit_r
     assert to_resp.status_code == 200
     assert json.loads(to_resp.body)["reason_code"] == "timeout"
     assert not sem.locked()
+
+
+def test_private_invoice_preview_is_bound_to_selected_mailbox_and_detail_action(mail, monkeypatch):
+    detail = AsyncMock(return_value={"invoice_pdf": {"index": 0, "base64": "JVBERi0xLjQ="}})
+
+    def factory(connection, require_access, **_):
+        async def current():
+            await require_access()
+            connection.current()
+
+        return SimpleNamespace(detail=detail), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", factory)
+    url = target(mail).removesuffix("scan") + "detail"
+    headers = {"Authorization": "Bearer owner"}
+    args = {
+        "credential_id": mail.second.credential_id,
+        "source_id": "grs1_fixture",
+        "invoice_index": 0,
+    }
+    assert (
+        mail.client.post(url, json={**args, "invoice_index": 2}, headers=headers).status_code == 422
+    )
+    assert mail.client.post(target(mail), json=args, headers=headers).status_code == 422
+    assert (
+        mail.client.post(
+            url, json={**args, "credential_id": mail.first.credential_id}, headers=headers
+        ).status_code
+        == 409
+    )
+    detail.assert_not_awaited()
+    result = mail.client.post(url, json=args, headers=headers)
+    assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+    assert detail.await_args.kwargs["invoice_index"] == 0
+    assert detail.await_args.kwargs["source_id"] == "grs1_fixture"
+
+
+ROW = {"message_id": "19a0b1c2d3e4f5a6", "thread_id": "19a0b1c2d3e4f5a7", "shop": "Oak Lane"}
+
+
+def test_a_month_is_added_up_for_the_selected_mailbox_only(mail, monkeypatch):
+    import time
+
+    from hushh_mcp.services import byoc_key_custody
+    from hushh_mcp.services.mail_source_identity import open_source_id
+
+    asked = AsyncMock(
+        return_value={"net": [], "counted": 0, "not_counted": 0, "partial": False, "rows": [ROW]}
+    )
+    monkeypatch.setattr(route, "receipts_since", asked)
+
+    def post(**body):
+        return mail.client.post(
+            target(mail).replace("/scan", "/month"),
+            json={"credential_id": mail.second.credential_id, **body},
+            headers={"Authorization": "Bearer owner"},
+        )
+
+    now = int(time.time())
+    # No start, one too far back to read, and one in the future are refused before anything is read.
+    for body in ({}, {"since": now - 370 * 86400}, {"since": now + 3 * 86400}, {"since": 2**32}):
+        assert post(**body).status_code == 422
+    for start, end in [(370, 338), (50, 51), (50, 50)]:
+        assert post(since=now - start * 86400, before=now - end * 86400).status_code == 422
+    assert post(before=now).status_code == 422
+    asked.assert_not_awaited()
+    monkeypatch.setattr(byoc_key_custody, "resolve_pod_log_key", lambda: b"k" * 32)
+    assert post(since=now - 365 * 86400).status_code == 200
+    assert asked.await_args.kwargs["mailbox"] == mail.second.gmail_mailbox_id
+    assert post(since=now - 365 * 86400, before=now - 335 * 86400).status_code == 200
+    assert asked.await_args.kwargs["before"].timestamp() == now - 335 * 86400
+    answer = post(since=now - 20 * 86400)
+    assert answer.json()["counted"] == 0
+    # Gmail's own identifiers never leave: the row opens by the Inbox's sealed reference.
+    [row] = answer.json()["rows"]
+    assert set(row) == {"shop", "source", "thread_ref"}
+    assert ROW["message_id"] not in answer.text and ROW["thread_id"] not in answer.text
+    opened = open_source_id(row["source"], key=b"k" * 32, owner_user_id="owner")
+    assert (opened.message_id, opened.account) == (ROW["message_id"], mail.second.gmail_mailbox_id)
+    assert asked.await_args.kwargs["account_id"] == public_account_id(mail.second)
+    # A start on any other read is refused too.
+    refused = mail.client.post(
+        target(mail),
+        json={"credential_id": mail.second.credential_id, "since": now},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert refused.status_code == 422
+
+
+def test_a_month_is_added_up_without_a_model(mail, monkeypatch):
+    import time
+
+    from hushh_mcp.services import byoc_key_custody
+    from hushh_mcp.services import pod_mail_receipts as service
+
+    def no_model():
+        raise service.GmailApiError("none", status_code=503, code="GMAIL_OWNER_MODEL_REQUIRED")
+
+    monkeypatch.setattr(service, "owner_receipt_model", no_model)
+    monkeypatch.setattr(service, "receipt_source_key", lambda: b"k" * 32)
+    monkeypatch.setattr(byoc_key_custody, "resolve_pod_log_key", lambda: b"k" * 32)
+    monkeypatch.setattr(route, "owner_receipt_service", service.owner_receipt_service)
+    total = {"net": [], "counted": 0, "not_counted": 0, "partial": False, "rows": []}
+    monkeypatch.setattr(route, "receipts_since", AsyncMock(return_value=total))
+
+    def post(operation, **body):
+        return mail.client.post(
+            target(mail).replace("/scan", f"/{operation}"),
+            json={"credential_id": mail.second.credential_id, **body},
+            headers={"Authorization": "Bearer owner"},
+        )
+
+    assert post("month", since=int(time.time()) - 86400).json() == total
+    assert post("scan").json()["detail"]["code"] == "GMAIL_OWNER_MODEL_REQUIRED"

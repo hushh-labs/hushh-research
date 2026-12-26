@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { attempts, files, fileEntry, session } from "../fixtures/files-workspace";
 import { FilesWorkspace } from "@/components/files/files-workspace";
@@ -48,6 +48,7 @@ describe("Files form submission", () => {
         screen.getByRole("button", { name: "New folder", exact: true }),
       ).toBeEnabled(),
     );
+    expect(screen.queryByTestId("files-recent")).toBeNull();
   });
 
   it("waits for the initial library read before enabling file actions", async () => {
@@ -118,6 +119,27 @@ describe("Files form submission", () => {
     expect(screen.queryByText(/Reconnect pod/i)).toBeNull();
     expect(screen.getByRole("button", { name: "New folder" })).toBeDisabled();
   });
+  it("ends the Files loading state when the library read never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      files.list.mockImplementation(() => new Promise(() => {}));
+      render(<FilesWorkspace />);
+      await act(async () => {});
+      expect(files.list).toHaveBeenCalled();
+      const signal = files.list.mock.calls.at(-1)?.[3] as AbortSignal;
+      expect(signal.aborted).toBe(false);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+
+      expect(signal.aborted).toBe(true);
+      expect(screen.getByText("Couldn't reach Files right now.")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      expect(screen.queryByText("Opening Files…")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("silently wakes a sleeping sandbox with a calm warming state and loads entries without error UI", async () => {
     files.list
       .mockRejectedValueOnce(new Error("SANDBOX_WAKING"))
@@ -304,6 +326,61 @@ describe("Files form submission", () => {
       expect(toast.success).not.toHaveBeenCalledWith("Organization cancelled");
     },
   );
+
+  // QA 18 Dec F13: Upload is a primary flow commit; it uses the 40px
+  // prominent button height, the same as its 40px toolbar icon siblings.
+  it("sizes Upload as the 40px prominent primary button", async () => {
+    render(<FilesWorkspace />);
+    const upload = await screen.findByRole("button", { name: "Upload", exact: true });
+    expect(upload.className).toContain("h-10");
+    expect(upload.className).not.toContain("h-[50px]");
+    expect(upload.className).not.toContain("h-9");
+  });
+
+  // QA 18 Dec F15: Files and Personal wiki are two folders of one workspace,
+  // so their switch is the compact secondary strip, not the hub tab strip.
+  it("ranks the Files and Personal wiki switch below the primary tabs", async () => {
+    render(<FilesWorkspace />);
+    const switcher = await screen.findByTestId("files-section-switcher");
+    const tablist = within(switcher).getByRole("tablist");
+    expect(tablist).toHaveAttribute("data-ui-variant", "compact");
+    expect(within(tablist).getByRole("tab", { name: "Personal wiki" })).toBeInTheDocument();
+  });
+
+  // QA 18 Dec Fx1: the label read 100% while the bar was nearly empty. Both
+  // now come from one value, and a failure keeps the last real percent.
+  it("draws the upload bar and its label from the same percent", async () => {
+    let report: (received: number) => void = () => undefined;
+    let fail: (error: Error) => void = () => undefined;
+    files.upload.mockImplementation(
+      (_file: File, _parent: string, onProgress: (received: number) => void) => {
+        report = onProgress;
+        return new Promise((_resolve, reject) => { fail = reject; });
+      },
+    );
+    render(<FilesWorkspace />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Upload", exact: true })).toBeEnabled(),
+    );
+    fireEvent.change(screen.getByLabelText("Choose a file to upload"), {
+      target: { files: [new File(["0123456789"], "notes.txt")] },
+    });
+    await waitFor(() => expect(files.upload).toHaveBeenCalled());
+    await act(async () => { report(4); });
+    const bar = await screen.findByRole("progressbar", { name: "Upload progress for notes.txt" });
+    expect(bar).toHaveAttribute("aria-valuenow", "40");
+    expect(screen.getByText("Uploading 40%")).toBeInTheDocument();
+    expect(screen.getByTestId("files-upload-progress-fill").style.transform).toBe("scaleX(0.4)");
+    await act(async () => { report(10); });
+    expect(bar).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByText("Uploading 100%")).toBeInTheDocument();
+    expect(screen.getByTestId("files-upload-progress-fill").style.transform).toBe("scaleX(1)");
+    await act(async () => { fail(new TypeError("Connection interrupted")); });
+    await waitFor(() =>
+      expect(screen.getByRole("progressbar", { name: "Upload progress for notes.txt" }))
+        .toHaveAttribute("aria-valuenow", "100"),
+    );
+  });
 
   it("keeps a committed upload distinct from unconfirmed organization", async () => {
     files.upload.mockResolvedValue(fileEntry({

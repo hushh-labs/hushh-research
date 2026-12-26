@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
 )
+from hushh_mcp.one_adk.prompt_kernel import _LIFE_NEWS_FOLLOW_UP_RULE
 from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
 from hushh_mcp.runtime_providers import adk_model, factory, owner_gemini
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
@@ -65,12 +66,9 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("finance", ["false", "true"])
 def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
-    monkeypatch: pytest.MonkeyPatch, finance: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The Dev and UAT default used to append a second finance playbook to every turn.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", finance)
     ctx_a = SimpleNamespace(
         state={
             STATE_EXECUTION_SURFACE: "typed_chat",
@@ -96,7 +94,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
 
     # Layer 1 (stable / static_instruction) is 100% byte-identical across turns and within budget.
     assert blocks_a.stable == blocks_b.stable == blocks_a.static_instruction
-    assert 8_192 <= len(blocks_a.stable) <= 12_000
+    assert 8_192 <= len(blocks_a.stable) <= 13_000
 
     # Layer 1 contains all model-agnostic harness execution invariants.
     for phrase in (
@@ -112,13 +110,19 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
         "explicit local timezone and duration",
         "never redirect to another tab",
         "pluggable connectors",
+        "# Rich text and A2UI formatting",
+        "Styling core (owner style overrides base):",
+        "aligned GFM tables",
+        ":::details Summary",
+        "```mermaid",
+        "A2UI efficiency:",
+        "unsupported raw HTML",
     ):
         assert phrase in blocks_a.stable, f"Missing Layer 1 invariant: {phrase}"
 
     # Layer 2 eliminates legacy tab-redirect copy and stays compact.
     assert "Finance -> Portfolio -> Find an advisor" not in blocks_a.instruction
     assert "Finance -> Portfolio -> Find an advisor" not in blocks_b.instruction
-    assert len(blocks_b.context) < 4_500
     assert "run_portfolio_optimizer" not in blocks_b.context
 
     # Layer 3 carries volatile per-turn context strictly after Layer 1.
@@ -141,6 +145,27 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
             assert forbidden not in lowered
 
 
+def test_layer_two_context_stays_within_its_budget() -> None:
+    ctx = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            agent_tree.STATE_USER_ID: "owner-1",
+            agent_tree.STATE_TIMEZONE: "Asia/Kolkata",
+            "temp:hussh:turn_started_at": 1_800_086_400,
+            "temp:one_native_visual_chat": True,
+            agent_tree.STATE_PKM_CONTEXT: "# Memory\n- Prefers concise briefs.",
+            agent_tree.STATE_OWNER_DISPLAY_NAME: "Kushal",
+        }
+    )
+    blocks = agent_tree.build_one_instruction_blocks(ctx, split_clock=True)
+    assert len(blocks.context) < 4_500
+    # "See 'finance-and-wallet'" is shorter, and cost the advisor card in 12 of 12 live runs.
+    assert "Load skill 'finance-and-wallet'" in blocks.context
+    # The tool lists these too, but without them here One sent fewer cards for live data.
+    for card in ("SavedPortfolio", "PlaidCashFlow", "MarketSnapshot", "FinanceStockPreview"):
+        assert card in blocks.context
+
+
 def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> None:
     skills = {skill.name: skill.instructions for skill in load_one_domain_skills()}
 
@@ -161,6 +186,8 @@ def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> 
     assert "Open in Gmail" in gmail
     assert "gmail_read_attachment" in gmail
     assert "account picker" in gmail
+    assert "Outbound Craft and Executive Brief Formatting" in gmail
+    assert "Executive Synthesis" in gmail
 
     # Calendar: TZ label + duration, earliest slot across all calendars, overlaps, Meet, copy parity.
     cal = skills["calendar-scheduling"]
@@ -256,6 +283,7 @@ def test_zero_dead_letter_client_directives_across_backend_and_frontend() -> Non
         "preferences.set_accent_color",
         "preferences.set_agent_name",
         "preferences.set_reasoning_trace",
+        "preferences.set_queue_while_replying",
         "preferences.enable_notifications",
         "chat.switch_conversation",
         "chat.start_new",
@@ -573,15 +601,17 @@ def test_before_external_read_model_does_not_short_circuit_multi_domain_turns() 
 async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The review here cannot finish until prepare() has returned, so waiting for it would hang."""
+    prepared = asyncio.Event()
     started = asyncio.Event()
     finished = asyncio.Event()
 
-    async def _slow_catch_up(**_kwargs: Any) -> None:
+    async def _held_catch_up(**_kwargs: Any) -> None:
         started.set()
-        await asyncio.sleep(0.25)
+        await prepared.wait()
         finished.set()
 
-    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _slow_catch_up)
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _held_catch_up)
     monkeypatch.setattr(
         "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
     )
@@ -602,18 +632,77 @@ async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
         require_access=AsyncMock(return_value=None),
         sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
     )
-    memory = pod_chat_memory.PodChatMemory(context, service)
+    # An hour, so even a bounded wait for the review would hang here rather than pass slowly.
+    memory = pod_chat_memory.PodChatMemory(context, service, catch_up_wait_seconds=3600)
     turn_input = SimpleNamespace(thread_id="thr-1", state={})
 
-    t0 = time.monotonic()
-    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
-    elapsed = time.monotonic() - t0
-
-    assert elapsed < 0.1, f"prepare() blocked on catch-up review ({elapsed:.3f}s)"
+    # The limit only turns a hang into a failure. A slow machine never comes near it.
+    await asyncio.wait_for(
+        memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen"),
+        timeout=30,
+    )
     assert not finished.is_set()
-    await asyncio.wait_for(started.wait(), timeout=0.5)
-    cancelled = await pod_chat_memory.cancel_pending_catch_up_reviews()
-    assert cancelled >= 1
+
+    # It was scheduled, not dropped, and one still running is cancelled on teardown.
+    await asyncio.wait_for(started.wait(), timeout=30)
+    assert await pod_chat_memory.cancel_pending_catch_up_reviews() == 1
+    assert not finished.is_set()
+
+    # Left alone, it finishes after the turn was prepared.
+    prepared.set()
+    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
+    await asyncio.wait_for(finished.wait(), timeout=30)
+    await pod_chat_memory.cancel_pending_catch_up_reviews()
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_device_ends_the_catch_up_review_it_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_subject_work import end_subject_work
+
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def _review(**_kwargs: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _review)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_fenced_pod_wiki_hot_digest",
+        AsyncMock(return_value=""),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_pod_wiki_migration_state",
+        AsyncMock(return_value=None),
+    )
+    context = SimpleNamespace(
+        owner="owner-rev",
+        subject_id="tdv_lost",
+        hushh_id="ha1_owner_rev",
+        claims={},
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, SimpleNamespace(unreviewed_count=lambda: 3))
+    await memory.prepare(
+        SimpleNamespace(thread_id="thr-rev", state={}),
+        model="m",
+        provider="gemini",
+        model_id="gemini-4-hydrogen",
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        end_subject_work("tdv_lost")
+        await asyncio.wait_for(ended.wait(), 1)
+    finally:
+        await pod_chat_memory.cancel_pending_catch_up_reviews()
 
 
 @pytest.mark.asyncio
@@ -648,15 +737,15 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
 ) -> None:
     key = b"k" * 32
     log = PodCommitLog(LocalObjectStore(str(tmp_path)), key, owner_id="ha1_owner")
-    replay_since_calls = 0
-    original_replay_since = log.replay_since
+    fold_since_calls = 0
+    original_fold_since = log.fold_since
 
-    async def _counted_replay_since(*args: Any, **kwargs: Any):
-        nonlocal replay_since_calls
-        replay_since_calls += 1
-        return await original_replay_since(*args, **kwargs)
+    async def _counted_fold_since(*args: Any, **kwargs: Any):
+        nonlocal fold_since_calls
+        fold_since_calls += 1
+        return await original_fold_since(*args, **kwargs)
 
-    log.replay_since = _counted_replay_since  # type: ignore[method-assign]
+    log.fold_since = _counted_fold_since  # type: ignore[method-assign]
     store = PodAgentChatStore(
         owner_user_id="uid-owner",
         hushh_id="ha1_owner",
@@ -675,7 +764,7 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         content="first reply",
         status="complete",
     )
-    assert replay_since_calls == 1
+    assert fold_since_calls == 1
 
     # Turn 2 uses incremental replay and recovers Turn 1 history accurately.
     turn2 = await store.prepare_turn(
@@ -684,7 +773,7 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         message="second message",
     )
     assert [m.content for m in turn2.history] == ["first message", "first reply"]
-    assert replay_since_calls == 2
+    assert fold_since_calls == 2
 
     # Concurrent external append from a second store is detected and folded into history.
     peer_log = PodCommitLog(LocalObjectStore(str(tmp_path)), key, owner_id="ha1_owner")
@@ -714,3 +803,48 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         "second message",
         "peer reply",
     ]
+
+
+def _life_news_blocks(surface: str):
+    context = SimpleNamespace(
+        state={"temp:one_execution_surface": surface, agent_tree.STATE_USER_ID: "owner-1"}
+    )
+    return agent_tree.build_one_instruction_blocks(context, split_clock=True)
+
+
+def test_life_news_rule_reaches_typed_chat_once_and_never_voice() -> None:
+    typed = _life_news_blocks("typed_chat")
+
+    assert typed.volatile.count(_LIFE_NEWS_FOLLOW_UP_RULE) == 1
+    # The stable prefix and the context layer have no budget left for it.
+    assert _LIFE_NEWS_FOLLOW_UP_RULE not in typed.stable + typed.context
+    assert _LIFE_NEWS_FOLLOW_UP_RULE not in _life_news_blocks("voice").instruction
+
+
+def test_life_news_rule_stays_short() -> None:
+    # Every typed message pays for this text.
+    assert 0 < len(_LIFE_NEWS_FOLLOW_UP_RULE) <= 1_200
+
+
+def test_finance_card_names_reach_the_model_through_the_card_tool():
+    """The finance cue names the card tool; the tool's description carries the names."""
+    from typing import get_args
+
+    from hushh_mcp.one_adk import finance_a2ui, morphy_a2ui_toolset
+
+    names = {n for n in get_args(morphy_a2ui_toolset.SemanticSurfaceComponent)}
+    assert {
+        "SavedPortfolio",
+        "PlaidCashFlow",
+        "MarketSnapshot",
+        "FinanceStockPreview",
+        "FinancePortfolioUpload",
+        "FinancePortfolioPicker",
+        "FinancePlaidConnection",
+        "FinanceShareProposal",
+    } <= names
+    description = morphy_a2ui_toolset.send_a2ui_json_to_client.__doc__ or ""
+    assert [n for n in sorted(names) if n not in description] == []
+    assert {n for n in names if n.startswith("Finance")} <= set(
+        get_args(finance_a2ui.FinanceComponent)
+    )

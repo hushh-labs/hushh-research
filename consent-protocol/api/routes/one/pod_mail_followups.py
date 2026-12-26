@@ -12,15 +12,19 @@ from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from api.routes.one.pod_todo_sources import _admit, _door, _refuse, private_workspace_model
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+from hushh_mcp.services.mail_email_images import EmailImages, email_images
 from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.pod_mail_followups import (
+    AccountSelection,
     BriefSelection,
     Document,
+    Draft,
+    InboxPage,
     OpenMessage,
     Reconcile,
     Search,
@@ -37,6 +41,7 @@ router = APIRouter(prefix="/api/one/pod/gmail/followups", route_class=PrivateNoS
 MailOperation = Literal[
     "brief",
     "recent",
+    "inbox",
     "account",
     "search",
     "overview-search",
@@ -47,20 +52,23 @@ MailOperation = Literal[
     "draft",
     "document",
     "reconcile",
+    "images",
 ]
-REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
+REQUEST_TYPES: dict[MailOperation, type[BaseModel]] = {
     "brief": BriefSelection,
     "recent": Selection,
-    "account": Selection,
+    "inbox": InboxPage,
+    "account": AccountSelection,
     "search": Search,
     "overview-search": Search,
     "thread": Source,
     "open": OpenMessage,
     "track": Track,
     "check": Tracked,
-    "draft": Track,
+    "draft": Draft,
     "document": Document,
     "reconcile": Reconcile,
+    "images": EmailImages,
 }
 
 
@@ -88,6 +96,13 @@ async def mail_followups(
                 selection = REQUEST_TYPES[operation].model_validate_json(data)
             except ValidationError:
                 raise _refuse(422, "INVALID_MAIL_REQUEST") from None
+
+            if isinstance(selection, EmailImages):
+                images = await email_images(selection.urls)
+                await check()
+                return JSONResponse(
+                    {"images": images}, headers={"Cache-Control": "private, no-store"}
+                )
 
             async def free_time(day: str, zone: str):
                 from api.routes.one.pod_calendar_schedule import FreeTime, run_free_time

@@ -54,10 +54,38 @@ if [ "$missing" -ne 0 ]; then
   exit 1
 fi
 
+# A pull request to dev may run only the tests its changes can affect. ci.yml
+# names them after scripts/ci/backend_test_selection.py; the merge queue always
+# runs the whole manifest. An unknown scope or file fails rather than shrinks.
+case "${PROTOCOL_TEST_SCOPE:-all}" in
+  all) ;;
+  affected)
+    SELECTED=" ${PROTOCOL_SELECTED_TESTS:-} "
+    AFFECTED_TESTS=()
+    for test_file in "${TESTS[@]}"; do
+      if [[ "$SELECTED" == *" $test_file "* ]]; then AFFECTED_TESTS+=("$test_file"); fi
+    done
+    read -r -a REQUESTED <<<"${PROTOCOL_SELECTED_TESTS:-}" || true
+    if [ "${#AFFECTED_TESTS[@]}" -ne "${#REQUESTED[@]}" ]; then
+      echo "Affected backend tests do not match the manifest." >&2
+      exit 2
+    fi
+    if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" != 1 ] || [ "${PROTOCOL_DATABASE_SHARD_INDEX:-1}" != 1 ]; then
+      echo "Affected backend tests run in the first shard only." >&2
+      exit 2
+    fi
+    unset PROTOCOL_PARALLEL_SHARD_COUNT PROTOCOL_PARALLEL_SHARD_INDEX
+    unset PROTOCOL_DATABASE_SHARD_COUNT PROTOCOL_DATABASE_SHARD_INDEX
+    echo "Running ${#AFFECTED_TESTS[@]} affected of ${#TESTS[@]} backend test files; the merge queue runs all."
+    TESTS=(${AFFECTED_TESTS[@]+"${AFFECTED_TESTS[@]}"})
+    ;;
+  *) echo "Unknown backend test scope: $PROTOCOL_TEST_SCOPE" >&2; exit 2 ;;
+esac
+
 # The manifest runs in parallel, one pytest-xdist worker per CPU. This script is
 # the switch: CI (protocol-check) and the local `orchestrate.sh core` stage both
 # reach it through backend-check.sh, so there is no flag to forget or to turn
-# off. `--dist loadfile` keeps every test of a file on one worker, in file
+# off. `--dist loadfile` keeps each file within a shard on one worker, in file
 # order, so module-scoped fixtures and in-file ordering behave exactly as they
 # do serially; isolation ACROSS files is what parallelism tests, and
 # tests/conftest.py gives each worker its own offline database for that.
@@ -85,7 +113,7 @@ PYTEST_PARALLEL_ARGS=(-n auto --dist loadfile)
 
 PARALLEL_TESTS=()
 POSTGRES_TESTS=()
-for test_file in "${TESTS[@]}"; do
+for test_file in ${TESTS[@]+"${TESTS[@]}"}; do
   case "$test_file" in
     *_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py|tests/services/test_document_delivery*.py|tests/test_hashcoin_wallet.py|tests/services/test_drive_sharing_store.py|tests/services/test_drive_trusted_auto.py|tests/services/test_drive_owner_meeting_notes_scenario.py|tests/services/test_drive_feed_projection.py|tests/services/test_drive_request_payment_v1_lane.py) POSTGRES_TESTS+=("$test_file") ;;
     *) PARALLEL_TESTS+=("$test_file") ;;
@@ -110,7 +138,23 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
   SHARDED_PARALLEL_TESTS=()
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
-    if [ "$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
+    target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
+    # Keep the three long, independently provisioned PostgreSQL runs apart.
+    # Count both files in the rotation so unrelated assignments stay stable.
+    case "$test_file" in
+      tests/test_migrations_are_replay_safe.py)
+        # Move just one parameter. Shard 1 retains canonical-417 and future cases.
+        moved_case="${test_file}::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
+        target_shard=1
+        if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
+          PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
+        elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
+          SHARDED_PARALLEL_TESTS+=("$moved_case")
+        fi
+        ;;
+      tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
+    esac
+    if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
       SHARDED_PARALLEL_TESTS+=("$test_file")
     fi
     position=$((position + 1))

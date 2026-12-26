@@ -56,15 +56,15 @@ export function useMeetingExtras({ userId, event, date, zone, accountEmail, getI
       if (!idToken || !isCurrent()) return;
       const auth = { firebaseIdToken: idToken, signal: controller.signal, isEffectCurrent: isCurrent };
       const [detail, range] = await Promise.all([
-        privateOwner && event.id ? readPrivateEventDetail({ ...auth, id: event.id, date, timeZone: zone }).then(value => ({
+        privateOwner && event.id ? readPrivateEventDetail({ ...auth, id: event.id, date, timeZone: zone, accountId: event.account_id }).then(value => ({
           description: value.detail.description, location: value.detail.location, html_link: value.detail.html_link,
           conference_url: value.detail.conference_url ?? event.conference_url, conference_name: value.detail.conference_name ?? event.conference_name,
           organizer: value.detail.organizer ? { email: value.detail.organizer.email, displayName: value.detail.organizer.display_name } : event.organizer,
           attendees: value.detail.attendees.map(person => ({ email: person.email, display_name: person.display_name ?? null, response_status: person.response_status ?? null, self: person.self === true })),
         } as Partial<CalendarEventSummary>)).catch(() => null) : Promise.resolve(null),
         series ? Promise.all([
-          readScheduleRange({ ...auth, startDate: monthBefore(today), endDate: shiftDate(today, -1), timeZone: zone, accountId: event.account_id, accountEmail }),
-          readScheduleRange({ ...auth, startDate: today, endDate: shiftDate(today, AHEAD_DAYS), timeZone: zone, accountId: event.account_id, accountEmail }),
+          readScheduleRange({ ...auth, startDate: monthBefore(today), endDate: shiftDate(today, -1), timeZone: zone, accounts: [{ account_id: event.account_id || "default", google_email: accountEmail, connected: true }] }),
+          readScheduleRange({ ...auth, startDate: today, endDate: shiftDate(today, AHEAD_DAYS), timeZone: zone, accounts: [{ account_id: event.account_id || "default", google_email: accountEmail, connected: true }] }),
         ].map(read => read.then(value => value.accounts.flatMap(account => account.events).filter(item => seriesKey(item) === series)).catch(() => [] as CalendarEventSummary[])))
           .then(parts => parts.flat()) : Promise.resolve([] as CalendarEventSummary[]),
       ]);

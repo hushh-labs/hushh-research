@@ -2,7 +2,8 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import {
   ChevronDown,
   Loader2,
@@ -15,7 +16,7 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { isAndroid } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
@@ -58,7 +59,7 @@ import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/age
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
-import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
+import { AgentMemoryCaptureStatus, MemoryRemovalLines, type MemoryRemovalLine } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
 import {
   classifyMediaPreviewKind,
@@ -75,7 +76,20 @@ import {
   type A2uiProgressiveEditorRequest,
   type A2uiProgressiveEditorSubmission,
 } from "@/components/a2ui/a2ui-progressive-editor-sheet";
-import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import {
+  getAuthSessionGeneration,
+  isValidatedAuthSessionOwnerCurrent,
+  snapshotValidatedAuthSessionOwner,
+  subscribeAuthSessionGeneration,
+  type AuthSessionOwnerSnapshot,
+} from "@/lib/auth/session-owner";
+import type { FinanceSource } from "@/lib/finance-sharing/contract";
+import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
+import {
+  isVaultSessionEpochCurrent,
+  snapshotVaultSessionEpoch,
+  subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   EmailDeliveryService,
@@ -92,6 +106,21 @@ import {
   getPendingConsentRequestPayload,
   type AgentMessage,
 } from "./agent-message-transforms";
+import {
+  MessageActionBar,
+  type OneChatReplyMessageDetail,
+} from "./message-action-bar";
+import {
+  ChatListExportBar,
+  extractStructuredChatExport,
+} from "./chat-list-export-bar";
+
+const InlineAdvisorRequestFlow = dynamic(() =>
+  import("@/components/finance/advisor/advisor-request-flow").then((module) => module.AdvisorRequestFlow),
+);
+const InlineAdvisorWorkspace = dynamic(() =>
+  import("@/components/finance/advisor/advisor-workspace").then((module) => module.AdvisorWorkspace),
+);
 
 function useAnimatedAssistantText(targetText: string, active: boolean) {
   return useAnimatedStreamText(targetText, active, AGENT_STREAM_RENDER_FRAME_MS);
@@ -251,6 +280,8 @@ type AgentBubbleProps = {
   onReport?: (reason: AgentResponseReportReason) => Promise<void>;
   gmailInformationRequestAttachment?: ReactNode;
   driveMemoryReview?: ReactNode;
+  /** Said by the app under One's words, for the same reply. */
+  memoryRemovals?: readonly MemoryRemovalLine[];
   /** "Edit and send again" on a sent paste: a new turn, never an edit of this one. */
   onResendAttachment?: (index: number, editedText: string) => boolean | void | Promise<boolean | void>;
   onConfirmMemoryNeedsOwner?: (reviewedCards: readonly AgentPkmPreviewCard[]) => Promise<void>;
@@ -272,7 +303,17 @@ type AgentBubbleProps = {
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onA2uiFollowUpPrompt?: (prompt: string) => void;
+  onA2uiSettleSurface?: (input: {
+    messageId: string;
+    surfaceId: string;
+    status: "confirmed" | "dismissed";
+    message: string;
+    proposalId?: string;
+  }) => void;
+  onA2uiAppendConfirmationMessage?: (message: string) => void;
   onMailQuickAction?: (prompt: string) => void;
+  onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
+  onDeleteMessage?: (messageId: string) => void;
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
   showAgentTrace?: boolean;
@@ -337,6 +378,8 @@ function areAgentBubblePropsEqual(
       next.gmailInformationRequestAttachment,
     ) &&
     areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    (prev.memoryRemovals?.length ?? 0) === (next.memoryRemovals?.length ?? 0) &&
+    (prev.memoryRemovals ?? []).every((line, index) => line === next.memoryRemovals?.[index]) &&
     Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
     Boolean(prev.canConfirmMemoryNeedsOwner) === Boolean(next.canConfirmMemoryNeedsOwner) &&
     areSlotNodesEqual(prev.ephemeralCard, next.ephemeralCard) &&
@@ -369,7 +412,14 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
     Object.is(prev.onA2uiFollowUpPrompt ?? null, next.onA2uiFollowUpPrompt ?? null) &&
+    Object.is(prev.onA2uiSettleSurface ?? null, next.onA2uiSettleSurface ?? null) &&
+    Object.is(
+      prev.onA2uiAppendConfirmationMessage ?? null,
+      next.onA2uiAppendConfirmationMessage ?? null,
+    ) &&
     Object.is(prev.onMailQuickAction ?? null, next.onMailQuickAction ?? null) &&
+    Boolean(prev.onReplyMessage) === Boolean(next.onReplyMessage) &&
+    Boolean(prev.onDeleteMessage) === Boolean(next.onDeleteMessage) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
@@ -403,6 +453,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReport,
   gmailInformationRequestAttachment,
   driveMemoryReview,
+  memoryRemovals = [],
   onResendAttachment,
   onConfirmMemoryNeedsOwner,
   onRetryMemorySave,
@@ -419,7 +470,11 @@ export const AgentBubble = memo(function AgentBubble({
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
   onA2uiFollowUpPrompt,
+  onA2uiSettleSurface,
+  onA2uiAppendConfirmationMessage,
   onMailQuickAction,
+  onReplyMessage,
+  onDeleteMessage,
   onRefreshClient,
   showAgentTrace = true,
   vaultKey = null,
@@ -428,6 +483,61 @@ export const AgentBubble = memo(function AgentBubble({
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
+  const vaultSessionEpoch = useSyncExternalStore(
+    subscribeVaultSessionEpoch,
+    snapshotVaultSessionEpoch,
+    () => 0,
+  );
+  const authSessionGeneration = useSyncExternalStore(
+    subscribeAuthSessionGeneration,
+    getAuthSessionGeneration,
+    () => null,
+  );
+  const latestVaultCredentialsRef = useRef({ vaultKey, vaultOwnerToken });
+  useLayoutEffect(() => {
+    latestVaultCredentialsRef.current = { vaultKey, vaultOwnerToken };
+  }, [vaultKey, vaultOwnerToken]);
+  const [advisorPickerState, setAdvisorPickerState] = useState<{
+    context: FinanceShareContext;
+    source: FinanceSource;
+    openedEpoch: number;
+    owner: AuthSessionOwnerSnapshot;
+    vaultKey: string;
+    vaultOwnerToken: string;
+  } | null>(null);
+  const [activeAdvisorRequest, setActiveAdvisorRequest] = useState<{
+    id: string;
+    context: FinanceShareContext;
+    openedEpoch: number;
+    owner: AuthSessionOwnerSnapshot;
+    vaultKey: string;
+    vaultOwnerToken: string;
+  } | null>(null);
+  const isAdvisorSessionCurrent = useCallback(
+    (
+      entry: {
+        openedEpoch: number;
+        owner: AuthSessionOwnerSnapshot;
+        vaultKey: string;
+        vaultOwnerToken: string;
+      } | null,
+    ) =>
+      Boolean(
+        entry &&
+          vaultKey &&
+          vaultOwnerToken &&
+          entry.vaultKey === vaultKey &&
+          entry.vaultOwnerToken === vaultOwnerToken &&
+          entry.openedEpoch === vaultSessionEpoch &&
+          isVaultSessionEpochCurrent(entry.openedEpoch) &&
+          isValidatedAuthSessionOwnerCurrent(entry.owner),
+      ),
+    [vaultKey, vaultOwnerToken, vaultSessionEpoch],
+  );
+  useEffect(() => {
+    setAdvisorPickerState((prev) => (isAdvisorSessionCurrent(prev) ? prev : null));
+    setActiveAdvisorRequest((prev) => (isAdvisorSessionCurrent(prev) ? prev : null));
+  }, [isAdvisorSessionCurrent, authSessionGeneration]);
   const thoughtTriggerRef = useRef<HTMLButtonElement | null>(null);
   // The rating is owned by the workspace so it survives a reload; the bubble
   // only reflects it. It used to be local state that died with the tab, which
@@ -526,6 +636,19 @@ export const AgentBubble = memo(function AgentBubble({
     !message.ephemeral &&
     !isStreaming &&
     visibleAssistantText.trim().length > 0;
+  const userMessageText = isUser ? message.text : "";
+  const showUserActions =
+    isUser &&
+    !message.ephemeral &&
+    (userMessageText.trim().length > 0 || Boolean(onDeleteMessage));
+  const exportSourceText =
+    !isUser && !message.ephemeral && !isStreaming && !isError
+      ? visibleAssistantText
+      : "";
+  const hasStructuredListExport = Boolean(
+    exportSourceText &&
+      extractStructuredChatExport(exportSourceText, { fileRequested: message.fileOffered }),
+  );
   // Give the assistant turn the same rounded-card shape as the user bubble
   // (just in a neutral tone, not primary) so both sides of the conversation
   // read as one consistent rhythm. The stream panel and the consent-actions-
@@ -544,79 +667,102 @@ export const AgentBubble = memo(function AgentBubble({
 
   const connectorContinuation = useContext(AgentConnectorContinuationContext);
   // Only settled, successful prose-only answers float controls directly under
-  // the paragraph; when structured cards or A2UI surfaces follow the prose,
-  // place the response controls in the bottom flow row below the cards so icons
-  // never collide with card borders or brand badges.
+  // the paragraph; when structured cards, export tiles, or A2UI surfaces follow
+  // the prose, place the response controls in the bottom flow row below them so
+  // icons never collide with card borders or brand badges.
   const hasAttachedTurnCards = Boolean(
     message.structuredExperience ||
       (structuredExperiences && structuredExperiences.length > 0) ||
       nativeSurfaces?.size ||
       backgroundCard ||
       turnPanelOpportunities ||
+      hasStructuredListExport ||
       canRenderConsentActions ||
       canRenderPendingConsentRequest ||
       canRenderOneStreamEvent,
   );
   const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
+  const userActionButtons = showUserActions ? (
+    <MessageActionBar
+      messageId={message.id}
+      role="user"
+      text={userMessageText}
+      conversationId={conversationId}
+      onReplyMessage={onReplyMessage}
+      onDeleteMessage={onDeleteMessage}
+    />
+  ) : null;
   const responseActionButtons = (
-    <div className="flex items-center gap-1">
-      {!isError ? (
-        <>
-      <ChatCopyButton text={message.text || assistantText} />
-      <button
-        type="button"
-        onClick={() => onRate?.(liked ? null : "up")}
-        className={cn(
-          "relative grid h-7 w-7 place-items-center rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
-          liked
-            ? "border-transparent bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
-            : "border-transparent text-[rgba(0,0,0,0.46)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200",
-        )}
-        aria-label="Like response"
-        aria-pressed={liked}
-        title="Like response"
-      >
-        <ThumbsUp className="h-3.5 w-3.5" weight={liked ? "fill" : "regular"} />
-        <MaterialRipple variant="none" effect="glass" />
-      </button>
-      <button
-        type="button"
-        onClick={() => onRate?.(disliked ? null : "down")}
-        className={cn(
-          "relative grid h-7 w-7 place-items-center rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
-          disliked
-            ? "border-transparent bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
-            : "border-transparent text-[rgba(0,0,0,0.46)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200",
-        )}
-        aria-label="Dislike response"
-        aria-pressed={disliked}
-        title="Dislike response"
-      >
-        <ThumbsDown className="h-3.5 w-3.5" weight={disliked ? "fill" : "regular"} />
-        <MaterialRipple variant="none" effect="glass" />
-      </button>
-      {onReport && isAndroid() ? (
-        // Google Play AI-Generated Content policy. Android only for
-        // now, so iOS and web chat stay exactly as they are.
-        <AgentResponseReportButton reported={reported} onReport={onReport} />
-      ) : null}
-        </>
-      ) : null}
-      {onRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={retryDisabled}
-          className="relative ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
-          aria-label={retryLabel}
-          title={retryLabel}
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          {isError ? <span>{retryLabel}</span> : null}
-          <MaterialRipple variant="none" effect="glass" disabled={retryDisabled} />
-        </button>
-      ) : null}
-    </div>
+    <MessageActionBar
+      messageId={message.id}
+      role="assistant"
+      text={message.text || assistantText}
+      conversationId={conversationId}
+      onReplyMessage={onReplyMessage}
+      onDeleteMessage={onDeleteMessage}
+      showCopy={!isError}
+      showReply={!isError}
+      copyControl={<ChatCopyButton text={message.text || assistantText} />}
+      extraActions={
+        !isError ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onRate?.(liked ? null : "up")}
+              className={cn(
+                "relative grid h-7 w-7 place-items-center rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                liked
+                  ? "border-transparent bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
+                  : "border-transparent text-[rgba(0,0,0,0.46)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200",
+              )}
+              aria-label="Like response"
+              aria-pressed={liked}
+              title="Like response"
+            >
+              <ThumbsUp className="h-3.5 w-3.5" weight={liked ? "fill" : "regular"} />
+              <MaterialRipple variant="none" effect="glass" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onRate?.(disliked ? null : "down")}
+              className={cn(
+                "relative grid h-7 w-7 place-items-center rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                disliked
+                  ? "border-transparent bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
+                  : "border-transparent text-[rgba(0,0,0,0.46)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200",
+              )}
+              aria-label="Dislike response"
+              aria-pressed={disliked}
+              title="Dislike response"
+            >
+              <ThumbsDown className="h-3.5 w-3.5" weight={disliked ? "fill" : "regular"} />
+              <MaterialRipple variant="none" effect="glass" />
+            </button>
+            {onReport && isAndroid() ? (
+              // Google Play AI-Generated Content policy. Android only for
+              // now, so iOS and web chat stay exactly as they are.
+              <AgentResponseReportButton reported={reported} onReport={onReport} />
+            ) : null}
+          </>
+        ) : null
+      }
+      trailingActions={
+        onRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={retryDisabled}
+            className="relative ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
+            aria-label={retryLabel}
+            title={retryLabel}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {isError ? <span>{retryLabel}</span> : null}
+            <MaterialRipple variant="none" effect="glass" disabled={retryDisabled} />
+          </button>
+        ) : null
+      }
+    />
   );
   const hoverResponseActionsNode = hoverResponseActions ? (
     <div
@@ -715,7 +861,7 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-thought-process-sheet"
             className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
           >
-            <AgentMarkdown text={thinkingSummary} />
+            <AgentMarkdown text={thinkingSummary} isStreaming={isThinkingStreaming} />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -840,6 +986,54 @@ export const AgentBubble = memo(function AgentBubble({
           }
         : undefined,
       onConfirmFinanceAnalysis,
+      onOpenVerifiedAdvisorPicker: async () => {
+        const owner = snapshotValidatedAuthSessionOwner();
+        const key = latestVaultCredentialsRef.current.vaultKey;
+        const token = latestVaultCredentialsRef.current.vaultOwnerToken;
+        if (!owner || !key || !token) return false;
+        try {
+          const epoch = snapshotVaultSessionEpoch();
+          const isSessionCurrent = () =>
+            isVaultSessionEpochCurrent(epoch) &&
+            isValidatedAuthSessionOwnerCurrent(owner) &&
+            latestVaultCredentialsRef.current.vaultKey === key &&
+            latestVaultCredentialsRef.current.vaultOwnerToken === token;
+          const isCurrent = () =>
+            isSessionCurrent() && (typeof document === "undefined" || !document.hidden);
+          const shareContext: FinanceShareContext = {
+            userId: owner.userId,
+            vaultKey: key,
+            vaultOwnerToken: token,
+            getIdToken: async () => {
+              const idToken = await AuthService.getIdToken();
+              if (!idToken) throw new Error("Sign in to continue with advisor discovery.");
+              return idToken;
+            },
+            isCurrent,
+            isSessionCurrent,
+          };
+          const { KaiFinancialResourceService } = await import("@/lib/finance/finance-financial-resource");
+          const saved = await KaiFinancialResourceService.readForAnswer(shareContext, isCurrent);
+          if (!isCurrent() || !saved?.isCurrent() || !saved.resource?.activePortfolio) {
+            return false;
+          }
+          const kind = saved.resource.activeSource;
+          setAdvisorPickerState({
+            context: shareContext,
+            source: {
+              kind,
+              snapshotId: kind === "statement" ? saved.resource.activeStatementSnapshotId : null,
+            },
+            openedEpoch: epoch,
+            owner,
+            vaultKey: key,
+            vaultOwnerToken: token,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
       onOpenConnections,
       onOpenProgressiveEditor: setProgressiveEditorReq,
       onPreviewDeliverable: async ({ fileId, fileName, mimeType }) => {
@@ -877,6 +1071,10 @@ export const AgentBubble = memo(function AgentBubble({
           return false;
         }
       },
+      onSettleSurface: onA2uiSettleSurface
+        ? (detail) => onA2uiSettleSurface({ ...detail, messageId: message.id })
+        : undefined,
+      onAppendConfirmationMessage: onA2uiAppendConfirmationMessage,
       notifySuccess: (msg) => setInlineA2uiNotice({ tone: "ok", text: msg }),
       notifyError: (msg) => setInlineA2uiNotice({ tone: "err", text: msg }),
     });
@@ -887,7 +1085,9 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-role={message.role}
       data-message-id={message.id}
       data-message-status={message.status}
-      data-agent-settled-row={!isStreaming ? "true" : undefined}
+      // Keep live rows out of content-visibility:auto so settling at One · Ready
+      // never flashes contain-intrinsic-size:88px during click or turn-reveal measurement.
+      data-agent-settled-row={!isStreaming && message.restoredFromHistory ? "true" : undefined}
       // The time is kept on the row for tooling; the transcript shows it in
       // the centered separator above each group instead of under every bubble.
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
@@ -940,6 +1140,14 @@ export const AgentBubble = memo(function AgentBubble({
               ) : null}
               {gmailInformationRequestAttachment}
               {message.reaction && <AgentMessageReactionBadge reaction={message.reaction} />}
+              {showUserActions ? (
+                <div
+                  data-agent-user-actions="hover"
+                  className="one-chat-hover-actions one-chat-hover-actions-user items-center justify-end text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
+                >
+                  {userActionButtons}
+                </div>
+              ) : null}
             </>
           ) : shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
@@ -971,7 +1179,7 @@ export const AgentBubble = memo(function AgentBubble({
               pendingLabel={pendingLabel}
               opportunities={turnPanelOpportunities}
               response={
-                assistantText ? (
+                assistantText || memoryRemovals.length ? (
                   <div
                     data-agent-response-bubble
                     data-agent-streaming-settle={
@@ -985,14 +1193,16 @@ export const AgentBubble = memo(function AgentBubble({
                   >
                     <AgentMarkdown
                       text={assistantText}
-                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                      isStreaming={!isUser && (writing || animated.tailSettling)}
+                      onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                     />
+                    <MemoryRemovalLines lines={memoryRemovals} />
                     {hoverResponseActionsNode}
                   </div>
                 ) : null
               }
             />
-          ) : assistantText ? (
+          ) : assistantText || memoryRemovals.length ? (
             <>
               <div
                 data-agent-streaming-settle={
@@ -1004,9 +1214,11 @@ export const AgentBubble = memo(function AgentBubble({
               >
                 <AgentMarkdown
                   text={assistantText}
-                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                  isStreaming={!isUser && (writing || animated.tailSettling)}
+                  onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                 />
               </div>
+              <MemoryRemovalLines lines={memoryRemovals} />
               {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
             </>
           ) : backgroundOnly || canRenderConsentActions ||
@@ -1091,6 +1303,17 @@ export const AgentBubble = memo(function AgentBubble({
           />
         ) : null}
         {isUser && message.queuedPlacement === "joined" ? <QueuedJoinedCaption /> : null}
+        {showUserActions ? (
+          <div
+            data-testid="agent-message-user-actions"
+            data-agent-user-actions="inline"
+            data-hover-twin="true"
+            className="mt-1 flex items-center justify-end gap-1 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
+          >
+            {userActionButtons}
+          </div>
+        ) : null}
+        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
         {showResponseActions ? (
@@ -1199,6 +1422,36 @@ export const AgentBubble = memo(function AgentBubble({
               : undefined
           }
         />
+        {advisorPickerState && isAdvisorSessionCurrent(advisorPickerState) ? (
+          <InlineAdvisorRequestFlow
+            key={`${advisorPickerState.owner.userId}:${advisorPickerState.openedEpoch}`}
+            context={advisorPickerState.context}
+            source={advisorPickerState.source}
+            onClose={() => setAdvisorPickerState(null)}
+            onSent={(requestId) => {
+              const currentEntry = advisorPickerState;
+              setAdvisorPickerState(null);
+              if (isAdvisorSessionCurrent(currentEntry)) {
+                setActiveAdvisorRequest({
+                  id: requestId,
+                  context: currentEntry.context,
+                  openedEpoch: currentEntry.openedEpoch,
+                  owner: currentEntry.owner,
+                  vaultKey: currentEntry.vaultKey,
+                  vaultOwnerToken: currentEntry.vaultOwnerToken,
+                });
+              }
+            }}
+          />
+        ) : null}
+        {activeAdvisorRequest && isAdvisorSessionCurrent(activeAdvisorRequest) ? (
+          <InlineAdvisorWorkspace
+            key={`${activeAdvisorRequest.owner.userId}:${activeAdvisorRequest.openedEpoch}`}
+            id={activeAdvisorRequest.id}
+            context={activeAdvisorRequest.context}
+            onClose={() => setActiveAdvisorRequest(null)}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -1217,33 +1470,32 @@ export function ChatTimeSeparatorRow({ separator }: { separator: ChatTimeSeparat
   );
 }
 
-export type ChatPresenceDotTone = "active" | "idle" | "waking" | "warning";
-
-const PRESENCE_DOT_CLASS: Record<ChatPresenceDotTone, string> = {
-  active: "bg-emerald-500",
-  idle: "bg-emerald-500/70",
-  waking: "bg-amber-400 motion-safe:animate-pulse",
-  warning: "bg-amber-500",
-};
-
-export function ChatAgentSubtitle({ text, working, brand, icon, presenceDot }: { text: string; working: boolean; brand?: ConnectorBrand | null; icon?: AgentActivityIcon; presenceDot?: ChatPresenceDotTone | null }) {
-  const [display, setDisplay] = useState({ text, working, brand, icon, presenceDot });
+/**
+ * The line under the agent's name. Status is carried in words here and by the
+ * identity pill's border edge (`data-agent-state`), so no presence dot is drawn
+ * beside the text; `id` lets the pill name this line as its description.
+ */
+export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: string; working: boolean; brand?: ConnectorBrand | null; icon?: AgentActivityIcon; id?: string }) {
+  const [display, setDisplay] = useState({ text, working, brand, icon });
   const [visible, setVisible] = useState(true);
   useEffect(() => {
-    if (display.text === text && display.working === working && display.brand === brand && display.icon === icon && display.presenceDot === presenceDot) {
+    if (display.text === text && display.working === working && display.brand === brand && display.icon === icon) {
       setVisible(true);
       return;
     }
     setVisible(false);
     // The mark and label are one projection, including during the fade.
-    const timer = window.setTimeout(() => { setDisplay({ text, working, brand, icon, presenceDot }); setVisible(true); }, 90);
+    const timer = window.setTimeout(() => { setDisplay({ text, working, brand, icon }); setVisible(true); }, 90);
     return () => window.clearTimeout(timer);
-  }, [display, text, working, brand, icon, presenceDot]);
+  }, [display, text, working, brand, icon]);
   if (!display.text) return null;
-  return <p aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    <span className={`flex min-w-0 items-center gap-1.5 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : display.working ? <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /> : display.presenceDot ? <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${PRESENCE_DOT_CLASS[display.presenceDot]}`} /> : null}
-      <span className="truncate">{display.text}</span>
+  return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
+    {/* Equal side columns keep the words centered under the name whether or not a mark leads them. */}
+    <span className={`grid min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
+      {display.brand || display.icon || display.working ? <span className="me-1.5 justify-self-end">
+        {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
+      </span> : null}
+      <span className="col-start-2 truncate">{display.text}</span>
     </span>
   </p>;
 }

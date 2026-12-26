@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { useGoogleMaps } from "@/lib/one-location/use-google-maps";
 import { createWebAvatarOverlay } from "@/lib/one-location/web-self-avatar-overlay";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
+import { resolvedAccentHex } from "@/lib/theme/accent";
 import { cn } from "@/lib/utils";
 import styles from "./live-map.module.css";
 
@@ -33,11 +34,15 @@ const DEFAULT_PREVIEW_ZOOM = 16;
 // The interactive JS map path is unaffected — it glides smoothly on every point.
 const IFRAME_RECENTER_METERS = 50;
 
-const AVATAR_MARKER_SIZE_PX = 40;
+const AVATAR_MARKER_SIZE_PX = 52;
+const AVATAR_MARKER_HEIGHT_PX = 62;
 
-/** Two-letter initials for the fallback avatar marker. */
+/** Initials (or short single-word label like "You") for the fallback avatar marker. */
 function initialsOfLabel(name: string | null | undefined): string {
-  const parts = (name ?? "")
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 3 && !/\s/.test(trimmed)) return trimmed;
+  const parts = trimmed
     .split(/\s+/)
     .map((part) => part.trim())
     .filter(Boolean);
@@ -45,16 +50,6 @@ function initialsOfLabel(name: string | null | undefined): string {
   if (parts.length === 1) return (parts[0] ?? "").slice(0, 2).toUpperCase();
   return (
     `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase()
-  );
-}
-
-/** Marker SVGs render outside the app's CSS cascade, so resolve the token here. */
-function readAccentColor(): string {
-  if (typeof document === "undefined") return "currentColor";
-  return (
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--app-accent")
-      .trim() || "currentColor"
   );
 }
 
@@ -74,26 +69,34 @@ function escapeSvgAttribute(value: string): string {
 function buildAvatarFallbackIcon(
   displayName: string | null | undefined,
 ): google.maps.Icon {
-  const size = AVATAR_MARKER_SIZE_PX;
-  const center = size / 2;
-  const accentColor = escapeSvgAttribute(readAccentColor());
+  const width = AVATAR_MARKER_SIZE_PX;
+  const height = AVATAR_MARKER_HEIGHT_PX;
+  const cx = width / 2;
+  const cy = width / 2;
+  const accentColor = escapeSvgAttribute(resolvedAccentHex());
   const initials = escapeSvgAttribute(initialsOfLabel(displayName));
+  const fontSize = initials.length >= 3 ? 13 : 16;
   const body =
     initials.length > 0
-      ? `<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#ffffff">${initials}</text>`
-      : `<circle cx="${center}" cy="${center - 4}" r="5" fill="#ffffff" />` +
-        `<path d="M ${center - 9} ${center + 11} a 9 9 0 0 1 18 0 Z" fill="#ffffff" />`;
+      ? `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="700" fill="#ffffff">${initials}</text>`
+      : `<circle cx="${cx}" cy="${cy - 5}" r="6" fill="#ffffff" />` +
+        `<path d="M ${cx - 10} ${cy + 12} a 10 10 0 0 1 20 0 Z" fill="#ffffff" />`;
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
-    `<circle cx="${center}" cy="${center}" r="${center}" fill="${accentColor}" fill-opacity="0.3" />` +
-    `<circle cx="${center}" cy="${center}" r="${center - 1.5}" fill="#ffffff" />` +
-    `<circle cx="${center}" cy="${center}" r="${center - 3}" fill="${accentColor}" />` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<defs><filter id="pinShadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.32" /></filter></defs>` +
+    `<g filter="url(#pinShadow)">` +
+    `<path d="M ${cx - 9} ${cy + 17} L ${cx} ${height - 3} L ${cx + 9} ${cy + 17} Z" fill="#ffffff" />` +
+    `<path d="M ${cx - 6} ${cy + 16} L ${cx} ${height - 6} L ${cx + 6} ${cy + 16} Z" fill="${accentColor}" />` +
+    `<circle cx="${cx}" cy="${cy}" r="${cx - 1}" fill="${accentColor}" fill-opacity="0.22" />` +
+    `<circle cx="${cx}" cy="${cy}" r="${cx - 4}" fill="#ffffff" />` +
+    `<circle cx="${cx}" cy="${cy}" r="${cx - 7}" fill="${accentColor}" />` +
+    `</g>` +
     body +
     `</svg>`;
   return {
     url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-    scaledSize: new google.maps.Size(size, size),
-    anchor: new google.maps.Point(center, center),
+    scaledSize: new google.maps.Size(width, height),
+    anchor: new google.maps.Point(cx, height - 3),
   };
 }
 
@@ -112,6 +115,8 @@ export interface LiveMapProps {
   avatarUrl?: string | null;
   /** Used only for the initials fallback. */
   displayName?: string | null;
+  /** Suppress the built-in Recenter chip when the parent renders its own control. */
+  hideRecenterControl?: boolean;
 }
 
 export function LiveMap({
@@ -120,6 +125,7 @@ export function LiveMap({
   viewportResetKey,
   avatarUrl,
   displayName,
+  hideRecenterControl = false,
 }: LiveMapProps) {
   const { status, retry } = useGoogleMaps();
   const { resolvedTheme } = useTheme();
@@ -129,6 +135,7 @@ export function LiveMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const markerRef = useRef<google.maps.Marker | null>(null);
+  const accuracyCircleRef = useRef<google.maps.Circle | null>(null);
   const frameRef = useRef<number | null>(null);
   const resetPointRef = useRef(point);
   const lastViewportResetKeyRef = useRef(viewportResetKey);
@@ -213,6 +220,10 @@ export function LiveMap({
         markerRef.current.setMap(null);
         mapsEvent?.clearInstanceListeners(markerRef.current);
       }
+      if (accuracyCircleRef.current) {
+        accuracyCircleRef.current.setMap(null);
+        accuracyCircleRef.current = null;
+      }
       mapsEvent?.clearInstanceListeners(map);
       mapRef.current = null;
       markerRef.current = null;
@@ -263,6 +274,38 @@ export function LiveMap({
       marker.setVisible(true);
     };
   }, [avatarUrl, colorScheme, status]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (status !== "ready" || !map || typeof google.maps.Circle !== "function") return;
+    const radius =
+      typeof point.accuracyM === "number" && Number.isFinite(point.accuracyM) && point.accuracyM > 0
+        ? Math.min(point.accuracyM, 1_500)
+        : 0;
+    if (radius <= 0) {
+      accuracyCircleRef.current?.setMap(null);
+      accuracyCircleRef.current = null;
+      return;
+    }
+    const center = { lat: target.lat, lng: target.lng };
+    const accent = resolvedAccentHex();
+    if (!accuracyCircleRef.current) {
+      accuracyCircleRef.current = new google.maps.Circle({
+        map,
+        center,
+        radius,
+        clickable: false,
+        fillColor: accent,
+        fillOpacity: 0.14,
+        strokeColor: accent,
+        strokeOpacity: 0.35,
+        strokeWeight: 1,
+      });
+    } else {
+      accuracyCircleRef.current.setCenter(center);
+      accuracyCircleRef.current.setRadius(radius);
+    }
+  }, [point.accuracyM, status, target.lat, target.lng]);
 
   // Glide the marker to each new point.
   useEffect(() => {
@@ -422,7 +465,7 @@ export function LiveMap({
         ref={containerRef}
         className={cn("h-full w-full", styles.viewport)}
       />
-      {userPanned ? (
+      {userPanned && !hideRecenterControl ? (
         <Button
           type="button"
           size="sm"

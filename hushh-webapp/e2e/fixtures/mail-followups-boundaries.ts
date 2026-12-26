@@ -25,6 +25,7 @@ export const disconnectPrivateMailAccount = async (
   window.dispatchEvent(new Event(PRIVATE_MAIL_GRANTS_CHANGED));
   return { disconnected: true };
 };
+export const privateGoogleStatus = async (connectorId: string) => ({ connectorId, status: "absent" });
 export const connectGoogleConnector = async () => ({ ok: false });
 export const connectRefusalMessage = () => "Fixture";
 function finding(account: string): MailFollowup {
@@ -89,7 +90,7 @@ if (fixture.journey === "board") {
   ];
   tasks = people.map((participant, index) => {
     const item = {
-      ...finding(["a", "b", "c"][index % 3]!),
+      ...finding("a"),
       key: index.toString().repeat(64),
       title: titles[index]!,
       participant,
@@ -115,17 +116,25 @@ if (fixture.journey === "board") {
         "The approved pricing sheet was attached.",
       ][index],
     };
-    return { ...row(item), status: index === 6 ? "done" : "pending" };
+    return { ...row(item), createdAt: "2026-11-18T09:00:00Z", status: index === 6 ? "done" : "pending" };
   });
+}
+async function change(task: TodoItem, to: Partial<TodoItem>) {
+  if (fixture.refuse) return { success: false };
+  tasks = tasks.map((row) => (row.id === task.id ? { ...row, ...to, revision: (row.revision ?? 0) + 1 } : row));
+  return { success: true };
 }
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
 export const TodoListPkmService = {
   load: async () => ({ tasks }),
   // The Tasks soft delete: the row stays as a tombstone and every reader leaves it out.
-  remove: async (params: { task: TodoItem }) => {
-    tasks = tasks.map((t) => (t.id === params.task.id ? { ...t, status: "deleted" as const } : t));
-    return { success: true };
-  },
+  remove: async ({ task }: { task: TodoItem }) => change(task, { status: "deleted" }),
+  setStatus: async ({ task, status }: { task: TodoItem; status: TodoItem["status"] }) => change(task, { status }),
+  moveMail: async (_session: unknown, task: TodoItem, manualColumn: "To Do" | "In Progress") =>
+    change(task, { status: "pending", mailFollowup: { ...task.mailFollowup!, manualColumn } }),
+  setPersonalReminder: async (_session: unknown, task: TodoItem, dueAt: string) =>
+    change(task, { mailFollowup: { ...task.mailFollowup!, snoozedUntil: dueAt } }),
+  restoreMail: async (_session: unknown, before: TodoItem) => change(before, before),
   trackMail: async (session: { userId: string }, item: MailFollowup) => {
     if (!tasks.some((r) => r.id === item.key))
       tasks = [...tasks, row({ ...item, watching: item.watching ?? true })];
@@ -206,6 +215,18 @@ export const MailFollowupsService = {
       files: [],
     };
   },
+  conversationAhead: () => undefined,
+  conversation: async (box: FollowupMailbox, source: string) => {
+    verify(box, source);
+    const email = (source: string, sender: string, day: number, body: string) => ({
+      source, sender, subject: "Signed agreement", to: box.address, received_at: `2026-11-${day}T09:00:00Z`, body, body_truncated: false, files: [],
+    });
+    return { truncated: false, items: [
+      email("first", "Neha", 16, "Could you send the signed agreement when it is ready?"),
+      email(source, "Lab contact", 18, "I will send the signed document.\n\nThanks,\nLab contact"),
+      email("last", "Neha", 19, "Thank you. We need it before the review.\n\n".repeat(Number(fixture.long || 1)) + "Neha"),
+    ] };
+  },
   check: async (box: FollowupMailbox, item: MailFollowup) => {
     verify(box, item.source);
     fixture.checks = String(Number(fixture.checks || 0) + 1);
@@ -247,8 +268,10 @@ export const MailFollowupsService = {
     fixture.sends = String(Number(fixture.sends || 0) + 1);
     return { proposalId: "proposal-" + box.account, source: null };
   },
-  reconcileSend: async (box: FollowupMailbox, input: { source: string }) => {
+  settleSend: async (box: FollowupMailbox, input: { source: string }) => {
     verify(box, input.source);
-    return { state: "not_found" as const };
+    return { state: "not_sent" as const };
   },
 };
+export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = 'one:private-google-connector-changed';
+export const invalidatePrivateGoogleConnectionCache = () => undefined;

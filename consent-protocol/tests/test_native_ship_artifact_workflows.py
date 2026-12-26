@@ -386,6 +386,12 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
         _steps(_workflow("ship-android-playstore-v1.yml"), "ship"),
         "Materialize Android frontend contract",
     )
+    # Disable different production capabilities without leaking those choices into UAT.
+    switches = {
+        "ONE_MAIL_PROD_ENABLED": "false",
+        "ONE_CALENDAR_PROD_ENABLED": "true",
+        "ONE_MAIN_CHAT_LOCATION_PROD_ENABLED": "false",
+    }
     secrets = tmp_path / "secrets"
     secrets.mkdir()
     for name in (
@@ -404,7 +410,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     gcloud.parent.mkdir()
     gcloud.write_text(
         '#!/bin/sh\nfor a in "$@"; do case "$a" in --secret=*) n="${a#--secret=}";; esac; done\n'
-        'cat "$FAKE_SECRETS/$n" 2>/dev/null || exit 1\n',
+        'cat "$FAKE_SECRETS/$n" 2>/dev/null || { echo NOT_FOUND >&2; exit 1; }\n',
         encoding="utf-8",
     )
     gcloud.chmod(0o700)
@@ -418,6 +424,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
             step,
             cwd=tmp_path,
             env={
+                **switches,
                 "PATH": f"{gcloud.parent}:{os.environ['PATH']}",
                 "FAKE_SECRETS": str(secrets),
                 "BACKEND_TARGET": "uat",
@@ -438,6 +445,8 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=test-value\n" in exported
     assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=test-value\n" in exported
     assert "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=true\n" in exported
+    assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=true\n" in exported
+    assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=true\n" in exported
     assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=true\n" in exported
 
     for refused in (
@@ -461,6 +470,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
             step,
             cwd=tmp_path,
             env={
+                **switches,
                 "BACKEND_TARGET": backend_target,
                 "PUPPY_ONE_UAT_ENABLED": "1",
                 "GCP_PROJECT_ID": "hushh-pda-uat",
@@ -494,7 +504,9 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=maps-browser\n" in stage_env
     assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=maps-android\n" in stage_env
     assert "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=true\n" in stage_env
-    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=true\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=false\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=true\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=false\n" in stage_env
 
     # Negative controls: stage_dark refuses live prod or UAT; production refuses stage or UAT.
     assert (
@@ -506,9 +518,12 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
         run_prod_lane("production", DARK_STAGE_BACKEND, "https://one.hussh.ai")[0].returncode != 0
     )
     assert run_prod_lane("production", UAT_BACKEND, "https://one.hussh.ai")[0].returncode != 0
-    assert (
-        run_prod_lane("production", PRODUCTION_BACKEND, "https://one.hussh.ai")[0].returncode == 0
-    )
+    switches.update(ONE_MAIL_PROD_ENABLED="true", ONE_CALENDAR_PROD_ENABLED="false")
+    live, live_env = run_prod_lane("production", PRODUCTION_BACKEND, "https://one.hussh.ai")
+    assert live.returncode == 0, live.stderr
+    assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=true\n" in live_env
+    assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=false\n" in live_env
+    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=false\n" in live_env
 
 
 def test_android_bundle_verifier_enforces_exact_selected_backend_target(tmp_path: Path) -> None:

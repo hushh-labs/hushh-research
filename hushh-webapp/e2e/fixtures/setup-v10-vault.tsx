@@ -25,8 +25,8 @@ createRoot(root).render(
     dismissible={false}
     enableGeneratedDefault
     setupPresentation={root.dataset.flow !== "unlock"}
-    title="Set a lock"
-    description="Only you can open what you save."
+    title="Create your vault"
+    description="This password keeps your private information locked. Only you can open it."
     onSuccess={() => undefined}
   />,
 );

@@ -1,19 +1,21 @@
 /**
- * The private mailbox's Overview shows Recent mail by itself, opens an email from its own
- * text, and asks for the summary beside it, so a model that is down never hides an email.
+ * The private mailbox's Overview fills its sections from its own brief and opens an email in its
+ * conversation, which needs no model.
  */
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrivateMailOverview } from "@/components/gmail/private-mail-overview";
+import type { AttentionItem } from "@/lib/mail/mail-brief-client";
+import type { CardActions } from "@/components/gmail/mail-card-menu";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 
 const service = vi.hoisted(() => ({
   recent: vi.fn(),
   search: vi.fn(),
   open: vi.fn(),
-  summary: vi.fn(),
+  conversation: vi.fn(),
   draftAhead: vi.fn(),
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
@@ -21,12 +23,12 @@ const session = vi.hoisted(() => ({
   brief: undefined,
   briefUpdating: false,
   briefError: false,
-  retryBrief: () => undefined,
+  retryBrief: vi.fn(),
   recentRows: undefined,
   recentScope: "scope",
   rememberRecent: () => undefined,
   mailItems: [] as unknown[],
-  chooseScanWindow: vi.fn(),
+  attentionCounts: {},
   choose: vi.fn(),
   viewAll: false,
   lanes: [] as unknown[],
@@ -37,15 +39,28 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ isVaultUnlocked: vault.unlocked, vaultKey: vault.unlocked ? "key" : null, vaultOwnerToken: vault.unlocked ? "token" : null }),
 }));
 const decide = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
-vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: { decideMailItem: decide } }));
+const decideMany = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
+vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: { decideMailItem: decide, decideMailItems: decideMany, load: async () => ({ tasks: [] }) } }));
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => session }));
-const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
+const trash = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/services/email-delivery-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/services/email-delivery-service")>();
+  return { ...actual, EmailDeliveryService: { trashOverviewMessage: trash } };
+});
+const panel = vi.hoisted(() => ({ props: undefined as undefined | { cardActions: CardActions; onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
 vi.mock("@/components/gmail/mail-brief-panel", () => ({
   MailBriefPanel: (props: NonNullable<typeof panel.props>) => {
     panel.props = props;
     return <div data-testid="brief-stub" />;
   },
 }));
+
+const record = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ tasks: [] })));
+vi.mock("@/lib/mail/mail-card-record", async (original) => ({ ...await original<object>(), recordSentOnCard: record }));
+const composer = vi.hoisted(() => vi.fn());
+vi.mock("@/components/gmail/mail-composer", () => ({ MailComposer: (props: unknown) => { composer(props); return null; } }));
+/** What the mail window was last asked to open. */
+const opening = () => composer.mock.lastCall![0].request;
 
 const source = (name: string) => `ms1.${name.padEnd(24, "x")}`;
 const rows = {
@@ -63,12 +78,10 @@ const opened = {
 };
 const mailbox = { accountId: "acct", credentialId: "cred", email: "me@example.com" } as unknown as PrivateMailAccount;
 
-function mount(onDraft = vi.fn()) {
+function mount() {
   return render(
     <PrivateMailOverview
       mailbox={mailbox}
-      onDraft={onDraft}
-      onOpenFollowups={vi.fn()}
       onOpenReceipt={vi.fn()}
       onReconnect={vi.fn()}
       onUnlock={vi.fn()}
@@ -78,12 +91,14 @@ function mount(onDraft = vi.fn()) {
 
 beforeEach(() => {
   decide.mockClear();
+  decideMany.mockClear();
+  session.retryBrief.mockClear();
+  trash.mockReset();
   vault.unlocked = true;
   Object.assign(session, { mailItems: [] });
   Object.values(service).forEach((fn) => fn.mockReset());
   service.recent.mockResolvedValue(rows);
-  service.open.mockResolvedValue(opened);
-  service.summary.mockResolvedValue({ ...opened, summary: "Sharukhan sent the shelving estimate." });
+  service.conversation.mockImplementation(async (_box: unknown, id: string) => ({ items: [{ ...opened, source: id, to: "me@example.com", received_at: null }], truncated: false }));
 });
 afterEach(cleanup);
 
@@ -102,81 +117,30 @@ describe("the Overview", () => {
 });
 
 describe("opening the email behind a card", () => {
-  // A short email is its own summary; only a long one asks for a summary and shows it first.
-  const longOpened = { ...opened, body: `The shelving estimate is ready.\n\n${"The estimate covers the panels, the brackets and the fitting. ".repeat(20)}` };
   const open = () => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true });
 
-  it("shows a short email in full with no summary asked for", async () => {
+  it("opens its conversation in the app, with the email it came from marked", async () => {
     mount();
     await screen.findByTestId("brief-stub");
     act(open);
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
-    expect(screen.queryByTestId("brief-summary")).toBeNull();
-    expect(service.summary).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", { name: "Conversation" });
+    expect(await within(dialog).findByText("The shelving estimate is ready.")).toBeVisible();
+    expect(within(dialog).getByText("The email this came from")).toBeVisible();
+    expect(service.conversation).toHaveBeenCalledWith(expect.objectContaining({ account: "acct", connection: "cred" }), source("one"), expect.any(AbortSignal), expect.any(Function));
   });
 
-  it("leads a long email with its summary, and the whole mail is one tap away", async () => {
-    service.open.mockResolvedValue(longOpened);
-    service.summary.mockResolvedValue({ ...longOpened, summary: "Sharukhan sent the shelving estimate." });
+  it("says so when the conversation cannot be read, and tries again", async () => {
+    service.conversation.mockRejectedValueOnce(new Error("offline"));
     mount();
     await screen.findByTestId("brief-stub");
     act(open);
-    expect(await screen.findByTestId("brief-summary")).toHaveTextContent("Sharukhan sent the shelving estimate.");
-    fireEvent.click(await screen.findByTestId("brief-show-full"));
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
-  });
-
-  it("still shows the email when the summary fails", async () => {
-    service.open.mockResolvedValue(longOpened);
-    service.summary.mockRejectedValue(new Error("model unavailable"));
-    mount();
-    await screen.findByTestId("brief-stub");
-    act(open);
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
-    await waitFor(() => expect(service.summary).toHaveBeenCalled(), { timeout: 4000 });
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("opens the same email again without reading it again", async () => {
-    service.open.mockResolvedValue(longOpened);
-    service.summary.mockResolvedValue({ ...longOpened, summary: "Sharukhan sent the shelving estimate." });
-    mount();
-    await screen.findByTestId("brief-stub");
-    act(open);
-    expect(await screen.findByTestId("brief-summary")).toBeVisible();
-    fireEvent.click(await screen.findByRole("button", { name: /close/i }));
-    await waitFor(() => expect(screen.queryByTestId("brief-summary")).toBeNull());
-    act(open);
-    expect(await screen.findByTestId("brief-summary")).toBeVisible();
-    expect(service.open).toHaveBeenCalledTimes(1);
-    expect(service.summary).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load this conversation.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("The shelving estimate is ready.")).toBeVisible();
   });
 });
 
 describe("reaching for a card", () => {
-  it("reads the email ahead once, so opening it later costs no second read", async () => {
-    mount();
-    await screen.findByTestId("brief-stub");
-    act(() => panel.props?.onOpenIntent?.(source("one")));
-    act(() => panel.props?.onOpenIntent?.(source("one")));
-    await waitFor(() => expect(service.open).toHaveBeenCalledTimes(1));
-    act(() => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true }));
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
-    expect(service.open).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads at most two emails ahead at once, and a failure is silent", async () => {
-    service.open.mockImplementation(() => new Promise(() => undefined));
-    mount();
-    await screen.findByTestId("brief-stub");
-    act(() => {
-      panel.props?.onOpenIntent?.(source("a"));
-      panel.props?.onOpenIntent?.(source("b"));
-      panel.props?.onOpenIntent?.(source("c"));
-    });
-    await waitFor(() => expect(service.open).toHaveBeenCalledTimes(2));
-  });
-
   it("starts the draft early for the mailbox the card belongs to, with the same ask a click makes", async () => {
     mount();
     await screen.findByTestId("brief-stub");
@@ -209,26 +173,21 @@ describe("asking for a reply on a card", () => {
         reminders: [],
       },
     });
-    const onDraft = vi.fn();
-    mount(onDraft);
-    panel.props!.onDraft({ key: "att_1", sourceId: source("lead"), draft: null });
-    expect(onDraft).toHaveBeenCalledWith({
-      account: "acct",
-      sourceId: source("lead"),
-      title: "Confirm the quote",
+    mount();
+    act(() => panel.props!.onDraft({ key: "att_1", sourceId: source("lead"), draft: null }));
+    expect(opening()).toMatchObject({ kind: "reply", box: { account: "acct", connection: "cred" }, source: source("lead"), card: { canWait: true } });
+    expect(opening().ask).toEqual({
       expectation: "Reply covering these open requests: Confirm the quote; Share the photos",
       obligations: [
         { title: "Confirm the quote", reason: "Maya asked.", status: "open" },
         { title: "Share the photos", reason: "Maya asked.", due: "Needed by 6 December", status: "open" },
         { title: "Send the signed NDA", reason: "Maya asked.", status: "resolved" },
       ],
-      // What the brief already checked against the email, so recording the follow-up asks no model.
-      known: { kind: "reply", title: "Confirm the quote", reason: "Maya asked.", quote: "Please confirm the quote by Friday." },
     });
     Object.assign(session, { brief: undefined });
   });
 
-  it("carries the lead open request's date, and nothing for a card or update with no quoted evidence", () => {
+  it("records from the finding the brief already checked, and has nothing to record without quoted evidence", async () => {
     Object.assign(session, {
       brief: {
         attention: [{
@@ -244,17 +203,19 @@ describe("asking for a reply on a card", () => {
         reminders: [],
       },
     });
-    const onDraft = vi.fn();
-    mount(onDraft);
-    panel.props!.onDraft({ key: "att_2", sourceId: source("lead2"), draft: null });
-    expect(onDraft.mock.calls[0]![0].known).toEqual({
-      kind: "reply", title: "Share the photos", reason: "Maya asked.", quote: "Please confirm the quote by Friday.", due_date: "2026-12-06",
-    });
-    panel.props!.onDraft({ key: "att_3", sourceId: source("lead3"), draft: null });
-    expect(onDraft.mock.calls[1]![0]).not.toHaveProperty("known");
-    panel.props!.onDraft({ key: "upd_1", sourceId: source("upd"), draft: null });
-    expect(onDraft.mock.calls[2]![0]).not.toHaveProperty("known");
-    expect(onDraft.mock.calls[2]![0].expectation).toBe("Thank them: Cedar print order confirmed");
+    mount();
+    act(() => panel.props!.onDraft({ key: "att_2", sourceId: source("lead2"), draft: null }));
+    const sent = { source: null, at: "2026-12-06T08:00:00.000Z", keepOpen: false };
+    expect(await opening().card.sent({ to: "maya@example.test", subject: "Re: Photos", body: "Here." }, sent)).toBe(true);
+    expect(record).toHaveBeenCalledWith({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" }, expect.objectContaining({ account: "acct" }), {
+      source: source("lead2"), expectation: "Reply to this message: Share the photos",
+      known: { kind: "reply", title: "Share the photos", reason: "Maya asked.", quote: "Please confirm the quote by Friday.", due_date: "2026-12-06" },
+    }, expect.anything(), sent);
+    act(() => panel.props!.onDraft({ key: "att_3", sourceId: source("lead3"), draft: null }));
+    expect(opening()).not.toHaveProperty("card");
+    act(() => panel.props!.onDraft({ key: "upd_1", sourceId: source("upd"), draft: null }));
+    expect(opening()).not.toHaveProperty("card");
+    expect(opening().ask.expectation).toBe("Thank them: Cedar print order confirmed");
     Object.assign(session, { brief: undefined });
   });
 });
@@ -278,10 +239,10 @@ describe("the owner's decisions about the Overview", () => {
     cardActions: {
       snooze: (card: Card, when: Date) => Promise<void>;
       dismiss: (card: Card) => Promise<void>;
+      restore: (card: Card) => Promise<void>;
       remindDue: (card: Card, when: Date) => Promise<void>;
       openEmail: (card: Card) => void;
     };
-    scanWindow: { onChoose: (days: number) => void; updating: boolean };
   };
   const view = () => panel.props as unknown as Panel;
   const evidence = { sourceId: source("ev"), from: "Maya", on: "2026-12-01", direction: "received", quote: "Please confirm the quote by Friday." };
@@ -343,6 +304,14 @@ describe("the owner's decisions about the Overview", () => {
       status: "deleted",
     });
     expect(decide.mock.calls[0]![1]).not.toHaveProperty("remindAt");
+    // Undo saves a marker that hides nothing.
+    await view().cardActions.restore(view().attention[1]!);
+    const back = decide.mock.calls[1]![1] as { meta: { state: string; stamp: string }; status: string };
+    expect(back).toMatchObject({ meta: { subject: "attention", item: "b", state: "set", stamp: source("b") }, status: "deleted" });
+    cleanup();
+    Object.assign(session, { mailItems: [decision("attention", "b", back.meta.state, back.meta.stamp, { status: back.status })] });
+    mount();
+    expect(view().attention.map((card) => card.id)).toEqual(["a", "b"]);
   });
 
   it("takes a card off the list once its conversation is a Follow-up, in any column, and not before", () => {
@@ -378,19 +347,25 @@ describe("the owner's decisions about the Overview", () => {
     expect(view().updates[0]).toMatchObject({ id: "g1", repeatCount: 2 });
   });
 
-  it("removes a Recent update as a private marker only, and offers removal only while the vault is open", async () => {
+  it("dismisses Recent updates as private markers in one save, brings them back, and offers it only while the vault is open", async () => {
     const update = {
       id: "u1", kind: "received", title: "Invoice received", line: "Lakeview Print sent invoice LP-5301.", person: "Lakeview Print", on: "2026-12-05",
       action: { kind: "none", sourceId: null, draft: null }, evidence: [{ ...evidence, sourceId: source("inv") }],
     };
     Object.assign(session, { brief: briefOf({ updates: [update] }) });
     mount();
-    await view().updateActions!.remove(view().updates[0] as never);
-    expect(decide.mock.calls[0]![1]).toMatchObject({
-      meta: { subject: "update", item: "u1", state: "dismissed", stamp: source("inv") },
-      status: "deleted",
-    });
-    expect(decide.mock.calls[0]![1]).not.toHaveProperty("remindAt");
+    await view().updateActions!.remove(view().updates as never);
+    const meta = { subject: "update", item: "u1", stamp: source("inv") };
+    expect(decideMany.mock.calls[0]![1]).toEqual([expect.objectContaining({ meta: expect.objectContaining({ ...meta, state: "dismissed" }), status: "deleted" })]);
+    expect((decideMany.mock.calls[0]![1] as object[])[0]).not.toHaveProperty("remindAt");
+    await view().updateActions!.restore(view().updates as never);
+    const back = decideMany.mock.calls[1]![1] as { meta: object; status: string }[];
+    expect(back[0]).toMatchObject({ meta: { ...meta, state: "set" }, status: "deleted" });
+    // The marker left behind hides nothing, and is not an open Task either.
+    cleanup();
+    Object.assign(session, { mailItems: [{ id: "t", title: "Invoice received", sourceAgent: "gmail", status: back[0]!.status, mailReminder: back[0]!.meta }] });
+    mount();
+    expect(view().updates).toHaveLength(1);
     cleanup();
     vault.unlocked = false;
     mount();
@@ -431,15 +406,21 @@ describe("the owner's decisions about the Overview", () => {
     });
     await view().reminders.actions.dismiss(row);
     expect(decide.mock.calls[1]![1]).toMatchObject({ meta: { item: "rem_a", state: "dismissed" }, status: "deleted" });
+    // Undo: the time it had comes back; a plain suggestion only loses its marker.
+    await view().reminders.actions.restore({ ...row, remindAt: when });
+    expect(decide.mock.lastCall![1]).toMatchObject({ meta: { item: "rem_a", state: "set" }, remindAt: when.toISOString(), status: "pending" });
+    await view().reminders.actions.restore(row);
+    expect(decide.mock.lastCall![1]).toMatchObject({ meta: { item: "rem_a", state: "set" }, status: "deleted" });
+    expect(decide.mock.lastCall![1]).not.toHaveProperty("remindAt");
     await view().reminders.actions.add({ title: "Call the bank", day: "2099-03-04", time: "10:30" });
-    expect(decide.mock.calls[2]![1]).toMatchObject({
+    expect(decide.mock.calls[4]![1]).toMatchObject({
       meta: { subject: "reminder", state: "set", stamp: "2099-03-04", source: null, manual: true },
       title: "Call the bank",
       date: "2099-03-04",
       time: "10:30",
       status: "pending",
     });
-    expect(new Date((decide.mock.calls[2]![1] as { remindAt: string }).remindAt).getTime()).toBe(new Date(2099, 2, 4, 10, 30).getTime());
+    expect(new Date((decide.mock.calls[4]![1] as { remindAt: string }).remindAt).getTime()).toBe(new Date(2099, 2, 4, 10, 30).getTime());
   });
 
   it("refuses a reminder time that has passed, and writes nothing", async () => {
@@ -502,19 +483,18 @@ describe("the owner's decisions about the Overview", () => {
     });
     const { rerender } = mount();
     await waitFor(() => expect(decide).toHaveBeenCalledOnce());
-    rerender(<PrivateMailOverview mailbox={mailbox} onDraft={vi.fn()} onOpenFollowups={vi.fn()} onOpenReceipt={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()} />);
+    rerender(<PrivateMailOverview mailbox={mailbox} onOpenReceipt={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()} />);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(decide).toHaveBeenCalledOnce();
     decide.mockResolvedValue({ success: true });
   });
 
-  it("hands the owner's one-time window choice to the session", () => {
-    const choose = vi.fn();
-    Object.assign(session, { brief: briefOf({ window: { days: null, needed: true } }), chooseScanWindow: choose });
+  it("goes straight to the board for a mailbox that was just connected: no question comes first", async () => {
+    Object.assign(session, { brief: briefOf({ attention: [], scanInProgress: true }) });
     mount();
-    view().scanWindow.onChoose(30);
-    expect(choose).toHaveBeenCalledWith(30);
-    Object.assign(session, { chooseScanWindow: () => undefined });
+    await screen.findByTestId("brief-stub");
+    expect(screen.queryByTestId("scan-window")).toBeNull();
+    expect(view()).not.toHaveProperty("scanWindow");
   });
 });
 
@@ -525,7 +505,7 @@ describe("All Mail", () => {
     id, kind: "reply", title: `Card ${id}`, reason: "r", context: null, person, due: null, term: null, priority: { level, why: "w" },
     action: { kind: "draft_reply", sourceId: source(id), draft: null }, evidence: [quote(id)], obligations: [],
   });
-  const lane = (who: PrivateMailAccount, brief: unknown, extra: Record<string, unknown> = {}) => ({ mailbox: who, brief, updating: false, error: false, ...extra });
+  const lane = (who: PrivateMailAccount, brief: unknown, extra: Record<string, unknown> = {}) => ({ mailbox: { status: "connected", capabilities: { read: true }, ...who }, brief, updating: false, error: false, ...extra });
   const brief = (attention: unknown[], extra: Record<string, unknown> = {}) => ({
     account: "x", generatedAt: "2026-12-06T08:00:00.000Z", coverage: { messages: 3, windowDays: 7, mayBePartial: false },
     attention, updates: [], reminders: [], ...extra,
@@ -588,9 +568,12 @@ describe("All Mail", () => {
     mount();
     await screen.findByTestId("brief-stub");
     act(() => panel.props!.onWhy({ title: "Card b_card", evidence: [quote("b_card")], openFirst: true }));
-    await screen.findByTestId("brief-message-body");
-    expect(service.open).toHaveBeenCalledTimes(1);
-    expect(service.open.mock.calls[0]![0]).toMatchObject({ account: "acct2", connection: "cred2" });
+    await screen.findByRole("dialog", { name: "Conversation" });
+    expect(service.conversation).toHaveBeenCalledTimes(1);
+    expect(service.conversation.mock.calls[0]![0]).toMatchObject({ account: "acct2", connection: "cred2" });
+    // Reply answers that email from that mailbox, and nothing is written for the owner.
+    fireEvent.click(await screen.findByRole("button", { name: /^Reply to/ }));
+    expect(opening()).toEqual({ kind: "reply", box: expect.objectContaining({ account: "acct2", connection: "cred2" }), source: source("b_card"), subject: "", to: null });
   });
 
   it("names the mailbox a draft belongs to", async () => {
@@ -598,11 +581,10 @@ describe("All Mail", () => {
       viewAll: true,
       lanes: [lane(mailbox, brief([card("a_card", "routine")])), lane(second, brief([card("b_card", "urgent")]))],
     });
-    const onDraft = vi.fn();
-    mount(onDraft);
+    mount();
     await screen.findByTestId("brief-stub");
-    panel.props!.onDraft({ key: "b_card", sourceId: source("b_card"), draft: null });
-    expect(onDraft.mock.calls[0]![0]).toMatchObject({ account: "acct2", title: "Card b_card" });
+    act(() => panel.props!.onDraft({ key: "b_card", sourceId: source("b_card"), draft: null }));
+    expect(opening()).toMatchObject({ box: { account: "acct2", connection: "cred2" }, source: source("b_card") });
   });
 
   it("lists no mailboxes at the top of All Mail when every mailbox was read", async () => {
@@ -616,7 +598,7 @@ describe("All Mail", () => {
     expect(screen.queryByText("Nothing waiting")).toBeNull();
   });
 
-  it("shows a mailbox that failed without hiding the others, and asks one mailbox's window on its own", async () => {
+  it("shows a mailbox that failed without hiding the others, and a mailbox just connected shows its board", async () => {
     Object.assign(session, {
       viewAll: true,
       lanes: [
@@ -636,16 +618,41 @@ describe("All Mail", () => {
     Object.assign(session, {
       lanes: [
         lane(mailbox, brief([card("a_card", "routine")])),
-        lane(second, brief([], { window: { days: null, needed: true } })),
+        lane(second, brief([], { scanInProgress: true }), { updating: true }),
       ],
     });
     cleanup();
     mount();
     await screen.findByTestId("brief-stub");
-    const choose = vi.fn();
-    Object.assign(session, { chooseScanWindow: choose });
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(choose).toHaveBeenCalledWith(7, { accountId: "acct2", credentialId: "cred2" });
-    Object.assign(session, { chooseScanWindow: () => undefined });
+    // The mailbox that is still being read for the first time asks nothing and lists nothing.
+    expect(screen.queryByTestId("scan-window")).toBeNull();
+    expect(screen.queryByTestId("mailbox-status")).toBeNull();
+  });
+});
+
+describe("Overview Delete email", () => {
+  const card = {
+    title: "Estimate for shelving",
+    action: { sourceId: source("one") },
+    evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }],
+  } as AttentionItem;
+
+  it("allows cancel without touching Gmail and refreshes after confirmed success", async () => {
+    mount();
+    const openDelete = () => act(() => panel.props!.cardActions.deleteEmail?.(card));
+    openDelete();
+    const confirm = screen.getByRole("alertdialog", { name: "Delete email?" });
+    expect(confirm).toHaveTextContent("me@example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(trash).not.toHaveBeenCalled();
+    expect(session.retryBrief).not.toHaveBeenCalled();
+    openDelete();
+    trash.mockResolvedValue(undefined);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Move to Trash" })); });
+    expect(trash).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      userId: "owner", account: "acct", connection: "cred", source: source("one"),
+    }));
+    expect(session.retryBrief).toHaveBeenCalledOnce();
+    expect(decide).not.toHaveBeenCalled();
   });
 });

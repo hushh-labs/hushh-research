@@ -17,8 +17,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { Button } from "@/lib/morphy-ux/morphy";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/morphy";
+import { Icon } from "@hushh/morphy/ui";
 
 interface ConsentStatusBarProps {
   className?: string;

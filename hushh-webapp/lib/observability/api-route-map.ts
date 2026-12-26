@@ -78,6 +78,10 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
     template: "/api/one/agent-chat",
   },
   {
+    regex: /^\/api\/one\/agent-chat\/conversations\/[^/?]+\/clear(?:\?.*)?$/i,
+    template: "/api/one/agent-chat/conversations/{conversation_id}/clear",
+  },
+  {
     regex: /^\/api\/one\/agent-chat\/conversations\/[^/?]+(?:\?.*)?$/i,
     template: "/api/one/agent-chat/conversations/{user_id}",
   },
@@ -96,6 +100,138 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
   {
     regex: /^\/api\/one\/agent-chat\/runs\/[^/?]+\/stop(?:\?.*)?$/i,
     template: "/api/one/agent-chat/runs/{conversation_id}/stop",
+  },
+  {
+    regex: /^\/api\/one\/messages\/route-token(?:\?.*)?$/i,
+    template: "/api/one/messages/route-token",
+  },
+  {
+    regex: /^\/api\/one\/messages\/unread-count(?:\?.*)?$/i,
+    template: "/api/one/messages/unread-count",
+  },
+  {
+    regex: /^\/api\/one\/messages\/events(?:\?.*)?$/i,
+    template: "/api/one/messages/events",
+  },
+  {
+    regex: /^\/api\/one\/messages\/with\/person\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/messages/with/person/{person_ref}",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/safety(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/safety",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/safety(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/safety",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+\/attachment(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}/attachment",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+\/reaction(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}/reaction",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/delivered(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/delivered",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/read(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/read",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/preferences(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/preferences",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations",
+  },
+  {
+    regex: /^\/api\/one\/messages(?:\?.*)?$/i,
+    template: "/api/one/messages",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/resolve(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/resolve",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/updates(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/updates",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/[^/?]+\/reactions\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/{message_id}/reactions/{emoji}",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/[^/?]+\/image(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/{message_id}/image",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/{message_id}",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/keys\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/keys/{key_id}",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/wait(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/wait",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/read(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/read",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/preferences(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/preferences",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat",
+  },
+  {
+    regex: /^\/api\/finance\/market\/insights\/baseline\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/insights/baseline/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/market\/insights\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/insights/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/market\/news\/baseline\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/news/baseline/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/market\/news\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/news/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/dashboard\/profile-picks\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/dashboard/profile-picks/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/summary\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/summary/{user_id}",
   },
   {
     regex: /^\/api\/kai\/market\/insights\/baseline\/[^/?]+(?:\?.*)?$/i,
@@ -176,6 +312,38 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
   {
     regex: /^\/api\/kai\/gmail\/receipts-memory\/artifacts\/[^/?]+(?:\?.*)?$/i,
     template: "/api/kai/gmail/receipts-memory/artifacts/{artifact_id}",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/start(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/start",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/active(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/active",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/[^/?]+\/stream(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/{run_id}/stream",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/[^/?]+\/cancel(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/{run_id}/cancel",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/start(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/start",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/active(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/active",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/[^/?]+\/stream(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/{run_id}/stream",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/[^/?]+\/cancel(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/{run_id}/cancel",
   },
   {
     regex: /^\/api\/kai\/analyze\/run\/start(?:\?.*)?$/i,

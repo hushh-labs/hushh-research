@@ -11,7 +11,7 @@ import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { type A2uiSurface } from "@/lib/a2ui/surface-store";
 import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import {
   AudioLines,
   Bell,
@@ -51,8 +51,8 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { SegmentedPill, SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { SegmentedPill, SegmentedTabs } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 const LAB_ACCENT_MARKDOWN = `## Executive Pulse
@@ -175,13 +175,13 @@ function LabSection({
       data-testid={`storybook-section-${eyebrow.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
     >
       <div className="space-y-1">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+        <p className="text-one-action uppercase text-[color:var(--app-secondary-label)]">
           {eyebrow}
         </p>
-        <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">
+        <h2 className="text-one-heading text-foreground">
           {title}
         </h2>
-        <p className="text-[13px] leading-[19px] text-muted-foreground">
+        <p className="text-one-caption text-[color:var(--app-secondary-label)]">
           {description}
         </p>
       </div>
@@ -230,7 +230,7 @@ export function CoreLabSpecimens({
         title="Self-Hosted Google Sans Flex (SIL OFL 1.1)"
         description="Local variable font preloaded on byte 0 with metric-matched fallback. Zero third-party font CDN latency and continuous weights from 400 to 700."
       >
-        <div className="rounded-[16px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] p-4 dark:border-white/[0.09]">
+        <div className="rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4">
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               { weight: "font-normal", tag: "400 Regular", sample: "Your account, preferences, and privacy controls." },
@@ -240,12 +240,18 @@ export function CoreLabSpecimens({
             ].map((row) => (
               <div
                 key={row.tag}
-                className="rounded-xl border border-black/[0.06] bg-muted/20 px-3.5 py-2.5 dark:border-white/[0.07]"
+                className="rounded-xl border border-[color:var(--app-card-border-standard)] bg-muted/40 px-3.5 py-2.5"
               >
-                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+                <p className="text-one-action uppercase text-[color:var(--app-secondary-label)]">
                   {row.tag}
                 </p>
-                <p className={cn("mt-1 text-[15px] leading-[21px] tabular-nums text-foreground", row.weight)}>
+                <p
+                  className={cn("mt-1 tabular-nums text-foreground", row.weight)}
+                  style={{
+                    fontSize: "var(--one-type-body-size)",
+                    lineHeight: "var(--one-type-body-line)",
+                  }}
+                >
                   {row.sample}
                 </p>
               </div>
@@ -262,7 +268,7 @@ export function CoreLabSpecimens({
       >
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[12px] text-muted-foreground">
+            <span className="text-one-caption text-[color:var(--app-secondary-label)]">
               Guides: <strong className="text-rose-500">20px primary rail</strong> ·{" "}
               <strong className="text-sky-500">52px label &amp; divider rail</strong>
             </span>
@@ -279,7 +285,7 @@ export function CoreLabSpecimens({
 
           <div
             data-testid="storybook-profile-rail-specimen"
-            className="relative mx-auto w-full max-w-[430px] overflow-hidden rounded-l-[12px] border border-black/[0.09] bg-[color:var(--background)] shadow-[-12px_0_32px_rgba(15,23,42,0.10)] dark:border-white/[0.11]"
+            className="relative mx-auto w-full max-w-[430px] overflow-hidden rounded-l-[12px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--background)] shadow-[-12px_0_32px_rgba(15,23,42,0.10)]"
           >
             {showRailGuides ? (
               <>
@@ -299,16 +305,16 @@ export function CoreLabSpecimens({
             ) : null}
 
             {/* Simulated flush drawer header */}
-            <div className="flex items-start justify-between border-b border-black/[0.07] px-[20px] py-4 dark:border-white/[0.08]">
+            <div className="flex items-start justify-between border-b border-[color:var(--app-separator)] px-[20px] py-4">
               <div>
-                <p className="text-[20px] font-bold leading-[23px] tracking-[-0.025em] text-foreground">
+                <p className="text-one-title text-foreground">
                   Profile
                 </p>
-                <p className="mt-1 text-[12px] leading-[16px] text-muted-foreground">
+                <p className="mt-1 text-one-caption text-[color:var(--app-secondary-label)]">
                   Your account, preferences, and privacy controls.
                 </p>
               </div>
-              <span className="inline-flex size-9 items-center justify-center rounded-full bg-foreground/[0.05] text-foreground">
+              <span className="inline-flex size-9 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground">
                 <X className="size-4" aria-hidden="true" />
               </span>
             </div>
@@ -316,14 +322,14 @@ export function CoreLabSpecimens({
             {/* Simulated unified 20px body */}
             <div className="space-y-4 px-[20px] py-4">
               <div className="flex items-center gap-3">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent)]/15 text-[14px] font-semibold text-[color:var(--app-accent)]">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent)]/15 text-one-label text-[color:var(--app-accent)]">
                   KT
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[18px] font-semibold leading-[22px] tracking-[-0.02em] text-foreground">
+                  <p className="truncate text-one-title text-foreground">
                     Kushal Trivedi
                   </p>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                  <div className="mt-0.5 flex items-center gap-1.5 text-one-caption text-[color:var(--app-secondary-label)]">
                     <EmailIdentityMark email="kushaltrivedi1711@gmail.com" providerId="google.com" size={14} />
                     <span className="truncate">kushaltrivedi1711@gmail.com</span>
                   </div>
@@ -331,12 +337,12 @@ export function CoreLabSpecimens({
               </div>
 
               <div className="rounded-[14px] border border-emerald-700 bg-[#102c23] p-4 text-[#f2efe3]">
-                <p className="text-[14px] font-semibold">Net Worth Score</p>
-                <p className="mt-1 text-[24px] font-bold tabular-nums text-[#f0c95c]">$184,767</p>
+                <p className="text-one-heading">Net Worth Score</p>
+                <p className="mt-1 text-one-title tabular-nums text-[#f0c95c]">$184,767</p>
               </div>
 
               <div>
-                <p className="mb-1.5 text-[11px] font-semibold tracking-[0.015em] text-muted-foreground">
+                <p className="mb-1.5 text-one-action text-[color:var(--app-secondary-label)]">
                   Your settings
                 </p>
                 <SettingsGroup separatorInset rowSizing="uniform">
@@ -381,7 +387,7 @@ export function CoreLabSpecimens({
         title="Two-Tier Scrim Matrix & Frosted Popovers"
         description="Launch real production primitives side by side: clean dim-only scrim for flush side panes versus subtle 4px frosted scrim for Attach to One, popovers, and dialogs."
       >
-        <div className="flex flex-wrap items-center gap-2.5 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] p-4 dark:border-white/[0.09]">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4">
           {/* Flush Side Pane (dim only) */}
           <Sheet open={demoSidePaneOpen} onOpenChange={setDemoSidePaneOpen} modal>
             <SheetTrigger asChild>
@@ -415,8 +421,8 @@ export function CoreLabSpecimens({
               className="mx-auto rounded-t-[24px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))]/95 px-4 pb-6 pt-3 backdrop-blur-xl sm:max-w-lg"
             >
               <SheetHeader className="pb-2 text-left">
-                <SheetTitle className="text-base font-semibold">Attach to One</SheetTitle>
-                <SheetDescription className="text-xs text-muted-foreground">
+                <SheetTitle className="text-one-title">Attach to One</SheetTitle>
+                <SheetDescription className="text-one-caption text-[color:var(--app-secondary-label)]">
                   Modal sheet with canonical 4px frosted scrim and tactile press ripples.
                 </SheetDescription>
               </SheetHeader>
@@ -438,14 +444,14 @@ export function CoreLabSpecimens({
                       }}
                       className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:duration-0 active:bg-foreground/[0.075]"
                     >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-foreground/[0.055] text-foreground dark:bg-white/[0.08]">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[color:var(--app-neutral-fill)] text-foreground">
                         <IconComp className="size-[18px]" aria-hidden="true" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[14.5px] font-medium leading-5 text-foreground">
+                        <span className="block truncate text-one-label text-foreground">
                           {item.label}
                         </span>
-                        <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                        <span className="block truncate text-one-caption text-[color:var(--app-secondary-label)]">
                           {item.sub}
                         </span>
                       </span>
@@ -471,8 +477,8 @@ export function CoreLabSpecimens({
               sideOffset={10}
               className="w-72 rounded-[20px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]/92 p-3 shadow-[var(--app-card-shadow-feature)] backdrop-blur-xl"
             >
-              <p className="text-[13.5px] font-semibold text-foreground">Attach to One Popover</p>
-              <p className="mt-1 text-[12px] text-muted-foreground">
+              <p className="text-one-heading text-foreground">Attach to One Popover</p>
+              <p className="mt-1 text-one-caption text-[color:var(--app-secondary-label)]">
                 Translucent frosted popover card paired with canonical 4px scrim.
               </p>
             </PopoverContent>
@@ -503,7 +509,7 @@ export function CoreLabSpecimens({
         title="Gemini 4 Hydrogen Badge & Responsive Denotation"
         description="Owner-scoped SWR cache keeps the badge painted on Frame 0 across route switches. Standard widths show full 'Gemini 4 Hydrogen'; tight mobile headers cleanly show 'Gemini 4 · H'."
       >
-        <div className="space-y-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] p-4 dark:border-white/[0.09]">
+        <div className="space-y-3 rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4">
           <div className="flex flex-wrap items-center gap-2.5">
             <OneModelConnection
               connection={{
@@ -539,7 +545,7 @@ export function CoreLabSpecimens({
               }}
             />
           </div>
-          <p className="text-[12px] text-muted-foreground">
+          <p className="text-one-caption text-[color:var(--app-secondary-label)]">
             Accessible label always announces full identity: <code>One&apos;s AI: Gemini 4 Hydrogen</code>.
           </p>
         </div>
@@ -551,7 +557,7 @@ export function CoreLabSpecimens({
         title="GPU-Composited Ripples & Accent Hover Matrix"
         description="Every core trigger pairs fine-pointer hover contrast with Frame-1 0ms active feedback and clipped GPU ripples without double halos."
       >
-        <div className="flex flex-wrap items-center gap-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] p-4 dark:border-white/[0.09]">
+        <div className="flex flex-wrap items-center gap-3 rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4">
           <ShellActionSurface
             variant="accent"
             aria-label="Send message demo"
@@ -589,12 +595,13 @@ export function CoreLabSpecimens({
         title="Unified Connect Segmented Strip Across Hubs & Drawers"
         description="Single 36px rounded segmented track shared across Connect, Finance, Calendar, Location, Wallet, Consent, Circles, and the One Profile drawer (Activity, Tasks, Profile) with zero per-tab layout mutation."
       >
-        <div className="overflow-hidden rounded-[18px] border border-black/[0.08] bg-[color:var(--background)] dark:border-white/[0.09]">
-          <div className="space-y-3 border-b border-black/[0.06] bg-[color:var(--background)] px-4 py-3.5 dark:border-white/[0.08]">
+        <div className="overflow-hidden rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--background)]">
+          <div className="space-y-3 border-b border-[color:var(--app-separator)] bg-[color:var(--background)] px-4 py-3.5">
             <SegmentedTabs
               value={connectTab}
               onValueChange={(next) => setConnectTab(next as "connections" | "discover" | "circles")}
               ariaLabel="Connect views specimen"
+              className="[&_[data-testid=segmented-tabs-indicator]>span]:!bg-[color:var(--app-segmented-active-surface)] [&_[data-testid=segmented-tabs-indicator]>span]:!shadow-[var(--app-segmented-active-shadow)]"
               options={[
                 { value: "connections", label: "Connections 9" },
                 { value: "discover", label: "Discover" },
@@ -610,11 +617,11 @@ export function CoreLabSpecimens({
                 value={connectQuery}
                 onChange={(event) => setConnectQuery(event.target.value)}
                 placeholder="Search people by name or handle..."
-                className="h-10 rounded-full border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] pl-9 text-[13.5px] shadow-none focus-visible:border-[color:var(--app-accent)]/60 dark:border-white/[0.1]"
+                className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-9 text-one-body shadow-none focus-visible:border-[color:var(--app-accent)]/60"
               />
             </div>
           </div>
-          <div className="max-h-56 divide-y divide-black/[0.06] overflow-y-auto px-4 pb-6 pt-1 dark:divide-white/[0.07]">
+          <div className="max-h-56 divide-y divide-[color:var(--app-separator)] overflow-y-auto px-4 pb-6 pt-1">
             {filteredConnectPeople.map((person) => (
               <button
                 key={person.handle}
@@ -623,12 +630,12 @@ export function CoreLabSpecimens({
                 className="relative flex w-full items-center justify-between gap-3 overflow-hidden py-3 text-left transition-colors hover:bg-foreground/[0.03] active:duration-0"
               >
                 <div className="min-w-0">
-                  <p className="truncate text-[14px] font-medium text-foreground">{person.name}</p>
-                  <p className="truncate text-[12px] text-muted-foreground">
+                  <p className="truncate text-one-label text-foreground">{person.name}</p>
+                  <p className="truncate text-one-caption text-[color:var(--app-secondary-label)]">
                     {person.handle} · {person.detail}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-full border border-black/[0.08] px-2.5 py-1 text-[11.5px] font-medium text-foreground/80 dark:border-white/[0.1]">
+                <span className="shrink-0 rounded-full border border-[color:var(--app-card-border-standard)] px-2.5 py-1 text-one-action text-foreground/80">
                   Open
                 </span>
                 <MaterialRipple variant="none" effect="fade" disableHover />
@@ -644,7 +651,7 @@ export function CoreLabSpecimens({
         title="Symmetric 60px / 56px Floating Glass Duo & Zero-Bounce Ribbon"
         description="Constant 60px hero Agent Bar (42px concentric left/right bookend orbs, 30px capsule ends) separated by an 8px air cushion above a constant 56px Liquid Glass navigation dock across both mobile stacked and desktop inline styles."
       >
-        <div className="space-y-4 rounded-[18px] border border-black/[0.08] bg-[color:var(--background)] p-4 dark:border-white/[0.09]">
+        <div className="space-y-4 rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--background)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Button
@@ -686,14 +693,14 @@ export function CoreLabSpecimens({
                 <Bell className="size-3.5" />
               )}
             </span>
-            <p className="min-w-0 flex-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]">
+            <p className="min-w-0 flex-1 text-one-body text-[color:var(--app-label)]">
               {ribbonRetrying ? "Reconnecting notifications…" : "Notifications need to reconnect."}
             </p>
             <button
               type="button"
               disabled={ribbonRetrying}
               onClick={() => setRibbonRetrying(true)}
-              className="h-7 min-w-[64px] shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 text-[12px] font-semibold text-[color:var(--app-accent)] disabled:opacity-60"
+              className="h-7 min-w-[64px] shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 text-one-action text-[color:var(--app-accent)] disabled:opacity-60"
             >
               {ribbonRetrying ? "Retrying…" : "Retry"}
             </button>
@@ -711,7 +718,7 @@ export function CoreLabSpecimens({
                 >
                   <Plus className="size-5" aria-hidden="true" />
                 </ShellActionSurface>
-                <span className="min-w-0 flex-1 truncate text-[15px] text-muted-foreground/75">
+                <span className="min-w-0 flex-1 truncate text-one-body text-muted-foreground/75">
                   Message One
                 </span>
                 <ShellActionSurface
@@ -725,10 +732,10 @@ export function CoreLabSpecimens({
               </div>
             ) : (
               <div className="bottom-chrome-surface flex min-h-[60px] w-full items-center justify-between gap-2 rounded-[1.875rem] px-[7px]">
-                <span className="flex size-[42px] shrink-0 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.08]">
+                <span className="flex size-[42px] shrink-0 items-center justify-center rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]">
                   <Keyboard className="size-4" aria-hidden="true" />
                 </span>
-                <span className="min-w-0 flex-1 truncate px-1 text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)]">
+                <span className="min-w-0 flex-1 truncate px-1 text-one-body text-[color:var(--app-secondary-label)]">
                   Talk to One
                 </span>
                 <span className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]">
@@ -768,7 +775,7 @@ export function CoreLabSpecimens({
         title="Unified Wake Status Capsule & Center-to-Header Glide"
         description="Replaces the static boot text with the exact same frosted status capsule used in Chat, pairing playful hussh wake-up lines with breathing accent waves and a GPU glide straight into the Chat top-center header."
       >
-        <div className="space-y-4 rounded-[18px] border border-black/[0.08] bg-[color:var(--background)] p-4 dark:border-white/[0.09]">
+        <div className="space-y-4 rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--background)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -791,12 +798,12 @@ export function CoreLabSpecimens({
                 Next wake message ({wakeMessageIndex + 1}/{AGENT_WAKE_MESSAGES.length})
               </Button>
             </div>
-            <span className="text-[11.5px] font-medium text-muted-foreground">
+            <span className="text-one-action text-[color:var(--app-secondary-label)]">
               {bootMorphed ? "Settled in Chat header" : "Centered wake surface"}
             </span>
           </div>
 
-          <div className="relative h-[260px] overflow-hidden rounded-[16px] border border-black/[0.07] bg-[color:var(--one-chat-canvas,var(--background))] dark:border-white/[0.08]">
+          <div className="relative h-[260px] overflow-hidden rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--one-chat-canvas,var(--background))]">
             {/* Subtle simulated Chat top-bar chrome that fades in as the boot mark glides up */}
             <div
               className={cn(
@@ -804,10 +811,10 @@ export function CoreLabSpecimens({
                 bootMorphed ? "opacity-100" : "opacity-0",
               )}
             >
-              <span className="flex size-9 items-center justify-center rounded-full border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] text-xs dark:border-white/[0.1]">
+              <span className="flex size-9 items-center justify-center rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-one-caption text-foreground">
                 =
               </span>
-              <span className="flex size-9 items-center justify-center rounded-full bg-[color:var(--app-accent)]/15 text-[11px] font-semibold text-[color:var(--app-accent)]">
+              <span className="flex size-9 items-center justify-center rounded-full bg-[color:var(--app-accent)]/15 text-one-action text-[color:var(--app-accent)]">
                 KT
               </span>
             </div>
@@ -863,7 +870,7 @@ export function CoreLabSpecimens({
         description="Canonical 32px decision pills, luminous thinking shimmer capsule, accent-infused editorial Markdown, and a live ADK-compatible A2UI graphical surface (KPI strip, accent gradient area chart, allocation meter, and follow-up chips)."
       >
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.07] bg-[color:var(--app-card-surface-default-solid)] p-3.5 dark:border-white/[0.09] dark:bg-[#0A0A0C]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5">
             <OneThinkingIndicator phase="thinking" label="Thinking through your private context…" />
             <div className="flex flex-wrap items-center gap-2">
               <Button size="compact" variant="danger">Deny</Button>
@@ -873,7 +880,7 @@ export function CoreLabSpecimens({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-black/[0.07] bg-[color:var(--app-card-surface-default-solid)] p-4 dark:border-white/[0.09] dark:bg-[#0A0A0C]">
+          <div className="rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4">
             <AgentMarkdown text={LAB_ACCENT_MARKDOWN} />
           </div>
 

@@ -1,5 +1,6 @@
 """Chronological outgoing tool-response repair; stored events remain untouched."""
 
+from collections import Counter
 from typing import Any
 
 
@@ -46,6 +47,8 @@ def normalize_tool_results(contents: list[Any]) -> tuple[list[Any], int, int]:
     # unambiguous, preceding call in this outgoing projection. Stored encrypted
     # events remain unchanged; never synthesize successful effect receipts.
     pending: dict[str, str | None] = {}
+    pending_order: list[str] = []
+    pending_idless: Counter[str] = Counter()
     responded: set[str] = set()
     normalized = []
     invalid_results = 0
@@ -56,33 +59,75 @@ def normalize_tool_results(contents: list[Any]) -> tuple[list[Any], int, int]:
         responses = [p for p in parts if getattr(p, "function_response", None)]
         if not calls and not responses and any(getattr(p, "text", None) for p in parts):
             pending.clear()
+            pending_order.clear()
+            pending_idless.clear()
             responded.clear()
         if not calls and not responses:
             normalized.append(content)
             continue
         for call in calls:
             if call.id:
-                pending[call.id] = call.name if call.id not in pending else None
+                if call.id not in pending:
+                    pending[call.id] = call.name
+                    pending_order.append(call.id)
+                else:
+                    pending[call.id] = None
+            elif call.name:
+                pending_idless[call.name] += 1
+        explicit_resp_ids = {
+            p.function_response.id for p in responses if getattr(p.function_response, "id", None)
+        }
         kept = []
         for part in parts:
             response = getattr(part, "function_response", None)
             if response is None:
                 kept.append(part)
                 continue
-            name = pending.get(response.id or "")
-            if (
-                not name
-                or response.id in responded
-                or response.name not in (name, "unknown", "", None)
-            ):
+            resp_id = response.id or ""
+            if resp_id:
+                name = pending.get(resp_id)
+                if (
+                    not name
+                    or resp_id in responded
+                    or response.name not in (name, "unknown", "", None)
+                ):
+                    invalid_results += 1
+                    continue
+                if response.name != name:
+                    part = part.model_copy(deep=True)
+                    part.function_response.name = name
+                    repaired_names += 1
+                responded.add(resp_id)
+                kept.append(part)
+                continue
+            # Standard Gemini tool calls and responses often omit IDs. Match
+            # against preceding ID-less calls first (multiset by name), then
+            # fall back to an unresponded preceding ID'd call of the same name.
+            resp_name = response.name or ""
+            if not resp_name or resp_name == "unknown":
                 invalid_results += 1
                 continue
-            if response.name != name:
+            if pending_idless[resp_name] > 0:
+                pending_idless[resp_name] -= 1
+                kept.append(part)
+                continue
+            matched_id = next(
+                (
+                    cid
+                    for cid in pending_order
+                    if cid not in responded
+                    and cid not in explicit_resp_ids
+                    and pending.get(cid) == resp_name
+                ),
+                None,
+            )
+            if matched_id is not None:
                 part = part.model_copy(deep=True)
-                part.function_response.name = name
-                repaired_names += 1
-            responded.add(response.id)
-            kept.append(part)
+                part.function_response.id = matched_id
+                responded.add(matched_id)
+                kept.append(part)
+                continue
+            invalid_results += 1
         if kept:
             normalized.append(content.model_copy(update={"parts": kept}))
     return normalized, invalid_results, repaired_names

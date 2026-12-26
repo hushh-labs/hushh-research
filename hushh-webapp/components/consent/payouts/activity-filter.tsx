@@ -44,7 +44,7 @@ export function PayoutActivityFilterMenu({ value, onValueChange, testActivity, o
           <ChevronDown className="size-3.5" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="consent-presentation-surface">
+      <DropdownMenuContent data-one-type-scale="16-14-12" align="end" className="consent-presentation-surface">
         <DropdownMenuRadioGroup aria-label="Activity" value={value}
           onValueChange={(next) => { if (isFilter(next)) onValueChange(next); }}>
           {filters.map((filter) => (

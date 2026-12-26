@@ -77,6 +77,7 @@ export function DurationSelector({
   allowCustom = true,
   centered = false,
   compact = false,
+  stacked = false,
   equalWidthButtons = false,
   maxWidthClassName = "max-w-[420px]",
   selectClassName,
@@ -117,6 +118,8 @@ export function DurationSelector({
   centered?: boolean;
   /** `ladder` only: render a centred, bounded 2x2 confirmation group. */
   compact?: boolean;
+  /** `ladder` only: stack duration options vertically. */
+  stacked?: boolean;
   /** `buttons` only: distribute a short option set evenly across the group. */
   equalWidthButtons?: boolean;
   /**
@@ -144,6 +147,7 @@ export function DurationSelector({
   disabled?: boolean;
 }) {
   const labelId = useId();
+  const hintId = useId();
   const [selectOpen, setSelectOpen] = useState(false);
   const [dialogBoundary, setDialogBoundary] = useState<HTMLElement | null>(null);
   const selectTriggerRef = useCallback((trigger: HTMLButtonElement | null) => {
@@ -178,7 +182,7 @@ export function DurationSelector({
             <span aria-hidden />
           )}
           {hint ? (
-            <p className={cn(MUTED_TEXT, "shrink-0")} aria-live="polite">
+            <p id={hintId} className={cn(MUTED_TEXT, "shrink-0")} aria-live="polite">
               {hint}
             </p>
           ) : null}
@@ -193,6 +197,7 @@ export function DurationSelector({
           allowCustom={allowCustom}
           centered={centered}
           compact={compact}
+          stacked={stacked}
           labelledBy={label ? labelId : undefined}
           activeClassName={activeClassName}
           {...(untilStopValue ? { untilStopValue } : {})}
@@ -213,10 +218,11 @@ export function DurationSelector({
         >
           <SelectTrigger
             ref={selectTriggerRef}
-            aria-label={label || "Duration"}
+            aria-label={label ? undefined : "Duration"}
             aria-labelledby={label ? labelId : undefined}
+            aria-describedby={hint ? hintId : undefined}
             className={cn(
-              "h-10 min-h-10 w-full rounded-[12px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-none",
+              "h-11 min-h-11 w-full rounded-[12px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-none",
               selectClassName,
             )}
           >
@@ -276,7 +282,7 @@ export function DurationSelector({
                 aria-checked={active}
                 onClick={() => onChange(option.value)}
                 className={cn(
-                  "h-9 rounded-full border px-4 transition-colors touch-manipulation",
+                  "min-h-[44px] min-w-[44px] rounded-full border px-4 transition-colors touch-manipulation",
                   equalWidthButtons && DURATION_EQUAL_BUTTON_CLASSNAME,
                   active
                     ? (activeClassName ??

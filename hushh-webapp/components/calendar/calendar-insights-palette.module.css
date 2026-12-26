@@ -1,0 +1,87 @@
+/*
+ * The Insights colours, in one place so the page and its sheets (which mount in a portal,
+ * outside the page) read the same values. Light values are the reference; dark values keep
+ * each tint's hue over the app's own card surface instead of inventing a second palette.
+ * Applied as a class on both the page and every sheet, never composed, so no build step can drop it.
+ */
+.palette {
+  --ins-canvas: #f0f4f9;
+  --ins-card: #ffffff;
+  --ins-ink: #0f172a;
+  --ins-muted: #64748b;
+  --ins-group: #475569;
+  --ins-line: #e6eaf0;
+  --ins-blue: var(--app-accent);
+  --ins-blue-hover: #0062c4;
+  --ins-on-blue: #ffffff;
+  --ins-soft: #f1f5f9;
+  --ins-one: #f3eeff;
+  --ins-one-ink: #6d28d9;
+  --ins-notes: #fff3cc;
+  --ins-notes-hover: #ffedb5;
+  --ins-recordings: #dff2ff;
+  --ins-recordings-hover: #cfeaff;
+  --ins-week: #dff7e7;
+  --ins-week-hover: #d3f3de;
+  --ins-week-icon: #15803d;
+  --ins-week-title: #14532d;
+  --ins-week-sub: #166534;
+  --ins-action-bg: #fff3d6;
+  --ins-action-ink: #9a5500;
+  --ins-rose-bg: #feecee;
+  --ins-rose-ink: #c81e3a;
+  --ins-recording-icon: var(--app-accent);
+  --ins-notes-icon: #7c3aed;
+  --ins-search: rgb(232 236 242 / .8);
+  --ins-library-notes: #fff7dc;
+  --ins-library-notes-line: #f3e6be;
+  --ins-library-recordings: #e5f4ff;
+  --ins-library-recordings-line: #cce7fb;
+  --ins-accent-bar: #38bdf8;
+  --ins-open-action: #9a4d00;
+  --ins-detail-canvas: #f8fafc;
+  --ins-label: #5b21b6;
+  --ins-done-bg: #ecfdf5;
+  --ins-done-ink: #059669;
+}
+
+:global(.dark) .palette {
+  --ins-canvas: var(--app-grouped-background);
+  --ins-card: var(--card);
+  --ins-ink: var(--foreground);
+  --ins-muted: var(--muted-foreground);
+  --ins-group: color-mix(in srgb, var(--foreground) 72%, var(--card));
+  --ins-line: var(--border);
+  --ins-blue: #72adff;
+  --ins-blue-hover: #8dbdff;
+  --ins-on-blue: #0b1220;
+  --ins-soft: color-mix(in srgb, var(--foreground) 9%, var(--card));
+  --ins-one: color-mix(in srgb, #a78bfa 16%, var(--card));
+  --ins-one-ink: #c4b5fd;
+  --ins-notes: color-mix(in srgb, #fbbf24 15%, var(--card));
+  --ins-notes-hover: color-mix(in srgb, #fbbf24 22%, var(--card));
+  --ins-recordings: color-mix(in srgb, #38bdf8 15%, var(--card));
+  --ins-recordings-hover: color-mix(in srgb, #38bdf8 22%, var(--card));
+  --ins-week: color-mix(in srgb, #34d399 14%, var(--card));
+  --ins-week-hover: color-mix(in srgb, #34d399 21%, var(--card));
+  --ins-week-icon: #6ee7a0;
+  --ins-week-title: #bbf7d0;
+  --ins-week-sub: #86efac;
+  --ins-action-bg: color-mix(in srgb, #fbbf24 18%, var(--card));
+  --ins-action-ink: #fcd34d;
+  --ins-rose-bg: color-mix(in srgb, #fb7185 16%, var(--card));
+  --ins-rose-ink: #fda4af;
+  --ins-recording-icon: #72adff;
+  --ins-notes-icon: #c4b5fd;
+  --ins-search: color-mix(in srgb, var(--foreground) 10%, var(--card));
+  --ins-library-notes: color-mix(in srgb, #fbbf24 12%, var(--card));
+  --ins-library-notes-line: color-mix(in srgb, #fbbf24 22%, var(--card));
+  --ins-library-recordings: color-mix(in srgb, #38bdf8 12%, var(--card));
+  --ins-library-recordings-line: color-mix(in srgb, #38bdf8 22%, var(--card));
+  --ins-accent-bar: #38bdf8;
+  --ins-open-action: #fcd34d;
+  --ins-detail-canvas: var(--background);
+  --ins-label: #c4b5fd;
+  --ins-done-bg: color-mix(in srgb, #34d399 16%, var(--card));
+  --ins-done-ink: #6ee7a0;
+}

@@ -41,7 +41,7 @@ from enum import StrEnum
 
 from api.hub_route_inventory import CONNECTOR_INVENTORY, NETWORK_INVENTORY, parse_inventory
 
-HUB_ROUTE_PREFIXES = ("/api/one", "/api/kai", "/api/pkm", "/api/connectors")
+HUB_ROUTE_PREFIXES = ("/api/one", "/api/finance", "/api/kai", "/api/pkm", "/api/connectors")
 WEBSOCKET = "WS"
 
 
@@ -105,6 +105,31 @@ POST /api/one/answer-requests/{request_id}/compose
 POST /api/one/career/resume/parse
 POST /api/one/email/scheduled/drain
 POST /api/one/voice/draft/open
+POST /api/finance/analyze
+GET /api/finance/analyze/run/active
+POST /api/finance/analyze/run/start
+POST /api/finance/analyze/run/{run_id}/cancel
+GET /api/finance/analyze/run/{run_id}/stream
+GET,POST /api/finance/analyze/stream
+POST /api/finance/chat
+POST /api/finance/chat/analyze-loser
+GET /api/finance/chat/conversations/{user_id}
+GET /api/finance/chat/history/{conversation_id}
+GET /api/finance/chat/initial-state/{user_id}
+GET /api/finance/dashboard/profile-picks/{user_id}
+GET /api/finance/decisions/{user_id}
+GET /api/finance/market/insights/{user_id}
+GET /api/finance/market/news/{user_id}
+POST /api/finance/portfolio/analyze-losers
+POST /api/finance/portfolio/analyze-losers/stream
+POST /api/finance/portfolio/import
+GET /api/finance/portfolio/import/run/active
+POST /api/finance/portfolio/import/run/start
+POST /api/finance/portfolio/import/run/{run_id}/cancel
+GET /api/finance/portfolio/import/run/{run_id}/stream
+POST /api/finance/portfolio/import/stream
+GET /api/finance/portfolio/summary/{user_id}
+GET /api/finance/stock-preview/{user_id}
 POST /api/kai/analyze
 GET /api/kai/analyze/run/active
 POST /api/kai/analyze/run/start
@@ -185,6 +210,7 @@ POST /api/one/calendar/followups/drain
 POST /api/one/calendar/guest-photo-token
 POST /api/one/calendar/insights
 POST /api/one/calendar/meetings
+POST /api/one/calendar/meetings/outcome
 POST /api/one/calendar/meetings/requests
 POST /api/one/calendar/meetings/request-readiness
 POST /api/one/calendar/meetings/request-statuses
@@ -197,6 +223,7 @@ POST /api/one/calendar/meetings/download
 POST /api/one/calendar/meetings/open
 POST /api/one/calendar/meetings/context
 POST /api/one/calendar/proposals
+DELETE /api/one/calendar/proposals/{proposal_id}
 POST /api/one/calendar/proposals/execute
 POST /api/one/drive/reviewed-actions/execute
 POST /api/one/email/chat
@@ -235,6 +262,7 @@ POST /api/one/mail/overview/reply-source
 POST /api/one/mail/overview/brief
 POST /api/one/mail/overview/brief/stream
 POST /api/one/mail/overview/completed
+POST /api/one/mail/overview/mailbox-portrait
 POST /api/one/voice/mail/open
 GET /api/one/voice/pending-actions
 POST /api/one/voice/pending-actions/{pending_action_id}/cancel
@@ -272,6 +300,8 @@ POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
 POST /api/one/feed/attention/{case_id}/feedback
+PATCH /api/one/feed/attention/preferences
+DELETE /api/one/feed/attention/preferences/{kind}/{scope_key}
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore
@@ -281,6 +311,7 @@ POST /api/one/email/send/status/{action_id}
 GET /api/one/email/send/status/{action_id}
 GET /api/one/pod/owner-feed/{kind}
 POST /api/one/pod/owner-feed/command
+POST /api/finance/consent/grant
 POST /api/kai/consent/grant
 DELETE /api/one/agent-chat/conversations/{conversation_id}
 GET /api/one/agent-chat/runs/{conversation_id}/queue
@@ -348,6 +379,7 @@ POST /api/one/answer-requests/{request_id}/vault-blob-release
 GET /api/one/answer-requests/{request_id}/answer
 DELETE,PUT /api/one/circles/{circle}/chat/messages/{message}/reactions/{emoji}
 GET /api/one/circles/{circle}/chat
+GET /api/one/circles/chat-inbox
 GET /api/one/circles/{circle}/chat/keys/{key}
 GET,POST /api/one/circles/{circle}/chat/messages
 DELETE,PATCH /api/one/circles/{circle}/chat/messages/{message}
@@ -355,6 +387,7 @@ POST /api/one/circles/{circle}/chat/messages/resolve
 POST /api/one/circles/{circle}/chat/messages/updates
 GET /api/one/circles/{circle}/chat/messages/{message}/image
 PUT /api/one/circles/{circle}/chat/preferences
+POST /api/one/circles/{circle}/chat/safety
 POST /api/one/circles/{circle}/chat/read
 GET /api/one/circles/{circle}/chat/wait
 PUT /api/one/circles/{circle}/photo
@@ -389,6 +422,10 @@ POST /api/kai/gmail/connect/native/start
 POST /api/kai/gmail/connect/start
 POST /api/kai/gmail/disconnect
 GET /api/kai/gmail/status/{user_id}
+POST /api/finance/plaid/vault/exchange
+POST /api/finance/plaid/vault/link-token
+POST /api/finance/plaid/vault/remove
+POST /api/finance/plaid/vault/snapshot
 POST /api/kai/plaid/vault/exchange
 POST /api/kai/plaid/vault/link-token
 POST /api/kai/plaid/vault/remove
@@ -404,11 +441,16 @@ POST /api/one/google/connect/transition/prepare
 POST /api/one/google/connect/transition/complete
 POST /api/one/google/pod-access-token
 GET,POST /api/one/kyc/client-connector
+POST /api/one/runtime/anthropic/validate
 POST /api/one/runtime/gemini/validate
 POST /api/one/runtime/openai/validate
 [SUPPORT]
 GET /api/one/todos/suggestions/status
+GET /api/finance/market/company-facts/{user_id}
+GET /api/finance/market/fx/usd-inr/{user_id}
+GET /api/finance/market/history/{user_id}
 GET /api/kai/market/company-facts/{user_id}
+GET /api/one/pod/market/screening
 GET /api/kai/market/fx/usd-inr/{user_id}
 GET /api/kai/market/history/{user_id}
 GET /api/one/wallet/card-access/artwork/assets/{digest}
@@ -417,6 +459,12 @@ POST /api/one/wallet/card-access/artwork/banks
 POST /api/one/wallet/card-access/artwork/validate
 GET /api/one/wallet/card-access/networks
 POST /api/one/wallet/card-access/networks/resolve
+POST /api/finance/decision/store
+DELETE,GET /api/finance/decision/{decision_id}
+GET /api/finance/health
+GET /api/finance/local-runtime/capability
+GET /api/finance/market/insights/baseline/{user_id}
+GET /api/finance/market/news/baseline/{user_id}
 POST /api/kai/decision/store
 DELETE,GET /api/kai/decision/{decision_id}
 GET /api/kai/health
@@ -441,11 +489,13 @@ GET,PATCH /api/one/location/setup-progress
 GET,PUT /api/one/models/preference
 GET /api/one/runtime/providers
 GET /api/one/voice/readiness
+GET,PATCH /api/one/push-preferences
 GET /api/pkm/domain-registry
 POST /api/pkm/slice-price
 [OPS]
 POST /api/one/metrics/adoption
 POST /api/one/lifecycle-reminders/drain
+POST /api/one/presence/heartbeat
 POST /api/one/workflow-checkpoints
 POST /api/one/plg/subscriptions/pull
 POST /api/one/plg/subscriptions/ack

@@ -3,9 +3,9 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
-import { Button } from "@/lib/morphy-ux/button";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { Button } from "@hushh/morphy/ui/button";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConnectedSystemsAgentIcon, EyeIcon, KeyIcon, PencilIcon } from "@/components/icons";

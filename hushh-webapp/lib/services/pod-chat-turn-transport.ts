@@ -191,6 +191,8 @@ export async function sendChatTurn(
     // A gateway can time out after the pod accepted the turn. Only the earlier
     // read-only probe proves non-delivery; never let this POST enter wake retries.
     if (isAgentStillWaking(response)) {
+      agentAnswered.delete(url);
+      if (session) receiptCapabilities.delete(session);
       void response.body?.cancel().catch(() => undefined);
       throw new PodSendUnconfirmedError();
     }
@@ -200,6 +202,8 @@ export async function sendChatTurn(
     return response;
   } catch (error) {
     if (isCancellation(error, request.signal)) throw error;
+    agentAnswered.delete(url);
+    if (session) receiptCapabilities.delete(session);
     throw new PodSendUnconfirmedError();
   }
 }

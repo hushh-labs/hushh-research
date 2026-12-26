@@ -52,11 +52,11 @@ class ModelEntry:
 # OpenAI's realtime API base. Grok speaks the OpenAI wire format on its own host.
 OPENAI_REALTIME_PROVIDERS: tuple[ProviderId, ...] = ("gemini", "openai")
 
-# Only measured endpoints are admitted. Both Gemini 4 Hydrogen and 3.8 Flash
-# serve from the global Vertex endpoint.
+# Gemini 4 Hydrogen and Gemini Helium (owner decision 2026-12-18, replacing the 3.8
+# Flash slot) are measured on the global Vertex endpoint, Helium on hushh-pda-dev only.
 _MEASURED_VERTEX_LOCATIONS: dict[str, tuple[str, ...]] = {
     "gemini-4-hydrogen": ("global",),
-    "gemini-3.8-flash": ("global",),
+    "gemini-helium": ("global",),
 }
 
 _MODELS: tuple[ModelEntry, ...] = (
@@ -79,9 +79,9 @@ _MODELS: tuple[ModelEntry, ...] = (
     ),
     ModelEntry(
         provider="gemini",
-        model="gemini-3.8-flash",
+        model="gemini-helium",
         supports_prompt_caching=True,
-        supported_vertex_locations=_MEASURED_VERTEX_LOCATIONS["gemini-3.8-flash"],
+        supported_vertex_locations=_MEASURED_VERTEX_LOCATIONS["gemini-helium"],
     ),
     # Retrieval-only model used by the server-owned Location Brain semantic
     # index. Global-only availability makes ManagedGeminiRuntimeBinding return
@@ -131,6 +131,9 @@ _MODELS: tuple[ModelEntry, ...] = (
         supports_prompt_caching=True,
         aliases=("claude-default", "claude", "claude-sonnet"),
     ),
+    ModelEntry(provider="anthropic", model="claude-sonnet-4-6", supports_prompt_caching=True),
+    ModelEntry(provider="anthropic", model="claude-opus-4-6", supports_prompt_caching=True),
+    ModelEntry(provider="anthropic", model="claude-opus-4-5", supports_prompt_caching=True),
     ModelEntry(provider="anthropic", model="claude-opus-4-1", supports_prompt_caching=True),
     ModelEntry(provider="anthropic", model="claude-haiku-4-5", supports_prompt_caching=True),
     # OpenAI -- native SDK adapter.

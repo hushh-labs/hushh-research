@@ -43,7 +43,7 @@ vi.mock("@/lib/services/consent-export-refresh-orchestrator", () => ({
   },
 }));
 
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   hasVaultConnections: (financial: Record<string, unknown> | null | undefined) =>
     Boolean(financial?.connections_v1 && Object.keys(financial.connections_v1 as object).length > 0),
   refreshVaultConnections: (...args: unknown[]) => mocks.refreshVaultConnections(...args),
@@ -54,7 +54,7 @@ import {
   ensureFreshPlaidProjectionForScope,
   PlaidExportRefreshError,
 } from "@/lib/consent/financial-plaid-export-refresh";
-import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
+import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
 
 const BASE_PARAMS = {
   userId: "owner-1",

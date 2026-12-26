@@ -38,9 +38,19 @@ def _feed_read(feed: Any, door: str, owner: str, **params: Any) -> dict[str, Any
 
 
 class OwnerFeedLocationPort(PodLocationReadPort):
-    def __init__(self, owner_user_id: str, feed: Any) -> None:
+    def __init__(self, owner_user_id: str, feed: Any, *, owner_read_authority: Any = None) -> None:
         super().__init__(owner_user_id, "")
         self._feed = feed
+        self._owner_read_authority = owner_read_authority
+
+    async def authorize_owner_tool(self, user_id: str, token: str) -> None:
+        """Trusted runtime seam for read-only Location tools in an owner pod."""
+        if user_id != self._owner:
+            raise PermissionError("Location owner mismatch")
+        if self._owner_read_authority is not None:
+            await self._owner_read_authority(user_id, token)
+        elif not user_id or str(user_id).startswith("anonymous:"):
+            raise PermissionError("Location read requires the owner's local session")
 
     def list_state(self, *, user_id: str) -> dict:
         if user_id != self._owner:
@@ -112,7 +122,7 @@ def owner_read_ports(
     if local or feed is not None:
         return OwnerReadPorts(
             feed,
-            OwnerFeedLocationPort(user_id, feed),
+            OwnerFeedLocationPort(user_id, feed, owner_read_authority=owner_read_authority),
             OwnerFeedConsentCenterPort(user_id, feed, owner_read_authority=owner_read_authority),
             OwnerFeedMarketplacePort(user_id, feed),
         )

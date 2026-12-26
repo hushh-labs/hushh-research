@@ -292,3 +292,103 @@ def test_resolve_pod_config_folds_incremental_tail_without_rereading_history(
         assert len(record_gets) == 1
 
     asyncio.run(run())
+
+
+def _count_record_reads(store: LocalObjectStore) -> list[str]:
+    reads: list[str] = []
+    original_get = store.get
+
+    async def tracked_get(key: str) -> bytes | None:
+        if key.startswith("records/"):
+            reads.append(key)
+        return await original_get(key)
+
+    store.get = tracked_get  # type: ignore[method-assign]
+    return reads
+
+
+def test_a_save_on_a_fresh_log_object_does_not_reread_history(tmp_path: Path) -> None:
+    """Every settings request opens its own log object over the same history."""
+
+    async def run() -> None:
+        root = str(tmp_path / "store")
+
+        def fresh() -> tuple[PodCommitLog, list[str]]:
+            store = LocalObjectStore(root)
+            return (
+                PodCommitLog(store, KEY, owner_id=OWNER, cache_immutable_records=False),
+                _count_record_reads(store),
+            )
+
+        log, _ = fresh()
+        await record_pod_config(log, hushh_id=OWNER, changes={"session_only_lockdown": True})
+        for idx in range(30):
+            await log.append("agent_memory", {"hushh_id": OWNER, "seq_note": idx})
+
+        first, _ = fresh()
+        await record_pod_config(first, hushh_id=OWNER, changes={"text_model": ""})
+        second, reads = fresh()
+        saved = await record_pod_config(second, hushh_id=OWNER, changes={"text_model": ""})
+        assert saved.session_only_lockdown is True
+        # Only the one record written since the last verified read (fold, then append).
+        assert len(set(reads)) == 1
+
+        # Another writer's newer record still wins over anything remembered here.
+        other, _ = fresh()
+        await other.append(
+            POD_CONFIG_RECORD_KIND,
+            {"hushh_id": OWNER, "version": 1, "config": {"session_only_lockdown": False}},
+        )
+        last, _ = fresh()
+        assert (await resolve_pod_config(last, hushh_id=OWNER)).session_only_lockdown is False
+
+    asyncio.run(run())
+
+
+def test_a_remembered_position_never_crosses_owners_or_stores(tmp_path: Path) -> None:
+    async def run() -> None:
+        for name, locked in (("a", True), ("b", False)):
+            log = PodCommitLog(LocalObjectStore(str(tmp_path / name)), KEY, owner_id=OWNER)
+            await record_pod_config(log, hushh_id=OWNER, changes={"session_only_lockdown": locked})
+        again = PodCommitLog(LocalObjectStore(str(tmp_path / "a")), KEY, owner_id=OWNER)
+        assert (await resolve_pod_config(again, hushh_id=OWNER)).session_only_lockdown is True
+        assert (await resolve_pod_config(again, hushh_id="HA1other")) == PodConfig()
+
+    asyncio.run(run())
+
+
+def test_the_first_save_after_a_restart_starts_from_the_startup_projection(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_session_authority
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+
+    async def run() -> None:
+        root = str(tmp_path / "store")
+        boot_log = PodCommitLog(LocalObjectStore(root), KEY, owner_id=OWNER)
+        await boot_log.append(
+            POD_CONFIG_RECORD_KIND,
+            {"hushh_id": OWNER, "version": 1, "config": {"session_only_lockdown": True}},
+        )
+        for idx in range(30):
+            await boot_log.append("agent_memory", {"hushh_id": OWNER, "seq_note": idx})
+        projection = OwnerRecoveryProjection(owner=OWNER)
+        await projection.recover(boot_log)
+        authority = SimpleNamespace(
+            recovery_projection=projection,
+            store=SimpleNamespace(_log=boot_log),
+            require_held=AsyncMock(),
+        )
+        monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: authority)
+
+        store = LocalObjectStore(root)
+        reads = _count_record_reads(store)
+        request_log = PodCommitLog(store, KEY, owner_id=OWNER, cache_immutable_records=False)
+        config = await resolve_pod_config(request_log, hushh_id=OWNER)
+        assert config.session_only_lockdown is True
+        assert reads == []
+
+    asyncio.run(run())

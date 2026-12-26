@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import nullcontext
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -13,6 +14,7 @@ from api.middleware import (
 )
 from api.middlewares.observability import get_request_id
 from api.middlewares.rate_limit import limiter
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.calendar import _http
 from api.routes.one.calendar_booking_links import router as booking_router
 from api.routes.one.calendar_workspace_models import (
@@ -32,6 +34,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarInvitationsWindow,
     CalendarMeetingDownload,
     CalendarMeetingFileRequest,
+    CalendarMeetingOutcome,
     CalendarMeetingPage,
     CalendarMeetingRequiredSelection,
     CalendarMeetingSelection,
@@ -56,6 +59,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarOpeningWindow as CalendarOpeningWindow,
 )
 from hushh_mcp.services.calendar_directory_portraits import invitation_response_with_portraits
+from hushh_mcp.services.calendar_read_runtime import read_cache_scope
 from hushh_mcp.services.calendar_schedule_brief import BriefFacts
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import (
@@ -65,7 +69,11 @@ from hushh_mcp.services.owner_placement_guard import (
     hub_content_owner,
 )
 
-router = APIRouter(prefix="/api/one/calendar", tags=["One Calendar Workspace"])
+router = APIRouter(
+    prefix="/api/one/calendar",
+    tags=["One Calendar Workspace"],
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 router.include_router(booking_router)
 
 
@@ -207,7 +215,11 @@ async def schedule_today(
 ):
     try:
         response.headers["Cache-Control"] = "private, no-store"
-        return await _schedule().today(user_id=firebase_uid, **payload.model_dump())
+        return await _schedule().today(
+            user_id=firebase_uid,
+            include_hidden_invitations=True,
+            **payload.model_dump(),
+        )
     except Exception as exc:
         raise _http(exc) from exc
 
@@ -472,15 +484,130 @@ async def insights(
 async def meeting_library(
     payload: CalendarMeetingPage,
     response: Response,
+    refresh: bool = False,
     firebase_uid: str = Depends(hub_content_firebase_read_only),
 ):
     response.headers["Cache-Control"] = "private, no-store"
+    # Past meetings, the weekly activity and history search are display-only reads, so identical
+    # Google calls inside the short window are shared. Writes drop the owner's copies.
+    display = payload.mode in {"history", "activity", "archive", "combined"}
+    with read_cache_scope(refresh=refresh) if display else nullcontext():
+        return await _meeting_library(payload, firebase_uid)
+
+
+async def _meeting_library(payload: CalendarMeetingPage, firebase_uid: str):
     try:
-        result = await _insights(payload.account_id).library(
-            user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
-        )
+        service = _insights(payload.account_id)
+        if payload.mode == "history":
+            from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+            binding = await service.schedule._read_binding(firebase_uid)
+            reader = getattr(
+                getattr(service.calendar.connections, "owner", service.calendar.connections),
+                "read_calendar_grant_identity",
+                None,
+            )
+            grant = (
+                await reader(user_id=firebase_uid, account_id=payload.account_id)
+                if callable(reader)
+                else None
+            )
+            receipts_reader = getattr(service.calendar.proposals, "calendar_cancellations", None)
+            receipts = (
+                await receipts_reader(
+                    user_id=firebase_uid,
+                    account_id=payload.account_id,
+                    subject=grant.provider_subject,
+                )
+                if grant and grant.binding == binding and callable(receipts_reader)
+                else []
+            )
+            result = await calendar_history(
+                service.schedule,
+                owner=firebase_uid,
+                binding=binding,
+                day=payload.date,
+                zone=payload.time_zone,
+                query=payload.query,
+                offset=payload.history_offset,
+                receipts=receipts,
+                present=lambda event: {
+                    field: event.get(field)
+                    for field in ("id", "calendar_id", "title", "start", "end", "status")
+                },
+            )
+            await service.calendar._check_read_binding(firebase_uid, binding)
+            result["account_id"] = payload.account_id
+
+        elif payload.mode in {"activity", "archive", "combined"}:
+            from hushh_mcp.services.calendar_insights_activity import (
+                activity_event,
+                read_activity,
+                read_activity_combined,
+            )
+
+            def _present_hub_event(event: dict) -> dict:
+                return dict(
+                    activity_event(
+                        event,
+                        event_id=event["id"],
+                        calendar_id=event["calendar_id"],
+                        private=False,
+                        owner=firebase_uid,
+                    )
+                )
+
+            if payload.mode == "combined":
+                result = await read_activity_combined(
+                    service,
+                    owner=firebase_uid,
+                    day=payload.date,
+                    zone=payload.time_zone,
+                    offset=payload.history_offset,
+                    present=_present_hub_event,
+                )
+            else:
+                result = await read_activity(
+                    service,
+                    owner=firebase_uid,
+                    day=payload.date,
+                    zone=payload.time_zone,
+                    mode="activity" if payload.mode == "activity" else "archive",
+                    offset=payload.history_offset,
+                    present=_present_hub_event,
+                )
+        else:
+            result = await service.library(
+                user_id=firebase_uid,
+                **payload.model_dump(exclude={"account_id", "mode", "history_offset"}),
+            )
         await admit_hub_content(firebase_uid, "one_calendar_meeting_library")
         return result
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/meetings/outcome")
+async def meeting_outcome(
+    payload: CalendarMeetingOutcome,
+    response: Response,
+    token: dict = Depends(hub_content_owner),
+):
+    from hushh_mcp.services.calendar_insights_activity import save_meeting_outcome
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await save_meeting_outcome(
+            _insights(payload.account_id),
+            owner=token["user_id"],
+            day=payload.date,
+            zone=payload.time_zone,
+            text=payload.outcome,
+            matches=lambda event: (
+                event.get("calendar_id") == payload.calendar_id
+                and event.get("id") == payload.event_id
+            ),
+        )
     except Exception as exc:
         raise _http(exc) from exc
 

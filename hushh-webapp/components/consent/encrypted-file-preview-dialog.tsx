@@ -10,10 +10,10 @@ import {
   UnifiedFilePreviewContent,
 } from "@/components/files/files-media-preview-sheet";
 import { Badge } from "@/components/ui/badge";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -115,13 +115,14 @@ export function EncryptedFilePreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} modal>
-      <DialogContent
+      <TaskDialogContent
+        size="detail"
         data-testid="encrypted-file-preview-dialog"
-        className="flex max-h-[88dvh] w-[min(96vw,840px)] max-w-[840px] flex-col gap-3 overflow-hidden p-4 sm:p-5"
+        className="flex min-h-0 flex-col overflow-hidden"
       >
         <DialogHeader className="min-w-0 space-y-1 text-left">
           <div className="flex flex-wrap items-center gap-2 pr-7">
-            <DialogTitle className="truncate text-[15px] font-semibold tracking-[-0.01em]">
+            <DialogTitle className="truncate">
               {fileName}
             </DialogTitle>
             {sha256 ? (
@@ -218,7 +219,7 @@ export function EncryptedFilePreviewDialog({
             </Button>
           )}
         </DialogFooter>
-      </DialogContent>
+      </TaskDialogContent>
     </Dialog>
   );
 }

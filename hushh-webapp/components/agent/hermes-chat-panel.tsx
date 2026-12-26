@@ -28,18 +28,25 @@ import {
   type ProfilePaneLocation,
 } from "@/lib/navigation/profile-pane";
 import {
-  PUPPY_ONE_INSTALL_URL,
   fetchPuppyStatus,
   fetchPuppyChatStream,
   type PuppyLink,
   type PuppyStatus,
 } from "@/lib/services/puppy-one-service";
+import { ConnectionRetryControls, PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
+import { clearPuppySetupTiming, markPuppyFirstLocalText } from "@/lib/agent/puppy-setup-timing";
+import { usePuppyConnectionCheck } from "@/lib/agent/use-puppy-connection-check";
 import { cn } from "@/lib/utils";
 import { PuppyLocalControls } from "@/components/agent/puppy-local-controls";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AgentDockPortal, useAgentDockHost } from "@/components/agent/agent-dock";
+import {
+  buildPuppyTurnPromptWithAttachments,
+  dismissVirtualKeyboardOnSubmit,
+  type AgentMediaAttachment,
+} from "@/lib/agent/chat-attachments";
 import { useNativeDockPort } from "./native-dock-port";
 
 const TRUSTED_DEVICES: ProfilePaneLocation = {
@@ -79,24 +86,22 @@ export function HermesChatPanel({
   sharedDock = false,
   composerDisabled = false,
   accessory,
+  referenceAttachments = [],
+  onClearReferenceAttachments,
+  leadingControls,
 }: {
   className?: string;
-  /**
-   * Whether this panel is the surface on screen.
-   *
-   * The workspace keeps Puppy mounted and hidden so a slow local answer is not
-   * destroyed by a glance at One, so `active` is what stops a hidden panel
-   * becoming a permanent poller. It gates TIMERS only: the send path, the
-   * stream callbacks and `turns` keep running while hidden, because an
-   * in-flight turn finishing into a hidden panel and waiting there is the
-   * entire point.
-   */
   active?: boolean;
   /** Presentation only: Puppy retains its own draft and guarded send owner. */
   sharedDock?: boolean;
   composerDisabled?: boolean;
   accessory?: ReactNode;
+  referenceAttachments?: readonly AgentMediaAttachment[];
+  onClearReferenceAttachments?: () => void;
+  leadingControls?: ReactNode;
 }) {
+  // Fixed per surface so a reload mid-pairing keeps the stored start.
+  const timingScopeId = "local";
   const [status, setStatus] = useState<PuppyStatus | null>(null);
   const [turns, setTurns] = useState<PuppyTurn[]>([]);
   const [draft, setDraft] = useState("");
@@ -149,12 +154,15 @@ export function HermesChatPanel({
     if (!turnRef.current || cancelledRef.current) return;
     cancelledRef.current = true;
     setStopping(true);
+    clearPuppySetupTiming(timingScopeId);
     turnRef.current.abort();
   };
+  const statusSeqRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      statusSeqRef.current += 1;
       turnRef.current?.abort();
     };
   }, []);
@@ -165,6 +173,24 @@ export function HermesChatPanel({
   // the backend list can take a minute when One is slow, and awaiting both
   // together held a connected agent hostage to a hung backend.
   const link = usePuppyLink();
+  // The loopback bridge answers in under a second; the link read can take a
+  // minute when One is slow, so the check ends as soon as the bridge is up.
+  const probeLocalBridge = useCallback(async () => {
+    const statusSeq = ++statusSeqRef.current;
+    const next = await fetchPuppyStatus();
+    if (mountedRef.current && statusSeqRef.current === statusSeq) setStatus(next);
+    return next.connected;
+  }, []);
+  const connection = usePuppyConnectionCheck(null, probeLocalBridge);
+  const {
+    checking: checkingConnection,
+    note: checkNote,
+    clearNote: clearCheckNote,
+    cancel: cancelCheck,
+  } = connection;
+  useEffect(() => {
+    clearCheckNote();
+  }, [link?.state, link?.device?.id, clearCheckNote]);
   const pathname = usePathname() || "/";
   const searchParams = useSearchParams();
   const trustedDevicesHref = buildProfilePaneHref(
@@ -198,12 +224,21 @@ export function HermesChatPanel({
   );
 
   const loadStatus = useCallback(async () => {
+    const statusSeq = ++statusSeqRef.current;
     // Through the service layer, not a raw fetch: not-running is an ordinary
     // state and every surface should render the same one.
     const next = await fetchPuppyStatus();
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || statusSeqRef.current !== statusSeq) {
+      return;
+    }
     setStatus(next);
-  }, []);
+    if (next.connected) {
+      clearCheckNote();
+      cancelCheck();
+    }
+  }, [clearCheckNote, cancelCheck]);
+
+  const handleCheckConnection = connection.check;
 
   useEffect(() => {
     if (!active) return;
@@ -267,9 +302,13 @@ export function HermesChatPanel({
     ]);
   }, [onDevice, setOnDevice]);
 
+  const hasReferences = referenceAttachments.length > 0;
+
   async function send(committedText = draft) {
-    const message = committedText.trim();
-    if (!active || composerDisabled || !connected || !message || turnRef.current) return;
+    const rawMessage = committedText.trim();
+    if (!active || composerDisabled || !connected || (!rawMessage && !hasReferences) || turnRef.current) return;
+    const message = buildPuppyTurnPromptWithAttachments(rawMessage, referenceAttachments);
+    if (!message) return;
     // A secret never reaches a model, on this device or in the cloud. Puppy
     // has no vault-backed Secrets writer, so it keeps the draft and says so;
     // One's composer is where a secret is kept (lib/pkm/secret-span-guard.ts).
@@ -277,7 +316,9 @@ export function HermesChatPanel({
       setError("That message holds a secret, so it stayed on this device and was not sent. Send it to One to keep it in Secrets.");
       return;
     }
+    dismissVirtualKeyboardOnSubmit(editorRef.current);
     setDraft("");
+    if (hasReferences) onClearReferenceAttachments?.();
     setError("");
     cancelledRef.current = false;
     setStopping(false);
@@ -293,16 +334,20 @@ export function HermesChatPanel({
       { id: assistantId, role: "assistant", text: "", activity: [] },
     ]);
 
+    const pinnedOnDevice = onDevice;
     try {
       const response = await fetchPuppyChatStream({
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify({ message, sessionId: sessionRef.current, onDevice }),
+        body: JSON.stringify({ message, sessionId: sessionRef.current, onDevice: pinnedOnDevice }),
         signal: controller.signal,
       });
       const output = await readNativeAdkTurn(response, (turn) => {
         if (!mountedRef.current || controller.signal.aborted) return;
         if (turn.sessionId) sessionRef.current = turn.sessionId;
+        if (pinnedOnDevice && (turn.settledText || turn.partialText).trim()) {
+          markPuppyFirstLocalText(timingScopeId);
+        }
         setTurns((prior) => prior.map((entry) => entry.id === assistantId
           ? { ...entry, text: turn.settledText + turn.partialText, activity: turn.activity }
           : entry));
@@ -386,10 +431,16 @@ export function HermesChatPanel({
           </p>
         ) : !connected && (status || link) ? (
           <PuppyLinkEmptyState
+            active={active}
             link={link}
             status={status}
             trustedDevicesHref={trustedDevicesHref}
             onOpenTrustedDevices={openTrustedDevices}
+            checkingConnection={checkingConnection}
+            checkNote={checkNote}
+            onCheckConnection={() => void handleCheckConnection()}
+            trackSetupTiming={active && status !== null && !status.connected}
+            timingScopeKey={timingScopeId}
           />
         ) : null}
         {connected && turns.length === 0 ? (
@@ -453,7 +504,8 @@ export function HermesChatPanel({
           aria-label="Message Puppy One"
           className="agent-chat-composer-field h-auto min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60 break-words [overflow-wrap:anywhere] [word-break:break-word]"
         />
-        <div className="agent-chat-composer-actions flex shrink-0 items-center">
+        <div className="agent-chat-composer-actions flex shrink-0 items-center gap-0.5">
+        {leadingControls}
         {sending ? <ShellActionSurface type="button" data-agent-composer-action="stop"
           onClick={stop} disabled={stopping} aria-label="Stop" title="Stop"
           className="text-[color:var(--app-accent-fg)]">
@@ -463,7 +515,7 @@ export function HermesChatPanel({
           data-agent-composer-action="send"
           className="text-[color:var(--app-accent-fg)] disabled:text-muted-foreground"
           onClick={() => void send()}
-          disabled={!active || composerDisabled || !connected || sending || !draft.trim()}
+          disabled={!active || composerDisabled || !connected || sending || (!draft.trim() && !hasReferences)}
           aria-label="Send to Puppy One"
         >
           <Send className="size-4" />
@@ -528,7 +580,7 @@ function PuppyTurnView({
             {turn.activity.join(" · ")}
           </p>
         ) : null}
-        {turn.text ? <AgentMarkdown text={turn.text} /> : null}
+        {turn.text ? <AgentMarkdown text={turn.text} isStreaming={streaming} /> : null}
         {sending && !turn.text ? (
           <Loader2 className="size-4 animate-spin text-muted-foreground" />
         ) : null}
@@ -627,12 +679,24 @@ function PuppyLinkEmptyState({
   status,
   trustedDevicesHref,
   onOpenTrustedDevices,
+  checkingConnection,
+  checkNote,
+  onCheckConnection,
+  active,
+  trackSetupTiming,
+  timingScopeKey,
 }: {
   link: PuppyLink | null;
   /** Null while the bridge read is still out: the link alone can carry it. */
   status: PuppyStatus | null;
   trustedDevicesHref: string;
   onOpenTrustedDevices: (event: MouseEvent<HTMLAnchorElement>) => void;
+  checkingConnection: boolean;
+  checkNote: string;
+  onCheckConnection: () => void;
+  active: boolean;
+  trackSetupTiming: boolean;
+  timingScopeKey: string;
 }) {
   const developerHint = isLocalHost() ? status?.message?.trim() || null : null;
   return (
@@ -641,6 +705,12 @@ function PuppyLinkEmptyState({
         link={link}
         trustedDevicesHref={trustedDevicesHref}
         onOpenTrustedDevices={onOpenTrustedDevices}
+        checkingConnection={checkingConnection}
+        checkNote={checkNote}
+        onCheckConnection={onCheckConnection}
+        active={active}
+        trackSetupTiming={trackSetupTiming}
+        timingScopeKey={timingScopeKey}
       />
       {developerHint ? (
         <p className="mt-3 text-[11px] text-muted-foreground/80">
@@ -655,10 +725,22 @@ function PuppyLinkCopy({
   link,
   trustedDevicesHref,
   onOpenTrustedDevices,
+  checkingConnection,
+  checkNote,
+  onCheckConnection,
+  active,
+  trackSetupTiming,
+  timingScopeKey,
 }: {
   link: PuppyLink | null;
   trustedDevicesHref: string;
   onOpenTrustedDevices: (event: MouseEvent<HTMLAnchorElement>) => void;
+  checkingConnection: boolean;
+  checkNote: string;
+  onCheckConnection: () => void;
+  active: boolean;
+  trackSetupTiming: boolean;
+  timingScopeKey: string;
 }) {
   const trustedDevices = (
     <Link
@@ -674,7 +756,7 @@ function PuppyLinkCopy({
     const model = link.device.heartbeat?.current_model?.trim();
     const seen = seenRelative(link);
     return (
-      <>
+      <div className="space-y-3">
         <p>
           {/* The model is the one the machine has CONFIGURED, as it reported
               it. "running" would claim it is loaded, which One cannot see. */}
@@ -682,8 +764,13 @@ function PuppyLinkCopy({
           {model ? ` · ${model}` : ""}
           {seen ? ` · seen ${seen}` : ""}. Chat here works from that machine.
         </p>
-        <p>{trustedDevices}</p>
-      </>
+        <ConnectionRetryControls
+          checkingConnection={checkingConnection}
+          checkNote={checkNote}
+          onCheckConnection={onCheckConnection}
+          trustedDevices={trustedDevices}
+        />
+      </div>
     );
   }
 
@@ -693,7 +780,7 @@ function PuppyLinkCopy({
     // either older than the heartbeat or between connecting and its first
     // push. Saying "offline" about it would be a guess dressed as a fact.
     return (
-      <>
+      <div className="space-y-3">
         {seen ? (
           <p>
             {/* The human action leads and the slash command is the fallback,
@@ -715,53 +802,40 @@ function PuppyLinkCopy({
             <code className="font-mono text-[0.85em]">/hussh-one status</code>.
           </p>
         )}
-        <p>{trustedDevices}</p>
-      </>
+        <ConnectionRetryControls
+          checkingConnection={checkingConnection}
+          checkNote={checkNote}
+          onCheckConnection={onCheckConnection}
+          trustedDevices={trustedDevices}
+        />
+      </div>
     );
   }
 
-  if (link?.state === "unlinked") {
+  if (link?.state === "unlinked" || link?.state === "revoked") {
     return (
-      <>
-        <p>
-          Puppy One isn&apos;t connected to your account yet. Install it on
-          your Mac, then run{" "}
-          <code className="font-mono text-[0.85em]">/hussh-one connect</code>.
-        </p>
-        <p className="flex flex-wrap justify-center gap-x-3 gap-y-1">
-          <a
-            href={PUPPY_ONE_INSTALL_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-2 hover:text-foreground"
-          >
-            Get Puppy One on GitHub
-          </a>
-          {trustedDevices}
-        </p>
-      </>
+      <PuppyPairingCard
+        className="space-y-3 [&>p:first-child]:leading-[inherit]"
+        mode={link.state}
+        active={active}
+        trackSetupTiming={trackSetupTiming}
+        timingScopeKey={timingScopeKey}
+        checking={checkingConnection}
+        checkNote={checkNote}
+        onCheckConnection={onCheckConnection}
+        trustedDevicesLink={trustedDevices}
+      />
     );
   }
 
-  if (link?.state === "revoked") {
-    return (
-      <>
-        <p>
-          {/* `connect`, not `reconnect`: a revoked device is sealed, and the
-              agent's own remedy for that state is a fresh connect. `reconnect`
-              is the repair for an expired login on a still-trusted machine,
-              and refuses to run on a device that is not connected. */}
-          Puppy One was unlinked from this account. On that machine, run{" "}
-          <code className="font-mono text-[0.85em]">/hussh-one connect</code>.
-        </p>
-        {/* Unlinking can be done from another session or by someone else on
-            the account, so this is news to the reader, and the Profile detail
-            is the only surface that says which device and when. No install
-            anchor: that machine already has Puppy One on it. */}
-        <p>{trustedDevices}</p>
-      </>
-    );
-  }
-
-  return <p>Couldn&apos;t check your Puppy One link right now.</p>;
+  return (
+    <div className="space-y-3">
+      <p>Couldn&apos;t check your Puppy One link right now.</p>
+      <ConnectionRetryControls
+        checkingConnection={checkingConnection}
+        checkNote={checkNote}
+        onCheckConnection={onCheckConnection}
+      />
+    </div>
+  );
 }

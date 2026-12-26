@@ -15,6 +15,9 @@ import {
   resolveTopShellGeometryStyle,
 } from "../components/app-ui/signed-in-shell-content-offset";
 import { SECTION_TOC_RAIL_CLASSNAME } from "../components/app-ui/section-toc-constants";
+import { publishOneHeaderPillGeometry } from "../components/agent/one-header-pill-geometry";
+import { ONE_TURN_PHASE_LABELS } from "../components/agent/one-thinking-indicator";
+import { one, read } from "./fixtures/agent-surface-extraction";
 
 /**
  * Nothing a route paints may sit under the fixed top shell.
@@ -316,7 +319,8 @@ async function writeLocationScrollFixture(params: {
 }): Promise<string> {
   const css = await buildStylesheet(CANDIDATES);
   const hasTabs = Boolean(params.hasExtensionTabs);
-  const extensionHeightPx = hasTabs ? 36 : 0;
+  // Connect's attached extension: pt-1 + 36px tabs + 6px gap + 36px search + pb-2.
+  const extensionHeightPx = hasTabs ? 90 : 0;
   const offset = resolveSignedInShellContentOffset({
     shellVisible: true,
     routeLayoutMode: "standard",
@@ -362,7 +366,7 @@ async function writeLocationScrollFixture(params: {
       <div data-app-shell-top-spacer="true" aria-hidden></div>
       <main data-location-page class="app-page-shell" data-app-shell-width="reading">
         <div data-eyebrow-probe style="height:12px;width:100%;background:#ff00aa;"></div>
-        <div data-heavy-heading-probe style="margin-top:8px;height:260px;width:100%;background:#ff00aa;"></div>
+        <div data-heavy-heading-probe style="margin-top:8px;height:360px;width:100%;background:#ff00aa;"></div>
         <div style="height:1600px;"></div>
       </main>
     </div>
@@ -405,6 +409,74 @@ async function sampleScreenshotPixel(
   );
 }
 
+/** One screenshot, then the probe hue (red minus green) of every CSS pixel row in [y0, y1] at x. */
+async function sampleScreenshotColumn(
+  page: import("@playwright/test").Page,
+  x: number,
+  y0: number,
+  y1: number,
+): Promise<number[]> {
+  const pngBase64 = (await page.screenshot({ type: "png" })).toString("base64");
+  return page.evaluate(
+    async ({ base64, px, from, to }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${base64}`;
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("Failed to decode screenshot PNG"));
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const scaleX = img.width / window.innerWidth;
+      const scaleY = img.height / window.innerHeight;
+      const hues: number[] = [];
+      for (let y = from; y <= to; y += 1) {
+        const [red, green] = ctx.getImageData(Math.round(px * scaleX), Math.round(y * scaleY), 1, 1).data;
+        hues.push(red! - green!);
+      }
+      return hues;
+    },
+    { base64: pngBase64, px: x, from: Math.round(y0), to: Math.round(y1) },
+  );
+}
+
+/**
+ * The top dissolve must read as a gradient, not a line. Sampled on the #ff00aa
+ * probe from the screen edge to just past the dissolve's end:
+ *   - the content only gets clearer (never a darker or paler band),
+ *   - the 10% to 90% rise is spread over at least 48px, so no plateau and cliff,
+ *   - it lands softly: the last 4px before fully clear carry at most 12% of
+ *     the change.
+ */
+function expectSmoothTail(hues: number[], label: string) {
+  const detail = `${label} (${hues.join(",")})`;
+  const steps = hues.slice(1).map((value, i) => value - hues[i]!);
+  expect(Math.min(...steps), `${detail}: fades back again`).toBeGreaterThanOrEqual(-4);
+  const low = Math.min(...hues);
+  const high = Math.max(...hues);
+  const total = high - low;
+  expect(total, `${detail}: no dissolve`).toBeGreaterThan(150);
+  const at10 = hues.findIndex((value) => value >= low + total * 0.1);
+  const at90 = hues.findIndex((value) => value >= low + total * 0.9);
+  expect(at90 - at10, `${detail}: 10-90% rise is a hard edge`).toBeGreaterThanOrEqual(48);
+  const clear = hues.findIndex((value) => value >= high - 1);
+  expect(clear, `${detail}: never reaches clear content`).toBeGreaterThanOrEqual(4);
+  expect(hues[clear]! - hues[clear - 4]!, `${detail}: lands on a line`).toBeLessThanOrEqual(total * 0.12);
+}
+
+/** How much of the #ff00aa probe still shows: 255 is clear, 0 is the neutral page color. */
+function hue(rgb: readonly number[]): number {
+  return rgb[0]! - rgb[1]!;
+}
+
+/** Feather of the shared top dissolve: 85% of the chrome height, 52 to 72px. */
+function topVeilFeather(chromeBottom: number): number {
+  return Math.min(72, Math.max(52, chromeBottom * 0.85));
+}
+
 test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   const PROFILES = [
     { name: "web light", htmlClass: "", topInsetPx: 0, width: 390 },
@@ -418,7 +490,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   for (const hasExtensionTabs of [false, true] as const) {
     const shellLabel = hasExtensionTabs ? "attached-tab shell" : "plain shell";
     for (const profile of PROFILES) {
-      test(`renders uniform 44px pixel-anchored dissolve on ${shellLabel} (${profile.name})`, async ({
+      test(`eases the top dim out just past the measured chrome bottom on ${shellLabel} (${profile.name})`, async ({
         page,
       }) => {
         await page.setViewportSize({ width: profile.width, height: 844 });
@@ -459,6 +531,17 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         // Both plain and attached-tab shells reserve the exact 22px trailing fade skirt.
         expect(geometry.maskHeight).toBeCloseTo(geometry.solidHeight + 22, 1);
 
+        // The dim ends just past the measured chrome bottom (bar plus any
+        // attached tabs/search), eased over a feather sized from the chrome.
+        const dimEnd = await page.evaluate(() => {
+          const mask = document.querySelector<HTMLElement>("[data-top-mask]")!;
+          return mask.getBoundingClientRect().top + parseFloat(getComputedStyle(mask, "::after").height);
+        });
+        expect(dimEnd, `${shellLabel} ${profile.name} dim end vs chrome bottom ${geometry.solidHeight}`).toBeCloseTo(
+          geometry.solidHeight + topVeilFeather(geometry.solidHeight),
+          0,
+        );
+
         // At rest (scrollY = 0), the first row starts cleanly below the 22px skirt
         // and renders at full magenta contrast with zero veil washout.
         const restingEyebrowRgb = await sampleScreenshotPixel(
@@ -483,45 +566,49 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
           },
           { headingTop: geometry.headingTop },
         );
+        // The veil fades in over 180ms; sample only once it has settled.
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () => getComputedStyle(document.querySelector<HTMLElement>("[data-top-mask]")!, "::after").opacity,
+            ),
+          )
+          .toBe("1");
 
-        // 1. Edge-to-edge continuity through the status bar and upper header (`y = 6`):
-        //    scrolled content remains visibly present (never blocked by an opaque canvas
-        //    curtain) while smoothly dimmed by the neutral 12% (Light) / 28% (Dark) veil,
-        //    with zero white emission (`G` channel stays <= 3 on #ff00aa).
-        const topEdgeRgb = await sampleScreenshotPixel(
-          page,
-          profile.width / 2,
-          6,
-        );
-        expect(
-          topEdgeRgb[0],
-          `${shellLabel} ${profile.name} blocked edge-to-edge content with an opaque curtain at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeGreaterThan(165);
-        expect(
-          topEdgeRgb[0],
-          `${shellLabel} ${profile.name} failed to dim top-edge content at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeLessThan(238);
-        expect(
-          topEdgeRgb[1],
-          `${shellLabel} ${profile.name} emitted white bleed into green channel at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeLessThanOrEqual(3);
+        // 1. At the screen edge the content has melted almost into the page color,
+        //    yet a trace of its hue remains: a dissolve, never an opaque curtain.
+        const topEdgeRgb = await sampleScreenshotPixel(page, profile.width / 2, 6);
+        const label = `${shellLabel} ${profile.name}`;
+        expect(hue(topEdgeRgb), `${label}: opaque curtain at y=6 (${topEdgeRgb})`).toBeGreaterThan(6);
+        expect(hue(topEdgeRgb), `${label}: content not dissolved at y=6 (${topEdgeRgb})`).toBeLessThan(48);
 
-        // 2. Progressive monotonic dimming through the midpoint of the top veil:
-        //    brighter than `y = 6`, dimmer than raw #ff00aa, and zero white bleed.
+        // 2. There is no flat plateau: content is already clearer halfway down the
+        //    chrome, and clearer again at its bottom.
         const midDissolveRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
-          Math.round(geometry.maskHeight * 0.48),
+          Math.round(geometry.solidHeight * 0.5),
         );
-        expect(midDissolveRgb[0]).toBeGreaterThan(topEdgeRgb[0]);
-        expect(midDissolveRgb[0]).toBeLessThan(250);
-        expect(midDissolveRgb[1]).toBeLessThanOrEqual(3);
+        const chromeBottomRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          Math.round(geometry.solidHeight - 2),
+        );
+        expect(hue(midDissolveRgb), `${label}: flat plateau`).toBeGreaterThan(hue(topEdgeRgb) + 10);
+        expect(hue(chromeBottomRgb), `${label}: flat plateau`).toBeGreaterThan(hue(midDissolveRgb) + 10);
 
-        // 3. Immediately past the 22px trailing skirt, content is 100% un-occluded.
+        // 3. From the screen edge to the dissolve's end the content clears
+        //    smoothly: no visible line at any row.
+        expectSmoothTail(
+          await sampleScreenshotColumn(page, profile.width / 2, 6, dimEnd + 2),
+          `${shellLabel} ${profile.name}`,
+        );
+
+        // 4. Just past the dim end, content is 100% un-occluded.
         const belowSkirtRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
-          geometry.maskHeight + 6,
+          dimEnd + 4,
         );
         expect(belowSkirtRgb[0]).toBeGreaterThan(245);
         expect(belowSkirtRgb[1]).toBeLessThan(15);
@@ -531,7 +618,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   }
 
   for (const profile of PROFILES) {
-    test(`Agent One Chat header matches compact top-bar dissolve length without character-height overshoot (${profile.name})`, async ({
+    test(`Agent One Chat dim ends just below the compacted identity pill (${profile.name})`, async ({
       page,
     }) => {
       const css = await buildStylesheet(CANDIDATES);
@@ -554,10 +641,18 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
 </style></head>
 <body>
   <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:fixed;inset:0;overflow:hidden;">
-    <header class="agent-chat-header" data-one-centered-header="true"></header>
+    <header class="agent-chat-header" data-one-centered-header="true">
+      <div data-agent-chat-header-region="identity">
+        <div data-agent-chat-brand-tile></div>
+        <div data-agent-chat-identity-pill="true">
+          <div style="font-size:16px;line-height:20px;font-weight:600;">One</div>
+          <p style="margin:0;font-size:12px;line-height:16px;">Ready</p>
+        </div>
+      </div>
+    </header>
     <div data-one-transcript-viewport="true" style="height:100%;overflow-y:auto;">
       <div role="region">
-        <div data-chat-probe style="height:260px;width:100%;background:#ff00aa;"></div>
+        <div data-chat-probe style="height:360px;width:100%;background:#ff00aa;"></div>
         <div style="height:1600px;"></div>
       </div>
     </div>
@@ -568,26 +663,23 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       await page.goto(`file://${path.join(dir, "fixture.html")}`);
       await awaitProductFont(page);
 
+      // Publish the pill's layout box exactly as the app does, then compact the
+      // header as a scroll past the travel distance leaves it.
+      const header = await page.$(".agent-chat-header");
+      await page.evaluate(publishOneHeaderPillGeometry, header as unknown as HTMLElement);
       const geometry = await page.evaluate(() => {
-        const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
-        const viewport = document.querySelector<HTMLElement>('[data-one-transcript-viewport="true"]')!;
+        const headerEl = document.querySelector<HTMLElement>(".agent-chat-header")!;
+        const identity = headerEl.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]')!;
+        identity.style.setProperty("--one-header-compact", "1");
+        const pill = identity.querySelector<HTMLElement>("[data-agent-chat-identity-pill]")!;
         const chatProbe = document.querySelector<HTMLElement>("[data-chat-probe]")!;
-        const beforeStyle = getComputedStyle(header, "::before");
-        const afterStyle = getComputedStyle(header, "::after");
-        const canvasProbe = document.createElement("div");
-        canvasProbe.style.cssText =
-          "position:absolute;visibility:hidden;background:var(--one-chat-canvas);";
-        document.body.appendChild(canvasProbe);
-        const rgbMatch =
-          getComputedStyle(canvasProbe).backgroundColor.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
-        canvasProbe.remove();
+        const before = getComputedStyle(headerEl, "::before");
         return {
-          headerHeight: header.getBoundingClientRect().height,
-          maskHeight: parseFloat(beforeStyle.height),
-          afterContent: afterStyle.content,
+          headerHeight: headerEl.getBoundingClientRect().height,
+          pillTop: headerEl.style.getPropertyValue("--one-header-pill-top"),
+          pillBottom: pill.getBoundingClientRect().bottom,
+          dimEnd: headerEl.getBoundingClientRect().top + parseFloat(before.height),
           probeTop: chatProbe.getBoundingClientRect().top,
-          scrollTop: viewport.scrollTop,
-          canvasRgb: [rgbMatch[0] ?? 0, rgbMatch[1] ?? 0, rgbMatch[2] ?? 0] as [number, number, number],
         };
       });
 
@@ -595,10 +687,12 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       const expectedSafeTop = profile.htmlClass.includes("native-ios")
         ? Math.max(64, profile.topInsetPx)
         : profile.topInsetPx;
-      expect(geometry.headerHeight).toBeCloseTo(expectedBarHeight + expectedSafeTop, 1);
-      // Must equal compact top-bar + 22px skirt (never 156px or 168px character height).
-      expect(geometry.maskHeight).toBeCloseTo(expectedBarHeight + 22 + expectedSafeTop, 1);
-      expect(geometry.afterContent === "none" || geometry.afterContent === '""' === false).toBe(true);
+      expect(geometry.pillTop).toMatch(/^\d+px$/);
+      // The chrome is the compacted pill (below the bar row), so the dim ends
+      // one feather past it, wherever the portrait's header box ends.
+      const chromeBottom = Math.max(expectedBarHeight + expectedSafeTop, geometry.pillBottom);
+      expect(geometry.dimEnd).toBeGreaterThan(geometry.pillBottom);
+      expect(geometry.dimEnd).toBeCloseTo(chromeBottom + topVeilFeather(chromeBottom), 0);
 
       await page.evaluate(
         ({ probeTop }) => {
@@ -609,29 +703,86 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         },
         { probeTop: geometry.probeTop },
       );
+      // The veil fades in over 180ms; sample only once it has settled.
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => getComputedStyle(document.querySelector<HTMLElement>(".agent-chat-header")!, "::before").opacity,
+          ),
+        )
+        .toBe("1");
 
-      const topEdgeRgb = await sampleScreenshotPixel(page, profile.width / 2, 6);
-      expect(topEdgeRgb[0]).toBeGreaterThan(165);
-      expect(topEdgeRgb[0]).toBeLessThan(238);
-      expect(topEdgeRgb[1]).toBeLessThanOrEqual(3);
+      // Sample beside the centered pill, over the scrolled probe.
+      const sampleX = Math.round(profile.width * 0.12);
+      const topEdgeRgb = await sampleScreenshotPixel(page, sampleX, 6);
+      expect(hue(topEdgeRgb)).toBeGreaterThan(6);
+      expect(hue(topEdgeRgb)).toBeLessThan(48);
 
-      const midDissolveRgb = await sampleScreenshotPixel(
-        page,
-        profile.width / 2,
-        Math.round(geometry.maskHeight * 0.48),
+      // No plateau: content beside the pill's bottom is clearer, then eases out with no line.
+      const underPillRgb = await sampleScreenshotPixel(page, sampleX, Math.round(chromeBottom - 4));
+      expect(hue(underPillRgb)).toBeGreaterThan(hue(topEdgeRgb) + 20);
+      expectSmoothTail(
+        await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2),
+        `chat ${profile.name}`,
       );
-      expect(midDissolveRgb[0]).toBeGreaterThan(topEdgeRgb[0]);
-      expect(midDissolveRgb[0]).toBeLessThan(250);
-      expect(midDissolveRgb[1]).toBeLessThanOrEqual(3);
 
-      const belowSkirtRgb = await sampleScreenshotPixel(
-        page,
-        profile.width / 2,
-        geometry.maskHeight + 6,
-      );
-      expect(belowSkirtRgb[0]).toBeGreaterThan(245);
-      expect(belowSkirtRgb[1]).toBeLessThan(15);
-      expect(belowSkirtRgb[2]).toBeGreaterThan(160);
+      const belowDimRgb = await sampleScreenshotPixel(page, sampleX, geometry.dimEnd + 4);
+      expect(belowDimRgb[0]).toBeGreaterThan(245);
+      expect(belowDimRgb[1]).toBeLessThan(15);
+      expect(belowDimRgb[2]).toBeGreaterThan(160);
     });
+  }
+});
+
+test.describe("chat header pill width", () => {
+  // The statuses of an ordinary reply. Working ones carry the 12px spinner.
+  const STATUSES = [
+    { text: "Ready", working: false },
+    { text: ONE_TURN_PHASE_LABELS.waking, working: true },
+    { text: ONE_TURN_PHASE_LABELS.thinking, working: true },
+    { text: "Writing…", working: true },
+    { text: "Finishing…", working: false },
+    { text: "Done", working: false },
+  ];
+  // Read from ChatAgentSubtitle, so a layout change there is measured here.
+  const BUBBLE = "components/agent/workspace/agent-bubble.tsx";
+  const subtitle = read(BUBBLE).split("export function ChatAgentSubtitle")[1]!.split("\n}\n")[0]!;
+  const shipped = (pattern: RegExp, what: string) => one(subtitle, pattern, what, BUBBLE)[1]!;
+  const STATUS = shipped(/data-testid="agent-chat-header-status" className="([^"]+)"/, "status line class");
+  const LINE = shipped(/<span className=\{`([^$`]+) \$\{visible/, "status row class");
+  const MARK = shipped(/display\.working \? <span className="([^"]+)">/, "status mark class");
+  const WORDS = shipped(/<span className="([^"]+)">\{display\.text\}/, "status words class");
+
+  for (const layout of ["portrait", "compact"] as const) {
+    for (const width of [390, 1280]) {
+      test(`holds one width and centers its words through a reply (${layout}, ${width}px)`, async ({ page }) => {
+        const headers = STATUSES.map(
+          ({ text, working }) => `<div class="agent-chat-header relative flex items-center justify-between gap-3 px-4" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
+              <div data-agent-chat-header-region="identity" class="flex min-w-0 flex-1 items-center gap-3 overflow-x-clip">
+                <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0"></div>
+                <div data-agent-chat-identity-pill="true" class="min-w-0">
+                  <div class="truncate text-base font-semibold leading-5">One</div>
+                  <p class="${STATUS}"><span class="${LINE}">${working ? `<span class="${MARK}"><svg class="size-3 shrink-0"></svg></span>` : ""}<span data-words class="${WORDS}">${text}</span></span></p>
+                </div>
+              </div>
+            </div>`,
+        ).join("");
+        const css = await buildStylesheet(headers.split(/[\s"]+/));
+        await page.setViewportSize({ width, height: 844 });
+        await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style><style>${productFontStyle()}</style></head><body>${headers}</body></html>`);
+        await awaitProductFont(page);
+        const pills = await page.locator("[data-agent-chat-identity-pill]").evaluateAll((all) => all.map((pill) => {
+          const box = pill.getBoundingClientRect();
+          const words = pill.querySelector("[data-words]")!.getBoundingClientRect();
+          return { width: box.width, offset: Math.abs(words.left + words.width / 2 - (box.left + box.width / 2)) };
+        }));
+        expect(pills).toHaveLength(STATUSES.length);
+        const widths = pills.map((pill) => pill.width);
+        expect(Math.max(...widths) - Math.min(...widths), widths.join(", ")).toBeLessThan(0.5);
+        // The words sit under the middle of the pill, spinner or not.
+        const offsets = pills.map((pill) => pill.offset);
+        expect(Math.max(...offsets), offsets.join(", ")).toBeLessThan(1);
+      });
+    }
   }
 });

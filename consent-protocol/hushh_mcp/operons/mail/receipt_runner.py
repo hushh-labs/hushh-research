@@ -13,7 +13,7 @@ import logging
 import os
 import uuid
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -422,6 +422,33 @@ async def _collect_worker_outputs(
     return raw_outputs, run_error
 
 
+# A sequential wave is not started with less budget than this: it could not
+# finish a model call, and starting it would only spend model cost.
+_MIN_WAVE_SECONDS = 1.0
+
+
+def _wave_timeout(
+    timeout_seconds: float, remaining_seconds: Callable[[], float | None] | None
+) -> float | None:
+    """This wave's timeout from the budget left now, or None when it cannot fit."""
+    remaining = remaining_seconds() if remaining_seconds is not None else None
+    if remaining is None:
+        return timeout_seconds
+    if remaining < _MIN_WAVE_SECONDS:
+        return None
+    return min(timeout_seconds, remaining)
+
+
+def _skipped_wave(
+    wave_chunks: Sequence[Sequence[tuple[str, dict[str, Any], dict[str, Any]]]],
+) -> list[BatchBranchResult]:
+    error = TimeoutError("Receipt batch wave skipped: no budget left")
+    return [
+        BatchBranchResult(tuple(ref for ref, _ev, _mi in chunk), None, error, "timeout")
+        for chunk in wave_chunks
+    ]
+
+
 async def run_receipt_batches(
     *,
     gene: AgentSubagentConfig,
@@ -433,8 +460,15 @@ async def run_receipt_batches(
     timeout_seconds: float = 25.0,
     target_batch_size: int | None = None,
     max_parallel_batches: int | None = None,
+    remaining_seconds: Callable[[], float | None] | None = None,
 ) -> list[BatchBranchResult]:
-    """Run receipt candidates through ADK SequentialAgent -> ParallelAgent batch workers."""
+    """Run receipt candidates through ADK SequentialAgent -> ParallelAgent batch workers.
+
+    ``remaining_seconds`` reports the caller's budget left (None when unbounded).
+    Each sequential wave clamps its timeout to it when the wave starts, and a
+    wave that cannot get ``_MIN_WAVE_SECONDS`` is not started: its refs come back
+    as timeouts so the caller can defer them and keep earlier waves' results.
+    """
     if not candidates:
         return []
     if not str(user_id or "").strip() or not str(consent_token or "").strip():
@@ -445,6 +479,10 @@ async def run_receipt_batches(
         combined: list[BatchBranchResult] = []
         for idx in range(0, len(chunks), max_parallel_batches):
             wave_chunks = chunks[idx : idx + max_parallel_batches]
+            wave_timeout = _wave_timeout(timeout_seconds, remaining_seconds)
+            if wave_timeout is None:
+                combined.extend(_skipped_wave(wave_chunks))
+                continue
             wave_candidates = [item for chunk in wave_chunks for item in chunk]
             combined.extend(
                 await run_receipt_batches(
@@ -454,7 +492,7 @@ async def run_receipt_batches(
                     user_id=user_id,
                     consent_token=consent_token,
                     model=model,
-                    timeout_seconds=timeout_seconds,
+                    timeout_seconds=wave_timeout,
                     target_batch_size=target_batch_size,
                     max_parallel_batches=None,
                 )

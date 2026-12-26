@@ -50,11 +50,11 @@ export function CircleChatMessageActionDialog({ session, message, action, messag
         : "Couldn’t save this change. Check your connection and try again.");
     } finally { saving.current = false; if (active.current) setBusy(false); }
   };
-  const feedback = <>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}{busy ? <p role="status" className="text-sm text-muted-foreground">{edit ? "Saving…" : "Deleting…"}</p> : null}</>;
+  const feedback = <>{error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}{busy ? <p role="status" className="text-[12px] text-muted-foreground">{edit ? "Saving…" : "Deleting…"}</p> : null}</>;
   const controls = <>{edit ? <Button variant="outline" className="min-h-11" disabled={busy} onClick={close}>Cancel</Button> : <AlertDialogCancel className="min-h-11" disabled={busy} onClick={close}>Cancel</AlertDialogCancel>}
     <Button className="min-h-11" variant={edit ? "default" : "destructive"} disabled={busy || edit && (!text.trim() || text.trim() === message.content?.text || messagesLane && text.length > MAX_CHAT_TEXT)} onClick={() => void submit()}>{edit ? "Save changes" : "Delete message"}</Button></>;
   if (edit) return <Dialog modal open onOpenChange={(open) => { if (!open) close(); }}>
-    <DialogContent data-profile-type-scale="circles" data-messages-type-scale={messagesLane || undefined} className="motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus?.(); }} onEscapeKeyDown={(event) => { if (saving.current) event.preventDefault(); }}>
+    <DialogContent data-one-type-scale="16-14-12" data-profile-type-scale="circles" data-messages-type-scale={messagesLane || undefined} className="motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus?.(); }} onEscapeKeyDown={(event) => { if (saving.current) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>Edit message</DialogTitle><DialogDescription>Update the text. Attachments stay with the message.</DialogDescription></DialogHeader>
       <Textarea aria-label="Edit message text" value={text} maxLength={MAX_CHAT_TEXT} disabled={busy}
         aria-describedby={messagesLane ? lengthFeedbackId : undefined}
@@ -70,7 +70,7 @@ export function CircleChatMessageActionDialog({ session, message, action, messag
     </DialogContent>
   </Dialog>;
   return <AlertDialog open onOpenChange={(open) => { if (!open) close(); }}>
-    <AlertDialogContent data-profile-type-scale="circles" data-messages-type-scale={messagesLane || undefined} className="motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus?.(); }} onEscapeKeyDown={(event) => { if (saving.current) event.preventDefault(); }}>
+    <AlertDialogContent data-one-type-scale="16-14-12" data-profile-type-scale="circles" data-messages-type-scale={messagesLane || undefined} className="motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus?.(); }} onEscapeKeyDown={(event) => { if (saving.current) event.preventDefault(); }}>
       <AlertDialogHeader><AlertDialogTitle>{action === "everyone" ? "Delete for everyone?" : "Delete for you?"}</AlertDialogTitle>
         <AlertDialogDescription>{action === "everyone" ? "This removes the message from this chat for all members. Members may have already saved a copy." : "This removes the message from your chat. Other members will still see it."}</AlertDialogDescription></AlertDialogHeader>
       {feedback}<AlertDialogFooter>{controls}</AlertDialogFooter>

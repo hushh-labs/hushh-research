@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import gmail
+from api.routes.finance import gmail
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 
 
@@ -42,7 +42,10 @@ def test_captured_live_uat_scan_passes_actual_response_model():
         "sync_mode": "bootstrap",
         "checkpoint": None,
         "unavailable_events": [],
+        "deferred_events": [],
         **payload,
+        # A capture from before deferral existed still validates, with none deferred.
+        "coverage": {"deferred_count": 0, **payload["coverage"]},
     }
 
 
@@ -416,3 +419,30 @@ def test_scan_preserves_safe_continuity_recovery_codes(monkeypatch, code):
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == code
     assert "private provider detail" not in response.text
+
+
+def test_invoice_is_opt_in_with_a_strict_bounded_slot_and_no_arbitrary_attachment(monkeypatch):
+    service = MagicMock()
+    service.detail = AsyncMock(
+        return_value={
+            "item": {**_item(), "invoice_pdf_count": 1},
+            "email_excerpt": None,
+            "invoice_pdf": {"index": 0, "base64": "JVBERi0xLjQ="},
+        }
+    )
+    monkeypatch.setattr(gmail, "_live_receipts_service", lambda: service)
+    client = TestClient(_app())
+    target = "/gmail/receipts/detail"
+    args = {"user_id": "owner", "source_id": "gmail_live_source.sig"}
+    for invalid in (
+        {"invoice_index": -1},
+        {"invoice_index": True},
+        {"invoice_index": 2},
+        {"attachment_id": "arbitrary"},
+    ):
+        assert client.post(target, json={**args, **invalid}).status_code == 422
+    service.detail.assert_not_awaited()
+    result = client.post(target, json={**args, "invoice_index": 0})
+    assert result.status_code == 200 and result.headers["cache-control"] == "private, no-store"
+    assert result.json()["invoice_pdf"] == {"index": 0, "base64": "JVBERi0xLjQ="}
+    assert service.detail.await_args.kwargs["invoice_index"] == 0

@@ -1,18 +1,15 @@
 import { Check } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
-export function IdentityVerifiedBadge({ className, simulated = false }: { className?: string; simulated?: boolean }) {
-  const label = simulated ? "Test identity verified" : "Identity verified";
+export function IdentityVerifiedBadge({ className }: { className?: string }) {
   return (
     <span
       role="img"
-      aria-label={label}
-      title={label}
+      aria-label="Identity verified"
+      title="Identity verified"
       className={cn(
         "inline-grid size-4 place-items-center rounded-full ring-2 ring-background",
-        simulated
-          ? "bg-[color:var(--app-warning-tint)] text-[color:var(--app-warning-deep)]"
-          : "bg-[color:var(--app-success)] text-[color:var(--app-success-fg)]",
+        "bg-[color:var(--app-success)] text-[color:var(--app-success-fg)]",
         className,
       )}
     >

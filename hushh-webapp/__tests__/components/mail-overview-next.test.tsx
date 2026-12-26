@@ -1,16 +1,26 @@
 /**
  * The Overview's new surfaces: the "…" menu on each card, the Reminders timeline, the signal lines
- * and the one-time "How far back should One look?" choice. Each action only calls what the screen's
+ * and a just-connected mailbox that goes straight to the board. Each action only calls what the screen's
  * owner hands in; nothing here sends, completes or changes an email.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
 import type { AttentionItem, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
 import { reminderRows, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
+
+const toasts = vi.hoisted(() => ({ show: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: toasts.error }) }));
+
+const calendar = vi.hoisted(() => ({ accounts: [] as object[], review: vi.fn(), execute: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { getIdToken: async () => "id" }, userId: "owner" }) }));
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken: "vault" }) }));
+vi.mock("@/lib/calendar/use-calendar-connection-status", () => ({ useCalendarConnectionStatus: () => ({ status: { accounts: calendar.accounts }, loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock("@/lib/services/google-calendar-service", async (original) => ({ ...await original<object>(), GoogleCalendarService: { reviewBoardBooking: calendar.review, executeProposal: calendar.execute } }));
 
 afterEach(cleanup);
 
@@ -74,12 +84,14 @@ function actions() {
     reminder: {
       set: vi.fn(async () => undefined),
       dismiss: vi.fn(async () => undefined),
+      restore: vi.fn(async () => undefined),
       add: vi.fn(async () => undefined),
       openEmail: vi.fn(),
     },
     card: {
       snooze: vi.fn(async () => undefined),
       dismiss: vi.fn(async () => undefined),
+      restore: vi.fn(async () => undefined),
       remindDue: vi.fn(async () => undefined),
       openEmail: vi.fn(),
     },
@@ -91,18 +103,13 @@ function mount(over: Partial<MailBriefSectionsProps> = {}, brief: MailBrief = br
   const view = render(
     <MailBriefSections
       brief={part(brief)}
-      receiptUpdates={[]}
-      ownerInitial="N"
       draftBusy={null}
       draftFailure={null}
       onWhy={vi.fn()}
       onDraft={vi.fn()}
-      onOpenReceipt={vi.fn()}
-      onOpenFollowups={vi.fn()}
       onRetry={vi.fn()}
       onReconnect={vi.fn()}
       onUnlock={vi.fn()}
-      inlineSuggestions
       now={NOW}
       cardActions={spies.card}
       reminders={{ rows: rows ?? reminderRows(brief.reminders, [], box, NOW), actions: spies.reminder, canWrite: true }}
@@ -113,12 +120,42 @@ function mount(over: Partial<MailBriefSectionsProps> = {}, brief: MailBrief = br
 }
 
 describe("the order of the Overview", () => {
-  it("is Needs your attention, then Reminders, then Recent updates", () => {
+  it("opens with the verified input count before attention, reminders and recent updates", () => {
     mount({}, briefOf({ reminders: [suggestion("rem_a", "2026-12-20")] }));
     const headings = within(screen.getByTestId("mail-brief"))
       .getAllByRole("heading", { level: 2 })
       .map((heading) => heading.textContent);
-    expect(headings).toEqual(["Needs your attention", "Reminders", "Recent updates"]);
+    expect(headings).toEqual(["1 email needs you", "Needs your attention", "Reminders", "Recent updates"]);
+  });
+
+  it("lists and counts only what the owner has to do", async () => {
+    const items = [card("a"), card("w", { kind: "follow_up", obligations: [] }), card("b"), card("c"), card("d"), card("e")];
+    mount({ attention: items }, briefOf({ attention: items }));
+    const needs = within(screen.getByRole("region", { name: "Needs your attention" }));
+    const says = (count: number) => {
+      expect(screen.getByRole("heading", { name: `${count} emails need you` })).toBeVisible();
+      expect(needs.getAllByTestId("attention-title")).toHaveLength(count);
+    };
+    fireEvent.click(needs.getByRole("button", { name: "Show all 5" }));
+    says(5);
+    expect(screen.queryByRole("region", { name: "Follow-ups" })).toBeNull();
+    await dismiss("Task a");
+    says(4);
+  });
+
+  it("puts what waits on someone else in the Follow-ups tab", async () => {
+    const items = [card("a"), card("w", { kind: "follow_up", obligations: [] })];
+    mount({ attention: items, view: "followups" }, briefOf({ attention: items }));
+    const followups = within(screen.getByRole("region", { name: "Follow-ups" }));
+    expect(followups.getAllByTestId("attention-title").map((title) => title.textContent)).toEqual(["Task w"]);
+    await dismiss("Task w");
+    expect(followups.getByText("Nothing is waiting on someone else.")).toBeVisible();
+  });
+
+  it("leaves mail folders, search and writing to the Inbox", () => {
+    mount({ mailboxes: [{ connection: "cred" }] });
+    expect(screen.queryByRole("group", { name: "Mail shortcuts" })).toBeNull();
+    for (const name of ["Sent", "Drafts", "Compose", "Search mail"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
   it("has no Reminders section where the screen offers none, and no menu on the cards", () => {
@@ -128,8 +165,18 @@ describe("the order of the Overview", () => {
   });
 });
 
+async function dismiss(title: string) {
+  fireEvent.click(screen.getByRole("button", { name: `More for ${title}` }));
+  await act(async () => { fireEvent.click(await screen.findByTestId("card-dismiss")); });
+}
+
+function openDetail(card = screen.getByTestId("attention-card")) {
+  fireEvent.click(within(card).getByTestId("attention-open"));
+  return within(screen.getByTestId("attention-detail"));
+}
+
 describe("the cards", () => {
-  it("shows a two-column grid of at most four, with the true count behind Show all", () => {
+  it("shows up to four cards, with the true count behind Show all", () => {
     const items = ["a", "b", "c", "d", "e", "f", "g"].map((name) => card(name));
     mount({ attention: items.slice(0, 6) }, briefOf({ attention: items }));
     expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
@@ -140,12 +187,17 @@ describe("the cards", () => {
     expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
   });
 
-  it("keeps Draft reply, Why this? and the menu on the card", () => {
-    mount();
-    const one = screen.getByTestId("attention-card");
-    expect(within(one).getByRole("button", { name: "Draft reply" })).toBeVisible();
-    expect(within(one).getByTestId("why-this")).toBeVisible();
-    expect(within(one).getByTestId("attention-more")).toBeVisible();
+  it("shows one action and the dots on the row, and keeps everything else behind the dots", async () => {
+    const onWhy = vi.fn();
+    const { spies } = mount({ onWhy });
+    const one = within(screen.getByTestId("attention-card"));
+    expect(one.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["View details: Task a", "Task a", "Draft reply", "More for Task a"]);
+    fireEvent.click(one.getByTestId("attention-more"));
+    fireEvent.click(await screen.findByRole("button", { name: "Why this?" }));
+    expect(onWhy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Task a", reason: expect.any(String) }));
+    fireEvent.click(one.getByTestId("attention-more"));
+    fireEvent.click(await screen.findByRole("button", { name: "View conversation" }));
+    expect(spies.card.openEmail).toHaveBeenCalledWith(expect.objectContaining({ id: "att_a" }));
   });
 
   it("says a star, an important mark or a reaction only as one quiet badge", () => {
@@ -155,13 +207,17 @@ describe("the cards", () => {
       card("react", { signals: { reaction: { emoji: "👍", by: "Maya Rao" } } }),
     ];
     mount({ attention: items }, briefOf({ attention: items }));
-    const lines = screen.getAllByTestId("attention-badge").map((line) => line.textContent);
+    const lines = screen.getAllByTestId("attention-card").map((card) => {
+      const badge = openDetail(card).getByTestId("attention-badge").textContent;
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
+      return badge;
+    });
     expect(lines).toEqual(["Starred", "Marked important", "Maya reacted 👍"]);
   });
 
   it("snoozes from the menu with a ready time, or one the owner picks", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-snooze"));
     expect(await screen.findByText("Later today")).toBeVisible();
     expect(screen.getByText("Tomorrow")).toBeVisible();
@@ -173,7 +229,7 @@ describe("the cards", () => {
 
   it("snoozes to a chosen date and time, and refuses a time that has passed", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-snooze"));
     fireEvent.click(await screen.findByTestId("when-custom"));
     const field = await screen.findByLabelText("Date and time");
@@ -187,7 +243,7 @@ describe("the cards", () => {
 
   it("dismisses without marking anything done, and says so", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     const dismiss = await screen.findByTestId("card-dismiss");
     expect(dismiss).toHaveTextContent("This does not mark it done.");
     fireEvent.click(dismiss);
@@ -198,7 +254,7 @@ describe("the cards", () => {
   it("offers a reminder for the due date only while the date is ahead, never later than it", async () => {
     const due = card("due", { due: { date: "2026-12-06", role: "due", label: "Due 6 December" } });
     const { spies } = mount({ attention: [due] }, briefOf({ attention: [due] }));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-remind"));
     // The morning before has gone, so the morning of the due date, then ready times not after it.
     expect(await screen.findByText("Suggested")).toBeVisible();
@@ -212,22 +268,37 @@ describe("the cards", () => {
   it("offers no due-date reminder for a card with none, or one already past", async () => {
     const past = card("past", { due: { date: "2026-12-01", role: "due", label: "Due 1 December" } });
     mount({ attention: [past] }, briefOf({ attention: [past] }));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     await screen.findByTestId("card-snooze");
     expect(screen.queryByTestId("card-remind")).toBeNull();
   });
 
   it("opens the email from the menu", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-open-email"));
     expect(spies.card.openEmail).toHaveBeenCalledWith(expect.objectContaining({ id: "att_a" }));
+  });
+
+  it("dismisses from the menu, lowers the count with it, and offers Undo", async () => {
+    const items = ["a", "b"].map((name) => card(name));
+    const { spies } = mount({ attention: items }, briefOf({ attention: items }));
+    await dismiss("Task a");
+    expect(screen.getAllByTestId("attention-title").map((row) => row.textContent)).toEqual(["Task b"]);
+    expect(screen.getByRole("heading", { name: "1 email needs you" })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Needs your attention" })).toHaveFocus());
+    expect(spies.card.dismiss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "att_a" }));
+    const [text, options] = toasts.show.mock.lastCall as unknown as [string, { action: { label: string; onClick: () => void } }];
+    expect([text, options.action.label]).toEqual(["Card dismissed", "Undo"]);
+    options.action.onClick();
+    await waitFor(() => expect(screen.getAllByTestId("attention-card")).toHaveLength(2));
+    expect(spies.card.restore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "att_a" }));
   });
 
   it("does not save while the vault is locked, and says how to carry on", async () => {
     const onUnlock = vi.fn();
     const { spies } = mount({ onUnlock, reminders: { rows: [], actions: actions().reminder, canWrite: false } });
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-dismiss"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Unlock your vault to save this.");
     expect(spies.card.dismiss).not.toHaveBeenCalled();
@@ -235,38 +306,73 @@ describe("the cards", () => {
     expect(onUnlock).toHaveBeenCalledOnce();
   });
 
-  it("shows a save that fails, and leaves the card where it is", async () => {
+  it("shows a save that fails, and puts the card back", async () => {
     const { spies } = mount();
     spies.card.dismiss.mockRejectedValueOnce(new Error("That did not save. Try again."));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-dismiss"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("That did not save. Try again.");
-    expect(screen.getByTestId("attention-card")).toBeVisible();
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("That did not save. Try again.", expect.anything()));
+    expect(await screen.findByTestId("attention-card")).toBeInTheDocument();
   });
 });
 
 describe("Reminders", () => {
   const reminders = [suggestion("rem_a", "2026-12-20"), suggestion("rem_b", "2026-12-10", { title: "Offer reply due", kind: "deadline", reason: "Reply to the offer." })];
 
-  it("is one compact timeline, nearest date first, with a date tile, the reason and View email", () => {
+  const openRow = (row = screen.getAllByTestId("reminder-row")[0]!) => {
+    fireEvent.click(within(row).getByTestId("reminder-open"));
+    return within(row);
+  };
+
+  it("is two lines a row, nearest first, with only Dismiss in sight until the owner is adding reminders", () => {
     mount({}, briefOf({ reminders }));
     const rows = screen.getAllByTestId("reminder-row");
-    expect(rows.map((row) => within(row).getByRole("heading", { level: 3 }).textContent)).toEqual(["Offer reply due", "Passport expires"]);
-    expect(within(rows[0]!).getByText("Reply to the offer.")).toBeVisible();
-    expect(within(rows[0]!).getByTestId("reminder-view-email")).toBeVisible();
-    expect(within(rows[0]!).getByTestId("reminder-remind")).toHaveTextContent("Remind me");
-    expect(rows[0]!.textContent).toContain("10"); // the day on the date tile
-    expect(screen.getByTestId("add-reminder")).toHaveTextContent("Add reminder");
+    expect(rows.map((row) => row.querySelector("[data-slot=title]")!.textContent)).toEqual(["Offer reply due", "Passport expires"]);
+    const row = within(rows[0]!);
+    expect(row.getByTestId("reminder-kicker")).toHaveTextContent(/^Deadline .*10/);
+    expect(row.queryByTestId("reminder-remind")).toBeNull();
+    expect(row.queryByTestId("reminder-calendar")).toBeNull();
+    expect(row.getByRole("button", { name: "Dismiss Offer reply due" })).toBeVisible();
+    expect(row.queryByText("Reply to the offer.")).toBeNull();
+    openRow(rows[0]!);
+    expect(row.getByText("Reply to the offer.")).toBeVisible();
+    expect(row.getByTestId("reminder-view-email")).toBeVisible();
+    fireEvent.click(screen.getByTestId("add-reminder"));
+    expect(row.getByRole("button", { name: "Remind me about Offer reply due" })).toBeVisible();
+    expect(row.getByRole("button", { name: "Add Offer reply due to your calendar" })).toBeVisible();
+    expect(screen.getByTestId("write-reminder")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Done adding reminders" }));
+    expect(screen.queryByTestId("reminder-remind")).toBeNull();
+    expect(screen.queryByTestId("write-reminder")).toBeNull();
   });
 
-  it("puts the day of the reminder on the tile, and keeps the date of the event apart on the line above the title", () => {
+  it("offers to connect Calendar when it is not, and otherwise asks for a review before anything is added", async () => {
+    mount({}, briefOf({ reminders: [suggestion("rem_far", "2099-12-10", { title: "Offer reply due" })] }));
+    const ask = () => fireEvent.click(screen.getByTestId("reminder-calendar"));
+    fireEvent.click(screen.getByTestId("add-reminder"));
+    ask();
+    expect(await screen.findByTestId("reminder-connect-calendar")).toHaveAttribute("href", "/one/calendar");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    calendar.accounts = [{ account_id: "default", google_email: "alex@example.test", connected: true, access_level: "manage" }];
+    ask();
+    expect(await screen.findByRole("heading", { name: "Add to calendar" })).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("Offer reply due");
+    expect(screen.getByLabelText("Date")).toHaveValue("2099-12-10");
+    expect(screen.queryByLabelText("Guests")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(calendar.review).toHaveBeenCalledWith(expect.objectContaining({ title: "Offer reply due", attendees: [], location: "", meetingType: "phone", reviewFirst: true })));
+    expect(calendar.execute).not.toHaveBeenCalled();
+    calendar.accounts = [];
+  });
+
+  it("keeps the date of the event apart from the time One suggests", () => {
     // The mail says 20 December; One suggests being reminded on 7 December.
     const early = suggestion("rem_e", "2026-12-20", { kind: "deadline", title: "Renewal deadline", remindOn: "2026-12-07" });
     mount({}, briefOf({ reminders: [early] }));
-    const row = screen.getByTestId("reminder-row");
-    expect(row.querySelector("span[aria-hidden='true']")?.textContent).toBe("Dec7");
-    expect(within(row).getByTestId("reminder-kicker")).toHaveTextContent(/^Deadline .*20/);
-    expect(within(row).getByTestId("reminder-suggested-time")).toHaveTextContent(/^Suggested reminder Dec 7, 9:00/);
+    const row = openRow();
+    expect(row.getByTestId("reminder-kicker")).toHaveTextContent(/^Deadline .*20/);
+    expect(row.getByTestId("reminder-suggested-time")).toHaveTextContent(/^Suggested reminder Dec 7, 9:00/);
   });
 
   it("shows the time the owner chose instead of a suggestion, and the owner's own reminder as theirs", () => {
@@ -274,12 +380,12 @@ describe("Reminders", () => {
     const set: ReminderRow = { ...reminderRows([reminders[1]!], [], box, NOW)[0]!, remindAt: at, effectiveAt: at };
     const mine: ReminderRow = { ...set, key: "own_1", title: "Call the bank", manual: true, kind: null, suggestion: null, reason: null, remindAt: null, effectiveAt: new Date(2026, 11, 9, 9, 0) };
     mount({}, briefOf({ reminders: [] }), [set, mine]);
-    const [first, second] = screen.getAllByTestId("reminder-row");
-    expect(first!.querySelector("span[aria-hidden='true']")?.textContent).toBe("Dec8");
-    expect(within(first!).queryByTestId("reminder-suggested-time")).toBeNull();
-    expect(within(first!).getByTestId("reminder-time")).toHaveTextContent("Dec 8, 3:30");
-    expect(within(second!).getByTestId("reminder-kicker")).toHaveTextContent("Your reminder");
-    expect(within(second!).queryByTestId("reminder-suggested-time")).toBeNull();
+    const rows = screen.getAllByTestId("reminder-row");
+    const [first, second] = [openRow(rows[0]), openRow(rows[1])];
+    expect(first.queryByTestId("reminder-suggested-time")).toBeNull();
+    expect(first.getByTestId("reminder-time")).toHaveTextContent("Dec 8, 3:30");
+    expect(second.getByTestId("reminder-kicker")).toHaveTextContent(/^Your reminder .*10/);
+    expect(second.queryByTestId("reminder-suggested-time")).toBeNull();
   });
 
   it("says where a date moved from when a later email changed it, and says nothing otherwise", () => {
@@ -289,9 +395,9 @@ describe("Reminders", () => {
       revised: { from: "2026-12-16", fromText: "16 Dec 2026" },
     });
     mount({}, briefOf({ reminders: [moved, suggestion("rem_p", "2026-12-24", { title: "Plain date" })] }));
-    const [first, second] = screen.getAllByTestId("reminder-row");
-    expect(within(first!).getByTestId("reminder-revised")).toHaveTextContent(/^Moved from .*16.* by a later email\.$/);
-    expect(within(second!).queryByTestId("reminder-revised")).toBeNull();
+    const [first, second] = screen.getAllByTestId("reminder-row").map((row) => openRow(row));
+    expect(first!.getByTestId("reminder-revised")).toHaveTextContent(/^Moved from .*16.* by a later email\.$/);
+    expect(second!.queryByTestId("reminder-revised")).toBeNull();
   });
 
   it("says plainly when there is nothing yet", () => {
@@ -300,16 +406,31 @@ describe("Reminders", () => {
     expect(screen.getByTestId("add-reminder")).toBeVisible();
   });
 
-  it("shows four and the true count behind Show all", () => {
+  it("shows five, ends like Recent updates does, and offers the rest from the heading or the footer", () => {
     const many = ["01", "02", "03", "04", "05", "06"].map((n) => suggestion(`rem_${n}`, `2026-12-${10 + Number(n)}`, { title: `Date ${n}` }));
     mount({}, briefOf({ reminders: many }));
-    expect(screen.getAllByTestId("reminder-row")).toHaveLength(4);
-    fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+    const section = within(screen.getByTestId("reminders-section"));
+    // Show all closes the heading, where Clear all sits in Recent updates.
+    expect(section.getAllByRole("button").slice(0, 2).map((button) => button.textContent)).toEqual(["Add reminder", "Show all 6"]);
+    expect(screen.getAllByTestId("reminder-row")).toHaveLength(5);
+    expect(screen.getByTestId("reminders-pager")).toHaveTextContent("Showing 5 of 6Show more");
+    fireEvent.click(screen.getByTestId("reminders-more"));
     expect(screen.getAllByTestId("reminder-row")).toHaveLength(6);
+    fireEvent.click(screen.getByTestId("reminders-fewer"));
+    expect(screen.getAllByTestId("reminder-row")).toHaveLength(5);
+    fireEvent.click(section.getByRole("button", { name: "Show all 6" }));
+    expect(screen.getAllByTestId("reminder-row")).toHaveLength(6);
+    expect(screen.getByTestId("reminders-pager")).toHaveTextContent("Showing 6 of 6");
   });
 
-  it("sets the suggested time in two taps", async () => {
+  it("has no footer when everything is on screen", () => {
+    mount({}, briefOf({ reminders }));
+    expect(screen.queryByTestId("reminders-pager")).toBeNull();
+  });
+
+  it("sets the suggested time from the bell", async () => {
     const { spies } = mount({}, briefOf({ reminders: [reminders[1]!] }));
+    fireEvent.click(screen.getByTestId("add-reminder"));
     fireEvent.click(screen.getByTestId("reminder-remind"));
     fireEvent.click(await screen.findByTestId("when-suggested"));
     await waitFor(() => expect(spies.reminder.set).toHaveBeenCalledTimes(1));
@@ -319,6 +440,7 @@ describe("Reminders", () => {
   it("never offers a time after the date the reminder is about", async () => {
     const soon = suggestion("rem_s", "2026-12-06", { remindOn: "2026-12-06" });
     mount({}, briefOf({ reminders: [soon] }));
+    fireEvent.click(screen.getByTestId("add-reminder"));
     fireEvent.click(screen.getByTestId("reminder-remind"));
     await screen.findByTestId("when-suggested");
     expect(screen.getByTestId("when-later_today")).toBeVisible();
@@ -327,48 +449,36 @@ describe("Reminders", () => {
     expect(screen.queryByTestId("when-next_week")).toBeNull();
   });
 
-  it("shows a set reminder's time, and lets the owner change, snooze or dismiss it", async () => {
-    const at = new Date(2026, 11, 9, 9, 0);
-    const set: ReminderRow = { ...reminderRows([reminders[1]!], [], box, NOW)[0]!, remindAt: at };
-    const { spies } = mount({}, briefOf({ reminders: [reminders[1]!] }), [set]);
-    expect(screen.getByTestId("reminder-time")).toHaveTextContent(/Dec 9/);
-    fireEvent.click(screen.getByTestId("reminder-more"));
-    expect(await screen.findByTestId("reminder-change")).toBeVisible();
-    expect(screen.getByTestId("reminder-snooze")).toBeVisible();
-    fireEvent.click(screen.getByTestId("reminder-snooze"));
-    fireEvent.click(await screen.findByTestId("when-tomorrow"));
-    await waitFor(() => expect(spies.reminder.set).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }), new Date(2026, 11, 6, 9, 0)));
-  });
-
-  it("opens Change reminder from the time on a row, and the list of choices from the ... control", async () => {
+  it("changes or puts off a set reminder from the bell", async () => {
     const at = new Date(2026, 11, 9, 9, 0);
     const set: ReminderRow = { ...reminderRows([reminders[1]!], [], box, NOW)[0]!, remindAt: at };
     const { spies } = mount({}, briefOf({ reminders: [reminders[1]!] }), [set]);
 
-    fireEvent.click(screen.getByTestId("reminder-time"));
+    expect(screen.getByTestId("reminder-time")).toBeVisible();
+    fireEvent.click(screen.getByTestId("add-reminder"));
+    fireEvent.click(screen.getByTestId("reminder-remind"));
     expect(await screen.findByRole("heading", { name: "Change reminder" })).toBeVisible();
     expect(screen.getByTestId("when-suggested")).toBeVisible();
-    expect(screen.queryByTestId("reminder-snooze")).toBeNull();
+    expect(screen.getByTestId("when-tomorrow")).toBeVisible();
     fireEvent.click(screen.getByTestId("when-suggested"));
     await waitFor(() => expect(spies.reminder.set).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }), new Date(2026, 11, 10, 9, 0)));
   });
 
-  it("keeps Manage reminder behind the ... control", async () => {
-    const at = new Date(2026, 11, 9, 9, 0);
-    const set: ReminderRow = { ...reminderRows([reminders[1]!], [], box, NOW)[0]!, remindAt: at };
-    mount({}, briefOf({ reminders: [reminders[1]!] }), [set]);
-
-    fireEvent.click(screen.getByTestId("reminder-more"));
-    expect(await screen.findByRole("heading", { name: "Manage reminder" })).toBeVisible();
-    expect(screen.getByTestId("reminder-change")).toBeVisible();
-    expect(screen.getByTestId("reminder-snooze")).toBeVisible();
-  });
-
-  it("dismisses a reminder", async () => {
+  it("dismisses in one tap, offers Undo, and puts it back when the save fails", async () => {
     const { spies } = mount({}, briefOf({ reminders: [reminders[1]!] }));
-    fireEvent.click(screen.getByTestId("reminder-more"));
-    fireEvent.click(await screen.findByTestId("reminder-dismiss"));
-    await waitFor(() => expect(spies.reminder.dismiss).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" })));
+    const dismiss = () => fireEvent.click(screen.getByTestId("reminder-dismiss"));
+    dismiss();
+    expect(screen.queryByTestId("reminder-row")).toBeNull();
+    expect(spies.reminder.dismiss).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }));
+    const [text, options] = toasts.show.mock.lastCall as unknown as [string, { action: { label: string; onClick: () => void } }];
+    expect([text, options.action.label]).toEqual(["Reminder dismissed", "Undo"]);
+    options.action.onClick();
+    expect(await screen.findByTestId("reminder-row")).toBeVisible();
+    expect(spies.reminder.restore).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }));
+    spies.reminder.dismiss.mockRejectedValueOnce(new Error("That did not save. Try again."));
+    dismiss();
+    expect(await screen.findByTestId("reminder-row")).toBeVisible();
+    expect(toasts.error).toHaveBeenCalledWith("That did not save. Try again.", expect.anything());
   });
 
   it("adds a reminder the owner writes, with a date and time that have not passed", async () => {
@@ -392,13 +502,13 @@ describe("Reminders", () => {
 
   it("opens the email behind a reminder", () => {
     const { spies } = mount({}, briefOf({ reminders: [reminders[1]!] }));
-    fireEvent.click(screen.getByTestId("reminder-view-email"));
+    fireEvent.click(openRow().getByTestId("reminder-view-email"));
     expect(spies.reminder.openEmail).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b", source: sid("rem_b") }));
   });
 });
 
 describe("Recent updates", () => {
-  it("offers View email and Thank them, in a compact list", () => {
+  it("offers View conversation and Thank them, in a compact list", () => {
     const update = {
       id: "upd_1",
       kind: "approval" as const,
@@ -412,60 +522,20 @@ describe("Recent updates", () => {
     const onWhy = vi.fn();
     mount({ onWhy }, briefOf({ updates: [update] }));
     const row = screen.getByTestId("update-row");
+    fireEvent.click(within(row).getByTestId("update-open"));
     expect(within(row).getByRole("button", { name: "Thank Priya" })).toBeVisible();
-    fireEvent.click(within(row).getByRole("button", { name: "View email" }));
-    expect(onWhy).toHaveBeenCalledWith({ title: "Proposal approved", reason: "Scope confirmed.", evidence: [update.evidence[0]], openFirst: true });
+    fireEvent.click(within(row).getByRole("button", { name: "View conversation" }));
+    expect(onWhy).toHaveBeenCalledWith({ title: "Proposal approved", evidence: [update.evidence[0]], openFirst: true });
   });
 });
 
-describe("How far back should One look?", () => {
-  const needing = briefOf({ attention: [], window: { days: null, needed: true } });
-
-  it("is asked once, with 7 days chosen and no label on it, and nothing else on the screen", () => {
-    const onChoose = vi.fn();
-    mount({ scanWindow: { onChoose, updating: false } }, needing);
-    expect(screen.getByText("How far back should One look?", { selector: "legend" })).toBeVisible();
-    const radios = screen.getAllByRole("radio");
-    expect(radios.map((radio) => (radio as HTMLInputElement).value)).toEqual(["1", "7", "30", "90"]);
-    expect(radios.map((radio) => (radio as HTMLInputElement).checked)).toEqual([false, true, false, false]);
-    expect(screen.queryByText("Recommended")).toBeNull();
-    expect(screen.getByLabelText("Last 24 hours")).toBeVisible();
-    expect(screen.queryByTestId("reminders-section")).toBeNull();
-    expect(screen.queryByText("Needs your attention")).toBeNull();
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(onChoose).toHaveBeenCalledWith(7);
-  });
-
-  it("takes the length the owner picks, and waits while it is being applied", () => {
-    const onChoose = vi.fn();
-    const { rerender } = mount({ scanWindow: { onChoose, updating: false } }, needing);
-    fireEvent.click(screen.getByLabelText("Last 30 days"));
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(onChoose).toHaveBeenCalledWith(30);
-    rerender(
-      <MailBriefSections
-        brief={part(needing)}
-        receiptUpdates={[]}
-        ownerInitial="N"
-        draftBusy={null}
-        draftFailure={null}
-        onWhy={vi.fn()}
-        onDraft={vi.fn()}
-        onOpenReceipt={vi.fn()}
-        onOpenFollowups={vi.fn()}
-        onRetry={vi.fn()}
-        onReconnect={vi.fn()}
-        onUnlock={vi.fn()}
-        scanWindow={{ onChoose, updating: true }}
-      />,
-    );
-    expect(screen.getByTestId("scan-window-continue")).toBeDisabled();
-    expect(onChoose).toHaveBeenCalledTimes(1);
-  });
-
-  it("is never asked of a mailbox that already has a window", () => {
-    mount({ scanWindow: { onChoose: vi.fn(), updating: false } }, briefOf({ window: { days: 21, needed: false } }));
+describe("a mailbox that was just connected", () => {
+  it("shows the board at once, with no question about how far back to look", () => {
+    mount({}, briefOf({ attention: [], scanInProgress: true }));
+    expect(screen.queryByText("How far back should One look?")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByTestId("scan-window")).toBeNull();
     expect(screen.getByText("Needs your attention")).toBeVisible();
+    expect(screen.getByText("One is looking over your mail")).toBeVisible();
   });
 });

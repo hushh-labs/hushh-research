@@ -1,0 +1,106 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { MailInbox } from "@/components/gmail/mail-inbox";
+import type { MailInboxRow } from "@/lib/mail/mail-inbox-model";
+import type { InboxItem } from "@/lib/mail/mail-inbox-list";
+import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
+import { mailReminderSchema } from "@/lib/mail/mail-reminder-model";
+import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { openMailMenu } from "../utils/mail-places";
+
+const mail = vi.hoisted(() => ({ page: vi.fn(), conversation: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
+vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
+  ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: vi.fn() },
+}));
+vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, folderCounts: async () => ({ inbox: null, drafts: 0 }) } }));
+vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: mail.toast }));
+
+const box = { account: "account-work", connection: "grant-work", address: "work@example.test" };
+const mailOf = (name: string, message = 1): MailInboxRow => ({
+  source: `ms1.${name}-${message}-xxxxxxxxxxxxxxxxxxxx`, thread_ref: name, subject: `${name} subject`, sender: "Maya Rao", preview: "Hello",
+  received_at: "2026-12-20T12:00:00Z", unread: false, starred: false, has_attachment: false, message_count: message,
+});
+/** The Task a snooze is saved as. */
+const taskOf = (row: MailInboxRow, dueAt: string): TodoItem => ({
+  id: row.thread_ref, title: row.subject, notes: row.sender, status: "pending", sourceAgent: "gmail",
+  mailReminder: mailReminderSchema.parse(snoozeMeta({ ...row, box }, "snoozed")), personalReminder: { id: "r", dueAt, state: "pending" },
+} as TodoItem);
+const later = () => new Date(Date.now() + 86_400_000).toISOString();
+const save = vi.fn<(item: InboxItem, until: Date | null) => Promise<void>>();
+const show = (tasks: TodoItem[] = []) => render(<MailInbox boxes={[box]} tasks={tasks} onSnooze={save} onReply={vi.fn()} onCompose={vi.fn()} onAllowChanges={vi.fn()} />);
+const listed = () => within(screen.getByRole("list", { name: "Conversations" })).getAllByRole("listitem").map((item) => /[a-z]+ subject/.exec(item.textContent!)![0]);
+const snooze = async (name: string) => {
+  fireEvent.click(within(await screen.findByRole("group", { name: `Actions for ${name} subject` })).getByRole("button", { name: "Snooze" }));
+  fireEvent.click(await screen.findByTestId("when-tomorrow"));
+};
+
+beforeEach(() => {
+  mail.page.mockResolvedValue({ items: [mailOf("lunch"), mailOf("lease")], next_cursor: null, total: 2 });
+  mail.conversation.mockResolvedValue({ truncated: false, items: [{ source: "ms1.opened", subject: "Opened", sender: "Maya Rao", body: "Hello.", body_truncated: false, files: [], received_at: null }] });
+  save.mockResolvedValue();
+});
+afterEach(() => { cleanup(); vi.clearAllMocks(); window.localStorage.clear(); });
+
+it("hides a snoozed email at once, says when it is back, and Undo returns it", async () => {
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(listed()).toEqual(["lease subject"]));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), expect.any(Date));
+  expect(mail.toast.mock.lastCall![0]).toMatch(/^Snoozed until .+, 9:00/);
+  await act(async () => { mail.toast.mock.lastCall![1].action.onClick(); });
+  expect(listed()).toEqual(["lunch subject", "lease subject"]);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null);
+});
+
+it("ties a snooze to the message the Inbox shows, wherever it was made", async () => {
+  mail.page.mockResolvedValue({ items: [{ ...mailOf("lunch", 2), inbox_source: mailOf("lunch").source }], next_cursor: null, total: 1 });
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), expect.any(Date)));
+});
+
+it("says once that Gmail still shows it", async () => {
+  show();
+  fireEvent.click(within(await screen.findByRole("group", { name: "Actions for lunch subject" })).getByRole("button", { name: "Snooze" }));
+  expect((await screen.findAllByText("Hidden in One until then. Gmail still shows it."))[0]).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("when-tomorrow"));
+  await snooze("lease");
+  expect(screen.queryByText("Hidden in One until then. Gmail still shows it.")).toBeNull();
+});
+
+it("puts the email back and says so when the snooze did not save", async () => {
+  save.mockRejectedValue(new Error("no"));
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t snooze this email. Back in the list.", expect.anything()));
+  expect(listed()).toEqual(["lunch subject", "lease subject"]);
+});
+
+it("keeps a saved snooze hidden until its time, lists it, and brings it back", async () => {
+  show([taskOf(mailOf("lunch"), later()), taskOf(mailOf("lease"), "2026-01-01T09:00:00.000Z")]);
+  expect(await screen.findByText("lease subject")).toBeVisible();
+  expect(listed()).toEqual(["lease subject"]);
+  openMailMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Snoozed, 1" }));
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Bring back lunch subject" })); });
+  expect(listed()).toEqual(["lunch subject", "lease subject"]);
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null);
+});
+
+it("stays snoozed in a part of the Inbox that shows an older message of it", async () => {
+  mail.page.mockResolvedValue({ items: [{ ...mailOf("lunch"), inbox_source: mailOf("lunch", 2).source }, mailOf("lease")], next_cursor: null, total: 2 });
+  show([taskOf(mailOf("lunch", 2), later())]);
+  expect(await screen.findByText("lease subject")).toBeVisible();
+  expect(listed()).toEqual(["lease subject"]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("brings the email back early when a new message arrives, and cancels its reminder", async () => {
+  mail.page.mockResolvedValue({ items: [mailOf("lunch", 2)], next_cursor: null, total: 1 });
+  show([taskOf(mailOf("lunch"), later())]);
+  expect(await screen.findByText("lunch subject")).toBeVisible();
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: mailOf("lunch").source }), null));
+  openMailMenu();
+  expect(screen.queryByRole("menuitem", { name: /^Snoozed/ })).toBeNull();
+});

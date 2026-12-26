@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Literal
 
@@ -24,8 +25,13 @@ from hushh_mcp.services.gmail_receipt_notice_service import (
     _run_notice_gene,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
+from hushh_mcp.services.mail_receipt_month import receipts_since
 from hushh_mcp.services.pod_gmail_doorbell import GmailDoorbellUnavailable, pod_gmail_doorbell
-from hushh_mcp.services.pod_mail_receipts import PodReceiptConnection, owner_receipt_service
+from hushh_mcp.services.pod_mail_receipts import (
+    PodReceiptConnection,
+    owner_receipt_service,
+    sealed_month,
+)
 from hushh_mcp.services.pod_session_authority import PodSessionRefused
 
 router = APIRouter(prefix="/connectors/gmail/accounts", tags=["personal-agent"])
@@ -72,6 +78,10 @@ class ReceiptRead(BaseModel):
     receipt_keys: list[str] = Field(default_factory=list, max_length=40)
     prior: list[PriorNotice] = Field(default_factory=list, max_length=12)
     source_id: str | None = Field(default=None, max_length=1024)
+    invoice_index: int | None = Field(default=None, ge=0, le=1)
+    # The days to add up, where the owner is: from here, and up to but not including "before".
+    since: int | None = Field(default=None, ge=0, le=2**32)
+    before: int | None = Field(default=None, ge=0, le=2**32)
     owner_category_vocabulary: list[str] = Field(
         default_factory=list, max_length=MAX_OWNER_VOCABULARY
     )
@@ -252,7 +262,7 @@ async def receipt_resolve(
 @router.post("/{account_id}/receipts/{operation}")
 async def receipt_read(
     account_id: str,
-    operation: Literal["scan", "detail", "notice", "notice-source"],
+    operation: Literal["scan", "month", "detail", "notice", "notice-source"],
     request: Request,
     authorization: str | None = Header(default=None),
 ):
@@ -267,6 +277,18 @@ async def receipt_read(
     # The admission disconnect watcher also consumes ASGI receive. Finish the
     # bounded body read before it starts, while rejecting non-owners first.
     body = await _read_body(request)
+    if body.invoice_index is not None and operation != "detail":
+        raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
+    now = datetime.now(timezone.utc)
+    since = datetime.fromtimestamp(body.since, timezone.utc) if body.since is not None else None
+    before = datetime.fromtimestamp(body.before, timezone.utc) if body.before is not None else None
+    # A year back, and the hours a time zone can add.
+    if (
+        (operation == "month") != (since is not None)
+        or (since is not None and not timedelta(days=-1) <= now - since <= timedelta(days=369))
+        or (before is not None and (since is None or before <= since))
+    ):
+        raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
     if operation == "scan" and _SCANS.locked():
         return JSONResponse(
             status_code=409,
@@ -290,7 +312,10 @@ async def receipt_read(
 
         try:
             connection = PodReceiptConnection(claims["user_id"], account_id, body.credential_id)
-            service, current = owner_receipt_service(connection, require_access)
+            # The month is added up by fixed rules, so it works without a model.
+            service, current = owner_receipt_service(
+                connection, require_access, uses_model=operation != "month"
+            )
             await current()
             if operation == "scan":
                 if _SCANS.locked():
@@ -326,6 +351,17 @@ async def receipt_read(
                                 for item in body.owner_merchant_overrides
                             ],
                         )
+                    elif since is not None:
+                        result = await receipts_since(
+                            service,
+                            user_id=claims["user_id"],
+                            account_id=account_id,
+                            mailbox=connection.current().gmail_mailbox_id,
+                            since=since,
+                            before=before,
+                            require_access=current,
+                        )
+                        result = await asyncio.to_thread(sealed_month, result, connection)
                     elif operation in {"notice", "notice-source"}:
                         notices = GmailReceiptNoticeService(
                             live=service, runner=partial(_run_notice_gene, model=service._model)
@@ -358,6 +394,11 @@ async def receipt_read(
                         result = await service.detail(
                             user_id=claims["user_id"],
                             source_id=body.source_id,
+                            **(
+                                {"invoice_index": body.invoice_index}
+                                if body.invoice_index is not None
+                                else {}
+                            ),
                             consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label, not a credential
                             require_access=current,
                         )
@@ -403,7 +444,7 @@ class MailStateWrite(MailStateRead):
 @router.post("/{account_id}/state/{state}/{operation}")
 async def private_mail_state(
     account_id: str,
-    state: Literal["tracking", "topics", "receipt_prefs"],
+    state: Literal["tracking", "topics", "receipt_prefs", "receipt_answers"],
     operation: Literal["read", "write"],
     request: Request,
     authorization: str | None = Header(default=None),

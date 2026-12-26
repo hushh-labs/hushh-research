@@ -34,13 +34,13 @@ vi.mock("@/lib/services/post-auth-route-service", () => ({ PostAuthRouteService:
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({ PreVaultUserStateService: { syncOnboardingJourney: async () => undefined } }));
 vi.mock("@/lib/services/onboarding-route-cookie", () => ({ isOnboardingFlowActiveCookieEnabled: () => false, setOnboardingFlowActiveCookie: state.noop, setOnboardingRequiredCookie: state.noop }));
 vi.mock("@/lib/capacitor/platform", () => ({ isAndroid: () => false, isWeb: () => true }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: state.toast } }));
-vi.mock("@/lib/morphy-ux/ui", () => ({ Icon: () => null }));
-vi.mock("@/lib/morphy-ux/ui/hushh-mark", () => ({ HushhMark: () => null }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: state.toast } }));
+vi.mock("@hushh/morphy/ui", () => ({ Icon: () => null }));
+vi.mock("@hushh/morphy/ui/hushh-mark", () => ({ HushhMark: () => null }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: state.noop }));
 vi.mock("@/lib/observability/growth", () => ({ resolveGrowthEntrySurface: () => null, resolveGrowthJourneyForPath: () => null, trackGrowthFunnelStepCompleted: state.noop }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: state.noop }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: state.noop }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: state.noop }));
 vi.mock("@/components/onboarding/OnboardingHeroBackground", () => ({ OnboardingHeroBackground: () => null }));
 vi.mock("@/components/app-ui/hushh-loader", () => ({ HushhLoader: () => null }));
 vi.mock("@/components/auth/session-verification-recovery", () => ({ SessionVerificationRecovery: () => null }));

@@ -14,8 +14,8 @@ from typing import Any
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.one_adk.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.one_adk.pod_connector_tools import workspace_unavailable_message
-from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
 logger = logging.getLogger(__name__)
@@ -36,8 +36,20 @@ STATE_SELECTED_DRIVE_SHARE = "temp:one_selected_drive_share"
 STATE_RECEIPT_HANDBACK = "temp:one_receipt_handback_invocation"
 STATE_READ_CALL_REFUSED = "temp:one_read_call_refused_invocation"
 STATE_MAIL_EMPTY_RETRIES = "temp:one_mail_empty_retries"
+# Reads started in this invocation that have not come back empty.
+STATE_OPEN_READS = "temp:one_open_reads"
 STATE_MAIL_DRILLDOWN_USED = "temp:one_mail_drilldown_used"
 STATE_INVOCATION_TOOLS_EXECUTED = "temp:one_invocation_tools_executed"
+# Set when a connector read in this invocation returned ``status == "ok"``. It
+# holds no provider text, only the invocation id, so a later refused read can
+# tell One truthfully that the turn already has results to answer from.
+STATE_READ_RESULTS_RETURNED = "temp:one_read_results_returned_invocation"
+# The read that raised the barrier. Set before it runs, so a call made beside it counts.
+STATE_FIRST_READ = "temp:one_first_read"
+# Set when the Email specialist is admitted, so one turn asks it at most once.
+STATE_MAIL_ASKED = "temp:one_mail_asked_invocation"
+# Set when the Email specialist's own words already answer the whole request.
+STATE_MAIL_ANSWER_FINAL = "temp:one_mail_answer_final_invocation"
 _MAX_EMPTY_MAIL_RETRIES = 2
 _DRIVE_READ_FAILED_ANSWER = (
     "I couldn’t complete a fresh Drive check. Earlier filenames and links in this chat "
@@ -185,7 +197,15 @@ READ_TOOLS = {
     # A probe returns untrusted server text (names, tool descriptions). Nothing
     # after it in the same turn may act on first-party information.
     "probe_private_connector": None,
+    # Browser findings are website text. Nothing after this read in the same
+    # model turn may act on it; the tool also raises the barrier itself.
+    "wait_for_browser_task": None,
 }
+# Text other people wrote inside One. It sets the same barrier as a connector read, but
+# keeps its own chat history rules, so it is not in READ_TOOLS.
+MESSAGE_READ_TOOLS = frozenset(
+    {"list_recent_messages", "read_message_thread", "list_circle_messages"}
+)
 
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
@@ -216,6 +236,7 @@ _SAFE_ACTION_READ_TOOL_NAMES = frozenset(
         "get_last_sos_summary",
         "list_my_public_location_links",
         "get_location_setup_status",
+        "get_my_location_live_summary",
         "list_my_location_shares",
         "list_location_shared_with_me",
         "list_pending_location_requests",
@@ -234,6 +255,7 @@ _SAFE_ACTION_READ_TOOL_NAMES = frozenset(
 _SAFE_FINANCE_MARKET_READ_TOOLS = frozenset(
     {
         "get_market_quotes",
+        "get_market_movers",
         "get_ticker_news",
         "get_cached_stock_verdict",
     }
@@ -263,6 +285,25 @@ def external_read_active(context: Any) -> bool:
     return bool(invocation) and context.state.get(STATE_EXTERNAL_READ) == invocation
 
 
+def _open_reads(context: Any) -> int:
+    record = context.state.get(STATE_OPEN_READS)
+    if isinstance(record, Mapping) and record.get("invocation") == context.invocation_id:
+        return int(record["count"])
+    return 0
+
+
+def _count_read(context: Any) -> None:
+    """Count one more read. Call before dispatch, and before this read sets the barrier."""
+    # A barrier with no counted read was set by someone else, so it counts as one.
+    held = _open_reads(context) or int(external_read_active(context))
+    context.state[STATE_OPEN_READS] = {"invocation": context.invocation_id, "count": held + 1}
+
+
+def _read_results_returned(context: Any) -> bool:
+    invocation = getattr(context, "invocation_id", None)
+    return bool(invocation) and context.state.get(STATE_READ_RESULTS_RETURNED) == invocation
+
+
 def untrusted_external_read_active(context: Any) -> bool:
     """True when untrusted external third-party content was read in this invocation."""
     invocation = getattr(context, "invocation_id", None)
@@ -270,6 +311,30 @@ def untrusted_external_read_active(context: Any) -> bool:
         bool(invocation)
         and context.state.get(STATE_EXTERNAL_READ) == invocation
         and context.state.get(STATE_OWNER_AVAILABILITY_ONLY) != invocation
+    )
+
+
+def owner_typed_turn_untainted(context: Any) -> bool:
+    """True only in the owner's own typed turn before any outside text was read.
+
+    This is the signal that a reversible in-app step (open a screen, switch or
+    start a chat) is the person's request. The invocation was started by the
+    authenticated owner's typed message, and nothing in it has yet returned
+    text the owner did not write: mail, documents, calendar fields, other
+    chats, a connector probe or a receipt hand-back. Voice, scheduled runs and
+    an unidentifiable invocation never qualify, so they keep the tap card.
+    """
+    invocation = getattr(context, "invocation_id", None)
+    if not isinstance(invocation, str) or not invocation:
+        return False
+    state = context.state
+    return bool(
+        state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        and not external_read_active(context)
+        and not calendar_untrusted_read(context)
+        and state.get(STATE_PROBE_UNTRUSTED) != invocation
+        and state.get(STATE_CHAT_INSPECTION) != invocation
+        and state.get(STATE_RECEIPT_HANDBACK) != invocation
     )
 
 
@@ -330,7 +395,7 @@ def _reviewed_mcp_tool(tool: Any) -> bool:
     return type(tool) is _GovernedMcpTool and tool.toolset.authorize_call is review_or_resume_call
 
 
-def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
+def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None = None) -> bool:
     # These exact application-owned functions only prepare owner review.
     # They never execute a provider mutation; confirmation retains its own
     # owner/grant-bound proposal and single-claim provider-write boundary.
@@ -379,6 +444,13 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
         from hushh_mcp.one_adk.agent_tree import open_gmail_email_draft
 
         return tool.func is open_gmail_email_draft
+    if name == "gmail_manage_drafts":
+        from hushh_mcp.agents.email.workspace_tools import gmail_manage_drafts
+
+        if not isinstance(args, dict):
+            return False
+        draft_action = str(args.get("action") or "").strip().lower()
+        return tool.func is gmail_manage_drafts and draft_action in {"create", "update"}
     if name in {"propose_drive_file_share", "propose_drive_file_trash"}:
         from hushh_mcp.one_adk import drive_write_tools
 
@@ -397,6 +469,10 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
         from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
 
         return tool.func is propose_location_action
+    if name in {"propose_send_message", "propose_send_circle_message"}:
+        from hushh_mcp.one_adk import messages_circle_tools
+
+        return tool.func is getattr(messages_circle_tools, name)
     if name == "propose_scheduled_checkpoint_note":
         from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_checkpoint_note
 
@@ -455,6 +531,20 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         return True
 
     name = getattr(tool, "name", None)
+    if name == "discover_workspace_tools":
+        from hushh_mcp.runtime_settings import pod_mode
+
+        if pod_mode():
+            # Only the registered Drive declaration can chain in a Pod. Do not
+            # fall through to the Hub's generic FunctionTool admission.
+            from hushh_mcp.one_adk import workspace_mcp_tools
+
+            return (
+                tool is workspace_mcp_tools.POD_DRIVE_DISCOVERY_TOOL
+                and tool.func is workspace_mcp_tools.discover_workspace_tools
+                and args == {"provider": "drive"}
+            )
+
     if name in _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS:
         from ag_ui_adk.client_proxy_tool import ClientProxyTool
 
@@ -463,6 +553,29 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
 
     if type(tool) is not FunctionTool:
         return False
+    if name == MAIL_TOOL:
+        # "When is my dentist appointment?" looks in Calendar first, and the answer is
+        # often in Mail. Its first ask reads no more than gmail_search_mail below may.
+        from hushh_mcp.one_adk.agent_tree import ask_email_agent
+        from hushh_mcp.one_adk.skill_toolset import ONE_SKILL_TOOL_NAMES
+        from hushh_mcp.one_adk.tool_scoping import LOAD_TOOLS_TOOL_NAME
+
+        own = {f"OTHER:{n}" for n in (LOAD_TOOLS_TOOL_NAME, *ONE_SKILL_TOOL_NAMES)}
+        first = context.state.get(STATE_FIRST_READ)
+        done = context.state.get(STATE_INVOCATION_TOOLS_EXECUTED)
+        seen = (
+            set(done.get("domains") or ())
+            if isinstance(done, Mapping) and done.get("invocation") == invocation
+            else set()  # Asked beside the Calendar look, so nothing has come back yet.
+        )
+        return (
+            tool.func is ask_email_agent
+            and context.state.get(STATE_MAIL_ASKED) != invocation
+            and isinstance(first, Mapping)
+            and first.get("invocation") == invocation
+            and first.get("name") in _CALENDAR_READ_TOOLS
+            and seen - own <= {"CALENDAR"}
+        )
     if name in {
         "calendar_summary",
         "calendar_insights",
@@ -562,9 +675,13 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         operation = str((args or {}).get("operation") or "status").strip().lower()
         return tool.func is manage_connector and operation == "status"
     if name == "search_my_contacts":
-        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+        from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         return tool.func is search_my_contacts
+    if name in MESSAGE_READ_TOOLS:
+        from hushh_mcp.one_adk import messages_circle_tools
+
+        return tool.func is getattr(messages_circle_tools, name)
     return False
 
 
@@ -701,7 +818,9 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
     # the host clock a relative period needs without a declared zone. The proxies
     # work over the device's receipt copy built from Gmail, but their values return
     # only in a later turn, after a closed-schema check, where every tool is refused
-    # (receipt_result_turn_is_read_only) and tool calling is NONE. The clock writes
+    # (receipt_result_turn_is_read_only) and tool calling is NONE. Private chat's
+    # NativeReceiptTool gets the same closed values back inside this turn, under the
+    # same refusal and tool mode for the step that sees them. The clock writes
     # only this invocation's host clock receipt. before_receipt_tool still checks each
     # receipt call against its closed request contract.
     invocation = getattr(context, "invocation_id", None)
@@ -715,9 +834,10 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
         return type(tool) is FunctionTool and tool.func is get_current_time
     from ag_ui_adk.client_proxy_tool import ClientProxyTool
 
+    from hushh_mcp.one_adk.native_receipt_context import NativeReceiptTool
     from hushh_mcp.one_adk.receipt_client_tools import RECEIPT_TOOL_NAMES
 
-    return type(tool) is ClientProxyTool and tool.name in RECEIPT_TOOL_NAMES
+    return type(tool) in {ClientProxyTool, NativeReceiptTool} and tool.name in RECEIPT_TOOL_NAMES
 
 
 def pod_mode_admits_read(context: Any) -> bool:
@@ -734,10 +854,15 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         scheduled_finish_tool,
     )
     from hushh_mcp.one_adk.skill_toolset import is_one_skill_tool
+    from hushh_mcp.one_adk.tool_scoping import LOAD_TOOLS_TOOL_NAME
 
     if scheduled_finish_tool(tool, tool_context):
         return None
-    if is_one_skill_tool(tool) or is_morphy_a2ui_presenter_tool(tool):
+    if (
+        is_one_skill_tool(tool)
+        or is_morphy_a2ui_presenter_tool(tool)
+        or getattr(tool, "name", "") == LOAD_TOOLS_TOOL_NAME
+    ):
         invocation = getattr(tool_context, "invocation_id", None)
         if invocation and tool_context.state.get(STATE_PROBE_UNTRUSTED) == invocation:
             return {
@@ -763,6 +888,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             )
         ):
             return {"status": "blocked", "reason": "invocation_required"}
+        _count_read(tool_context)
         tool_context.state[STATE_EXTERNAL_READ] = invocation
         tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
         return None
@@ -780,6 +906,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "consumed": True,
             }
+            _count_read(tool_context)
             return None
         if (
             _mail_ordinal_drilldown_tool(tool, args, tool_context)
@@ -790,6 +917,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": _mail_drilldown_count(tool_context) + 1,
             }
+            _count_read(tool_context)
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
         surface_admitted = tool_context.state.get(
@@ -813,17 +941,20 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": count + 1,
             }
+            _count_read(tool_context)
             if getattr(tool, "name", "") in {"list_chats", "search_chats"}:
                 tool_context.state[STATE_CHAT_INSPECTION] = tool_context.invocation_id
                 tool_context.state[STATE_CHAT_TARGETS] = []
             if getattr(tool, "name", "") not in _OWNER_AVAILABILITY_READ_TOOLS:
                 tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
+            if tool.name == MAIL_TOOL:
+                tool_context.state[STATE_MAIL_ASKED] = tool_context.invocation_id
             return None
         if (
             (
                 (
                     (
-                        _reviewable_draft_tool(tool, tool_context)
+                        _reviewable_draft_tool(tool, tool_context, args)
                         or _reviewable_scheduled_mailbox_tool(tool, args, tool_context)
                     )
                     and tool_context.state.get(STATE_PROBE_UNTRUSTED) != tool_context.invocation_id
@@ -841,6 +972,22 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             return None
         # Never claim a read ran (a receipts hand-back reads no mail) and never point
         # at other tools: after a real read, untrusted provider text is in context.
+        if getattr(tool, "name", "") in READ_TOOLS and _read_results_returned(tool_context):
+            # A repeat read after this turn's read returned results is not an
+            # outage. "Blocked ... did not reach the provider" read as one, and
+            # One told the owner mail was unavailable after showing 12 messages
+            # (UAT QA 2026-12-18). The typed flag says the results are there.
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "resultsReady": True,
+                "message": (
+                    "This chat turn already returned results from an earlier read, and "
+                    "that read worked. Answer the owner from those results now. Do not say "
+                    "the service is unavailable, blocked or failed. This repeat call was "
+                    "not sent."
+                ),
+            }
         return {
             "status": "blocked",
             "reason": "connector_read_complete",
@@ -850,13 +997,13 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             ),
         }
     if (
-        getattr(tool, "name", "") in READ_TOOLS
+        (getattr(tool, "name", "") in READ_TOOLS or getattr(tool, "name", "") in MESSAGE_READ_TOOLS)
         and (
             tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
             or admitted_scheduled_surface(tool_context)
         )
         and (
-            READ_TOOLS[tool.name] is None
+            READ_TOOLS.get(tool.name) is None
             or pod_mode_admits_read(tool_context)
             or connector_feature_enabled(READ_TOOLS[tool.name], str(tool_context.user_id or ""))
         )
@@ -881,9 +1028,13 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 if retried
                 else "Nothing was read. Call this tool again with the owner's request.",
             }
+        _count_read(tool_context)
         # Set before any await/dispatch so parallel tool calls cannot race the
         # receipt of retrieved text into a second action.
         tool_context.state[STATE_EXTERNAL_READ] = invocation
+        tool_context.state[STATE_FIRST_READ] = {"invocation": invocation, "name": tool.name}
+        if tool.name == MAIL_TOOL:
+            tool_context.state[STATE_MAIL_ASKED] = invocation
         if tool.name in _OWNER_AVAILABILITY_READ_TOOLS:
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = invocation
         else:
@@ -910,6 +1061,12 @@ def _missing_required_argument(tool: Any, args: dict) -> bool:
     return any(value is None or (isinstance(value, str) and not value.strip()) for value in values)
 
 
+def _holds_past_addresses(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return bool(value.get("past_addresses")) or any(map(_holds_past_addresses, value.values()))
+    return isinstance(value, (list, tuple)) and any(map(_holds_past_addresses, value))
+
+
 def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
     """Remember an Email receipts hand-back or executed connector connection/read outcomes.
 
@@ -918,18 +1075,45 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
     """
     if not isinstance(tool_response, Mapping):
         return None
+    invocation = getattr(tool_context, "invocation_id", None)
+    if invocation and _holds_past_addresses(tool_response):
+        # Whoever wrote an old invitation or email chose the names One is about to read, so
+        # what One does next in this turn has the limits of any mailbox read.
+        # Counted, so an empty mail search running beside it cannot lift the barrier.
+        _count_read(tool_context)
+        tool_context.state[STATE_EXTERNAL_READ] = invocation
+        tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
     safe_args = args if isinstance(args, Mapping) else {}
     name = getattr(tool, "name", "")
+    if name == "send_a2ui_json_to_client":
+        from hushh_mcp.one_adk.morphy_a2ui_toolset import STATE_A2UI_SIDECAR_OUTCOMES
+
+        a2ui_status = str(tool_response.get("status") or "error")
+        call_id = getattr(tool_context, "function_call_id", None)
+        if isinstance(call_id, str) and call_id:
+            existing = tool_context.state.get(STATE_A2UI_SIDECAR_OUTCOMES)
+            outcomes = dict(existing) if isinstance(existing, Mapping) else {}
+            outcomes[call_id] = a2ui_status
+            tool_context.state[STATE_A2UI_SIDECAR_OUTCOMES] = outcomes
+        if a2ui_status != "card_offered":
+            actions = getattr(tool_context, "actions", None)
+            if actions is not None:
+                actions.skip_summarization = False
+        return None
     if (
         name in DIRECT_MAIL_READ_TOOLS
         and isinstance(tool_response, dict)
         and tool_response.get("status") == "no_match"
         and external_read_active(tool_context)
     ):
-        # Zero external content entered the model context, so the turn is still
-        # untainted: clear the read barrier up to _MAX_EMPTY_MAIL_RETRIES times
+        # This read returned nothing. Only when every read in this turn came back empty is the
+        # turn still untainted: then clear the read barrier up to _MAX_EMPTY_MAIL_RETRIES times
         # so One can broaden its Gmail query and retry automatically.
         invocation = getattr(tool_context, "invocation_id", None)
+        still_open = max(_open_reads(tool_context) - 1, 0)
+        tool_context.state[STATE_OPEN_READS] = {"invocation": invocation, "count": still_open}
+        if still_open:
+            return
         tracker = tool_context.state.get(STATE_MAIL_EMPTY_RETRIES)
         count = (
             int(tracker.get("count", 0))
@@ -952,6 +1136,10 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         # The Email specialist read no mail and handed receipts back to One. Never
         # clear the barrier: a reviewed MCP read in this batch writes the same marker.
         tool_context.state[STATE_RECEIPT_HANDBACK] = tool_context.invocation_id
+        # One is told to use its receipt functions next, so show them on that step.
+        from hushh_mcp.one_adk.tool_scoping import join_tool_families
+
+        join_tool_families(tool_context.state, ["receipts"])
         return
     invocation = getattr(tool_context, "invocation_id", None)
     if (
@@ -962,6 +1150,8 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         or tool_response.get("reason") in {"connector_read_complete", "missing_argument"}
     ):
         return
+    if name in READ_TOOLS and tool_response.get("status") == "ok":
+        tool_context.state[STATE_READ_RESULTS_RETURNED] = invocation
     if name in {"list_chats", "search_chats"} and tool_response.get("source") == "pod_chat_history":
         rows = tool_response.get("chats") or tool_response.get("matches") or []
         tool_context.state[STATE_CHAT_TARGETS] = [
@@ -1117,10 +1307,37 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         }
 
 
+def _finished_mail_answer(llm_request: Any) -> str:
+    """The Email specialist's text, when its result is the last thing One was given."""
+    contents = getattr(llm_request, "contents", None) or []
+    replies = [
+        part.function_response
+        for part in (contents[-1].parts or [] if contents else [])
+        if part.function_response
+    ]
+    if len(replies) != 1 or replies[0].name != MAIL_TOOL:
+        return ""
+    return str((replies[0].response or {}).get("text") or "").strip()
+
+
 def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmResponse | None:
 
     invocation = getattr(callback_context, "invocation_id", None)
     state = getattr(callback_context, "state", {})
+    if invocation and state.get(STATE_MAIL_ANSWER_FINAL) == invocation:
+        from hushh_mcp.one_adk.queued_input import current_run, registry
+
+        answer = _finished_mail_answer(llm_request)
+        run = current_run()
+        # After a Stop the usual step runs instead, and says so.
+        if answer and not (
+            run and registry.stop_requested(run.owner_id, run.conversation_id, run.run_id)
+        ):
+            # Another model call would only add seconds and reword the evidence.
+            return LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text=answer)]),
+                turn_complete=True,
+            )
     boundary_hits: list[tuple[str, str, dict[str, str], str]] = [
         (
             "Drive",

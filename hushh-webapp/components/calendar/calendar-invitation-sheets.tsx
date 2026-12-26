@@ -5,8 +5,8 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+} from "@hushh/morphy/ui/searchable-combobox";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
@@ -21,7 +21,7 @@ import styles from "./calendar-invitations-board.module.css";
 /** One modal frame for every Invitations sheet, so each reads the same and closes the same way. */
 export function Sheet({ title, onClose, busy, footer, wide, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; /** A sheet that holds a whole day beside its form: up to 72rem on a wide screen, the same frame on a phone. */ wide?: boolean; children: ReactNode }) {
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-connect-type-scale="page" srDescription={title}
+    <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" srDescription={title}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle className={styles.sheetTitle}>{title}</DialogTitle>
       <div className={styles.sheetBody}>{children}</div>
@@ -118,7 +118,7 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, ma
   const [body, setBody] = useState(draft.body);
   return <Sheet title="Review your reply" onClose={onClose} busy={busy}
     footer={<>
-      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>
+      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>}
       <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
     </>}>
     <dl className={styles.envelope}>
@@ -126,13 +126,12 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, ma
       <div><dt>To</dt><dd>{draft.recipient}</dd></div>
       <div><dt>Subject</dt><dd>{draft.subject}</dd></div>
     </dl>
-    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (body.trim()) onSend(body); }}>
+    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (!busy && !mailBlocked && body.trim()) onSend(body); }}>
       <label htmlFor={field}>Message</label>
       <textarea id={field} name="message" rows={8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
-      <p className={styles.hint}>{offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
+      <p className={styles.hint}>{mailBlocked ? "Copy this message to share it yourself." : offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
     </form>
-    <Notice text={notice} />
-    {mailBlocked ? <CopyMessage text={body} /> : null}
+    {mailBlocked ? <><p role="status" className={styles.hint}>{notice}</p><CopyMessage text={body} /></> : <Notice text={notice} />}
   </Sheet>;
 }
 
@@ -175,7 +174,7 @@ export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismis
     <div className={styles.paper}>
       <Stamp text="Original email" />
       <h3>{meeting.subject || meeting.request.title}</h3>
-      <p>{senderName(meeting.sender)} · {dayLabel(start, zone)} · {clockLabel(start, zone)}</p>
+      <p>{meeting.sender ? senderName(meeting.sender) + " · " : ""}{dayLabel(start, zone)} · {clockLabel(start, zone)}</p>
     </div>
     {meeting.request.source_excerpt ? <blockquote className={styles.quote}>{meeting.request.source_excerpt}</blockquote> : null}
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (minutes) onAdd(Number(minutes)); }}>

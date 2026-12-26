@@ -15,6 +15,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
+from hushh_mcp.services import pod_memory_document
 from hushh_mcp.services.pod_commit_log import (
     GcsObjectStore,
     LocalObjectStore,
@@ -94,6 +95,7 @@ async def test_the_key_goes_first_and_every_chained_object_follows(store):
         MCP_OBJECT,
     )
     from hushh_mcp.services.pod_mail_sync_state import LEDGER_KEY as MAIL_SYNC
+    from hushh_mcp.services.pod_mail_sync_state import READINGS_KEY
     from hushh_mcp.services.pod_recovery_projection import KEY as OWNER_PROJECTION
     from hushh_mcp.services.pod_recovery_projection import LEGACY_KEY
 
@@ -105,10 +107,14 @@ async def test_the_key_goes_first_and_every_chained_object_follows(store):
     )
     prior_mcp = await store.put_if_generation(MCP_OBJECT, b"sealed-mcp-fixture", ABSENT)
     recorded = _Recording(store)
+    # A fresh start counts deletions from zero, so nothing newer may stay in memory.
+    fence = pod_memory_document.MemoryDeletionFence(OWNER, "owner-1", epoch=9)
+    pod_memory_document._cache_deletion_fence(fence)
     counts = await crypto_erase(
         store=recorded, owner_id=OWNER, attempt_id=ATTEMPT, wrapped_key_object=WRAPPED,
         open_fenced_log=_fencer(log),
     )  # fmt: skip
+    assert pod_memory_document.get_cached_deletion_fence(owner_user_id="owner-1") is None
     assert recorded.deleted[0] == WRAPPED
     records = [key for key in recorded.deleted if key.startswith("records/")]
     assert len(records) == 3 and counts["records"] == 3
@@ -116,6 +122,7 @@ async def test_the_key_goes_first_and_every_chained_object_follows(store):
     assert await store.get(LEGACY_KEY) == ERASED_PROJECTION
     # Saved Mail conversations are closed with the rest, so a late writer cannot restore them.
     assert await store.get(MAIL_SYNC) == ERASED_PROJECTION
+    assert await store.get(READINGS_KEY) == ERASED_PROJECTION
     assert OWNER_PROJECTION not in recorded.deleted
     assert await store.get(OWNER_PROJECTION) == ERASED_PROJECTION
     assert counts["deleted"] + counts["alreadyAbsent"] == len(recorded.deleted)

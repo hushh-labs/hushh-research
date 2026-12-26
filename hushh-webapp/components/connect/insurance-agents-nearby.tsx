@@ -18,8 +18,8 @@ import {
   QuietBlock,
 } from "@/components/connect/nearby-directory-ui";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import {
   INSURANCE_AGENT_PAGE_SIZE,
@@ -219,6 +219,7 @@ export function InsuranceAgentsNearby({
           <span data-connect-role="description" className="text-muted-foreground">Within</span>
           <div className="min-w-0 flex-1 md:w-64">
       <SegmentedTabs
+        variant="compact"
         value={String(radiusMi)}
         onValueChange={(value) => setRadiusMi(Number(value))}
         options={RADIUS_OPTIONS}
@@ -228,14 +229,12 @@ export function InsuranceAgentsNearby({
         </div>
       </div>
 
-      {!error && cards.length > 0 ? (
-        <NearbyDirectorySearch
+      <NearbyDirectorySearch
           value={query}
           onChange={setQuery}
           placeholder="Search agencies"
           testId="insurance-agents-search"
         />
-      ) : null}
 
       {error && !blockingLoading ? (
         // Same reasoning as the advisers directory: keep the ZIP box reachable

@@ -43,6 +43,29 @@ describe("connected Calendar transport authority", () => {
     expect(apiFetch).toHaveBeenCalledTimes(2);
   });
 
+  it("cancels a rejected review on the server and says so only when it really expired", async () => {
+    const cancel = () => GoogleCalendarService.cancelProposal({
+      vaultOwnerToken: "vault-owner", userId: "owner", proposalId: "gcal_reviewed",
+    });
+    apiFetch.mockResolvedValueOnce(Response.json({ proposal_id: "gcal_reviewed", status: "expired" }));
+    await expect(cancel()).resolves.toBeUndefined();
+    expect(apiFetch.mock.calls[0][0]).toBe("/api/one/calendar/proposals/gcal_reviewed");
+    expect(apiFetch.mock.calls[0][1].method).toBe("DELETE");
+    apiFetch.mockResolvedValueOnce(Response.json({ status: "executed" }));
+    await expect(cancel()).rejects.toThrow("already went ahead");
+    // Being saved is not the same as done, and a review that is gone never "went ahead".
+    apiFetch.mockResolvedValueOnce(Response.json({ status: "executing" }));
+    await expect(cancel()).rejects.toThrow("being saved right now");
+    for (const status of ["unknown", "failed"]) {
+      apiFetch.mockResolvedValueOnce(Response.json({ status }));
+      await expect(cancel()).rejects.toThrow("no longer open");
+    }
+    apiFetch.mockResolvedValueOnce(Response.json({}));
+    await expect(cancel()).rejects.toThrow("may still be open");
+    apiFetch.mockResolvedValueOnce(new Response("{}", { status: 503 }));
+    await expect(cancel()).rejects.toThrow();
+  });
+
   it("confirms a versioned Calendar review with the displayed screen contract", async () => {
     await GoogleCalendarService.executeProposal({
       vaultOwnerToken: "vault-owner", userId: "owner", proposalId: "gcal_reviewed",

@@ -13,13 +13,27 @@ from unittest.mock import patch
 
 import pytest
 
-import api.routes.kai.market_insights as mi_mod
+import api.routes.finance.market_insights as mi_mod
+
+_REAL_SLEEP = asyncio.sleep
 
 
-async def _instant_sleep(_seconds: float) -> None:
-    """Yield once without actually waiting, to avoid real delays in tests."""
-    # Use the real coroutine form to avoid recursion when asyncio.sleep is patched
-    return None
+async def _instant_sleep(*_args, **_kwargs) -> None:
+    """Yield to the event loop without waiting.
+
+    A no-op that never yields lets the loop spin without returning control,
+    so ``wait_for``'s timeout can never fire and the test hangs forever.
+    """
+    await _REAL_SLEEP(0)
+
+
+def _market_open_patches():
+    # The loop only refreshes during US market hours (a5b19e7c92). Pin the
+    # market open so the test is deterministic at any wall-clock time.
+    return (
+        patch.object(mi_mod, "_us_market_is_open", return_value=True),
+        patch.object(mi_mod, "seconds_until_us_market_open", return_value=0.0),
+    )
 
 
 @pytest.mark.asyncio
@@ -34,16 +48,15 @@ async def test_loop_continues_after_refresh_exception() -> None:
             raise RuntimeError("simulated DB timeout")
         raise asyncio.CancelledError
 
+    market_open, until_open = _market_open_patches()
     with (
         patch.object(mi_mod, "_run_refresh_with_advisory_lock", side_effect=_flaky_refresh),
         patch.object(mi_mod, "_market_refresh_interval_seconds", return_value=0.001),
-        patch("api.routes.kai.market_insights.asyncio") as mock_asyncio,
+        market_open,
+        until_open,
+        patch("api.routes.finance.market_insights.asyncio") as mock_asyncio,
     ):
-        # Make asyncio.sleep a no-op coroutine
-        async def _noop(*_a, **_kw):
-            return None
-
-        mock_asyncio.sleep = _noop
+        mock_asyncio.sleep = _instant_sleep
         mock_asyncio.CancelledError = asyncio.CancelledError
 
         task = asyncio.create_task(_market_refresh_loop())
@@ -74,18 +87,17 @@ async def test_loop_keeps_running_after_multiple_failures() -> None:
             raise ConnectionError("simulated connection error")
         raise asyncio.CancelledError
 
+    market_open, until_open = _market_open_patches()
     with (
         patch.object(
             mi_mod, "_run_refresh_with_advisory_lock", side_effect=_multi_fail_then_cancel
         ),
         patch.object(mi_mod, "_market_refresh_interval_seconds", return_value=0.001),
-        patch("api.routes.kai.market_insights.asyncio") as mock_asyncio,
+        market_open,
+        until_open,
+        patch("api.routes.finance.market_insights.asyncio") as mock_asyncio,
     ):
-
-        async def _noop(*_a, **_kw):
-            return None
-
-        mock_asyncio.sleep = _noop
+        mock_asyncio.sleep = _instant_sleep
         mock_asyncio.CancelledError = asyncio.CancelledError
 
         task = asyncio.create_task(_market_refresh_loop())

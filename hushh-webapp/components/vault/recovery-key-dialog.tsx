@@ -11,11 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/lib/morphy-ux/morphy';
+import { Button } from '@hushh/morphy/ui/morphy';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Copy, Check, Download, AlertTriangle } from '@/components/icons';
 import { downloadTextFile } from '@/lib/utils/native-download';
-import { Icon } from '@/lib/morphy-ux/ui';
+import { Icon } from '@hushh/morphy/ui';
 import { copyToClipboard } from '@/lib/utils/clipboard';
 
 interface RecoveryKeyDialogProps {

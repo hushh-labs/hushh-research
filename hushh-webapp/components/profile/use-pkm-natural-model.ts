@@ -19,7 +19,7 @@ import {
   clearAgentPkmContext,
   type AgentPkmPreviewCard,
 } from "@/lib/agent/agent-pkm-memory";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { trackEvent } from "@/lib/observability/client";
@@ -70,6 +70,8 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { useReviewerPkmProof } from "@/lib/testing/use-reviewer-pkm-proof";
 import { useVault } from "@/lib/vault/vault-context";
 
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { downloadMemoryMarkdown } from "@/lib/pkm/memory-pages";
 import { useSoulMemoryModel } from "./use-soul-memory-model";
 import {
   snapshotVaultSessionEpoch,
@@ -98,9 +100,6 @@ const EMPTY_DOMAIN_DETAIL: DomainDetailState = {
   loading: false,
   error: false,
 };
-
-/** The Recently learned route lists this many; the home shows one row into it. */
-const RECENT_MEMORIES_LIMIT = 50;
 
 // Capture operations are intentionally process-local. They retain only an
 // owner/operation identity, never source text, keys, or decrypted values. A
@@ -144,7 +143,7 @@ function describeUnresolvedCapture(
 
 export type PkmNaturalModelOptions = {
   refreshToken?: number;
-  view?: "home" | "recent" | "location" | "location-detail";
+  view?: "home" | "location" | "location-detail";
   locationMemoryId?: string | null;
 };
 
@@ -470,7 +469,7 @@ export function usePkmNaturalModel({
     setSelectedDomainKey,
   ]);
   useBackLayer(
-    view === "recent" ? ROUTES.PKM_RECENT : ROUTES.PKM,
+    ROUTES.PKM,
     locationView || !isVaultUnlocked || !applicationOwnerId
       ? 0
       : (localDomainKey ? 1 : 0) +
@@ -543,10 +542,10 @@ export function usePkmNaturalModel({
   const exportError = currentExport?.error ?? null;
 
   /**
-   * Hand the owner everything One remembers about them, as a file they keep.
+   * Hand the owner their long-term memory as one readable memory.md.
    *
-   * Only possible while the vault is unlocked: the readable half is decrypted in
-   * this browser, because the backend holds ciphertext and no key.
+   * Only possible while the vault is unlocked: the file is decrypted on this
+   * device, because the backend holds ciphertext and no key.
    */
   const handleExportMemory = useCallback(async () => {
     if (!applicationOwnerId || !vaultKey || !vaultOwnerToken || exportBusy) return;
@@ -564,6 +563,21 @@ export function usePkmNaturalModel({
       error: null,
     });
     try {
+      if ((await resolveMemoryFormat(applicationOwnerId)) === "v2") {
+        const file = await downloadMemoryMarkdown({
+          userId: applicationOwnerId, vaultKey, vaultOwnerToken, isCurrent: isEffectCurrent,
+        });
+        if (!isEffectCurrent()) return;
+        if (file.saved) attempt.settled("returned");
+        trackMemoryOutcome(operationOwnerId, "export_saved", file.saved ? "success" : "expected_error");
+        setExportState({
+          session: memoryReadSession, busy: false, error: null,
+          status: file.saved
+            ? `Saved ${file.filename}. It holds your whole memory.`
+            : "Nothing was saved. You can try again whenever you like.",
+        });
+        return;
+      }
       const result = await PkmExportService.downloadMemoryExport({
         userId: applicationOwnerId,
         vaultKey,
@@ -586,10 +600,10 @@ export function usePkmNaturalModel({
         busy: false,
         error: null,
         status: result.saved
-          ? `Saved ${result.filename}. It holds ${result.domainCount} ${
-              result.domainCount === 1 ? "area" : "areas"
-            } of what One remembers.${result.backupIncluded === false ? " The encrypted backup could not be included." : ""}`
-          : "Nothing was saved. You can try again whenever you like.",
+          ? `Saved ${result.filename}.`
+          : result.empty
+            ? "Nothing is saved in your memory yet."
+            : "Nothing was saved. You can try again whenever you like.",
       });
     } catch (error) {
       if (!isEffectCurrent()) return;
@@ -945,7 +959,7 @@ export function usePkmNaturalModel({
   // Only ever browse cards whose domain a consumer is allowed to see. This is a
   // second guard behind buildPkmMemorySnapshot: reserved domains (runtime
   // secrets, KYC) and domains a backend marks not consumer-visible must never
-  // reach Recently learned, categories, search, or a detail view.
+  // reach categories, search, or a detail view.
   const browsableCards = useMemo(() => {
     const allowed = new Set(visibleMetadataDomains.map((domain) => domain.key));
     return memoryCards.filter((card) => allowed.has(card.domain));
@@ -1303,7 +1317,7 @@ export function usePkmNaturalModel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCard?.id, memoryReadSession]);
 
-  // A memory opened straight from search or "Recently learned" has no selected
+  // A memory opened straight from search has no selected
   // category, so its domain manifest — the source of the per-scope share bundle
   // and the manifest version the backend checks — is loaded here on demand.
   useEffect(() => {
@@ -2062,7 +2076,6 @@ export function usePkmNaturalModel({
           .includes(trimmedQuery.toLowerCase()),
       )
     : categories;
-  const recentMemories = browsableCards.slice(0, RECENT_MEMORIES_LIMIT);
 
   function openMemory(card: PkmMemoryCard) {
     if (card.domain === "location") {
@@ -2220,7 +2233,6 @@ export function usePkmNaturalModel({
     trimmedQuery,
     searchResults,
     matchedCategories,
-    recentMemories,
     openMemory,
     canOpen,
     signedIn,

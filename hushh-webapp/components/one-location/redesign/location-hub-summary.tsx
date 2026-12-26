@@ -1,7 +1,8 @@
 "use client";
 
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { ConnectTypeScale } from "@/lib/morphy-ux/ui/connect-type-scale";
+import { MapPin } from "@/components/icons";
+import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { RowLabel } from "@/components/app-ui/typography";
@@ -23,10 +24,17 @@ type LocationHeaderViewModel = Pick<LocationHubViewModel,
  */
 const LOCATION_HEADER_STATUS_ID = "one-location-header-status";
 
-export function LocationRequestDurationHeader() {
+export function LocationRequestDurationHeader({
+  description,
+}: {
+  description?: string;
+} = {}) {
   return (
-    <div className="location-request-duration-header">
-      <TaskFlowHeader eyebrow="Step 2 of 2" title="Request Access Duration" />
+    <div className="location-request-duration-header [&_.ui-text-eyebrow]:!text-[14px] [&_.ui-text-eyebrow]:!font-medium [&_.ui-text-eyebrow]:!normal-case [&_.ui-text-eyebrow]:!tracking-normal [&_.ui-text-eyebrow]:!text-[color:var(--app-secondary-label)]">
+      <TaskFlowHeader
+        title="How long should they share?"
+        description={description}
+      />
     </div>
   );
 }
@@ -116,7 +124,13 @@ export function LocationHeaderActions({ vm }: { vm: LocationHeaderViewModel }) {
 const LOCATION_INTERACTIVE_SURFACE =
   "bg-[color:var(--app-primary-surface)] ring-1 ring-inset ring-[color:var(--app-separator)]";
 
-export function LocationPrimaryShareCard({ onClick }: { onClick: () => void }) {
+export function LocationPrimaryShareCard({
+  onClick,
+  locationAddress,
+}: {
+  onClick: () => void;
+  locationAddress?: string | null;
+}) {
   return (
     <section aria-label="Share location" data-testid="one-location-now-primary">
       <div
@@ -134,9 +148,15 @@ export function LocationPrimaryShareCard({ onClick }: { onClick: () => void }) {
             <RowLabel as="span" className="block">
               You&apos;re not sharing
             </RowLabel>
-            <span data-location-share-description="" className="ui-text-row-description mt-0.5 block text-[color:var(--app-secondary-label)]">
-              Choose a Circle or contact.
-            </span>
+            {locationAddress ? (
+              <span
+                data-testid="one-location-now-current-address"
+                className="mt-1 inline-flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+              >
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
+                <span className="min-w-0 truncate">{locationAddress}</span>
+              </span>
+            ) : null}
           </span>
         </div>
         <Button

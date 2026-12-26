@@ -49,7 +49,7 @@ export interface GmailStatusSummary {
  * `describeGmailReceiptScanProgress`, which carries live counts.
  */
 export const GMAIL_INBOX_SIGNAL_EXPLANATION =
-  "Syncs receipts into a private shopping summary.";
+  "Shows what needs you, what is coming up and what you are waiting on.";
 
 export function describeGmailReceiptScanProgress(params: {
   scanned: number;
@@ -70,7 +70,7 @@ const GMAIL_OAUTH_RETURN_STATUS_KEY = "profile_gmail_oauth_return_status";
 const GMAIL_GENERIC_SYNC_ERROR =
   "Something went wrong while syncing your mail messages. Please try again in a moment.";
 const GMAIL_GENERIC_CONNECTION_ERROR =
-  "We couldn't check your Mail connection right now. Please try again in a moment.";
+  "We couldn't check your Gmail connection right now. Please try again in a moment.";
 const TECHNICAL_ERROR_PATTERNS = [
   "psycopg2",
   "sqlalchemy",
@@ -263,7 +263,7 @@ export function sanitizeGmailUserMessage(
   const fallback = options?.fallback || GMAIL_GENERIC_SYNC_ERROR;
   const authFallback =
     options?.authFallback ||
-    "Reconnect Mail to continue syncing your receipts.";
+    "Reconnect Gmail to keep using it.";
   const raw =
     typeof value === "string"
       ? value
@@ -330,7 +330,7 @@ export function resolveGmailStatusSummary(options: {
   if (loading && !status && !errorText) {
     return {
       tone: "loading",
-      title: "Checking your Mail connection",
+      title: "Checking your Gmail connection",
       detail: "This should only take a moment.",
       helper: null,
     };
@@ -340,7 +340,7 @@ export function resolveGmailStatusSummary(options: {
     return {
       tone: "neutral",
       title: "Mail isn't available here",
-      detail: "Receipt sync is not enabled for this workspace.",
+      detail: "Mail is not enabled for this workspace.",
       helper: null,
     };
   }
@@ -351,53 +351,18 @@ export function resolveGmailStatusSummary(options: {
   ) {
     return {
       tone: "error",
-      title: "Reconnect Mail",
-      detail: "Refresh access to keep receipts syncing.",
+      title: "Reconnect Gmail",
+      detail: "Refresh access to keep reading your mail.",
       helper: lastUpdated,
-    };
-  }
-
-  if (connected && isBackfillRunning(status)) {
-    return {
-      tone: "success",
-      title: "Loading older receipts",
-      detail: "Recent receipts are ready.",
-      helper: lastUpdated || connectedLabel,
-    };
-  }
-
-  if (connected && (hasActiveSync(status) || isBootstrapRunning(status))) {
-    return {
-      tone: "loading",
-      title: "Syncing receipts",
-      detail: "Fetching your latest purchases…",
-      helper: lastUpdated || connectedLabel,
-    };
-  }
-
-  if (
-    connected &&
-    ((status?.last_sync_status === "failed" &&
-      !hasRecoverableSyncInterruption(status)) ||
-      errorText)
-  ) {
-    return {
-      tone: "error",
-      title: "Sync failed",
-      detail: sanitizeGmailUserMessage(errorText, {
-        fallback: "Please try again in a moment.",
-        authFallback: "Reconnect Mail to continue syncing your receipts.",
-      }),
-      helper: connectedLabel,
     };
   }
 
   if (connected) {
     return {
       tone: "success",
-      title: lastUpdated ? "Receipts are up to date" : "Mail connected",
+      title: "Gmail connected",
       detail: connectedLabel,
-      helper: lastUpdated || "Sync when you want the latest receipts.",
+      helper: null,
     };
   }
 
@@ -407,7 +372,7 @@ export function resolveGmailStatusSummary(options: {
       title: "Couldn't check Mail",
       detail: sanitizeGmailUserMessage(errorText, {
         fallback: GMAIL_GENERIC_CONNECTION_ERROR,
-        authFallback: "Reconnect Mail to continue syncing your receipts.",
+        authFallback: "Reconnect Gmail to keep using it.",
       }),
       helper: null,
     };
@@ -415,7 +380,7 @@ export function resolveGmailStatusSummary(options: {
 
   return {
     tone: "neutral",
-    title: "Mail not connected",
+    title: "Gmail not connected",
     // No "Connect Gmail to start." prefix: the title above already says Gmail
     // is not connected, and the button below says Connect Gmail.
     detail: GMAIL_INBOX_SIGNAL_EXPLANATION,
@@ -432,36 +397,36 @@ function resolveLatestSyncText(status: GmailConnectionStatus | null): string {
   );
 
   if (run?.status === "queued") {
-    return "Syncing your receipts now.";
+    return "Syncing your mail now.";
   }
   if (run?.status === "running") {
-    return "Syncing your receipts now.";
+    return "Syncing your mail now.";
   }
   if (run?.status === "completed") {
-    return lastUpdated || "Your receipts are up to date.";
+    return lastUpdated || "Your mail is up to date.";
   }
   if (run?.status === "failed" && !recoverableInterruption) {
-    return "We couldn't update your receipts.";
+    return "We couldn't update your mail.";
   }
   if (status?.last_sync_status === "failed" && !recoverableInterruption) {
-    return "We couldn't update your receipts.";
+    return "We couldn't update your mail.";
   }
   if (status?.last_sync_at) {
-    return lastUpdated || "Your receipts are up to date.";
+    return lastUpdated || "Your mail is up to date.";
   }
   if (
     isBootstrapRunning(status) ||
     (hasActiveRun(run) && run?.trigger_source === "connect")
   ) {
-    return "We're fetching your recent purchases.";
+    return "We're fetching your recent mail.";
   }
   if (isBackfillRunning(status)) {
-    return "We're fetching older receipts in the background.";
+    return "We're fetching older mail in the background.";
   }
   if (status?.connected && !status.revoked) {
-    return "Ready to sync your receipts.";
+    return "Ready.";
   }
-  return "Connect Mail to start syncing receipts.";
+  return "Connect Gmail to get started.";
 }
 
 export function resolveGmailConnectionPresentation(options: {
@@ -479,7 +444,7 @@ export function resolveGmailConnectionPresentation(options: {
     return {
       state: "loading",
       badgeLabel: "Checking",
-      description: "Checking your Mail connection…",
+      description: "Checking your Gmail connection…",
       latestSyncText: "Loading the latest connection details.",
       latestSyncBadge: null,
       isConnected: false,
@@ -490,7 +455,7 @@ export function resolveGmailConnectionPresentation(options: {
     return {
       state: "connecting",
       badgeLabel: "Connecting",
-      description: "Opening Google so you can connect Mail.",
+      description: "Opening Google so you can connect Gmail.",
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge: status?.latest_run?.status || null,
       isConnected: connected,
@@ -501,7 +466,7 @@ export function resolveGmailConnectionPresentation(options: {
     return {
       state: "connected_backfill_running",
       badgeLabel: "Connected",
-      description: `${resolveGmailConnectedLabel(status)}. We're fetching older receipts in the background.`,
+      description: `${resolveGmailConnectedLabel(status)}. We're fetching older mail in the background.`,
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge:
         status?.latest_run?.status || status?.last_sync_status || "running",
@@ -514,8 +479,8 @@ export function resolveGmailConnectionPresentation(options: {
       state: "syncing",
       badgeLabel: "Syncing",
       description: connected
-        ? `${resolveGmailConnectedLabel(status)}. We're syncing your receipts now.`
-        : "We're syncing your receipts now.",
+        ? `${resolveGmailConnectedLabel(status)}. We're syncing your mail now.`
+        : "We're syncing your mail now.",
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge:
         status?.latest_run?.status || status?.last_sync_status || null,
@@ -540,8 +505,8 @@ export function resolveGmailConnectionPresentation(options: {
   ) {
     return {
       state: "needs_reauthentication",
-      badgeLabel: "Reconnect Mail",
-      description: "Reconnect Mail to continue syncing your receipts.",
+      badgeLabel: "Reconnect Gmail",
+      description: "Reconnect Gmail to keep using it.",
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge:
         status?.latest_run?.status || status?.last_sync_status || null,
@@ -553,7 +518,7 @@ export function resolveGmailConnectionPresentation(options: {
     return {
       state: "connected_initial_scan_running",
       badgeLabel: "Syncing",
-      description: `${resolveGmailConnectedLabel(status)}. We're fetching your recent purchases.`,
+      description: `${resolveGmailConnectedLabel(status)}. We're fetching your recent mail.`,
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge:
         status?.latest_run?.status || status?.last_sync_status || "running",
@@ -566,8 +531,8 @@ export function resolveGmailConnectionPresentation(options: {
       state: "syncing",
       badgeLabel: "Syncing",
       description: connected
-        ? `${resolveGmailConnectedLabel(status)}. We're syncing your receipts now.`
-        : "We're syncing your receipts now.",
+        ? `${resolveGmailConnectedLabel(status)}. We're syncing your mail now.`
+        : "We're syncing your mail now.",
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge:
         status?.latest_run?.status || status?.last_sync_status || null,
@@ -583,7 +548,7 @@ export function resolveGmailConnectionPresentation(options: {
     return {
       state: "sync_failed",
       badgeLabel: "Try again",
-      description: `${resolveGmailConnectedLabel(status)}. We couldn't update your receipts.`,
+      description: `${resolveGmailConnectedLabel(status)}. We couldn't update your mail.`,
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge: status?.latest_run?.status || "failed",
       isConnected: true,
@@ -606,10 +571,10 @@ export function resolveGmailConnectionPresentation(options: {
       state: isAuthErrorText(errorText)
         ? "needs_reauthentication"
         : "sync_failed",
-      badgeLabel: isAuthErrorText(errorText) ? "Reconnect Mail" : "Try again",
+      badgeLabel: isAuthErrorText(errorText) ? "Reconnect Gmail" : "Try again",
       description: isAuthErrorText(errorText)
-        ? "Reconnect Mail to continue syncing your receipts."
-        : "We couldn't check your Mail connection. Please try again in a moment.",
+        ? "Reconnect Gmail to keep using it."
+        : "We couldn't check your Gmail connection. Please try again in a moment.",
       latestSyncText: resolveLatestSyncText(status),
       latestSyncBadge: status?.latest_run?.status || null,
       isConnected: false,
@@ -619,7 +584,7 @@ export function resolveGmailConnectionPresentation(options: {
   return {
     state: "disconnected",
     badgeLabel: "Not connected",
-    description: "Connect Mail to bring in your receipts.",
+    description: "Connect Gmail to see what needs you.",
     latestSyncText: resolveLatestSyncText(status),
     latestSyncBadge: status?.latest_run?.status || null,
     isConnected: false,
@@ -670,8 +635,8 @@ export function resolveGmailSyncFeedback(
         status?.last_sync_error || status?.latest_run?.error_message,
         {
           fallback:
-            "We couldn't update your receipts. Please try again in a moment.",
-          authFallback: "Reconnect Mail to continue syncing your receipts.",
+            "We couldn't update your mail. Please try again in a moment.",
+          authFallback: "Reconnect Gmail to keep using it.",
         },
       ),
     };
@@ -680,7 +645,7 @@ export function resolveGmailSyncFeedback(
   if (hasRecoverableSyncInterruption(status)) {
     return {
       kind: "message",
-      message: "A previous Mail refresh was interrupted. Your saved receipts are still available.",
+      message: "A previous Mail refresh was interrupted. Your saved mail is still available.",
     };
   }
 
@@ -705,13 +670,13 @@ export function resolveGmailSyncFeedback(
     if (isBootstrapRunning(status)) {
       return {
         kind: "message",
-        message: "Mail is scanning recent receipts in the background.",
+        message: "Mail is scanning recent mail in the background.",
       };
     }
     if (isBackfillRunning(status)) {
       return {
         kind: "message",
-        message: "We're fetching older receipts in the background.",
+        message: "We're fetching older mail in the background.",
       };
     }
     if (
@@ -720,18 +685,18 @@ export function resolveGmailSyncFeedback(
     ) {
       return {
         kind: "message",
-        message: "We're still syncing your receipts.",
+        message: "We're still syncing your mail.",
       };
     }
     return {
       kind: "success",
-      message: "Receipts updated.",
+      message: "Mail updated.",
     };
   }
 
   return {
     kind: "message",
-    message: "We're still syncing your receipts.",
+    message: "We're still syncing your mail.",
   };
 }
 

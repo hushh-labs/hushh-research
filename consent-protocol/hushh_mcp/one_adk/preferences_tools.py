@@ -269,6 +269,60 @@ async def set_reasoning_trace(
     }
 
 
+async def set_queue_while_replying(
+    enabled: bool,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Choose whether messages sent while One is replying wait in a queue.
+
+    Off by default: a message sent mid-reply reaches One right away. On: it
+    waits until the reply ends. Applied directly with an Undo receipt.
+    """
+    owner, err = _admit_owner(tool_context)
+    if err is not None or owner is None:
+        return err or {"status": "blocked", "code": "PREFERENCES_AUTH_REQUIRED"}
+    if type(enabled) is not bool:
+        return {
+            "status": "invalid_argument",
+            "code": "QUEUE_WHILE_REPLYING_INVALID",
+            "message": "enabled must be true or false.",
+        }
+    screen_state = _screen_state(tool_context)
+    raw_prev = screen_state.get("queue_while_replying_enabled")
+    previous = bool(raw_prev) if isinstance(raw_prev, bool) else not enabled
+    undo_receipt = {
+        "undoable": True,
+        "preference": "queue_while_replying",
+        "previous_value": previous,
+        "new_value": enabled,
+        "undo_action_id": "preferences.set_queue_while_replying",
+        "undo_slots": {"enabled": previous},
+    }
+    directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": "preferences.set_queue_while_replying",
+            "type": "preferences.set_queue_while_replying",
+            "slots": {"enabled": enabled},
+            "undo": undo_receipt,
+        },
+    }
+    tool_context.state[f"{STATE_PENDING_DIRECTIVE}:pref_queue_while_replying"] = directive
+    return {
+        "status": "ok",
+        "preference": "queue_while_replying",
+        "enabled": enabled,
+        "previous_enabled": previous,
+        "undo_receipt": undo_receipt,
+        "directive": directive,
+        "message": (
+            "Messages you send while I am replying will now wait until I finish."
+            if enabled
+            else "Messages you send while I am replying will now reach me right away."
+        ),
+    }
+
+
 async def check_or_enable_notifications(
     tool_context: ToolContext,
     enable: bool = False,
@@ -350,6 +404,7 @@ PREFERENCES_TOOLS: tuple[Any, ...] = (
     set_accent_color,
     set_agent_name,
     set_reasoning_trace,
+    set_queue_while_replying,
     check_or_enable_notifications,
 )
 
@@ -388,6 +443,7 @@ __all__ = [
     "check_or_enable_notifications",
     "set_accent_color",
     "set_agent_name",
+    "set_queue_while_replying",
     "set_reasoning_trace",
     "set_theme",
 ]

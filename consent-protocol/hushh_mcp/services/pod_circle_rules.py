@@ -111,6 +111,82 @@ def count_fulfillments_last_24h(
     return counts
 
 
+_RECEIPTS_KEPT_PER_OWNER = 100  # receipts_from_records never returns more than this
+
+
+def _receipt_time(payload: Mapping[str, Any]) -> int | None:
+    try:
+        return int(payload.get("recorded_at_ms") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _compact_circle_records(
+    records: tuple[dict[str, Any], ...], *, cutoff_ms: int
+) -> tuple[dict[str, Any], ...]:
+    """Drop records that can no longer change any reader's result.
+
+    Kept: each owner's newest readable rules snapshot (``rules_from_records``),
+    each owner's newest 100 receipts (``receipts_from_records`` caps at 100), and
+    every receipt recorded at or after ``cutoff_ms`` (the 24-hour count). Any
+    receipt this cannot classify is kept, which is always safe.
+    """
+    newest_rules: dict[str, int] = {}
+    receipts_by_owner: dict[str, list[int]] = {}
+    keep: set[int] = set()
+    for index, record in enumerate(records):
+        kind = str((record or {}).get("kind") or "")
+        payload = (record or {}).get("payload") or {}
+        owner = str(payload.get("hushh_id") or "")
+        if kind == CIRCLE_RULES_RECORD_KIND:
+            if isinstance(payload.get("rules"), list):
+                newest_rules[owner] = index
+            continue
+        receipt = payload.get("receipt")
+        recorded = _receipt_time(payload)
+        if not isinstance(receipt, Mapping) or recorded is None or recorded >= cutoff_ms:
+            keep.add(index)
+        if isinstance(receipt, Mapping):
+            receipts_by_owner.setdefault(owner, []).append(index)
+    keep.update(newest_rules.values())
+    for indexes in receipts_by_owner.values():
+        keep.update(indexes[-_RECEIPTS_KEPT_PER_OWNER:])
+    return tuple(record for index, record in enumerate(records) if index in keep)
+
+
+_CircleState = tuple[tuple[dict[str, Any], ...], int]
+
+
+def _advance_circle_state(state: _CircleState, batch: Any) -> _CircleState:
+    cutoff_ms = max(state[1], _now_ms() - _ONE_DAY_MS)
+    return _compact_circle_records((*state[0], *batch), cutoff_ms=cutoff_ms), cutoff_ms
+
+
+async def _circle_records_state(log: Any) -> tuple[_CircleState, int]:
+    from hushh_mcp.services.pod_log_fold import fold_kinds
+
+    return await fold_kinds(
+        log,
+        kinds=frozenset({CIRCLE_RULES_RECORD_KIND, CIRCLE_RECEIPT_RECORD_KIND}),
+        key="circle_records",
+        initial=((), 0),
+        reducer=_advance_circle_state,
+    )
+
+
+async def _circle_records(log: Any, *, window_start_ms: int | None = None) -> Any:
+    """Circle rules and receipts, folded incrementally and cached per log (read-only).
+
+    ``window_start_ms`` is the oldest receipt time the caller will count. If the
+    cache already dropped receipts that old, the full history is read instead, so
+    the answer always equals a full replay.
+    """
+    (records, cutoff_ms), _ = await _circle_records_state(log)
+    if window_start_ms is not None and window_start_ms < cutoff_ms:
+        return await log.replay()
+    return records
+
+
 async def _write_rules_snapshot(
     log: Any, *, hushh_id: str, rules: list[CircleAutoApproveRule], now_ms: int
 ) -> None:
@@ -141,7 +217,7 @@ async def list_circle_rules(
     """Return all active/paused Circle rules plus recent structural receipts."""
     if log is None or not str(hushh_id or "").strip():
         return [], []
-    records = await log.replay()
+    records = await _circle_records(log)
     return (
         rules_from_records(records, hushh_id=hushh_id),
         receipts_from_records(records, hushh_id=hushh_id),
@@ -162,7 +238,7 @@ async def upsert_circle_rule(
             "This pod has no durable encrypted store for Circle rules.",
         )
     ts = now_ms if now_ms is not None else _now_ms()
-    records = await log.replay()
+    records = await _circle_records(log)
     existing = rules_from_records(records, hushh_id=hushh_id)
 
     requested_id = (
@@ -213,7 +289,7 @@ async def toggle_circle_rule(
         )
     clean_id = validate_rule_id(rule_id)
     ts = now_ms if now_ms is not None else _now_ms()
-    records = await log.replay()
+    records = await _circle_records(log)
     existing = rules_from_records(records, hushh_id=hushh_id)
 
     target: CircleAutoApproveRule | None = None
@@ -262,7 +338,7 @@ async def delete_circle_rule(
         )
     clean_id = validate_rule_id(rule_id)
     ts = now_ms if now_ms is not None else _now_ms()
-    records = await log.replay()
+    records = await _circle_records(log)
     existing = rules_from_records(records, hushh_id=hushh_id)
     remaining = [r for r in existing if r.rule_id != clean_id]
     if len(remaining) == len(existing):
@@ -290,7 +366,9 @@ async def evaluate_incoming_circle_request(
     """Evaluate an inbound Circle request against persisted rules & pod lockdown."""
     ts = now_ms if now_ms is not None else _now_ms()
     pod_cfg = await resolve_pod_config(log, hushh_id=hushh_id)
-    records = await log.replay() if log is not None else []
+    records = (
+        await _circle_records(log, window_start_ms=ts - _ONE_DAY_MS) if log is not None else ()
+    )
     rules = rules_from_records(records, hushh_id=hushh_id)
     counts = count_fulfillments_last_24h(records, hushh_id=hushh_id, now_ms=ts)
 

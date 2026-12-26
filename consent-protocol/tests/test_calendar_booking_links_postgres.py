@@ -1,13 +1,16 @@
 """Isolated Calendar link contracts. No live grants or provider traffic."""
 
 import asyncio
+import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import httpx
@@ -27,8 +30,18 @@ from hushh_mcp.services.calendar_availability_rules import (
     EventType,
     candidate_slots,
 )
-from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest, PublicAction
-from hushh_mcp.services.calendar_booking_store import BookingStore
+from hushh_mcp.services.calendar_booking_links import (
+    BookingLinks,
+    OwnerRequest,
+    PublicAction,
+    active,
+    receipt_code,
+)
+from hushh_mcp.services.calendar_booking_store import (
+    SHORT_CODE,
+    BookingStore,
+    open_capability,
+)
 from hushh_mcp.services.google_calendar_booking import event_payload
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 from tests.helpers.isolated_postgres import is_isolated_command_url
@@ -71,7 +84,7 @@ def test_split_override_buffers_notice():
         weekly={0: [{"start": "09:00", "end": "12:00"}, {"start": "14:00", "end": "17:00"}]},
         overrides={"2026-03-10": [], "2026-03-11": [{"start": "10:00", "end": "10:30"}]},
     )
-    e = EventType(before_buffer_minutes=30, after_buffer_minutes=30)
+    e = EventType(before_buffer_minutes=30, after_buffer_minutes=30, minimum_notice_minutes=60)
     start = clock("2026-03-09T08:30")
     result = candidate_slots(
         s,
@@ -105,6 +118,7 @@ class Fake(google.GoogleLinkProvider):
         self.accounts = {
             k: {
                 "grant_generation": "v1",
+                "calendar_list_access": True,
                 "access_level": "manage",
                 "google_email": k + "@private.example",
             }
@@ -116,6 +130,9 @@ class Fake(google.GoogleLinkProvider):
     async def inventory(self, who):
         assert who == owner
         return self.accounts
+
+    async def check_booking_access(self, who, event, grants):
+        await self.verify(who, {"event": event, "grants": grants})
 
     async def busy(self, who, link, start, end):
         await self.verify(who, link)
@@ -145,6 +162,9 @@ async def engine(monkeypatch):
             await conn.execute("CREATE TABLE actor_profiles(user_id text primary key)")
             await conn.execute("INSERT INTO actor_profiles VALUES($1)", owner)
             await conn.execute((Path("db/migrations/492_calendar_booking_links.sql")).read_text())
+            await conn.execute(
+                (Path("db/migrations/496_calendar_booking_short_links.sql")).read_text()
+            )
         service = BookingLinks(BookingStore(pool), Fake())
         monkeypatch.setattr(routes, "BookingLinks", lambda: service)
         yield service
@@ -203,7 +223,9 @@ async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max
         args=args, tool_context=ctx
     )
     assert response["status"] == "success"
-    assert response["event"]["max_uses"] == max_uses
+    assert response["link"]["Uses"] == (
+        "Works for one booking" if max_uses == 1 else "Can be booked more than once"
+    )
     review = await engine.owner(
         owner, OwnerRequest(action="preview", id=response["directive"]["payload"]["reviewId"])
     )
@@ -213,24 +235,233 @@ async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max
     assert event["duration_minutes"] == 30 and event["location_config"]["kind"] == "google_meet"
     assert event["requires_owner_confirmation"] is False
     assert event["max_uses"] == max_uses
-    assert review["schedule_preview"] == AvailabilitySchedule.standard("Asia/Kolkata").model_dump(
-        mode="json"
-    )
+    assert (event["minimum_notice_minutes"], event["booking_window_days"]) == (15, 30)
+    assert (event["before_buffer_minutes"], event["after_buffer_minutes"]) == (0, 0)
+    assert review["schedule_preview"] == AvailabilitySchedule.booking_default(
+        "Asia/Kolkata"
+    ).model_dump(mode="json")
     assert not (await engine.owner(owner, OwnerRequest()))["links"]
     confirmed = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
     assert confirmed["event"]["max_uses"] == max_uses
     assert (await engine.owner(owner, OwnerRequest()))["links"] == [confirmed]
 
 
+@pytest.mark.asyncio
+async def test_new_link_title_follows_its_length_unless_the_owner_named_it(engine):
+    """Chat prose, the review card, the saved link and the guest page all read this one record."""
+    review = await engine.owner(
+        owner, OwnerRequest(action="review", event={"duration_minutes": 45})
+    )
+    assert (review["event"]["title"], review["event"]["duration_minutes"]) == ("45 Min Meeting", 45)
+    named = await engine.owner(
+        owner, OwnerRequest(action="review", event={"duration_minutes": 45, "title": "Intro"})
+    )
+    assert named["event"]["title"] == "Intro"
+    link = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    guest = await engine.page(link["public_token"], "UTC", None)
+    assert (guest["event"]["title"], guest["event"]["duration_minutes"]) == ("45 Min Meeting", 45)
+    # Negative control: editing a saved link keeps its title; only a new link is named from its length.
+    edit = await engine.owner(
+        owner, OwnerRequest(action="review", id=link["id"], event={"duration_minutes": 60})
+    )
+    assert (edit["event"]["title"], edit["event"]["duration_minutes"]) == ("45 Min Meeting", 60)
+
+
+@pytest.mark.asyncio
+async def test_new_links_get_a_short_first_party_address_that_resolves_to_the_same_link(engine):
+    review = await engine.owner(owner, OwnerRequest(action="review", event={}))
+    link = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    code = link["id"]
+    assert SHORT_CODE.fullmatch(code) and link["url"].endswith("/b/" + code)
+    assert len(link["url"].rsplit("/b/", 1)[1]) == 10
+    # The short code and the full capability open the very same link.
+    short = await engine.page(await engine.capability_for(code), "UTC", None)
+    full = await engine.page(link["public_token"], "UTC", None)
+    assert short["event"] == full["event"] and short["slots"] == full["slots"]
+    # Negative controls: a full capability passes through untouched, and an unknown code opens nothing.
+    assert await engine.capability_for(link["public_token"]) == link["public_token"]
+    with pytest.raises(GoogleConnectionError) as unknown:
+        await engine.capability_for("AAAAAAAAAA")
+    assert unknown.value.status_code == 410
+    # Codes are unique across owners, so a code can never open someone else's link.
+    await engine.store.pool.execute("INSERT INTO actor_profiles VALUES($1)", "another-owner")
+    async with engine.store.session("another-owner", write=True) as db:
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await db.put("link", {**link, "revision": "x"})
+    # Pausing and removing the owner's record stops the code resolving.
+    async with engine.store.session(owner, write=True) as db:
+        await db.remove("link", code)
+    with pytest.raises(GoogleConnectionError):
+        await engine.capability_for(code)
+
+
 def test_booking_link_requires_manage_and_selects_writable_account():
-    accounts = {"default": {"access_level": "read"}}
+    accounts = {"default": {"access_level": "read", "calendar_list_access": True}}
     with pytest.raises(GoogleConnectionError) as denied:
         google.resolve(EventType(max_uses=1), accounts)
     assert denied.value.reason_code == "calendar_permission_required"
-    accounts["other"] = {"access_level": "manage"}
+    accounts["other"] = {"access_level": "manage", "calendar_list_access": True}
     resolved = google.resolve(EventType(max_uses=1), accounts)
     assert resolved.destination_account_id == "other"
     assert resolved.max_uses == 1
+
+
+def test_guests_can_book_evenings_and_weekends_by_default():
+    """Unconfigured owners are bookable all day, every day, with 15 minutes notice."""
+    tz = "Asia/Kolkata"
+    schedule = AvailabilitySchedule.booking_default(tz)
+    assert sorted(schedule.weekly) == list(range(7))
+    now = clock("2026-03-14T04:00")  # Saturday 09:30 local
+    result = candidate_slots(schedule, EventType(), now, now + timedelta(days=2), now, [], [], tz)
+    local = [
+        datetime.fromisoformat(x["start_at"]).astimezone(ZoneInfo(tz)) for x in result["slots"]
+    ]
+    saturday = [t for t in local if t.date().isoformat() == "2026-03-14"]
+    sunday = [t for t in local if t.date().isoformat() == "2026-03-15"]
+    assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "23:30"
+    assert sunday[0].strftime("%H:%M") == "00:00" and sunday[-1].strftime("%H:%M") == "23:30"
+    assert any(t.hour < 8 for t in local) and any(t.hour >= 22 for t in local)
+
+
+@pytest.mark.parametrize(
+    "tz", ["UTC", "America/Los_Angeles", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney"]
+)
+def test_a_guest_sees_whole_local_days_in_chronological_order(tz):
+    """The owner's zone never decides a guest's day: each slot is filed under the guest's own date."""
+    schedule = AvailabilitySchedule.booking_default("Europe/London")
+    event = EventType()
+    now = clock("2026-03-01T00:00")
+    start = clock("2026-03-10T00:00")
+    result = candidate_slots(schedule, event, start, start + timedelta(days=3), now, [], [], tz)
+    instants = [datetime.fromisoformat(x["start_at"]) for x in result["slots"]]
+    assert instants == sorted(instants) and len(set(instants)) == len(instants)
+    local = [t.astimezone(ZoneInfo(tz)) for t in instants]
+    assert [t.date().isoformat() for t in local] == [x["date"] for x in result["slots"]]
+    middle = [t for t in local if t.date() == local[len(local) // 2].date()]
+    # A whole local day: it opens at 00:00 and its last slot still ends before the next midnight.
+    assert middle[0].strftime("%H:%M") == "00:00"
+    assert middle[-1] + timedelta(minutes=event.duration_minutes) <= middle[0] + timedelta(days=1)
+
+
+def test_the_whole_day_default_is_one_full_civil_day_even_when_the_clocks_change():
+    """00:00 to 23:59 is stored (older pods reject 24:00) but read as the whole day, 23 or 25 hours long."""
+    for tz, day, hours in [
+        ("UTC", date(2026, 3, 14), 24),
+        ("America/Los_Angeles", date(2026, 3, 8), 23),
+        ("America/Los_Angeles", date(2026, 11, 1), 25),
+    ]:
+        ((opens, closes),) = AvailabilitySchedule.booking_default(tz).ranges(day)
+        assert (closes - opens) == timedelta(hours=hours)
+        assert opens.astimezone(ZoneInfo(tz)).strftime("%H:%M") == "00:00"
+    # Negative control: an owner's own 00:00 to 18:00 is not stretched to the whole day.
+    chosen = AvailabilitySchedule(time_zone="UTC", weekly={0: [{"start": "00:00", "end": "18:00"}]})
+    ((opens, closes),) = chosen.ranges(date(2026, 3, 9))
+    assert closes - opens == timedelta(hours=18)
+
+
+def test_both_default_generations_are_guest_hours_not_the_owners_working_hours():
+    for default in (
+        AvailabilitySchedule.booking_default("Asia/Kolkata"),
+        AvailabilitySchedule.legacy_booking_default("Asia/Kolkata"),
+    ):
+        assert default.is_booking_default()
+    assert not AvailabilitySchedule.standard("Asia/Kolkata").is_booking_default()
+    legacy = json.loads(
+        json.dumps(AvailabilitySchedule.legacy_booking_default("UTC").model_dump(mode="json"))
+    )
+    assert AvailabilitySchedule.is_legacy_booking_default(legacy)
+    legacy["weekly"]["0"] = [{"start": "08:00", "end": "21:00"}]
+    assert not AvailabilitySchedule.is_legacy_booking_default(legacy)
+
+
+@pytest.mark.parametrize(
+    "saved,expected",
+    [
+        (AvailabilitySchedule.standard("Asia/Kolkata"), True),
+        (AvailabilitySchedule.booking_default("Asia/Kolkata"), False),
+        (
+            AvailabilitySchedule(
+                time_zone="Asia/Kolkata",
+                weekly={d: [{"start": "08:00", "end": "18:00"}] for d in range(5)},
+            ),
+            False,
+        ),
+        (
+            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(update={"name": "Clinic"}),
+            False,
+        ),
+        (
+            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(
+                update={"overrides": {datetime(2026, 3, 10).date(): []}}
+            ),
+            False,
+        ),
+    ],
+)
+def test_only_the_first_provisioned_hours_count_as_never_chosen(saved, expected):
+    # Stored rows are JSON: weekday keys come back as strings.
+    row = json.loads(json.dumps(saved.model_dump(mode="json")))
+    assert AvailabilitySchedule.is_first_provisioned(row) is expected
+    assert AvailabilitySchedule.is_first_provisioned({"id": "default"}) is False
+
+
+@pytest.mark.asyncio
+async def test_hours_never_chosen_widen_but_chosen_hours_stay(engine):
+    kolkata = OwnerRequest(action="schedules", time_zone="Asia/Kolkata")
+    first = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert (
+        first["weekly"]
+        == AvailabilitySchedule.booking_default("Asia/Kolkata").model_dump(mode="json")["weekly"]
+    )
+
+    async def store(schedule):
+        async with engine.store.session(owner, write=True) as db:
+            await db.put("schedule", schedule.model_dump(mode="json"))
+
+    # Weekday office hours stored on the owner's behalf before this default existed.
+    await store(AvailabilitySchedule.standard("Europe/Berlin"))
+    widened = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert widened["time_zone"] == "Europe/Berlin"
+    assert sorted(map(int, widened["weekly"])) == list(range(7))
+    assert widened["weekly"]["0"] == [{"start": "00:00", "end": "23:59"}]
+
+    # The 08:00 to 22:00 daily default stored earlier is widened the same way.
+    await store(AvailabilitySchedule.legacy_booking_default("Europe/Berlin"))
+    legacy = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert legacy["weekly"]["6"] == [{"start": "00:00", "end": "23:59"}]
+
+    # Negative control: hours the owner chose are never rewritten.
+    chosen = AvailabilitySchedule(
+        time_zone="Europe/Berlin", weekly={0: [{"start": "10:00", "end": "12:00"}]}
+    )
+    await store(chosen)
+    kept = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert kept["weekly"] == chosen.model_dump(mode="json")["weekly"]
+
+
+@pytest.mark.asyncio
+async def test_public_route_opens_a_short_code_and_refuses_anything_else(engine):
+    review = await engine.owner(owner, OwnerRequest(action="review", event={}))
+    link = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    app = FastAPI()
+    app.include_router(routes.router)
+    month = (datetime.now(UTC) + timedelta(days=5)).strftime("%Y-%m")
+
+    async def read(value):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Booking " + value},
+        ) as client:
+            return await client.get("/booking/public", params={"time_zone": "UTC", "month": month})
+
+    short, full = await read(link["id"]), await read(link["public_token"])
+    assert short.status_code == full.status_code == 200, short.text
+    assert short.json()["event"] == full.json()["event"]
+    assert (await read("AAAAAAAAAA")).status_code == 410
+    # Neither a code of the wrong length nor one with other characters reaches the lookup.
+    for wrong in ("AAAAAAAAA", "AAAAAAAAAAA", "AAAAA.AAAA"):
+        assert (await read(wrong)).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -285,20 +516,24 @@ async def test_race_single_use_retry(engine):
 
     results = await asyncio.gather(guest_attempt(), guest_attempt(), return_exceptions=True)
     assert sum(isinstance(v, GoogleConnectionError) for v in results) == 1
-    winner = next(v for v in results if isinstance(v, str))
-    other = await hold(engine, token, slots[1])
+    holds = [
+        next(v for v in results if isinstance(v, str)),
+        await hold(engine, token, slots[1]),
+    ]
     receipts = await asyncio.gather(
-        submit(engine, token, winner), submit(engine, token, other), return_exceptions=True
+        *(submit(engine, token, held) for held in holds), return_exceptions=True
     )
-    assert isinstance(receipts[1], GoogleConnectionError)
-    assert receipts[0]["status"] == "confirmed"
-    assert (await submit(engine, token, winner))["status"] == "confirmed"
+    # Either guest may get there first. Exactly one of them may book.
+    assert sum(isinstance(receipt, GoogleConnectionError) for receipt in receipts) == 1
+    won = next(i for i, receipt in enumerate(receipts) if isinstance(receipt, dict))
+    assert receipts[won]["status"] == "confirmed"
+    assert (await submit(engine, token, holds[won]))["status"] == "confirmed"
     assert engine.provider.calls == ["create"]
     with pytest.raises(GoogleConnectionError):
         await engine.page(token, "UTC")
     with pytest.raises(GoogleConnectionError):
         await engine.act(token, PublicAction(action="cancel"))
-    manage = receipts[0]["manage_token"]
+    manage = receipts[won]["manage_token"]
     new = await hold(engine, manage, slots[2])
     assert (await submit(engine, manage, new))["start_at"] == slots[2]["start_at"]
     await engine.act(manage, PublicAction(action="cancel"))
@@ -350,10 +585,25 @@ async def test_real_phase_one_insert(monkeypatch):
     provider = google.GoogleLinkProvider()
     monkeypatch.setattr(provider, "verify", AsyncMock())
 
+    stored = {}
+
     async def send(**kwargs):
-        await kwargs["before_write"]()
-        assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
-        return {**kwargs["payload"], "status": "confirmed", "etag": "v1"}
+        assert kwargs["expected_binding"] == ("bound",)
+        assert kwargs["user_id"] == owner and kwargs["access"] == "manage"
+        if kwargs["method"] == "POST":
+            assert not stored
+            await kwargs["before_write"]()
+            assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
+            assert kwargs["payload"]["attendees"] == [{"email": guest["guest_email"]}]
+            assert kwargs["payload"]["conferenceData"]["createRequest"][
+                "conferenceSolutionKey"
+            ] == {"type": "hangoutsMeet"}
+            stored.update(kwargs["payload"], status="confirmed", etag="read-back")
+            return {"id": stored["id"], "etag": "insert-ack"}
+        assert kwargs["method"] == "GET"
+        assert "before_write" not in kwargs and "payload" not in kwargs
+        assert kwargs["path"] == f"/calendars/primary/events/{stored['id']}"
+        return dict(stored)
 
     calendar = SimpleNamespace(
         _event_payload=event_payload,
@@ -379,8 +629,64 @@ async def test_real_phase_one_insert(monkeypatch):
         "guest": guest,
     }
     result = await provider.write(owner, link, row, "create")
+    assert calendar._request.await_count == 2
+    assert result["etag"] == "read-back"
     assert re.fullmatch("[0-9a-v]{52}", result["id"])
     assert result["id"] == google.provider_id("one", clock("2026-12-15T09:00"), "sam@example.com")
+    assert result["meet"] is None
+    stored["conferenceData"]["entryPoints"] = [
+        {"entryPointType": "video", "uri": "https://meet.google.com/abc-defg-hij"}
+    ]
+    row.update(provider=result, snapshot=link)
+    assert await provider.meet(owner, row) == "https://meet.google.com/abc-defg-hij"
+    stored["attendees"] = [{"email": "somebody-else@example.com"}]
+    assert await provider.meet(owner, row) is None
+    assert [call.kwargs["method"] for call in calendar._request.await_args_list] == [
+        "POST",
+        "GET",
+        "GET",
+        "GET",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_complete_insert_response_is_the_proof_and_adds_no_second_read(monkeypatch):
+    provider = google.GoogleLinkProvider()
+    monkeypatch.setattr(provider, "verify", AsyncMock())
+
+    async def send(**kwargs):
+        # Only the insert is sent; a read-back would be a second Google round trip.
+        assert kwargs["method"] == "POST"
+        await kwargs["before_write"]()
+        return {**kwargs["payload"], "status": "confirmed", "etag": "insert-echo"}
+
+    calendar = SimpleNamespace(
+        _event_payload=event_payload,
+        _request=AsyncMock(side_effect=send),
+        _check_read_binding=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        google,
+        "account_schedule",
+        lambda key: SimpleNamespace(
+            calendar=calendar, _read_binding=AsyncMock(return_value=("bound",))
+        ),
+    )
+    link = {
+        "id": "one",
+        "event": EventType(destination_account_id="default").model_dump(mode="json"),
+    }
+    row = {
+        "id": "reservation",
+        "time_zone": "UTC",
+        "start_at": "2026-12-15T09:00:00+00:00",
+        "end_at": "2026-12-15T09:30:00+00:00",
+        "guest": guest,
+    }
+    result = await provider.write(owner, link, row, "create")
+    assert calendar._request.await_count == 1 and result["etag"] == "insert-echo"
+    # The grants are still proved right before the insert is sent, and only once.
+    assert provider.verify.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -465,9 +771,21 @@ async def test_named_schedule_and_daily_limit(engine):
     review = await engine.owner(owner, OwnerRequest(action="review", schedule=schedule))
     await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
     token, slots = await setup(engine, schedule_id="india", daily_booking_limit=1)
-    await hold(engine, token, slots[0])
-    with pytest.raises(GoogleConnectionError):
-        await hold(engine, token, slots[1])
+    owner_zone = ZoneInfo(schedule.time_zone)
+    today = datetime.now(owner_zone).date()
+    slots_by_day = {}
+    for slot in slots:
+        day = datetime.fromisoformat(slot["start_at"]).astimezone(owner_zone).date()
+        if day > today:
+            slots_by_day.setdefault(day, []).append(slot)
+    first_day, next_day = list(slots_by_day.values())[:2]
+    first_slot, second_slot = first_day[:2]
+
+    await hold(engine, token, first_slot)
+    with pytest.raises(GoogleConnectionError) as conflict:
+        await hold(engine, token, second_slot)
+    assert (conflict.value.status_code, conflict.value.reason_code) == (409, "booking_conflict")
+    assert await hold(engine, token, next_day[0])
     with pytest.raises(GoogleConnectionError):
         await engine.page(token + "A", "UTC")
 
@@ -508,3 +826,244 @@ async def test_expired_link_and_invalid_owner_input(engine):
         PublicAction(
             action="submit", hold_id="abc", guest={**guest, "guest_email": "not an address"}
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [1, 2, 3])
+async def test_owner_writable_destination_and_guest_availability_cover_all_grants(engine, count):
+    keys = list(engine.provider.accounts)[:count]
+    engine.provider.accounts = {
+        key: value for key, value in engine.provider.accounts.items() if key in keys
+    }
+    token, slots = await setup(engine, destination_account_id=keys[-1], max_uses=1)
+    assert slots
+    key = await hold(engine, token, slots[0])
+    result = await submit(engine, token, key)
+    assert result["status"] == "confirmed" and result["meet"]
+    with pytest.raises(GoogleConnectionError) as spent:
+        await engine.page(token, "UTC")
+    assert spent.value.status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_guest_can_refresh_a_delayed_meet_without_rebooking(engine, monkeypatch):
+    token, slots = await setup(engine, max_uses=1)
+    monkeypatch.setattr(engine.provider, "write", AsyncMock(return_value={"id": "event"}))
+    meet = AsyncMock(return_value="https://meet.google.com/abc-defg-hij")
+    monkeypatch.setattr(engine.provider, "meet", meet)
+    result = await submit(engine, token, await hold(engine, token, slots[0]))
+    assert result["status"] == "confirmed" and not result["meet"]
+
+    with pytest.raises(GoogleConnectionError):
+        await engine.page(token, "UTC", receipt_only=True)
+    meet.assert_not_called()
+
+    refreshed = await engine.page(result["manage_token"], "UTC", receipt_only=True)
+    assert refreshed["meet"] == "https://meet.google.com/abc-defg-hij"
+    assert refreshed["manage_token"] == result["manage_token"]
+    engine.provider.write.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_uncertain_insert_keeps_single_use_claim_and_recovers_only_the_same_booking(
+    engine, monkeypatch
+):
+    token, slots = await setup(engine, max_uses=1)
+    first = await hold(engine, token, slots[0])
+    second = await hold(engine, token, slots[1])
+    provider_result = {"id": "one-provider-event", "meet": "https://meet.google.com/abc-defg-hij"}
+    write = AsyncMock(side_effect=GoogleConnectionError("Readback unavailable", status_code=502))
+    recover = AsyncMock(return_value=provider_result)
+    monkeypatch.setattr(engine.provider, "write", write)
+    monkeypatch.setattr(engine.provider, "recover_create", recover)
+
+    with pytest.raises(GoogleConnectionError):
+        await submit(engine, token, first)
+    assert write.await_count == 1
+    with pytest.raises(GoogleConnectionError) as spent:
+        await submit(engine, token, second)
+    assert spent.value.status_code == 410
+    with pytest.raises(GoogleConnectionError):
+        await engine.act(
+            token,
+            PublicAction(
+                action="submit",
+                hold_id=first,
+                guest={**guest, "guest_email": "other@example.com"},
+            ),
+        )
+    recover.assert_not_called()
+
+    result = await submit(engine, token, first)
+    assert result["status"] == "confirmed" and result["meet"] == provider_result["meet"]
+    assert (await submit(engine, token, first)) == result
+    write.assert_awaited_once()
+    recover.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_uncertain_owner_approval_cannot_be_declined_or_reopened(engine, monkeypatch):
+    token, slots = await setup(engine, max_uses=1, requires_owner_confirmation=True)
+    key = await hold(engine, token, slots[0])
+    pending = await submit(engine, token, key)
+    assert pending["status"] == "pending"
+    write = AsyncMock(side_effect=GoogleConnectionError("Readback unavailable", status_code=502))
+    recover = AsyncMock(return_value={"id": "event"})
+    monkeypatch.setattr(engine.provider, "write", write)
+    monkeypatch.setattr(engine.provider, "recover_create", recover)
+    approve = OwnerRequest(action="approve", id=key)
+    with pytest.raises(GoogleConnectionError, match="has not confirmed"):
+        await engine.owner(owner, approve)
+    assert (await engine.owner(owner, OwnerRequest()))["bookings"][0]["status"] == "creating"
+    with pytest.raises(GoogleConnectionError):
+        await engine.owner(owner, OwnerRequest(action="decline", id=key))
+    with pytest.raises(GoogleConnectionError):
+        await engine.act(pending["manage_token"], PublicAction(action="cancel"))
+    with pytest.raises(GoogleConnectionError):
+        await engine.page(token, "UTC")
+    assert (await engine.owner(owner, approve))["status"] == "confirmed"
+    write.assert_awaited_once()
+    recover.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_owner_review_refuses_a_reassigned_destination_slot(engine):
+    with pytest.raises(GoogleConnectionError) as refused:
+        await engine.owner(
+            owner,
+            OwnerRequest(
+                action="review",
+                event={"destination_account_id": "default"},
+                expected_destination_email="previous@example.com",
+            ),
+        )
+    assert refused.value.reason_code == "calendar_destination_unavailable"
+
+    reviewed = await engine.owner(
+        owner,
+        OwnerRequest(
+            action="review",
+            event={"destination_account_id": "other"},
+            expected_destination_email="OTHER@private.example",
+        ),
+    )
+    assert reviewed["event"]["destination_account_id"] == "other"
+
+
+@pytest.mark.asyncio
+async def test_live_provider_refusal_prevents_confirmation_and_saves_nothing(engine, monkeypatch):
+    access = AsyncMock(
+        side_effect=GoogleConnectionError(
+            "Calendar reauthorization required",
+            status_code=401,
+            reason_code="calendar_reauthorization_required",
+        )
+    )
+    monkeypatch.setattr(engine.provider, "check_booking_access", access)
+    # Review only prepares the link. Calendar access is proved once, when the owner confirms.
+    review = await engine.owner(owner, OwnerRequest(action="review"))
+    access.assert_not_awaited()
+    with pytest.raises(GoogleConnectionError) as refused:
+        await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert refused.value.reason_code == "calendar_reauthorization_required"
+    access.side_effect = GoogleConnectionError("Provider unreachable", status_code=503)
+    with pytest.raises(GoogleConnectionError):
+        await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert (await engine.owner(owner, OwnerRequest()))["links"] == []
+
+
+LINK_CODE, BOOKING_CODE, OTHER_LINK_CODE = "AAAAAAAAAA", "BBBBBBBBBB", "DDDDDDDDDD"
+
+
+class _Records:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def get(self, kind, key):
+        if (kind, key) not in self.rows:
+            raise GoogleConnectionError("gone", status_code=410)
+        return self.rows[kind, key]
+
+
+class _Store:
+    def __init__(self, rows, owners):
+        self.rows, self.owners = rows, owners
+
+    async def link_owner(self, code):
+        return self.owners.get(code)
+
+    @asynccontextmanager
+    async def session(self, who, *, write=False):
+        assert who == owner
+        yield _Records(self.rows)
+
+
+def _linked(rows):
+    return BookingLinks(_Store(rows, {LINK_CODE: owner, OTHER_LINK_CODE: owner}), Fake())
+
+
+@pytest.mark.asyncio
+async def test_a_short_receipt_address_opens_only_the_booking_inside_its_own_link():
+    service = _linked(
+        {
+            ("reservation", BOOKING_CODE): {"id": BOOKING_CODE, "link": LINK_CODE},
+            ("reservation", "CCCCCCCCCC"): {"id": "CCCCCCCCCC", "link": OTHER_LINK_CODE},
+        }
+    )
+    claims = open_capability(await service.capability_for(f"{LINK_CODE}.{BOOKING_CODE}"))
+    assert (claims["owner"], claims["link"], claims["booking"]) == (owner, LINK_CODE, BOOKING_CODE)
+    # Negative controls: a booking from another link, an unknown booking or link, and a malformed
+    # address all fail closed, and none of them falls back to opening the plain link.
+    for value in (
+        f"{LINK_CODE}.CCCCCCCCCC",
+        f"{LINK_CODE}.EEEEEEEEEE",
+        f"UNKNOWNLINK.{BOOKING_CODE}",
+        f"{LINK_CODE}.short",
+        f"{LINK_CODE}.{BOOKING_CODE}.extra",
+    ):
+        with pytest.raises(GoogleConnectionError) as refused:
+            await service.capability_for(value)
+        assert refused.value.status_code == 410, value
+    # The plain link address still resolves to the link alone.
+    assert open_capability(await service.capability_for(LINK_CODE))["booking"] is None
+
+
+def test_only_bookings_of_short_links_get_a_short_receipt_address():
+    assert receipt_code({"link": LINK_CODE, "id": BOOKING_CODE}) == f"{LINK_CODE}.{BOOKING_CODE}"
+    # Older links keep their long capability address, so nothing is invented for them.
+    assert receipt_code({"link": "x" * 32, "id": "y" * 32}) is None
+    assert receipt_code({"link": LINK_CODE, "id": "y" * 32}) is None
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_link_is_never_edited_and_guests_are_told_so():
+    revoked = {
+        "id": LINK_CODE,
+        "revision": "r",
+        "event": EventType(is_active=False).model_dump(mode="json"),
+    }
+    live = {**revoked, "event": EventType().model_dump(mode="json")}
+    # Guests are told it was revoked, rather than that it is merely unavailable.
+    with pytest.raises(GoogleConnectionError) as gone:
+        active(revoked)
+    assert (gone.value.status_code, gone.value.reason_code) == (410, "booking_revoked")
+    assert active(live).is_active
+    # Owners cannot reopen or change it: not by review, and not by confirming an earlier review.
+    service = _linked({("link", LINK_CODE): revoked, ("review", "earlier"): {"link_id": LINK_CODE}})
+    for request in (
+        OwnerRequest(action="review", id=LINK_CODE, event={"is_active": True}),
+        OwnerRequest(action="confirm", id="earlier"),
+    ):
+        with pytest.raises(GoogleConnectionError) as refused:
+            await service._owner(_Records(service.store.rows), owner, request, None)
+        assert refused.value.reason_code == "booking_revoked"
+    # Negative control: the same request on a live link is not refused as revoked.
+    service.store.rows["link", LINK_CODE] = live
+    with pytest.raises(Exception) as other:
+        await service._owner(
+            _Records(service.store.rows),
+            owner,
+            OwnerRequest(action="review", id=LINK_CODE, event={"is_active": False}),
+            None,
+        )
+    assert getattr(other.value, "reason_code", None) != "booking_revoked"

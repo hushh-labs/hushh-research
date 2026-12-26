@@ -160,6 +160,9 @@ permissions:
 
 env:
   PUPPY_ONE_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
+  ONE_MAIL_ENABLED: "${{ (vars.ONE_MAIL_PROD_ENABLED == '' || vars.ONE_MAIL_PROD_ENABLED == 'true' || vars.ONE_MAIL_PROD_ENABLED == '1') && 'true' || 'false' }}"
+  ONE_CALENDAR_ENABLED: "${{ (vars.ONE_CALENDAR_PROD_ENABLED == '' || vars.ONE_CALENDAR_PROD_ENABLED == 'true' || vars.ONE_CALENDAR_PROD_ENABLED == '1') && 'true' || 'false' }}"
+  ONE_MAIN_CHAT_LOCATION_ENABLED: "${{ (vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == 'true' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '1') && 'true' || 'false' }}"
   # This explicitly authorized production lane requires immutable status proof.
   HUSSH_PRODUCTION_MAINTENANCE_EVIDENCE_REPAIR: "true"
   PHONE_DEPLOY_PHASE: ${{ inputs.phone_phase || 'standard' }}
@@ -593,6 +596,7 @@ jobs:
           cp scripts/ci/cloudrun-rollback.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/verify_release_cycle_guard.py "${RUNNER_TEMP}/release-tools/"
           cp deploy/drive/rollback_after_worker_failure.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ops/dark_stage_schema.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/account-deletion-fence-decision.py \
             "${RUNNER_TEMP}/release-tools/account-deletion-fence-decision.py"
           mkdir -p "${RUNNER_TEMP}/release-tools/account-deletion"
@@ -942,6 +946,15 @@ jobs:
               --format='value(metadata.labels.deploy-sha)' 2>/dev/null || true)"
           fi
 
+          # 26.12.5 writers must be drained in a separate cutover before strict replay.
+          if [[ "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
+                ( -f consent-protocol/db/migrations/503_gmail_request_monitor_expand.sql ||
+                  -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql ) &&
+                ( "$TRAFFIC_POSTURE" != stage_dark || "$PHONE_DEPLOY_PHASE" != standard ||
+                  "${{ inputs.promote_dark_train }}" != false ) ]]; then
+            echo "::error::The 503 and 504 expansions permit isolated dark observation only while 26.12.5 serves."
+            exit 1
+          fi
           echo "backend_sha=${backend_sha}" >> "$GITHUB_OUTPUT"
           echo "frontend_sha=${frontend_sha}" >> "$GITHUB_OUTPUT"
           echo "Predeploy backend serving revision: ${backend_revision:-none}"
@@ -1451,7 +1464,11 @@ jobs:
           image_tag="prod-${{ github.event.inputs.sha }}"
           # The single definition of every value compiled into the web image.
           # The deploy step reuses it, so the build and deploy cannot disagree.
-          build_substitutions="_APP_ENV=production,_DEPLOY_ENV=production,_IMAGE_TAG=${image_tag},_ONE_WALLET_CARD_ENABLED=true,_ONE_WALLET_ENABLED=true,_ONE_LOCATION_NEARBY_CHECK_IN=${{ github.event.inputs.nearby_check_in_cohort && 'true' || 'false' }},_ONE_MAIN_CHAT_LOCATION_ENABLED=true,_LOCATION_MAP_DEMO=false"
+          build_substitutions="_APP_ENV=production,_DEPLOY_ENV=production,_IMAGE_TAG=${image_tag},_ONE_WALLET_CARD_ENABLED=true,_ONE_WALLET_ENABLED=true,_ONE_LOCATION_NEARBY_CHECK_IN=${{ github.event.inputs.nearby_check_in_cohort && 'true' || 'false' }},_ONE_MAIN_CHAT_LOCATION_ENABLED=${ONE_MAIN_CHAT_LOCATION_ENABLED:-true},_LOCATION_MAP_DEMO=false"
+          if grep -q '^  _ONE_CONNECTOR_SWITCHES:' deploy/frontend.cloudbuild.yaml &&
+             grep -q '^  _ONE_CONNECTOR_SWITCHES:' deploy/frontend-image.cloudbuild.yaml; then
+            build_substitutions="${build_substitutions},_ONE_CONNECTOR_SWITCHES=mail=${ONE_MAIL_ENABLED:-true}:calendar=${ONE_CALENDAR_ENABLED:-true}"
+          fi
           if grep -q '^  _PUPPY_ONE_ENABLED:' deploy/frontend.cloudbuild.yaml &&
              grep -q '^  _PUPPY_ONE_ENABLED:' deploy/frontend-image.cloudbuild.yaml; then
             build_substitutions="${build_substitutions},_PUPPY_ONE_ENABLED=${PUPPY_ONE_ENABLED:-0}"
@@ -1671,11 +1688,27 @@ jobs:
             > /tmp/prod-account-deletion-revisions.json; then
             printf '[]\n' > /tmp/prod-account-deletion-revisions.json
           fi
-          decision="$(python3 scripts/ci/account-deletion-fence-decision.py \
+          # This exception belongs only to the exact reviewed mixed-writer transition.
+          # Never fall through to the unrelated held-dark decision on a failed proof.
+          classifier_args=()
+          if [[ "$TRAFFIC_POSTURE" == stage_dark && "$BASE_SHA" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 ]]; then
+            [[ -f consent-protocol/db/migrations/503_gmail_request_monitor_expand.sql &&
+               -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql ]] || exit 1
+            [[ "$RELEASE_MODE" == ordinary && "$GITHUB_REF" == refs/heads/main &&
+               "$GITHUB_SHA" == "${{ inputs.main_approval_sha || inputs.sha }}" &&
+               "$(git rev-parse HEAD)" == "${{ inputs.sha }}" && "$HELD_REVIEW" != true ]] || exit 1
+            git diff --quiet HEAD -- consent-protocol/db || exit 1
+            classifier_args+=(--dark-stage-504)
+          fi
+          decision="$(python3 scripts/ci/account-deletion-fence-decision.py "${classifier_args[@]}" \
             --revisions-json /tmp/prod-account-deletion-revisions.json \
             --backend-base-sha "${{ steps.predeploy-state.outputs.backend_sha }}" \
             --target-sha "${{ github.event.inputs.sha }}" \
             --github-output "$GITHUB_OUTPUT")"
+          if [[ "${classifier_args[0]:-}" == --dark-stage-504 ]]; then
+            [[ "$decision" == unfenced_candidate ]] || exit 1
+            echo "dark_504=true" >> "$GITHUB_OUTPUT"
+          fi
           # Only the separately reviewed, exact A/M pair may reach the same
           # zero-fence database check when the ordinary classifier refuses.
           if [[ "$HELD_REVIEW" == true ]]; then
@@ -1845,6 +1878,14 @@ jobs:
           export PGUSER="$DB_USER"
           export PGPASSWORD="$DB_PASSWORD"
 
+          # The canonical ledger inspection below still checks every recorded checksum.
+          # Only the read-only database contract receives a temporary projection.
+          if [[ "${{ steps.account-deletion-fence-decision.outputs.dark_504 }}" == true ]]; then
+            [[ "$TRAFFIC_POSTURE" == stage_dark && -z "$RESTORATION_RUN" &&
+               "${{ steps.account-deletion-fence-decision.outputs.required }}" == false ]] || exit 1
+            "$PROTOCOL_PYTHON" "${RUNNER_TEMP}/release-tools/dark_stage_schema.py" \
+              --target-sha "${{ inputs.sha }}" --output-dir "${RUNNER_TEMP}/dark-504"
+          fi
           # Reassert the fence only when crossing an unproven lifecycle boundary.
           if [ "${{ steps.account-deletion-fence-decision.outputs.required }}" = "true" ]; then
             psql --no-psqlrc \
@@ -1946,7 +1987,13 @@ jobs:
           export DB_PORT=6544
           export DB_NAME="${{ env.PROD_DB_NAME }}"
           export DB_USER DB_PASSWORD
-          "${{ env.PROTOCOL_PYTHON }}" scripts/ops/db_migration_release_guard.py \
+          view_args=()
+          if [[ "${{ steps.account-deletion-fence-decision.outputs.dark_504 }}" == true ]]; then
+            [[ "$TRAFFIC_POSTURE" == stage_dark ]] || exit 1
+            view_args+=(--manifest-file "${RUNNER_TEMP}/dark-504/release_migration_manifest.json"
+                        --contract-file "${RUNNER_TEMP}/dark-504/prod_core_schema.json")
+          fi
+          "${{ env.PROTOCOL_PYTHON }}" scripts/ops/db_migration_release_guard.py "${view_args[@]}" \
             --release-environment production \
             --report-path /tmp/db-migration-guard-report.json
 
@@ -2123,7 +2170,10 @@ jobs:
           if [ -n "${{ inputs.restoration_validation_run }}" ]; then
             DRIVE_SUBSTITUTIONS+=",_ACCOUNT_GENERATION_ADMISSION_ENABLED=false"
           fi
-          BACKEND_SUBSTITUTIONS="$(python3 scripts/ops/managed_ai_config.py --environment production --format substitutions | sed 's/##/,/g'),_BACKEND_SERVICE=${{ env.BACKEND_SERVICE }},_REGION=${{ env.GCP_REGION }},_CLOUDSQL_INSTANCES=${{ env.PROD_CLOUDSQL_INSTANCE }},_PLAID_CLIENT_ID_SECRET=PLAID_CLIENT_ID,_PLAID_SECRET_SECRET=PLAID_SECRET,_PLAID_ACCESS_TOKEN_KEY_SECRET=PLAID_ACCESS_TOKEN_KEY,_FINNHUB_API_KEY_SECRET=FINNHUB_API_KEY,_PMP_API_KEY_SECRET=PMP_API_KEY,_NEWSAPI_KEY_SECRET=NEWSAPI_KEY,_GMAIL_OAUTH_CLIENT_ID_SECRET=GMAIL_OAUTH_CLIENT_ID,_GMAIL_OAUTH_CLIENT_SECRET_SECRET=GMAIL_OAUTH_CLIENT_SECRET,_GMAIL_OAUTH_REDIRECT_URI_SECRET=GMAIL_OAUTH_REDIRECT_URI,_GMAIL_OAUTH_TOKEN_KEY_SECRET=GMAIL_OAUTH_TOKEN_KEY,_GOOGLE_OAUTH_CLIENT_ID_SECRET=GOOGLE_OAUTH_CLIENT_ID,_GOOGLE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_OAUTH_CLIENT_SECRET,_GOOGLE_OAUTH_REDIRECT_URI_SECRET=GOOGLE_OAUTH_REDIRECT_URI,_GOOGLE_OAUTH_TOKEN_KEY_SECRET=GOOGLE_OAUTH_TOKEN_KEY,_OPENAI_API_KEY_SECRET=OPENAI_API_KEY,_GOOGLE_MAPS_API_KEY_SECRET=GOOGLE_MAPS_API_KEY,_HUSHH_DEVELOPER_TOKEN_SECRET=HUSHH_DEVELOPER_TOKEN,_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET=DIRECT_MESSAGE_ENCRYPTION_KEY_V1,_HUSHH_PROD_PHONE_TEST_NUMBERS_SECRET=HUSHH_PROD_PHONE_TEST_NUMBERS,_HUSHH_PROD_PHONE_TEST_CODE_SECRET=HUSHH_PROD_PHONE_TEST_CODE,_HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET_SECRET=HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET,_HUSHH_PROD_PHONE_TEST_ENABLED=true,_KAI_ANALYZE_DURABLE_RUN_STORE=true,_RIA_INTELLIGENCE_VERIFY_BASE_URL_SECRET=RIA_INTELLIGENCE_VERIFY_BASE_URL,_CONSENT_API_PUBLIC_ORIGIN=${{ env.CONSENT_API_PUBLIC_ORIGIN }},_CONSENT_WEB_FALLBACK_ENABLED=false,_CONSENT_SSE_ENABLED=false,_DB_POOL_MIN_SIZE=1,_DB_POOL_MAX_SIZE=4,_DB_SQLALCHEMY_POOL_SIZE=3,_DB_SQLALCHEMY_MAX_OVERFLOW=0,_CLOUD_RUN_CPU=4,_CLOUD_RUN_MEMORY=6Gi,_CLOUD_RUN_CONCURRENCY=20,_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=10,_CLOUD_RUN_NO_TRAFFIC=true,_VERIFY_MANAGED_VERTEX_RUNTIME=true,_IMAGE_TAG=prod-${{ github.event.inputs.sha }},_ONE_WALLET_CARD_ENABLED=true,_WALLET_CARD_ACCESS_ENABLED=true,_ONE_MAIN_CHAT_LOCATION_ENABLED=true,_WALLET_PASS_PROVIDER=service,_WALLET_API_KEY_SECRET=WALLET_API_KEY,_ONE_VOICE_LIVE_ENABLED=true,_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true,_DEPLOY_ENV=production,_DEPLOY_SOURCE=deploy-production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_RUNTIME_SERVICE_ACCOUNT=${{ env.RUNTIME_SERVICE_ACCOUNT }},_SKIP_IMAGE_BUILD=true,_IMAGE_REFERENCE=${{ steps.build-backend-image.outputs.image_reference }},_CLOUD_RUN_TAG=account-deletion-${{ github.run_id }},_ACCOUNT_DELETION_CLEANUP_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }},_ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL=${{ env.ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID }}@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com,_DRIVE_REQUEST_PAYMENTS_ENABLED=${{ vars.DRIVE_REQUEST_PAYMENTS_PROD_ENABLED || 'false' }},_STRIPE_SECRET_KEY_SECRET=STRIPE_SECRET_KEY,_STRIPE_WEBHOOK_SECRET_SECRET=STRIPE_WEBHOOK_SECRET${DRIVE_SUBSTITUTIONS}"
+          BACKEND_SUBSTITUTIONS="$(python3 scripts/ops/managed_ai_config.py --environment production --format substitutions | sed 's/##/,/g'),_BACKEND_SERVICE=${{ env.BACKEND_SERVICE }},_REGION=${{ env.GCP_REGION }},_CLOUDSQL_INSTANCES=${{ env.PROD_CLOUDSQL_INSTANCE }},_PLAID_CLIENT_ID_SECRET=PLAID_CLIENT_ID,_PLAID_SECRET_SECRET=PLAID_SECRET,_PLAID_ACCESS_TOKEN_KEY_SECRET=PLAID_ACCESS_TOKEN_KEY,_FINNHUB_API_KEY_SECRET=FINNHUB_API_KEY,_PMP_API_KEY_SECRET=PMP_API_KEY,_NEWSAPI_KEY_SECRET=NEWSAPI_KEY,_GMAIL_OAUTH_CLIENT_ID_SECRET=GMAIL_OAUTH_CLIENT_ID,_GMAIL_OAUTH_CLIENT_SECRET_SECRET=GMAIL_OAUTH_CLIENT_SECRET,_GMAIL_OAUTH_REDIRECT_URI_SECRET=GMAIL_OAUTH_REDIRECT_URI,_GMAIL_OAUTH_TOKEN_KEY_SECRET=GMAIL_OAUTH_TOKEN_KEY,_GOOGLE_OAUTH_CLIENT_ID_SECRET=GOOGLE_OAUTH_CLIENT_ID,_GOOGLE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_OAUTH_CLIENT_SECRET,_GOOGLE_OAUTH_REDIRECT_URI_SECRET=GOOGLE_OAUTH_REDIRECT_URI,_GOOGLE_OAUTH_TOKEN_KEY_SECRET=GOOGLE_OAUTH_TOKEN_KEY,_OPENAI_API_KEY_SECRET=OPENAI_API_KEY,_GOOGLE_MAPS_API_KEY_SECRET=GOOGLE_MAPS_API_KEY,_HUSHH_DEVELOPER_TOKEN_SECRET=HUSHH_DEVELOPER_TOKEN,_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET=DIRECT_MESSAGE_ENCRYPTION_KEY_V1,_HUSHH_PROD_PHONE_TEST_NUMBERS_SECRET=HUSHH_PROD_PHONE_TEST_NUMBERS,_HUSHH_PROD_PHONE_TEST_CODE_SECRET=HUSHH_PROD_PHONE_TEST_CODE,_HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET_SECRET=HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET,_HUSHH_PROD_PHONE_TEST_ENABLED=true,_KAI_ANALYZE_DURABLE_RUN_STORE=true,_RIA_INTELLIGENCE_VERIFY_BASE_URL_SECRET=RIA_INTELLIGENCE_VERIFY_BASE_URL,_CONSENT_API_PUBLIC_ORIGIN=${{ env.CONSENT_API_PUBLIC_ORIGIN }},_CONSENT_WEB_FALLBACK_ENABLED=false,_CONSENT_SSE_ENABLED=false,_DB_POOL_MIN_SIZE=1,_DB_POOL_MAX_SIZE=4,_DB_SQLALCHEMY_POOL_SIZE=3,_DB_SQLALCHEMY_MAX_OVERFLOW=0,_CLOUD_RUN_CPU=4,_CLOUD_RUN_MEMORY=6Gi,_CLOUD_RUN_CONCURRENCY=20,_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=10,_CLOUD_RUN_NO_TRAFFIC=true,_VERIFY_MANAGED_VERTEX_RUNTIME=true,_IMAGE_TAG=prod-${{ github.event.inputs.sha }},_ONE_WALLET_CARD_ENABLED=true,_WALLET_CARD_ACCESS_ENABLED=true,_ONE_MAIN_CHAT_LOCATION_ENABLED=${ONE_MAIN_CHAT_LOCATION_ENABLED:-true},_WALLET_PASS_PROVIDER=service,_WALLET_API_KEY_SECRET=WALLET_API_KEY,_ONE_VOICE_LIVE_ENABLED=true,_ONE_VOICE_CALENDAR_NARRATION_ENABLED=true,_DEPLOY_ENV=production,_DEPLOY_SOURCE=deploy-production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_RUNTIME_SERVICE_ACCOUNT=${{ env.RUNTIME_SERVICE_ACCOUNT }},_SKIP_IMAGE_BUILD=true,_IMAGE_REFERENCE=${{ steps.build-backend-image.outputs.image_reference }},_CLOUD_RUN_TAG=account-deletion-${{ github.run_id }},_ACCOUNT_DELETION_CLEANUP_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }},_ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL=${{ env.ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID }}@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com,_DRIVE_REQUEST_PAYMENTS_ENABLED=${{ vars.DRIVE_REQUEST_PAYMENTS_PROD_ENABLED || 'false' }},_STRIPE_SECRET_KEY_SECRET=STRIPE_SECRET_KEY,_STRIPE_WEBHOOK_SECRET_SECRET=STRIPE_WEBHOOK_SECRET${DRIVE_SUBSTITUTIONS}"
+          if grep -q '^  _ONE_CONNECTOR_SWITCHES:' deploy/backend.cloudbuild.yaml; then
+            BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS},_ONE_CONNECTOR_SWITCHES=mail=${ONE_MAIL_ENABLED:-true}:calendar=${ONE_CALENDAR_ENABLED:-true}"
+          fi
           if grep -q '^  _PUPPY_ONE_ENABLED:' deploy/backend.cloudbuild.yaml; then
             BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS},_PUPPY_ONE_ENABLED=${PUPPY_ONE_ENABLED:-0}"
           fi
@@ -5266,3 +5316,20 @@ jobs:
           name: deletion-recovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/deletion-recovery.json
           if-no-files-found: error
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs:
+      - validate-dispatch
+      - verify-current-production
+      - deploy
+      - stage-drive-worker
+      - complete-phone-activation
+      - complete-restoration-activation
+      - reconcile-fence-49081022416
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml

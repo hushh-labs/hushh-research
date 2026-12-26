@@ -2,7 +2,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentActionRuntimeResult } from "@/lib/agent/agent-action-runtime";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 
 const USER = "u1";
 const LOCATION_SCREEN = "one_location";
@@ -81,7 +81,7 @@ vi.mock("@/lib/agent/agent-runtime-context", async () => {
     },
   };
 });
-vi.mock("@/lib/stores/kai-session-store", () => ({
+vi.mock("@/lib/stores/finance-session-store", () => ({
   useKaiSession: (selector: (state: unknown) => unknown) =>
     selector({
       busyOperations: mocks.busyOperations,
@@ -134,7 +134,7 @@ vi.mock("@/lib/services/api-service", () => ({
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultOwnerToken: "vot", vaultKey: "vk" }),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { warning: vi.fn(), error: vi.fn(), success: vi.fn(), info: vi.fn() },
 }));
 

@@ -32,6 +32,7 @@ import inspect
 import json
 import re
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -72,6 +73,7 @@ from hushh_mcp.services.drive_sharing_projection_store import DriveSharingProjec
 from hushh_mcp.services.information_request_service import (
     InformationRequestService,
 )
+from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
 
 STATE_USER_ID = action_tools._STATE_USER_ID
 STATE_CONSENT_TOKEN = action_tools._STATE_CONSENT_TOKEN
@@ -284,7 +286,6 @@ class TestServerSideResolution:
         for action_id, slots in (
             ("consent.request", {"proposal_id": "gone"}),
             ("consent.revoke", {"grant_id": "gone"}),
-            ("consent.cancel_request", {"request_id": "gone"}),
         ):
             resolved = _resolved_directive_slots(action_id, slots, _ctx(_state()))
             # Unchanged, so the handler refuses rather than acting on a guess.
@@ -304,15 +305,14 @@ class TestServerSideResolution:
         assert resolved["scope"] == "attr.professional.employment"
         assert resolved["requestId"] == "req_7"
 
-    def test_cancelling_without_naming_one_takes_the_most_recent(self):
-        # The documented usual case: "withdraw the request I just sent".
+    def test_cancel_only_resolves_an_explicit_request_handle(self):
         state = _state()
         state[action_tools._STATE_SENT_REQUEST_HANDLES] = {
             "r1": {"bundleId": "bundle_newest", "displayName": "Sarah Chen"},
             "r2": {"bundleId": "bundle_older", "displayName": "Dev Patel"},
         }
-        resolved = _resolved_directive_slots("consent.cancel_request", {}, _ctx(state))
-        assert resolved["bundleId"] == "bundle_newest"
+        for slots in ({}, {"bundleId": "bundle_newest"}, {"request_id": "r1", "requestId": "r2"}):
+            assert _resolved_directive_slots("consent.cancel_request", slots, _ctx(state)) == {}
         named = _resolved_directive_slots(
             "consent.cancel_request", {"request_id": "r2"}, _ctx(state)
         )
@@ -342,6 +342,80 @@ class TestRevokeAndCancelAreTargetable:
             new=AsyncMock(return_value={"items": [], "hasMore": False}),
         ) as listing:
             yield listing
+
+    @pytest.fixture(autouse=True)
+    def _location(self):
+        """Location answers, with nothing shared, unless a test says otherwise."""
+        with (
+            patch.object(
+                OneLocationAgentService, "list_active_owner_grants", return_value=[]
+            ) as shares,
+            patch.object(
+                OneLocationAgentService,
+                "list_owner_public_links_summary",
+                return_value={"activeCount": 0, "links": []},
+            ) as links,
+        ):
+            yield SimpleNamespace(shares=shares, links=links)
+
+    @staticmethod
+    async def _who_can_see(grants, state=None):
+        listing = AsyncMock(return_value=grants)
+        with _auth(), patch.object(ConsentLifecycleService, "list_active_grants", new=listing):
+            return await list_active_grants(_ctx(_state() if state is None else state))
+
+    @pytest.mark.asyncio
+    async def test_a_cut_off_grant_list_says_there_are_more(self):
+        rows = [
+            {"scope": f"attr.a.f{i}", "requestId": f"req_{i}", "holderLabel": f"P{i}"}
+            for i in range(21)
+        ]
+        full = await self._who_can_see(rows[:20])
+        assert (full["count"], full["hasMore"]) == (20, False)
+        assert "there are more" not in full["nextStep"]
+
+        cut = await self._who_can_see(rows)
+        assert (cut["count"], cut["hasMore"]) == (20, True)
+        assert "there are more" in cut["nextStep"]
+
+    @pytest.mark.asyncio
+    async def test_live_location_shares_are_part_of_who_can_see_my_data(self, _location):
+        _location.shares.return_value = [
+            {
+                "id": "g1",
+                "recipientUserId": "uid_secret",
+                "recipientDisplayName": "Dev Patel",
+                "expiresAt": "2999-01-01T00:00:00Z",
+            },
+            {"recipientDisplayName": "Ended", "expiresAt": "2020-01-01T00:00:00Z"},
+        ]
+        state = _state()
+        result = await self._who_can_see([], state)
+        assert result["locationShares"] == [
+            {"sharedWith": "Dev Patel", "expiresAt": "2999-01-01T00:00:00Z"}
+        ]
+        assert "not sharing anything" not in result["nextStep"]
+        assert "uid_secret" not in json.dumps(result)
+        # One question, one card: no Location card rides along.
+        assert not [key for key in state if "list_my_location_shares" in key]
+
+    @pytest.mark.asyncio
+    async def test_a_live_public_link_is_not_reported_as_sharing_nothing(self, _location):
+        _location.links.return_value = {"activeCount": 1, "links": [{"inviteId": "i1"}]}
+        result = await self._who_can_see([])
+        assert result["publicLocationLinks"] == 1
+        assert "not sharing anything" not in result["nextStep"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("broken", ["shares", "links"])
+    async def test_nothing_shared_is_only_said_once_location_has_answered(self, _location, broken):
+        assert "not sharing anything" in (await self._who_can_see([]))["nextStep"]
+
+        getattr(_location, broken).side_effect = RuntimeError("down")
+        result = await self._who_can_see([])
+        assert result["status"] == "ok"
+        assert "not sharing anything" not in result["nextStep"]
+        assert "could not be fully checked" in result["nextStep"]
 
     @pytest.mark.asyncio
     async def test_active_grants_are_listed_as_words_with_opaque_handles(self):
@@ -409,8 +483,6 @@ class TestRevokeAndCancelAreTargetable:
         request_handles = [row["requestId"] for row in result["requests"]]
         assert all(handle.startswith("r_") for handle in request_handles)
         assert "bundle_newest" not in json.dumps(result)
-        # Listing order remains newest first for the unnamed fallback, while
-        # each handle is keyed to its bundle identity.
         handles = state[action_tools._STATE_SENT_REQUEST_HANDLES]
         assert list(handles) == request_handles
         assert handles[request_handles[0]]["bundleId"] == "bundle_newest"
@@ -542,7 +614,9 @@ class TestRevokeAndCancelAreTargetable:
         ):
             listing = await list_my_outgoing_information_requests(_ctx(state))
             cancellation = await action_tools.run_app_action(
-                "consent.cancel_request", {}, _ctx(state)
+                "consent.cancel_request",
+                {"requestId": listing["requests"][0]["requestId"]},
+                _ctx(state),
             )
         assert listing["status"] == "partial"
         assert "count" not in listing
@@ -629,7 +703,7 @@ class TestRevokeAndCancelAreTargetable:
         resolved = _resolved_directive_slots(
             "consent.cancel_request", {"request_id": first_handles["Sarah"]}, _ctx(state)
         )
-        assert resolved == {"request_id": first_handles["Sarah"]}
+        assert resolved == {}
 
     @pytest.mark.asyncio
     async def test_both_listings_fail_closed_without_a_vault_owner_session(self):
@@ -637,37 +711,97 @@ class TestRevokeAndCancelAreTargetable:
         assert (await list_my_outgoing_information_requests(_ctx({})))["status"] == "blocked"
 
     @pytest.mark.asyncio
-    async def test_cancel_without_a_handle_refreshes_the_newest_open_request(self):
+    @pytest.mark.parametrize("hours", [(15, 9), (10, 9), (15,)])
+    @pytest.mark.parametrize("read_clock", [True, False])
+    async def test_empty_cancel_needs_selection_even_after_clock(self, hours, read_clock):
         state = {
             **_state(),
             action_tools._STATE_TYPED_CHAT_CONTEXT: True,
-            action_tools._STATE_VOICE_CONTEXT: {
-                "screen": "app",
-                "available_action_ids": [],
-                "executable_action_ids": [],
-            },
+            "hussh:timezone": "America/Los_Angeles",
         }
+        context = _ctx(state)
+        context.invocation_id = "turn"
+        context.user_content = types.Content(
+            role="user", parts=[types.Part.from_text(text="cancel the request I sent this morning")]
+        )
         sent = [
             {
-                "bundleId": "bundle_newest",
-                "personRef": PERSON_REF,
+                "bundleId": f"bundle_{hour}",
                 "displayName": "Sarah Chen",
-                "purpose": "Checking references",
-                "sentAt": "2026-09-21",
+                "sentAt": f"2026-12-15T{hour:02}:00:00-08:00",
             }
+            for hour in hours
         ]
         with (
             _auth(),
             patch.object(
                 InformationRequestService, "list_outgoing", new=AsyncMock(return_value=sent)
-            ) as list_outgoing,
+            ),
         ):
-            result = await action_tools.run_app_action("consent.cancel_request", {}, _ctx(state))
+            if read_clock:
+                with patch.object(action_tools, "datetime") as clock:
+                    clock.now.return_value = datetime.fromisoformat("2026-12-15T16:00:00-08:00")
+                    await action_tools.get_current_time(context)
+                assert state[action_tools._STATE_DOCUMENT_CLOCK_RECEIPT]["date"] == "2026-12-15"
+            result = await action_tools.run_app_action("consent.cancel_request", {}, context)
+            assert result["status"] == "input_needed"
+            assert result["missing_slot"] == "request_id"
+            assert "directive" not in result
+            assert f"{action_tools._STATE_PENDING_DIRECTIVE}:consent.cancel_request" not in state
+            assert [row["sentAt"] for row in result["requests"]] == [row["sentAt"] for row in sent]
+            assert "bundle_" not in json.dumps(result)
+            if hours == (15, 9):
+                selected = await action_tools.run_app_action(
+                    "consent.cancel_request",
+                    {"request_id": result["requests"][1]["requestId"], "bundleId": "forged"},
+                    context,
+                )
+                assert selected["status"] == "confirm_pending"
+                assert selected["directive"]["slots"]["bundleId"] == "bundle_9"
+                assert "forged" not in json.dumps(selected)
 
-        assert result["status"] == "confirm_pending"
-        assert result["directive"]["slots"]["bundleId"] == "bundle_newest"
-        assert result["directive"]["slots"]["displayName"] == "Sarah Chen"
-        list_outgoing.assert_awaited_once_with(requester_user_id="user_1", limit=11)
+    @pytest.mark.asyncio
+    async def test_removed_cancel_handle_cannot_fall_back_or_supply_a_raw_target(self):
+        state = {**_state(), action_tools._STATE_TYPED_CHAT_CONTEXT: True}
+        context = _ctx(state)
+        with (
+            _auth(),
+            patch.object(
+                InformationRequestService,
+                "list_outgoing",
+                new=AsyncMock(side_effect=[[{"bundleId": "old"}], [{"bundleId": "other"}]]),
+            ),
+        ):
+            listing = await list_my_outgoing_information_requests(context)
+            result = await action_tools.run_app_action(
+                "consent.cancel_request",
+                {"request_id": listing["requests"][0]["requestId"], "bundleId": "forged"},
+                context,
+            )
+        assert result["status"] == "input_needed"
+        assert "directive" not in result
+        assert "forged" not in json.dumps(result)
+
+    @pytest.mark.asyncio
+    async def test_cancel_cannot_use_a_cached_target_after_read_failure(self):
+        state = {**_state(), action_tools._STATE_TYPED_CHAT_CONTEXT: True}
+        context = _ctx(state)
+        with (
+            _auth(),
+            patch.object(
+                InformationRequestService,
+                "list_outgoing",
+                new=AsyncMock(side_effect=[[{"bundleId": "old"}], RuntimeError("offline")]),
+            ),
+        ):
+            listing = await list_my_outgoing_information_requests(context)
+            result = await action_tools.run_app_action(
+                "consent.cancel_request",
+                {"requestId": listing["requests"][0]["requestId"]},
+                context,
+            )
+        assert result["status"] == "failed"
+        assert "directive" not in result
 
     def test_chat_lifecycle_actions_remain_reachable_without_screen_inventory(self):
         for action_id in CONSENT_LIFECYCLE_IDS - {"consent.request"}:
@@ -713,6 +847,62 @@ class TestListPending:
         assert result["count"] == 1
         assert "attr." not in str(result)
         assert "tap" in result["nextStep"]
+
+    def test_connection_request_never_becomes_a_consent_card_id(self):
+        """UAT QA 2026-12-18: One said "Allow ... on the card below" for a
+        connection request, the app looked its uuid up in pending consents,
+        found nothing and showed no card."""
+        connection = {
+            "id": "7d2c5a8e-1111-4b4b-9c9c-0123456789ab",
+            "request_id": "7d2c5a8e-1111-4b4b-9c9c-0123456789ab",
+            "kind": "connection_request",
+            "status": "pending",
+            "action": "connection_request",
+            "counterpart_type": "self",
+            "counterpart_label": "Priya",
+            "reason": "wants to connect with you",
+            "metadata": {"scope_proposals": []},
+        }
+        projected = ConsentLifecycleService._pending_projection(connection)
+        assert projected["requestIds"] == []
+        assert projected["requestId"] == ""
+        assert projected["requesterLabel"] == "Priya"
+
+        ledger = ConsentLifecycleService._pending_projection(
+            {"request_id": "req_1", "counterpart_label": "Alex", "scope_description": "Employment"}
+        )
+        assert ledger["requestIds"] == ["req_1"]
+
+    @pytest.mark.asyncio
+    async def test_a_connection_request_is_never_promised_a_card(self):
+        card = {"requestId": "req_1", "requestIds": ["req_1"], "requesterLabel": "Alex Kim"}
+        connection = {"requestId": "", "requestIds": [], "requesterLabel": "Priya"}
+        with (
+            _auth(),
+            patch.object(
+                ConsentLifecycleService,
+                "list_pending_incoming",
+                new=AsyncMock(return_value=[card, connection]),
+            ),
+        ):
+            mixed = await list_pending_information_requests(_ctx(_state()))
+        assert mixed["pendingRequestIds"] == ["req_1"]
+        assert "empty requestIds list have no card" in mixed["nextStep"]
+        assert "connect.accept_request" in mixed["nextStep"]
+
+        with (
+            _auth(),
+            patch.object(
+                ConsentLifecycleService,
+                "list_pending_incoming",
+                new=AsyncMock(return_value=[connection]),
+            ),
+        ):
+            only = await list_pending_information_requests(_ctx(_state()))
+        assert only["pendingRequestIds"] == []
+        assert only["cardsShown"] is False
+        assert "card below" not in only["nextStep"]
+        assert "connect.reject_request" in only["nextStep"]
 
     @pytest.mark.asyncio
     async def test_reports_nothing_waiting(self):

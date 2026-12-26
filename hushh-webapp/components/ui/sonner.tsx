@@ -14,6 +14,15 @@ import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy"
 import { nativeWorkspacePresentationActive, nativeShellFeedbackAvailable, subscribeNativeWorkspacePresentation } from "@/lib/capacitor/native-workspace-presence"
 
+// Sonner writes its own offset variables after style. Use the placement API
+// so desktop and mobile consume the same live shell measurements.
+const offsets = {
+  top: "calc(var(--notice-top, var(--top-inset, 0px)) + 12px)",
+  bottom: "calc(var(--app-bottom-shell-height, var(--app-bottom-inset, 0px)) + 12px)",
+  left: "var(--app-bottom-shell-inline-inset, 1rem)",
+  right: "var(--app-bottom-shell-inline-inset, 1rem)",
+}
+
 const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
   useInterfaceRevision();
   const { theme = "system" } = useTheme()
@@ -26,9 +35,11 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
       position="top-center"
+      offset={offsets}
+      mobileOffset={offsets}
       duration={3600}
       expand={false}
-      visibleToasts={2}
+      visibleToasts={1}
       gap={10}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
@@ -40,7 +51,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast:
-            "w-full rounded-[20px] border border-border/70 px-4 py-3 text-center shadow-lg shadow-black/5 sm:max-w-[22rem] sm:text-left",
+            "w-full text-left sm:max-w-[22rem]",
           // Clamped, and this is the only place a toast's height is
           // actually bounded. `toast.error("...")` sets the TITLE, which is
           // nearly every toast in this app, and the title used to have no
@@ -52,14 +63,12 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
           // is 160 characters. So the ceiling lives here, where every string
           // ends up regardless of who wrote it.
           title:
-            "line-clamp-2 text-[13px] font-medium leading-5 tracking-[-0.01em] text-center sm:text-left",
+            "line-clamp-2 text-[13px] font-medium leading-5 tracking-[-0.01em] text-left",
           // One line, so a toast carrying both still reads as a glance rather
           // than a paragraph.
           description:
-            "line-clamp-1 text-[12px] leading-5 text-muted-foreground text-center sm:text-left",
-          content: "flex-1 gap-1.5 text-center sm:text-left",
-          closeButton:
-            "left-auto right-3 top-3 border-border/70 bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground",
+            "line-clamp-1 text-[12px] leading-5 text-muted-foreground text-left",
+          content: "min-w-0 flex-1 gap-1 text-left",
         },
       }}
       style={
@@ -67,11 +76,6 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
-          "--offset": "1rem",
-          "--mobile-offset-left": "1rem",
-          "--mobile-offset-right": "1rem",
-          "--mobile-offset-top": "calc(var(--top-inset, 0px) + 12px)",
           "--width": "22rem",
           ...suppliedStyle,
           ...(holdWebNotices ? { visibility: "hidden" } : {}),

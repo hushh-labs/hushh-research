@@ -82,7 +82,7 @@ export const SIDE_PANE_SHEET_OVERLAY_CLASSNAME =
 
 /** Shared Radix Sheet surface class for mirrored side panes. */
 export const SIDE_PANE_SHEET_SURFACE_CLASSNAME =
-  "profile-pane-sheet w-full max-w-none transform-gpu gap-0 overflow-hidden p-0 data-[state=open]:will-change-transform data-[state=closed]:will-change-transform sm:w-[min(92vw,430px)] sm:max-w-[430px]";
+  "profile-pane-sheet w-full max-w-none transform-gpu gap-0 overflow-hidden p-0 data-[state=open]:will-change-transform data-[state=closed]:will-change-transform sm:w-[min(92vw,var(--app-side-pane-max-width))] sm:max-w-[var(--app-side-pane-max-width)]";
 
 /** Shared GPU-composited retained panel class for left/right edge drawers. */
 export function sidePaneRetainedClassName(

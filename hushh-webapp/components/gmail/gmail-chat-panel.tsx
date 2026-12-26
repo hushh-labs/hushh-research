@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { GmailAgentIcon, RotateCcw, Send } from "@/components/icons";
 
 import { SurfaceInset } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { EmailChatService } from "@/lib/services/email-chat-service";
 
 interface ChatMessage {

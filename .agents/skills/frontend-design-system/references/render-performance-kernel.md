@@ -64,7 +64,7 @@ rule set a surface inherits when it is built.
     owner switch, and `stripTransientOverlaySearchString` query isolation so
     opening or closing drawers never re-renders covered workspaces.
 16. Drives spring indicators on the GPU compositor thread via the Web Animations
-    API (`runCompositorTransformSpring` in `lib/motion/closed-form-spring.ts`)
+    API (`runCompositorTransformSpring` in `packages/morphy/src/physics/closed-form-spring.ts`)
     rather than per-frame JavaScript `requestAnimationFrame` loops during route
     commits, retains Next.js 16 client router segments (`staleTimes`) to avoid
     redundant `?_rsc=` trips on `/one/*` drill-ins, and verifies `?perf=1`

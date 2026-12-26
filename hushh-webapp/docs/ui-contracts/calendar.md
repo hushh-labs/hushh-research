@@ -61,7 +61,7 @@ flowchart TD
 | Current Board | [Multi-account Board](#multi-account-board-in-this-checkout), [presentation reconciliation](#mounted-presentation-reconciliation--24-october-2026-updated-29-october) |
 | Conditional Schedule fallback | [Today/event rows](#schedule-today-selected-dates-and-every-event-control), [Free time](#schedule-free-time-and-slot-handoff), [settings](#calendar-settings-and-exclusion-confirmation), [attendance modal](#schedule-event-detail-attendance-and-checked-alternatives) |
 | Invitations | [Cards, advice and every response path](#invitations-tab), [conversation review](#conversation-invitation-review-list-filters-dates-and-rows), [recipient page](#recipient-rescheduling-page) |
-| Insights | [Overview, library, detail and artifacts](#insights-selected-account-day-library-and-meeting-files) |
+| Insights | [Insights page and sheets](#insights-page-and-sheets), then the [single-account fallback](#fallback-insights-selected-account-day-library-and-meeting-files) |
 | Private agent | [Conversation, proposals and voice](#one-conversation-proposal-cards-and-voice) |
 | Wire and state | [API, response fields, provider reads and storage](#api-contract-and-row-level-information-provenance) |
 | Presentation | [Viewport, dimensions and layers](#phone-and-desktop-dimensions-viewport-and-spatial-contract), [current typography and CTA matrix](#mounted-presentation-reconciliation--24-october-2026-updated-29-october), [prior font baseline](#prior-inspected-font-baseline-superseded) |
@@ -77,7 +77,7 @@ account. The tab bar is the app's own `TopShellTabs` at its existing height;
 Schedule never enlarges it. The detailed
 Schedule/Today sections below document the retained single-account fallback
 for servers that have not supplied `accounts`. Invitations adds response
-filters; Insights adds its own account selector and selected-day recording/notes library. Tab selection
+filters; Insights reads every connected account at once and opens its own sheets. Tab selection
 does not write a URL query or a server preference.
 
 Use `F` for Firebase ID-token authority and `V` for the current same-owner
@@ -102,17 +102,61 @@ breakpoint or be used to halve these CSS values.
 One component set serves a shared owner and a private agent. `readScheduleDay`
 and `readScheduleRange` (`lib/calendar/calendar-schedule-reads.ts`) return the
 same shapes from either cloud, using the routing the status read already
-settled, so Schedule adds no hosting request before a read.
+settled, so Schedule adds no hosting request before a read. A private agent
+reads every Calendar account it lists (up to three) on its own login, one read
+each. An account that cannot be read is returned as its own incomplete entry
+that names it, so the others stay on the board, and the read fails only when no
+account could be read. Shared free time is the overlap of every account's free
+time, and a private board does not claim the cross-account overlap check, which
+stays with the shared hub. Booking, Invitations, Insights, meeting files and the
+brief's focus-block check use the private agent's primary account until their
+doors take an account; the board says so instead of showing the primary's data
+under another account's name.
 
 | Region | Behavior |
 | --- | --- |
 | Header | The app's own top bar, as Mail uses it: the account chip and menu (`CalendarAccountSwitcher`, which reuses Mail's chip and menu styles and mounts in the bar's route accessory slot) sit at the top right immediately beside the profile avatar the bar already owns, on all three tabs. Calendar adds no avatar, back control, icon or second title row, so the three tabs sit directly under the bar. The menu reads "Show schedule for" (Invitations and Insights: "Calendar account"), lists All connected calendars with its account count and each account with its address and kind (read from its own domain) and the chosen one checked, a lapsed account that signs in again when chosen, then Add account and Manage calendars. Add account appears only while fewer than three accounts are connected and the runtime really admits another (its advertised `account_limit`): one or two accounts can add another, three cannot. Three is a menu rule, not the capacity: the backend keeps its ceiling of five, and an account connected beyond three stays listed and usable. A private agent that holds one Calendar login (it advertises one) is never offered a second, because its connect flow has no way to add a login beside the first; adding more private logins is a connector change owned by Google sign-in and connector routing. The menu order is All connected calendars, the accounts, Add account, then Manage calendars at the bottom. Manage calendars opens "Your calendars": each account with its provider, Disconnect (Sign in for a lapsed one) and Add account when it fits. It has no Refresh calendars button; Calendar refreshes on its own. A visually hidden Calendar heading keeps the page named. There is no Invitations indicator: nothing on this page reads a pending-invitation count, and the tab bar is shared chrome that keeps its size. |
 | Hero | The selected period, meeting count and booked time. Booked time is the union of busy meetings clipped to the civil day, so overlapping meetings never double-count; declined, free-time, cancelled and all-day items are excluded. The view menu is Day, Week, Month and Free time; Previous, Next and Today follow the period. |
 | Day strip, Week, Month | Week and Month read `POST /api/one/calendar/board/range` (private: `calendar/schedule/today` with `through`), at most six weeks, re-read only when the visible window, owner, account or sync revision changes. |
-| From One | Chosen and worded by the Calendar agent's `agent_calendar_schedule_brief` gene (Google ADK, a reused and context-cached Runner) from this day's real facts, and re-checked in code before anything shows: every meeting, task, slot or passage it names must have been supplied, a Focus slot is one 30-minute booking unit that ends by the task's real deadline (a date alone is on time through that civil day, a time is that wall-clock time), and an earlier-notes quote must be verbatim. It never delays the schedule: the panel reads "Reading your day…" and fills in, answers are reused only while the same facts hold (a refresh, the passing minute or a re-read of the same day is not a new question), One is asked once the owner's tasks, earlier notes and Focus blocks have been read rather than once per arrival, and nothing is asked when no real fact could support a suggestion. A task whose confirmed Focus block still stands is not suggested again; one that was cancelled, moved or has ended while the task is still pending is reconsidered; a completed task never is. When One is unavailable the panel shows only plain calendar facts (an overlap), headed "On your calendar" and never "From One". |
+| From One | Chosen and worded by the Calendar agent's `agent_calendar_schedule_brief` gene (Google ADK, a reused and context-cached Runner) from this day's real facts, and re-checked in code before anything shows: every meeting, task, slot or passage it names must have been supplied, a Focus slot is one 30-minute booking unit that ends by the task's real deadline (a date alone is on time through that civil day, a time is that wall-clock time), and an earlier-notes quote must be verbatim. It never delays the schedule: the panel draws nothing while One reads, when One has nothing to suggest, and when it cannot answer and the calendar has no plain fact to show, so the page never flashes or shifts, and it fades in only when there is something real to say, answers are reused only while the same facts hold (a refresh, the passing minute or a re-read of the same day is not a new question), One is asked once the owner's tasks, earlier notes and Focus blocks have been read rather than once per arrival, and nothing is asked when no real fact could support a suggestion. A task whose confirmed Focus block still stands is not suggested again; one that was cancelled, moved or has ended while the task is still pending is reconsidered; a completed task never is. When One is unavailable the panel shows only plain calendar facts (an overlap), headed "On your calendar" and never "From One". |
 | Meetings | Cards in time order, with Google Meet or location, Live now or Starting soon from the real clock, overlaps and who declined. Notes and Recording appear on a card only for a meeting that has ended and only for a file that is generated, available and readable by the selected account (the shared Insights library, or a private agent's own library door); an upcoming or live meeting shows none, and a file Google is still preparing is looked for again at 30, 60, 120 and 240 seconds, then left to the next sync or refresh. Occurrences present on two accounts appear once. |
-| Detail and meeting workspace | The meeting dialog is chosen by the provider's own series identity, never by title. A meeting that does not repeat opens the compact detail: title, When (date, time and zone), Where (platform or place), With (the people the provider lets this account see, the viewer as You), Calendar and an expandable Agenda, in one blue panel; Join stays in the header while the meeting is upcoming or live. A completed one-time meeting adds only its own Notes and Recording, with no dates. A recurring meeting opens the Meeting workspace: the selected occurrence's line (date, time, cadence read from the series, platform, calendar), Notes and Recording tabs, and a horizontal strip of dates. The strip holds the real completed occurrences of the series from the preceding calendar month up to yesterday in the schedule's time zone, oldest first; today and the future are never in it, declined or cancelled occurrences are not offered, and the occurrence that was opened is kept even when older. About three dates are visible and the strip scrolls sideways inside itself (touch, trackpad and a mouse wheel) without moving the dialog; two occurrences on one date are told apart by time. An upcoming or live recurring meeting opens on its latest completed date; a completed one opens exactly as chosen, and today's own meeting stays reachable without joining the strip. Notes show a line or two from `POST /api/one/calendar/meetings/workspace` (private: `calendar/meetings/workspace`): the change since an earlier occurrence, labelled Since and its weekday, else the decision, labelled Meeting notes, and nothing when the notes are not clear. Your follow-up appears only when the notes name the signed-in person, with Mark done kept in the owner's own To-do store and never shown again once done. Original notes lists the occurrence's real notes files with their names and types, one tap to download where Google allows it and Open where it does not, checked again at the click. Recording plays the occurrence's real recording in Google's own player with an Open recording action; a recording the account cannot open says so, naming the organizer's workspace only when the two addresses are on different domains. Next meeting is the first occurrence still to come and opens that occurrence, which offers no files. Upcoming and live occurrences expose no Notes, Recording or file actions. There is no Earlier dates and no How this changed. A private agent serves the files behind `ONE_PRIVATE_MEETING_FILES_ENABLED`; when it is off the detail says the files are not available yet, and the Schedule stops asking that agent for the day's files until the session or vault changes. |
+| Meeting detail | Every meeting on the Schedule opens the same compact detail, chosen by nothing but the click: title, When (date, time and zone), Where (platform or place), With (the people the provider lets this account see, the viewer as You), Calendar and an expandable Agenda, in one blue panel; Join stays in the header while the meeting is upcoming or live. Recurring and finished meetings are not special: the Schedule has no Meeting workspace, Notes, Recording, date strip or file actions, and a failed side read never prints "Calendar could not complete this request." The open meeting belongs to the Schedule tab alone: changing to Invitations or Insights clears it, and the inspector and its sheet mount only while Schedule is showing. |
 | Booking | Free time slots and a Focus suggestion open the existing review dialog, which rechecks availability and confirms only after the person asks. A private agent prepares the same review on its own login (`POST /api/one/pod/actions/calendar/proposals`) and confirms on the existing one-time `gcal_` door. Only after Google acknowledges a Focus booking is the task linked to the created event (owner, account, interval and status in the task's encrypted record); an uncertain or failed booking links nothing. |
+
+## Reference parity pass, 17 December 2026
+
+This pass restyles and restructures the three tabs to the approved reference at 390, 820 and 1200 pixels. It
+changes presentation only: no Google scope, no SQL migration, no hosting or pod deployment setting, no route and no
+backend door changed, and every write still goes review first, confirm second. The shell stays 880 pixels wide,
+the tabs stay Schedule, Invitations and Insights in that order, and the type scale stays 16, 14 and 12 pixels.
+
+| Region | Behavior |
+| --- | --- |
+| Top chrome | While Calendar is mounted the app top bar and tab bar are one solid canvas-colored strip (`#F6F8FB` light, the theme surface in dark) with a one pixel hairline under it (`#E6EAF0` light), so nothing scrolls through a translucent mask. The rule is scoped to `[data-calendar-account-board]` in `app/globals.css`; every other screen keeps the shared fade. |
+| Account switcher | The chip shows the chosen account's colored dot and 14 pixel semibold text, or "All calendars". The menu is a solid white 310 pixel card with an 18 pixel radius, a one pixel `#E6EAF0` border and a soft shadow, no glass and no gradient. Rows have a 34 pixel circular avatar slot (a status dot: emerald connected, amber lapsed), a 14 pixel title over a 12 pixel subtitle and a filled blue tick on the chosen row. "Add account" ends with an `n/3` count while fewer than three are connected. The styles are scoped to `calendar-account-switcher.module.css`; Mail's menu is unchanged. |
+| Schedule header | The month and year (16 pixel bold) with the view menu, and `Today` with the day stepper on the right. The oversized banner is gone. The week strip is open: Monday to Sunday at 12 pixels over 36 pixel tiles with 11 pixel corners, the selected day solid blue. |
+| Day timeline | `CalendarDayTimeline` draws the whole day on an hourly grid, 12 AM to 11 PM, inside one fixed-height card that scrolls inside itself and opens on the first upcoming meeting (the top when there is none). From 768 pixels, while the inspector is open, the card's height follows the inspector column so the two end on one line. Position and size come from `layoutTimeline` (`lib/calendar/calendar-timeline-model.ts`) in the day's own time zone; meetings that overlap sit side by side. Blocks are tinted by what the provider says (focus, recurring series, calendar color), never by title; the selected or live meeting is solid blue. A small dot on the right edge names the account (blue, emerald, violet in connection order). The red current-time line sits behind the blocks. |
+| Free time | Below the timeline, a full-width card lists the windows every connected calendar agreed on, each with `Book` and, where one fits, `Protect 2h focus`. Nothing is called free until every calendar was read; a calendar that could not be read says so. |
+| Inspector and split | From 768 pixels, choosing a meeting moves the timeline to 57 percent and opens the inspector in the other 43 percent inside the same 880 pixel shell, over 300 ms on `cubic-bezier(0.22, 1, 0.36, 1)`. The bottom Free time card is replaced by a contextual one with `Move here` and `Book`. Close, or choosing the same meeting again, folds back to full width. Under 768 pixels the same inspector opens in a bottom sheet. |
+| Move and Cancel | `Move` asks for a date and start and checks every connected calendar live (the loaded day, or one read for another day), naming an overlapping meeting and its account or saying the time is free; an overlap disables the move. `Cancel` needs a one line reason. Cancel sits on the left in soft rose and Move on the right. Both then open the existing reviewed dialog already answered, and nothing is written to Google until the owner confirms. `Move here` does the same for a free window. Only a meeting the owner manages, that has not ended, shows Move, Cancel or Move here. |
+| Add | The Add dialog warns live, in the same amber note, when the typed time overlaps a meeting on any connected calendar read for that day. The server review stays the authority and still refuses a double booking. |
+| Invitations | `Needs your reply` and a tinted `Booking` pill share one line. Cards are grouped under a date divider ("Today, 17 Dec"), one column on a phone and two inside the shell from 640 pixels, each with an initial, a 14 pixel title, the time and organizer at 12 pixels and the account as a colored pill. A card that clashes is cream with an amber "Overlaps ..." line. Its One row leads with the soonest time that fits every calendar ("Try 2:00 pm to 2:30 pm") and "n/m free"; opening it lists You and each guest as Free, Busy or Unknown, read from the day's free/busy only, and `Propose` opens the reviewed email draft. A guest whose calendar cannot be read is Unknown, never Free. `Accept` and `Decline` are equal width. `Decline` asks for a one line reason on the card (`Cancel` / `Send Decline`) and answers on Calendar only; "Write an email reply instead" opens the existing reviewed draft. |
+| Booking | The pill opens the dialog. Step one: title, duration (15, 30, 45 or 60 minutes), location, and a single use switch that sends `max_uses` of 1 (the review and the saved link must both carry exactly one use, as before). `Create link` keeps the dialog open and moves to step two: a check badge, the title and summary, the link as one select-all pill, `Copy` (then "Copied") and `Share` with the app tray (WhatsApp, X, LinkedIn, Email, and More where the device can share). Existing links and requests are under "Manage links (n)" in both steps, and the pill carries a count when a request is waiting for approval. |
+| Insights | One page, no chart and no KPI tiles. "After meetings" holds the **From One** card for the soonest open follow-up, with **View request** and **Mark done**. "Follow-ups" shows "N open" and opens the follow-ups sheet. **Notes** and **Recordings** tiles show how many meetings have each. A mint **This week** strip shows missed meetings, follow-ups closed this week and time saved, and opens its sheet. "Past meetings" has a search, **See all** and day groups of white cards. Every sheet is detailed under [Insights page and sheets](#insights-page-and-sheets). |
+
+| Type and tap targets | Section and card headings (month, Today's schedule, Free time today, Needs your reply, the Insights sections After meetings, Follow-ups and Past meetings, modal titles) are 16 pixel bold; titles, tab labels, buttons and the account chip are 14 pixel; the hour axis, time ranges, pills, chips and helper text are 12 pixel. Every control keeps a 44 pixel target. Where the reference draws a smaller control (12 pixel text links, the `n/m free` badge, `Propose`, `+ Add`, the 32 pixel close circle), the control keeps its look and gains an invisible 44 pixel area. The one exception is a timeline block shorter than 44 pixels (a meeting under about 33 minutes at 80 pixels an hour), whose height is its duration; its inspector and every action inside it are full size. |
+
+Verification: `__tests__/lib/calendar/calendar-timeline-model.test.ts`, the Schedule timeline cases in
+`calendar-account-board.test.tsx` (split, Move here, live clash, Add warning), the One availability cases in
+`calendar-invitations-board.test.tsx`, the Booking pill cases in `calendar-booking-links.test.tsx` and the copy cases
+in `calendar-insights-activity.test.tsx`, run under `TZ=UTC` and `TZ=America/Los_Angeles`. The Playwright harness
+(`e2e/calendar-connected-workspace.layout.spec.ts`, Chromium) pins the inspector alignment at 320 to 1440 pixels, the
+44 pixel targets, the inline decline and the opaque top chrome. Measured on its fixture at 390, 820 and 1200 pixels in
+Light and Dark: the shell stays inside 880 pixels with no horizontal overflow, the open meeting splits the cards
+about 57 and 43 percent from 768 pixels and uses a bottom sheet below it, the top bar is `rgb(246, 248, 251)` with a
+`rgb(230, 234, 240)` hairline in Light, the switcher menu is 310 pixels wide with an 18 pixel radius and no blur, and
+there is no native `select` and no console error. A live signed-in session and a physical phone were not available for
+this pass, so these are fixture measurements, not production ones.
 
 ## Multi-account board in this checkout
 
@@ -128,6 +172,16 @@ contract. The UI presents one account per independent column on desktop and
 stacked cards on narrow screens. Add, targeted reconnect, permission upgrade
 and disconnect act on one account. A disconnected slot can be reused. Google
 Mail authority remains separate from Calendar authority.
+
+On a private agent, removing an account is held to what the owner reviewed. The
+dialog names the account by its address, and the removal carries that account
+and its login (`credential_id`). If the agent now holds a different login under
+that name, for example the primary moved, nothing is removed, the dialog shows
+the account as it is now, and the owner confirms again. A failed account list
+read is never taken to mean one login, so nothing is removed on a guess. Only an
+agent that says it has no account list (404, 405 or 501), reports no other login
+it cannot list, and still shows the reviewed address may remove its single login
+as a whole.
 
 The web OAuth completion for an Add account attempt identifies the saved grant
 with `completed_account_id`, including `default` when the primary account is
@@ -202,9 +256,9 @@ target. The Board overlap warning remains warning-colored with44px target.
 
 | CTA family | Disposition and exact mounted controls | Result/authority boundary |
 | --- | --- | --- |
-| Ordinary compact | Changed: Board **Add account**, **Retry**, **Reconnect/Retry check**, **Resolve these overlaps**; fallback **Reconnect Calendar/Allow Calendar access**, **Retry**, inclusion, **Can't attend**, **Allow attendance changes/Review**, Mail recovery; invitation **Accept**, **Decline**, **Decline & offer another time**, access/Mail recovery; conflict **Keep this instead**, **Review Calendar and Mail**, failed-only **Review email retry for {meeting}**, Mail recovery; Insights **Try again**, **Continue checking this day**, **Open**, **Download**; public **Try again**; Calendar-branded connection directive. | Preserve each existing handler, account, current owner and disabled/busy condition. Retry reads; preparatory actions open local review or permission path. They do not imply a Calendar write. |
+| Ordinary compact | Changed: Board **Add account**, **Retry**, **Reconnect/Retry check**, **Resolve these overlaps**; fallback **Reconnect Google Calendar/Allow Calendar access**, **Retry**, inclusion, **Can't attend**, **Allow attendance changes/Review**, Mail recovery; invitation **Accept**, **Decline**, **Decline & offer another time**, access/Mail recovery; conflict **Keep this instead**, **Review Calendar and Mail**, failed-only **Review email retry for {meeting}**, Mail recovery; Insights **Try again**, **Continue checking this day**, **Open**, **Download**; public **Try again**; Calendar-branded connection directive. | Preserve each existing handler, account, current owner and disabled/busy condition. Retry reads; preparatory actions open local review or permission path. They do not imply a Calendar write. |
 | Full-flow primary/final | Verified exception: **Connect your calendar**, **Finish Calendar setup/Skip Calendar setup**, workspace **Try Calendar Agent with One**, conflict **Confirm selected changes/Send reviewed note**, RSVP **Confirm**, invitation send/confirm labels and proposal **Schedule meeting/Reschedule/Cancel**. | Existing shared primary/destructive owners, explicit confirmation, signed review and acknowledged outcomes stay distinct from quiet actions. |
-| Utility/link | Changed or verified: Calendar detail Back, Edit, Done, Insights Refresh/Copy/Back, proposal **Not now/Change time**, chat **Close invitations**, Calendar grant **Not now**, source/provider links and **Open this meeting in Google Calendar**. **Disconnect Calendar** remains destructive in tone. Shared shell Back and modal close keep their owner. | Quiet utility type is13/21/550,12px≤620, with44px targets. Back/close/selector actions are local; provider links and mailto hand off only. Destructive controls keep confirmation/tone. |
+| Utility/link | Changed or verified: Calendar detail Back, Edit, Done, Insights Refresh/Copy/Back, proposal **Not now/Change time**, chat **Close invitations**, Calendar grant **Not now**, source/provider links and **Open this meeting in Google Calendar**. **Disconnect Google Calendar** remains destructive in tone. Shared shell Back and modal close keep their owner. | Quiet utility type is13/21/550,12px≤620, with44px targets. Back/close/selector actions are local; provider links and mailto hand off only. Destructive controls keep confirmation/tone. |
 | Selectors and rows | Verified exception: tabs, Events/Free time, Today, date, account select, duration, filters, checkboxes/radios, invitation/event/library whole rows, menu triggers. | Selection changes local state or starts its existing read. Board Free time rows open the local booking dialog and require a separate reviewed confirmation before a write. |
 | Shared or provider-owned | Verified exception: shell Back/avatar, Dialog close and Google consent/OS picker/email composer. Calendar's portalled Sonner toast now opts into the product family and shared13/20 title,12/20 description roles while its shared behavior remains owned by Sonner. | Shared primitives retain focus, animation, platform and authority contracts. |
 
@@ -231,7 +285,10 @@ which apparent requests are not mounted.
 
 Request mapping remains branch-specific: shared status is `GET
 /api/one/calendar/status/{userId}`, private status uses owner pod
-`connectors/calendar`; shared web start is `POST /api/one/calendar/connect/start`
+`connectors/calendar` for the primary login's state and `connectors/calendar/accounts`
+for every login (the primary is `default`, each other is its public id, and
+`account_limit` is three). An agent that cannot list its accounts reports the
+primary alone with `account_limit:1` and `unsupported_account_count` for the rest; shared web start is `POST /api/one/calendar/connect/start`
 with `{user_id,access_level,additional?,account_id?,login_hint?,redirect_uri}`;
 native start/complete are `/connect/native/start` and `/connect/native/complete`
 with signed state/server auth code. Shared disconnect posts
@@ -277,12 +334,12 @@ acceptance work, not inferred passes.
 | OAuth persistence pending | **Finishing Calendar connection…**. `connectionPending` suppresses status refresh until completion settles. |
 | Status failure without snapshot | **Calendar connection couldn’t load. Try again.** and **Try again** → fresh status read. Repeated failure has the same toast. Initial effect also surfaces actual Error message or **Unable to load Calendar connection.** |
 | Known disconnected or needs reauth | Heading **Bring your schedule** line break **into One.**; visible **Connect your calendar** even for reauth. Reauth adds screen-reader-only **Google authorization needs to be refreshed.** |
-| Connect hero action | `open_calendar_connector`; voice label **Connect Calendar**, onboarding action `setup.connect_calendar`; purpose **starts Google Calendar authorization from this Calendar agent.** Deliberate tap starts read authorization. Disabled without user, while checking or while OAuth is busy. |
+| Connect hero action | `open_calendar_connector`; voice label **Connect Google Calendar**, onboarding action `setup.connect_calendar`; purpose **starts Google Calendar authorization from this Calendar agent.** Deliberate tap starts read authorization. Disabled without user, while checking or while OAuth is busy. |
 | Connected criterion | `status.connected === true && status.status !== "needs_reauth"`; not a badge inferred from a callback URL alone. Boolean feeds the setup coordinator. |
 | Connected setup card | **Google Calendar**, **Connected as {trimmed google_email}** or **Account details unavailable**, **Connected**. Read-only permission **View events and availability with One.**; manage **View availability and manage meetings with One.** |
 | Optional list scope in setup | On web, connected without `calendar_list_access` offers **Allow One to find subscribed calendars** → deliberate reconnect; an existing manage grant remains manage. |
-| Setup chat / disconnect | **Try Calendar Agent with One** → private-agent handoff; **Disconnect Calendar** → confirmation, described below. No event mutation at either launcher. |
-| Setup footer disconnected | **Skip Calendar setup**; helper **You can connect Calendar from setup whenever you are ready.** `skip_calendar_setup` / `setup.skip_calendar`. |
+| Setup chat / disconnect | **Try Calendar Agent with One** → private-agent handoff; **Disconnect Google Calendar** → confirmation, described below. No event mutation at either launcher. |
+| Setup footer disconnected | **Skip Calendar setup**; helper **You can connect Google Calendar from setup whenever you are ready.** `skip_calendar_setup` / `setup.skip_calendar`. |
 | Setup footer connected | **Finish Calendar setup**; `finish_calendar_setup` / `setup.finish_calendar`. Only verified operational readiness permits finish. |
 | Footer busy | Retains literal label with spinner; disabled during connection or coordinator settlement. Finish and skip are explicit actions, not consequences of visiting the route or connecting Google. |
 
@@ -335,16 +392,16 @@ Owners: [coordinator](../../components/onboarding/setup/setup-capability-coordin
 | Path/control | Actual operation, cancel and acknowledgement boundary |
 | --- | --- |
 | Connect/reconnect/upgrade | Ignore without user or while busy. Preserve existing manage and list grants; do not silently downgrade. Capture owner/generation before awaiting token and reject old-owner completions. |
-| Web click | Opens blank consent popup/tab synchronously inside tap, then `GoogleCalendarService.startConnect` with `F,user_id,access_level,redirect_uri`. Navigate only to returned authorization URL. Provider captions and grant options are owned by Google. |
+| Hub web click | Opens blank consent popup/tab synchronously inside tap, then `GoogleCalendarService.startConnect` with `F,user_id,access_level,redirect_uri`. Navigate only to returned authorization URL. Provider captions and grant options are owned by Google. |
 | Popup correlation | Exact `calendar` service plus attempt ID. `popup.closed` is not success/cancellation proof because opener policy may sever WindowProxy. Wait bounded120seconds; root unmount aborts lifetime. |
 | Popup waiting | **Finish signing in with Google in the window that opened.** and **Cancel sign-in**. Cancel aborts only current attempt, then refreshes status; if connection actually completed, acknowledge it. Otherwise explicit cancel ends quietly. |
 | Popup expiry | Reconcile live status first. Matching connected/manage evidence succeeds; otherwise **Calendar connection is taking too long. Check your connection and try again.** |
 | Callback success | Parent applies verified connected status, requested access and list flag, superseding older status reads; **Google Calendar connected.** Failed settlement shows supplied message or **Google Calendar could not be connected.** Cancelled settlement adds no page error toast. |
 | No popup/tab | Persist redacted same-window attempt before `location.assign(authorize_url)`. Failure **Calendar sign-in could not be started safely. Please try again.** No uncorrelated authorization attempt. |
 | Native | `/connect/native/start` → `HushhAuth.connectCalendar` → `/connect/native/complete`. Bind signed state and server auth code. Require connected, not needs_reauth, manage if requested, optional list grant if requested. Only verified status becomes connected. |
-| Private-owner route | When `ownerContentIsPrivate` is true, require current vault/key/owner token and use `connectGoogleConnector` rather than the shared web/native Calendar endpoint. The connector intent can enter an in-place phone/QR handoff, `unlock_required`, or `cleanup_unconfirmed` state. The Calendar-scoped phone/transition dialogs retain their own portal context; no private credential is copied into a route or screenshot. |
+| Private-owner route | When `ownerContentIsPrivate` is true, require current vault/key/owner token and use `connectGoogleConnector` rather than the shared web/native Calendar endpoint. The connector intent can enter an in-place phone/QR handoff, `unlock_required`, or `cleanup_unconfirmed` state. Hosted web preloads Google Identity Services and uses its sign-in popup without a shared placeholder window. When the browser blocks it, the original Connect action retries the same short-lived attempt directly with Google. Phone handoff retains its own portal context. Private credentials stay in the private-agent flow. |
 | Native verification failure | **Calendar authorization did not grant meeting management access.** or **Calendar authorization did not create an active connection.** |
-| Connect catch | Actual Error message or **Unable to connect Calendar.** Native `USER_CANCELLED` is classified expected-error analytically but still passes through the source's error-toast catch. |
+| Connect catch | Actual Error message or **Unable to connect Google Calendar.** Native `USER_CANCELLED` is classified expected-error analytically but still passes through the source's error-toast catch. |
 | Error query | `?calendar=error` adds **Google Calendar was not connected. Please try again.** The page does not remove this query. |
 | Setup-return marker | Session-only `one_calendar_oauth_setup_return_v1=1`; onboarding marks it, ordinary workspace clears it; callback consumes it. No credential or schedule content in marker. |
 
@@ -393,8 +450,8 @@ Sources: [page flow](../../components/calendar/calendar-agent-page.tsx),
 
 | Interaction | Content, commit and every negative branch |
 | --- | --- |
-| **Disconnect Calendar** | Footer or menu opens `AlertDialog`; no disconnect request on opening. |
-| Confirmation | **Disconnect Google Calendar?**; **This disconnects Calendar only. Your Mail connection will be preserved.** |
+| **Disconnect Google Calendar** | Footer or menu opens `AlertDialog`; no disconnect request on opening. |
+| Confirmation | **Disconnect Google Calendar?**; **This disconnects Calendar only. Your Gmail connection will be preserved.** |
 | **Cancel** | Closes without API. Cancel/confirm disable while busy. Dialog root's open-state handler is not a universal busy-dismissal fence. |
 | Confirm **Disconnect** | Prevent default auto-close, acquire fresh `F`, POST disconnect `{user_id}`. Service requires `connected:false`. Success replaces status and closes; failure retains confirmation and releases busy. |
 | Feedback | **Disconnecting Google Calendar…**, **Google Calendar disconnected.**, **Google Calendar couldn’t be disconnected. Try again.** Owner-race error **Calendar account changed.** |
@@ -424,11 +481,11 @@ memory; there is no settings-save endpoint or localStorage preference write.
 | Page title and account | **Calendar**; `google_email` or **Connected Google account**; green **Connected**, or lock/**Reconnect required** for event/availability connect/reconnect recovery. |
 | Zone | The device IANA zone or UTC remains internal, independent of the provider calendar's default zone. Account replacement restores device-zone ownership and adjusts selected dates only if they represented the former today. No zone selector or zone banner appears. |
 | Provider icon | Accessible **Open Google Calendar**. External `https://calendar.google.com/calendar/u/0/r/day/{year}/{month}/{day}`, `authuser={email}` when supplied. No internal route/API mutation. |
-| Three dots | Accessible **Calendar settings and actions**; disabled busy/submitting. Menu **Settings**, **Refresh Calendar**, **Open Google Calendar**, **Disconnect Calendar**. Opening/dismissing menu has no API call. |
+| Three dots | Accessible **Calendar settings and actions**; disabled busy/submitting. Menu **Settings**, **Refresh Calendar**, **Open Google Calendar**, **Disconnect Google Calendar**. Opening/dismissing menu has no API call. |
 | **Settings** | Clone alternative hours and account-scoped availability overrides into local draft; open settings dialog. |
 | **Refresh Calendar** | Disabled while selected Schedule view loads; runs Today or Free time read according to retained `view`, even when another main tab is selected. It is not an Insights refresh. |
 | Main tabs | **Schedule**, **Invitations**, **Insights**; same href `/one/calendar`, `queryParam:null`. Disabled while parent busy/submitting. Accessible IDs `top-shell-calendar-tab-{value}` / panels `top-shell-calendar-panel-{value}`. |
-| Footer | Schedule and Invitations only: **Try Calendar Agent with One**, **Disconnect Calendar**. Hidden on Insights. Busy/submitting disables both. |
+| Footer | Schedule and Invitations only: **Try Calendar Agent with One**, **Disconnect Google Calendar**. Hidden on Insights. Busy/submitting disables both. |
 | Chat footer | Workspace passes prompt **Summarize my calendar events and help me plan meetings**, unless a selected slot/invitation/attendance supplies context. Connected setup passes the same summary prompt. Creates owner-scoped memory handoff then `navigateToAgentChat`; no booking on launch. |
 
 Sources: [workspace](../../components/calendar/calendar-connected-workspace.tsx),
@@ -500,7 +557,7 @@ time errors require deliberate Retry rather than focus/poll loops.
 |45-second bound | **The availability check timed out. Try again.** |
 | Availability error headline | **Availability could not be checked.** |
 | Invalid availability shape | **Calendar information was incomplete or invalid. Try again.** |
-| Non-retry recovery | **Reconnect Calendar** for reconnect, otherwise **Allow Calendar access**. Read authorization; add list scope only for list-permission reason. Disabled OAuth busy. |
+| Non-retry recovery | **Reconnect Google Calendar** for reconnect, otherwise **Allow Calendar access**. Read authorization; add list scope only for list-permission reason. Disabled OAuth busy. |
 | Retryable availability error | **Retry**, disabled loading, rechecks same selection. |
 | Retryable Today error | **Checking again automatically when connected.** No inline Retry button; menu Refresh remains available. |
 | Non-Error fallback | **Calendar could not be checked.** |
@@ -587,6 +644,68 @@ navigation and detail dialog in the workspace; those remain only in the conversa
 One component serves both clouds. A shared owner reads and answers through the hub; a private
 agent reads and answers through its own pod (`calendar/invitations`, `calendar/invitations/decision`
 and `actions/calendar/invitation-response`), naming an invitation by a keyed digest only.
+
+### Booking links card
+
+Mounted owner: [BookingLinksCard](../../components/calendar/booking-links-card.tsx), through
+[BookingWorkspace](../../components/calendar/booking-workspace.tsx), above the invitations and in the
+same column as the three tabs. One row names Booking Links and offers New link. Created links list
+under it with their title, a line such as "30 min · Google Meet", Copy link, Share and a More menu (Open guest
+page, Copy single-use link, Pause or Resume). With no links the card stays one row, so Needs your reply
+is not pushed down. Guest requests that need approval show under the links with Approve and Decline;
+guest words are shown as plain text and nothing is sent until the owner decides.
+
+For linked Calendars held by a managed private agent, **Create link** and Chat's
+**Confirm** approve the same reviewed settings through the owner app session.
+Guests can see open times and reserve one meeting. On those links the receipt
+shows the meeting and its Google Meet URL when ready. It offers **Copy receipt
+link**. The host continues to manage the event in Google Calendar. Changing the
+reviewed hours stops the private link from offering slots until the owner
+reviews the link again.
+
+New link opens [BookingLinkDialog](../../components/calendar/booking-link-dialog.tsx) with three
+choices: Title (it follows the duration until the owner types one), Duration (15, 30, 45 or 60 minutes)
+and Location (Google Meet, Phone or In person). Phone and In person add one line for the number or place,
+because the server requires it. Create link keeps the dialog open and shows Booking link ready,
+the meeting summary and a selectable guest URL. Copy shows Copied for two seconds. Share opens
+WhatsApp, X, LinkedIn and Email. More uses the native device share sheet on iOS and Android, and Web Share in browsers that support it.
+Each saved link that guests can still use opens this same view from its Share button. Done dismisses
+the dialog and returns focus to its trigger.
+
+The card never asks for an account, conflict calendars or hours. A link books into the account chosen at
+the top of the page when that account can be written to; otherwise the server picks the primary writable
+account. The booking workspace supplies the accounts that can receive public bookings. A private
+agent may hold separate Calendar credentials for its owner-only work. The server requires Calendar
+list access for each selected conflict account before it makes the link. Guest availability checks
+use those reviewed accounts and the server applies its own defaults:
+every day, all 24 hours (stored as 00:00 to 23:59, read as the whole civil day), in the owner's time zone until the owner sets hours, 15 minutes notice, no
+buffers, 30 days ahead and instant booking. Hours stay editable through One in chat; the review One
+prepares there is [BookingReview](../../components/calendar/booking-review.tsx). It keeps its fields, never prints the weekly hours behind a link, and never asks which calendars to check: conflicts use every connected calendar the server reviewed. Its title and length come from the same link record the saved link, the guest page and One's reply use (a new link without a title of its own is named from its length, such as 45 Min Meeting). Location
+and Destination Account are labeled searchable combobox controls, never native selects: Location is fixed and
+Destination Account is disabled while a confirm is running. Its limit line says Single use for exactly one use,
+a count such as 3 uses, and otherwise Reusable. Confirming a one-use review offers Copy Link only when the
+saved link still has one use, is active and is unused. When Google is still generating a Meet link,
+the guest receipt checks for it using the booking-specific manage capability. If a single-use insert
+has an uncertain result, Check booking looks for the original event. The original use stays reserved
+until that event can be verified.
+
+A new link is shared as a short first-party address, `/b/<code>` (10 URL-safe characters, for example
+`https://dev.one.hussh.ai/b/Qm3x_9KaPz`). The code is the link's own id and is a bearer secret like the full
+capability: `next.config.ts` redirects `/b/<code>` to `/calendar/book#<code>`, the page reads the fragment once and
+removes it, and the hub turns the code into the same sealed capability before it reads availability. Links made
+earlier keep their full `/calendar/book#<capability>` address, which still works. Migration 496 makes link ids
+unique across owners so a code opens exactly one link. No third-party shortener is involved.
+
+The guest page shows times as `2:00 PM` in the guest's own detected zone, with no Time zone box and no `GMT` suffix.
+Flipping months (`<`, `>`) keeps the header and grid mounted and answers from a per-month cache that is filled
+by hover, focus and touch on the arrows and by one idle read of the next month; only the slots column shows a quiet
+inline shimmer while a month it has not read yet arrives. When someone else takes the chosen time first, the page says
+"That time was just taken." and offers the nearest openings in one tap each.
+
+Copy single-use link asks for exactly one use. The card checks that the review carries a limit of 1 before it
+confirms, and checks that the saved link has a limit of 1, is active and is unused before its address can reach
+the clipboard. If the review loses the limit, nothing is confirmed. If the save cannot be trusted, nothing is
+copied, the list is read again, and the owner is told to check Booking Links before trying again.
 
 | Element or condition | Exact content and read/action boundary |
 | --- | --- |
@@ -828,7 +947,59 @@ updates the meeting. Sources: [page](../../components/calendar/calendar-reschedu
 [early fragment capture](../../app/layout.tsx),
 [service](../../lib/services/google-calendar-service.ts).
 
-## Insights: selected account, day library and meeting files
+## Insights page and sheets
+
+Insights replaces the former chart, tiles, schedule health and archive list. It reads
+every connected account together and never starts a Google permission request.
+Components: `calendar-insights-activity.tsx` (reads and state),
+`calendar-insights-view.tsx` (the page), `calendar-insights-sheets.tsx` (Notes,
+Recordings, This week, Follow-ups and Meeting detail), `calendar-insights-illustrations.tsx`
+(vector art), `calendar-insights-palette.module.css` (colors, light and dark) and
+`lib/calendar/calendar-insights-library-model.ts` (pure grouping and counting).
+
+### Page
+
+| Area | Contract |
+| --- | --- |
+| Shell | Same `max-w-[880px]` Calendar shell and the same tab bar and account switcher. While Insights is open the board shell paints the `#F6F8FB` canvas edge to edge (dark mode adapts), so there is no seam under the sticky header. |
+| After meetings | Heading, then the lavender **From One** card: the shared `HushhMark` brand image (`/brand/hushh-mark.png?v=7727c968`, loaded with `priority`), the soonest open follow-up as the headline, "Meeting title, Due today" (or the due date) below, then **View request** (filled blue) and **Mark done**. With nothing open the card says so in plain words and keeps its size. |
+| Follow-ups | Heading with "N open" and a chevron. It opens the follow-ups sheet. N counts open follow-ups the owner already keeps. |
+| Notes and Recordings | Two tiles, yellow and blue, 22 pixel radius, each with its vector illustration, the title and a count such as "3 meetings". A zero count says "No meetings yet", and "Checking" while the first read runs. |
+| This week | Mint strip: "N missed, N waiting closed, time saved" and **Details**. Five minutes saved per follow-up closed this week. |
+| Past meetings | Heading, search and **See all**. Eight cards until **See all** or a search. Cards group under Today, Yesterday, then by week and month; each shows title, time range and people, Recording and Notes links when a file exists, and an amber "N action" pill, or a rose Cancelled pill. |
+| Layout | Below 768 pixels one column in the order above, Notes and Recordings as two tiles. From 768 pixels inside the shell a 12 column grid: After meetings 7 columns beside Follow-ups 5, From One 7 beside the tiles 5 at equal height, This week full width, Past meetings with the search inline and two card columns. |
+| Type | 16 pixel bold for section, tile and modal titles; 14 pixel for tab labels, the From One headline, buttons, pills' parents, meeting titles, group headings and search text; 12 pixel for counts, subtitles, times, people, pills, dates and summaries. Buttons keep a 44 pixel target (40 on phones). |
+
+### Sheets
+
+Below 768 pixels each is a bottom sheet with a grabber. From 768 pixels each is a
+centered dialog, 480 pixels wide with a 26 pixel radius.
+
+| Sheet | Contract |
+| --- | --- |
+| Notes and Recordings | Search, **Choose date**, sort (**Newest first** or **Oldest first**). Groups: **Pinned series** (meetings that share a recurring event), **Outside organisations** (meetings with guests from another email domain, named by the organisation) and **Other meetings**. Notes shows "N actions open" in amber on a series; Recordings shows play circles and durations where known. |
+| This week | "N missed, N waiting closed, time saved", the calendars and week range with the zone, "N confirmed, N unknown. Recovery never removes a miss.", the scheduling time rows, and **Attendance** and **Daily sync** toggles that switch the rows below. |
+| Follow-ups | Open follow-ups with the meeting each came from, **Mark done** on each. A "Follow-ups from email" row appears only when Mail is already connected. |
+| Meeting detail | Colored dot, title, date and time with the zone, guests (expandable), calendar, search, date chip and sort, then per date: **Decision**, **Next step** cards with the owner and due date, **Draft mail**, **Create task** and **Mark done**, **Add outcome**, a **Summary** card, then the recording and notes files. |
+
+### Data and permissions
+
+- No new Google scope and no permission prompt come from Insights. Calendar reads reuse the existing grants. `onAllowMeetingFiles` is not passed in, so Insights has no way to start OAuth.
+- Notes and Recordings counts come from the meeting library of accounts that already allowed files, read as a 14 day index. An account that has not allowed files is skipped and Insights shows its meetings without file links, with no error card.
+- A private pod account has no Drive read here, so its meetings show Calendar facts and the owner's saved outcomes only.
+- **Draft mail** hands off to One chat when Mail is already connected and otherwise opens the device mail composer. Follow-up writes go to the owner's own encrypted To-do list through the existing task actions.
+- Meetings are read per account for the current week and for history, each with its own failure banner and **Retry**, so one account failing never blanks the page.
+- The old Protect focus, Shorten, Add agenda, recent changes and Undo controls are gone from Insights.
+
+### Verification
+
+`__tests__/components/calendar-insights-activity.test.tsx`,
+`__tests__/lib/calendar/calendar-insights-library-model.test.ts`,
+`e2e/calendar-insights-page.layout.spec.ts` (390, 820 and 1200 pixels, light and dark, every sheet) and
+`e2e/calendar-insights-followups.layout.spec.ts` (populated follow-ups, Mark done, Create task, Draft mail path).
+They assert the three font sizes, the 880 pixel shell, the bento geometry, no horizontal overflow, no unexpected request and no console error.
+
+## Fallback Insights: selected account, day library and meeting files
 
 Insights uses its own Calendar account selector, matching Invitations. Its selected
 account controls weekly Insights and Recordings & Notes independently of Board,
@@ -900,7 +1071,7 @@ separate vault-owner and GenAI eligibility checks. This browse view never calls
 it or sends meeting content to the model, chat history, Memory or PKM. Existing
 Ask One history and private-pod Memory retention concerns remain separate work.
 
-Sources: [Insights UI](../../components/calendar/calendar-insights.tsx),
+Sources: [Insights page](../../components/calendar/calendar-insights-view.tsx), [fallback Insights UI](../../components/calendar/calendar-insights.tsx),
 [transport and DTOs](../../lib/services/calendar-insights-service.ts),
 [metrics/library service](../../../consent-protocol/hushh_mcp/services/calendar_insights_service.py),
 [artifact authority](../../../consent-protocol/hushh_mcp/services/calendar_meeting_artifacts.py).
@@ -1003,7 +1174,7 @@ any encrypted To-do information.
 
 | Surface | Exact content and behavior |
 | --- | --- |
-| Calendar connection card | Tool-supplied **Connect Calendar**, **Allow Calendar scheduling**, **Allow calendar list access**. Generic fallback manage label **Allow Calendar scheduling**. Opens Google in place; retains owner and conversation. |
+| Calendar connection card | Tool-supplied **Connect Google Calendar**, **Allow Calendar scheduling**, **Allow calendar list access**. Generic fallback manage label **Allow Calendar scheduling**. Opens Google in place; retains owner and conversation. |
 | Connection busy/cancel | **Waiting for Google…**, **Cancel** remains available during cancellable OAuth. Generic non-OAuth busy **Working…**. |
 | Access updated | **Calendar access updated.**; clear authorization card/resume typed tools in same conversation. Denial/failure leaves actionable recovery. |
 | Popup blocked | **Allow pop-ups for One, then try again. Your chat and draft stay here.** |
@@ -1076,7 +1247,7 @@ handoff and stops Voice. It neither changes RSVP nor prepares/sends Mail.
 | --- | --- |
 | Bridge cancelled | **Calendar review was cancelled.** |
 | Queued boundary | **Continue this invitation review in One Chat. Nothing has been changed or sent.** |
-| Invalid auth/request | **Sign in, unlock and state the invitation request again.**; **Sign in and unlock to continue this invitation review.**; **State the invitation request again.** |
+| Invalid auth/request | **Sign in, unlock and state the invitation request again.**; **Sign in and unlock your vault to continue this invitation review.**; **State the invitation request again.** |
 | Existing conversation | **Continue this invitation review in the existing One Chat conversation.** |
 | Calendar read result | **I found {count} calendars. Their names are on screen.**; optional **Ask for the next page to see more.** |
 | Event detail result | **I opened that event's details on screen.** |
@@ -1284,7 +1455,7 @@ not arbitrary provider error text.
 | Status HTTP fallback | **Unable to load Calendar connection.** |
 | Start/native start | **Unable to start Calendar connection.** |
 | Complete/native complete | **Unable to finish Calendar connection.** |
-| Disconnect HTTP | **Unable to disconnect Calendar.** |
+| Disconnect HTTP | **Unable to disconnect Google Calendar.** |
 | Execute HTTP | **Unable to apply Calendar change.** |
 | Legacy events HTTP | **Unable to load Calendar events.** |
 | Workspace HTTP | **Calendar could not complete this request.** |
@@ -1509,7 +1680,7 @@ Sources: [semantic tokens/cascade](../../app/globals.css),
 | Surface/claim | Current classification and boundary |
 | --- | --- |
 | Generic Calendar cinematic copy | Exists in shared setup-copy registry, but this Calendar route does not mount cinematic intro or vault prerequisite. No extra Continue/lock step is added to its current screen inventory. |
-| Retained disconnected setup card branch | Source contains **Connect Calendar**, **Reconnect Calendar**, **Finishing connection**, **Reconnect needed**, **Not connected**, **Saving secure Google Calendar connection…**, **One reads your schedule to help you plan.** Loading/error/hero guards precede it, so these do not establish a second mounted disconnected card. |
+| Retained disconnected setup card branch | Source contains **Connect Google Calendar**, **Reconnect Google Calendar**, **Finishing connection**, **Reconnect needed**, **Not connected**, **Saving secure Google Calendar connection…**, **One reads your schedule to help you plan.** Loading/error/hero guards precede it, so these do not establish a second mounted disconnected card. |
 | Hero collage | Decorative `aria-hidden`, pointer-events-none. **October 2026**, weekdays/dates5–11/selected8, **9:00 AM**, **Team sync**, **9:00 – 10:00 AM**, **11:00 AM**, **Product review**, **11:00 AM – 12:00 PM**, **4:00 PM**, **Focus time**, **4:00 – 5:00 PM**, tile **JUL**. These are authored artwork, not fetched owner events or interactive date controls. |
 | `CalendarProviderShortcut` | Exported/unmounted. **View more events**, **See your full day in Google Calendar**, **View full availability**, **See more slots in Google Calendar** are not current workspace cards. |
 | `AgentCalendarEventCard` | Definition/tests without production importer. Its **Checked your calendar just now.**, **One thing coming up:** / **A few things coming up:** and **Dismiss** do not establish a mounted proactive Chat card. Current upcoming hook is used in To-do. |
@@ -1521,7 +1692,7 @@ Sources: [semantic tokens/cascade](../../app/globals.css),
 | Sizing/font certainty | Exact authored/resolved CSS and inherited-context reasoning, plus inspected synthetic assertions, are documented. No physical-device/accessibility/OS font acceptance or fresh live-route computed measurements are claimed. |
 
 Source-only registry wording for the unmounted generic Calendar intro is
-**Connect your calendar**, **One keeps track of your day.**, **Connect Calendar**,
+**Connect your calendar**, **One keeps track of your day.**, **Connect Google Calendar**,
 **Finish Calendar**, **Stay ahead of your schedule.**, **See what's ahead, and
 make time for what matters.**, **Connect Google Calendar with the access you
 choose.**, **Ask One what's on today.**, **Approve every meeting change before

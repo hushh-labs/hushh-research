@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CapabilityVaultPrerequisite } from "@/components/vault/capability-vault-prerequisite";
-import { getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { getVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const vaultMocks = vi.hoisted(() => ({
   checkVault: vi.fn(),
@@ -121,10 +121,10 @@ describe("CapabilityVaultPrerequisite", () => {
     );
 
     await waitFor(() => expect(vaultMocks.checkVault).toHaveBeenCalledWith("user_1"));
-    expect(await screen.findByRole("dialog", { name: /^set a lock$/i })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: /^create your vault$/i })).toBeTruthy();
     expect(
       screen.getByRole("dialog", {
-        name: /^set a lock$/i,
+        name: /^create your vault$/i,
       }).getAttribute("data-generated-default"),
     ).toBe("true");
     expect(screen.queryByText("Location workspace")).toBeNull();
@@ -143,7 +143,7 @@ describe("CapabilityVaultPrerequisite", () => {
     );
 
     await screen.findByRole("dialog", {
-      name: /^set a lock$/i,
+      name: /^create your vault$/i,
     });
     fireEvent.click(screen.getByRole("button", { name: "Complete vault setup" }));
 
@@ -170,8 +170,8 @@ describe("CapabilityVaultPrerequisite", () => {
       </CapabilityVaultPrerequisite>,
     );
 
-    await screen.findByRole("dialog", { name: /^unlock one$/i });
-    expect(screen.queryByRole("heading", { name: /unlock one first/i })).toBeNull();
+    await screen.findByRole("dialog", { name: /^unlock your vault$/i });
+    expect(screen.queryByRole("heading", { name: /unlock your vault first/i })).toBeNull();
   });
 
   it("retains the capability boundary when the presence check fails and supports retry", async () => {
@@ -184,12 +184,12 @@ describe("CapabilityVaultPrerequisite", () => {
       </CapabilityVaultPrerequisite>,
     );
 
-    expect(await screen.findByText(/couldn't confirm your lock/i)).toBeTruthy();
+    expect(await screen.findByText(/couldn't confirm your vault/i)).toBeTruthy();
     await act(async () => {
       screen.getByRole("button", { name: "Try again" }).click();
     });
     await waitFor(() => expect(vaultMocks.checkVault).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole("dialog", { name: /^set a lock$/i })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: /^create your vault$/i })).toBeTruthy();
     expect(screen.queryByText("Location workspace")).toBeNull();
   });
 });

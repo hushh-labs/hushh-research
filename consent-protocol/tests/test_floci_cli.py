@@ -41,6 +41,7 @@ def test_floci_default_selection_and_explicit_overrides(tmp_path, args, expected
         "test_pod_activation_and_upgrade_clearance.py",
         "services/test_wiki_phase5_floci_conformance.py",
         "services/test_pod_workspace_9511.py",
+        "test_floci_files_purge_wire.py",
     ):
         (tests / path).parent.mkdir(exist_ok=True)
         (tests / path).touch()

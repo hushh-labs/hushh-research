@@ -27,6 +27,19 @@ function sessionScopeKey(ownerId: string): string {
   return `${ownerId}:${generation}:${snapshotVaultSessionEpoch()}`;
 }
 
+/** A delayed hosting or Hub response belongs only to the session that requested it. */
+export function captureConnectorCustodyScope(): () => void {
+  const principal = snapshotValidatedAuthSessionPrincipal();
+  const epoch = snapshotVaultSessionEpoch();
+  return () => {
+    const current = snapshotValidatedAuthSessionPrincipal();
+    if (current?.ownerId !== principal?.ownerId || current?.generation !== principal?.generation ||
+        current?.firebaseUid !== principal?.firebaseUid || snapshotVaultSessionEpoch() !== epoch) {
+      throw new Error("POD_OWNER_CHANGED");
+    }
+  };
+}
+
 export function rememberPrivateConnectorCustody(userId: string): void {
   if (!userId) return;
   const key = sessionScopeKey(userId);
@@ -80,13 +93,12 @@ export async function ownerUsesPrivateConnectorCustody(userId?: string): Promise
     return inflightPromise;
   }
 
+  const requireCurrent = captureConnectorCustodyScope();
+  const scopeKey = targetOwner ? sessionScopeKey(targetOwner) : null;
   const check = (async () => {
-    const decided =
-      (targetOwner ? hasPrivateConnectorCustody(targetOwner) : false) ||
-      (await ownerContentIsPrivate());
-    if (targetOwner) {
-      settledRouting.set(sessionScopeKey(targetOwner), decided);
-    }
+    const decided = await ownerContentIsPrivate();
+    requireCurrent();
+    if (scopeKey) settledRouting.set(scopeKey, decided);
     return decided;
   })();
 
@@ -120,11 +132,14 @@ export async function sessionUsesPrivateConnectorCustody(): Promise<boolean> {
     const known = settledRouting.get(sessionScopeKey(owner));
     if (known !== undefined) return known;
   }
+  const requireCurrent = captureConnectorCustodyScope();
   try {
     return owner === undefined
       ? await ownerUsesPrivateConnectorCustody()
       : await ownerUsesPrivateConnectorCustody(owner);
   } catch {
+    // Never route a retired session through the ordinary Shared fallback.
+    requireCurrent();
     return false;
   }
 }

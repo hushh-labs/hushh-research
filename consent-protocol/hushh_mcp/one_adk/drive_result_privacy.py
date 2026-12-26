@@ -41,6 +41,7 @@ _DYNAMIC_MCP_TOOL = re.compile(r"mcp_[0-9a-f]{40}\Z")
 _CONNECTOR_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _REVIEW_OUTCOMES = frozenset({"read_only", "no_credential", "approved"})
 _TRACE_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{1,95}\Z")
+_CALENDAR_PROPOSAL_ID = re.compile(r"gcal_[A-Za-z0-9_-]{16,64}\Z")
 _ISO_DATE_PREFIX = re.compile(r"(\d{4}-\d{2}-\d{2})")
 _TRACE_PROVIDERS = frozenset(
     {
@@ -57,6 +58,7 @@ _TRACE_PROVIDERS = frozenset(
     }
 )
 _TRACE_STATUSES = frozenset({"ok", "input_required", "proposal_ready", "blocked", "failed"})
+_READ_COMPLETE_REASON = "connector_read_complete"
 _TRACE_LIST_KEYS = (
     "events",
     "slots",
@@ -136,6 +138,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         tool_name.startswith("calendar_")
         or tool_name == "open_calendar_invitation"
         or tool_name.startswith("propose_calendar_")
+        or tool_name == "confirm_prepared_calendar_proposal"
     ):
         return "calendar"
     if tool_name in {
@@ -195,6 +198,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
     }:
         return "memory"
@@ -245,7 +249,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         return "wallet"
     if tool_name == "google_search":
         return "web"
-    if tool_name == "start_browser_task":
+    if tool_name in {"start_browser_task", "wait_for_browser_task"}:
         return "browser"
     return (
         raw_provider if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS else None
@@ -270,6 +274,25 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
             nested_raw = str(structured.get("status") or "").strip().lower()
             if nested_raw and nested_raw != "ok":
                 raw = nested_raw
+    if tool_name == "confirm_prepared_calendar_proposal":
+        if raw == "confirmed":
+            return "ok"
+        if raw in {
+            "refused",
+            "blocked",
+            "permission_required",
+            "denied",
+            "forbidden",
+            "not_accessible",
+            "connect_required",
+            "reconnect_required",
+            "connection_required",
+            "connection_changed",
+        }:
+            return "blocked"
+        if raw == "input_required":
+            return "input_required"
+        return "failed"
     if raw in {
         "input_required",
         "clarification_needed",
@@ -372,6 +395,14 @@ def _trace_item_count(result: dict[str, Any]) -> int | None:
     return None
 
 
+def _validated_calendar_proposal_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if _CALENDAR_PROPOSAL_ID.fullmatch(value) is not None:
+        return value
+    return None
+
+
 def _iso_date_only(value: object) -> str | None:
     if not isinstance(value, str) or len(value) > 64:
         return None
@@ -423,6 +454,7 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         in {
             "adk_request_confirmation",
             "suggest_follow_ups",
+            "offer_file_download",
             "react_to_message",
             "send_a2ui_json_to_client",
         }
@@ -447,6 +479,20 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         "provider": provider,
         "status": status,
     }
+    if tool_name == "confirm_prepared_calendar_proposal" and status == "ok":
+        proposal_id = _validated_calendar_proposal_id(
+            result.get("proposal_id") or result.get("proposalId") or result.get("action_id")
+        )
+        if proposal_id is not None:
+            trace["proposal_id"] = proposal_id
+    if (
+        status == "blocked"
+        and result.get("reason") == _READ_COMPLETE_REASON
+        and result.get("resultsReady") is True
+    ):
+        # A repeat read refused after this turn's read returned results. Without
+        # the code the row read "Needs Gmail access." while Gmail had just worked.
+        trace["error_code"] = _READ_COMPLETE_REASON
     item_count = _trace_item_count(result) if status in {"ok", "proposal_ready"} else None
     if item_count is None and tool_name == "list_skills" and isinstance(raw_result, str):
         skill_tags = raw_result.count("<skill>")
@@ -481,6 +527,12 @@ def _validated_adk_trace(metadata: object) -> dict[str, Any] | None:
     if expected_provider != provider:
         return None
     clean: dict[str, Any] = {"tool": tool, "provider": provider, "status": status}
+    if tool == "confirm_prepared_calendar_proposal" and status == "ok":
+        proposal_id = _validated_calendar_proposal_id(raw.get("proposal_id"))
+        if proposal_id is not None:
+            clean["proposal_id"] = proposal_id
+    if status == "blocked" and raw.get("error_code") == _READ_COMPLETE_REASON:
+        clean["error_code"] = _READ_COMPLETE_REASON
     count = raw.get("item_count")
     if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 10_000:
         clean["item_count"] = count

@@ -233,7 +233,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
           {problems.length ? <ul className={styles.problems} role="alert">
             {problems.map(account => { const fix = accountProblem(account); return <li key={`${account.accountId}:${account.reason}`}>
               <span>{fix.text}</span>
-              {fix.reconnect && onReconnect ? <button type="button" disabled={busyNow} onClick={() => onReconnect(account.accountId)}>Sign in again</button> : null}
+              {fix.reconnect && onReconnect ? <button type="button" disabled={busyNow} onClick={() => onReconnect(account.accountId)}>Reconnect</button> : null}
             </li>; })}
             <li><button type="button" disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></li>
           </ul> : null}

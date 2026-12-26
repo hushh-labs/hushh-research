@@ -352,6 +352,33 @@ do not negotiate this field continue to return only bucket names and percentages
 The private answer is available live. Reopening Chat restores a receipt and
 the next question can read the current active portfolio through a fresh tool call.
 
+### Saved receipt reads in private Chat
+
+Saved Mail receipts are sealed on the owner's device, so the private agent asks
+that device. An agent that supports this advertises `nativeReceiptReadVersion: 1`
+in its Chat capabilities. The app then sends `receiptContext: true` on a fresh
+turn, and never sends it to an older agent, which would refuse the field.
+
+Each receipt function call emits a `receipt_context` SSE event with the function
+name, its closed request and a short-lived request ID. A turn can ask for at most
+four reads. The app reads its own receipts, syncing once first if none are saved,
+and posts the result to `/api/one/pod/agent-chat/receipt-context`. The return binds
+the owner, trusted app, chat key, thread, run and request. It accepts one result of
+at most 64 KiB within 60 seconds. A missing or invalid result becomes the closed
+"could not be read" answer. The values reach one model step with every tool off,
+and are never written to chat history.
+
+### Account identity in typed private chat
+
+The pod advertises `nativeAccountReadVersion: 1` independently of saved receipts.
+Only fresh turns with `accountContext: true` may offer `read_account_context`.
+The private device channel above carries the existing closed identity request
+and one masked, validated result. The app verifies the current owner and session
+before and after reading. A missing account response means unavailable. No
+profile values enter the initial prompt, saved memory or directory search.
+Only the requesting device receives the handoff and subsequent answer. Other
+observers receive the terminal event. Older clients and pods leave the capability disabled.
+
 ### Portfolio Import Stream Terminal Diagnostics (V2)
 
 Terminal payload from `POST /api/kai/portfolio/import/stream` now includes:
@@ -435,6 +462,15 @@ schedule's regular due time. It requires at least one minute before the next
 regular run. Clients use `run_now_available` and `run_now_pending` to display
 the action and the delivery state.
 
+`GET /api/one/pod/tasks` advertises `mail_send_later` when any approved email can wait for
+a chosen time. The app prepares the email through `POST /api/one/pod/actions/gmail/proposals`,
+then creates a one-time `agent_email.send_followup.v1` task whose `parameters` are only
+`{proposal, due, review_hash?}` and whose `request_id` is the proposal id. Scheduling uses up that
+approval. The agent checks the mailbox, permission and exact draft again at the chosen time and
+sends once, at most an hour late. An unclear outcome ends as `needs_review` with a last run of
+`outcome_uncertain` and is never sent again. Files are refused, because an agent holds them only
+in memory.
+
 `GET /api/one/pod/tasks` advertises `repeat_modes` when scheduling is available.
 Its task records include an optional `weekdays` selection and up to
 five `recent_runs` per task, newest first, from the sealed schedule journal.
@@ -481,12 +517,14 @@ Run latest once delivers only the newest eligible missed slot within 24 hours.
 Both enforce the existing authorization end time and never replay a backlog.
 An explicitly paused series still skips elapsed slots on resume.
 
-Dev and UAT Confidential Sandbox environments advertise `recurrence_controls_available`
+Dev and UAT Private Sandbox environments advertise `recurrence_controls_available`
 when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
 defaults on in Dev and UAT and off in Production until native cross-device sign-off).
 Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
 hot digest, Pod Memory digest, Pod-local PKM grounding, and Agent-Custody active Goals
 and Tasks projection ephemerally in memory after verifying `session_only_lockdown` is off.
+When the sandbox holds the owner's `memory.md` copy, that copy replaces the Personal Wiki
+and Pod Memory digests.
 
 `GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
 `DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
@@ -546,7 +584,7 @@ been verified. Safe rollback begins by disabling the switch. The outbox
 constraint can be rolled back after its scheduled-run rows have expired and
 the normal retention worker has removed them.
 
-An activated Dev Confidential Sandbox can advertise `files_via_schedule`
+An activated Dev Private Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
 This flag applies to reviewed Files schedules. The normal Files background queue
 still has its own availability and consent rules. The signed Sandbox publishes
@@ -830,8 +868,8 @@ public reference. Connection requests continue through the existing authenticate
 
 An admitted owner app session may read `GET /api/one/pod/actions/{gmod_id}/status`
 with `pod.act` authority and the current held incarnation. The response contains
-only the matching proposal ID, `gmail_mailbox` kind and prepared, expired, sent
-or outcome-unknown state. It reads the existing sealed proposal ledger and never
+only the matching proposal ID, `gmail_mailbox` kind and prepared, expired, sent,
+scheduled or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.
@@ -857,3 +895,88 @@ Remove an activation to return that account to legacy on its next request. Set
 `feed_attention_runtime.enabled=false` for one-switch rollback for all accounts;
 retain activation, case, preference, source and proof records. No preview tap or
 presentation feedback grants access, sends a message, or initiates payment.
+
+### Calendar account coverage and Schedule review
+
+The Calendar workspace reuses the selected account across Schedule, Invitations,
+and Insights. Private Calendar invitation and meeting reads accept `account_id`
+(`default` or the opaque ID listed for the owner). An invalid or unheld selector
+fails before reading Google. A failed account leaves the other account reads
+available and leaves shared availability incomplete.
+
+Schedule Add and Move use the existing Calendar proposal and one-time
+confirmation doors. A private Move identifies the occurrence by its
+account-bound Schedule digest and original civil day. Timed Schedule proposals
+verify the connected account inventory and Calendar availability at both review
+and confirmation. Verified overlaps prevent confirmation. The provider's event
+version also fences Move and Cancel.
+
+Insights uses Calendar-only overview and history reads. History pages search a
+90-day window across each selected account, including available deleted events.
+Confirmed cancellations retain the person's one-line reason and minimal meeting
+details in the owner-scoped cancellation history. The private agent reads these
+receipts from its sealed action log. The Hub keeps the minimized receipt encrypted
+in the existing sealed Calendar review-receipt store and expires the executable plan.
+Reconnecting the same Google identity preserves access to its receipts. Switching
+the selected account to a different Google identity never exposes prior receipts.
+
+## Calendar Insights workspace
+
+The Calendar account switcher applies one scope to Schedule, Invitations and
+Insights. Insights reads up to three Google accounts concurrently and displays
+weekly activity and history as each becomes available. It identifies the account
+and section whose coverage is incomplete. On the Hub, the owner-bound
+`POST /api/one/calendar/meetings` accepts `mode: activity | archive`.
+The private agent serves these Calendar-only reads through
+`POST /api/one/pod/calendar/insights`, which requires a held owner app session
+with `pkm.read`. The optional `account_id` defaults to `default`.
+Malformed identifiers are refused with 422. An identifier without a held grant
+is refused with 409. Both modes use the selected Calendar grant.
+
+Older agents can still answer supported private Insights reads at
+`POST /api/one/pod/calendar/meetings/library`. When that door is also unavailable,
+the web client can show partial activity from the same account's Schedule range.
+That range supplies neither cancellation history nor verified coverage for focus
+writes. Meeting-file requests retain their dedicated rollout and permissions.
+
+Activity covers the prior week, current week and upcoming health window.
+History requests include Google Calendar deletions and page backwards using
+`history_offset` in 90-day windows. A provider deletion may contain only its
+event ID. The archive can show full details when the provider supplies them or
+the application has a saved cancellation receipt.
+
+Protecting focus uses the existing Calendar review and confirmation endpoints.
+The two-hour focus review checks availability across every held account and
+rechecks it before creating a private busy event on the selected writable
+primary calendar. Agenda, shorten and Undo checks bind the proposed mutation to
+the live event revision. Undo restores the saved times of the exact Calendar
+occurrence. The private agent returns opaque, account-bound event references.
+
+An owner-authorized write saves a completed meeting outcome through
+`POST /api/one/calendar/meetings/outcome` on the hub, or
+`action: outcome` at `POST /api/one/pod/actions/calendar/proposals` in private
+custody. Outcomes, cancellation reasons and change receipts use the existing
+sealed Calendar review store on the hub and the owner’s encrypted commit log
+on the private agent. They are scoped to the owner, account, provider subject
+and event. Calendar Insights uses the existing Calendar OAuth permissions and
+storage schemas.
+
+## Reporting and blocking in Messages
+
+Use POST on `/api/one/messages/conversations/{conversation_id}/safety` with
+Firebase authentication or `/api/one/circles/{circle}/chat/safety` with
+the vault owner token. Send `messageId` and `action`. Only `report` takes a
+required `reason` from `spam`, `harassment`, `inappropriate` or `other`.
+The server derives the sender from a visible received message. Circle access
+requires the current membership epoch. The caller cannot supply another account.
+
+A report sends the reason and account, thread and message identifiers to
+the configured support mailbox. No message body, key or attachment is sent.
+`reported: true` means provider acceptance with a receipt. A 504 is uncertain.
+Do not replay it automatically. Verify support routing and human triage before rollout.
+
+`blocked: true` requires a stored directed block. Either direction prevents
+new direct messages and excludes the pair from new shared Circle message
+deliveries, including feed and push. History, membership and separate location
+shares stay intact. Pending connection requests use the request rejection
+and reporting flow instead. A public profile alone gives no DM block authority.

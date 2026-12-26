@@ -23,11 +23,10 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
-import { useSandboxIdentityVerification } from "@/hooks/use-sandbox-identity-verification";
 import { pickAvatar } from "@/lib/profile/avatar-capture";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { isNative } from "@/lib/capacitor/platform";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { recordLiveActivity, snapshotLiveActivityOwner } from "@/lib/pkm/live-activity/live-activity-journal";
 import { cn } from "@/lib/utils";
 
@@ -52,10 +51,8 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
   openOnMount?: boolean; optionsOnMount?: boolean; onPresentationClose?: () => void;
 } = {}) {
   const { user } = useAuth();
-  const { owner, status } = useIdentityVerificationStatus();
-  const demoResult = useSandboxIdentityVerification(owner);
+  const { status } = useIdentityVerificationStatus();
   const verified = status?.status === "verified";
-  const simulated = !verified && demoResult === "verified";
   const photo = useEffectiveAvatarUrl(768);
   const [sheetOpen, setSheetOpen] = useState(openOnMount && (optionsOnMount || !photo));
   const [photoOpen, setPhotoOpen] = useState(openOnMount && !optionsOnMount && !!photo);
@@ -193,7 +190,7 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
             </div>
           )}
         </button>
-        {verified || simulated ? <IdentityVerifiedBadge className="absolute bottom-0 left-0" simulated={simulated} /> : null}
+        {verified ? <IdentityVerifiedBadge className="absolute bottom-0 left-0" /> : null}
         <button
           type="button"
           data-profile-avatar-camera="true"

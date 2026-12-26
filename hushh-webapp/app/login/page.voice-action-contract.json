@@ -63,6 +63,31 @@
       "docs_references": []
     },
     {
+      "action_id": "auth.sign_in_microsoft",
+      "label": "Continue with Microsoft",
+      "meaning": "Uses the mounted Microsoft provider popup handler, which only the web app offers. A spoken request presents this exact provider action in the Agent Bar so the confirming tap supplies browser activation; Firebase settles only after it returns a verified user session.",
+      "aliases": ["sign in with microsoft", "continue with microsoft", "microsoft sign in"],
+      "search_keywords": ["microsoft", "sign in", "login", "authenticate"],
+      "reachability": {
+        "routes": ["/login"],
+        "screens": ["login"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": []
+      },
+      "guard_ids": [],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "trusted_activation_required",
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "auth.sign_in_microsoft"
+      },
+      "control_ids": ["auth_microsoft"],
+      "state_exposure": [],
+      "docs_references": []
+    },
+    {
       "action_id": "auth.open_terms",
       "label": "Terms",
       "meaning": "Opens the full Terms of Use page. Back returns to sign-in.",

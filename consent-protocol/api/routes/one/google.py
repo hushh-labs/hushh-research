@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -123,6 +124,7 @@ class PodGoogleAccessTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     action: Literal["grant", "access_token", "accounts", "calendar_review"] = "access_token"
     calendar_review: dict | None = None
+    private_inventory: dict | None = Field(default=None, max_length=3)
     service: Literal["calendar", "gmail", "drive"]
     level: Literal["read", "manage", "read_calendar_list"] = "read"
     account_id: str = Field(default="default", alias="accountId", max_length=128)
@@ -144,6 +146,33 @@ def _normalize_calendar_scopes(raw_scopes: list[str]) -> list[str]:
     if _scopes_cover(granted, {CALENDAR_LIST_READ_SCOPE}):
         expanded.add(CALENDAR_LIST_READ_SCOPE)
     return sorted(expanded)
+
+
+def _drive_grant_scopes(credential: dict, *, level: str | None) -> list[str]:
+    """Project the sealed grant, keeping Picker access separate from account access."""
+    from hushh_mcp.services.google_drive_oauth_contract import DRIVE_FILE_SCOPE
+    from hushh_mcp.services.pod_connector_credential_seal import IDENTITY_SCOPES, allowed_scopes
+    from hushh_mcp.services.pod_connector_tokens import ConnectorTokenError, required_scopes
+
+    raw = credential.get("grantedScopes")
+    allowed = allowed_scopes("drive") | {DRIVE_FILE_SCOPE}
+    if (
+        not isinstance(raw, list)
+        or not all(isinstance(item, str) and item in allowed for item in raw)
+        or len(raw) != len(set(raw))
+    ):
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+    scopes = sorted(set(raw) - IDENTITY_SCOPES)
+    profile = credential.get("profile", "selected")
+    if profile == "selected" and scopes == [DRIVE_FILE_SCOPE] and level is None:
+        return scopes
+    if profile != "live":
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+    try:
+        required_scopes("drive", level or "read", tuple(scopes))
+    except ConnectorTokenError:
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"}) from None
+    return scopes
 
 
 @router.post("/pod-access-token")
@@ -212,7 +241,29 @@ async def broker_pod_google_access_token(
                 "review",
             }:
                 raise HTTPException(403)
-            return {"status": "ok", "data": await BookingLinks().owner(owner_id, query)}
+            private_inventory = None
+            if payload.private_inventory is not None:
+                from pydantic import TypeAdapter
+
+                from hushh_mcp.services.calendar_availability_rules import Key
+                from hushh_mcp.services.calendar_pod_booking import AccountProjection
+
+                if query.action not in {"review", "workspace"} or query.schedule:
+                    raise HTTPException(403)
+                rows = TypeAdapter(dict[Key, AccountProjection]).validate_python(
+                    payload.private_inventory
+                )
+                private_inventory = (
+                    serving_id,
+                    {key: account.model_dump() for key, account in rows.items()},
+                )
+            service = BookingLinks()
+            result = (
+                await service.owner(owner_id, query, private_inventory=private_inventory)
+                if private_inventory is not None
+                else await service.owner(owner_id, query)
+            )
+            return {"status": "ok", "data": result}
         except BookingError as exc:
             raise HTTPException(exc.status_code, detail={"code": exc.reason_code}) from None
         except ValueError:
@@ -276,10 +327,19 @@ async def broker_pod_google_access_token(
         svc = get_google_connection_service()
         try:
             st = await svc.status(user_id=owner_id, service="calendar", account_id=acct)
+        except HTTPException:
+            raise
         except GoogleConnectionError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"code": exc.reason_code or "GOOGLE_CONNECTION_ERROR"},
+            ) from None
+        except Exception as exc:  # noqa: BLE001 - never leak secrets/PII or uncaught 500
+            logger.warning(
+                "google.pod_access_token.calendar_status_failed error=%s", type(exc).__name__
+            )
+            raise HTTPException(
+                status_code=503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
             ) from None
         if not st.get("connected"):
             raw_status = str(st.get("status") or "disconnected")
@@ -314,7 +374,11 @@ async def broker_pod_google_access_token(
             return base
         try:
             if payload.level == "read_calendar_list":
-                token = await svc.calendar_list_access_token(user_id=owner_id)
+                token = await svc.calendar_list_access_token(
+                    user_id=owner_id,
+                    account_id=acct,
+                    force_refresh=payload.force_refresh,
+                )
             else:
                 token = await svc.access_token(
                     user_id=owner_id,
@@ -323,10 +387,21 @@ async def broker_pod_google_access_token(
                     account_id=acct,
                     force_refresh=payload.force_refresh,
                 )
+        except HTTPException:
+            raise
         except GoogleConnectionError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"code": exc.reason_code or "GOOGLE_CONNECTION_ERROR"},
+            ) from None
+        except Exception as exc:  # noqa: BLE001 - never leak secrets/PII or uncaught 500
+            logger.warning(
+                "google.pod_access_token.calendar_token_failed level=%s error=%s",
+                payload.level,
+                type(exc).__name__,
+            )
+            raise HTTPException(
+                status_code=503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
             ) from None
         return {**base, "accessToken": token, "expiresInS": 900}
 
@@ -484,44 +559,56 @@ async def broker_pod_google_access_token(
             ) from None
         return {**base, "accessToken": token, "expiresInS": 900}
 
-    from hushh_mcp.services.external_connector_google_oauth import (  # noqa: PLC0415
-        LIVE_SCOPES,
-        DriveOAuthError,
-    )
-    from hushh_mcp.services.external_connector_oauth_service import (  # noqa: PLC0415
+    from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
+    from hushh_mcp.services.external_connector_oauth_service import (
         get_external_connector_oauth_service,
     )
 
     dsvc = get_external_connector_oauth_service().drive()
+    level = payload.level if payload.action == "access_token" else None
     try:
-        drow, dcred = await dsvc.current_credential(
-            user_id=owner_id,
-            refresh=(payload.action == "access_token"),
-        )
+        # Observe without refresh first. Selected files never authorize this account-wide door.
+        drow, dcred = await dsvc.current_credential(user_id=owner_id, refresh=False)
+        scopes = _drive_grant_scopes(dcred, level=level)
+        generation, subject = drow.get("connection_generation"), dcred.get("subject")
+        if (
+            drow.get("status") != "connected"
+            or type(generation) is not int
+            or generation < 1
+            or not isinstance(subject, str)
+            or not subject.strip()
+        ):
+            raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+        if level and drow["credential_expires_at"] <= datetime.now(UTC) + timedelta(seconds=90):
+            drow, dcred = await dsvc.current_credential(
+                user_id=owner_id, required_profile="live", refresh=True
+            )
+            if (
+                drow.get("status") != "connected"
+                or drow.get("connection_generation") != generation
+                or dcred.get("subject") != subject
+                or _drive_grant_scopes(dcred, level=level) != scopes
+            ):
+                raise HTTPException(409, detail={"code": "connection_changed"})
     except DriveOAuthError as derr:
         if str(derr) in {"reconnect_required", "token_expired"}:
             return {"status": "absent", "connected": False}
         raise HTTPException(status_code=derr.status_code, detail={"code": str(derr)}) from None
-    raw_scope = str(dcred.get("scope") or " ".join(LIVE_SCOPES))
-    scopes_set = {s for s in raw_scope.split() if s.startswith("https://www.googleapis.com/auth/")}
-    if not scopes_set:
-        scopes_set.add("https://www.googleapis.com/auth/drive")
-    scopes = sorted(scopes_set)
-    gen = int(drow.get("connection_generation") or 1)
-    sub = str(dcred.get("subject") or drow.get("account_subject") or owner_id)
     email = str(dcred.get("email") or "")
     base = {
         "status": "connected",
         "connected": True,
-        "credentialId": f"hub-drive:{gen}",
-        "generation": gen,
-        "accountSubject": sub,
+        "credentialId": f"hub-drive:{generation}",
+        "generation": generation,
+        "accountSubject": subject,
         "accountEmail": email,
         "grantedScopes": scopes,
         "connectedAtMs": 1,
     }
     if payload.action == "grant":
         return base
-    if payload.level == "manage" and "https://www.googleapis.com/auth/drive" not in scopes_set:
-        raise HTTPException(status_code=403, detail={"code": "SCOPE_NOT_GRANTED"})
-    return {**base, "accessToken": str(dcred.get("accessToken") or ""), "expiresInS": 900}
+    drive_token = dcred.get("accessToken")
+    ttl = int((drow["credential_expires_at"] - datetime.now(UTC)).total_seconds())
+    if not isinstance(drive_token, str) or not drive_token.strip() or ttl <= 0:
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+    return {**base, "accessToken": drive_token, "expiresInS": min(900, ttl)}

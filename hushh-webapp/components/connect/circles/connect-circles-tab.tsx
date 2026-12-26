@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { createNativeWorkspaceHandles } from "@/lib/capacitor/use-native-workspace-handoff";
 
 
@@ -16,7 +17,7 @@ import {
 } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
-import { TaskDialogContent, taskSurfaceStyles } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import {
   Dialog,
   DialogHeader,
@@ -36,18 +37,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ConnectCircleHeading, ConnectCircleRow } from "./connect-circle-row";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "../connect-workspace.module.css";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   CircleDetailFlow,
   CreateCircleFlowBody,
   useCreateCircleFlow,
   JoinCircleFlow,
 } from "@/components/one-location/redesign/circles/named-circle-flows";
-import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { createConnectCircleActions, loadCircleDraftConnections } from "@/components/connect/circles/connect-circle-actions";
 import { CircleChat } from "@/components/connect/circles/circle-chat";
 import type { ConnectCirclesSnapshot } from "@/components/connect/circle-discovery";
 import { CONNECT_CIRCLE_GRID_CLASSNAME } from "@/components/connect/connect-living-layout";
@@ -184,9 +185,12 @@ export function circleRowDescription(circle: OneLocationCircleSummary): string {
       ? SYSTEM_CIRCLE_COPY.sms.description
       : "You'll get their SMS";
     if (!owns) return lead;
-    return count <= 1 ? `${lead} · no one yet` : `${lead} · ${people}`;
+    const recipientCount = Math.max(0, count - 1);
+    const recipientsLabel = recipientCount === 1 ? "1 person" : `${recipientCount} people`;
+    return recipientCount === 0 ? `${lead} · no one yet` : `${lead} · ${recipientsLabel}`;
   }
-  return count <= 1 ? "No members yet" : people;
+  if (count <= 0) return "No members yet";
+  return count === 1 ? "Only you — tap to add people" : people;
 }
 
 /** Circles you own first, with product-managed circles pinned above named ones. */
@@ -680,17 +684,23 @@ export function ConnectCirclesTab({
     creationObservedByOwner: true,
     active: createActive, resetKey: listSession, busy, customTypes: allCustomGroups.map(group => group.label), customTypesSupported,
     pathname: ROUTES.CONNECT, backLayerQuery: createDialogOpen ? {} : { action: "create-circle" },
+    onLoadDraftPeople: options => loadCircleDraftConnections(
+      currentUserId, options, () => listSessionRef.current === listSession,
+    ),
     onLoadPeople: async (circleId, options) => {
-      if (!actions) throw new Error("Unlock One to load your connections.");
+      if (!actions) throw new Error(vaultUnlockPrompt("to load your connections."));
       return actions.loadEligibleConnectionsPage(circleId, options);
     },
     onAddPeople: async (circleId, userIds) => {
-      if (!actions) throw new Error("Unlock One to add people.");
-      await withBusy(() => actions.inviteConnections(circleId, userIds));
-      announceCircleMutation("location_circle_member_added", circleId);
+      if (!actions) throw new Error(vaultUnlockPrompt("to add people."));
+      const addedIds = await withBusy(() => actions.inviteConnections(circleId, userIds, false));
+      if (addedIds.length > 0) {
+        announceCircleMutation("location_circle_member_added", circleId);
+      }
+      return addedIds;
     },
     onSubmit: async (name, kind, existingCircleId, customTypeLabel) => {
-      if (!actions) throw new Error("Unlock One to create a Circle.");
+      if (!actions) throw new Error(vaultUnlockPrompt("to create a Circle."));
       const circle = await withBusy(() => actions.createCircle(name, kind, existingCircleId, customTypeLabel));
       if (!existingCircleId) trackEvent("one_location_circle_created", { route_id: "connect", result: "success", circle_kind: kind });
       announceCircleMutation(existingCircleId ? "location_circle_renamed" : "location_circle_created", circle.id);
@@ -825,8 +835,8 @@ export function ConnectCirclesTab({
     const peopleStep = creating && creation.step === "people";
     const addPeople = creation.people;
     const taskActions: import("../native-connect-workspace").NativeConnectAction[] = peopleStep ? [
-      { key: "people-add", label: `Add ${addPeople.selected.length || "people"}`, enabled: !addPeople.loading && !addPeople.saving && addPeople.selected.length > 0 && addPeople.selected.length <= addPeople.limit, run: () => addPeople.finish(true) },
-      { key: "people-later", label: "Add people later", enabled: !addPeople.saving, run: () => addPeople.finish(false) },
+      { key: "people-add", label: `Create Circle and add ${addPeople.selected.length || "people"}`, enabled: !addPeople.loading && !addPeople.saving && addPeople.selected.length > 0 && addPeople.selected.length <= addPeople.limit, run: () => addPeople.finish(true) },
+      { key: "people-later", label: "Create without people", enabled: !addPeople.saving, run: () => addPeople.finish(false) },
       ...(addPeople.failed ? [{ key: "people-retry", label: "Try again", run: addPeople.retry }] : []),
     ] : [];
     if (creating) {
@@ -895,8 +905,8 @@ export function ConnectCirclesTab({
     const form = actions ? (
       <CreateCircleFlowBody model={creation} />
     ) : (
-      <p className="text-sm text-[color:var(--app-secondary-label)]">
-        Unlock One to create a Circle.
+      <p className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
+        {vaultUnlockPrompt("to create a Circle.")}
       </p>
     );
     const presentation = createDialogOpen ? (
@@ -1034,6 +1044,9 @@ export function ConnectCirclesTab({
           });
         }}
         onShareWithMember={(circleId) => shareWithMember(circleId)}
+        onSetMemberRole={async (circleId, userId, role) => {
+          await withBusy(() => actions.setMemberRole(circleId, userId, role));
+        }}
         onRemoveMember={async (circleId, userId) => {
           await withBusy(() => actions.removeMember(circleId, userId));
           trackOneLocationJourneyAction({
@@ -1081,19 +1094,22 @@ export function ConnectCirclesTab({
         onLoadEligibleConnectionsPage={actions.loadEligibleConnectionsPage}
         onInviteConnections={async (circleId, userIds) => {
           // The detail flow owns scoped success feedback for its batch.
-          await withBusy(() =>
+          const addedIds = await withBusy(() =>
             actions.inviteConnections(circleId, userIds, false),
           );
-          trackOneLocationJourneyAction({
-            action: "circle_member_invited",
-            routeId: "connect",
-            entrySurface: "connect_circles",
-            targetType: "circle",
-            countBucket: oneLocationCountBucket(userIds.length),
-          });
-          // The roster on screen is stale the moment somebody is added. It
-          // used to stay stale until the person navigated away and back.
-          announceCircleMutation("location_circle_member_added", circleId);
+          if (addedIds.length > 0) {
+            trackOneLocationJourneyAction({
+              action: "circle_member_invited",
+              routeId: "connect",
+              entrySurface: "connect_circles",
+              targetType: "circle",
+              countBucket: oneLocationCountBucket(addedIds.length),
+            });
+            // The roster on screen is stale the moment somebody is added. It
+            // used to stay stale until the person navigated away and back.
+            announceCircleMutation("location_circle_member_added", circleId);
+          }
+          return addedIds;
         }}
         onCancelMemberInvite={async (inviteId) => {
           await actions.cancelMemberInvite(inviteId);
@@ -1194,13 +1210,14 @@ export function ConnectCirclesTab({
             <span className="sr-only">Search your and joined circles</span>
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]"
             />
             <Input
               type="search"
               placeholder="Circle name"
               value={circleQuery}
-              onChange={(event) => setCircleQuery(event.target.value)}
+              maxLength={160}
+              onChange={(event) => setCircleQuery(event.target.value.slice(0, 160))}
             />
           </label>
           <ConnectCircleHeading
@@ -1233,7 +1250,7 @@ export function ConnectCirclesTab({
             testId="connect-circle-retry"
           />
         </SettingsGroup>
-      ) : loading ? (
+      ) : loading && owned.length === 0 && joined.length === 0 ? (
         <SettingsGroup>
           <SettingsRow title="Loading circles…" density="compact" disabled />
         </SettingsGroup>
@@ -1271,14 +1288,14 @@ export function ConnectCirclesTab({
             </section>
           ) : (
             <div className="py-5 text-center">
-              <h3 className="text-sm font-semibold">
+              <h3 className="text-[14px] font-semibold">
                 {circleQuery
                   ? "No circles found"
                   : joined.length
                     ? "No circles created yet."
                     : "Make a circle"}
               </h3>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-1 text-one-body text-muted-foreground">
                 {circleQuery
                   ? "Try a different name."
                   : "Bring together people you choose."}
@@ -1354,12 +1371,12 @@ export function ConnectCirclesTab({
             type="button"
             variant="plain"
             size="compact"
-            className={styles.utilityAction}
+            className={`min-h-11 ${styles.utilityAction}`}
             showRipple={false}
             onClick={() => go({ action: "join-circle" })}
             data-testid="connect-circle-join"
           >
-            <KeyRound aria-hidden="true" className="mr-1.5 size-4" />
+            <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
             <span>Join with code</span>
           </Button>
         </div>

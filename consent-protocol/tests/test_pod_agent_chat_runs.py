@@ -50,6 +50,7 @@ def registry(monkeypatch):
 def _client(owner_id: str = "owner-a", log: FakeLog | None = None) -> TestClient:
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id="hushh-a",
         log=log or FakeLog(),
         require_access=AsyncMock(),
@@ -100,6 +101,43 @@ def test_native_capability_is_not_advertised_without_visual_processor(monkeypatc
     assert checked_missing_catalog
     assert "nativeAdkChatVersion" not in response.json()
     assert "nativeA2uiVersion" not in response.json()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_native_chat_negotiates_account_tool_separately(monkeypatch, enabled):
+    from hushh_mcp.one_adk.account_context_contract import (
+        ACCOUNT_CONTEXT_TOOL,
+        STATE_ACCOUNT_CONTEXT_ENABLED,
+    )
+
+    client = _client()
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    turns = []
+
+    async def stream_native(options, turn):
+        turns.append(turn)
+        yield b"event: done\ndata: {}\n\n"
+
+    owner.stream_native = stream_native
+    monkeypatch.setattr(pod_agent_chat, "_portfolio_binding", lambda _owner: b"synthetic")
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+    body = {
+        "transport": "native-adk-v1",
+        "threadId": "thread",
+        "runId": "run",
+        "message": "What is my name?",
+        "forwardedProps": {"singleMemory": True},
+        **({"accountContext": True} if enabled else {}),
+    }
+    assert client.post("/api/one/pod/agent-chat", json=body).status_code == 200
+    (turn,) = turns
+    assert turn.state[STATE_ACCOUNT_CONTEXT_ENABLED] is enabled
+    if enabled:
+        assert [tool.name for tool in turn.receipt_read.tools()] == [ACCOUNT_CONTEXT_TOOL]
+        turn.receipt_read.finish()
+    else:
+        assert turn.receipt_read is None
 
 
 def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
@@ -165,6 +203,23 @@ def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
     assert "hussh:thread_title" not in turns[-1][1].state
 
 
+@pytest.mark.parametrize(("flag", "expected"), [(None, True), ("0", False), ("1", True)])
+def test_pod_location_capabilities_are_independent_of_finance(monkeypatch, flag, expected):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "stage_dark")
+    if flag is None:
+        monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", flag)
+    client = _client()
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: _owner()
+    response = client.get("/api/one/pod/agent-chat/capabilities")
+    assert response.status_code == 200
+    caps = response.json()
+    assert caps["nativeFinanceVisualVersion"] == 2
+    assert caps["nativeLocationChatReview"] is expected
+    assert caps["nativeLocationChatConversation"] is expected
+
+
 def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monkeypatch):
     from hushh_mcp.one_adk import morphy_a2ui_toolset
     from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
@@ -192,6 +247,9 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
         caps = client.get(f"{path}/capabilities").json()
         assert caps["nativeAdkChatVersion"] == 1
+        assert caps["singleMemoryVersion"] == 1
+        assert caps["chatMessageMaxChars"] == 64_000
+        assert caps["pendingEmailDraftVersion"] == 1
         assert caps["nativeA2uiVersion"] == 1
         assert caps["nativeA2uiCatalogId"] == "hussh.ai:morphy-one/v1"
         assert caps["nativeFinanceVisualVersion"] == 2
@@ -200,6 +258,54 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
 
     monkeypatch.setattr(morphy_a2ui_toolset, "is_morphy_a2ui_available", lambda: False)
     assert client.post(path, json=turn).status_code == 409
+
+
+def test_native_pod_turn_admits_pending_email_draft_into_ephemeral_state(monkeypatch):
+    from hushh_mcp.one_adk import morphy_a2ui_toolset
+    from hushh_mcp.one_adk.pending_email_draft import (
+        STATE_PENDING_EMAIL_DRAFT,
+        pending_email_draft_instruction,
+    )
+
+    monkeypatch.setattr(morphy_a2ui_toolset, "is_morphy_a2ui_available", lambda: True)
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    captured_states: list[dict] = []
+
+    async def stream_native(_options, turn):
+        captured_states.append(dict(turn.state))
+        yield b"event: done\ndata: {}\n\n"
+
+    owner.stream_native = stream_native
+    client = _client()
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+
+    resp = client.post(
+        "/api/one/pod/agent-chat",
+        json={
+            "transport": "native-adk-v1",
+            "threadId": "thread-draft",
+            "runId": "run-draft",
+            "message": "Add priya@example.com to cc",
+            "forwardedProps": {
+                "pendingEmailDraft": {
+                    "to": "pat@example.com",
+                    "cc": "",
+                    "bcc": "",
+                    "subject": "Quarterly update",
+                    "body": "Hi Pat, sharing the draft.",
+                    "sourceBound": False,
+                }
+            },
+        },
+    )
+    assert resp.status_code == 200
+    assert len(captured_states) == 1
+    ref = captured_states[0][STATE_PENDING_EMAIL_DRAFT]
+    assert isinstance(ref, str) and ref.startswith("one_secret_ref:")
+    instruction = pending_email_draft_instruction(captured_states[0].get)
+    assert "pat@example.com" in instruction
+    assert "Quarterly update" in instruction
 
 
 def test_queue_joins_only_the_session_owners_running_turn(registry):
@@ -233,13 +339,49 @@ def test_withdraw_status_and_stop_keep_the_hub_contract(registry):
         {"clientMessageId": "client-msg-0002", "status": "queued"},
     ]
     stopped = client.post(f"{base}/stop")
-    assert stopped.json() == {"stopped": True, "returned": ["client-msg-0002"]}
+    assert stopped.json() == {
+        "stopped": True,
+        "returned": ["client-msg-0002"],
+        "reason": "cancelled",
+    }
+    # Idempotent Stop on an idle conversation confirms stopped cleanly for the owner.
     assert client.post("/api/one/pod/agent-chat/runs/other/stop").json() == {
+        "stopped": True,
+        "returned": [],
+        "reason": "already_idle",
+    }
+    # Another owner naming the active conversation cannot stop it.
+    assert _client("owner-b").post(f"{base}/stop").json() == {
         "stopped": False,
         "returned": [],
+        "reason": "not_owner",
     }
     bad = client.post(f"{base}/queue", json={"client_message_id": "bad id!", "text": "x"})
     assert bad.status_code in {400, 422}
+
+
+def test_stop_after_run_settled_confirms_stopped_for_owner_only(registry):
+    registry.open_run("owner-a", "conv-settled", "run-settled", accepting=True)
+    registry.close_run("owner-a", "conv-settled", "run-settled")
+    owner_client = _client("owner-a")
+    stranger_client = _client("owner-b")
+
+    assert owner_client.post("/api/one/pod/agent-chat/runs/conv-settled/stop").json() == {
+        "stopped": True,
+        "returned": [],
+        "reason": "already_idle",
+    }
+    assert stranger_client.post("/api/one/pod/agent-chat/runs/conv-settled/stop").json() == {
+        "stopped": False,
+        "returned": [],
+        "reason": "not_owner",
+    }
+    # Pre-start / idle Stop for the authenticated pod owner is idempotent and non-erroring.
+    assert owner_client.post("/api/one/pod/agent-chat/runs/never-ran/stop").json() == {
+        "stopped": True,
+        "returned": [],
+        "reason": "already_idle",
+    }
 
 
 def _turn(**forwarded):
@@ -260,7 +402,7 @@ def _turn(**forwarded):
 
 def _owner():
     authority = SimpleNamespace(environment="uat", local_token=lambda claims: "local-token")
-    return SimpleNamespace(owner="owner-a", authority=authority, claims={})
+    return SimpleNamespace(owner="owner-a", authority=authority, claims={}, subject_id="tdv_a")
 
 
 async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
@@ -888,7 +1030,7 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     other = row("other", 3, {"hussh:is_main_chat": False, "hussh:thread_title": "  oNe "})
     sessions = AsyncMock()
     sessions.list_sessions.return_value = SimpleNamespace(sessions=[legacy, other, main])
-    owner = SimpleNamespace(owner="owner", sessions=sessions)
+    owner = SimpleNamespace(owner="owner", sessions=sessions, prepare_first_reply=lambda: None)
     result = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
     assert [(item["id"], item["is_main_chat"]) for item in result["conversations"]] == [
         ("other", False),
@@ -898,11 +1040,33 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     sessions.list_sessions.return_value.sessions.append(duplicate)
     result = await pod_agent_chat.conversations("owner", limit=4, owner=owner)
     assert {item["id"]: item["is_main_chat"] for item in result["conversations"]} == {
-        "duplicate": None,
-        "main": None,
+        "duplicate": True,
+        "main": False,
         "legacy": None,
         "other": False,
     }
+    assert result["total_count"] == 4
+    assert result["focused_count"] == 3
+    # Equal update timestamps still select one deterministic canonical Main by session id.
+    tied = row("tied-z", 4, {"hussh:is_main_chat": True})
+    sessions.list_sessions.return_value.sessions.append(tied)
+    tied_result = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    assert {item["id"]: item["is_main_chat"] for item in tied_result["conversations"]} == {
+        "tied-z": True,
+        "duplicate": False,
+        "main": False,
+        "legacy": None,
+        "other": False,
+    }
+    # Even when limit=2 and newer secondary chats fill the window, the canonical Main stays pinned.
+    newest_secondary = row("newest", 10, {"hussh:is_main_chat": False})
+    newer_secondary = row("newer", 9, {"hussh:is_main_chat": False})
+    sessions.list_sessions.return_value.sessions.extend([newest_secondary, newer_secondary])
+    capped_multi_main = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
+    assert [(item["id"], item["is_main_chat"]) for item in capped_multi_main["conversations"]] == [
+        ("newest", False),
+        ("tied-z", True),
+    ]
     for target in (main, legacy):
         sessions.get_session.return_value = target
         with pytest.raises(HTTPException) as refused:
@@ -923,6 +1087,103 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     )
 
 
+async def test_clear_empties_only_the_one_verified_main_chat_in_place(tmp_path, monkeypatch):
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk import encrypted_session_service as module
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from tests.helpers.chat_keys import static_chat_cipher
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"x" * 32, owner_id="HA1clear")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="HA1clear", log=log)
+
+    def client():
+        return module.EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(projection=projection, require_access=AsyncMock()),
+        )
+
+    def said(text):
+        return Event(
+            author="user", content=types.Content(role="user", parts=[types.Part(text=text)])
+        )
+
+    scope = {"app_name": "hussh_one", "user_id": "owner"}
+    service = client()
+    owner = SimpleNamespace(owner="owner", sessions=service, prepare_first_reply=lambda: None)
+    service.request_main_chat(user_id="owner", session_id="main")
+    main = await service.create_session(**scope, session_id="main", state={"hussh:old": "x"})
+    await service.append_event(main, said("old main message"))
+    other = await service.create_session(**scope, session_id="other")
+    await service.append_event(other, said("separate chat message"))
+    # An older in-memory turn still holds the messages that are about to be cleared.
+    stale_client = client()
+    stale = await stale_client.get_session(**scope, session_id="main")
+
+    for target, status in (("other", 409), ("missing", 404)):
+        with pytest.raises(HTTPException) as refused:
+            await pod_agent_chat.clear_main_chat(target, owner)
+        assert refused.value.status_code == status
+
+    monkeypatch.setattr(pod_agent_chat, "_ACTIVE_THREADS", {"main"})
+    with pytest.raises(HTTPException) as refused:
+        await pod_agent_chat.clear_main_chat("main", owner)
+    assert (refused.value.status_code, refused.value.detail) == (409, {"code": "POD_CHAT_BUSY"})
+    assert len((await service.get_session(**scope, session_id="main")).events) == 1
+
+    monkeypatch.setattr(pod_agent_chat, "_ACTIVE_THREADS", set())
+    result = await pod_agent_chat.clear_main_chat("main", owner)
+    assert result.pop("updated_at") > 0
+    assert result == {
+        "conversation_id": "main",
+        "cleared": True,
+        "is_main_chat": True,
+        "title": "One",
+        "message_count": 0,
+    }
+    cleared = await client().get_session(**scope, session_id="main")
+    assert cleared.events == []
+    assert cleared.state == {MAIN_CHAT: True, "hussh:thread_title": "One"}
+    assert len((await service.get_session(**scope, session_id="other")).events) == 1
+    listed = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    assert {row["id"]: row["is_main_chat"] for row in listed["conversations"]} == {
+        "main": True,
+        "other": False,
+    }
+
+    # A late write keeps its own message and never brings the cleared ones back.
+    await stale_client.append_event(stale, said("late message"))
+    after = await client().get_session(**scope, session_id="main")
+    assert [event.content.parts[0].text for event in after.events] == ["late message"]
+
+    # Two claims to Main are ambiguous: nothing is cleared.
+    duplicate = module.Session(
+        id="second", app_name="hussh_one", user_id="owner", state={MAIN_CHAT: True}
+    )
+    await service._repository.create(
+        app="hussh_one", user="owner", session="second", **service._encode(duplicate)
+    )
+    with pytest.raises(HTTPException) as refused:
+        await pod_agent_chat.clear_main_chat("main", owner)
+    assert refused.value.detail == {"code": "CHAT_IDENTITY_PROTECTED"}
+    assert len((await client().get_session(**scope, session_id="main")).events) == 1
+
+
+def test_clear_is_reachable_through_the_agents_front_door():
+    from api.middlewares.pod_ingress import is_app_surface
+
+    base = "/api/one/pod/agent-chat/conversations/conv-1"
+    assert is_app_surface(f"{base}/clear")
+    assert not is_app_surface(f"{base}/clear/all")
+    assert not is_app_surface(f"{base}/export")
+
+
 @pytest.mark.parametrize(
     "contract, admitted", [(1, True), (True, False), ("1", False), (None, False), (2, False)]
 )
@@ -940,10 +1201,14 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
 
     from hushh_mcp.one_adk import pod_chat_transport as transport
 
+    # Shorten the stop settle wait so holding `release` tests slow writer settlement promptly.
+    monkeypatch.setattr(transport, "_STOP_SETTLE_TIMEOUT_SECONDS", 0.02)
+
     owner = SimpleNamespace(owner="handoff-owner")
     thread = "handoff-thread"
     cleanup = asyncio.Event()
     release = asyncio.Event()
+    cancelled = asyncio.Event()
     order = []
 
     async def previous():
@@ -951,10 +1216,15 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
         try:
             yield b"partial"
             await cleanup.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         finally:
             registry.close_run(owner.owner, thread, "first")
-        await release.wait()
-        order.append("settled")
+            # Final encrypted snapshot write in teardown must never be aborted by
+            # repeated Stop calls, expired handoffs, or disconnected successors.
+            await release.wait()
+            order.append("settled")
 
     async def replacement():
         order.append("opened")
@@ -977,19 +1247,25 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     first = frames(previous)
     assert await anext(first) == b"partial"
     await first.aclose()  # The browser can detach before the Pod releases its writer.
+    receipt = AsyncMock()
+    monkeypatch.setattr(pod_agent_chat, "keep_receipt", receipt)
     stranger = await pod_agent_chat.stop_agent_turn(thread, SimpleNamespace(owner="other"))
     assert not stranger["stopped"]
+    assert not cancelled.is_set()
     assert await asyncio.wait_for(send(), 1) == [b"busy"]
-    assert (await pod_agent_chat.stop_agent_turn(thread, owner))["stopped"]
+    stop_res = await pod_agent_chat.stop_agent_turn(thread, owner)
+    assert stop_res["stopped"] and stop_res["reason"] == "cancelled"
+    assert cancelled.is_set()
     try:
-        cleanup.set()
-        await asyncio.sleep(0)
-        # The inbox closes before the final snapshot. Neither a repeated Stop nor
-        # an expired handoff can abort the writer during that window.
+        # The inbox closed on cancellation while the final snapshot writer is still blocked.
+        # Neither a repeated Stop nor an expired handoff can abort the writer during that window.
         expired = transport.time.monotonic() + transport._STOP_HANDOFF_SECONDS + 1
         with monkeypatch.context() as clock:
             clock.setattr(transport, "time", SimpleNamespace(monotonic=lambda: expired))
-            assert (await pod_agent_chat.stop_agent_turn(thread, owner))["stopped"]
+            repeat_res = await pod_agent_chat.stop_agent_turn(thread, owner)
+            assert repeat_res["stopped"] and repeat_res["reason"] == "settling"
+            # A stranger's press and a repeat leave the owner no second receipt.
+            receipt.assert_awaited_once()
             assert await asyncio.wait_for(send(), 1) == [b"busy"]
         disconnected = asyncio.create_task(send())
         await asyncio.sleep(0)
@@ -1006,3 +1282,275 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     assert await asyncio.wait_for(waiting, 1) == [b"done"]
     assert order == ["settled", "opened"]
     assert not transport.turn_is_preparing(owner.owner, thread)
+
+
+async def test_stop_mid_generation_cancels_active_task_and_allows_immediate_next_turn(registry):
+    """Stop cancels in-flight LLM/tool execution promptly, emits a clean terminal
+    frame, and frees the conversation slot so the immediate next turn never hits
+    POD_CHAT_BUSY."""
+    import asyncio
+
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+    owner = SimpleNamespace(owner="stop-cancel-owner")
+    thread = "stop-cancel-thread"
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
+    in_tool_await = asyncio.Event()
+    task_cancelled = asyncio.Event()
+    unwound = asyncio.Event()
+
+    async def slow_generation():
+        registry.open_run(owner.owner, thread, "run-1", accepting=True)
+        try:
+            yield Event(
+                author="one",
+                partial=True,
+                content=types.Content(role="model", parts=[types.Part(text="Working...")]),
+            )
+            in_tool_await.set()
+            # Simulate a long-running LLM stream or blocking cancellable tool await.
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            task_cancelled.set()
+            raise
+        finally:
+            registry.close_run(owner.owner, thread, "run-1")
+            unwound.set()
+
+    async def followup_generation():
+        registry.open_run(owner.owner, thread, "run-2", accepting=True)
+        try:
+            yield Event(
+                author="one",
+                partial=False,
+                content=types.Content(role="model", parts=[types.Part(text="Fresh answer.")]),
+            )
+        finally:
+            registry.close_run(owner.owner, thread, "run-2")
+
+    def open_turn(source):
+        return native_chat_frames(
+            source,
+            owner_id=owner.owner,
+            conversation_id=thread,
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            admission=admission,
+            incarnation="stop-test",
+            announce_start=True,
+        )
+
+    stream1 = open_turn(slow_generation)
+    frames1 = [await anext(stream1)]
+    assert frames1[0].startswith(b"event: start\n")
+    await asyncio.wait_for(in_tool_await.wait(), 1)
+    assert transport.has_active_chat_turn(owner.owner)
+
+    # Queue a message while active, then click Stop.
+    queued = registry.enqueue(owner.owner, thread, "queued-msg-0001", "follow up")
+    assert queued.status == "queued"
+
+    stop_result = await asyncio.wait_for(pod_agent_chat.stop_agent_turn(thread, owner), 1)
+    assert stop_result == {
+        "stopped": True,
+        "returned": ["queued-msg-0001"],
+        "reason": "cancelled",
+    }
+    assert task_cancelled.is_set()
+    assert unwound.is_set()
+    assert not transport.has_active_chat_turn(owner.owner)
+    assert (await admission.status(incarnation="stop-test"))["activeWork"] == 0
+
+    # Attached SSE subscriber receives a clean terminal `event: done` frame (not an error).
+    frames1 += [frame async for frame in stream1]
+    assert frames1[-1] == b"event: done\ndata: {}\n\n"
+    assert not any(frame.startswith(b"event: error\n") for frame in frames1)
+
+    # Immediate next turn starts and completes cleanly with ZERO POD_CHAT_BUSY.
+    frames2 = [frame async for frame in open_turn(followup_generation)]
+    assert frames2[0].startswith(b"event: start\n")
+    assert frames2[-1] == b"event: done\ndata: {}\n\n"
+    assert not any(b"POD_CHAT_BUSY" in frame for frame in frames2)
+
+
+async def test_stop_before_run_start_and_on_idle_conversation_is_idempotent(registry):
+    """Pre-start Stop cancels preparation promptly; Stop on an already-idle or
+    unregistered conversation returns stopped=True with reason=already_idle."""
+    import asyncio
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+
+    owner = SimpleNamespace(owner="prestart-owner")
+    thread = "prestart-thread"
+
+    # 1. Idle / never-registered conversation returns clean idempotent stop.
+    idle_result = await pod_agent_chat.stop_agent_turn("never-started-thread", owner)
+    assert idle_result == {"stopped": True, "returned": [], "reason": "already_idle"}
+
+    # 2. Active preparation (before first event / before inbox opens) is cancelled promptly.
+    entered_prep = asyncio.Event()
+    prep_cancelled = asyncio.Event()
+
+    async def slow_prepare():
+        entered_prep.set()
+        try:
+            await asyncio.Event().wait()
+            yield b"never-reached"
+        except asyncio.CancelledError:
+            prep_cancelled.set()
+            raise
+
+    stream = transport.stream_pod_chat_frames(
+        slow_prepare,
+        owner_id=owner.owner,
+        conversation_id=thread,
+        encode=lambda frame: frame,
+        is_terminal=lambda frame: frame == b"done",
+        busy_frame=lambda: b"busy",
+        error_frame=lambda _: b"error",
+        stop_frame=lambda: b"done",
+    )
+    reader = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(entered_prep.wait(), 1)
+    assert transport.turn_is_preparing(owner.owner, thread)
+
+    stop_result = await asyncio.wait_for(pod_agent_chat.stop_agent_turn(thread, owner), 1)
+    assert stop_result == {"stopped": True, "returned": [], "reason": "cancelled"}
+    assert prep_cancelled.is_set()
+    assert not transport.turn_is_preparing(owner.owner, thread)
+
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(reader, 1)
+    await stream.aclose()
+
+    # 3. Repeated Stop after cancellation is idempotent and non-erroring.
+    repeat_result = await pod_agent_chat.stop_agent_turn(thread, owner)
+    assert repeat_result == {"stopped": True, "returned": [], "reason": "already_idle"}
+
+
+async def test_stop_mid_generation_cancels_agui_turn_and_emits_run_finished(registry):
+    """AG-UI pod stream cancels mid-generation cleanly, emits RUN_FINISHED, and
+    allows an immediate follow-up turn without POD_CHAT_BUSY."""
+    import asyncio
+
+    from ag_ui.core import RunFinishedEvent, RunStartedEvent, TextMessageContentEvent
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+    from hushh_mcp.one_adk.pod_chat_stream import pod_chat_events
+
+    owner = SimpleNamespace(owner="agui-stop-owner")
+    thread = "agui-stop-thread"
+    in_generation = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class SlowAguiAgent:
+        async def run(self, admitted):
+            registry.open_run(owner.owner, admitted.thread_id, admitted.run_id, accepting=True)
+            try:
+                yield RunStartedEvent(thread_id=admitted.thread_id, run_id=admitted.run_id)
+                yield TextMessageContentEvent(message_id="m1", delta="Halfway...")
+                in_generation.set()
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            finally:
+                registry.close_run(owner.owner, admitted.thread_id, admitted.run_id)
+
+    class FastAguiAgent:
+        async def run(self, admitted):
+            registry.open_run(owner.owner, admitted.thread_id, admitted.run_id, accepting=True)
+            try:
+                yield RunStartedEvent(thread_id=admitted.thread_id, run_id=admitted.run_id)
+                yield TextMessageContentEvent(message_id="m2", delta="Recovered.")
+                yield RunFinishedEvent(thread_id=admitted.thread_id, run_id=admitted.run_id)
+            finally:
+                registry.close_run(owner.owner, admitted.thread_id, admitted.run_id)
+
+    admitted_1 = _turn().model_copy(update={"thread_id": thread, "run_id": "run-agui-1"})
+    admitted_2 = _turn().model_copy(update={"thread_id": thread, "run_id": "run-agui-2"})
+
+    stream1 = pod_chat_events(SlowAguiAgent(), admitted_1, owner_id=owner.owner)
+    frames1 = [await anext(stream1), await anext(stream1)]
+    await asyncio.wait_for(in_generation.wait(), 1)
+
+    stop_result = await asyncio.wait_for(pod_agent_chat.stop_agent_turn(thread, owner), 1)
+    assert stop_result == {"stopped": True, "returned": [], "reason": "cancelled"}
+    assert cancelled.is_set()
+    assert not transport.has_active_chat_turn(owner.owner)
+
+    frames1 += [frame async for frame in stream1]
+    assert b"RUN_FINISHED" in frames1[-1]
+    assert not any(b"RUN_ERROR" in frame for frame in frames1)
+
+    frames2 = [
+        frame async for frame in pod_chat_events(FastAguiAgent(), admitted_2, owner_id=owner.owner)
+    ]
+    assert b"RUN_FINISHED" in frames2[-1]
+    assert not any(b"POD_CHAT_BUSY" in frame for frame in frames2)
+
+
+async def test_sigterm_ends_an_open_native_turn_as_a_retryable_restart(monkeypatch):
+    """2026-12-18 UAT: a Spot preemption closed the turn's stream with no terminal
+    event, and the orphaned run kept calling the model until its session moved."""
+    import asyncio
+
+    from google.adk.events import Event
+    from google.genai import types
+    from sse_starlette import sse
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.one_adk.run_errors import server_is_draining
+
+    monkeypatch.setattr(transport, "_DRAIN_TASK", None)
+    monkeypatch.setattr(sse.AppStatus, "should_exit", False)
+    model_call = asyncio.Event()
+    unwound = asyncio.Event()
+
+    async def source():
+        try:
+            yield Event(
+                author="one",
+                partial=True,
+                content=types.Content(role="model", parts=[types.Part(text="Partial")]),
+            )
+            model_call.set()
+            await asyncio.Event().wait()  # A model call still in flight.
+        finally:
+            unwound.set()
+
+    def turn(conversation: str):
+        return native_chat_frames(
+            source,
+            owner_id="drain-owner",
+            conversation_id=conversation,
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            announce_start=True,
+        )
+
+    watcher = asyncio.create_task(
+        transport.drain_pod_chat_on_shutdown(server_is_draining, poll_seconds=0.01)
+    )
+    stream = turn("drain-thread")
+    frames = [await anext(stream)]
+    await asyncio.wait_for(model_call.wait(), 1)
+    sse.AppStatus.should_exit = True  # What uvicorn's SIGTERM handler sets.
+    frames += [frame async for frame in stream]
+
+    assert await asyncio.wait_for(watcher, 1) == 1
+    assert frames[0].startswith(b"event: start\n")
+    assert frames[-1] == b'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n'
+    assert sum(frame.startswith(b"event: error\n") for frame in frames) == 1
+    assert unwound.is_set()  # The run was cancelled, not orphaned.
+    assert not transport.has_active_chat_turn("drain-owner")
+    # Nothing new is admitted while the pod drains: the app's existing busy answer.
+    assert [frame async for frame in turn("next-thread")] == [
+        b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
+    ]

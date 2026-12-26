@@ -40,7 +40,7 @@ import {
   onScroll,
   resetKaiBottomChromeVisibility,
   useKaiBottomChromeVisibility,
-} from "@/lib/navigation/kai-bottom-chrome-visibility";
+} from "@/lib/navigation/finance-bottom-chrome-visibility";
 
 function DockedComposerHarness() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);

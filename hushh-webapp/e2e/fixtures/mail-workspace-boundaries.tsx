@@ -7,6 +7,7 @@ export const useRouter = () => router;
 const user = { uid: 'synthetic-owner', displayName: 'Alex Morgan', email: 'alex@example.com', getIdToken: async () => 'synthetic-id-token' };
 export const useAuth = () => ({ user, userId: user.uid, loading: document.documentElement.dataset.workspace === 'callback-loading' || document.documentElement.dataset.workspace === 'callback-cloud-loading', isAuthenticated: true });
 export const useRequireAuth = useAuth;
+export const useOneDisplayName = () => 'One';
 const vault = { vaultKey: '12'.repeat(32), vaultOwnerToken: 'synthetic-owner-token', isVaultUnlocked: true };
 export const VaultContext = createContext(vault);
 export const useVault = () => vault;
@@ -91,7 +92,7 @@ const overviewPage = (kind: 'recent' | 'search', items: ReturnType<typeof overvi
 const overviewJson = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 // Synthetic Overview brief. The people, dates and amounts mirror the approved reference; they live in this
-// fixture only. Scenario per page with data-brief: reference (default), one, many, stack (five completed items), empty, failed, slow.
+// fixture only. Scenarios include reference (default), alignment, one, many, stack, empty, failed and slow.
 const briefMail: Record<string, { subject: string; sender: string; at: number; body: string }> = {
  iit: { subject: 'Signed document', sender: 'Prof. Sen', at: 60 * 24 * 7, body: 'Hello,\n\nThank you for the call. I will send the signed document by 20 Nov. Regards, Prof. Sen' },
  maya: { subject: 'Brand assets', sender: 'Maya Rao', at: 60 * 24 * 5, body: 'Hi,\n\nI will send the final brand assets by 21 Nov. Thanks, Maya' },
@@ -102,9 +103,12 @@ const briefMail: Record<string, { subject: string; sender: string; at: number; b
  sent: { subject: 'Pricing sheet', sender: 'You', at: 60 * 24 * 4, body: 'Hi Priya,\n\nAttached is the approved pricing sheet.\n\nNeha' },
 };
 const briefEvidence = (name: string, direction: 'received' | 'sent', quote: string, on: string) => ({
- source_id: overviewId(name), from: direction === 'sent' ? 'You' : briefMail[name]!.sender, on, direction, quote,
+ source_id: overviewId(name), from: direction === 'sent' ? 'You'
+  : name === 'iit' && document.documentElement.dataset.portrait === 'fixture' ? "'[Dana Shaw]'" : briefMail[name]!.sender,
+ ...(name === 'iit' && document.documentElement.dataset.portrait === 'fixture' ? { sender_address: 'dana@example.test' } : {}),
+ on, direction, quote,
 });
-const briefAttention = (all: boolean) => {
+const briefAttention = (scenario: string) => {
  const items = [
   { id: 'att_iit', kind: 'follow_up', title: 'Get the signed document', reason: 'Prof. Sen said they would send it by 20 Nov and it has not arrived.', context: 'IIT KGP', person: 'Prof. Sen',
     due: { date: '2026-11-20', role: 'promised', label: 'Promised 20 November' }, term: null,
@@ -123,8 +127,17 @@ const briefAttention = (all: boolean) => {
     action: { kind: 'draft_reply', source_id: overviewId('sam'), draft: null },
     evidence: [briefEvidence('sam', 'received', 'confirm the venue booking by 28 Nov', '2026-11-24')] },
  ];
- const more = [...items, ...[5, 6].map(n => ({ ...items[3]!, id: `att_extra_${n}`, title: `Reply to request ${n}` }))];
- return all ? more : items;
+ if (scenario === 'alignment') {
+  return [
+   { ...items[0]!, title: 'Get your laptop repair update', person: 'Bayside Repairs', context: null, due: null, term: 'Promise + conversation' },
+   { ...items[3]!, title: 'Confirm your arrival time', person: 'Harbour House', due: null, term: 'Room confirmed' },
+   { ...items[2]!, title: 'Pay Pine Studio invoice PS-4105', person: 'Pine Studio', context: 'Pine Studio', due: { date: '2026-12-05', role: 'due', label: 'Due 5 December' }, term: null },
+   { ...items[3]!, id: 'att_report', title: 'Prepare Q4 vendor report and budget deck', person: 'Dana' },
+  ];
+ }
+ if (scenario === 'one') return items.slice(0, 1);
+ if (scenario === 'many') return [...items, ...[5, 6].map(n => ({ ...items[3]!, id: `att_extra_${n}`, title: `Reply to request ${n}` }))];
+ return items;
 };
 const briefScenario = () => document.documentElement.dataset.brief || 'reference';
 const briefApi = async (path: string) => {
@@ -135,8 +148,9 @@ const briefApi = async (path: string) => {
   if (scenario === 'failed') return overviewJson({ detail: { code: 'BRIEF_UNAVAILABLE', message: 'One can’t check your mail right now. Try again.' } }, 503);
   const empty = scenario === 'empty';
   return overviewJson({
-   account, generated_at: new Date().toISOString(), coverage: { messages: empty ? 14 : 18, window_days: 21, may_be_partial: false },
-   attention: empty ? [] : scenario === 'one' ? briefAttention(false).slice(0, 1) : briefAttention(scenario === 'many'),
+   account, generated_at: new Date().toISOString(), last_synced_at: Math.floor(Date.now() / 1000),
+   coverage: { messages: empty ? 14 : 18, window_days: 7, sync_complete: true, initial_bootstrap_completed: true, may_be_partial: false },
+   attention: empty ? [] : briefAttention(scenario),
    updates: empty ? [] : [{ id: 'upd_priya', kind: 'approval', title: 'Proposal approved', line: 'Scope and ₹2.4 lakh budget confirmed.', person: 'Priya Nair', on: '2026-11-22',
      action: { kind: 'thank', source_id: overviewId('priya'), draft: 'Thank you, Priya.' },
      evidence: [briefEvidence('ours', 'sent', 'Attached is our proposal for the project scope', '2026-11-22'), briefEvidence('priya', 'received', 'Approved. Scope and ₹2.4 lakh budget confirmed', '2026-11-22')] }],
@@ -157,6 +171,11 @@ const briefApi = async (path: string) => {
 };
 const overviewApi = async (path: string, options: { body?: string } = {}) => {
  if (path.endsWith('/brief') || path.endsWith('/completed')) return briefApi(path);
+ if (path.endsWith('/mailbox-portrait')) {
+  return document.documentElement.dataset.portrait === 'fixture'
+   ? window.fetch(path, { method: 'POST', body: options.body })
+   : overviewJson(null);
+ }
  const scenario = document.documentElement.dataset.overview || 'populated';
  const body = options.body ? JSON.parse(options.body) : {};
  if (scenario === 'slow') return new Promise<Response>(() => {});
@@ -198,6 +217,10 @@ const apiServiceStub: Record<string, unknown> = {
   : /^\/api\/kai\/gmail\/receipts\/(notice(\/source)?|detail)$/.test(path)
     ? window.fetch(path, options as RequestInit)
     : Promise.reject(new Error('Unhandled fixture network request')),
+ // The fixture serves Mail briefs through the client's JSON fallback.
+ apiFetchStream: (path: string) => path === '/api/one/mail/overview/brief/stream'
+  ? Promise.resolve(new Response(null, { status: 404 }))
+  : Promise.reject(new Error('Unhandled fixture stream request')),
  // The tracked-Follow-ups fixture stands in for an owner whose private runtime holds the mailbox.
  getPersonalAgentStatus: async () => ({ hostingMode: document.documentElement.dataset.fixturePrivateMail === 'true' ? 'byoc' : 'shared' }),
  getPersonalAgentStatusForRouting: async () => ({ hostingMode: document.documentElement.dataset.fixturePrivateMail === 'true' ? 'byoc' : 'shared' }),

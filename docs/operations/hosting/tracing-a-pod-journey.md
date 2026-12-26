@@ -77,7 +77,7 @@ cannot be read.
 | Backend | What stages 3–5 and 8 do |
 |---|---|
 | `gcp` | full trace against hushh's own project |
-| `user_gcp` | **SKIP** — the pod is in the person's own project and hushh holds no standing credential there. That absence *is* the BYOC promise, not an outage. Re-run with a consent-gated impersonated token, or from inside their project. |
+| `user_gcp` | **SKIP**: the pod is in the person's own project. hushh does hold a standing, owner-revocable token-creator grant there for setup and updates, but this trace does not use it for reads, so a skip is expected, not an outage. Re-run with a consent-gated impersonated token, or from inside their project. |
 
 An unavailable owner-project credential is unproven access, not proof of a
 missing service. Unsupported backend identifiers are refused.

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   trackWarmupCompleted: vi.fn(),
 }));
 
-vi.mock("@/lib/kai/kai-market-home-resource", () => ({
+vi.mock("@/lib/finance/finance-market-home-resource", () => ({
   KaiMarketHomeResourceService: {
     getBaselineStaleFirst: mocks.getBaselineStaleFirst,
     getPersonalizedStaleFirst: mocks.getPersonalizedStaleFirst,
@@ -18,17 +18,17 @@ vi.mock("@/lib/kai/kai-market-home-resource", () => ({
   },
 }));
 
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: {
     getStaleFirst: mocks.getStaleFirst,
   },
 }));
 
-vi.mock("@/lib/kai/ticker-universe-cache", () => ({
+vi.mock("@/lib/finance/ticker-universe-cache", () => ({
   preloadTickerUniverse: mocks.preloadTickerUniverse,
 }));
 
-vi.mock("@/lib/kai/pick-source-selection", () => ({
+vi.mock("@/lib/finance/pick-source-selection", () => ({
   getKaiActivePickSource: mocks.getKaiActivePickSource,
 }));
 
@@ -36,7 +36,7 @@ vi.mock("@/lib/observability/client", () => ({
   trackWarmupCompleted: mocks.trackWarmupCompleted,
 }));
 
-import { warmFinanceWorkspace } from "@/lib/kai/finance-workspace-warmup";
+import { warmFinanceWorkspace } from "@/lib/finance/finance-workspace-warmup";
 
 describe("warmFinanceWorkspace", () => {
   beforeEach(() => {

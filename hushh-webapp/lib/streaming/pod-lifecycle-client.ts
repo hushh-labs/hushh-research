@@ -23,8 +23,8 @@
 import { Capacitor } from "@capacitor/core";
 
 import { ApiService } from "@/lib/services/api-service";
-import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
-import type { KaiStreamEnvelope } from "@/lib/streaming/kai-stream-types";
+import { consumeCanonicalKaiStream } from "@/lib/streaming/finance-stream-client";
+import type { KaiStreamEnvelope } from "@/lib/streaming/finance-stream-types";
 
 export interface PodLifecycleFrame {
   event: string;

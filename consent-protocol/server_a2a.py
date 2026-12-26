@@ -10,13 +10,13 @@ from python_a2a.models.agent import AgentCard
 # Import WSGI Middleware from Uvicorn
 from uvicorn.middleware.wsgi import WSGIMiddleware
 
-from hushh_mcp.adk_bridge.kai_agent import KaiA2AServer
+from hushh_mcp.adk_bridge.finance_agent import KaiA2AServer
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 
 # Configure Logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("server_a2a")
-KAI_MANIFEST_PATH = Path(__file__).parent / "hushh_mcp" / "agents" / "kai" / "agent.yaml"
+KAI_MANIFEST_PATH = Path(__file__).parent / "hushh_mcp" / "agents" / "finance" / "agent.yaml"
 
 
 def create_legacy_app() -> Flask:

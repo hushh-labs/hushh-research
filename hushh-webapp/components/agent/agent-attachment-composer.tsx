@@ -4,8 +4,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { Capacitor } from "@capacitor/core";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import { ConnectorBrandMark, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -20,6 +21,7 @@ import {
   FileText,
   FileUp,
   FolderLock,
+  MessageCircle,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -43,8 +45,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import {
   classifyClientAttachmentLane,
   formatAttachmentSize,
+  isHusshReferenceAttachment,
   MAX_CHAT_ATTACHMENTS,
   normalizeClientMimeType,
+  resolveHusshReferenceHref,
   type AgentMediaAttachment,
   type ChatAttachmentSource,
   type PendingChatAttachment,
@@ -64,11 +68,16 @@ import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
 import {
   CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
+  defaultCoreAgentMarkdown,
   loadCoreAgentMarkdownFile,
   peekCoreAgentMarkdownFile,
   type CoreAgentMarkdownId,
 } from "@/lib/pkm/agent-core-markdown-files";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { memoryPageFilename, memoryPagePreview } from "@/lib/pkm/memory-pages";
+import { isMemoryV2CorePage } from "@/lib/pkm/memory-v2";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ApiService } from "@/lib/services/api-service";
 import {
   captureNativeCameraPhoto,
@@ -133,7 +142,9 @@ export function AgentAttachmentLeadingControls({
   openSignal,
   nativeAttachRequest,
   hideTrigger = false,
+  wikiOnly = false,
   popoverAlign = "end",
+  onOpenChatTasks,
   onSelectLocalFiles,
   onSelectOneFile,
   onRequireVault,
@@ -147,7 +158,9 @@ export function AgentAttachmentLeadingControls({
   openSignal?: number;
   nativeAttachRequest?: NativeAttachRequest | null;
   hideTrigger?: boolean;
+  wikiOnly?: boolean;
   popoverAlign?: "start" | "center" | "end";
+  onOpenChatTasks?: () => void;
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
   onRequireVault?: () => void;
@@ -169,6 +182,18 @@ export function AgentAttachmentLeadingControls({
   const [wikiView, setWikiView] = useState(false);
   const [wikiLoading, setWikiLoading] = useState(false);
   const [wikiPages, setWikiPages] = useState<WikiSummaryPage[]>([]);
+  const memoryFormat = useMemoryFormat(ownerId, Boolean(vaultKey && vaultOwnerToken));
+  const { pages: memoryPageList } = useMemoryPages({
+    userId: ownerId, vaultKey: vaultKey ?? null, vaultOwnerToken: vaultOwnerToken ?? null,
+    enabled: memoryFormat === "v2",
+  });
+  // Confidential Sandbox: pages of the one memory.md. The core files are listed above them.
+  const shownWikiPages: WikiSummaryPage[] = memoryFormat === "v2"
+    ? memoryPageList.filter((page) => !isMemoryV2CorePage(page.slug)).map((page) => ({
+        pageId: page.slug, title: page.title, folder: page.folder ?? "notes",
+        tldr: memoryPagePreview(page), revision: 1, updatedAt: 0,
+      }))
+    : wikiPages;
   const [wikiError, setWikiError] = useState<string | null>(null);
   const [wikiAttachingId, setWikiAttachingId] = useState<string | null>(null);
   const [submenuHistoryCount, setSubmenuHistoryCount] = useState(0);
@@ -354,6 +379,10 @@ export function AgentAttachmentLeadingControls({
     setWikiView(true);
     setSubmenuHistoryCount((count) => count + 1);
     setWikiError(null);
+    if (memoryFormat === "v2") {
+      setWikiLoading(false);
+      return;
+    }
     const cacheKey = ownerId ?? "default";
     const warm = typeof peekFilesWikiOverviewCache === "function"
       ? peekFilesWikiOverviewCache(cacheKey)
@@ -394,7 +423,7 @@ export function AgentAttachmentLeadingControls({
         setWikiLoading(false);
       }
     }
-  }, [ownerId, vaultKey, vaultOwnerToken]);
+  }, [ownerId, vaultKey, vaultOwnerToken, memoryFormat]);
 
   const openPersonalWikiBrowser = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
@@ -406,68 +435,136 @@ export function AgentAttachmentLeadingControls({
       toast.info("Unlock your Vault to attach Personal Wiki notes.");
       return;
     }
+    const referenceUri = `hussh://core/${docId}`;
+    const referenceHref = `/one/files?folder=personal-wiki&doc=${encodeURIComponent(docId)}`;
+    const warm = peekCoreAgentMarkdownFile(ownerId, docId);
+    if (warm) {
+      const content = (warm.markdown ?? "").trim() || defaultCoreAgentMarkdown(docId);
+      const byteSize = Math.max(1, new TextEncoder().encode(content).byteLength);
+      onSelectOneFile({
+        fileId: referenceUri,
+        name: docId,
+        mimeType: "text/markdown",
+        byteSize,
+        lane: "workspace",
+        source: "one_files",
+        promoted: true,
+        referenceUri,
+        referenceHref,
+        inlineText: content,
+      });
+      setMenuOpen(false);
+      return;
+    }
     setWikiAttachingId(docId);
     try {
-      const warm = peekCoreAgentMarkdownFile(ownerId, docId);
-      const doc = warm && !warm.isDefaultTemplate
-        ? warm
-        : await loadCoreAgentMarkdownFile({
-            userId: ownerId,
-            vaultKey,
-            vaultOwnerToken,
-            docId,
-          });
-      const content = (doc?.markdown ?? "").trim() || `# ${docId}\n`;
-      const file = new File([content], docId, { type: "text/markdown;charset=utf-8" });
-      onSelectLocalFiles([file], "one_files");
+      const doc = await loadCoreAgentMarkdownFile({
+        userId: ownerId,
+        vaultKey,
+        vaultOwnerToken,
+        docId,
+      });
+      const content = (doc?.markdown ?? "").trim() || defaultCoreAgentMarkdown(docId);
+      const byteSize = Math.max(1, new TextEncoder().encode(content).byteLength);
+      onSelectOneFile({
+        fileId: referenceUri,
+        name: docId,
+        mimeType: "text/markdown",
+        byteSize,
+        lane: "workspace",
+        source: "one_files",
+        promoted: true,
+        referenceUri,
+        referenceHref,
+        inlineText: content,
+      });
       setMenuOpen(false);
     } catch {
       toast.error(`Could not attach ${docId}.`);
     } finally {
       setWikiAttachingId(null);
     }
-  }, [atLimit, disabled, onSelectLocalFiles, ownerId, vaultKey, vaultOwnerToken]);
+  }, [atLimit, disabled, onSelectOneFile, ownerId, vaultKey, vaultOwnerToken]);
 
   const attachWikiPage = useCallback(async (page: WikiSummaryPage) => {
     if (disabled || atLimit || !ensureUnlocked()) return;
+    const referenceUri = `hussh://wiki/${page.pageId}`;
+    const referenceHref = `/one/files?folder=personal-wiki&page=${encodeURIComponent(page.pageId)}`;
+    const cacheKey = ownerId ?? "default";
+    const memoryPage = memoryFormat === "v2" ? memoryPageList.find((item) => item.slug === page.pageId) : undefined;
+    if (memoryPage) {
+      const markdown = `${memoryPage.body}\n`;
+      onSelectOneFile({
+        fileId: referenceUri, name: memoryPageFilename(memoryPage), mimeType: "text/markdown",
+        byteSize: new TextEncoder().encode(markdown).byteLength, lane: "workspace", source: "one_files",
+        promoted: true, referenceUri, referenceHref, inlineText: markdown,
+      });
+      setMenuOpen(false);
+      return;
+    }
+    const warm = typeof peekFilesWikiPageCache === "function"
+      ? peekFilesWikiPageCache(cacheKey, page.pageId)
+      : null;
+    if (warm) {
+      const displayTitle = (warm.title || page.title || page.pageId).trim();
+      const parts = [`# ${displayTitle}`];
+      const tldr = (warm.tldr || page.tldr || "").trim();
+      if (tldr) parts.push(`> TL;DR: ${tldr}`);
+      if (warm.body?.trim()) parts.push(warm.body.trim());
+      const markdown = `${parts.join("\n\n")}\n`;
+      const byteSize = Math.max(1, new TextEncoder().encode(markdown).byteLength);
+      onSelectOneFile({
+        fileId: referenceUri,
+        name: displayTitle,
+        mimeType: "text/markdown",
+        byteSize,
+        lane: "workspace",
+        source: "one_files",
+        promoted: true,
+        referenceUri,
+        referenceHref,
+        inlineText: markdown,
+      });
+      setMenuOpen(false);
+      return;
+    }
     const controller = new AbortController();
     setWikiAttachingId(page.pageId);
     try {
-      const cacheKey = ownerId ?? "default";
-      const warm = typeof peekFilesWikiPageCache === "function"
-        ? peekFilesWikiPageCache(cacheKey, page.pageId)
-        : null;
-      const detail = warm
-        ? warm
-        : activeFilesAccess()
-          ? await FilesService.wikiPage(page.pageId, controller.signal)
-          : ownerId && vaultKey && vaultOwnerToken
-            ? await withUnlockedFilesConnection(
-                { userId: ownerId, vaultKey, vaultOwnerToken, signal: controller.signal },
-                async () => FilesService.wikiPage(page.pageId, controller.signal),
-              )
-            : await FilesService.wikiPage(page.pageId, controller.signal);
-      const safeSlug = (detail.title || page.title || page.pageId)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 64) || "wiki-note";
-      const parts = [`# ${detail.title || page.title}`];
+      const detail = activeFilesAccess()
+        ? await FilesService.wikiPage(page.pageId, controller.signal)
+        : ownerId && vaultKey && vaultOwnerToken
+          ? await withUnlockedFilesConnection(
+              { userId: ownerId, vaultKey, vaultOwnerToken, signal: controller.signal },
+              async () => FilesService.wikiPage(page.pageId, controller.signal),
+            )
+          : await FilesService.wikiPage(page.pageId, controller.signal);
+      const displayTitle = (detail.title || page.title || page.pageId).trim();
+      const parts = [`# ${displayTitle}`];
       const tldr = (detail.tldr || page.tldr || "").trim();
       if (tldr) parts.push(`> TL;DR: ${tldr}`);
       if (detail.body?.trim()) parts.push(detail.body.trim());
       const markdown = `${parts.join("\n\n")}\n`;
-      const file = new File([markdown], `${safeSlug}.md`, {
-        type: "text/markdown;charset=utf-8",
+      const byteSize = Math.max(1, new TextEncoder().encode(markdown).byteLength);
+      onSelectOneFile({
+        fileId: referenceUri,
+        name: displayTitle,
+        mimeType: "text/markdown",
+        byteSize,
+        lane: "workspace",
+        source: "one_files",
+        promoted: true,
+        referenceUri,
+        referenceHref,
+        inlineText: markdown,
       });
-      onSelectLocalFiles([file], "one_files");
       setMenuOpen(false);
     } catch {
       toast.error(`Could not attach ${page.title}.`);
     } finally {
       setWikiAttachingId(null);
     }
-  }, [atLimit, disabled, ensureUnlocked, onSelectLocalFiles, ownerId, vaultKey, vaultOwnerToken]);
+  }, [atLimit, disabled, ensureUnlocked, onSelectOneFile, ownerId, vaultKey, vaultOwnerToken, memoryFormat, memoryPageList]);
 
   const keyboardModuleRef = useRef<typeof import("@capacitor/keyboard") | null>(null);
   useEffect(() => {
@@ -514,10 +611,13 @@ export function AgentAttachmentLeadingControls({
     (nextOpen: boolean) => {
       if (nextOpen) {
         dismissKeyboardForAttachment();
+        if (wikiOnly) {
+          void loadPersonalWikiPages();
+        }
       }
       setMenuOpen(nextOpen);
     },
-    [dismissKeyboardForAttachment],
+    [dismissKeyboardForAttachment, loadPersonalWikiPages, wikiOnly],
   );
 
   useEffect(() => {
@@ -640,6 +740,9 @@ export function AgentAttachmentLeadingControls({
         const nextOpen = !menuOpen;
         if (nextOpen) {
           dismissKeyboardForAttachment();
+          if (wikiOnly) {
+            void loadPersonalWikiPages();
+          }
         }
         setMenuOpen(nextOpen);
       }}
@@ -663,14 +766,14 @@ export function AgentAttachmentLeadingControls({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-(--motion-curve-enter) group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
       >
         <Plus
           className={cn(
-            "size-4 transition-transform duration-150 ease-(--motion-curve-enter) motion-reduce:transition-none",
+            "size-4 transition-transform motion-reduce:transition-none",
             menuOpen && "rotate-45",
           )}
           aria-hidden="true"
@@ -679,23 +782,25 @@ export function AgentAttachmentLeadingControls({
     </ShellActionSurface>
   );
 
-  const inSubmenu = oneFilesView || wikiView;
+  const inSubmenu = oneFilesView || wikiView || wikiOnly;
 
-  const menuBody = wikiView ? (
+  const menuBody = (wikiView || wikiOnly) ? (
     <div className="space-y-2.5 transform-gpu animate-in fade-in-0 slide-in-from-right-2 duration-150 ease-(--motion-curve-enter) motion-reduce:animate-none">
       <div className="flex items-center gap-2 border-b border-[color:var(--app-separator)] pb-2">
-        <button
-          type="button"
-          onClick={() => {
-            setWikiView(false);
-            setSubmenuHistoryCount((count) => count + 1);
-          }}
-          className="relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
-          aria-label="Back to attachment sources"
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          <MaterialRipple variant="none" effect="fade" disableHover />
-        </button>
+        {!wikiOnly ? (
+          <button
+            type="button"
+            onClick={() => {
+              setWikiView(false);
+              setSubmenuHistoryCount((count) => count + 1);
+            }}
+            className="relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
+            aria-label="Back to attachment sources"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            <MaterialRipple variant="none" effect="fade" disableHover />
+          </button>
+        ) : null}
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14px] font-semibold leading-5 text-foreground">
             Attach from Personal Wiki
@@ -742,12 +847,12 @@ export function AgentAttachmentLeadingControls({
           );
         })}
 
-        {wikiLoading ? (
+        {wikiLoading && memoryFormat !== "v2" ? (
           <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             <span>Loading wiki pages...</span>
           </div>
-        ) : wikiError ? (
+        ) : wikiError && memoryFormat !== "v2" ? (
           <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1">{wikiError}</span>
             <button
@@ -759,7 +864,7 @@ export function AgentAttachmentLeadingControls({
             </button>
           </div>
         ) : (
-          wikiPages.map((page) => {
+          shownWikiPages.map((page) => {
             const busy = wikiAttachingId === page.pageId;
             return (
               <button
@@ -942,6 +1047,18 @@ export function AgentAttachmentLeadingControls({
         hasSubmenu
         onClick={() => void openPersonalWikiBrowser()}
       />
+      {onOpenChatTasks && <AttachSourceRow
+        testId="open-chat-tasks"
+        icon={<MessageCircle className="size-[18px]" aria-hidden="true" />}
+        title="Chat tasks"
+        subtitle="Ask another chat for help or check its progress"
+        disabled={Boolean(disabled)}
+        hasSubmenu
+        onClick={() => {
+          handleMenuOpenChange(false);
+          onOpenChatTasks();
+        }}
+      />}
     </div>
   );
 
@@ -1051,7 +1168,7 @@ function AttachSourceRow({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "relative flex w-full items-center gap-3 overflow-hidden rounded-[12px] px-3 py-2.5 text-left transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+        "relative flex w-full items-center gap-3 overflow-hidden rounded-[12px] px-3 py-2.5 text-left transition-colors",
         "hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.075]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)]/50",
         "disabled:cursor-not-allowed disabled:opacity-45",
@@ -1097,12 +1214,14 @@ export type ComposerAttachmentChipProps = {
   action?: ReactNode;
   removeLabel: string;
   onRemove: () => void;
+  href?: string | null;
   onClick?: () => void;
   clickLabel?: string;
   ariaLabel?: string;
   testId?: string;
   status?: string;
   lane?: string;
+  referenceUri?: string;
   className?: string;
 };
 
@@ -1117,12 +1236,14 @@ export function ComposerAttachmentChip({
   action,
   removeLabel,
   onRemove,
+  href,
   onClick,
   clickLabel,
   ariaLabel,
   testId,
   status,
   lane,
+  referenceUri,
   className,
 }: ComposerAttachmentChipProps) {
   const isError = tone === "error";
@@ -1166,6 +1287,7 @@ export function ComposerAttachmentChip({
       data-testid={testId}
       data-attachment-status={status}
       data-attachment-lane={lane}
+      data-reference-uri={referenceUri}
       aria-label={ariaLabel}
       className={cn(
         "relative flex max-w-[260px] min-w-0 items-center gap-2.5 overflow-hidden rounded-[14px] border px-2.5 py-1.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
@@ -1175,7 +1297,16 @@ export function ComposerAttachmentChip({
         className,
       )}
     >
-      {onClick ? (
+      {href ? (
+        <Link
+          href={href}
+          data-testid="agent-draft-attachment-reference-link"
+          aria-label={clickLabel ?? `Open ${title}`}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[10px] text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        >
+          {leadingAndText}
+        </Link>
+      ) : onClick ? (
         <button
           type="button"
           aria-label={clickLabel ?? `Preview ${title}`}
@@ -1251,15 +1382,19 @@ export function AgentAttachmentDraftTray({
         const isBusy =
           item.status === "optimizing" || isWaking || item.status === "uploading";
         const isError = item.status === "error";
-        const isCoreMarkdown = (CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(
-          item.name.toLowerCase(),
-        );
+        const isReference = isHusshReferenceAttachment(item);
+        const referenceHref = resolveHusshReferenceHref(item);
+        const referenceUri = item.referenceUri ?? (isReference ? item.fileId : undefined);
+        const isCoreMarkdown =
+          (referenceUri?.startsWith("hussh://core/") ?? false) ||
+          (CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(item.name.toLowerCase());
         const isAlreadySavedInLibrary =
           item.source === "one_files" || Boolean(item.promoted);
         const canPromote = Boolean(
           item.status === "ready" &&
             item.fileId &&
             onPromote &&
+            !isReference &&
             !isCoreMarkdown &&
             item.source !== "one_files",
         );
@@ -1271,9 +1406,11 @@ export function AgentAttachmentDraftTray({
         );
         const readyLabel = isCoreMarkdown
           ? "Core file"
-          : isAlreadySavedInLibrary
-            ? "In One Files"
-            : "Encrypted 90d";
+          : isReference
+            ? "Personal Wiki"
+            : isAlreadySavedInLibrary
+              ? "In One Files"
+              : "Encrypted 90d";
         const subtitle = isBusy ? (
           <>
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
@@ -1305,19 +1442,27 @@ export function AgentAttachmentDraftTray({
             testId="agent-chat-draft-attachment"
             status={item.status}
             lane={item.lane}
+            referenceUri={referenceUri}
             title={item.name}
             subtitle={subtitle}
             previewUrl={item.previewUrl}
-            icon={<DraftAttachmentIcon mimeType={item.mimeType} />}
+            icon={
+              isReference ? (
+                <BookOpen className="size-4 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
+              ) : (
+                <DraftAttachmentIcon mimeType={item.mimeType} />
+              )
+            }
             progress={isBusy ? item.progress : null}
             tone={isError ? "error" : "default"}
             className="shrink-0"
+            href={!isError && referenceHref ? referenceHref : null}
             onClick={
-              onPreview && !isError && (item.file || item.fileId)
+              !referenceHref && onPreview && !isError && (item.file || item.fileId || item.inlineText)
                 ? () => onPreview(item)
                 : undefined
             }
-            clickLabel={`Preview ${item.name}`}
+            clickLabel={referenceHref ? `Open ${item.name}` : `Preview ${item.name}`}
             action={
               isError && onRetry ? (
                 <Button

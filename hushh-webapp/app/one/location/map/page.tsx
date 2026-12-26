@@ -7,7 +7,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
 import { useRequireAuth } from "@/hooks/use-auth";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 // This route had no voice publisher at all -- app/one/location/page.tsx is
 // the only file under Location that ever called
@@ -50,6 +50,6 @@ export default function OneLocationMapPage() {
   // Every map state value is owner-scoped: renderer consent, decrypted markers,
   // nearby attendees, and pending location work must never survive an account
   // switch. A user-id key enforces that boundary before passive effects run.
-  if (legacyCheckIn) return <div role="status" className="ui-text-status grid min-h-[100dvh] place-items-center bg-[color:var(--app-primary-surface)] text-[color:var(--app-secondary-label)]">Checking you in…</div>;
+  if (legacyCheckIn) return <div role="status" className="ui-text-status grid min-h-[100dvh] place-items-center bg-[color:var(--app-primary-surface)] text-[color:var(--app-secondary-label)]">Finding places near you…</div>;
   return <LocationImmersiveMap key={auth.userId ?? "anonymous"} />;
 }

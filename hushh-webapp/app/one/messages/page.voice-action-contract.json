@@ -11,7 +11,9 @@
         "one_messages"
       ],
       "hidden_navigable": true,
-      "navigation_prerequisites": ["Signed-in user; destination retains its existing access checks."]
+      "navigation_prerequisites": [
+        "Signed-in user; destination retains its existing access checks."
+      ]
     },
     "guard_ids": [
       "auth_signed_in"
@@ -19,6 +21,86 @@
     "speaker_persona": "one"
   },
   "actions": [
+    {
+      "action_id": "messages.ask_question",
+      "label": "Ask a question",
+      "meaning": "Opens the selected person's question review. The owner must engage and approve before an answer or payment.",
+      "aliases": [
+        "Request information"
+      ],
+      "search_keywords": [
+        "messages",
+        "ask",
+        "question"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The selected People chat owns question entry and explicit request submission.",
+        "intended_handler": "DirectMessageAnswerRequestDialog"
+      },
+      "control_ids": [
+        "messages-ask-question"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
+    },
+    {
+      "action_id": "messages.request_card",
+      "label": "Request a card",
+      "meaning": "Asks the selected person to choose a card to share. No saved card is read or shared by opening the review.",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "request",
+        "card"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The current People chat requires an explicit send and the existing Wallet request authority.",
+        "intended_handler": "DirectMessageCardRequestDialog"
+      },
+      "control_ids": [
+        "messages-request-card"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
+    },
+    {
+      "action_id": "messages.retry_shared_card",
+      "label": "Retry unavailable message card",
+      "meaning": "Explicitly retries rendering one failed document, information or location card in the current conversation. The card rechecks its existing participant, vault and consent guards; retry does not resend a request or change sharing permissions.",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "retry",
+        "unavailable card"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The visible failed card owns its local recovery and existing authorization checks.",
+        "intended_handler": "SharedCardErrorBoundary"
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "control_ids": [
+        "messages-retry-shared-card"
+      ],
+      "state_exposure": []
+    },
     {
       "action_id": "route.messages_connections",
       "label": "Back to Connections",
@@ -48,7 +130,10 @@
       "label": "Start voice call",
       "meaning": "Starts an encrypted voice call to the selected accepted People connection when calling is available.",
       "aliases": [],
-      "search_keywords": ["messages", "voice call"],
+      "search_keywords": [
+        "messages",
+        "voice call"
+      ],
       "risk_level": "high",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -56,16 +141,24 @@
         "reason": "The selected People header owns the explicit call gesture, connection admission and microphone permission.",
         "intended_handler": "DirectCallTrigger"
       },
-      "control_ids": ["messages-start-voice-call"],
+      "control_ids": [
+        "messages-start-voice-call"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     },
     {
       "action_id": "messages.copy_text",
       "label": "Copy message text",
       "meaning": "Explicitly copies readable plain text from the current message menu to the local clipboard; opaque shares are excluded.",
       "aliases": [],
-      "search_keywords": ["message", "copy text"],
+      "search_keywords": [
+        "message",
+        "copy text"
+      ],
       "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -73,9 +166,42 @@
         "reason": "The visible message menu owns the user gesture and current-message clipboard scope.",
         "intended_handler": "Message context menu"
       },
-      "control_ids": ["messages-people-copy-text", "messages-circles-copy-text"],
+      "control_ids": [
+        "messages-people-copy-text",
+        "messages-circles-copy-text"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
+    },
+    {
+      "action_id": "messages.people_mute_chat",
+      "label": "Mute or unmute a People chat",
+      "meaning": "Changes only this account's saved notifications for a participant chat after reading its current server setting.",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "mute",
+        "unmute",
+        "chat notifications"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The open People chat menu requires a verified account, current chat and explicit user selection.",
+        "intended_handler": "MessageMuteMenuItem"
+      },
+      "control_ids": [
+        "messages-people-mute-chat"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     }
   ],
   "search": {}

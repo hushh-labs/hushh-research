@@ -2,6 +2,12 @@
 
 [Streaming](README.md)
 
+For native typed chat, the account read uses the same one-use device stream
+as receipts with a separate capability. The account request and answer go
+only to the initiating subscriber. End the turn normally on mirrors, excluding
+private content from live fan-out, replay and subsequent thought summaries.
+Keep the account callback private before reading the current owner's profile.
+
 Managed One chat can explicitly delegate a whole public answer through
 `google_search.finish_turn`. The existing isolated search child still owns its
 completed cited answer; One selects whether it fulfills the entire request.
@@ -71,7 +77,7 @@ an unhandled runner error. Only the latter emits failed-run metadata, with the
 original capture epoch; neither callback reads error bodies or grants email
 authority. Failed runs release their in-memory capture just like completed runs.
 
-- Kai producers emit SSE using the canonical envelope from `consent-protocol/api/routes/kai/_streaming.py`. Agent Chat uses its existing AG-UI bridge; do not wrap AG-UI events in a second Kai envelope.
+- Kai producers emit SSE using the canonical envelope from `consent-protocol/api/routes/finance/_streaming.py`. Agent Chat uses its existing AG-UI bridge; do not wrap AG-UI events in a second Kai envelope.
 - Always set explicit `event:` and canonical JSON `data`.
 - Mark terminal events with `terminal=true`.
 - Keep payload object-only.
@@ -95,8 +101,8 @@ authority. Failed runs release their in-memory capture just like completed runs.
 ## 4. Frontend Runtime
 
 - Parse SSE with `hushh-webapp/lib/streaming/sse-parser.ts`.
-- Validate envelopes with `hushh-webapp/lib/streaming/kai-stream-types.ts`.
-- Consume streams with `hushh-webapp/lib/streaming/kai-stream-client.ts`.
+- Validate envelopes with `hushh-webapp/lib/streaming/finance-stream-types.ts`.
+- Consume streams with `hushh-webapp/lib/streaming/finance-stream-client.ts`.
 - Never add route-specific ad hoc parsers.
 - In Agent Chat, consume the existing AG-UI protocol through `hushh-webapp/lib/services/agent-chat-client.ts`; assistant text deltas are the source of incremental response text, not tool progress or provider payloads.
 - Sanitized ADK tool traces (`adk_trace` metadata on `TOOL_CALL_RESULT` in AG-UI and `event: activity` frames on Native ADK streams) expose only bounded operational fields (`tool`, closed `provider` enum, closed `status` enum, optional `item_count`, and ISO `window` bounds). Private email bodies, Drive file contents, queries, subjects, filenames, and addresses never enter wire trace metadata. On completion, the Activity panel settles into a persistent `Used N tools` summary pill with an optional `Always expand` user preference (`hussh:adk-trace-always-open`).
@@ -269,7 +275,7 @@ Bounds, per backend worker:
 | lifetime through the Next proxy | 90-110 s, below the web server's request timeout (120 s production, 300 s UAT), so proxied streams rotate cleanly |
 | token re-verification | every 30 s, also before releasing a hint that raced the timer; a refusal closes the stream silently |
 | blocked send | 10 s, then the response ends and frees its subscription and slot |
-| streams | at most 6 per worker and 3 per user; a fourth evicts that user's oldest; a full worker answers 503 with `Retry-After: 60` |
+| streams | at most 16 per instance, shared equally by its workers (16 with one worker, 8 each with two), and 3 per user; a fourth evicts that user's oldest; a full worker answers 503 with `Retry-After: 60` |
 
 UAT keeps maximum API concurrency at 20 and requests earlier scale-out with a
 20% concurrency utilization target; this preserves ordinary API/Voice ingress

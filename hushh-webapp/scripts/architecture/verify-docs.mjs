@@ -23,7 +23,7 @@ const docsToScan = [
 ];
 
 const forbiddenMentions = [
-  "@/lib/morphy-ux/ui/tabs",
+  "@hushh/morphy/ui/tabs",
 ];
 
 const failures = [];

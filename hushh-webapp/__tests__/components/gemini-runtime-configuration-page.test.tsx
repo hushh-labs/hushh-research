@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GeminiRuntimeConfigurationPage } from "@/components/connections/gemini-runtime-configuration-page";
 import {
-  PwmResearchDisclosure,
+  setupResearchDisclosure,
 } from "@/components/onboarding/setup/pwm-research-disclosure";
 
 const state = vi.hoisted(() => ({
@@ -93,7 +93,7 @@ vi.mock("@/lib/connections/gemini-runtime-configuration", () => ({
 vi.mock("@/lib/agent/one-conversation-session", () => ({
   useOneConversationSession: () => state.welcome,
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({
@@ -146,13 +146,9 @@ describe("AI-choice setup invitation continuation", () => {
   it("requires separate provider disclosure and opt-in after UAT setup", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     try {
-      render(<PwmResearchDisclosure compact />);
-      expect(screen.getByTestId("pwm-research-disclosure")).toHaveTextContent(
-        "Review the search provider and information use there before starting.",
-      );
-      expect(screen.getByTestId("pwm-research-disclosure")).toHaveTextContent(
-        "off until you turn it on",
-      );
+      const { summary, detail } = setupResearchDisclosure();
+      expect(summary).toContain("off until you turn it on");
+      expect(detail).toContain("which services receive your search terms");
     } finally {
       vi.unstubAllEnvs();
     }

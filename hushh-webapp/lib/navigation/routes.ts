@@ -11,7 +11,8 @@ export { ONE_SETUP_CAPABILITY_IDS } from "@/lib/onboarding/setup-capability-ids"
 export const INVITE_TO_ONE_PATH = "/?invite=one";
 
 /** The Finance workspace is a One-owned query-tabbed route, not a nested market page. */
-export const KAI_MARKET_PATH = "/one/kai";
+export const KAI_MARKET_PATH = "/one/finance";
+export const FINANCE_MARKET_PATH = KAI_MARKET_PATH;
 /** Canonical thread route for private, connection-gated 1:1 messages. */
 export const DIRECT_MESSAGES_PATH = "/one/messages";
 /** Browser-only Firebase handoff; never part of signed-in app navigation. */
@@ -130,7 +131,9 @@ export const ROUTES = {
   PROFILE_ACCOUNT: "/one/profile/account",
   PROFILE_ACCOUNT_PHONE: "/one/profile/account/phone",
   PROFILE_PREFERENCES: "/one/profile/preferences",
-  PROFILE_PREFERENCES_KAI: "/one/profile/preferences/kai",
+  PROFILE_PREFERENCES_FINANCE: "/one/profile/preferences/finance",
+  PROFILE_PREFERENCES_KAI: "/one/profile/preferences/finance",
+  LEGACY_PROFILE_PREFERENCES_KAI: "/one/profile/preferences/kai",
   PROFILE_PREFERENCES_GEMINI: "/one/profile/preferences/gemini",
   PROFILE_PREFERENCES_DEVICE: "/one/profile/preferences/device",
   PROFILE_PREFERENCES_VOICE: "/one/profile/preferences/voice",
@@ -255,6 +258,15 @@ export const ROUTES = {
   LEGACY_CONNECTED_SYSTEMS: "/connected-systems",
   /** Compatibility-only Finance root. Canonical navigation stays under One. */
   LEGACY_KAI_HOME: "/kai",
+  LEGACY_ONE_KAI_HOME: "/one/kai",
+  LEGACY_ONE_KAI_NEWS: "/one/kai/news",
+  LEGACY_ONE_KAI_IMPORT: "/one/kai/import",
+  LEGACY_ONE_KAI_PLAID_OAUTH_RETURN: "/one/kai/plaid/oauth/return",
+  LEGACY_ONE_KAI_PORTFOLIO_HOLDINGS: "/one/kai/portfolio/holdings",
+  LEGACY_ONE_KAI_PORTFOLIO_ALLOCATION: "/one/kai/portfolio/allocation",
+  LEGACY_ONE_KAI_PORTFOLIO_PERFORMANCE: "/one/kai/portfolio/performance",
+  LEGACY_ONE_KAI_PORTFOLIO_ANALYSIS: "/one/kai/portfolio/analysis",
+  LEGACY_ONE_KAI_PORTFOLIO_SOURCES: "/one/kai/portfolio/sources",
   LEGACY_ONE_KAI_MARKET: "/one/kai/market",
   LEGACY_KAI_ONBOARDING: "/kai/onboarding",
   LEGACY_ONE_KAI_ONBOARDING: "/one/kai/onboarding",
@@ -276,16 +288,16 @@ export const ROUTES = {
   RIA_PROFILE: "/ria/profile",
   KAI_HOME: buildKaiMarketRoute("market"),
   /** Finite Market workspace. This is not a fourth Finance tab. */
-  KAI_NEWS: "/one/kai/news",
+  KAI_NEWS: "/one/finance/news",
   KAI_SETUP: "/one/setup/finance",
-  KAI_IMPORT: "/one/kai/import",
-  KAI_PLAID_OAUTH_RETURN: "/one/kai/plaid/oauth/return",
+  KAI_IMPORT: "/one/finance/import",
+  KAI_PLAID_OAUTH_RETURN: "/one/finance/plaid/oauth/return",
   KAI_PORTFOLIO: buildKaiMarketRoute("portfolio"),
-  KAI_PORTFOLIO_HOLDINGS: "/one/kai/portfolio/holdings",
-  KAI_PORTFOLIO_ALLOCATION: "/one/kai/portfolio/allocation",
-  KAI_PORTFOLIO_PERFORMANCE: "/one/kai/portfolio/performance",
-  KAI_PORTFOLIO_ANALYSIS: "/one/kai/portfolio/analysis",
-  KAI_PORTFOLIO_SOURCES: "/one/kai/portfolio/sources",
+  KAI_PORTFOLIO_HOLDINGS: "/one/finance/portfolio/holdings",
+  KAI_PORTFOLIO_ALLOCATION: "/one/finance/portfolio/allocation",
+  KAI_PORTFOLIO_PERFORMANCE: "/one/finance/portfolio/performance",
+  KAI_PORTFOLIO_ANALYSIS: "/one/finance/portfolio/analysis",
+  KAI_PORTFOLIO_SOURCES: "/one/finance/portfolio/sources",
   KAI_DASHBOARD: buildKaiMarketRoute("portfolio"),
   KAI_ANALYSIS: buildKaiMarketRoute("analysis"),
   /** One-release redirect only. Optimize is no longer a product surface. */
@@ -293,15 +305,15 @@ export const ROUTES = {
 } as const;
 
 /**
- * Names a link may carry in `/one/gmail?workspace=...`. Overview is the page's
- * own default, so it never needs a link. `kyc` is not a Mail tab: personal-detail
+ * Names a link may carry in `/one/gmail?workspace=...`: a tab, or a
+ * list in the Inbox menu. `kyc` is not a place in Mail: personal-detail
  * requests are answered on their own screen (`ROUTES.ONE_KYC`), and the Mail page
  * sends every existing `workspace=kyc` link there.
  */
-export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "followups", "receipts"] as const;
+export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "inbox", "overview", "followups", "sent", "drafts", "receipts"] as const;
 export type GmailDeepLinkWorkspace = (typeof GMAIL_DEEP_LINK_WORKSPACES)[number];
 
-/** The Mail tab a `workspace` query names, or undefined for anything else. */
+/** The Mail view a `workspace` query names, or undefined for anything else. */
 export function gmailDeepLinkWorkspace(
   value: string | null | undefined,
 ): GmailDeepLinkWorkspace | undefined {
@@ -311,7 +323,7 @@ export function gmailDeepLinkWorkspace(
 }
 
 /**
- * The link that opens Mail on one tab (the tab name is the only query), or, for
+ * The link that opens Mail on one view (its name is the only query), or, for
  * `kyc`, the KYC screen itself.
  */
 export function buildGmailWorkspaceRoute(workspace: GmailDeepLinkWorkspace): string {
@@ -529,6 +541,7 @@ export const CAPABILITY_ONBOARDING_ROUTE_PREFIXES: Readonly<
     ROUTES.ONE_SETUP_FINANCE,
     ROUTES.ONE_SETUP_FINANCE_IMPORT,
     ROUTES.KAI_PLAID_OAUTH_RETURN,
+    ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN,
   ],
   gmail: [ROUTES.ONE_SETUP_GMAIL, ROUTES.PROFILE_GMAIL_OAUTH_RETURN],
   calendar: [ROUTES.ONE_SETUP_CALENDAR, ROUTES.PROFILE_GOOGLE_OAUTH_RETURN],

@@ -3,8 +3,8 @@
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
-import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
-import { useSwipeToDismiss, type SwipeDismissDirection } from "@/lib/motion/use-swipe-to-dismiss"
+import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
+import { useSwipeToDismiss, type SwipeDismissDirection } from "@hushh/morphy/physics/use-swipe-to-dismiss"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
 import { useNativeOverlayCollisionPadding } from "@/lib/capacitor/native-presentation-regions"

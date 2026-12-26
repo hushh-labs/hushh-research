@@ -19,6 +19,7 @@ Usage:
 """
 
 import os
+import sys
 
 import pytest
 
@@ -41,6 +42,21 @@ if _XDIST_WORKER and os.environ.get("OFFLINE_DB_PATH"):
     _offline_root, _offline_ext = os.path.splitext(os.environ["OFFLINE_DB_PATH"])
     if not _offline_root.endswith(f".{_XDIST_WORKER}"):
         os.environ["OFFLINE_DB_PATH"] = f"{_offline_root}.{_XDIST_WORKER}{_offline_ext}"
+
+
+@pytest.fixture(autouse=True)
+def _pod_mode_ends_with_its_test():
+    """Importing pod_server turns pod mode on for the whole process.
+
+    Without this, the first test to import it changes what every later test on the
+    same worker sees, so results depend on the order the tests run in.
+    """
+    before = os.environ.get("HUSSH_POD_MODE")
+    yield
+    if before is None:
+        os.environ.pop("HUSSH_POD_MODE", None)
+    else:
+        os.environ["HUSSH_POD_MODE"] = before
 
 
 @pytest.fixture
@@ -131,6 +147,13 @@ def legacy_account_without_shared_files(monkeypatch: pytest.MonkeyPatch):
     )
 
 
+def _clear_recent_portfolio_reads() -> None:
+    # Only when already imported: the reset must not pull ADK into every test.
+    module = sys.modules.get("hushh_mcp.one_adk.native_portfolio_context")
+    if module is not None:
+        module.clear_recent_device_reads()
+
+
 @pytest.fixture(autouse=True)
 def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     # Local import: hushh_mcp.config resolves APP_SIGNING_KEY at import time,
@@ -139,10 +162,13 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     # clean checkout with no dev secrets on disk.
     from hushh_mcp.runtime_settings import _BACKEND_RUNTIME_ENV_MAP
     from hushh_mcp.services.google_maps_service import clear_places_cache
+    from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 
     hydrated_environment = {key: os.environ.get(key) for key in _BACKEND_RUNTIME_ENV_MAP.values()}
     clear_runtime_settings_caches()
     clear_places_cache()
+    clear_pod_log_key_cache()
+    _clear_recent_portfolio_reads()
     monkeypatch.setenv("TESTING", "true")
     monkeypatch.setenv("APP_SIGNING_KEY", "test_secret_key_for_pytest_only_32chars_min")
     monkeypatch.setenv(
@@ -175,6 +201,8 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
             os.environ[key] = value
     clear_runtime_settings_caches()
     clear_places_cache()
+    clear_pod_log_key_cache()
+    _clear_recent_portfolio_reads()
 
 
 # ============================================================================
@@ -513,3 +541,14 @@ def registration_only_provider(tmp_path, monkeypatch):
         finally:
             manifest_module.clear_registration_spec_cache()
     manifest_module.clear_registration_spec_cache()
+
+
+@pytest.fixture
+def calendar_participants(monkeypatch):
+    """Replace the Calendar participant reading's model call with a synthetic reader."""
+    from hushh_mcp.agents.calendar import participant_intake
+    from tests.agents.calendar_participants import Reader
+
+    reader = Reader()
+    monkeypatch.setattr(participant_intake, "_ask", reader)
+    return reader

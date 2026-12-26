@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronRight } from "@/components/icons";
 import { SNOOZE_LABEL, snoozeEnds, type SnoozePreset } from "@/lib/mail/mail-reminder-model";
+import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief-menu.module.css";
 
 /** The small dialog the "…" buttons open: a title and a short list of what can be done. */
@@ -13,22 +14,29 @@ export function BriefDialog({
   onOpenChange,
   title,
   description,
+  onCloseAutoFocus,
+  className = "",
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  onCloseAutoFocus?: (event: Event) => void;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <AdaptiveDetailSurface
       open={open}
+      onCloseAutoFocus={onCloseAutoFocus}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${className}`}
       onOpenChange={onOpenChange}
       title={title}
       description={description}
       // In the middle of the screen on a phone as well, never up from the bottom.
       mobilePresentation="dialog"
+      desktopMaxWidthClassName="sm:!max-w-[560px]"
       headerTextOverflow="wrap"
     >
       {children}
@@ -83,7 +91,8 @@ export function whenLabel(when: Date, now: Date = new Date()): string {
   return `${day}, ${time}`;
 }
 
-function localInput(when: Date): string {
+/** A time as a `datetime-local` field holds it. */
+export function localInput(when: Date): string {
   return new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
@@ -91,9 +100,12 @@ export type WhenOption = { key: string; label: string; note?: string; when: Date
 
 /** The standard "Later today / Tomorrow / Next week" options with the time each one means. */
 export function snoozeOptions(now: Date): WhenOption[] {
-  return (["later_today", "tomorrow", "next_week"] as SnoozePreset[]).map((preset) => {
+  const tomorrow = snoozeEnds("tomorrow", now).getTime();
+  return (["later_today", "tomorrow", "next_week"] as SnoozePreset[]).flatMap((preset) => {
     const when = snoozeEnds(preset, now);
-    return { key: preset, label: SNOOZE_LABEL[preset], note: whenLabel(when, now), when };
+    // Late in the evening "Later today" is tomorrow morning, and on a Sunday so is "Next week".
+    if (preset !== "tomorrow" && when.getTime() === tomorrow) return [];
+    return [{ key: preset, label: SNOOZE_LABEL[preset], note: whenLabel(when, now), when }];
   });
 }
 
@@ -126,6 +138,7 @@ export function WhenChoices({
   onPick,
   latest,
   customLabel = "Choose date and time",
+  onBack,
 }: {
   options: WhenOption[];
   now: Date;
@@ -134,6 +147,7 @@ export function WhenChoices({
   /** A time after this is never accepted (a reminder is never later than the date it is about). */
   latest?: Date;
   customLabel?: string;
+  onBack?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
   const [value, setValue] = useState(() => localInput(new Date(now.getTime() + 3_600_000)));
@@ -178,11 +192,14 @@ export function WhenChoices({
     );
   }
   return (
+    <>
     <MenuList label="When">
       {options.map((option) => (
         <MenuItem key={option.key} label={option.label} note={option.note} disabled={busy} onSelect={() => onPick(option.when)} testId={`when-${option.key}`} />
       ))}
       <MenuItem label={customLabel} disabled={busy} onSelect={() => setCustom(true)} testId="when-custom" />
     </MenuList>
+    {onBack ? <button type="button" className={styles.quiet} disabled={busy} onClick={onBack}>Back</button> : null}
+    </>
   );
 }

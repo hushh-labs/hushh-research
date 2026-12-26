@@ -59,6 +59,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the evidence", () => {
+  it("shows one quote for repeats on the same day and keeps other sources accessible", async () => {
+    const proof = target().evidence[0]!;
+    mount(target({ evidence: [
+      proof, proof, { ...proof, sourceId: sid("two"), quote: "  " + QUOTE },
+      { ...proof, sourceId: sid("three") }, { ...proof, on: "2026-11-17" },
+      { ...proof, from: "Ben" }, { ...proof, quote: "I need another day." },
+    ] }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(screen.getByText("2 more copies"));
+    client.openMailMessage.mockResolvedValue(opened({ sourceId: sid("three") }));
+    fireEvent.click(screen.getByRole("button", { name: "View copy 3" }));
+    expect(await screen.findByTestId("brief-message")).toBeVisible();
+    expect(JSON.stringify(client.openMailMessage.mock.calls)).toContain(sid("three"));
+  });
+
   it("lists the reason and each message behind the card, in the owner's own words", () => {
     mount();
 
@@ -69,6 +84,21 @@ describe("the evidence", () => {
     // The owner's own message is labelled as theirs, not as a counterpart's.
     expect(within(dialog).getByText("You wrote · 18 Nov 2026")).toBeVisible();
     expect(client.openMailMessage).not.toHaveBeenCalled();
+  });
+
+  it("sets out what is owed, when and why it matters as labelled rows above the emails", () => {
+    const at = "2026-11-19T07:57:00";
+    mount(target({
+      lines: [{ label: "Owed", text: "Send the figures" }, { label: "Due", text: "20 November. That is tomorrow." }, { label: "Important", text: "The review waits on them." }],
+      evidence: [{ ...target().evidence[0]!, at: new Date(at).toISOString() }],
+    }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getAllByRole("term").map((row) => row.textContent)).toEqual(["Owed", "Due", "Important"]);
+    expect(dialog.getAllByRole("definition").map((row) => row.textContent)).toEqual([
+      "Send the figures", "20 November. That is tomorrow.", "The review waits on them.",
+    ]);
+    // The quoted email carries its time as well as its day, when the mailbox sent one.
+    expect(dialog.getByText("Maya Rao · 19 Nov 2026 · 7:57 AM")).toBeVisible();
   });
 
   it("says which email said it first and which email changed it, when two conversations are behind a finding", () => {
@@ -216,71 +246,14 @@ describe("when the message cannot be shown", () => {
   });
 });
 
-describe("a private mailbox reads the email first and the summary beside it", () => {
-  const original = {
-    sourceId: sid("promise"),
-    subject: "Brand assets",
-    sender: "Maya Rao",
-    receivedAt: null,
-    unread: false,
-    body: `Hi,\n\n${QUOTE}.\n\nMaya`,
-    bodyTruncated: false,
-  };
-  // A long mail leads with its summary; a short one is its own summary and asks for none.
-  const longBody = `Hi,\n\n${QUOTE}.\n\n${"The brand assets include the logo files, the colour guide and the type specimens. ".repeat(14)}\n\nMaya`;
-  const long = { ...original, body: longBody };
-  const single = () => target({ openFirst: true, evidence: [target().evidence[0]!] });
-
-  it("shows a short email in full and asks for no summary at all", async () => {
-    const readMessage = vi.fn().mockResolvedValue(original);
-    const readSummary = vi.fn();
-    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
-
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("final brand assets");
-    expect(screen.queryByTestId("brief-summary")).toBeNull();
-    expect(screen.queryByText("Summarising…")).toBeNull();
-    expect(screen.queryByTestId("brief-show-full")).toBeNull();
-    expect(readSummary).not.toHaveBeenCalled();
-  });
-
-  it("leads a long email with its summary and opens the whole mail on request", async () => {
-    let finish: (text: string) => void = () => undefined;
-    const readMessage = vi.fn().mockResolvedValue(long);
-    const readSummary = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
-    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
-
-    expect(await screen.findByText("Summarising…")).toBeVisible();
-    expect(screen.queryByTestId("brief-message-body")).toBeNull();
-    finish("Maya will send the brand assets by 21 Nov.");
-    expect(await screen.findByTestId("brief-summary")).toHaveTextContent("Maya will send the brand assets by 21 Nov.");
-    expect(screen.queryByTestId("brief-message-body")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("brief-show-full"));
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("final brand assets");
-    expect(screen.getByTestId("brief-show-less")).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("still opens the whole email when the summary of a long mail cannot be made", async () => {
-    const readMessage = vi.fn().mockResolvedValue(long);
-    const readSummary = vi.fn().mockRejectedValue(new Error("model unavailable"));
-    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
-
-    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("final brand assets");
-    await waitFor(() => expect(readSummary).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByText("Summarising…")).toBeNull());
-    expect(screen.queryByTestId("brief-summary")).toBeNull();
-    expect(screen.queryByTestId("brief-show-full")).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("asks for no summary while the email itself has not been read", async () => {
-    const readMessage = vi.fn().mockRejectedValue(new MailOverviewError("retryable"));
-    const readSummary = vi.fn();
-    mount(single(), { readMessage, readSummary, vaultOwnerToken: null });
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
-    expect(readSummary).not.toHaveBeenCalled();
+describe("a private mailbox", () => {
+  it("draws the conversation the caller gives it, and reads nothing itself", () => {
+    const list = mount(target(), { thread: () => null });
+    expect(screen.getAllByRole("button", { name: "View conversation" })).toHaveLength(2);
+    list.unmount();
+    mount(target({ openFirst: true }), { thread: (row) => <p>Conversation of {row.sourceId}</p>, vaultOwnerToken: null });
+    expect(screen.getByRole("dialog", { name: "Conversation" })).toHaveTextContent(`Conversation of ${sid("promise")}`);
+    expect(client.openMailMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -308,7 +281,8 @@ describe("an opened email reads like a mail app", () => {
   const single = () => target({ openFirst: true, evidence: [{ ...target().evidence[0]!, quote: "" }] });
 
   it("makes every link clickable in a new tab", async () => {
-    mount(single(), { readMessage: vi.fn().mockResolvedValue(withHistory), vaultOwnerToken: null });
+    client.openMailMessage.mockResolvedValue(opened(withHistory));
+    mount(single());
     const message = await screen.findByTestId("brief-message-body");
     const links = within(message).getAllByRole("link");
     expect(links).toHaveLength(2);
@@ -320,7 +294,8 @@ describe("an opened email reads like a mail app", () => {
   });
 
   it("folds the quoted history and shows it, readable, on request", async () => {
-    mount(single(), { readMessage: vi.fn().mockResolvedValue(withHistory), vaultOwnerToken: null });
+    client.openMailMessage.mockResolvedValue(opened(withHistory));
+    mount(single());
     const message = await screen.findByTestId("brief-message-body");
     expect(message).not.toHaveTextContent("October timesheet");
     expect(message).not.toHaveTextContent(">");
@@ -337,7 +312,8 @@ describe("an opened email reads like a mail app", () => {
   });
 
   it("lists the attachments with their names and sizes", async () => {
-    mount(single(), { readMessage: vi.fn().mockResolvedValue(withHistory), vaultOwnerToken: null });
+    client.openMailMessage.mockResolvedValue(opened(withHistory));
+    mount(single());
     const list = await screen.findByTestId("brief-attachments");
     expect(within(list).getByText("Timesheet-Oct.pdf")).toBeVisible();
     expect(within(list).getByText("51 KB")).toBeVisible();

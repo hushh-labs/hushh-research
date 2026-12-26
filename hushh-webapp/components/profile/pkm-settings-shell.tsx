@@ -20,7 +20,7 @@ export function PkmSettingsShell({
   eyebrow,
   actions,
   innerClassName,
-  shellWidth = "reading",
+  shellWidth = "agent",
   titleRole = "page",
   titleVisuallyHidden = false,
   children,
@@ -55,7 +55,7 @@ export function PkmSettingsShell({
         </div>
       </AppPageHeaderRegion>
 
-      <AppPageContentRegion className={isMemoryWorkspace ? "!mt-4" : undefined}>
+      <AppPageContentRegion>
         <div ref={shellRef} className={cn("w-full space-y-4", innerClassName)}>
           <div data-pkm-detail-panel="true" data-pkm-workspace={pathname === ROUTES.PKM || pathname?.startsWith(`${ROUTES.PKM}/`) ? "true" : undefined}>
             <SurfaceStack compact>{children}</SurfaceStack>

@@ -6,8 +6,8 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { useConnectedPeople } from "@/components/location/people/location-people";
 import { Button } from "@/components/ui/button";
-import { MUTED_TEXT, SUBCARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
-import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
+import { MUTED_TEXT, SUBCARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
+import { EmptyState } from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 

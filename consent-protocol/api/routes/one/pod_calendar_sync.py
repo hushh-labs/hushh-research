@@ -15,15 +15,22 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import _failure
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.pod_connector_credentials import read_login
 
-router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
+router = APIRouter(
+    prefix="/api/one/pod",
+    tags=["personal-agent"],
+    route_class=PrivateNoStoreRoute,
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 _MAX_BODY = 512
 _RUN_SECONDS = 25
@@ -64,7 +71,7 @@ async def run_calendar_sync(request: CalendarSync, **door: Any) -> dict[str, Any
     if calendar is None:
         raise _refuse(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     try:
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         binding = await calendar.connections.read_grant_binding(user_id=owner, service="calendar")
         if binding is None:
             raise GoogleConnectionError(
@@ -81,7 +88,7 @@ async def run_calendar_sync(request: CalendarSync, **door: Any) -> dict[str, Any
             user_id=owner, calendar_id="primary", since=request.since_seq
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         rows = changes.get("changes")
         if not isinstance(rows, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")

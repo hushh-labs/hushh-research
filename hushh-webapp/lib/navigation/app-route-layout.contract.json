@@ -2,6 +2,7 @@
   {
     "route": "/",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "persistentChrome": "standard",
     "shellVerification": {
       "file": "app/page.tsx",
@@ -190,9 +191,9 @@
       "playbookId": "route.one.setup",
       "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
       "screen": "one_setup_hub",
-      "entryCue": "Choose your setup options, then Continue to the optional memory import.",
+      "entryCue": "Name your agent, connect what helps today, pick a style, then finish setup.",
       "proactivity": "on_entry",
-      "primaryActionId": "setup.open_cloud",
+      "primaryActionId": "setup.hub_continue",
       "happyPathActionIds": [
         "setup.open_cloud",
         "setup.open_gmail",
@@ -269,11 +270,12 @@
   },
   {
     "route": "/r/[slug]",
-    "mode": "redirect",
-    "exemptionReason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is.",
+    "mode": "hidden",
+    "persistentChrome": "none",
+    "exemptionReason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in.",
     "voicePlaybook": {
       "playbookId": "route.r.slug",
-      "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+      "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
       "screen": "app",
       "entryCue": "",
       "proactivity": "ambient",
@@ -300,8 +302,8 @@
           "expected": null
         }
       ],
-      "kind": "redirect",
-      "reason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is."
+      "kind": "surface-owned",
+      "reason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in."
     }
   },
   {
@@ -637,6 +639,7 @@
   {
     "route": "/one/career",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/career/page.tsx",
       "includes": [
@@ -685,6 +688,7 @@
   {
     "route": "/one/location",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "interactionLayerPolicy": {
       "allowedFamilies": [
         "vault_setup"
@@ -1255,7 +1259,7 @@
         }
       ],
       "kind": "parent",
-      "reason": "The Location introduction unwinds optional panels, then Your people to Your place, then exits to agents home. Pending place-capture, contact, join and completion operations consume Back. Workspace saved-place modals use topmost overlay dismissal before the authored route parent. Circle creation unwinds its contact step before the route parent, retains saved identity and selection, and consumes Back during membership saves. Contact invitation overlay Back unwinds batch result to review to selection, preserving selected recipients; a pending composer consumes Back and explicit Close clears its session."
+      "reason": "The Location introduction unwinds optional panels, then Your people to Your place, then exits to agents home. Pending place-capture, contact, join and completion operations consume Back. Workspace saved-place modals use topmost overlay dismissal before the authored route parent. Circle creation unwinds its contact step before the route parent, retains saved identity and selection, and consumes Back during membership saves. Contact invitation overlay Back unwinds batch result to review to selection, preserving selected recipients; a pending composer consumes Back and explicit Close clears its session. Manage sharing Stop all confirmation consumes Back before the route parent and remains open while its stop request is pending."
     }
   },
   {
@@ -1384,6 +1388,7 @@
   {
     "route": "/wallet/open",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Anonymous encrypted-file reader outside the signed-in shell; all card decryption stays on the recipient device.",
     "voicePlaybook": {
       "playbookId": "route.wallet.encrypted_file.open",
@@ -1421,6 +1426,7 @@
   {
     "route": "/c/[token]",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Public Wallet Profile route is a standalone unauthenticated scan surface outside the signed-in app shell.",
     "voicePlaybook": {
       "playbookId": "route.wallet.card.public.token",
@@ -1533,6 +1539,7 @@
   {
     "route": "/one/location/view/[token]",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Public one-location live-location view is a standalone recipient page outside the signed-in app shell.",
     "voicePlaybook": {
       "playbookId": "route.one.location.view.token",
@@ -1645,6 +1652,7 @@
   {
     "route": "/one/gmail",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "pageTopLocalOffset": "-24px",
     "shellVerification": {
       "file": "components/gmail/gmail-receipts-page.tsx",
@@ -1695,6 +1703,7 @@
   {
     "route": "/one/kyc",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/gmail/gmail-receipts-page.tsx",
       "includes": [
@@ -1744,6 +1753,7 @@
   {
     "route": "/one/identity-verification",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/identity-verification/identity-verification-page-client.tsx",
       "includes": [
@@ -1801,6 +1811,7 @@
   {
     "route": "/one/email",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/email/email-agent-page-client.tsx",
       "includes": [
@@ -1850,6 +1861,7 @@
   {
     "route": "/one/calendar",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/calendar/calendar-connected-workspace.tsx",
       "includes": [
@@ -1900,6 +1912,7 @@
   {
     "route": "/one/goals",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/goals/goals-workspace.tsx",
       "includes": [
@@ -1957,6 +1970,7 @@
   {
     "route": "/one/tasks",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/todos/todo-list-page.tsx",
       "includes": [
@@ -2112,6 +2126,7 @@
   {
     "route": "/one/pkm",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2169,42 +2184,33 @@
   },
   {
     "route": "/one/pkm/recent",
-    "mode": "standard",
-    "shellVerification": {
-      "file": "components/profile/pkm-settings-shell.tsx",
-      "includes": [
-        "AppPageShell",
-        "AppPageHeaderRegion",
-        "AppPageContentRegion",
-        "PageHeader",
-        "SurfaceStack"
-      ]
-    },
+    "mode": "redirect",
+    "exemptionReason": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
     "voicePlaybook": {
-      "playbookId": "route.one.pkm.recent",
-      "purpose": "Help the person browse the latest memories One has kept, through its generated controls.",
-      "screen": "pkm_recent",
-      "entryCue": "You can say \u201cOpen Memory\u201d to return to the Memory home from this list.",
-      "proactivity": "on_entry",
-      "primaryActionId": "route.one_pkm",
-      "happyPathActionIds": [
-        "route.one_pkm"
-      ],
+      "playbookId": "route.one.pkm.recent.compatibility",
+      "purpose": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
+      "screen": "pkm",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
       "requiredInputs": [],
       "recoveries": {
-        "blocked": "Explain the current guard and retain the goal.",
+        "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
         "cancelled": "Respect the cancellation and retain a safe next step.",
-        "failed": "Acknowledge the failure without claiming completion.",
+        "failed": "Acknowledge the redirect failure without claiming completion.",
         "timeout": "Retain the goal and offer one safe retry.",
-        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "callbackError": "Return to the verified root Chat route without claiming success.",
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
-      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
-      "nextRoute": "/one/pkm/recent",
+      "completionBoundary": "The redirect completes after Memory opens.",
+      "nextRoute": "/one/pkm",
       "returnPolicy": "stay",
-      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      "outOfScopeBehavior": "Use the canonical Memory controls."
     },
     "backVerification": {
+      "kind": "redirect",
+      "reason": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
       "cases": [
         {
           "href": "/one/pkm/recent",
@@ -2214,8 +2220,7 @@
             "transitionMode": "full"
           }
         }
-      ],
-      "kind": "parent"
+      ]
     }
   },
   {
@@ -2262,6 +2267,7 @@
   {
     "route": "/one/vault",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/vault/page.tsx",
       "includes": [
@@ -2318,6 +2324,7 @@
   {
     "route": "/one/pkm/location",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2369,6 +2376,7 @@
   {
     "route": "/one/pkm/location/detail",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2420,6 +2428,7 @@
   {
     "route": "/one/marketplace",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2518,6 +2527,7 @@
   {
     "route": "/one/wallet",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2580,6 +2590,7 @@
   {
     "route": "/one/files",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/files/files-workspace.tsx",
       "includes": [
@@ -2628,6 +2639,7 @@
   {
     "route": "/one/puppy",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/puppy/page.tsx",
       "includes": [
@@ -2749,6 +2761,7 @@
   {
     "route": "/one/connected-systems",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/connected-systems/page.tsx",
       "includes": [
@@ -2800,6 +2813,7 @@
   {
     "route": "/one/connected-systems/[systemId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/connected-systems/[systemId]/page.tsx",
       "includes": [
@@ -2849,6 +2863,7 @@
   {
     "route": "/one/connect",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/connect/page-client.tsx",
       "includes": [
@@ -3112,6 +3127,7 @@
   {
     "route": "/one/consent",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "pageTopLocalOffset": "16px",
     "shellVerification": {
       "file": "app/one/consent/page.tsx",
@@ -3163,6 +3179,7 @@
   {
     "route": "/one/feed",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/feed/page.tsx",
       "includes": [
@@ -3314,7 +3331,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
-      "nextRoute": "/one/kai?tab=market",
+      "nextRoute": "/one/finance?tab=market",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -3330,10 +3347,11 @@
     }
   },
   {
-    "route": "/one/kai",
+    "route": "/one/finance",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
-      "file": "components/kai/kai-market-hub-page.tsx",
+      "file": "components/finance/finance-market-hub-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion",
@@ -3341,8 +3359,8 @@
       ]
     },
     "voicePlaybook": {
-      "playbookId": "route.one.kai",
-      "purpose": "Help the person understand and use the kai screen through its generated controls.",
+      "playbookId": "route.one.finance",
+      "purpose": "Help the person understand and use the finance screen through its generated controls.",
       "screen": "kai_market",
       "entryCue": "Use Market, Portfolio, or Stocks to choose the active finance view.",
       "proactivity": "on_entry",
@@ -3360,14 +3378,14 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Completion is shown only after the selected Finance view settles in the browser.",
-      "nextRoute": "/one/kai?tab=market",
+      "nextRoute": "/one/finance?tab=market",
       "returnPolicy": "stay",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
       "cases": [
         {
-          "href": "/one/kai",
+          "href": "/one/finance",
           "expected": {
             "href": "/one",
             "mode": "push",
@@ -3375,7 +3393,7 @@
           }
         },
         {
-          "href": "/one/kai?tab=analysis",
+          "href": "/one/finance?tab=analysis",
           "expected": {
             "href": "/one",
             "mode": "push",
@@ -3383,71 +3401,71 @@
           }
         },
         {
-          "href": "/one/kai?tab=analysis&analysis_id=sample",
+          "href": "/one/finance?tab=analysis&analysis_id=sample",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&debate_id=sample",
+          "href": "/one/finance?tab=analysis&debate_id=sample",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&focus=active",
+          "href": "/one/finance?tab=analysis&focus=active",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&run_id=sample",
+          "href": "/one/finance?tab=analysis&run_id=sample",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&ticker=AAPL",
+          "href": "/one/finance?tab=analysis&ticker=AAPL",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&view=debate",
+          "href": "/one/finance?tab=analysis&view=debate",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&view=summary",
+          "href": "/one/finance?tab=analysis&view=summary",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&view=detailed",
+          "href": "/one/finance?tab=analysis&view=detailed",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=portfolio",
+          "href": "/one/finance?tab=portfolio",
           "expected": {
             "href": "/one",
             "mode": "push",
@@ -3455,7 +3473,7 @@
           }
         },
         {
-          "href": "/one/kai?tab=portfolio&from=%2Fone%2Fsetup",
+          "href": "/one/finance?tab=portfolio&from=%2Fone%2Fsetup",
           "expected": {
             "href": "/one/setup",
             "mode": "push",
@@ -3463,25 +3481,25 @@
           }
         },
         {
-          "href": "/one/kai?tab=analysis&focus=active&ticker=TEST&view=summary",
+          "href": "/one/finance?tab=analysis&focus=active&ticker=TEST&view=summary",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&run_id=sample&view=debate",
+          "href": "/one/finance?tab=analysis&run_id=sample&view=debate",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
         },
         {
-          "href": "/one/kai?tab=analysis&analysis_id=sample&view=detailed",
+          "href": "/one/finance?tab=analysis&analysis_id=sample&view=detailed",
           "expected": {
-            "href": "/one/kai?tab=analysis",
+            "href": "/one/finance?tab=analysis",
             "mode": "replace",
             "transitionMode": "contextual"
           }
@@ -3492,10 +3510,54 @@
     }
   },
   {
-    "route": "/one/kai/news",
-    "mode": "standard",
+    "route": "/one/kai",
+    "mode": "redirect",
     "shellVerification": {
-      "file": "components/kai/kai-market-news-page.tsx",
+      "file": "app/one/kai/page.tsx",
+      "includes": [
+        "ClientRedirect"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.kai",
+      "purpose": "Help the person understand and use the kai screen through its generated controls.",
+      "screen": "kai_market",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the selected Finance view settles in the browser.",
+      "nextRoute": "/one/finance?tab=market",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/kai",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance?tab=market workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance?tab=market workspace."
+  },
+  {
+    "route": "/one/finance/news",
+    "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
+    "shellVerification": {
+      "file": "components/finance/finance-market-news-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion",
@@ -3503,7 +3565,7 @@
       ]
     },
     "voicePlaybook": {
-      "playbookId": "route.one.kai.news",
+      "playbookId": "route.one.finance.news",
       "purpose": "Help the person read current market headlines through the visible Market News workspace.",
       "screen": "kai_market_news",
       "entryCue": "Your latest market headlines are ready to read.",
@@ -3520,16 +3582,16 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Headlines are read only from the current Market News page; external articles open through their visible links.",
-      "nextRoute": "/one/kai?tab=market",
+      "nextRoute": "/one/finance?tab=market",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
       "cases": [
         {
-          "href": "/one/kai/news",
+          "href": "/one/finance/news",
           "expected": {
-            "href": "/one/kai?tab=market",
+            "href": "/one/finance?tab=market",
             "mode": "push",
             "transitionMode": "full"
           }
@@ -3537,6 +3599,49 @@
       ],
       "kind": "parent"
     }
+  },
+  {
+    "route": "/one/kai/news",
+    "mode": "redirect",
+    "shellVerification": {
+      "file": "app/one/kai/news/page.tsx",
+      "includes": [
+        "ClientRedirect"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.kai.news",
+      "purpose": "Help the person read current market headlines through the visible Market News workspace.",
+      "screen": "kai_market_news",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Headlines are read only from the current Market News page; external articles open through their visible links.",
+      "nextRoute": "/one/finance/news",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/kai/news",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/news workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/news workspace."
   },
   {
     "route": "/one/kai/market",
@@ -3560,7 +3665,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
-      "nextRoute": "/one/kai?tab=market",
+      "nextRoute": "/one/finance?tab=market",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -3613,15 +3718,58 @@
     }
   },
   {
-    "route": "/one/kai/analysis",
+    "route": "/one/finance/analysis",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
-      "file": "app/one/kai/analysis/page.tsx",
+      "file": "app/one/finance/analysis/page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageHeaderRegion",
         "AppPageContentRegion",
         "SurfaceStack"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.analysis",
+      "purpose": "Help the person understand and use the analysis screen through its generated controls.",
+      "screen": "kai_analysis",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": "/one/finance?tab=analysis",
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/analysis",
+          "expected": null
+        }
+      ],
+      "kind": "root",
+      "reason": "Legacy Analysis workspace is embedded by the canonical query-tabbed Finance route."
+    }
+  },
+  {
+    "route": "/one/kai/analysis",
+    "mode": "redirect",
+    "shellVerification": {
+      "file": "app/one/kai/analysis/page.tsx",
+      "includes": [
+        "KaiAnalysisPageContent"
       ]
     },
     "voicePlaybook": {
@@ -3642,8 +3790,8 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
-      "nextRoute": "/one/kai?tab=analysis",
-      "returnPolicy": "stay",
+      "nextRoute": "/one/finance?tab=analysis",
+      "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
@@ -3653,9 +3801,10 @@
           "expected": null
         }
       ],
-      "kind": "root",
-      "reason": "Legacy Analysis workspace is embedded by the canonical query-tabbed Finance route."
-    }
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance?tab=analysis workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance?tab=analysis workspace."
   },
   {
     "route": "/kai/dashboard",
@@ -3775,18 +3924,18 @@
     }
   },
   {
-    "route": "/one/kai/import",
+    "route": "/one/finance/import",
     "mode": "flow",
     "exemptionReason": "Fullscreen import flow uses FullscreenFlowShell instead of standard AppPageShell.",
     "shellVerification": {
-      "file": "app/one/kai/import/page.tsx",
+      "file": "app/one/finance/import/page.tsx",
       "includes": [
         "FullscreenFlowShell",
         "KaiFlow"
       ]
     },
     "voicePlaybook": {
-      "playbookId": "route.one.kai.import",
+      "playbookId": "route.one.finance.import",
       "purpose": "Help the person understand and use the import screen through its generated controls.",
       "screen": "import",
       "entryCue": "You can say \u201cOpen Portfolio Import\u201d to use the primary control on this screen.",
@@ -3812,7 +3961,7 @@
     "backVerification": {
       "cases": [
         {
-          "href": "/one/kai/import",
+          "href": "/one/finance/import",
           "expected": {
             "href": "/one/setup",
             "mode": "push",
@@ -3820,31 +3969,74 @@
           }
         },
         {
-          "href": "/one/kai/import?from=%2Fone%2Fkai%3Ftab%3Dportfolio",
+          "href": "/one/finance/import?from=%2Fone%2Ffinance%3Ftab%3Dportfolio",
           "expected": {
-            "href": "/one/kai?tab=portfolio",
+            "href": "/one/finance?tab=portfolio",
             "mode": "push",
             "transitionMode": "full"
           }
         },
         {
-          "href": "/one/kai/import?from=%2Fone%2Fkai%3Ftab%3Dportfolio&stage=reviewing",
+          "href": "/one/finance/import?from=%2Fone%2Ffinance%3Ftab%3Dportfolio&stage=reviewing",
           "expected": {
-            "href": "/one/kai?tab=portfolio",
+            "href": "/one/finance?tab=portfolio",
             "mode": "push",
             "transitionMode": "full"
           }
         },
         {
-          "href": "/one/kai/import?from=%2Fone%2Fkai%2Fportfolio%2Fsources",
+          "href": "/one/finance/import?from=%2Fone%2Ffinance%2Fportfolio%2Fsources",
           "expected": {
-            "href": "/one/kai/portfolio/sources",
+            "href": "/one/finance/portfolio/sources",
             "mode": "push",
             "transitionMode": "full"
           }
         }
       ],
       "kind": "parent"
+    }
+  },
+  {
+    "route": "/one/kai/import",
+    "mode": "redirect",
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/import workspace.",
+    "shellVerification": {
+      "file": "app/one/kai/import/page.tsx",
+      "includes": [
+        "ClientRedirect"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.kai.import",
+      "purpose": "Help the person understand and use the import screen through its generated controls.",
+      "screen": "import",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": "/one/finance/import",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/kai/import",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/import workspace."
     }
   },
   {
@@ -4555,15 +4747,12 @@
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
-      "kind": "parent",
+      "kind": "surface-owned",
+      "reason": "First-run setup enters directly into the 4-step cloud, AI, PCHP, and Vault lock wizard without retracing into completed phone verification; internal steps unwind via useBackLayer, while Profile Hosting re-entry preserves its explicit return parent.",
       "cases": [
         {
           "href": "/one/setup/cloud",
-          "expected": {
-            "href": "/one/setup",
-            "mode": "push",
-            "transitionMode": "full"
-          }
+          "expected": null
         },
         {
           "href": "/one/setup/cloud?from=%2Fone%2Fprofile%2Fhosting",
@@ -4619,15 +4808,12 @@
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
-      "kind": "parent",
+      "kind": "surface-owned",
+      "reason": "First-run Azure setup callback settles inside the setup wizard without top-shell Back chrome unless an explicit post-onboarding origin is present.",
       "cases": [
         {
           "href": "/one/setup/cloud/azure/return",
-          "expected": {
-            "href": "/one/setup",
-            "mode": "push",
-            "transitionMode": "full"
-          }
+          "expected": null
         }
       ]
     }
@@ -4752,7 +4938,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "The compatibility redirect has no completion authority.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance?tab=portfolio",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -4789,7 +4975,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "The compatibility redirect has no completion authority.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance?tab=portfolio",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -4842,10 +5028,53 @@
     }
   },
   {
+    "route": "/one/finance/plaid/oauth/return",
+    "mode": "standard",
+    "shellVerification": {
+      "file": "components/finance/plaid-oauth-return-page.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageContentRegion"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.plaid.oauth.return",
+      "purpose": "Help the person understand and use the return screen through its generated controls.",
+      "screen": "kai_plaid_oauth_return",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": null,
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/plaid/oauth/return",
+          "expected": null
+        }
+      ],
+      "kind": "root",
+      "reason": "Provider callback recovery owns its confirmed destination."
+    }
+  },
+  {
     "route": "/one/kai/plaid/oauth/return",
     "mode": "standard",
     "shellVerification": {
-      "file": "app/one/kai/plaid/oauth/return/page.tsx",
+      "file": "components/finance/plaid-oauth-return-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion"
@@ -4922,6 +5151,50 @@
     }
   },
   {
+    "route": "/one/finance/portfolio",
+    "mode": "redirect",
+    "exemptionReason": "Compatibility route only redirects to the canonical Finance Portfolio tab.",
+    "shellVerification": {
+      "file": "app/one/finance/portfolio/page.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageContentRegion"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.portfolio",
+      "purpose": "Help the person understand and use the portfolio screen through its generated controls.",
+      "screen": "kai_portfolio_dashboard",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": "/one/finance?tab=portfolio",
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/portfolio",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical Finance Portfolio tab."
+    }
+  },
+  {
     "route": "/one/kai/portfolio",
     "mode": "redirect",
     "exemptionReason": "Compatibility route only redirects to the canonical Finance Portfolio tab.",
@@ -4950,7 +5223,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance?tab=portfolio",
       "returnPolicy": "stay",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -4966,13 +5239,59 @@
     }
   },
   {
-    "route": "/one/kai/portfolio/holdings",
+    "route": "/one/finance/portfolio/holdings",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
         "AppPageShell",
         "KaiFlow"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.portfolio.holdings",
+      "purpose": "Review the positions in the active portfolio without exposing the Finance tab pager.",
+      "screen": "kai_portfolio_holdings",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "The route exposes read and source-authorized holding controls only.",
+      "nextRoute": "/one/finance?tab=portfolio",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/portfolio/holdings",
+          "expected": {
+            "href": "/one/finance?tab=portfolio",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ],
+      "kind": "parent"
+    }
+  },
+  {
+    "route": "/one/kai/portfolio/holdings",
+    "mode": "redirect",
+    "shellVerification": {
+      "file": "app/one/kai/portfolio/holdings/page.tsx",
+      "includes": [
+        "ClientRedirect"
       ]
     },
     "voicePlaybook": {
@@ -4993,7 +5312,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "The route exposes read and source-authorized holding controls only.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance/portfolio/holdings",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -5001,8 +5320,53 @@
       "cases": [
         {
           "href": "/one/kai/portfolio/holdings",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/portfolio/holdings workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/portfolio/holdings workspace."
+  },
+  {
+    "route": "/one/finance/portfolio/allocation",
+    "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
+    "shellVerification": {
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
+      "includes": [
+        "AppPageShell",
+        "KaiFlow"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.portfolio.allocation",
+      "purpose": "Review portfolio allocation using only real source-backed composition.",
+      "screen": "kai_portfolio_allocation",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "The route is read-only unless a visible source-authorized control is selected.",
+      "nextRoute": "/one/finance?tab=portfolio",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/portfolio/allocation",
           "expected": {
-            "href": "/one/kai?tab=portfolio",
+            "href": "/one/finance?tab=portfolio",
             "mode": "push",
             "transitionMode": "full"
           }
@@ -5013,12 +5377,11 @@
   },
   {
     "route": "/one/kai/portfolio/allocation",
-    "mode": "standard",
+    "mode": "redirect",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "app/one/kai/portfolio/allocation/page.tsx",
       "includes": [
-        "AppPageShell",
-        "KaiFlow"
+        "ClientRedirect"
       ]
     },
     "voicePlaybook": {
@@ -5039,7 +5402,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "The route is read-only unless a visible source-authorized control is selected.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance/portfolio/allocation",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -5047,8 +5410,53 @@
       "cases": [
         {
           "href": "/one/kai/portfolio/allocation",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/portfolio/allocation workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/portfolio/allocation workspace."
+  },
+  {
+    "route": "/one/finance/portfolio/performance",
+    "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
+    "shellVerification": {
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
+      "includes": [
+        "AppPageShell",
+        "KaiFlow"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.portfolio.performance",
+      "purpose": "Review source-backed portfolio value and performance evidence.",
+      "screen": "kai_portfolio_performance",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "The route never fabricates a time series when source history is unavailable.",
+      "nextRoute": "/one/finance?tab=portfolio",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/portfolio/performance",
           "expected": {
-            "href": "/one/kai?tab=portfolio",
+            "href": "/one/finance?tab=portfolio",
             "mode": "push",
             "transitionMode": "full"
           }
@@ -5059,12 +5467,11 @@
   },
   {
     "route": "/one/kai/portfolio/performance",
-    "mode": "standard",
+    "mode": "redirect",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "app/one/kai/portfolio/performance/page.tsx",
       "includes": [
-        "AppPageShell",
-        "KaiFlow"
+        "ClientRedirect"
       ]
     },
     "voicePlaybook": {
@@ -5085,7 +5492,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "The route never fabricates a time series when source history is unavailable.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance/portfolio/performance",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -5093,24 +5500,69 @@
       "cases": [
         {
           "href": "/one/kai/portfolio/performance",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/portfolio/performance workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/portfolio/performance workspace."
+  },
+  {
+    "route": "/one/finance/portfolio/analysis",
+    "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
+    "shellVerification": {
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
+      "includes": [
+        "AppPageShell",
+        "KaiFlow"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.portfolio.analysis",
+      "purpose": "Review saved portfolio facts, request an Agent One analysis, or explicitly introduce a verified human advisor.",
+      "screen": "kai_portfolio_analysis",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Source coverage is input coverage, not model accuracy. Advisor contact, full Finance snapshot, connection, Calendar and recurring payment each retain their explicit approval and provider-evidence boundary; opening a workspace completes none of them.",
+      "nextRoute": "/one/finance?tab=portfolio",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/portfolio/analysis",
           "expected": {
-            "href": "/one/kai?tab=portfolio",
+            "href": "/one/finance?tab=portfolio",
             "mode": "push",
             "transitionMode": "full"
           }
         }
       ],
-      "kind": "parent"
+      "kind": "parent",
+      "reason": "Advisor recommendations close before parent navigation and consume Back while saving the service choice. The investing persona assessment dismisses before route navigation. Advisor request preview returns to advisor selection before closing. Advisor workspace closes before parent navigation; in-flight mutations consume Back. Opaque advisorReview query selects a participant-authorized workspace. Stripe returns may open Plan; closing the workspace clears both query fields."
     }
   },
   {
     "route": "/one/kai/portfolio/analysis",
-    "mode": "standard",
+    "mode": "redirect",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "app/one/kai/portfolio/analysis/page.tsx",
       "includes": [
-        "AppPageShell",
-        "KaiFlow"
+        "ClientRedirect"
       ]
     },
     "voicePlaybook": {
@@ -5131,7 +5583,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Source coverage is input coverage, not model accuracy. Advisor contact, full Finance snapshot, connection, Calendar and recurring payment each retain their explicit approval and provider-evidence boundary; opening a workspace completes none of them.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance/portfolio/analysis",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -5139,25 +5591,68 @@
       "cases": [
         {
           "href": "/one/kai/portfolio/analysis",
+          "expected": null
+        }
+      ],
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/portfolio/analysis workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/portfolio/analysis workspace."
+  },
+  {
+    "route": "/one/finance/portfolio/sources",
+    "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
+    "shellVerification": {
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
+      "includes": [
+        "AppPageShell",
+        "KaiFlow"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.finance.portfolio.sources",
+      "purpose": "Choose and manage the active portfolio source.",
+      "screen": "kai_portfolio_sources",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Source changes settle only after the existing portfolio source service confirms them.",
+      "nextRoute": "/one/finance?tab=portfolio",
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/finance/portfolio/sources",
           "expected": {
-            "href": "/one/kai?tab=portfolio",
+            "href": "/one/finance?tab=portfolio",
             "mode": "push",
             "transitionMode": "full"
           }
         }
       ],
-      "kind": "parent",
-      "reason": "Advisor recommendations close before parent navigation and consume Back while saving the service choice. The investing persona assessment dismisses before route navigation. Advisor request preview returns to advisor selection before closing. Advisor workspace closes before parent navigation; in-flight mutations consume Back. Opaque advisorReview query selects a participant-authorized workspace. Stripe returns may open Plan; closing the workspace clears both query fields."
+      "kind": "parent"
     }
   },
   {
     "route": "/one/kai/portfolio/sources",
-    "mode": "standard",
+    "mode": "redirect",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "app/one/kai/portfolio/sources/page.tsx",
       "includes": [
-        "AppPageShell",
-        "KaiFlow"
+        "ClientRedirect"
       ]
     },
     "voicePlaybook": {
@@ -5178,7 +5673,7 @@
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
       "completionBoundary": "Source changes settle only after the existing portfolio source service confirms them.",
-      "nextRoute": "/one/kai?tab=portfolio",
+      "nextRoute": "/one/finance/portfolio/sources",
       "returnPolicy": "navigate",
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
@@ -5186,19 +5681,18 @@
       "cases": [
         {
           "href": "/one/kai/portfolio/sources",
-          "expected": {
-            "href": "/one/kai?tab=portfolio",
-            "mode": "push",
-            "transitionMode": "full"
-          }
+          "expected": null
         }
       ],
-      "kind": "parent"
-    }
+      "kind": "redirect",
+      "reason": "Compatibility route only redirects to the canonical /one/finance/portfolio/sources workspace."
+    },
+    "exemptionReason": "Compatibility route redirects to the canonical /one/finance/portfolio/sources workspace."
   },
   {
     "route": "/marketplace",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -5247,6 +5741,7 @@
   {
     "route": "/marketplace/ria",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -5721,6 +6216,55 @@
           "href": "/one/profile/preferences",
           "expected": {
             "href": "/one/profile",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ],
+      "kind": "parent"
+    }
+  },
+  {
+    "route": "/one/profile/preferences/finance",
+    "mode": "standard",
+    "shellVerification": {
+      "file": "app/profile/profile-workspace-page.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageHeaderRegion",
+        "AppPageContentRegion",
+        "PageHeader",
+        "SurfaceStack"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.profile.preferences.finance",
+      "purpose": "Help the person understand and use the finance screen through its generated controls.",
+      "screen": "profile_preferences",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": null,
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/profile/preferences/finance",
+          "expected": {
+            "href": "/one/profile/preferences",
             "mode": "push",
             "transitionMode": "full"
           }
@@ -6857,6 +7401,7 @@
   {
     "route": "/one/referrals",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "persistentChrome": "standard",
     "interactionLayerPolicy": {
       "allowedFamilies": []
@@ -7382,6 +7927,7 @@
   {
     "route": "/ria/clients",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/ria/clients/page.tsx",
       "includes": [
@@ -7433,6 +7979,7 @@
   {
     "route": "/ria/clients/[userId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-client-workspace.tsx",
       "includes": [
@@ -7483,6 +8030,7 @@
   {
     "route": "/ria/clients/[userId]/accounts/[accountId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-client-account-detail.tsx",
       "includes": [
@@ -7533,6 +8081,7 @@
   {
     "route": "/ria/clients/[userId]/requests/[requestId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-client-request-detail.tsx",
       "includes": [
@@ -7680,6 +8229,7 @@
   {
     "route": "/ria/picks",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -8095,6 +8645,7 @@
   {
     "route": "/ria/profile",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/ria/profile/page.tsx",
       "includes": [
@@ -8144,6 +8695,7 @@
   {
     "route": "/people/[personRef]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/connections/person-profile-page.tsx",
       "includes": [
@@ -8209,9 +8761,9 @@
           }
         },
         {
-          "href": "/people/sample?from=%2Fone%2Fkai%2Fportfolio%2Fanalysis",
+          "href": "/people/sample?from=%2Fone%2Ffinance%2Fportfolio%2Fanalysis",
           "expected": {
-            "href": "/one/kai/portfolio/analysis",
+            "href": "/one/finance/portfolio/analysis",
             "mode": "push",
             "transitionMode": "full"
           }
@@ -8534,6 +9086,7 @@
   {
     "route": "/one/documents/open",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/consent/hosted-documents-page.tsx",
       "includes": [

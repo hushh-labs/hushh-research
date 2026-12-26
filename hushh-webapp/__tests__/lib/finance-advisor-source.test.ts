@@ -1,16 +1,16 @@
 import { webcrypto } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ load: vi.fn() }));
-vi.mock("@/lib/kai/plaid-vault/vault-sync", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/kai/plaid-vault/vault-sync")>(),
+vi.mock("@/lib/finance/plaid-vault/vault-sync", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/finance/plaid-vault/vault-sync")>(),
   loadFinancialForVault: mocks.load,
 }));
 import { readSavedFinance } from "@/lib/finance-sharing/saved-source";
 import { readPortfolioReviewInput } from "@/lib/finance-sharing/portfolio-review-input";
 import { assertAdvisorSourceIntegrity } from "@/lib/finance-sharing/advisor-source-integrity";
-import type { PortfolioData } from "@/components/kai/types/portfolio";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
-import { applyConnectionLink, applySnapshot } from "@/lib/kai/plaid-vault/projection";
+import { applyConnectionLink, applySnapshot } from "@/lib/finance/plaid-vault/projection";
 import { firstPlatypusSnapshot, FIRST_PLATYPUS, NOW } from "./plaid-vault/fixtures";
 import { ADVISOR_SERVICES, matchAdvisorServices, normalizeAdvisorService } from "@/lib/advisor-review/matching";
 

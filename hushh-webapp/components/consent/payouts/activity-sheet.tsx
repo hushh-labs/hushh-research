@@ -8,7 +8,7 @@ import { ProfileInnerWarningIcon } from "@/components/profile/profile-inner-icon
 import { ProfileSecondaryReceiptIcon } from "@/components/profile/profile-secondary-icons";
 import { ProfileAccountBankIcon, ProfileAccountWalletIcon } from "@/components/profile/profile-your-account-icons";
 import accountStyles from "@/components/profile/profile-your-account.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import type { PayoutActivityItem, PayoutActivityKind } from "@/lib/services/payout-activity-service";
 import { useVault } from "@/lib/vault/vault-context";

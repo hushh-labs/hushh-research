@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isNativePlaidLinkOpen,
   markNativePlaidLinkOpened,
-} from "@/lib/kai/brokerage/native-plaid-session";
+} from "@/lib/finance/brokerage/native-plaid-session";
 import { shouldFollowDeepLink } from "@/lib/navigation/use-deep-link-return";
 
 describe("native Plaid return guard", () => {

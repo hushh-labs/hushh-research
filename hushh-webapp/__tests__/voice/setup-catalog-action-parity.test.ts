@@ -100,9 +100,9 @@ describe("setup catalog voice parity", () => {
     const setupRoute = routeLayoutContract.find(
       (entry) => entry.route === "/one/setup",
     );
-    // The hub's primary action leads with the cloud, because that is the first step
-    // a person must take. Broken on purpose: point it back at AI access and this fails.
-    expect(setupRoute?.voicePlaybook?.primaryActionId).toBe("setup.open_cloud");
+    // Hosting is set up quietly in the background, so the guide leads a new
+    // person to finish. Point it back at hosting and this fails.
+    expect(setupRoute?.voicePlaybook?.primaryActionId).toBe("setup.hub_continue");
     expect(setupRoute?.voicePlaybook?.happyPathActionIds).toEqual([
       ...orderedHubActionIds,
       "setup.memory_import_skip",

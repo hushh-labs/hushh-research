@@ -1,6 +1,7 @@
 import { CacheService } from "@/lib/services/cache-service";
 import { subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { GoogleCalendarError, GoogleCalendarService, type CalendarInvitationsResponse } from "@/lib/services/google-calendar-service";
+import { readInvitations } from "./calendar-invitation-reads";
 
 const PREFIX = "calendar_invitations_";
 const TTL = 60_000;
@@ -23,10 +24,10 @@ export function invalidateInvitationSnapshots(owner: string) {
 }
 
 /** Private invitation snapshots are short-lived and memory-only. */
-export async function loadInvitationResource(key: string, params: Parameters<typeof GoogleCalendarService.invitations>[0], accountEmail?: string | null, force = false) {
+export async function loadInvitationResource(key: string, params: Parameters<typeof GoogleCalendarService.invitations>[0], accountEmail?: string | null, force = false): Promise<CalendarInvitationsResponse> {
   const cached = invitationSnapshot(key);
   if (!force && cached?.isFresh) return cached.data;
-  const result = await GoogleCalendarService.invitations(params);
+  const result = await readInvitations({ ...params, accountEmail });
   if (accountEmail && result.account_email && accountEmail.toLowerCase() !== result.account_email.toLowerCase()) {
     throw new GoogleCalendarError("The connected Calendar account changed. Load this invitation again.", "calendar_connection_changed", 409);
   }

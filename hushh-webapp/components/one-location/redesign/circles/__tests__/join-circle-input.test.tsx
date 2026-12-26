@@ -110,4 +110,14 @@ describe("Circle invite code entry", () => {
     fireEvent.keyDown(fields[2], { key: "Enter" });
     expect(onResolve).not.toHaveBeenCalled();
   });
+
+  it("does not leak literal separator hyphens into fieldset textContent and includes dark-mode contrast classes", () => {
+    const { fields } = setup();
+    const fieldset = fields[0]!.closest("fieldset");
+    expect(fieldset?.textContent).toBe("");
+    expect(fields[0]).toHaveClass("dark:bg-[color:var(--app-card-surface-default-solid)]");
+    expect(screen.getByRole("button", { name: "Paste from clipboard" })).toHaveClass(
+      "dark:bg-[color:var(--app-secondary-fill)]",
+    );
+  });
 });

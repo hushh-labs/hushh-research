@@ -28,8 +28,8 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
-import { Button } from "@/lib/morphy-ux/button";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { Button } from "@hushh/morphy/ui/button";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import {
   BodyText,
@@ -197,7 +197,7 @@ const ISSUE_COPY: Record<DriveBulkReasonCode, { reason: string; action: string }
   source_changed: { reason: "The file changed after review.", action: "Review it again before sharing." },
   source_not_shareable: { reason: "Your Google account cannot share this file.", action: "Open it in Google Drive and ask its owner or shared drive manager to check sharing permissions." },
   recipient_changed: { reason: "The recipient's Google account changed.", action: "Verify their linked account before making a new request." },
-  connection_changed: { reason: "The Drive connection changed.", action: "Reconnect Drive before making a new request." },
+  connection_changed: { reason: "The Drive connection changed.", action: "Reconnect Google Drive before making a new request." },
   stopped: { reason: "Sharing was stopped.", action: "These files were not shared." },
   sharing_unavailable: { reason: "Sharing is disabled.", action: "Enable Drive sharing before making a new request." },
   date_range_required: { reason: "This request needs exact dates.", action: "Make a new request with a start and end date." },
@@ -282,7 +282,7 @@ function errorCopy(cause: unknown): string {
   if (code === "connection_required")
     return "Connect with this person first, then retry.";
   if (code === "reconnect_required" || code === "connection_changed")
-    return "Reconnect Drive in Connections, then retry.";
+    return "Reconnect Google Drive in Connections, then retry.";
   if (code === "date_range_required")
     return "Ask the requester to send a new request with exact start and end dates.";
   if (code === "request_unavailable")
@@ -1440,7 +1440,7 @@ function UnlockedDocumentReview({
   // may ask for it; whether it can run stays with this batch view.
   const retryUnshared = !outgoing && bulkShare && bulkShare.status !== "review_ready" &&
     bulkShare.canRetry === true && (bulkShare.retryableCount ?? 0) > 0 ? (
-      <Button data-consent-role="primary-action" size="prominent" disabled={locked}
+      <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled={locked}
         onClick={() => mutate((token, guard) => DriveSharingService.retryBulkShare(token, bulkShare, guard), "retrying_share")}>
         Retry {bulkShare.retryableCount?.toLocaleString()} {bulkShare.retryableCount === 1 ? "file" : "files"}
       </Button>
@@ -1566,7 +1566,7 @@ function UnlockedDocumentReview({
         </dl>
         {review.preparationError === "background_preparation_required" ? <div className="space-y-3">
           <HelperText>Turn on background Drive access to continue.</HelperText>
-          <Button data-consent-role="primary-action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
+          <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
         </div> : null}
         {(agentPackage.provisionalFiles?.length || agentPackage.selectedFiles?.length || agentPackage.candidateCount > 0) ?
           <details className="text-sm"><summary data-consent-role="utility" className="min-h-11 cursor-pointer py-3">View details</summary>
@@ -1603,7 +1603,7 @@ function UnlockedDocumentReview({
           <BodyText>Current access could not be verified. Checkout is paused.</BodyText>
         : review.preparationError === "background_preparation_required" ? <div className="space-y-3">
           <BodyText>Turn on background access so Agent One can prepare this packet.</BodyText>
-          <Button data-consent-role="primary-action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
+          <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
         </div> : <HelperText>{agentPackage.status === "preparing"
           ? "Agent One is preparing this packet."
           : agentPackage.status === "allowed"
@@ -1671,7 +1671,7 @@ function UnlockedDocumentReview({
           : "Allow Agent One to search Drive. You may need to choose the exact files before sharing."}</HelperText>
         <FlowActionGroup
           primary={
-            <Button data-consent-role="primary-action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked}
+            <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked}
               onClick={() => {
                 // One tap at the requester's estimate; Edit price opens the sheet.
                 if (!priceOnly && (review.paymentRequired !== true || quickAllowCents !== null))
@@ -1682,7 +1682,7 @@ function UnlockedDocumentReview({
             </Button>
           }
           secondary={priceOnly ? undefined :
-            <Button data-consent-role="primary-action" size="prominent" variant={denyConfirm.armed ? "destructive" : "none"}
+            <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" variant={denyConfirm.armed ? "destructive" : "none"}
               className={denyConfirm.armed ? undefined : "text-destructive hover:text-destructive"}
               disabled={locked} aria-label={denyConfirm.ariaLabel("Deny")}
               onClick={() => denyConfirm.activate(() => decide("decline"))}>
@@ -1731,7 +1731,7 @@ function UnlockedDocumentReview({
           <BodyText>This request needs exact start and end dates. Ask the requester to send a new request with both dates.</BodyText>
         ) : review.preparationError === "background_preparation_required" ? <div className="space-y-3">
           <BodyText>Turn on background access so Agent One can resume this request.</BodyText>
-          <Button data-consent-role="primary-action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
+          <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
         </div> : <HelperText>
           {review.autoshare === true
             ? `${review.paymentRequired === true ? "After payment, " : ""}Agent One sends every matching file you can share, in batches. You can close this.`
@@ -1950,7 +1950,7 @@ function UnlockedDocumentReview({
                 <HelperText>All available files on this page are already in a batch or were deselected.</HelperText> : null}
               <FlowActionGroup
                 primary={
-                  <Button data-consent-role="primary-action" size="prominent" disabled={locked || !searchPage || searchPageError || selectedCount === 0 ||
+                  <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled={locked || !searchPage || searchPageError || selectedCount === 0 ||
                     (progressive
                       ? legacySearch || bulkShare?.status === "review_ready" ||
                         !["running", "completed"].includes(search.status) || search.incompleteSearch ||
@@ -1991,7 +1991,7 @@ function UnlockedDocumentReview({
                 ? "Full search needed before sharing."
                 : "Search continues after you leave."}</HelperText>
               <FlowActionGroup
-                primary={<Button data-consent-role="primary-action" size="prominent" disabled>Share files</Button>}
+                primary={<Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled>Share files</Button>}
                 secondary={<Button data-consent-role="compact-action" size="standard" variant="none" disabled={locked} onClick={() => decide("decline")}>Decline</Button>}
                 tertiary={searchStartFailed.current ? <Button data-consent-role="compact-action" size="standard" variant="none" disabled={locked}
                   onClick={retryDurableSearch}>
@@ -2054,7 +2054,7 @@ function UnlockedDocumentReview({
                 </div>
               ) : null}
               {bulkShare.status === "review_ready" ? <FlowActionGroup
-                primary={<Button data-consent-role="primary-action" size="prominent" disabled={locked || legacySearch || !bulkPage || bulkPageError || bulkPageLoading}
+                primary={<Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled={locked || legacySearch || !bulkPage || bulkPageError || bulkPageLoading}
                   onClick={() => mutate((token, guard) => v1ManualReview && review.requestedAccessDays != null
                     ? DriveSharingService.approveBulkShare(token, bulkShare, guard, selectedAccessDays)
                     : DriveSharingService.approveBulkShare(token, bulkShare, guard), "sharing")}>
@@ -2287,7 +2287,7 @@ function UnlockedDocumentReview({
           {finding ? (
             <FlowActionGroup
               primary={
-                <Button data-consent-role="primary-action" size="prominent" disabled>
+                <Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" disabled>
                   Share files
                 </Button>
               }
@@ -2305,7 +2305,7 @@ function UnlockedDocumentReview({
           ) : review.files.length === 0 ? (
             <FlowActionGroup
               primary={
-                <Button data-consent-quiet-action="true" data-consent-role="primary-action"
+                <Button data-consent-quiet-action="true" data-consent-role="primary-action" data-one-type-role="action"
                   size="prominent"
                   disabled={activity !== "idle"}
                   onClick={() => decide("review/refresh")}
@@ -2327,7 +2327,7 @@ function UnlockedDocumentReview({
           ) : (
             <FlowActionGroup
               primary={
-                <Button data-consent-role="primary-action"
+                <Button data-consent-role="primary-action" data-one-type-role="action"
                   size="prominent"
                   disabled={locked || !canApprove || selectedIds.length === 0}
                   onClick={() =>
@@ -2483,7 +2483,7 @@ function UnlockedDocumentReview({
                 ) : null}
               </SettingsGroup>
               <HelperText>
-                Disconnecting Drive doesn&apos;t remove Google access. Other
+                Disconnecting Google Drive doesn&apos;t remove Google access. Other
                 access may remain after removal.
               </HelperText>
         </>
@@ -2558,7 +2558,7 @@ function UnlockedDocumentReview({
           </HelperText>
           <FlowActionGroup
             primary={
-              <Button data-consent-role="primary-action"
+              <Button data-consent-role="primary-action" data-one-type-role="action"
                 size="prominent"
                 variant="destructive"
                 disabled={locked || Date.parse(removal.expiresAt) <= now}

@@ -24,8 +24,9 @@ import contextvars
 import json
 import logging
 import os
+import re
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -67,6 +68,7 @@ from hushh_mcp.agents.calendar.tools import (
     calendar_insights,
     calendar_invitations,
     calendar_summary,
+    confirm_prepared_calendar_proposal,
     open_calendar_invitation,
     propose_calendar_cancellation,
     propose_calendar_event,
@@ -103,6 +105,7 @@ from hushh_mcp.one_adk.action_tools import (
     get_location_circle_members,
     get_location_setup_status,
     get_location_sharing_history,
+    get_my_location_live_summary,
     journey_for_specialist_request,
     list_active_grants,
     list_app_actions,
@@ -139,6 +142,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     timed_one_before_agent,
     timed_one_before_model,
 )
+from hushh_mcp.one_adk.card_answer import answer_waiting_card
 from hushh_mcp.one_adk.connector_continuation import record_hidden_continuation_turn
 from hushh_mcp.one_adk.consent_continuation import (
     block_tools_during_consent_answer,
@@ -165,12 +169,14 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_CHAT_INSPECTION,
     STATE_CHAT_TARGETS,
     STATE_EXECUTION_SURFACE,
+    STATE_MAIL_ANSWER_FINAL,
     after_external_read_tool,
     before_external_read_tool,
 )
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
 )
+from hushh_mcp.one_adk.file_offer import offer_file_download
 from hushh_mcp.one_adk.finance_chat_cards import (
     STATE_PORTFOLIO_SWITCH_ENABLED as STATE_PORTFOLIO_SWITCH_ENABLED,
 )
@@ -260,6 +266,7 @@ from hushh_mcp.one_adk.web_search import (
     web_search_tools,
 )
 from hushh_mcp.one_adk.workspace_mcp_tools import (
+    POD_DRIVE_DISCOVERY_TOOL,
     READ_WORKSPACE_TOOL,
     discover_workspace_tools,
     read_selected_drive_search_result,
@@ -267,6 +274,7 @@ from hushh_mcp.one_adk.workspace_mcp_tools import (
 from hushh_mcp.one_adk.workspace_mcp_tools import (
     STATE_DRIVE_SEARCH_SELECTION as STATE_DRIVE_SEARCH_SELECTION,
 )
+from hushh_mcp.one_adk.workspace_toolsets import settle_pod_workspace_providers
 from hushh_mcp.operons.voice.live_plugins import (
     LiveConsentBoundaryPlugin as _PrivateLiveAccessPlugin,
 )
@@ -596,6 +604,229 @@ def _one_dynamic_turn_context(context: Any) -> str:
     return (legacy_draft_instruction + dynamic_tail + str(turn_clock(context))).strip()
 
 
+_CONFIRMATION_TOOL_NAMES = frozenset({"adk_request_confirmation"})
+_SAFE_READ_ONLY_HEAL_TOOLS = frozenset(
+    {
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
+        "get_market_quotes",
+        "get_market_movers",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+        "search_verified_advisors",
+        "list_verified_advisors",
+        "read_advisor_brochure_fees",
+        "read_plaid_financial_posture",
+        "read_plaid_mirror",
+        "list_app_actions",
+        "discover_workspace_tools",
+        "inspect_private_connectors",
+        "get_my_location",
+        "google_search",
+        "get_savings_ledger",
+        "list_bill_rules",
+        "lookup_order_preferences",
+    }
+)
+
+
+def _aborted_function_response_payload(call_name: str) -> dict[str, Any]:
+    """Return a safe synthetic tool response for an interrupted historical call."""
+    if call_name in _CONFIRMATION_TOOL_NAMES:
+        return {
+            "confirmed": False,
+            "status": "aborted_in_prior_turn",
+            "note": (
+                "The prior confirmation request ended before the owner responded. "
+                "Treat this action as not confirmed and do not execute it without fresh confirmation."
+            ),
+        }
+    if call_name in _SAFE_READ_ONLY_HEAL_TOOLS:
+        return {
+            "status": "interrupted_read",
+            "note": (
+                "The prior read tool was interrupted before returning. "
+                "Do not fabricate its result; re-read if needed for the current request."
+            ),
+        }
+    return {
+        "status": "interrupted_unknown_outcome",
+        "note": (
+            "The prior turn ended before this tool's outcome was confirmed. "
+            "Do not assume it succeeded or failed; check current state or confirm with "
+            "the owner before retrying to avoid duplicate side effects."
+        ),
+    }
+
+
+def _build_synthetic_function_response_parts(missing_calls: list[Any]) -> list[Any]:
+    synthetic_parts: list[Any] = []
+    for call in missing_calls:
+        call_name = str(getattr(call, "name", "") or "unknown_tool")
+        resp_part = genai_types.Part.from_function_response(
+            name=call_name,
+            response=_aborted_function_response_payload(call_name),
+        )
+        call_id = getattr(call, "id", None)
+        resp_fr = resp_part.function_response
+        if call_id and resp_fr is not None:
+            resp_fr.id = str(call_id)
+        synthetic_parts.append(resp_part)
+    return synthetic_parts
+
+
+_SYNTHETIC_INTERRUPTED_STATUSES = frozenset(
+    {"aborted_in_prior_turn", "interrupted_read", "interrupted_unknown_outcome"}
+)
+
+
+def is_healed_synthetic_function_response_turn(content: Any) -> bool:
+    """Return True when ``content`` is a user function_response turn containing healed interruptions."""
+    if getattr(content, "role", None) != "user":
+        return False
+    parts = getattr(content, "parts", None) or []
+    responses = [
+        resp for part in parts if (resp := getattr(part, "function_response", None)) is not None
+    ]
+    if not responses:
+        return False
+    return any(
+        isinstance(getattr(resp, "response", None), dict)
+        and resp.response.get("status") in _SYNTHETIC_INTERRUPTED_STATUSES
+        for resp in responses
+    )
+
+
+def interrupted_model_boundary() -> Any:
+    return genai_types.Content(
+        role="model",
+        parts=[
+            genai_types.Part.from_text(text="The previous step was interrupted before completion.")
+        ],
+    )
+
+
+_interrupted_model_boundary = interrupted_model_boundary
+
+
+def heal_unanswered_function_calls(contents: list[Any]) -> int:
+    """Repair historical unanswered function_call turns so aborted calls never poison a thread.
+
+    When a prior turn aborts or times out mid-tool-call, ADK may have sealed the
+    model's ``function_call`` event without a matching ``function_response``.
+    Vertex/Gemini rejects any subsequent user prompt with HTTP 400 unless every
+    preceding ``function_call`` turn is immediately followed by matching
+    ``function_response`` parts and strict role alternation. Input ``Content``
+    objects are never mutated in place.
+    """
+    if not isinstance(contents, list) or not contents:
+        return 0
+
+    repaired = 0
+    healed: list[Any] = []
+    idx = 0
+    total = len(contents)
+    while idx < total:
+        current = contents[idx]
+        parts = getattr(current, "parts", None) or []
+        calls = [
+            call for part in parts if (call := getattr(part, "function_call", None)) is not None
+        ]
+        if calls:
+            if idx + 1 < total:
+                nxt = contents[idx + 1]
+                nxt_parts = list(getattr(nxt, "parts", None) or [])
+                nxt_responses = [
+                    resp
+                    for part in nxt_parts
+                    if (resp := getattr(part, "function_response", None)) is not None
+                ]
+                # Consume ID-matched responses 1-to-1 first, then match stripped-ID calls
+                # via a multiset Counter so duplicate same-name parallel calls are repaired.
+                remaining_responses = list(nxt_responses)
+                unmatched_by_id: list[Any] = []
+                for call in calls:
+                    cid = str(getattr(call, "id", "") or "")
+                    if cid:
+                        match_idx = next(
+                            (
+                                pos
+                                for pos, resp in enumerate(remaining_responses)
+                                if str(getattr(resp, "id", "") or "") == cid
+                            ),
+                            None,
+                        )
+                        if match_idx is not None:
+                            remaining_responses.pop(match_idx)
+                            continue
+                    unmatched_by_id.append(call)
+                idless_resp_name_counts: Counter[str] = Counter(
+                    str(getattr(resp, "name", "") or "")
+                    for resp in remaining_responses
+                    if not str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
+                )
+                missing_calls: list[Any] = []
+                for call in unmatched_by_id:
+                    cname = str(getattr(call, "name", "") or "")
+                    if cname and idless_resp_name_counts[cname] > 0:
+                        idless_resp_name_counts[cname] -= 1
+                        continue
+                    missing_calls.append(call)
+                if missing_calls:
+                    synthetic_parts = _build_synthetic_function_response_parts(missing_calls)
+                    healed.append(current)
+                    if nxt_responses:
+                        # Immutably copy nxt with missing function_responses appended.
+                        merged_parts = list(nxt_parts) + synthetic_parts
+                        repaired_nxt = (
+                            nxt.model_copy(update={"parts": merged_parts})
+                            if hasattr(nxt, "model_copy")
+                            else genai_types.Content(
+                                role=getattr(nxt, "role", None) or "user",
+                                parts=merged_parts,
+                            )
+                        )
+                        healed.append(repaired_nxt)
+                        repaired += len(missing_calls)
+                        idx += 2
+                        # Separate the function_response user turn from a following user turn.
+                        if idx < total and getattr(contents[idx], "role", None) != "model":
+                            healed.append(_interrupted_model_boundary())
+                        continue
+                    healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                    # Never emit consecutive model turns if nxt is already a model turn.
+                    if getattr(nxt, "role", None) != "model":
+                        healed.append(_interrupted_model_boundary())
+                    repaired += len(missing_calls)
+                    idx += 1
+                    continue
+            else:
+                # Trailing orphan function_call at the end of contents (before dynamic tail / queued input).
+                synthetic_parts = _build_synthetic_function_response_parts(calls)
+                healed.append(current)
+                healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                repaired += len(calls)
+                idx += 1
+                continue
+        healed.append(current)
+        idx += 1
+
+    if repaired:
+        contents[:] = healed
+    return repaired
+
+
+def heal_unanswered_function_calls_before_model(callback_context: Any, llm_request: Any) -> None:
+    """Before-model self-healer preventing orphaned tool calls from poisoning threads."""
+    del callback_context
+    contents = getattr(llm_request, "contents", None)
+    if isinstance(contents, list) and contents:
+        repaired = heal_unanswered_function_calls(contents)
+        if repaired:
+            logger.warning("one.session_self_heal repaired_unanswered_calls=%d", repaired)
+    return None
+
+
 def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request: Any) -> None:
     """Append dynamic turn context to the tail user turn so Gemini prefix caches hold."""
     state = getattr(callback_context, "state", None)
@@ -634,13 +865,34 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
         ):
             parts.append(part)
             return None
+    if contents and is_healed_synthetic_function_response_turn(contents[-1]):
+        contents.append(interrupted_model_boundary())
+    elif (
+        contents
+        and getattr(contents[-1], "role", None) == "user"
+        and not any(
+            getattr(existing, "function_response", None)
+            for existing in (getattr(contents[-1], "parts", None) or [])
+        )
+    ):
+        tail_parts = list(getattr(contents[-1], "parts", None) or [])
+        tail_parts.append(part)
+        contents[-1] = (
+            contents[-1].model_copy(update={"parts": tail_parts})
+            if hasattr(contents[-1], "model_copy")
+            else genai_types.Content(role="user", parts=tail_parts)
+        )
+        return None
     contents.append(genai_types.Content(role="user", parts=[part]))
     return None
 
 
 def _wiki_tools_ready(state_getter: Any) -> bool:
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
     from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_CLIENT_READY, pod_files_wiki_enabled
 
+    if state_getter(STATE_SINGLE_MEMORY) is True:
+        return False
     return bool(pod_files_wiki_enabled() or state_getter(STATE_WIKI_CLIENT_READY) is True)
 
 
@@ -664,6 +916,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
         from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+        from hushh_mcp.one_adk.pod_schedule_proposal import schedule_review_instruction
 
         invocation_ctx = getattr(context, "_invocation_context", None)
         invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
@@ -683,6 +936,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             rendered = (
                 static_prefix
                 + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+                + (schedule_review_instruction(state_getter) if not is_live_audio else "")
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
@@ -694,6 +948,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             _compose_one_runtime_instruction(context, is_live_audio=is_live_audio)
             + str(turn_clock(context))
             + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+            + (schedule_review_instruction(state_getter) if not is_live_audio else "")
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )
@@ -1039,6 +1294,39 @@ _RECEIPT_FUNCTIONS_STEP = (
 )
 
 
+_PRIVATE_AGENT_CONNECTIONS_STEP = (
+    "Nothing was read. In this private agent, read connections now with list_my_connections "
+    "(who the owner is connected with, with a count) and list_pending_connection_requests "
+    "(direction incoming or outgoing). Changes use the connect.* app actions with the owner's "
+    "confirmation. Answer only from those results."
+)
+
+
+def _private_agent_connections_handoff(
+    availability_payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Name the owner-feed reads when Nav's Connections child cannot run in a private agent.
+
+    The child is declared hub-only in POD_SPECIALIST_EXECUTION, so the pod's Nav
+    refuses it before reading anything. Returning that refusal left One with no
+    connection information at all. This is a deployment fact, not a reading of
+    the request: the declaration alone decides, and the owner-feed tools keep
+    their own owner admission.
+    """
+    from hushh_mcp.services.pod_specialist_runtime import POD_SPECIALIST_EXECUTION
+
+    declared = POD_SPECIALIST_EXECUTION.get("agent_connections") or {}
+    if declared.get("executes_in_pod") is not False:
+        return None
+    return {
+        "status": "use_direct_tool",
+        "reason": "connections_read_in_private_agent",
+        "availability": availability_payload,
+        "message": _PRIVATE_AGENT_CONNECTIONS_STEP,
+        "is_complete": False,
+    }
+
+
 async def _specialist_turn(
     agent_id: str,
     request: str,
@@ -1137,6 +1425,10 @@ async def _specialist_turn(
             "availability": availability_payload,
             "message": f"{specialist_label(agent_id)} is not available for that request right now.",
         }
+    if pod_mode() and availability_agent_id == "agent_connections":
+        direct = _private_agent_connections_handoff(availability_payload)
+        if direct is not None:
+            return direct
     task = await _task_from_context(
         tool_context, request, agent_id=agent_id, specialist_target=specialist_target
     )
@@ -1159,20 +1451,22 @@ async def _specialist_turn(
     except PodSpecialistAdapterUnavailable:
         logger.info("one_adk.specialist_adapter_unavailable agent_id=%s", agent_id)
         if agent_id == "agent_documents":
-            drive_connected = False
+            drive_connected: bool | None
             try:
                 from hushh_mcp.services import pod_connector_credentials as pod_creds
 
-                held_drive = pod_creds.active_connector_credential("drive")
+                held_drive = await pod_creds.read_login(
+                    pod_creds.active_connector_credential, "drive"
+                )
                 drive_connected = (
                     held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
                 )
-            except Exception:  # noqa: BLE001 - fall back to unavailable message
-                drive_connected = False
+            except Exception:  # noqa: BLE001 - a failed lookup cannot establish disconnection
+                drive_connected = None
             if drive_connected:
                 direct_msg = (
                     "Google Drive is connected directly in this private sandbox. "
-                    "Use read_google_drive (or discover_google_drive_tools / create_drive_file / "
+                    "Use read_google_drive (or create_drive_file / "
                     "move_drive_file / comment_on_drive_file / propose_drive_file_trash) directly "
                     "instead of ask_documents_agent."
                 )
@@ -1188,15 +1482,20 @@ async def _specialist_turn(
                     },
                     trace,
                 )
-            unavailable_msg = (
-                "Google Drive isn't connected in this private sandbox right now. "
-                "If you meant a file you uploaded in Files (/one/files), check your private "
-                "Files library instead, or connect Google Drive in Connectors."
-            )
+            if drive_connected is None:
+                reason = "drive_status_unavailable"
+                unavailable_msg = "I could not verify the Google Drive connection. Try again later."
+            else:
+                reason = "adapter_unavailable"
+                unavailable_msg = (
+                    "Google Drive isn't connected in this private sandbox right now. "
+                    "If you meant a file you uploaded in Files (/one/files), check your private "
+                    "Files library instead, or connect Google Drive in Connectors."
+                )
             return _with_dependency(
                 {
                     "status": "unavailable",
-                    "reason": "adapter_unavailable",
+                    "reason": reason,
                     "availability": availability_payload,
                     "structured": {"connector": "drive", "status": "unavailable"},
                     "text": unavailable_msg,
@@ -1331,6 +1630,10 @@ async def _specialist_turn(
     if getattr(result, "mail_brief", None):
         # Rendered as cards on the owner's screen; durable history redacts it.
         payload["mail_brief"] = result.mail_brief
+    if getattr(result, "mail_cards", None):
+        payload["mail_cards"] = result.mail_cards
+    if getattr(result, "reading_is_all", False):
+        payload["reading_is_all"] = True
     if not result.is_complete:
         # Proactive next step: an incomplete turn means the specialist is
         # waiting on the user; tell One to relay exactly that.
@@ -1420,9 +1723,16 @@ async def _specialist_turn(
                 "action_id": action_id,
                 "slots": {"person": slots["person"].strip(), id_slot: slots[id_slot]},
             }
+            condition = (
+                "This would disconnect the person. Stop for a relationship label or trust "
+                "change. Only if the owner explicitly requested disconnection, "
+                if action_id == "connect.remove_connection"
+                else "Only if this matches the requested action, "
+            )
             payload["next_step"] = (
-                "Use run_app_action with this proposed action and all slots, preserving the exact record ID. "
-                "The gateway validates the current screen and records and obtains owner confirmation. "
+                condition
+                + "use run_app_action with all proposed slots, preserving the exact record ID. "
+                "The gateway validates the screen and records and obtains owner confirmation. "
                 "Do not claim the change has happened."
             )
             return payload
@@ -1496,10 +1806,10 @@ async def _specialist_turn(
 async def open_gmail_email_draft(
     request: str,
     tool_context: ToolContext,
-    drive_file_id: str = "",
+    drive_file_id: str | None = None,
     to: str = "",
-    cc: str = "",
-    bcc: str = "",
+    cc: str | None = None,
+    bcc: str | None = None,
     subject: str = "",
     body: str = "",
     recipient_names: str = "",
@@ -1511,23 +1821,38 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
+    Always write a complete, ready-to-review subject and body directly in every
+    call rather than leaving them blank for a second pass. When revising an open
+    draft shown in PENDING MAIL DRAFT, always re-call open_gmail_email_draft
+    with the complete revised fields (carrying unchanged to, cc, bcc, subject,
+    body, and drive_file_id forward); never claim in chat that a draft was
+    updated without calling this tool. To remove Cc, Bcc or the attached file,
+    pass cc, bcc or drive_file_id as an empty string; one left out stays.
+    Before drafting, even with an address, verify any requested attachment by
+    owner selection or authorized lookup. If unresolved, ask the owner to choose
+    and wait. Put the exact verified Drive file ID in drive_file_id for review.
+    For ordinary mail draft directly with a supplied address or no recipient.
+    Leave role-only recipients blank without searching contacts. Use verified
+    saved facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
     active connections, never guesses an address, and reports an ambiguous or
     unknown name instead of opening the draft. When that question offers
-    choices, put the refs of the ones the owner picks in recipient_choices,
-    comma-separated, for To. Set to_self=True when the owner asks to email
+    choices, put the numbers (or refs) of the ones the owner picks in
+    recipient_choices, comma-separated. Set to_self=True when the owner asks to email
     themselves (resolves their connected Gmail address server-side). Pass
     primary_action="save_draft" when they ask to save as a Gmail draft without
     sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
-    "2026-11-28T09:00:00") when they ask to schedule the send for later. A
-    selected Drive file goes in drive_file_id exactly; the app reviews it before
-    Send. The result says whether Gmail can send. This client-only draft never
+    "2026-11-28T09:00:00") when they ask to schedule the send for later.
+    The result says whether Gmail can send. This client-only draft never
     contacts Gmail or sends; its recipients, subject and body never enter
     persisted state, and only the owner's explicit tap sends, saves, or schedules.
     """
 
+    removable = {"cc": cc, "bcc": bcc, "drive_file_id": drive_file_id}
+    emptied = {k for k, value in removable.items() if isinstance(value, str) and not value.strip()}
+    cc, bcc, drive_file_id = cc or "", bcc or "", drive_file_id or ""
     user_id = str(tool_context.state.get(STATE_USER_ID) or "").strip()
     instruction = str(request or "").strip()
     if not user_id:
@@ -1547,10 +1872,12 @@ async def open_gmail_email_draft(
 
     from hushh_mcp.agents.email.chat_tools import resolve_owner_gmail_address
     from hushh_mcp.one_adk.email_draft_tool import (
-        draft_envelope,
         draft_field_refusal,
         draft_opened_result,
+        resolve_draft,
     )
+    from hushh_mcp.one_adk.mail_instruction import DRAFT_CARD_OWNS_STATUS
+    from hushh_mcp.one_adk.pending_email_draft import fields_left_on_card
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -1558,7 +1885,7 @@ async def open_gmail_email_draft(
         resolve_send_at,
     )
 
-    resolved_to = str(to or "").strip()
+    resolved_to, own_address = str(to or "").strip(), ""
     if to_self and not resolved_to:
         owner_addr = resolve_owner_gmail_address(user_id)
         if not owner_addr:
@@ -1566,7 +1893,7 @@ async def open_gmail_email_draft(
                 "status": "connect_required",
                 "message": "Connect your Gmail account before emailing yourself.",
             }
-        resolved_to = owner_addr
+        resolved_to = own_address = owner_addr
 
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
@@ -1591,7 +1918,7 @@ async def open_gmail_email_draft(
     refusal = draft_field_refusal(fields, drive_file_id)
     if refusal is not None:
         return refusal
-    envelope = await draft_envelope(user_id, fields, tool_context.state)
+    envelope = await resolve_draft(user_id, fields, tool_context, own_address=own_address)
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
@@ -1612,19 +1939,79 @@ async def open_gmail_email_draft(
         "payload": payload,
     }
     result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    # Transient live-only draft fields for the native SSE editable card;
+    # external_read_projection replaces the entire tool response with a
+    # redaction marker before durable session persistence.
+    result["draft"] = {
+        "instruction": instruction[:12_000],
+        "to": str(envelope.get("to") or ""),
+        "cc": str(envelope.get("cc") or ""),
+        "bcc": str(envelope.get("bcc") or ""),
+        "subject": str(subject or "").strip()[:512],
+        "body": str(body or "").strip()[:12_000],
+        **({"drive_file_id": file_id} if file_id else {}),
+    }
     if action_mode != "send":
         result["primary_action"] = action_mode
         if action_mode == "save_draft":
             result["message"] = (
-                "An editable draft is open. Nothing saves or sends until the person "
-                "reviews it and taps Save draft."
+                "An editable draft is open. It is saved only when the person reviews it "
+                "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
             )
     if scheduled_iso:
         result["scheduled_send_at"] = scheduled_iso
         result["scheduled_send_display"] = scheduled_display
         result["message"] = (
-            f"An editable draft is ready to schedule for {scheduled_display}. "
-            "Nothing schedules or sends until the person reviews it and taps Schedule."
+            f"An editable draft is open for {scheduled_display}. It is scheduled only when "
+            "the person taps Schedule. If the card says their private agent can't schedule "
+            "email, Send sends it right away. Never say it is scheduled." + DRAFT_CARD_OWNS_STATUS
+        )
+    if (
+        not file_id
+        and action_mode in {"send", "save_draft"}
+        and not scheduled_iso
+        and result.get("gmail_send") in {"ready", "unknown"}
+        and result["draft"]["to"]
+        and (result["draft"]["subject"] or result["draft"]["body"])
+    ):
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _attach_prepared_draft_proposal,
+        )
+
+        result = await _attach_prepared_draft_proposal(
+            tool_context=tool_context,
+            user_id=user_id,
+            draft_result=result,
+            to=result["draft"]["to"],
+            cc=result["draft"]["cc"],
+            bcc=result["draft"]["bcc"],
+            subject=result["draft"]["subject"],
+            body=result["draft"]["body"],
+            thread_id="",
+        )
+        sealed_pid = str(result.get("proposal_id") or "").strip()
+        if sealed_pid:
+            result["draft"]["proposalId"] = sealed_pid
+            if action_mode == "save_draft":
+                result["message"] = (
+                    "An editable draft is open. The person can tap Save draft or Send on "
+                    "the card, or reply 'Confirm and send' to send it directly."
+                    + DRAFT_CARD_OWNS_STATUS
+                )
+            else:
+                result["message"] = (
+                    "An editable draft is open. The person can tap Send on the card, or "
+                    "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
+                )
+    cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
+    if cleared:
+        result["cleared"] = cleared
+    kept = fields_left_on_card(tool_context.state.get, result["draft"], cleared)
+    if kept:
+        result["message"] += (
+            f" Still on the open draft: {', '.join(kept)}. Never say these were removed. "
+            "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
+            "empty To or Subject on the card."
         )
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
@@ -1680,11 +2067,61 @@ async def open_gmail_information_request_reply(
     }
     return {
         "status": "draft_opened",
+        "body": draft_body,
         "message": (
             "An editable reply for the selected Gmail request is open. It will not send until "
             "the person reviews it and presses Send email."
         ),
     }
+
+
+# Failures that leave streamed Email text worth keeping: the specialist ran
+# and stopped for an operational reason, not a changed owner or source.
+_EMAIL_PARTIAL_STATUSES = frozenset({"unavailable", "runtime_unavailable"})
+_EMAIL_PARTIAL_NOTE = (
+    "I could not finish reading your mail, so this covers only part of it. "
+    "Ask me to continue and I will pick up from here."
+)
+
+
+def _partial_email_answer(
+    preview: str, result: dict[str, Any], tool_context: ToolContext
+) -> dict[str, Any]:
+    """Finish an interrupted Email stream as a partial answer with one coverage line."""
+    from hushh_mcp.adk_bridge.contract import SpecialistReadResult
+    from hushh_mcp.services.email_chat_service import _UNAVAILABLE_MESSAGE
+
+    failure = str(result.get("text") or "").strip()
+    # The specialist's own account (an unknown Gmail change, a deadline) is
+    # kept; the generic binding failure says nothing about coverage.
+    tail = (
+        failure
+        if result.get("status") == "unavailable" and failure and failure != _UNAVAILABLE_MESSAGE
+        else _EMAIL_PARTIAL_NOTE
+    )
+    coverage = tool_context.state.get("temp:hussh:email_read_coverage") is True
+    structured = SpecialistReadResult(
+        connector="mail",
+        status="ok",
+        truncated=True,
+        truncation_reasons=["source_limit"] if coverage else [],
+    ).model_dump(mode="json")
+    kept = {
+        key: result[key] for key in ("availability", "dependency", "performance") if key in result
+    }
+    return {
+        **kept,
+        "status": "ok",
+        "text": f"{preview.rstrip()}\n\n{tail}",
+        "is_complete": True,
+        "structured": structured,
+    }
+
+
+def _same_words(request: str, said: Any) -> bool:
+    asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text)
+    words = re.findall(r"\w+", request.casefold())
+    return bool(words) and words == re.findall(r"\w+", asked.casefold())
 
 
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1731,6 +2168,17 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
     if (
+        result.pop("reading_is_all", False)
+        and handoff is None
+        and invocation is not None
+        and result.get("is_complete")
+        and _sole_search(invocation, "ask_email_agent")
+        and _same_words(request, invocation.user_content)
+    ):
+        # A private pod has no managed handoff below. Only the person's own full
+        # request counts: if One passed on a part of it, One still has the rest to do.
+        tool_context.state[STATE_MAIL_ANSWER_FINAL] = invocation.invocation_id
+    if (
         handoff is not None
         and handoff.email_preview
         and (
@@ -1739,7 +2187,11 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
             or not str(result.get("text") or "").startswith("".join(handoff.preview))
         )
     ):
-        raise ValueError("Email stream did not complete its published answer")
+        # The person already sees streamed text. An operational failure keeps
+        # it as a partial answer; an authority or integrity failure still stops.
+        if result.get("status") not in _EMAIL_PARTIAL_STATUSES:
+            raise ValueError("Email stream did not complete its published answer")
+        result = _partial_email_answer("".join(handoff.preview), result, tool_context)
     if (
         invocation is not None
         and handoff is not None
@@ -1755,12 +2207,12 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
 
 async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask the Location specialist ONLY for legacy/voice public links, incoming-share viewing, device permission prompts, or share referrals.
+    """Outside inline Location review, call first for public links or help fixing device permissions.
 
-    NEVER call this tool for live location sharing, requesting location, stopping/pausing/extending
-    shares, Circles, settings, geofences, or sharing history. Main Chat handles every Location
-    request inline via ``propose_location_action``; legacy surfaces use ``run_app_action`` /
-    ``start_app_goal`` directly.
+    Pass the original request. Also handles viewing incoming shares and share referrals.
+    Use get_location_setup_status for a status check. Live sharing, requests, stopping,
+    pausing, extending, Circles, settings, geofences and history use their dedicated tools.
+    When LOCATION IN CHAT is active use propose_location_action instead.
     """
     if tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True:
         logger.info("one_adk_specialist_decision agent_id=agent_location status=use_chat_review")
@@ -1822,8 +2274,9 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
 
 
 async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask Memory about owner-bound prices, earnings, costs, refunds and bounded history.
-    Never fund, buy, withdraw, refund, prepare encrypted information or activate access.
+    """Ask the Data Marketplace specialist strictly about published data slices, marketplace pricing, seller earnings, buyer access requests, and marketplace refunds.
+    NEVER call this tool for personal savings, bills, receipts, subscriptions, or restaurant/grocery/occasion order memory: use get_savings_ledger, record_savings_entry, list_bill_rules, upsert_bill_rule, lookup_order_preferences, record_order_preference, prepare_bill_payment, or saved receipt tools instead.
+    Never fund, buy, withdraw, refund, prepare encrypted information, or activate access.
     Saved facts use existing consented turn information; this is not a second PKM lane.
     """
     return await _specialist_turn("agent_personal_information", request, tool_context)
@@ -1839,48 +2292,45 @@ async def ask_consent_agent(
     tool_context: ToolContext,
     target: Literal["consent", "connections"] = "consent",
 ) -> dict[str, Any]:
-    """Hand a trusted-people or relationship change to the Connections specialist, or a consent-review request to Nav.
+    """For changes to trusted people or relationships, call first with target="connections".
 
-    Consent questions -- what is waiting, what is shared, what was asked for,
-    asking, denying, revoking, withdrawing -- are answered by One's own tools
-    (list_pending_information_requests, list_active_grants,
-    list_my_outgoing_information_requests, discover_person_information,
-    propose_information_request, run_app_action). Do not send those here.
-    Use target "connections" to add or remove a trusted person or change a
-    relationship. Use target "consent" only for a review Nav specifically owns.
+    Pass the owner's original words before listing people or looking up app actions.
+    For an explicit disconnect use the dedicated removal action with owner confirmation.
+    A relationship label change is unsupported. Never replace it with a disconnect.
+    If the intended change is unclear ask for clarification. A handoff or suggestion
+    changes nothing. Use only matching actions with their required confirmations.
 
-    One semantically selects ``target``.  This function only validates that
-    selection and preserves the authored hierarchy: ``consent`` reaches Nav;
-    ``connections`` reaches Nav's declared Connections child. It never
-    examines request words to choose a subagent. One makes that selection,
-    and nothing here reroutes ``consent`` to ``connections`` or the reverse.
-    Connections still requires task-specific ingress authority and stays
-    unavailable until that authority is supplied.
-
-    What the request words DO decide is whether a specialist is the right lane
-    at all.  A named, concrete request that an authored journey already
-    performs is refused here with a redirect to that journey, because sending
-    it onward produces a consent boundary the person cannot act on for
-    something the app can simply do.  This narrows what specialists receive; it
-    never widens it, and it cannot pick a different specialist.
+    Connections is a child of Nav and needs task-specific authority. Use target="consent"
+    only for a review Nav owns. One handles information requests, sharing, grants,
+    revocation and withdrawal directly. Use list_my_connections for connection lookups.
     """
+    # This handoff preserves One's explicit target. It never examines request words to choose a subagent.
+    # A matching journey below may decline the handoff, but cannot switch the target.
     agent_id = {"consent": "agent_nav", "connections": "agent_connections"}.get(target)
     if agent_id is None:
         return {
             "status": "invalid_target",
             "message": "Choose either the Consent Center or its Connections specialist.",
         }
-    # A named, concrete request goes to the journey that does it, not to a
-    # specialist that can only talk about it.
-    #
-    # This is a hard block rather than guidance because the guidance did not
-    # hold: One asked this specialist to "connect me with Ankit", the specialist
-    # reported a consent boundary, and One relayed it -- so a request the app
-    # can satisfy end to end came back as "I don't have the right permissions",
-    # pointing at the consent screen. Refusing here is the same refuse-with-
-    # redirect shape `run_app_action` already uses in the opposite direction.
     journey = journey_for_specialist_request(agent_id, request)
     if journey is not None:
+        # The word "connection" alone can win the removal journey. A ranked match
+        # cannot establish intent to disconnect. Do not try the runner-up or Nav.
+        if journey["action_id"] == "connect.remove_connection":
+            logger.info(
+                "one_adk_specialist_decision agent_id=%s status=needs_clarification "
+                "reason=connection_change_ambiguous",
+                agent_id,
+            )
+            return {
+                "status": "needs_clarification",
+                "reason": "connection_change_ambiguous",
+                "message": (
+                    "No connection changed. Leave the connection intact. For a label edit, "
+                    "explain that relationship labels cannot be edited here. If the request "
+                    "is unclear, ask what the owner wants to change."
+                ),
+            }
         logger.info(
             "one_adk_specialist_decision agent_id=%s status=use_journey action=%s score=%s",
             agent_id,
@@ -1893,10 +2343,8 @@ async def ask_consent_agent(
             "action_id": journey["action_id"],
             "goal_id": journey["goal_id"],
             "message": (
-                f"Do not ask a specialist for this. {journey['label']} is an "
-                f"authored journey: call start_app_goal with action id "
-                f"'{journey['action_id']}'. In typed Chat, this stages a tap-to-open "
-                "button rather than silently leaving Chat."
+                "Only if this matches the requested action, call start_app_goal with action id "
+                f"'{journey['action_id']}'. In typed Chat this stages a tap-to-open button."
             ),
         }
     result = await _specialist_turn("agent_nav", request, tool_context, specialist_target=target)
@@ -2219,6 +2667,7 @@ def _one_roster_tools(
     allow_receipt_tools: bool = False,
     memory_available: bool | None = None,
     allow_planning_review: bool = False,
+    single_memory: bool = False,
 ) -> list:
     """The /one specialist roster, shared by every One head.
 
@@ -2235,6 +2684,9 @@ def _one_roster_tools(
 
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
+    if single_memory:
+        # The one memory.md has its own page lookup, below.
+        memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
     from hushh_mcp.one_adk.workspace_toolsets import (
@@ -2270,6 +2722,7 @@ def _one_roster_tools(
         propose_calendar_event,
         propose_calendar_reschedule,
         propose_calendar_cancellation,
+        confirm_prepared_calendar_proposal,
     ]
     gmail_tools: list[Any] = [
         open_gmail_email_draft,
@@ -2317,6 +2770,7 @@ def _one_roster_tools(
         get_last_sos_summary,
         list_my_public_location_links,
         get_location_setup_status,
+        get_my_location_live_summary,
         list_my_location_shares,
         list_location_shared_with_me,
         list_pending_location_requests,
@@ -2341,6 +2795,7 @@ def _one_roster_tools(
         get_current_time,
         get_my_location,
         suggest_follow_ups,
+        offer_file_download,
         react_to_message,
     ]
     if pod_mode():
@@ -2358,6 +2813,8 @@ def _one_roster_tools(
                 gmail_tools.append(entry)
             elif entry_name == "search_my_contacts":
                 contacts_tools.append(entry)
+            elif entry is discover_workspace_tools:
+                drive_tools.append(POD_DRIVE_DISCOVERY_TOOL)
             else:
                 drive_tools.append(entry)
     else:
@@ -2435,6 +2892,10 @@ def _one_roster_tools(
                 review_pod_schedule_control,
             )
         )
+    if single_memory:
+        from hushh_mcp.one_adk.memory_page_tools import memory_page_tools
+
+        tools.extend(memory_page_tools())
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools
@@ -2443,7 +2904,8 @@ def _one_roster_tools(
         tools.append(
             AgentTool(agent=build_files_agent(files_manifest, model=text_model, mode="chat"))
         )
-        tools.extend(pod_wiki_recall_tools())
+        if not single_memory:
+            tools.extend(pod_wiki_recall_tools())
         if allow_planning_review:
             from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
 
@@ -2466,7 +2928,9 @@ def _one_roster_tools(
 
         tools.extend([ChatManagementToolset(), ChatInspectionToolset(), TasksAndFeedToolset()])
         if browser_task_hand_available():
-            tools.append(start_browser_task)
+            from hushh_mcp.one_adk.browser_task_wait import wait_for_browser_task
+
+            tools.extend([start_browser_task, wait_for_browser_task])
         if terminal_hand_available():
             tools.extend([terminal_start, terminal_poll, terminal_write, terminal_stop])
     from hushh_mcp.one_adk.advisor_tools import AdvisorToolset
@@ -2474,21 +2938,24 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.earnings_tools import EarningsToolset
     from hushh_mcp.one_adk.finance_domain_toolset import FinanceDomainToolset
     from hushh_mcp.one_adk.messages_circle_tools import MessagesAndCircleToolset
+    from hushh_mcp.one_adk.pod_personal_ledger import PersonalLedgerToolset
     from hushh_mcp.one_adk.preferences_tools import PreferencesToolset
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
     )
-    from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools
-    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+    from hushh_mcp.one_adk.tool_scoping import build_load_tools, deduplicate_root_roster_tools
 
     tools.extend(
         [
+            # Core tool: brings a tool family into the declared list (tool_scoping.py).
+            build_load_tools(),
             CoreFilesToolset(),
+            PersonalLedgerToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
             # ADK keeps the last callable while declaration pruning keeps the first.
             # Root always supplies quotes. Finance owns the enriched advisor search
-            # and brief only while enabled. Re-evaluate on each invocation.
+            # and brief.
             FinanceDomainToolset(
                 tool_filter=lambda tool, readonly_context=None: (
                     tool.name not in {"get_market_quotes", "get_earnings_summary"}
@@ -2497,7 +2964,6 @@ def _one_roster_tools(
             AdvisorToolset(
                 tool_filter=lambda tool, readonly_context=None: (
                     tool.name not in {"search_verified_advisors", "prepare_advisor_review_brief"}
-                    or not one_finance_chat_semantic_brain_enabled()
                 )
             ),
             EarningsToolset(),
@@ -2567,16 +3033,31 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
         kept = [declaration for declaration in declarations if declaration.name not in excluded]
         if state is not None and state.get(STATE_LOCATION_CHAT_CONVERSATION) is True:
             for index, declaration in enumerate(kept):
+                if declaration.name != LOCATION_CHAT_TOOL_NAME:
+                    continue
+                updates: dict[str, Any] = {}
                 schema = declaration.parameters_json_schema
-                if declaration.name == LOCATION_CHAT_TOOL_NAME and isinstance(schema, dict):
+                if isinstance(schema, dict):
                     # Require the model's semantic judgment on the first call. Keep the
                     # cached legacy/voice tool declaration untouched.
                     required = list(
                         dict.fromkeys([*schema.get("required", []), "terms_check", "complete_turn"])
                     )
-                    kept[index] = declaration.model_copy(
-                        update={"parameters_json_schema": {**schema, "required": required}}
+                    updates["parameters_json_schema"] = {**schema, "required": required}
+                params = getattr(declaration, "parameters", None)
+                if params is not None and hasattr(params, "model_copy"):
+                    param_required = list(
+                        dict.fromkeys(
+                            [
+                                *(getattr(params, "required", None) or []),
+                                "terms_check",
+                                "complete_turn",
+                            ]
+                        )
                     )
+                    updates["parameters"] = params.model_copy(update={"required": param_required})
+                if updates:
+                    kept[index] = declaration.model_copy(update=updates)
         if kept:
             tools.append(
                 tool
@@ -2584,6 +3065,17 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
                 else tool.model_copy(update={"function_declarations": kept})
             )
     config.tools = tools
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict) and excluded:
+        for excluded_name in excluded:
+            tools_dict.pop(excluded_name, None)
+
+
+def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
+    from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+
+    record_chat_task_facts(tool, tool_context, tool_response)
+    return after_external_read_tool(tool, args, tool_context, tool_response)
 
 
 def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
@@ -2614,9 +3106,16 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             tool_context.state[STATE_CHAT_TARGETS] = []
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
+    follow_ups = getattr(tool, "func", None) is suggest_follow_ups
+    reaction = getattr(tool, "func", None) in (react_to_message, offer_file_download)
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):
+        if follow_ups or reaction:
+            blocked = block_tools_during_consent_answer(
+                tool_context
+            ) or block_tools_during_feed_attention(tool_context)
+            return blocked
         return {"status": "unavailable", "code": "receipt_result_turn_is_read_only"}
     name = getattr(tool, "name", None)
     location_review = tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True
@@ -2624,14 +3123,12 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
         return {"status": "unavailable", "code": "location_chat_review_unavailable"}
     if name in _LOCATION_CHAT_EXCLUDED_TOOLS and location_review:
         return {"status": "chat_review_required", "next_tool": LOCATION_CHAT_TOOL_NAME}
-    follow_ups = getattr(tool, "func", None) is suggest_follow_ups
     if follow_ups and is_consent_answer_turn(tool_context):
         return None
     blocked = block_tools_during_consent_answer(tool_context) or block_tools_during_feed_attention(
         tool_context
     )
     # Presentation metadata reads nothing; consent/feed blocks still apply.
-    reaction = getattr(tool, "func", None) is react_to_message
     if blocked or follow_ups or reaction:
         return blocked
     boundary = before_external_read_tool(tool, args, tool_context)
@@ -2687,6 +3184,7 @@ def build_one_text_agent(
     consent_bundle_lookup: Callable[[str, str], Awaitable[Any]] | None = None,
     memory_available: bool | None = None,
     is_live_audio: bool = False,
+    single_memory: bool = False,
 ) -> LlmAgent:
     """Build the One TEXT head: same brain, same tools, text model.
 
@@ -2702,15 +3200,19 @@ def build_one_text_agent(
     text_model = _resolve_text_model(model, vertex_project=vertex_project)
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
+    from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
+    from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
     from hushh_mcp.one_adk.tool_scoping import (
         deduplicate_llm_request_tools,
-        scope_leaf_tools_before_model,
+        scope_live_tools_before_model,
+        scope_tools_on_use_before_model,
     )
+    from hushh_mcp.one_adk.unfinished_turn import close_unfinished_turns_before_model
     from hushh_mcp.one_adk.wiki_recall_tools import wiki_after_model, wiki_before_model
 
     track_current_consent, finance_before_model, finance_after_model = finance_model_callbacks(
@@ -2744,15 +3246,24 @@ def build_one_text_agent(
             allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
             memory_available=memory_available,
             allow_planning_review=execution_mode == "chat",
+            single_memory=single_memory,
         ),
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
+            # The owner's own words may answer the card on screen. Returns at once with no card.
+            answer_waiting_card,
+            # Before the instruction is built: the prompt and the toolsets must
+            # agree on which apps are connected (workspace_toolsets.py).
+            settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
+            # A typed "cancel it" ends the prepared card before One answers.
+            withdraw_rejected_review,
         ],
         before_tool_callback=_before_one_tool,
-        after_tool_callback=after_external_read_tool,
+        after_tool_callback=_after_one_tool,
+        after_agent_callback=log_turn_trace,
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[
@@ -2764,9 +3275,12 @@ def build_one_text_agent(
             email_memory_before_model,
             guest_before_model,
             _scope_location_chat_review,
-            scope_leaf_tools_before_model,
+            # Live audio fixes its tools at connect time, so it keeps the full list.
+            scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
+            heal_unanswered_function_calls_before_model,
+            close_unfinished_turns_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
             club_queued_input,
@@ -2786,7 +3300,7 @@ def build_one_text_agent(
             genai_types.GenerateContentConfig(thinking_config=chat_thinking)
             if (
                 chat_thinking := _one_chat_thinking_config(
-                    model, include_summaries=include_thought_summaries
+                    root_model, include_summaries=include_thought_summaries
                 )
             )
             is not None
@@ -2837,6 +3351,7 @@ def build_one_live_runner(
     public_intro_only: bool = False,
     require_access: Callable[[], Awaitable[None]] | None = None,
     extra_plugins: Sequence[BasePlugin] | None = None,
+    single_memory: bool = False,
 ) -> Runner:
     """Build the infrastructure Live runner with owner-scoped pod isolation and ADK plugins."""
     del runtime_vertex_project, runtime_vertex_location
@@ -2844,7 +3359,9 @@ def build_one_live_runner(
         [_PrivateLiveAccessPlugin(require_access)] if require_access is not None else []
     )
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+    from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
 
+    plugins.insert(0, ToolOutcomeTelemetryPlugin())
     plugins.extend(product_activity_plugins("agent_one", default_surface="voice"))
     if extra_plugins:
         plugins.extend(extra_plugins)
@@ -2872,6 +3389,7 @@ def build_one_live_runner(
                 model=_build_one_live_model(),
                 include_client_receipt_tools=False,
                 is_live_audio=True,
+                single_memory=single_memory,
             ),
             plugins=plugins,
         ),

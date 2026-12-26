@@ -26,11 +26,13 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_commit_log import (
     PodLogConflict,
     PodLogCursor,
@@ -39,6 +41,7 @@ from hushh_mcp.services.pod_commit_log import (
 )
 from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, PodConfig, config_from_records
 from hushh_mcp.services.pod_memory_replay import _location
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,7 @@ MAX_PROJECTED_GOALS = 32
 MAX_PROJECTED_TASKS = 64
 MAX_TASK_LINKS_PER_GOAL = 32
 MAX_GOALS_GROUNDING_CHARS = 4_000
+_CHECKPOINT_MAX_BYTES = 2 * 1024 * 1024
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -105,6 +109,22 @@ def _reject_secret_like_text(value: str) -> str:
     return clean
 
 
+_ALLOWED_GOAL_ZONE_IDS: frozenset[str] = frozenset(
+    (
+        "health",
+        "career",
+        "money",
+        "learning",
+        "relationships",
+        "family",
+        "travel",
+        "home",
+        "creativity",
+        "mind",
+    )
+)
+
+
 class ProjectedGoalItem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
@@ -116,11 +136,45 @@ class ProjectedGoalItem(BaseModel):
     task_ids: list[str] = Field(default_factory=list, max_length=MAX_TASK_LINKS_PER_GOAL)
     revision: int = Field(default=1, ge=1, le=1_000_000)
     updated_at: str = Field(default="", max_length=64)
+    zone_id: str | None = Field(default=None, max_length=40)
+    kind: Literal["goal", "zone"] | None = Field(default=None)
+    parent_goal_id: str | None = Field(default=None, max_length=128)
+    mode: Literal["achieve", "track", "habit", "project"] | None = Field(default=None)
+    stages_summary: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("title", "outcome")
     @classmethod
     def _clean_text(cls, value: str) -> str:
         return _reject_secret_like_text(value)
+
+    @field_validator("zone_id")
+    @classmethod
+    def _clean_zone_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        cleaned = _reject_secret_like_text(value).lower()
+        if cleaned not in _ALLOWED_GOAL_ZONE_IDS:
+            raise ValueError("Invalid zone_id")
+        return cleaned
+
+    @field_validator("parent_goal_id")
+    @classmethod
+    def _validate_parent_goal_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not _ID_RE.fullmatch(value):
+            raise ValueError("Invalid parent_goal_id")
+        return value
+
+    @field_validator("stages_summary")
+    @classmethod
+    def _clean_stages_summary(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            normalized = " ".join(item.split())
+            if normalized:
+                cleaned.append(_reject_secret_like_text(normalized)[:160])
+        return cleaned
 
     @field_validator("target_date")
     @classmethod
@@ -129,6 +183,10 @@ class ProjectedGoalItem(BaseModel):
             return None
         if not _DATE_RE.fullmatch(value):
             raise ValueError("target_date must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("target_date must be a valid calendar date") from exc
         return value
 
     @field_validator("task_ids")
@@ -165,6 +223,31 @@ class PodGoalsPlanPayload(BaseModel):
     goals: list[ProjectedGoalItem] = Field(default_factory=list, max_length=MAX_PROJECTED_GOALS)
     tasks: list[ProjectedTaskItem] = Field(default_factory=list, max_length=MAX_PROJECTED_TASKS)
     source_updated_at: str = Field(default="", max_length=64)
+
+
+def dump_projected_goal(goal: ProjectedGoalItem) -> dict[str, Any]:
+    """Serialize a goal keeping v1 keys stable and omitting unset optional v2 fields."""
+    data: dict[str, Any] = {
+        "id": goal.id,
+        "title": goal.title,
+        "outcome": goal.outcome,
+        "status": goal.status,
+        "target_date": goal.target_date,
+        "task_ids": list(goal.task_ids),
+        "revision": goal.revision,
+        "updated_at": goal.updated_at,
+    }
+    if goal.zone_id is not None:
+        data["zone_id"] = goal.zone_id
+    if goal.kind is not None:
+        data["kind"] = goal.kind
+    if goal.parent_goal_id is not None:
+        data["parent_goal_id"] = goal.parent_goal_id
+    if goal.mode is not None:
+        data["mode"] = goal.mode
+    if goal.stages_summary:
+        data["stages_summary"] = list(goal.stages_summary)
+    return data
 
 
 def _now_ms() -> int:
@@ -260,7 +343,7 @@ class _Checkpoint:
 
 @lru_cache(maxsize=8)
 def _checkpoint(binding: str) -> _Checkpoint:
-    # Only ciphertext survives a request. A cold process rebuilds from the v1 log.
+    # Only ciphertext survives a request. A cold process starts from the sealed slot.
     return _Checkpoint()
 
 
@@ -273,11 +356,16 @@ def _restore(log, sealed: bytes | None, binding: str):
         or value["binding"] != binding
         or not isinstance(value["cursor"], dict)
         or set(value["cursor"]) != {"seq", "key", "sha"}
-        or not isinstance(value["latest"], dict)
     ):
         raise PodLogTampered("Invalid Goals checkpoint")
     cursor = PodLogCursor(**value["cursor"])
-    for kind, row in value["latest"].items():
+    return cursor, _checked_latest(value["latest"], cursor)
+
+
+def _checked_latest(latest: Any, cursor: PodLogCursor) -> dict[str, Any]:
+    if not isinstance(latest, dict):
+        raise PodLogTampered("Invalid Goals checkpoint")
+    for kind, row in latest.items():
         if (
             kind not in (POD_GOALS_PROJECTION_KIND, POD_CONFIG_RECORD_KIND)
             or not isinstance(row, dict)
@@ -287,7 +375,7 @@ def _restore(log, sealed: bytes | None, binding: str):
             or not 0 < row["seq"] <= cursor.seq
         ):
             raise PodLogTampered("Invalid Goals checkpoint record")
-    return cursor, value["latest"]
+    return latest
 
 
 async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) -> GoalsSnapshot:
@@ -317,11 +405,25 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
         sort_keys=True,
     )
     cache = _checkpoint(binding) if location is not None else _Checkpoint()
+    access_started = time.monotonic()
     async with cache.lock:
+        pod_phase("goals_lock_wait", access_started)
         if authority is not None:
             await authority.require_held()
         await log.require_open()
         anchor, latest = _restore(log, cache.sealed, binding)
+        cold = cache.sealed is None
+        slot = pod_fold_checkpoint.FoldCheckpoint(
+            log,
+            key=pod_fold_checkpoint.GOALS_KEY,
+            owner=owner_user_id,
+            hushh_id=hushh_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_checked_latest,
+        )
+        if cold:
+            anchor, saved_latest = await slot.start()
+            latest = saved_latest or {}
         tail = {}
 
         def visit(row):
@@ -335,7 +437,9 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
                 return
             tail[kind] = row
 
+        fold_started = time.monotonic()
         cursor = await log.fold_since(anchor, visit)
+        pod_phase("goals_fold", fold_started)
         latest.update(tail)
         for kind, row in latest.items():
             payload = row.get("payload")
@@ -358,16 +462,18 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
         if saved and plan is None:
             raise PodLogTampered("Invalid stored Goals plan")
         config = config_from_records(latest.values(), hushh_id=hushh_id)
+        if cold:
+            await slot.save_if_due(cursor, lambda: latest)
         if authority is not None:
             await authority.require_held()
         await log.require_open(force=True)
         if active_session_authority() is not authority:
             raise PodLogFenced("Goals authority changed")
-        if cursor is not None and cursor != anchor and location is not None:
+        if cursor is not None and (cold or cursor != anchor) and location is not None:
             sealed = log._seal({"binding": binding, "cursor": asdict(cursor), "latest": latest})
-            if len(sealed) <= 2 * 1024 * 1024:
+            if len(sealed) <= _CHECKPOINT_MAX_BYTES:
                 cache.sealed = sealed
-        return GoalsSnapshot(
+        snapshot = GoalsSnapshot(
             plan,
             ts,
             config,
@@ -375,6 +481,9 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
             cursor.seq if cursor else 0,
             cleared=saved is not None and saved["payload"].get("cleared") is True,
         )
+    # Total snapshot access includes contention and both authority checks.
+    pod_phase("goals_access_complete", access_started)
+    return snapshot
 
 
 async def read_pod_goals_projection(
@@ -433,7 +542,11 @@ async def save_goals_snapshot(
                     "owner_user_id": owner_user_id,
                     "version": POD_GOALS_PROJECTION_VERSION,
                     "cleared": payload is None,
-                    "plan": plan.model_dump(),
+                    "plan": {
+                        "goals": [dump_projected_goal(goal) for goal in plan.goals],
+                        "tasks": [task.model_dump() for task in plan.tasks],
+                        "source_updated_at": plan.source_updated_at,
+                    },
                     "recorded_at_ms": now_ms if now_ms is not None else _now_ms(),
                 },
                 expected_seq=current.head_seq,
@@ -478,7 +591,7 @@ async def clear_pod_goals_projection(
 def format_pod_goals_grounding(
     plan: PodGoalsPlanPayload | None, *, goal_id: str | None = None
 ) -> str | None:
-    """Render a bounded, prompt-safe summary of active Goals and Tasks for sleeping runs."""
+    """Render a bounded, prompt-safe summary of active Goals and Tasks for pod turns."""
     if plan is None or (not plan.goals and not plan.tasks):
         return None
 
@@ -497,14 +610,17 @@ def format_pod_goals_grounding(
         linked_task_ids.update(task.id for task in linked)
         done_count = sum(1 for task in linked if task.status == "done")
         meta_parts = [f"status={goal.status}"]
-        if goal.target_date:
-            meta_parts.append(f"target_date={goal.target_date}")
+        if goal.zone_id:
+            meta_parts.append(f"zone={goal.zone_id}")
+        meta_parts.append(f"target_date={goal.target_date or 'none'}")
         if linked:
             meta_parts.append(f"steps={done_count}/{len(linked)}")
         header = f"- Goal ({', '.join(meta_parts)}): {goal.title}"
         if goal.outcome:
             header += f" | outcome: {goal.outcome[:240]}"
         lines.append(header)
+        if goal.stages_summary:
+            lines.append(f"  * stages: {', '.join(goal.stages_summary[:5])}")
         for step in linked[:8]:
             mark = "done" if step.status == "done" else "pending"
             due = f" (due {step.due_at})" if step.due_at else ""

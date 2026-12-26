@@ -65,7 +65,7 @@ vi.mock("@/lib/auth/session-owner", async (importOriginal) => {
  };
 });
 
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   revokeAllVaultPlaidAtPlaid: mockRevokeAllVaultPlaid,
 }));
 

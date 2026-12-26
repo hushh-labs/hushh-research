@@ -133,8 +133,13 @@ def _email_stream_case(monkeypatch, control):
             if control != "suffix":
                 await publish_email_preview(tool_context, suffix)
         completed.append(True)
+        if control == "unavailable":
+            # QA UAT-13: the Email binding failed after the answer had streamed.
+            from hushh_mcp.services.email_chat_service import _UNAVAILABLE_MESSAGE
+
+            return {"status": "unavailable", "text": _UNAVAILABLE_MESSAGE, "is_complete": True}
         return {
-            "status": control if control in {"connect_required", "unavailable"} else "ok",
+            "status": control if control == "connect_required" else "ok",
             "text": "Changed answer." if control == "mismatch" else answer,
             "is_complete": control != "incomplete",
         }
@@ -216,7 +221,17 @@ async def test_email_native_deltas_arrive_before_completion_without_duplicate_fi
         assert len(case.client.requests) == 2
     else:
         assert case.relayed == [True] and case.early and len(case.client.requests) == 1
-        if control in {"complete", "suffix", "queued", "connect_required"}:
+        if control == "unavailable":
+            # Streamed text stays the answer and gains one coverage line; it is
+            # never replaced by a bare "temporarily unavailable".
+            from hushh_mcp.one_adk.agent_tree import _EMAIL_PARTIAL_NOTE
+
+            partial = f"{case.answer}\n\n{_EMAIL_PARTIAL_NOTE}"
+            assert live == partial and durable == [partial]
+            assert "temporarily unavailable" not in live
+            assert sum(event.type == EventType.RUN_FINISHED for event in events) == 1
+            assert not any(event.type == EventType.RUN_ERROR for event in events)
+        elif control in {"complete", "suffix", "queued", "connect_required"}:
             assert live == case.answer and durable == [case.answer]
             assert sum(event.type == EventType.RUN_FINISHED for event in events) == 1
             assert successful_answer_completion(session.events[-1], session.events)

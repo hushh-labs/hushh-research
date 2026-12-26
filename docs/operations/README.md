@@ -28,6 +28,7 @@ flowchart TB
 | Operational task | Guide |
 | --- | --- |
 | Branches, teams, CI, and deployment flow | [CI and releases](releases/ci.md) · [Branch governance](releases/branch-governance.md) · [Release control](releases/release-control-and-versioning.md) |
+| Run CI when GitHub runners are short or down | [Cloud Build compute mirror](ci/cloud-build-compute-mirror.md) |
 | Local and cloud environment profiles | [Environments](environments.md) · [Configuration and secrets](configuration/env-and-secrets.md) |
 | Install or update a private agent | [Private deployment runbook](hosting/dev-pod-first-light-runbook.md) |
 | Verify installed runtime acceptance | [Private-agent acceptance](acceptance/private-agents.md) |

@@ -4,6 +4,7 @@ Portfolio Import Agent Tools - @hushh_tool decorated functions.
 These tools are called by the LLM agent to parse different document types.
 """
 
+import asyncio
 import logging
 from typing import Any, Dict
 
@@ -16,6 +17,7 @@ from hushh_mcp.runtime_providers import (
 )
 
 logger = logging.getLogger(__name__)
+_LLM_EXTRACTION_TIMEOUT_SECONDS = 75.0
 
 
 @hushh_tool(scope=ConsentScope.PORTFOLIO_IMPORT, name="parse_csv")
@@ -180,11 +182,12 @@ Text:
             max_output_tokens=4096,
         )
 
-        response = await client.aio.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=prompt,
-            config=config,
-        )
+        async with asyncio.timeout(_LLM_EXTRACTION_TIMEOUT_SECONDS):
+            response = await client.aio.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt,
+                config=config,
+            )
 
         import json
 

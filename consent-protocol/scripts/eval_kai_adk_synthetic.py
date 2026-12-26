@@ -56,7 +56,7 @@ def require_completed(path: str, output: object) -> None:
         return
     if not isinstance(output, dict):
         raise ValueError("non_object_result")
-    from hushh_mcp.agents.kai.runtime import KAI_ANALYST_SCHEMAS
+    from hushh_mcp.agents.finance.runtime import KAI_ANALYST_SCHEMAS
 
     for field in KAI_ANALYST_SCHEMAS[f"agent_kai_{path}"]["required"]:
         if field not in output:
@@ -66,10 +66,10 @@ def require_completed(path: str, output: object) -> None:
 
 
 async def invoke(path: str):
-    from hushh_mcp.agents.kai import runtime
-    from hushh_mcp.agents.kai.debate_engine import DebateEngine
-    from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
-    from hushh_mcp.operons.kai import llm
+    from hushh_mcp.agents.finance import runtime
+    from hushh_mcp.agents.finance.debate_engine import DebateEngine
+    from hushh_mcp.agents.finance.fundamental_agent import FundamentalInsight
+    from hushh_mcp.operons.finance import llm
 
     common = {"ticker": "FIXTURE", **AUTHORITY}
     if path == "fundamental":
@@ -218,8 +218,8 @@ async def run(
     with report_path.open("x") as output:
         json.dump({"source": source, "status": "preflight", "ok": False}, output)
 
-    from hushh_mcp.agents.kai import runtime
-    from hushh_mcp.operons.kai import llm
+    from hushh_mcp.agents.finance import runtime
+    from hushh_mcp.operons.finance import llm
     from hushh_mcp.runtime_providers import build_managed_gemini_adk_model
 
     selected = build_managed_gemini_adk_model(MODEL)

@@ -1,7 +1,7 @@
 {
   "name": "obs_agent_chat_first_answer_ms",
-  "description": "Backend first assistant answer timing; missing marks excluded; inspect coverage beside latency",
-  "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"__BACKEND_SERVICE__\" AND textPayload=~\"one_agent_chat_turn_complete .* first_answer_token_ms=[0-9]+ \"",
+  "description": "Backend first assistant answer timing across Shared Hub, per-user pods, Edge Gateway, and GKE sandboxes; missing marks excluded; inspect coverage beside latency",
+  "filter": "((resource.type=\"cloud_run_revision\" AND (resource.labels.service_name=\"__BACKEND_SERVICE__\" OR resource.labels.service_name=~\"one-pod-.*\" OR resource.labels.service_name=~\".*edge-gateway.*\")) OR resource.type=\"k8s_container\") AND textPayload=~\"one_agent_chat_turn_complete .* first_answer_token_ms=[0-9]+ \"",
   "valueExtractor": "REGEXP_EXTRACT(textPayload, \" first_answer_token_ms=([0-9]+)\")",
   "bucketOptions": {
     "explicitBuckets": {

@@ -80,6 +80,20 @@ describe("the brief over the stream", () => {
     expect(JSON.stringify(steps)).not.toContain("secret-sender");
   });
 
+
+  it("retries a streamed legacy gate for the same account before returning a brief", async () => {
+    const pending = { ...brief, window: { days: null, needed: true } };
+    hub.stream.mockResolvedValueOnce(streamOf([frame("result", { brief: pending })]))
+      .mockResolvedValueOnce(streamOf([frame("result", { brief })]));
+
+    expect((await fetchMailBrief({ ...auth, onStage: vi.fn() })).coverage.windowDays).toBe(7);
+    expect(hub.stream.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { expected_account: "acct-1" },
+      { expected_account: "acct-1", scan_window_days: 7 },
+    ]);
+    expect(hub.post).not.toHaveBeenCalled();
+  });
+
   it("does not stream when nobody asked for the steps", async () => {
     hub.post.mockResolvedValue(brief);
 

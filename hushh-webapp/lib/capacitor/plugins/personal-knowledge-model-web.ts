@@ -284,7 +284,7 @@ export class HushhPersonalKnowledgeModelWeb
     userId: string;
     vaultOwnerToken?: string;
   }): Promise<Record<string, unknown>> {
-    const response = await fetch(`/api/kai/chat/initial-state/${options.userId}`, {
+    const response = await fetch(`/api/finance/chat/initial-state/${options.userId}`, {
       headers: {
         Authorization: await this.getAuthHeader(options.vaultOwnerToken),
       },
@@ -319,7 +319,7 @@ export class HushhPersonalKnowledgeModelWeb
     formData.append("file", file);
     formData.append("user_id", options.userId);
 
-    const response = await fetch("/api/kai/portfolio/import", {
+    const response = await fetch("/api/finance/portfolio/import", {
       method: "POST",
       headers: {
         Authorization: await this.getAuthHeader(options.vaultOwnerToken),

@@ -13,8 +13,8 @@ import type {
   LocationSharingState,
 } from "@/lib/location/account-settings";
 import type { LocationOsPermission } from "@/lib/location/sharing-state";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
-import { CARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
+import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { cn } from "@/lib/utils";
 
 import { osPermissionLabel } from "./os-permission-step";

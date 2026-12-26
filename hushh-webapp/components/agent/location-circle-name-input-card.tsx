@@ -9,7 +9,7 @@ import {
   type LocationCircleNameDirectiveV1,
   type LocationCircleNameSubmitResultV1,
 } from "@/lib/services/location-circle-name-interaction-client";
-import { snapKaiBottomChromeVisible } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { snapKaiBottomChromeVisible } from "@/lib/navigation/finance-bottom-chrome-visibility";
 
 type LocationCircleNameInputCardProps = {
   directive: LocationCircleNameDirectiveV1 | null;

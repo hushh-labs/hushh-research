@@ -8,9 +8,9 @@ import {
   RowDescription,
 } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
 import type { LocationOsPermission } from "@/lib/location/sharing-state";
-import { CARD_SURFACE, WARNING_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { CARD_SURFACE, WARNING_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import type { LocationRecoveryGuide } from "@/lib/one-location/location-permission-recovery";
 import { cn } from "@/lib/utils";
 

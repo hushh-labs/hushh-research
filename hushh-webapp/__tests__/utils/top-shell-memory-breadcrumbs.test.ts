@@ -10,7 +10,7 @@ describe("Memory top shell breadcrumb", () => {
     const root = resolveTopShellBreadcrumb("/one/pkm");
     expect(root).toMatchObject({
       backHref: "/one",
-      width: "profile",
+      width: "agent",
       align: "center",
       suppressFallbackTitle: true,
       items: [{ label: "Dashboard", href: "/one" }, { label: "Memory" }],

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from hushh_mcp.services import pod_agent_chat_store
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore, PodAgentChatStoreError
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog, PodLogFenced
 
@@ -207,3 +208,49 @@ async def test_revocation_during_replay_refuses_history_release(tmp_path):
     log.replay = revoke_after_read
     with pytest.raises(PermissionError):
         await store.get_recent_messages(first.conversation_id, user_id=UID)
+
+
+@pytest.mark.asyncio
+async def test_specialists_keep_answering_past_the_message_limit(tmp_path, monkeypatch):
+    """A long history must drop its oldest context, never lock the owner out."""
+    monkeypatch.setattr(pod_agent_chat_store, "_MAX_RECORDS", 6)
+    store, log, _ = make_store(tmp_path)
+    old = await store.prepare_turn(user_id=UID, message="old chat")
+    sent = [
+        await store.prepare_turn(user_id=UID, message=f"message {n}", conversation_id="busy")
+        for n in range(8)
+    ]
+    assert [m.content for m in sent[-1].history] == [f"message {n}" for n in range(1, 7)]
+    await store.add_message(
+        conversation_id="busy", user_id=UID, role="assistant", content="reply", status="complete"
+    )
+
+    restarted, _, _ = make_store(tmp_path)
+    recent = await restarted.get_recent_messages("busy", user_id=UID)
+    assert [m.content for m in recent] == [f"message {n}" for n in range(3, 8)] + ["reply"]
+    # An old chat starts again without its earlier context instead of failing.
+    again = await restarted.prepare_turn(
+        user_id=UID, message="back again", conversation_id=old.conversation_id
+    )
+    assert again.history == []
+    # Nothing is deleted: the owner's saved log still holds every message.
+    assert len(await log.replay()) == 11
+
+
+@pytest.mark.asyncio
+async def test_a_busy_chat_never_pushes_out_a_quiet_one(tmp_path, monkeypatch):
+    """No reader asks for more than the newest messages of one specialist's chat."""
+    monkeypatch.setattr(pod_agent_chat_store, "_MAX_PER_CONVERSATION", 3)
+    store, _, _ = make_store(tmp_path)
+    quiet = await store.prepare_turn(user_id=UID, message="quiet")
+    for n in range(6):
+        await store.prepare_turn(user_id=UID, message=f"busy {n}", conversation_id="busy")
+    # The same chat id belongs to another specialist's separate history.
+    other, _, _ = make_store(tmp_path, agent="email")
+    await other.prepare_turn(user_id=UID, message="email", conversation_id="busy")
+
+    restarted, _, _ = make_store(tmp_path)
+    busy = await restarted.get_recent_messages("busy", user_id=UID, limit=100)
+    assert [m.content for m in busy] == ["busy 3", "busy 4", "busy 5"]
+    kept = await restarted.get_recent_messages(quiet.conversation_id, user_id=UID)
+    assert [m.content for m in kept] == ["quiet"]

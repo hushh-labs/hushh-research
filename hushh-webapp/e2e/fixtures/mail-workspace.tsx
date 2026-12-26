@@ -1,9 +1,11 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { AppPageShell, AppPageContentRegion } from '@/components/app-ui/app-page-shell';
 import { TopShellTabs } from '@/components/app-ui/top-shell-tabs';
 import { TOP_SHELL_TAB_REGISTRY } from '@/lib/navigation/top-shell-tabs';
+import { resolveAppRouteLayout } from '@/lib/navigation/app-route-layout';
 import { LocationPrimaryShareCard } from '@/components/one-location/redesign/location-hub-summary';
-import React from 'react';
-import { MailWhySheet } from '../../components/gmail/mail-brief-why';
+import React, { useState } from 'react';
+import { FeedPushPromptView } from '@/components/feed/feed-push-prompt';
 import { createRoot } from 'react-dom/client';
 import { Navbar } from '@/components/navbar';
 import { AppBottomShell } from '@/components/app-ui/app-bottom-shell';
@@ -44,14 +46,14 @@ const sealedKeys = document.documentElement.dataset.notice === '1';
 const sealedKey = (index: number) => `grs1_reference_source_${index}`.padEnd(48, 'x');
 const referenceReceipts = referenceRows.map(([merchant, date, amount, detail, category], index) => ({
  id: 100 + index, source_id: `reference-source-${index}`, receipt_key: `reference-source-${index}`, ...(sealedKeys ? { durable_source_ref: sealedKey(index) } : {}), source_kind: 'gmail_live' as const,
- source_evidence: [], gmail_message_id: `reference-message-${index}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase().replace(/[^a-z]/g, '')}.example`,
+ ...settledReceipt(`INR ${amount}`), gmail_message_id: `reference-message-${index}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase().replace(/[^a-z]/g, '')}.example`,
  category, category_confidence: 1, transaction_date: date, amount, currency: 'INR', short_detail: detail,
  status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: category === 'Food' ? 'one_time' as const : 'recurring' as const,
 }));
 const overflowChaosReceipts = [
  {
   id: 301, source_id: 'overflow-source-1', receipt_key: 'overflow-source-1', durable_source_ref: sealedKey(301), source_kind: 'gmail_live' as const,
-  source_evidence: [{ kind: 'amount' as const, text: 'VERIFICATION_TOKEN_' + 'X'.repeat(60) }],
+  ...settledReceipt('INR 24899 VERIFICATION_TOKEN_' + 'X'.repeat(60)),
   gmail_message_id: 'overflow-msg-1', merchant_name: 'M'.repeat(90), merchant_domain: 'overflow.example',
   category: 'HyperUnbrokenCategoryNameForOverflowTest', icon_hint: 'cloud' as const, category_confidence: 1,
   transaction_date: '2026-12-08', amount: 24899, amount_decimal: '24899.00', currency: 'INR', short_detail: 'Annual plan',
@@ -60,21 +62,21 @@ const overflowChaosReceipts = [
  },
  {
   id: 302, source_id: 'overflow-source-2', receipt_key: 'overflow-source-2', source_kind: 'gmail_live' as const,
-  source_evidence: [], gmail_message_id: 'overflow-msg-2', merchant_name: 'M'.repeat(90), merchant_domain: 'overflow.example',
+  ...settledReceipt('USD 199.50'), gmail_message_id: 'overflow-msg-2', merchant_name: 'M'.repeat(90), merchant_domain: 'overflow.example',
   category: 'HyperUnbrokenCategoryNameForOverflowTest', icon_hint: 'cloud' as const, category_confidence: 1,
   transaction_date: '2026-12-07', amount: 199.5, amount_decimal: '199.50', currency: 'USD', short_detail: 'Seat addon',
   status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: 'one_time' as const,
  },
  {
   id: 303, source_id: 'overflow-source-3', receipt_key: 'overflow-source-3', source_kind: 'gmail_live' as const,
-  source_evidence: [], gmail_message_id: 'overflow-msg-3', merchant_name: 'Northwind\u202EBank', merchant_domain: 'northwind.example',
+  ...settledReceipt('EUR 89.25'), gmail_message_id: 'overflow-msg-3', merchant_name: 'Northwind\u202EBank', merchant_domain: 'northwind.example',
   category: 'Finance', icon_hint: 'finance' as const, category_confidence: 1,
   transaction_date: '2026-12-06', amount: 89.25, amount_decimal: '89.25', currency: 'EUR', short_detail: 'Wire fee',
   status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: 'one_time' as const,
  },
  {
   id: 304, source_id: 'overflow-source-4', receipt_key: 'overflow-source-4', source_kind: 'gmail_live' as const,
-  source_evidence: [], gmail_message_id: 'overflow-msg-4', merchant_name: 'Kuwait Roasters', merchant_domain: 'roasters.example',
+  ...settledReceipt('KWD 12.345'), gmail_message_id: 'overflow-msg-4', merchant_name: 'Kuwait Roasters', merchant_domain: 'roasters.example',
   category: 'Food', icon_hint: 'food' as const, category_confidence: 1,
   transaction_date: '2026-12-05', amount: 12.345, amount_decimal: '12.345', currency: 'KWD', short_detail: 'Coffee beans',
   status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: 'one_time' as const,
@@ -129,7 +131,7 @@ const syntheticReceipts = stressMode === 'receipts-ref'
    ? resolverChaosReceipts
    : ['Amazon','Apple','Myntra','Udemy','Plaid'].map((merchant, i) => ({
  id: i + 1, source_id: `synthetic-source-${i}`, receipt_key: `synthetic-source-${i}`, source_kind: 'gmail_live' as const,
- source_evidence: [], gmail_message_id: `synthetic-message-${i}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase()}.com`,
+ ...settledReceipt(`INR ${stressMode === "long" && i === 0 ? 2450000000 : [2450, 199, 1299, 849, 750][i]}`), gmail_message_id: `synthetic-message-${i}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase()}.com`,
  category: stressMode === 'categories'
   ? ['Other', 'Shopping', 'Cloud & Infra', 'Software & Subscriptions', 'Travel'][i]
   : i === 1 ? 'Software & Subscriptions' : 'Shopping', category_confidence: 1,
@@ -138,15 +140,22 @@ const syntheticReceipts = stressMode === 'receipts-ref'
 })).map((receipt, i) => stressMode === 'long' && i === 0 ? { ...receipt, merchant_name: 'The Very Long International Merchant and Services Group Limited' } : receipt);
 publishValidatedAuthSessionPrincipal({ firebaseUid: 'synthetic-owner', ownerId: 'synthetic-owner', accountGeneration: 0 });
 primeCachedGmailReceipts({ userId: 'synthetic-owner', accountKey: 'synthetic-account', response: { items: syntheticReceipts, page: 1, total: syntheticReceipts.length, has_more: false } });
+// data-push-notice="1": the shell's notifications notice sits above the page, as providers.tsx mounts it.
 function Fixture() {
- const workspace = (document.documentElement.dataset.workspace || 'overview') as 'overview'|'followups'|'kyc'|'receipts'|'setup'|'intro'|'skeleton'|'skeleton-hidden'|'callback'|'callback-loading'|'callback-cloud-loading';
+ const [notice, setNotice] = useState(document.documentElement.dataset.pushNotice === '1');
+ const workspace = (document.documentElement.dataset.workspace || 'overview') as 'overview'|'inbox'|'followups'|'kyc'|'receipts'|'setup'|'intro'|'skeleton'|'skeleton-hidden'|'callback'|'callback-loading'|'callback-cloud-loading';
  const reference = document.documentElement.dataset.reference === 'location';
  const route = reference ? '/one/location' : workspace === 'setup' || workspace === 'intro' ? '/one/setup/gmail' : workspace.startsWith('callback') ? '/one/profile/gmail/oauth/return' : workspace === 'kyc' ? '/one/kyc' : '/one/gmail';
- const style = {...resolveSignedInShellContentOffset({shellVisible:true, routeLayoutMode:'standard'}).style,...resolveTopShellGeometryStyle({hasTabs:false})} as React.CSSProperties;
- return <div data-app-shell-root="true" style={style}>
-  <div data-app-scroll-root="true" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
+ const style = {...resolveSignedInShellContentOffset({shellVisible:true, routeLayoutMode:'standard', localOffset: resolveAppRouteLayout(route, 'web').pageTopLocalOffset}).style,...resolveTopShellGeometryStyle({hasTabs:false})} as React.CSSProperties;
+ const inlineMeasure = document.documentElement.dataset.dockWidthProof === '1'
+  ? resolveAppRouteLayout(route, 'web').inlineMeasure
+  : undefined;
+ return <div data-app-shell-root="true" data-app-inline-measure={inlineMeasure} style={style}>
+  <div data-app-scroll-root="true" data-app-scroll-mode="standard" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
    <div data-app-shell-top-spacer="true" aria-hidden="true" />
-   <div data-app-shell-content="true">{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">
+   <div data-app-shell-content="true">{notice ? <div data-testid="one-app-notification-banner" className="one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5 max-w-[var(--app-shell-agent)]">
+     <FeedPushPromptView variant="banner" onDismiss={() => setNotice(false)} model={{ permission: 'denied', quietNative: false, enable: async () => {}, isRetryingPushRegistration: false, isRequestingPermission: false, context: 'app', message: 'Notifications are blocked in your browser settings.', actionLabel: 'Turn on' } as never} />
+    </div> : null}{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">
      <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden"><TopShellTabs tabSet={{...TOP_SHELL_TAB_REGISTRY.location, activeValue: 'now'}}/><LocationPrimaryShareCard onClick={() => {}}/></AppPageContentRegion>
     </AppPageShell> : workspace === 'skeleton' || workspace === 'skeleton-hidden' ? <GmailWorkspaceSkeleton titleVisuallyHidden={workspace === 'skeleton-hidden'} /> : workspace.startsWith('callback')
     ? <ProfileGmailOAuthReturnPageClient initialCode="" initialState={workspace === 'callback-cloud-loading' ? 'byoc.synthetic' : ''} initialError={workspace === 'callback' ? 'access_denied' : ''} initialErrorDescription={workspace === 'callback' ? 'Google sign-in was cancelled.' : ''} />
@@ -193,26 +202,5 @@ void captureReceiptSnapshot(syntheticReceipts, 'synthetic-account', {
  MailReceiptResourceService.prime(snapshot);
  if (document.documentElement.dataset.briefRise === '1') await seedPriceRise();
  const root = createRoot(document.getElementById('root')!);
- if (document.documentElement.dataset.mailView) {
-   // The Akshat timesheet mail: two links, quoted history under an attribution line, two attachments.
-   root.render(<MailWhySheet target={{ title: "Timesheet and Invoice for October 2026", openFirst: true, evidence: [{ sourceId: "fixture", from: "Akshat", on: "", direction: "received", quote: "" }] }}
-     expectedAccount="synthetic-account" vaultOwnerToken={null} onClose={() => {}} onReconnect={() => {}} onUnlock={() => {}}
-     readMessage={async (sourceId) => ({
-       sourceId, subject: "Timesheet and Invoice for October 2026", sender: "Akshat", receivedAt: null, unread: false, bodyTruncated: false,
-       body: "Hi Sharuk,\n\nPlease find the timesheet https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing and the invoice https://docs.google.com/spreadsheets/d/1ZyXwVuTsRqPoNmLkJiHgFeDcBa/edit for October.\n\nThanks,\nAkshat\n\nOn Thu, 6 Nov 2026 at 10:00, Sharuk <sharuk@example.com> wrote:\n> Please send the October timesheet and the invoice.\n> Thanks.",
-       files: [{ name: "Timesheet-October-2026.pdf", size: 52224 }, { name: "Invoice-October-2026.xlsx", size: 1572864 }],
-     })} />);
-   return;
- }
- if (document.documentElement.dataset.summaryReader) {
-   root.render(<MailWhySheet target={{ title: "Review", openFirst: true, evidence: [{ sourceId: "fixture", from: "Reviewer", on: "", direction: "received", quote: "" }] }}
-     expectedAccount="synthetic-account" vaultOwnerToken={null} onClose={() => {}} onReconnect={() => {}} onUnlock={() => {}}
-     readMessage={async (sourceId) => ({
-       sourceId, subject: "Review", sender: "Reviewer", receivedAt: null, unread: false, bodyTruncated: true,
-       body: `Original excerpt with the review requirements.\n\n${"The review needs the signed forms and the supporting schedules from the team. ".repeat(14)}`,
-     })}
-     readSummary={async () => "Review is blocked.\n• Upload A by June 2.\n• Ask Sam for B."} />);
-   return;
- }
  root.render(shell ? <LocationCommandProvider enabled={false}><AgentDockProvider><Fixture/></AgentDockProvider></LocationCommandProvider> : <Fixture/>);
 });

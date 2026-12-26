@@ -41,7 +41,7 @@ test.beforeAll(async () => {
     ],
     resolve: {
       alias: [
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -88,7 +88,7 @@ test.beforeAll(async () => {
 });
 
 for (const width of [320, 390, 768, 1440]) {
-  test(`KYC intro card matches the tabs and stays inside the screen at ${width}px`, async ({ page }, testInfo) => {
+  test(`KYC intro card fills its column and stays inside the screen at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width >= 1024 ? 832 : 900 });
     await page.route("http://localhost/kyc-profile-hero.js", route => route.fulfill({contentType: "application/javascript; charset=utf-8", body: script}));
     await page.route("http://localhost/kyc-profile-hero-fixture", route => route.fulfill({contentType: "text/html", body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/kyc-profile-hero.js"></script></body></html>`}));
@@ -98,13 +98,16 @@ for (const width of [320, 390, 768, 1440]) {
     await awaitProductFont(page);
 
     const hero = page.getByTestId("kyc-profile-hero");
-    const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
     await expect(hero).toBeVisible();
-    // Exactly the width of the workspace tabs above it, at every width.
+    // Exactly the width of the column it is in, at every width.
     const heroBounds = (await hero.boundingBox())!;
-    const tabsBounds = (await tabs.boundingBox())!;
-    expect(Math.abs(heroBounds.x - tabsBounds.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(heroBounds.width - tabsBounds.width)).toBeLessThanOrEqual(1);
+    const column = await hero.locator("..").evaluate((element) => {
+      const { x, width } = element.getBoundingClientRect();
+      const { paddingLeft, paddingRight } = getComputedStyle(element);
+      return { x: x + parseFloat(paddingLeft), width: width - parseFloat(paddingLeft) - parseFloat(paddingRight) };
+    });
+    expect(Math.abs(heroBounds.x - column.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(heroBounds.width - column.width)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
     const title = page.getByRole("heading", { name: "Build your KYC profile" });

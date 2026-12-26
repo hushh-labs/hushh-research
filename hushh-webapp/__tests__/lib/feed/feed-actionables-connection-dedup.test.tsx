@@ -57,8 +57,8 @@ vi.mock("@/lib/services/drive-request-payment-service", async (original) => ({
   ...(await original<typeof import("@/lib/services/drive-request-payment-service")>()),
   DriveRequestPaymentService: { checkout: mocks.driveCheckout },
 }));
-vi.mock("@/lib/morphy-ux/morphy", async (original) => {
-  const actual = await original<typeof import("@/lib/morphy-ux/morphy")>();
+vi.mock("@hushh/morphy/ui/morphy", async (original) => {
+  const actual = await original<typeof import("@hushh/morphy/ui/morphy")>();
   return { ...actual, morphyToast: { ...actual.morphyToast, error: mocks.toastError } };
 });
 

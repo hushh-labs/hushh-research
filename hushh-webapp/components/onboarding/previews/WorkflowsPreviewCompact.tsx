@@ -1,7 +1,7 @@
 "use client";
 
-import { Card } from "@/lib/morphy-ux/card";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card } from "@hushh/morphy/ui/card";
+import { Icon } from "@hushh/morphy/ui";
 import { ChevronRight } from "@/components/icons";
 
 import { AgentSectionIcon } from "@/components/app-ui/agent-section-icon";

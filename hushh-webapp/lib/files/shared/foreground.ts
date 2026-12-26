@@ -128,9 +128,10 @@ export class SharedFilesForeground {
     );
     const controller = new AbortController();
     this.work.set(fileId, controller);
-    const requestSignal = signal
-      ? AbortSignal.any([signal, controller.signal])
-      : controller.signal;
+    const abortFromCaller = () => controller.abort(signal?.reason);
+    if (signal?.aborted) abortFromCaller();
+    else signal?.addEventListener("abort", abortFromCaller, { once: true });
+    const requestSignal = controller.signal;
     try {
       const immediateConsent = await this.library.settings(requestSignal);
       const immediateFile = (await this.library.entry(fileId, requestSignal))
@@ -312,6 +313,7 @@ export class SharedFilesForeground {
       }
       throw error;
     } finally {
+      signal?.removeEventListener("abort", abortFromCaller);
       if (this.work.get(fileId) === controller) this.work.delete(fileId);
     }
   }

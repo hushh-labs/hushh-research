@@ -13,21 +13,31 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import getaddresses
 from functools import partial
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
-from hushh_mcp.services import mail_delegate, mail_roles
+from hushh_mcp.services import mail_delegate, mail_group_read, mail_roles
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
+from hushh_mcp.services.gmail_conversation_changes import ConversationAction
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
+from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
-from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
+from hushh_mcp.services.mail_source_identity import (
+    SOURCE_ID_PATTERN,
+    open_page_cursor,
+    open_source_id,
+    seal_page_cursor,
+    seal_source_id,
+    thread_ref,
+)
 from hushh_mcp.services.mail_summary_once import say_once
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+from hushh_mcp.services.pod_mail_sync_state import resolve_store
 
 _logger = logging.getLogger(__name__)
 
@@ -56,14 +66,89 @@ class Selection(BaseModel):
     connection: str = Field(min_length=1, max_length=256)
 
 
+class AccountSelection(Selection):
+    folder_counts: bool = False
+
+
 class BriefSelection(Selection):
-    # How far back a newly connected mailbox is read, once, as the owner chose it. Ignored for a
-    # mailbox that is already being read or that was read before the choice existed.
+    history_days: Literal[7, 30, 90, 180, 365] | None = None
+    history_since: int | None = Field(default=None, gt=0, le=253402300799)
+    extend_since: int | None = Field(default=None, gt=0, le=253402300799)
+    summary_only: bool = False
+    read_now: bool = False
+    # No Mail screen is showing: with the one-request switch on, nothing is read with AI for that.
+    background: bool = False
+
+    # Keep accepting submitted choices until old tabs and old pod images have drained.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
+
+    @field_validator("scan_window_days", "history_days", mode="before")
+    @classmethod
+    def _a_whole_number(cls, value: Any) -> Any:
+        if value is not None and type(value) is not int:
+            raise ValueError("scan_window_days must be a whole number")
+        return value
 
 
 class Search(Selection):
     query: str = Field(min_length=1, max_length=512)
+
+
+def _a_person(value: str) -> str:
+    """A name or an address, safe between quotes in a Gmail search. Never search words of its own."""
+    value = value.strip()
+    if re.search(r'["\\\x00-\x1f\x7f]', value) or not re.search(r"\w", value):
+        raise ValueError("not a person")
+    return value
+
+
+Person = Annotated[str, Field(max_length=160), AfterValidator(_a_person)]
+
+
+class InboxFilters(BaseModel):
+    """What narrows a list. Each value is checked here and put into Gmail's own words here."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    newer_than_days: Literal[7, 30, 365] | None = None
+    has_attachment: bool = False
+    unread: bool = False
+    to: Person | None = None
+    from_: Person | None = Field(default=None, alias="from")
+
+    def terms(self) -> str:
+        def person(word: str, value: str | None) -> str:
+            # "me" is Gmail's own word for the owner, and works only without quotes.
+            return "" if not value else f"{word}:me" if value == "me" else f'{word}:"{value}"'
+
+        terms = (
+            f"newer_than:{self.newer_than_days}d" if self.newer_than_days else "",
+            "has:attachment" if self.has_attachment else "",
+            "is:unread" if self.unread else "",
+            person("to", self.to),
+            person("from", self.from_),
+        )
+        return " ".join(filter(None, terms))
+
+
+class InboxPage(Selection):
+    """One page of conversations. ``all`` with a query is search."""
+
+    folder: Literal["inbox", "important", "promotions", "receipts", "sent", "all"]
+    query: str = Field(default="", max_length=512)
+    filters: InboxFilters = Field(default_factory=InboxFilters)
+    cursor: str | None = Field(default=None, min_length=16, max_length=2048)
+    # A first screenful can be asked for on its own; the rest of the page follows from its cursor.
+    limit: int = Field(default=50, ge=1, le=50)
+
+
+class ConversationChange(Selection):
+    """One change to 1 to 50 conversations, each named by the sealed source of its newest message."""
+
+    action: ConversationAction
+    sources: list[Annotated[str, Field(pattern=SOURCE_ID_PATTERN)]] = Field(
+        min_length=1, max_length=50
+    )
 
 
 class Source(Selection):
@@ -143,6 +228,20 @@ class Track(Source):
     fresh: bool = False
 
 
+class Draft(Track):
+    """A read-only draft request. The same source may also supply writing choices."""
+
+    tone: Literal["Professional", "Friendly", "Firm", "Brief"] | None = None
+    purpose: Literal["reply", "follow_up"] = "reply"
+    guidance: bool = False
+    owner_note: str | None = Field(default=None, max_length=240)
+    # The reply window, just opened: who it goes to and its subject. No thread read and no model.
+    blank: bool = False
+    # The owner chose whom to answer. The draft stays with that person: never a hand-over to someone
+    # else on the conversation, and never a message for a delegate.
+    direct: bool = False
+
+
 class Promise(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     title: str = Field(min_length=1, max_length=160)
@@ -169,6 +268,8 @@ class Tracked(Source):
     fulfilment: str = Field(min_length=1, max_length=240)
     document: str | None = Field(max_length=160)
     debtor: str = Field(min_length=3, max_length=320)
+    # The owner asked about this one item: judge it now, not in the next group read.
+    now: bool = False
 
 
 class Match(BaseModel):
@@ -177,8 +278,80 @@ class Match(BaseModel):
     filename: str | None = Field(default=None, max_length=255)
 
 
+class ReplyAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    ref: str = Field(max_length=20)
+    quote: str = Field(min_length=3, max_length=500)
+    title: str = Field(min_length=1, max_length=160)
+    promised_wording: str | None = Field(default=None, max_length=80)
+
+
+class Responsibility(ReplyAction):
+    waiting_on: Literal["owner", "participant"]
+
+
 class Completion(BaseModel):
     match: Match | None
+    next: Responsibility | None = None
+    asks: list[ReplyAction] = Field(default_factory=list)
+
+
+def reply_changes(answer, candidates, selection, thread, source_ref, owner_address):
+    """Apply only direct participant evidence in this thread. No model-generated identifiers."""
+    from hushh_mcp.services.mail_followup_qualification import answerable
+
+    updates = {}
+    requests = {}
+    if not answerable(selection.debtor):
+        return updates
+    for action in [answer.next, *answer.asks]:
+        if action is None:
+            continue
+        evidence = Match(ref=action.ref, quote=action.quote)
+        identity = verified_match(evidence, candidates, False)
+        if not identity:
+            raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
+        row = candidates[action.ref][1]
+        headers = row.get("headers_metadata") or {}
+        if "SENT" in (headers.get("labels") or []) or headers.get("list_id"):
+            continue
+        source = source_ref(identity)
+        wording = action.promised_wording
+        if wording and wording not in action.quote:
+            wording = None
+        due, clock = promise_deadline(wording, row["received_at"], headers.get("date_header", ""))
+        fields = dict(source=source, title=action.title, quote=action.quote, due_date=due)
+        key = obligation_key(selection.connection, source, action.quote)
+        if action is answer.next:
+            if not answer.match:
+                updates["next"] = {**fields, "waiting_on": action.waiting_on}
+            continue
+        if answer.next and (action.ref, action.quote) == (answer.next.ref, answer.next.quote):
+            continue
+        owner = owner_address()
+        if not owner or owner.casefold() not in {
+            addr.casefold() for _, addr in getaddresses([headers.get("to") or ""])
+        }:
+            continue
+        who = getaddresses([headers.get("from") or ""])[0]
+        requests[key] = dict(
+            **fields,
+            key=key,
+            thread=source_ref(thread),
+            account=selection.account,
+            connection=selection.connection,
+            source_kind="mail_thread",
+            waiting_on="owner",
+            participant=(who[0] or selection.debtor.split("@")[0])[:160],
+            debtor=owner,
+            fulfilment=action.title,
+            document=None,
+            promised_wording=wording,
+            due_time=clock,
+        )
+    if requests:
+        updates["asks"] = list(requests.values())
+    return updates
 
 
 def eligible_replies(rows, ids, threads, source, debtor):
@@ -311,11 +484,13 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
     )
 
 
-# The replies to one promise that were already judged, with what that judgement was (nothing
-# settled, or a file that arrived and could not be read). The same replies are not sent to the model
-# again every time a watch looks. Memory only: a restart judges them once more, and a new reply, a
-# changed attachment or a different model choice is a different set.
-_CHECKED: OrderedDict[tuple[str, str], tuple[str, dict | None]] = OrderedDict()
+# The replies to one promise that were already judged, with what that judgement was: nothing settled,
+# a file that arrived and could not be read, or the next step and requests found in them. The same
+# replies are not sent to the model again every time a watch looks, and what was found is reported
+# again word for word, so the app can save it later and never sees it as something new. Memory only:
+# a restart judges them once more, and a new reply, a changed attachment or a different model choice
+# is a different set.
+_CHECKED: OrderedDict[tuple[str, str], tuple[str, dict | None, dict]] = OrderedDict()
 _CHECKED_MAX = 1024
 
 
@@ -334,13 +509,21 @@ def _replies_digest(selection, eligible) -> str:
     return hashlib.sha256(json.dumps([shape, replies]).encode("utf-8")).hexdigest()
 
 
-def _judged(connection: str, key: str, digest: str) -> tuple[bool, dict | None]:
+def _judged(connection: str, key: str, digest: str) -> tuple[bool, dict | None, dict]:
     held = _CHECKED.get((connection, key))
-    return (True, held[1]) if held is not None and held[0] == digest else (False, None)
+    if held is None or held[0] != digest:
+        return False, None, {}
+    return True, held[1], held[2]
 
 
-def _remember_judged(connection: str, key: str, digest: str, arrived: dict | None = None) -> None:
-    _CHECKED[(connection, key)] = (digest, arrived)
+def _remember_judged(
+    connection: str,
+    key: str,
+    digest: str,
+    arrived: dict | None = None,
+    changes: dict | None = None,
+) -> None:
+    _CHECKED[(connection, key)] = (digest, arrived, dict(changes or {}))
     _CHECKED.move_to_end((connection, key))
     while len(_CHECKED) > _CHECKED_MAX:
         _CHECKED.popitem(last=False)
@@ -383,14 +566,12 @@ async def arrivals_elsewhere(reader, selection, origin, origin_thread):
     if not _ADDRESS.fullmatch(debtor):
         return {}
     since = datetime.fromisoformat(origin["received_at"])
-    from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
-
+    # Gmail order fused with keywords; no local model ranks cloud mail (2026-12-18).
     page = await reader.search_hybrid(
         intent=(selection.document or selection.fulfilment)[:160],
         queries=[f"from:{debtor} has:attachment after:{int(since.timestamp())}"],
         limit=8,
         read_top_bodies=_ELSEWHERE_READ,
-        embedding_client=_loaded_embedding_client(),
     )
     rows = page.get("untrusted_external_content") or []
     ids, threads = reader.offered_message_ids(), reader.offered_thread_ids()
@@ -455,18 +636,26 @@ async def run_mail(
         if (
             not active
             or active.credential_id != held.credential_id
+            or active.gmail_mailbox_id != held.gmail_mailbox_id
+            or active.account_subject != held.account_subject
             or active.status != credentials.STATUS_CONNECTED
         ):
             raise _refuse(409, "MAIL_CONNECTION_CHANGED")
 
     connection = PodGmailConnection(owner, local_grant=held)
 
+    if operation == "trash-target":
+        key = await asyncio.to_thread(resolve_pod_log_key)
+        source = open_source_id(selection.source, owner_user_id=owner, key=key)
+        if source.account != held.gmail_mailbox_id:
+            raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
+        await current()
+        return source.message_id, connection, held
+
     def new_reader():
         from hushh_mcp.services.mail_overview import OverviewMailReader
 
-        reader_type = (
-            OverviewMailReader if operation in {"brief", "recent"} else GmailMetadataReader
-        )
+        reader_type = OverviewMailReader if operation == "brief" else GmailMetadataReader
         return reader_type(
             gmail=connection,
             user_id=owner,
@@ -474,6 +663,21 @@ async def run_mail(
             expect_account=held.account_subject,
             expose_message_links=True,
         )
+
+    if operation in {"inbox", "conversations"}:
+        key = await asyncio.to_thread(resolve_pod_log_key)
+        place = {"key": key, "owner_user_id": owner, "account": held.gmail_mailbox_id}
+        if operation == "inbox":
+            return await _inbox_page(selection, new_reader(), place)
+        try:
+            opened = [
+                open_source_id(source, key=key, owner_user_id=owner) for source in selection.sources
+            ]
+        except ValueError:
+            raise _refuse(422, "MAIL_SOURCE_INVALID") from None
+        if any(source.account != held.gmail_mailbox_id for source in opened):
+            raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
+        return held, [source.message_id for source in opened], new_reader()
 
     async def settlement(key):
         """What the mailbox's saved findings say became of this request. A failure to read them is no answer."""
@@ -489,7 +693,7 @@ async def run_mail(
         if cached is None or now - cached[0] > _SAVED_FINDINGS_SECONDS:
             try:
                 saved = await resolve_store(owner).load(
-                    held.credential_id,
+                    held.gmail_mailbox_id,
                     held.account_subject,
                     fingerprint(model_identity()),
                     now,
@@ -502,6 +706,73 @@ async def run_mail(
                 _SAVED_FINDINGS.pop(next(iter(_SAVED_FINDINGS)))
         return cached[1].settlement_of(key)
 
+    if operation == "brief" and isinstance(selection, BriefSelection):
+        if selection.history_days is not None or selection.history_since is not None:
+            if (
+                not progressive
+                or selection.summary_only
+                or selection.extend_since is not None
+                or selection.scan_window_days is not None
+                or (selection.history_days is not None and selection.history_since is not None)
+                or (selection.history_since is not None and selection.history_since >= time.time())
+            ):
+                raise _refuse(422, "INVALID_MAIL_RANGE")
+
+    counts = (
+        operation == "account"
+        and isinstance(selection, AccountSelection)
+        and selection.folder_counts
+    )
+    if counts or (operation == "brief" and getattr(selection, "summary_only", False)):
+        from hushh_mcp.services.pod_mail_sync_state import (
+            fingerprint,
+            model_identity,
+            resolve_store,
+        )
+
+        if not counts and (
+            progressive
+            or selection.extend_since is not None
+            or selection.scan_window_days is not None
+        ):
+            raise _refuse(422, "INVALID_MAIL_REQUEST")
+        now = time.time()
+        ledger = await resolve_store(owner, require_durable=True).load(
+            held.gmail_mailbox_id, held.account_subject, fingerprint(model_identity()), now
+        )
+        await current()
+        if counts:
+            # Use this grant's saved preference, never the first scan or another account's range.
+            after = ledger.history_floor(now)
+            totals = await new_reader().folder_counts(inbox_after=after)
+            await current()
+            return {
+                "account": selection.account,
+                "connection": held.credential_id,
+                "counts": {
+                    **totals,
+                    "inbox_days": None
+                    if "history_since" in ledger.window
+                    else ledger.window.get("history_days", ledger.window_days()),
+                },
+            }
+        banner = ledger.banner
+        return {
+            "account": selection.account,
+            "overviewBanner": {"needsInput": banner["needsInput"]} if banner else None,
+            "last_synced_at": int(ledger.history["at"]) or None,
+            "coverage": ledger.coverage(
+                complete=bool(
+                    banner and ledger.scan["state"] == "ready" and not ledger.history["page"]
+                ),
+                unverified=bool(banner and banner["unverified"]),
+            ),
+        }
+
+    if operation == "brief" and getattr(selection, "extend_since", None) is not None:
+        if not progressive or selection.extend_since >= time.time():
+            raise _refuse(422, "INVALID_MAIL_RANGE")
+
     if progressive and operation == "brief":
         from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
@@ -511,13 +782,19 @@ async def run_mail(
             current,
             owner,
             selection.account,
-            held.credential_id,
+            held.gmail_mailbox_id,
             await asyncio.to_thread(resolve_pod_log_key),
             consent_token,
             model_factory,
             subject=held.account_subject,
-            store=resolve_store(owner),
+            store=resolve_store(owner, require_durable=True),
             window_days=getattr(selection, "scan_window_days", None),
+            extend_since=getattr(selection, "extend_since", None),
+            history_days=getattr(selection, "history_days", None),
+            history_since=getattr(selection, "history_since", None),
+            notification_slot=(held.account_id, held.credential_id),
+            read_now=selection.read_now,
+            background=selection.background,
         )
 
     return await assess_mail(
@@ -536,12 +813,63 @@ async def run_mail(
     )
 
 
+async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> dict[str, Any]:
+    """One page of conversations with every Gmail identifier sealed."""
+    query = selection.query.strip()
+    filters = selection.filters.terms()
+    # Another filter is another list, so a position in one never opens in the other.
+    listed = {
+        **place,
+        "folder": selection.folder,
+        "query": f"{query}\n{filters}" if filters else query,
+    }
+    page_token = ""
+    if selection.cursor:
+        try:
+            page_token = open_page_cursor(selection.cursor, **listed)
+        except ValueError:
+            # Another list's position, or an altered one. Starting again recovers from both.
+            raise GmailMetadataError("page_token_expired") from None
+    page = await reader.conversation_page(
+        folder=selection.folder,
+        query=query,
+        filters=filters,
+        page_token=page_token,
+        limit=selection.limit,
+    )
+    if page["unread_count"]:
+        _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
+    return {
+        "items": [
+            {
+                "source": seal_source_id(message_id=item["message_id"], **place),
+                "thread_ref": thread_ref(thread_id=item["thread_id"], **place),
+                "inbox_source": seal_source_id(message_id=item["inbox_message_id"], **place)
+                if item["inbox_message_id"]
+                else None,
+                **{
+                    k: v
+                    for k, v in item.items()
+                    if k not in {"message_id", "inbox_message_id", "thread_id"}
+                },
+            }
+            for item in page["conversations"]
+        ],
+        "next_cursor": seal_page_cursor(page_token=page["next_page_token"], **listed)
+        if page["next_page_token"]
+        else None,
+        "total": page["total"],
+        "unread": page["unread"],
+    }
+
+
 async def _draft_reply(selection, source, **context):
     """A draft, kept: the same conversation and the same ask give the same words until either changes.
 
     `fresh` is the owner's own "write a new one": it skips what was kept and replaces it.
     """
     from hushh_mcp.services import pod_mail_draft as drafting
+    from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
     if source.message_id not in context["ids"]:
         raise _refuse(409, "MAIL_SOURCE_CHANGED")
@@ -553,9 +881,18 @@ async def _draft_reply(selection, source, **context):
         "signer": getattr(selection, "signer", None),
         "today": drafting.local_now(selection.timezone)["date"],
     }
+    if isinstance(selection, Draft):
+        ask.update(
+            tone=selection.tone,
+            purpose=selection.purpose,
+            guidance=selection.guidance,
+            owner_note=selection.owner_note,
+            direct=selection.direct,
+            model_revision=ai_selection_revision(),
+        )
     lookup = context.pop("free_time", None)
     proposals = None
-    if any(
+    if not ask.get("guidance") and any(
         getattr(item, "reschedule_missed", False) and item.status == "open"
         for item in selection.obligations
     ):
@@ -620,16 +957,22 @@ async def _write_draft_reply(
         # Only when nothing verified names the sender: the From header of the owner's latest sent mail.
         return await drafting.owner_voice_from_sent_mail(new_reader, owner_email)
 
+    guidance = isinstance(selection, Draft) and selection.guidance
     fresh = new_reader()
     # Gmail's own display name for this mailbox is read alongside the email and remembered per
     # mailbox, so a burst of drafts makes one lookup. It is used whatever the One account is.
-    message, gmail_name = await asyncio.gather(
-        fresh.reply_source(source.message_id, include_cc=True),
-        drafting.gmail_display_name(new_reader, owner_email, credential_id),
-    )
+    if guidance:
+        # Choices use the thread and verified envelope only. No identity or Sent lookup.
+        message = await fresh.reply_source(source.message_id, include_cc=True)
+        gmail_name = None
+    else:
+        message, gmail_name = await asyncio.gather(
+            fresh.reply_source(source.message_id, include_cc=True),
+            drafting.gmail_display_name(new_reader, owner_email, credential_id),
+        )
     signer = drafting.clean_person_name(getattr(selection, "signer", None))
     named = gmail_name or signer or drafting.clean_person_name(voice["sender"].get("name")) or None
-    if named is None and known is None:
+    if not guidance and named is None and known is None:
         more = await look_at_sent_mail()
         if more:
             voice["sender"].setdefault("name", more["sender"].get("name"))
@@ -639,7 +982,8 @@ async def _write_draft_reply(
                 voice["owner_recent_sent_closings"] or more["owner_recent_sent_closings"]
             )
             named = drafting.clean_person_name(voice["sender"].get("name"))
-    drafting.remember_voice(owner_email, credential_id, voice)
+    if not guidance:
+        drafting.remember_voice(owner_email, credential_id, voice)
     # What was remembered stays as the mailbox's own mail showed it; this draft's name is decided on a
     # copy: Gmail's name for the mailbox, else the owner's account name, else a name their own sent
     # mail shows, else none. Never a guess from an address, a participant or a model.
@@ -651,7 +995,8 @@ async def _write_draft_reply(
         voice["sender"]["name"] = named
     # Who is who, settled by code from every message's headers: if someone handed the conversation to
     # the owner and copied them, the owner answers the person waiting, not the person who handed it over.
-    roles = mail_roles.resolve_hand_over(rows, owner_email)
+    direct = isinstance(selection, Draft) and selection.direct
+    roles = None if direct else mail_roles.resolve_hand_over(rows, owner_email)
     handed_to_owner = (
         roles is not None
         and roles.reading == "clear"
@@ -682,24 +1027,35 @@ async def _write_draft_reply(
         if handed_to_owner or (roles is not None and roles.reading != "clear")
         else None,
     )
+    if isinstance(selection, Draft) and (selection.tone or guidance):
+        prompt.update(tone=selection.tone or "Professional", purpose=selection.purpose)
+        if guidance:
+            prompt["mode"] = "directions"
+        elif selection.owner_note:
+            prompt["owner_note"] = selection.owner_note
     if proposals is not None:
         prompt["proposals"] = proposals
     revision = ai_selection_revision()
     model = model_factory()
 
     async def write(asked: dict) -> dict:
-        return await run_email_gene(
+        answer = await run_email_gene(
             gene_id="agent_email_draft",
             prompt=json.dumps(asked, ensure_ascii=False, separators=(",", ":")),
             user_id=owner,
             consent_token=consent_token,
             output_schema=FREE_JSON,
             model=model,
-            timeout_seconds=35,
+            timeout_seconds=16 if guidance else 35,
             retry_on_failure=False,
             # Only when the owner is watching: the words are reported as the model writes them.
-            on_partial_text=_watch_words if drafting.watching() and proposals is None else None,
+            on_partial_text=_watch_words
+            if drafting.watching() and proposals is None and not guidance
+            else None,
         )
+        if not isinstance(answer, dict):
+            raise ValueError("draft_shape")
+        return answer
 
     def _watch_words(raw: str) -> None:
         text = drafting.partial_reply_text(raw)
@@ -711,10 +1067,18 @@ async def _write_draft_reply(
     # The first names that are never "the person who must act": the owner and the person writing.
     not_the_actor = [name for name in (owner_first, sender_first) if name]
     delegation = drafting.Delegation(
-        named=lambda name: mail_delegate.named_in_thread(name, rows, exclude=not_the_actor),
+        named=lambda name: (
+            None if direct else mail_delegate.named_in_thread(name, rows, exclude=not_the_actor)
+        ),
         faults=lambda body, first: mail_roles.check_delegate(body, first=first),
     )
     try:
+        if guidance:
+            choices = await drafting.write_directions(prompt, write)
+            await reader.require_current()
+            if ai_selection_revision() != revision:
+                raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
+            return {"directions": choices}
         parts = await drafting.write_reply(
             prompt,
             write,
@@ -759,7 +1123,6 @@ async def _write_draft_reply(
         )
     # Who it goes to is the source-bound reply's, never the model's. The owner is also shown who
     # Reply all would add, so every intended recipient is on screen before anything is approved.
-    everyone: list[str] = list(envelope.cc_list)
     if roles is not None and roles.reading != "clear" and not handed_to_owner:
         parts["missing"] = [
             (
@@ -769,6 +1132,36 @@ async def _write_draft_reply(
             ),
             *parts["missing"],
         ][:3]
+    return {
+        **_reply_envelope(selection, message, envelope, reader, owner_email, key),
+        "body": parts["body"],
+        **({"hand_over": True} if getattr(envelope, "mode", "reply") == "hand_over" else {}),
+        **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
+        **({"missing": parts["missing"]} if parts["missing"] else {}),
+    }
+
+
+async def _source_envelope(selection, source, reader, new_reader, owner_email: str, key):
+    """The reply Gmail's own copy of the email allows, and that copy."""
+    from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
+
+    message = await new_reader().reply_source(source.message_id, include_cc=True)
+    envelope = reply_source_from_message(
+        message=message,
+        account=reader.account,
+        owner_email=owner_email,
+        followup_to_sent=True,
+        mode=reply_mode(selection, message),
+        fingerprint_key=key,
+    )
+    return envelope, message
+
+
+def _reply_envelope(selection, message, envelope, reader, owner_email: str, key) -> dict[str, Any]:
+    """Who a reply goes to, read from the email, and who Reply all would add. The body is left empty."""
+    from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
+
+    everyone: list[str] = list(envelope.cc_list)
     if getattr(envelope, "mode", "reply") == "hand_over":
         everyone = []
     elif not selection.reply_all:
@@ -791,12 +1184,9 @@ async def _write_draft_reply(
         "to": envelope.recipient_email,
         "from": owner_email,
         "subject": envelope.subject,
-        "body": parts["body"],
+        "body": "",
         "cc": list(envelope.cc_list),
         "reply_all_cc": everyone,
-        **({"hand_over": True} if getattr(envelope, "mode", "reply") == "hand_over" else {}),
-        **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
-        **({"missing": parts["missing"]} if parts["missing"] else {}),
     }
 
 
@@ -898,35 +1288,23 @@ def _known_promise(selection, row, reader, owner_email: str, source_ref):
     }
 
 
-async def _brief_window_days(selection, owner, credential_id, delivery_context) -> int:
-    """How far back a single-pass brief reads.
+async def _brief_window_days(owner, mailbox_id, delivery_context, initial_days=None) -> int:
+    """Resolve the same durable window as the progressive brief before reading Mail."""
+    from hushh_mcp.services.pod_mail_sync_state import (
+        ensure_window,
+        fingerprint,
+        model_identity,
+        resolve_store,
+    )
 
-    The owner's choice in this request wins. Otherwise the mailbox's own saved window, which the
-    sealed scan uses, so the two ways of reading one mailbox never disagree. A mailbox with no
-    saved window, or a store that cannot be read, reads the default window.
-    """
-    from hushh_mcp.services import mail_overview_brief as brief
-
-    chosen = getattr(selection, "scan_window_days", None)
-    if chosen is not None:
-        return brief.window_days_of(chosen)
     held = delivery_context[1] if delivery_context else None
-    try:
-        from hushh_mcp.services.pod_mail_sync_state import (
-            fingerprint,
-            model_identity,
-            resolve_store,
-        )
-
-        ledger = await resolve_store(owner).load(
-            credential_id,
-            getattr(held, "account_subject", None) or credential_id,
-            fingerprint(model_identity()),
-            time.time(),
-        )
-        return brief.window_days_of(ledger.window_days())
-    except Exception:
-        return brief.BRIEF_WINDOW_DAYS
+    subject = getattr(held, "account_subject", None) or mailbox_id
+    store = resolve_store(owner, require_durable=True)
+    signature = fingerprint(model_identity())
+    now = time.time()
+    ledger = await store.load(mailbox_id, subject, signature, now)
+    ledger = await ensure_window(store, ledger, now, initial_days)
+    return int(ledger.window_days())
 
 
 async def assess_mail(
@@ -954,32 +1332,24 @@ async def assess_mail(
         }
 
     key = await asyncio.to_thread(key_resolver)
+    held = delivery_context[1] if delivery_context else None
+    mailbox_id = getattr(held, "gmail_mailbox_id", credential_id)
 
+    # References identify mail within an uninterrupted, verified mailbox lineage.
+    # run_mail admits only the current OAuth credential and rechecks it at provider access.
     def source_ref(identity):
-        return seal_source_id(
-            key=key, owner_user_id=owner, account=credential_id, message_id=identity
-        )
-
-    if operation == "recent":
-        page = await reader.list_rows(query="", limit=12)
-        return {
-            "items": [
-                {
-                    "source": source_ref(row["message_id"]),
-                    "subject": row["subject"] or "",
-                    "sender": row["sender"] or "",
-                }
-                for row in page["rows"]
-            ]
-        }
+        return seal_source_id(key=key, owner_user_id=owner, account=mailbox_id, message_id=identity)
 
     if operation == "brief":
         from hushh_mcp.services import mail_overview_brief as brief
         from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
         revision = ai_selection_revision()
-        # The same window the sealed scan reads: the one chosen in this request, else the mailbox's own.
-        days = await _brief_window_days(selection, owner, credential_id, delivery_context)
+        # The same window the sealed scan reads: the mailbox's own.
+        choice = getattr(selection, "scan_window_days", None)
+        await reader.require_current()
+        days = await _brief_window_days(owner, mailbox_id, delivery_context, choice)
+        await reader.require_current()
         try:
             rows = await reader.brief_window(days=days, limit=brief.BRIEF_MAX_MESSAGES)
         except GmailMetadataError as error:
@@ -1001,7 +1371,7 @@ async def assess_mail(
                 raw,
                 packet,
                 owner_user_id=owner,
-                account=credential_id,
+                account=mailbox_id,
                 seal=partial(seal_source_id, key=key),
             )
         await reader.require_current()
@@ -1015,28 +1385,28 @@ async def assess_mail(
                 "window_days": days,
                 "may_be_partial": reader.brief_has_more,
             },
+            **({"window": {"days": days, "needed": False}} if choice is not None else {}),
             "incomplete": verified.get("incomplete", []),
             "attention": verified["attention"],
             "updates": verified["updates"],
         }
 
-    if operation == "search":
+    if operation == "recent":
+        page = await reader.read("list_recent", {"limit": 12})
+    elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
         )
     elif operation == "overview-search":
-        from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
-
         page = await reader.search_hybrid(
             intent=selection.query,
             queries=[selection.query],
             limit=12,
             read_top_bodies=0,
-            embedding_client=_loaded_embedding_client(),
         )
     else:
         source = open_source_id(selection.source, owner_user_id=owner, key=key)
-        if source.account != credential_id:
+        if source.account != mailbox_id:
             raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
         if operation == "document":
             result = await reader.get_attachment_bytes(
@@ -1050,16 +1420,18 @@ async def assess_mail(
                 raise _refuse(409, "MAIL_DOCUMENT_CHANGED")
             await reader.require_current()
             return {"content": base64.b64encode(result["content"]).decode("ascii")}
+        blank = operation == "draft" and isinstance(selection, Draft) and selection.blank
         page = await reader.read_threads(
             message_ids=[source.message_id],
-            whole_thread=operation in {"check", "thread", "draft", "reconcile"},
+            whole_thread=operation in {"check", "thread", "draft", "reconcile"} and not blank,
             include_headers=True,
+            **({"every_message": True} if operation == "thread" else {}),
         )
     rows = page["untrusted_external_content"]
     ids = reader.offered_message_ids()
     if len(rows) != len(ids):
         raise _refuse(502, "MAIL_SOURCE_UNAVAILABLE")
-    if operation in {"search", "overview-search"}:
+    if operation in {"recent", "search", "overview-search"}:
         if operation == "overview-search":
             await reader.require_current()
         return {
@@ -1068,32 +1440,41 @@ async def assess_mail(
                     "source": source_ref(identity),
                     "subject": row["subject"],
                     "sender": row["sender"],
-                    **(
-                        {"received_at": row.get("received_at")}
-                        if operation == "overview-search"
-                        else {}
-                    ),
+                    "received_at": row.get("received_at"),
+                    # Groups one page's messages by conversation. Never a provider thread ID.
+                    **({"thread_ref": row["thread_ref"]} if row.get("thread_ref") else {}),
                 }
                 for row, identity in zip(rows, ids, strict=True)
             ]
         }
     if operation == "thread":
         truncated = bool(page.get("truncated"))
+        earlier = reader.left_out_messages()
+        written = {identity: reader.message_html(identity) for identity in ids}
         if source.message_id not in ids:
             if not truncated:
                 raise _refuse(409, "MAIL_SOURCE_CHANGED")
             reader = new_reader()
             page = await reader.read_threads(message_ids=[source.message_id], whole_thread=False)
-            rows = page["untrusted_external_content"]
-            ids = reader.offered_message_ids()
-            if ids != (source.message_id,) or len(rows) != 1:
+            exact = page["untrusted_external_content"]
+            if reader.offered_message_ids() != (source.message_id,) or len(exact) != 1:
                 raise _refuse(409, "MAIL_SOURCE_CHANGED")
+            # Older than everything that fitted, so it leads.
+            rows, ids = [*exact, *rows], (source.message_id, *ids)
+            written[source.message_id] = reader.message_html(source.message_id)
         await reader.require_current()
         return {
             "truncated": truncated,
+            # The older messages that did not fit, oldest first: who, when and the first line. Their
+            # text is read one at a time through "open", which makes the same checks.
+            "earlier": [{"source": source_ref(identity), **head} for identity, head in earlier],
             "items": [
                 {
                     "source": source_ref(identity),
+                    "to": (row.get("headers_metadata") or {}).get("to") or None,
+                    "files": [file["filename"] for file in row.get("attachment_details", [])],
+                    **({"unreadable": True} if row.get("unreadable") else {}),
+                    **({"html": written[identity]} if written[identity] else {}),
                     **{
                         field: row.get(field)
                         for field in (
@@ -1123,7 +1504,16 @@ async def assess_mail(
         found = None
         match = None
         arrived = None
+        changes = {}
         judged = obligation_key(credential_id, selection.source, selection.quote)
+        # With the single request chosen, a check the owner did not ask for never asks the model.
+        batched = followups_wait_for_group_read() and not selection.now and held is not None
+
+        def remember(scope, digest, arrived=None):
+            # What the promise's own conversation said is kept with that conversation only, so a
+            # look at other conversations never brings back an older answer.
+            own = changes if scope == judged else None
+            _remember_judged(credential_id, scope, digest, arrived, own)
 
         async def judge(scope, candidates):
             """One model question over some candidate replies, remembered by what they are.
@@ -1133,49 +1523,98 @@ async def assess_mail(
             """
             nonlocal arrived
             digest = _replies_digest(selection, candidates)
-            already, held_arrival = _judged(credential_id, scope, digest)
+            already, held_arrival, held_changes = _judged(credential_id, scope, digest)
             if already:
                 arrived = arrived or held_arrival
+                changes.update(held_changes)
                 return None, None, (scope, digest)
-            answer = await run_email_gene(
-                gene_id="agent_email_followup_extractor",
-                prompt=json.dumps(
-                    {
-                        "operation": "mail_check_request",
-                        "obligation": selection.quote,
-                        "required": selection.fulfilment,
-                        "document": selection.document,
-                        "untrusted_replies": [
-                            {
-                                "ref": ref,
-                                "body": row["body"],
-                                "files": row.get("attachment_details", []),
-                            }
-                            for ref, (_, row) in candidates.items()
-                        ],
-                    }
-                ),
-                user_id=owner,
-                consent_token=consent_token,
-                output_schema=Completion,
-                model=model_factory(),
-                timeout_seconds=25,
-                retry_on_failure=False,
+            if batched:
+                stored = await mail_group_read.followup_answer(
+                    resolve_store(owner, require_durable=True),
+                    mailbox_id,
+                    held.account_subject,
+                    key=judged,
+                    thread=origin_thread,
+                    quote=selection.quote,
+                    fulfilment=selection.fulfilment,
+                    replies=[identity for identity, _ in candidates.values()],
+                    now=time.time(),
+                )
+                if stored is None:
+                    return None, None, (scope, digest)
+            answer = (
+                mail_group_read.placed(stored, candidates)
+                if batched
+                else await run_email_gene(
+                    gene_id="agent_email_followup_extractor",
+                    prompt=json.dumps(
+                        {
+                            "operation": "mail_check_request",
+                            "obligation": selection.quote,
+                            "required": selection.fulfilment,
+                            "document": selection.document,
+                            "untrusted_replies": [
+                                {
+                                    "ref": ref,
+                                    "body": row["body"],
+                                    "received_at": row.get("received_at"),
+                                    "sent_by_owner": "SENT"
+                                    in (row.get("headers_metadata", {}).get("labels") or []),
+                                    "files": row.get("attachment_details", []),
+                                }
+                                for ref, (_, row) in candidates.items()
+                            ],
+                        }
+                    ),
+                    user_id=owner,
+                    consent_token=consent_token,
+                    output_schema=Completion,
+                    model=model_factory(),
+                    timeout_seconds=25,
+                    retry_on_failure=False,
+                )
             )
-            answered = Completion.model_validate(answer).match
+            assessment = Completion.model_validate(answer)
+            if scope == judged:
+                try:
+                    changes.update(
+                        reply_changes(
+                            assessment,
+                            candidates,
+                            selection,
+                            origin_thread,
+                            source_ref,
+                            owner_address,
+                        )
+                    )
+                except HTTPException:
+                    # A stored answer that no longer proves leaves the follow-up as it was.
+                    if not batched:
+                        raise
+            answered = assessment.match
             verified = verified_match(answered, candidates, selection.document)
-            if not verified:
+            # A group read's silence is not remembered: Check now still asks.
+            if not verified and not answered and not batched:
                 # These replies were read and do not settle the promise. They are not read again
                 # until another reply arrives.
-                _remember_judged(credential_id, scope, digest)
-            if answered and not verified:
+                remember(scope, digest)
+            if answered and not verified and not batched:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
             return verified, answered, (scope, digest)
 
         scope = (judged, "")
         # True when the matching mail is in another conversation than the promise's own.
         elsewhere_found = False
-        if eligible:
+
+        def filed(candidates):
+            """A file from the right person is the owner's to confirm, with no model."""
+            if not (batched and selection.document):
+                return None
+            hit = mail_group_read.file_from(candidates)
+            return hit and {"source": source_ref(hit[0]), "filename": hit[1]}
+
+        arrived = filed(eligible)
+        if eligible and not arrived:
             found, match, scope = await judge(judged, eligible)
         if not found and not arrived and selection.document:
             # Nothing in the promise's own conversation settled it. The document may have arrived in
@@ -1189,7 +1628,8 @@ async def assess_mail(
                     # Looking further is an extra: a search that Gmail refuses never fails the check.
                     _logger.warning("mail_followup_search_elsewhere_failed code=%s", error.code)
                     other = {}
-                if other:
+                arrived = filed(other)
+                if other and not arrived:
                     found, match, scope = await judge(elsewhere_key, other)
                     elsewhere_found = bool(found)
         if found and selection.document:
@@ -1198,13 +1638,13 @@ async def assess_mail(
             )
             if verdict == "mismatch":
                 found = None
-                _remember_judged(credential_id, *scope)
+                remember(*scope)
             elif verdict == "unreadable":
                 # A file this agent cannot read is not the promised document until the owner says
                 # it is. The promise is not settled: it is reported as arrived, to be reviewed.
                 arrived = {"source": source_ref(found), "filename": match.filename}
                 found = None
-                _remember_judged(credential_id, *scope, arrived)
+                remember(*scope, arrived)
         if found and elsewhere_found:
             # The mail that looks like the answer is in a different conversation (a thread fork, a new
             # subject). A promise is settled by the exact expected mail in its own conversation, or by a
@@ -1212,17 +1652,23 @@ async def assess_mail(
             # to confirm, never closed on its own.
             arrived = {"source": source_ref(found), "filename": match.filename}
             found = None
-            _remember_judged(credential_id, *scope, arrived)
+            remember(*scope, arrived)
         await reader.require_current()
         if not found and not arrived and settlement is not None:
             # No reply settled it. A later email in another conversation may have: the request was
             # withdrawn or done elsewhere, or its date moved. That was proved when the mailbox was read.
             later = await settlement(selection.source)
             if later and "outcome" in later:
-                return {"source": later["source"], "filename": None, "outcome": later["outcome"]}
+                return {
+                    "source": later["source"],
+                    "filename": None,
+                    "outcome": later["outcome"],
+                    **({"asks": changes["asks"]} if changes.get("asks") else {}),
+                }
             if later and "due" in later:
-                return {"source": None, "filename": None, "due": later}
+                return {"source": None, "filename": None, "due": later, **changes}
         return {
+            **changes,
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
             **({"arrived": arrived} if arrived and not found else {}),
@@ -1251,6 +1697,21 @@ async def assess_mail(
         await reader.require_current()
         return {"state": "not_found"}
     if operation == "draft":
+        if source.message_id not in ids and page.get("truncated"):
+            # A long conversation keeps its newest messages. The one being answered always goes with them.
+            answered = new_reader()
+            found = await answered.read_threads(
+                message_ids=[source.message_id], whole_thread=False, include_headers=True
+            )
+            if answered.offered_message_ids() == (source.message_id,):
+                rows = [*found["untrusted_external_content"], *rows]
+                ids = (source.message_id, *ids)
+        if blank:
+            envelope, message = await _source_envelope(
+                selection, source, reader, new_reader, owner_address(), key
+            )
+            await reader.require_current()
+            return _reply_envelope(selection, message, envelope, reader, owner_address(), key)
         return await _draft_reply(
             selection,
             source,
@@ -1315,12 +1776,14 @@ async def assess_mail(
             if answer.source_refs != [ref] or not answer.answer.strip():
                 raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
             summary = {"summary": say_once(answer.answer) or answer.answer.strip(), "body": ""}
+        html = "" if summary else reader.message_html(source.message_id)
         await reader.require_current()
         if summary and ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
         return {
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
             **summary,
+            **({"html": html} if html else {}),
             "files": [f["filename"] for f in row.get("attachment_details", [])],
             # Name and size (bytes, or None when Gmail did not say), so the screen can list them.
             "file_details": [
@@ -1329,17 +1792,8 @@ async def assess_mail(
             ],
         }
     if operation == "envelope":
-        from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
-
-        fresh = new_reader()
-        message = await fresh.reply_source(source.message_id, include_cc=True)
-        envelope = reply_source_from_message(
-            message=message,
-            account=reader.account,
-            owner_email=owner_address(),
-            followup_to_sent=True,
-            mode=reply_mode(selection, message),
-            fingerprint_key=key,
+        envelope, _ = await _source_envelope(
+            selection, source, reader, new_reader, owner_address(), key
         )
         await reader.require_current()
         return envelope, *delivery_context

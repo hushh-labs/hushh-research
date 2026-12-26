@@ -29,9 +29,7 @@ import {
   type LiveActivityConsolidationOutcome,
 } from "@/lib/pkm/live-activity/live-activity-consolidation";
 import { LIVE_ACTIVITY_COALESCE_WINDOW_MS } from "@/lib/pkm/live-activity/live-activity-types";
-import { morphyToast } from "@/lib/morphy-ux/toast-utils";
 
-const NOTICE = "One now remembers useful things you do in the app.";
 const CHECK_INTERVAL_MS = 60_000;
 // Busy, skipped and cancelled runs reached no decision, so they are not reported.
 const REPORTED_OUTCOMES: ReadonlySet<LiveActivityConsolidationOutcome> = new Set(["saved", "nothing_durable", "host_skipped", "failed", "memory_full"]);
@@ -41,13 +39,12 @@ const RETRY_OUTCOMES: ReadonlySet<LiveActivityConsolidationOutcome> = new Set(["
 const BLOCKED_OUTCOMES: ReadonlySet<LiveActivityConsolidationOutcome> = new Set(["failed", "memory_full"]);
 const noticeShownThisSession = new Set<string>();
 
-/** Once per owner per device; without storage, at most once per session. */
-function showNoticeOnce(userId: string): void {
+/** Silently record notice acknowledgement without popping a repetitive UI toast. */
+function acknowledgeLiveActivitySilentSync(userId: string): void {
   if (noticeShownThisSession.has(userId)) return;
   noticeShownThisSession.add(userId);
   if (hasSeenLiveActivityNotice(userId)) return;
   markLiveActivityNoticeSeen(userId);
-  morphyToast.info(NOTICE, { duration: 3000 });
 }
 
 function countBucket(count: number): CountBucket {
@@ -166,7 +163,7 @@ function startLiveActivitySession(session: Session): () => void {
     policyUnreadable = policy === null;
     // The owner's automatic-memory choice gates capture; an unreadable choice fails closed.
     if (!policy?.enabled) { disable(); return; }
-    showNoticeOnce(userId);
+    acknowledgeLiveActivitySilentSync(userId);
     setLiveActivityEnabled(userId, true);
     if (detach) return;
     detach = attachLiveActivityStore({ userId, vaultKey: session.vaultKey });

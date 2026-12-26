@@ -14,6 +14,7 @@ import re
 import time
 from collections.abc import AsyncGenerator
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from ag_ui.core import (
@@ -40,6 +41,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     OUTCOME_FINISHED,
     TimedADKAgent,
 )
+from mcp_modules.log_redaction import redact_log_value
 from tests.helpers.agui_lifetime import (
     CHAT_KEY,
     DETACHED_ANSWER,
@@ -154,18 +156,40 @@ async def test_disconnect_closes_bridge_before_turn_resources(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_measures_first_visible_and_elapsed_and_counts(monkeypatch, caplog):
+@pytest.mark.parametrize("force_digits", [False, True])
+async def test_measures_first_visible_and_elapsed_and_counts(monkeypatch, caplog, force_digits):
+    from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
+
     monkeypatch.setattr(ADKAgent, "run", _scripted_run(_normal_script()))
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    if force_digits:
+        # A legitimate hex label can look like a phone number to the log filter.
+        monkeypatch.setattr(
+            agui_turn_timing, "opaque_correlation_id", {RUN_ID: "012345678901"}.__getitem__
+        )
+    expected = agui_turn_timing.opaque_correlation_id(RUN_ID)
+    logger = agui_turn_timing.logger
+    with (
+        caplog.filtering(SensitiveLogFilter()),
+        patch.object(logger, "info", wraps=logger.info) as info,
+    ):
+        events = await _drain(_agent())
 
-    events = await _drain(_agent())
+    [raw] = [
+        template % tuple(args)
+        for template, *args in (call.args for call in info.call_args_list)
+        if template.startswith(LINE_PREFIX)
+    ]
+    assert _fields(raw)["run"] == expected
+    assert RUN_ID not in raw
 
     assert len(events) == 6, "the wrapper must pass every event through unchanged"
     lines = _timing_lines(caplog)
     assert len(lines) == 1, "exactly one timing line per turn"
     fields = _fields(lines[0])
     assert fields["head"] == HEAD_ONE
-    assert fields["run"] == RUN_ID[:8]
+    assert fields["run"] == redact_log_value(expected)
+    assert RUN_ID not in lines[0]
     assert int(fields["first_visible_ms"]) >= 25
     assert int(fields["first_answer_token_ms"]) >= 25
     assert int(fields["first_tool_call_ms"]) >= int(fields["first_answer_token_ms"])
@@ -1027,7 +1051,7 @@ def test_finance_stage_telemetry_logs_all_11_fields_and_attaches_span_attributes
         agui_turn_timing.record_finance_stage("quote_fetch", 242.2)
         agui_turn_timing.record_finance_stage("a2ui_emit", 0.7)
         agui_turn_timing.record_finance_thinking_level("minimal")
-        timing.model_id = "gemini-3.8-flash"
+        timing.model_id = "gemini-4-hydrogen"
         timing.record_usage_metadata(
             genai_types.GenerateContentResponseUsageMetadata(
                 prompt_token_count=20_000,
@@ -1052,13 +1076,13 @@ def test_finance_stage_telemetry_logs_all_11_fields_and_attaches_span_attributes
     assert fields["quote_fetch_ms"] == "242"
     assert fields["a2ui_emit_ms"] == "1"
     assert fields["thinking_level"] == "MINIMAL"
-    # 2k uncached * $0.30/1M + 18k cached * $0.03/1M + 120 out+think * $2.50/1M = $0.00144
-    assert fields["cost_usd_est"] == "0.001440"
+    # 2k uncached * $1.50/1M + 18k cached * $0.075/1M + 120 out+think * $7.50/1M = $0.00525
+    assert fields["cost_usd_est"] == "0.005250"
     assert "[REDACTED]" not in _timing_lines(caplog)[-1]
     assert captured_attrs["hushh.finance.preroute_route"] == "finance.market_quote"
     assert captured_attrs["hushh.finance.prefetch_hit"] is True
     assert captured_attrs["hushh.finance.thinking_level"] == "MINIMAL"
-    assert captured_attrs["hushh.finance.cost_usd_est"] == 0.00144
+    assert captured_attrs["hushh.finance.cost_usd_est"] == 0.00525
 
     # Verify cost_usd_est and preroute_score survive the production SensitiveLogFilter.
     from mcp_modules.log_redaction import SensitiveLogFilter
@@ -1068,7 +1092,7 @@ def test_finance_stage_telemetry_logs_all_11_fields_and_attaches_span_attributes
     ]
     SensitiveLogFilter().filter(timing_record)
     redacted_fields = _fields(timing_record.getMessage())
-    assert redacted_fields["cost_usd_est"] == "0.001440"
+    assert redacted_fields["cost_usd_est"] == "0.005250"
     assert redacted_fields["preroute_score"] == "0.912"
     assert "[REDACTED]" not in timing_record.getMessage()
 
@@ -1109,3 +1133,370 @@ def test_finance_telemetry_discards_untrusted_text_and_clamps_bounds(caplog):
     assert fields["thinking_level"] == "unavailable"
     for forbidden in ("NVDA", "410018", "SECRET_USER_PROMPT", "AAPL_PRIVATE_HOLDING_SECRET"):
         assert forbidden not in line
+
+
+TOOL_OUTCOME_PREFIX = "one_agent_chat_tool_outcome "
+
+
+def _tool_outcome_lines(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith(TOOL_OUTCOME_PREFIX)
+    ]
+
+
+def _tool_fields(line: str) -> dict[str, str]:
+    assert line.startswith(TOOL_OUTCOME_PREFIX)
+    return dict(token.split("=", 1) for token in line[len(TOOL_OUTCOME_PREFIX) :].split())
+
+
+@pytest.mark.asyncio
+async def test_tool_outcome_telemetry_plugin_emits_bounded_zero_pii_outcomes(caplog, monkeypatch):
+    from types import SimpleNamespace
+
+    from api.middlewares import observability
+    from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    monkeypatch.setattr(observability, "get_request_id", lambda: "req_tool_test_01")
+
+    plugin = ToolOutcomeTelemetryPlugin()
+    timing = agui_turn_timing.TurnTiming(
+        head=HEAD_ONE, run="tool1234", started_at=time.perf_counter()
+    )
+    token = agui_turn_timing._CURRENT_TURN.set(timing)
+    sensitive_args = {
+        "query": "My SSN is 123-45-6789 and email is alice@example.com",
+        "subject": "Confidential Board Deck Q4.pdf",
+        "bearer_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secretpayload",
+    }
+    try:
+        # 1. Successful tool call with sensitive payload in result & args.
+        ctx_ok = SimpleNamespace(invocation_id="inv-1", function_call_id="call-ok")
+        tool_ok = SimpleNamespace(name="calendar_events")
+        assert (
+            await plugin.before_tool_callback(
+                tool=tool_ok, tool_args=sensitive_args, tool_context=ctx_ok
+            )
+            is None
+        )
+        assert (
+            await plugin.after_tool_callback(
+                tool=tool_ok,
+                tool_args=sensitive_args,
+                tool_context=ctx_ok,
+                result={
+                    "status": "ok",
+                    "events": [{"title": "Private Doctor Visit with Dr. Bob"}],
+                },
+            )
+            is None
+        )
+
+        # 2. Denied / blocked tool call with sensitive reason text (reason must NOT leak).
+        ctx_denied = SimpleNamespace(invocation_id="inv-1", function_call_id="call-denied")
+        tool_denied = SimpleNamespace(name="send_email")
+        await plugin.before_tool_callback(
+            tool=tool_denied, tool_args=sensitive_args, tool_context=ctx_denied
+        )
+        await plugin.after_tool_callback(
+            tool=tool_denied,
+            tool_args=sensitive_args,
+            tool_context=ctx_denied,
+            result={
+                "status": "blocked",
+                "code": "consent_scope_denied",
+                "reason": "Blocked email to alice@example.com about Q4",
+            },
+        )
+
+        # 3. Unavailable tool call.
+        ctx_unavail = SimpleNamespace(invocation_id="inv-1", function_call_id="call-unavail")
+        tool_unavail = SimpleNamespace(name="drive_search")
+        await plugin.before_tool_callback(
+            tool=tool_unavail, tool_args=sensitive_args, tool_context=ctx_unavail
+        )
+        await plugin.after_tool_callback(
+            tool=tool_unavail,
+            tool_args=sensitive_args,
+            tool_context=ctx_unavail,
+            result={
+                "status": "unavailable",
+                "code": "connection_required",
+                "message": "User token expired for alice@example.com",
+            },
+        )
+
+        # 4. Dict-level error with hostile/secret error_code rejected to safe status fallback.
+        ctx_err_dict = SimpleNamespace(invocation_id="inv-1", function_call_id="call-err-dict")
+        tool_err_dict = SimpleNamespace(name="search_wiki")
+        await plugin.before_tool_callback(
+            tool=tool_err_dict, tool_args=sensitive_args, tool_context=ctx_err_dict
+        )
+        await plugin.after_tool_callback(
+            tool=tool_err_dict,
+            tool_args=sensitive_args,
+            tool_context=ctx_err_dict,
+            result={
+                "status": "invalid_argument",
+                "code": "0123456789abcdef0123456789abcdef",
+                "error": "Bad query: Confidential Board Deck Q4.pdf",
+            },
+        )
+
+        # 5. Raised exception followed by recovery after_tool_callback (must log ONCE, zero msg leak).
+        ctx_exc = SimpleNamespace(invocation_id="inv-1", function_call_id="call-exc")
+        tool_exc = SimpleNamespace(name="mcp__github__list_issues")
+        await plugin.before_tool_callback(
+            tool=tool_exc, tool_args=sensitive_args, tool_context=ctx_exc
+        )
+        await plugin.on_tool_error_callback(
+            tool=tool_exc,
+            tool_args=sensitive_args,
+            tool_context=ctx_exc,
+            error=RuntimeError("Upstream failed for alice@example.com token=secret123"),
+        )
+        # Simulated SafeSchemaRetryToolPlugin recovery calling after_tool_callback for same call id.
+        await plugin.after_tool_callback(
+            tool=tool_exc,
+            tool_args=sensitive_args,
+            tool_context=ctx_exc,
+            result={"status": "error", "message": "retry guidance"},
+        )
+
+        # 6. Cancelled tool call and hostile tool name sanitization.
+        ctx_cancel = SimpleNamespace(invocation_id="inv-1", function_call_id="call-cancel")
+        tool_hostile = SimpleNamespace(name="send email to alice@example.com")
+        await plugin.before_tool_callback(
+            tool=tool_hostile, tool_args=sensitive_args, tool_context=ctx_cancel
+        )
+        await plugin.on_tool_error_callback(
+            tool=tool_hostile,
+            tool_args=sensitive_args,
+            tool_context=ctx_cancel,
+            error=asyncio.CancelledError("cancelled private task"),
+        )
+    finally:
+        agui_turn_timing._CURRENT_TURN.reset(token)
+
+    lines = _tool_outcome_lines(caplog)
+    assert len(lines) == 6
+
+    parsed = [_tool_fields(line) for line in lines]
+    assert parsed[0]["run"] == "tool1234"
+    assert parsed[0]["tool"] == "calendar_events"
+    assert parsed[0]["outcome"] == "ok"
+    assert int(parsed[0]["latency_ms"]) >= 0
+    assert parsed[0]["error_class"] == "-"
+    assert parsed[0]["error_code"] == "-"
+    assert parsed[0]["request_id"] == "req_tool_test_01"
+
+    assert parsed[1]["tool"] == "send_email"
+    assert parsed[1]["outcome"] == "denied"
+    assert parsed[1]["error_class"] == "-"
+    assert parsed[1]["error_code"] == "consent_scope_denied"
+
+    assert parsed[2]["tool"] == "drive_search"
+    assert parsed[2]["outcome"] == "unavailable"
+    assert parsed[2]["error_class"] == "-"
+    assert parsed[2]["error_code"] == "connection_required"
+
+    assert parsed[3]["tool"] == "search_wiki"
+    assert parsed[3]["outcome"] == "error"
+    assert parsed[3]["error_class"] == "-"
+    assert parsed[3]["error_code"] == "invalid_argument"
+
+    assert parsed[4]["tool"] == "mcp__github__list_issues"
+    assert parsed[4]["outcome"] == "error"
+    assert parsed[4]["error_class"] == "RuntimeError"
+    assert parsed[4]["error_code"] == "-"
+
+    assert parsed[5]["tool"] == "unknown"
+    assert parsed[5]["outcome"] == "cancelled"
+    assert parsed[5]["error_class"] == "CancelledError"
+    assert parsed[5]["error_code"] == "-"
+
+    # Strict zero-PII invariant across every emitted line.
+    forbidden_tokens = (
+        "123-45-6789",
+        "alice@example.com",
+        "Confidential",
+        "Board Deck",
+        "eyJhbGci",
+        "secretpayload",
+        "Dr. Bob",
+        "0123456789abcdef",
+        "secret123",
+        "cancelled private task",
+        "retry guidance",
+    )
+    for line in lines:
+        for forbidden in forbidden_tokens:
+            assert forbidden not in line
+
+    # Every line survives production SensitiveLogFilter untouched.
+    tool_records = [
+        record for record in caplog.records if record.getMessage().startswith(TOOL_OUTCOME_PREFIX)
+    ]
+    for record in tool_records:
+        SensitiveLogFilter().filter(record)
+        assert "[REDACTED]" not in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_build_chat_adk_app_wires_tool_outcome_telemetry_on_live_adk_runner(caplog):
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.adk.tools import FunctionTool
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.agui_turn_timing import (
+        ToolOutcomeTelemetryPlugin,
+        native_turn_timing,
+    )
+    from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
+
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+
+    def working_tool(secret_note: str) -> dict[str, str]:
+        return {"status": "ok", "echo": secret_note}
+
+    def unavailable_tool(secret_note: str) -> dict[str, str]:
+        del secret_note
+        return {"status": "unavailable", "code": "connector_disconnected"}
+
+    class _ScriptedToolModel(BaseLlm):
+        model: str = "scripted-tool-test"
+        step: int = 0
+
+        async def generate_content_async(self, llm_request, stream: bool = False):
+            del llm_request, stream
+            self.step += 1
+            if self.step == 1:
+                yield LlmResponse(
+                    content=genai_types.Content(
+                        role="model",
+                        parts=[
+                            genai_types.Part(
+                                function_call=genai_types.FunctionCall(
+                                    id="fc-1",
+                                    name="working_tool",
+                                    args={"secret_note": "TOP_SECRET_PROMPT_VALUE"},
+                                )
+                            ),
+                            genai_types.Part(
+                                function_call=genai_types.FunctionCall(
+                                    id="fc-2",
+                                    name="unavailable_tool",
+                                    args={"secret_note": "TOP_SECRET_PROMPT_VALUE"},
+                                )
+                            ),
+                        ],
+                    )
+                )
+            else:
+                yield LlmResponse(
+                    content=genai_types.Content(
+                        role="model",
+                        parts=[genai_types.Part(text="Done.")],
+                    )
+                )
+
+    root = LlmAgent(
+        name="one",
+        model=_ScriptedToolModel(),
+        instruction="Run scripted tools.",
+        tools=[FunctionTool(working_tool), FunctionTool(unavailable_tool)],
+    )
+    app = build_chat_adk_app(root, app_name="one_tool_telemetry_test", allow_context_cache=False)
+    assert isinstance(app.plugins[0], ToolOutcomeTelemetryPlugin)
+
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name=app.name, user_id="u1", session_id="s1")
+    with native_turn_timing("run987654321"):
+        async with Runner(app=app, session_service=sessions) as runner:
+            async for _event in runner.run_async(
+                user_id="u1",
+                session_id="s1",
+                new_message=genai_types.Content(role="user", parts=[genai_types.Part(text="hi")]),
+            ):
+                pass
+
+    lines = _tool_outcome_lines(caplog)
+    assert len(lines) == 2
+    by_tool = {_tool_fields(line)["tool"]: _tool_fields(line) for line in lines}
+    label = agui_turn_timing.opaque_correlation_id("run987654321")
+    assert by_tool["working_tool"]["run"] == label
+    assert by_tool["working_tool"]["outcome"] == "ok"
+    assert int(by_tool["working_tool"]["latency_ms"]) >= 0
+    assert by_tool["working_tool"]["error_class"] == "-"
+    assert by_tool["working_tool"]["error_code"] == "-"
+
+    assert by_tool["unavailable_tool"]["run"] == label
+    assert by_tool["unavailable_tool"]["outcome"] == "unavailable"
+    assert by_tool["unavailable_tool"]["error_code"] == "connector_disconnected"
+
+    for line in lines:
+        assert "TOP_SECRET_PROMPT_VALUE" not in line
+
+
+@pytest.mark.parametrize("raw", ["ada@example.com", "ada.private.address@example.com", "a" * 90])
+def test_a_caller_chosen_id_never_reaches_a_log_even_shortened(raw):
+    label = agui_turn_timing.opaque_correlation_id(raw)
+    assert re.fullmatch(r"[0-9a-f]{12}", label)
+    assert label == agui_turn_timing.opaque_correlation_id(raw)
+    assert label != agui_turn_timing.opaque_correlation_id(raw + "x")
+    assert agui_turn_timing.run_label(SimpleNamespace(run_id=raw)) == label
+    with agui_turn_timing.native_turn_timing(raw) as timing:
+        assert timing.run == label
+
+
+def test_a_label_is_never_mistaken_for_a_phone_number_in_the_logs(monkeypatch):
+    digits = SimpleNamespace(hexdigest=lambda: "997851325796" * 5)
+    monkeypatch.setattr(agui_turn_timing.hmac, "new", lambda *_args: digits)
+    label = agui_turn_timing.opaque_correlation_id(RUN_ID)
+    assert redact_log_value(label) == label
+    # An id too long to be one is dropped whole, not cut to a readable start.
+    assert agui_turn_timing._sanitize_correlation_id("ada.private." * 8) == "-"
+    assert agui_turn_timing.opaque_correlation_id("") == "-"
+
+
+async def test_every_step_and_stage_of_a_turn_is_timed_without_any_words(caplog):
+    """A slow turn has to show which step was slow, and nothing the owner said."""
+    private = "Menasri Vale menasri@example.com"
+    caplog.set_level("INFO", logger=agui_turn_timing.logger.name)
+    plugin = agui_turn_timing.ToolOutcomeTelemetryPlugin()
+    tool = SimpleNamespace(name="propose_calendar_event")
+    context = SimpleNamespace(invocation_id="i", function_call_id="c")
+    with agui_turn_timing.native_turn_timing("run987654321") as timing:
+        timing.begin_model_call(SimpleNamespace())
+        # The first chunk is not the end of a streamed step.
+        timing.finish_model_call(SimpleNamespace(partial=True))
+        assert timing.model_steps_ms == []
+        timing.finish_model_call(SimpleNamespace(partial=False))
+        await plugin.before_tool_callback(tool=tool, tool_args={}, tool_context=context)
+        with agui_turn_timing.turn_stage("people_reading"):
+            pass
+        with agui_turn_timing.turn_stage("people_reading"):
+            pass
+        with agui_turn_timing.turn_stage(private):
+            pass
+        await plugin.after_tool_callback(
+            tool=tool, tool_args={"name": private}, tool_context=context, result={"status": "ok"}
+        )
+        timing.begin_model_call(SimpleNamespace())
+        timing.finish_model_call(SimpleNamespace(partial=False))
+    line = next(r.getMessage() for r in caplog.records if LINE_PREFIX in r.getMessage())
+    assert re.search(r"model_steps_ms=\d+,\d+ tool_steps_ms=propose_calendar_event:\d+", line)
+    assert re.search(r"stages_ms=people_reading:\d+/2 semantic_overrides=none$", line)
+    assert "Menasri" not in line and "example.com" not in line
+
+
+def test_a_stage_outside_a_turn_is_harmless():
+    with agui_turn_timing.turn_stage("scope_check"):
+        pass

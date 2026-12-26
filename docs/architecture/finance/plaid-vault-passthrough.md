@@ -23,7 +23,7 @@ remain until the per-environment retirement procedure and migration are complete
 
 ## Contract
 
-Router: `consent-protocol/api/routes/kai/plaid_vault.py`, mounted under the Kai router at
+Router: `consent-protocol/api/routes/finance/plaid_vault.py`, mounted under the Kai router at
 `/api/kai/plaid/vault`. All bodies are JSON, validated with Pydantic (`extra="forbid"`,
 bounded lengths, opaque-token character set).
 
@@ -107,12 +107,12 @@ is production).
 
 ## Device behaviour
 
-Owner: `hushh-webapp/lib/kai/plaid-vault/vault-sync.ts`.
+Owner: `hushh-webapp/lib/finance/plaid-vault/vault-sync.ts`.
 
 - **Connect** (`connectVaultPlaid`, `sealVaultPlaidConnection`): open Link, exchange, read the
   first snapshot, then one owner-confirmed `replace_domain` write through
   `PkmWriteCoordinator`. If the read or the write fails, the Item is removed at Plaid.
-- **Orphan guard** (`hushh-webapp/lib/kai/plaid-vault/pending-seal.ts`): between the exchange
+- **Orphan guard** (`hushh-webapp/lib/finance/plaid-vault/pending-seal.ts`): between the exchange
   and the save, the token is recorded in the vault-key-encrypted device cache
   (`plaid_vault_pending_seals_v1`, 30-day TTL) and cleared once the save lands. On the next
   unlock, `UnlockWarmOrchestrator` disconnects any record whose Item is not in
@@ -149,10 +149,12 @@ The current branch removes the previous server-stored routes and services and in
 encrypted database rows and Plaid Items remain until the retirement script succeeds for that
 environment and migration 239 is confirmed applied.
 
-Before deleting or resetting an account, the device revokes each sealed connection (and any
-unsaved link) at Plaid (`revokeVaultBanksBeforeErasure` in
-`hushh-webapp/lib/flows/delete-account.ts`); if one cannot be revoked, deletion stops. Since
-the connection token is sealed to the owner's vault, this cleanup requires an unlocked device.
+Before deleting or resetting an account, the device makes a bounded, best-effort attempt to
+revoke each sealed connection (and any unsaved link) at Plaid (`revokeVaultBanksBeforeErasure`
+in `hushh-webapp/lib/flows/delete-account-bank-preflight.ts`). A Plaid failure, timeout, or
+financial-domain read error does not block deletion or reset; counts only are logged. Since
+the connection token is sealed to the owner's vault, this cleanup is skipped when the vault is
+locked.
 
 Retirement order per environment:
 

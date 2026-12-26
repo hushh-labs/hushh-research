@@ -4,11 +4,11 @@
   min-height: 44px;
   padding-inline: 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
   background: transparent;
   color: var(--app-secondary-label);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--one-type-action-size);
   line-height: 20px;
   font-weight: 500;
   cursor: pointer;
@@ -26,7 +26,7 @@
   border-bottom: 1px solid var(--app-card-border-standard);
 }
 .row:last-child { border-bottom: 0; }
-.address { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; line-height: 24px; }
+.address { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-size: var(--one-type-label-size); line-height: 21px; }
 .disconnect {
   min-height: 44px;
   padding-inline: 8px;
@@ -34,28 +34,26 @@
   background: transparent;
   color: var(--app-danger, #d70015);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
 }
 .disconnect:disabled { opacity: 0.5; cursor: default; }
-.disconnect:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 8px; }
-.confirm { display: flex; flex-direction: column; gap: 10px; }
-.confirmTitle { margin: 0; overflow-wrap: anywhere; font-size: 19px; line-height: 26px; font-weight: 700; }
-.confirmBody { margin: 0; color: var(--app-secondary-label); font-size: 15px; line-height: 22px; }
-.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding-top: 6px; }
-.secondary, .destructive {
+.disconnect:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-inner); }
+.add {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
-  justify-content: center;
-  padding-inline: 18px;
-  border-radius: 999px;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-accent);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
 }
-.secondary { border: 1px solid var(--app-card-border-standard); background: var(--app-card-surface-default-solid); color: var(--app-accent); }
-.destructive { border: 0; background: var(--app-danger, #d70015); color: #fff; }
-.secondary:disabled, .destructive:disabled { opacity: 0.55; cursor: default; }
+.add:disabled { opacity: 0.5; cursor: default; }
+.add:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-inner); }

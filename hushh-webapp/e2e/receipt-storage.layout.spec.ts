@@ -1,3 +1,4 @@
+import { readBrowserFixtureModule, serveBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +12,7 @@ import {
 } from "./fixtures/product-font";
 
 
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 
 test.beforeAll(async () => {
@@ -56,7 +57,7 @@ test.beforeAll(async () => {
         { find: "@/lib/services/private-mail-state-service", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
         { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
         { find: path.join(root, "lib/firebase/config"), replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -70,12 +71,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/receipt-storage.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -119,8 +120,8 @@ for (const width of [390, 1000]) {
       if (file) await page.route(`https://receipt-logo.test/${domain}.svg`, route => route.fulfill({ contentType: "image/png", body: fs.readFileSync(file) }));
     }
     await page.route("http://localhost/brand/email-domains/*.png", route => route.fulfill({ contentType: "image/png", body: fs.readFileSync(path.join(process.cwd(), "public", new URL(route.request().url()).pathname)) }));
-    await page.route("http://localhost/receipt-storage.js", route => route.fulfill({ contentType: "application/javascript", body: script }));
-    await page.route("http://localhost/receipt-storage-fixture", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"></div><script src="/receipt-storage.js"></script></body></html>` }));
+    const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", script);
+    await page.route("http://localhost/receipt-storage-fixture", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"></div><script type="module" src="${fixtureUrl}"></script></body></html>` }));
     await page.goto("http://localhost/receipt-storage-fixture");
     await awaitProductFont(page);
     await expect(page.getByRole("status")).toHaveText("live");
@@ -189,7 +190,7 @@ for (const width of [390, 1000]) {
     await page.getByRole("navigation", { name: "Receipt pagination" }).getByRole("button", { name: "Next", exact: true }).click();
     await expect(list).toContainText("2 / 2");
     await list.getByRole("button", { name: /Apple|Amazon/ }).first().click();
-    await expect(page.getByRole("status").filter({ hasText: "Reconnect Mail or sync again to load the original email and source evidence." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Reconnect Gmail or sync again to load the original email and source evidence." })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Start delayed synthetic scan" }).click();
     await expect(page.getByTestId("storage-feedback")).toHaveText("scan-pending");
@@ -215,8 +216,8 @@ for (const width of [390, 1000]) {
     // reviewed domain contract with a synthetic image, without external requests.
     const synthetic = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
     for (const [, domain, file] of assets) await page.route(`https://receipt-logo.test/${domain}.svg`, route => route.fulfill({ contentType: "image/png", body: file ? fs.readFileSync(file) : synthetic }));
-    await page.route("http://localhost/receipt-storage.js", route => route.fulfill({ contentType: "application/javascript", body: script }));
-    await page.route("http://localhost/receipt-storage-fixture?brands=true", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><meta charset="utf-8"><title>Reviewed training receipt logos</title><style>${css}</style></head><body><div id="root"></div><script src="/receipt-storage.js"></script></body></html>` }));
+    const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", script);
+    await page.route("http://localhost/receipt-storage-fixture?brands=true", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><meta charset="utf-8"><title>Reviewed training receipt logos</title><style>${css}</style></head><body><div id="root"></div><script type="module" src="${fixtureUrl}"></script></body></html>` }));
     await page.goto("http://localhost/receipt-storage-fixture?brands=true");
     await awaitProductFont(page);
     await expect(page.getByRole("status")).toHaveText("live");
@@ -253,13 +254,11 @@ for (const width of [375, 1000]) {
     const consoleErrors: string[] = [];
     page.on("pageerror", (error) => consoleErrors.push(error.message));
     await page.setViewportSize({ width, height: 900 });
-    await page.route("http://localhost/receipt-storage.js", (route) =>
-      route.fulfill({ contentType: "application/javascript", body: script }),
-    );
+    const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", script);
     await page.route("http://localhost/receipt-storage-fixture?phase4=true", (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/receipt-storage.js"></script></body></html>`,
+        body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script type="module" src="${fixtureUrl}"></script></body></html>`,
       }),
     );
 
@@ -336,7 +335,9 @@ for (const width of [375, 1000]) {
     await expect(list).toContainText("₹24,899");
     await expect(list).toContainText("₹1,450");
     await expect(list.getByRole("button", { name: /Cursor/ })).toContainText("AI Tools");
-    await expect(list.getByTestId("receipt-category-filter")).toContainText("AI Tools");
+    await list.getByTestId("receipt-category-filter").click();
+    await expect(page.getByRole("option", { name: /AI Tools/ })).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // Re-open Apollo Clinic detail after reload -> deep-resolved fields & line items still persisted.
     await list.getByRole("button", { name: /Apollo Clinic/ }).click();

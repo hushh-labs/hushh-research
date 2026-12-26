@@ -11,12 +11,19 @@ function FilesPageContent() {
   const folder = searchParams?.get("folder") ?? null;
   const doc = searchParams?.get("doc") ?? null;
   const page = searchParams?.get("page") ?? null;
+  const file = searchParams?.get("file") ?? null;
+  const action = searchParams?.get("action") ?? null;
 
   return (
     <FilesWorkspace
       initialFolder={folder}
       initialDoc={doc}
       initialPage={page}
+      initialFile={file}
+      initialAction={action}
+      onLinkCleared={() => {
+        if (file || action) router.replace(ROUTES.ONE_FILES);
+      }}
       onInitialSelectionConsumed={() => {
         router.replace(`${ROUTES.ONE_FILES}?folder=personal-wiki`);
       }}

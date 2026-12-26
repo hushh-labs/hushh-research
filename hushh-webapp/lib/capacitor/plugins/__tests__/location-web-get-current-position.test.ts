@@ -470,4 +470,50 @@ describe("HushhLocationWeb.getCurrentPosition", () => {
 
     await expect(promise).resolves.toMatchObject({ accuracyM: 300 });
   });
+
+  it("Row 13: uses extended 2-minute cached fallback for fastNetworkFallback when 30s last-resort times out", async () => {
+    const web = new HushhLocationWeb();
+    const promise = web.getCurrentPosition({ timeoutMs: 12_000, fastNetworkFallback: true });
+
+    await vi.advanceTimersByTimeAsync(9_000); // sampling budget ends, fresh low-accuracy read starts
+    expect(getCurrentPositionCalls.length).toBeGreaterThanOrEqual(1);
+    getCurrentPositionCalls[getCurrentPositionCalls.length - 1].error(makeError(3)); // fresh coarse fails -> 30s last-resort
+    await vi.advanceTimersByTimeAsync(0);
+
+    const call30 = getCurrentPositionCalls.find((call) => call.options?.maximumAge === 30_000);
+    expect(call30).toBeDefined();
+    call30!.error(makeError(3)); // 30s cached read times out -> extended 2-minute cached fallback
+    await vi.advanceTimersByTimeAsync(0);
+
+    const call120 = getCurrentPositionCalls.find((call) => call.options?.maximumAge === 120_000);
+    expect(call120).toBeDefined();
+    call120!.success(makePosition(180));
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(promise).resolves.toMatchObject({ accuracyM: 180 });
+  });
+
+  it("Row 13: still surfaces LocationPermissionDeniedError when extended cached fallback is denied", async () => {
+    const web = new HushhLocationWeb();
+    const promise = web.getCurrentPosition({ timeoutMs: 12_000, fastNetworkFallback: true });
+    const captured = promise.catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(getCurrentPositionCalls.length).toBeGreaterThanOrEqual(1);
+    getCurrentPositionCalls[getCurrentPositionCalls.length - 1].error(makeError(3));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const call30 = getCurrentPositionCalls.find((call) => call.options?.maximumAge === 30_000);
+    expect(call30).toBeDefined();
+    call30!.error(makeError(3));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const call120 = getCurrentPositionCalls.find((call) => call.options?.maximumAge === 120_000);
+    expect(call120).toBeDefined();
+    call120!.error(makeError(1));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const error = (await captured) as Error;
+    expect(error.name).toBe("LocationPermissionDeniedError");
+  });
 });

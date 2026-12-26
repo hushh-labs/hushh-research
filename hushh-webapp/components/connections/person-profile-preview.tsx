@@ -9,10 +9,10 @@ import { openPersonPreviewHistory, closePersonPreviewHistory, personPreviewHisto
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { PERSON_PROFILE_PREVIEW_EVENT, type PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { TypographyScopeProvider } from "@/lib/morphy-ux/ui/typography-scope";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import { TypographyScopeProvider } from "@hushh/morphy/ui/typography-scope";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import calendarPresentation from "@/components/calendar/calendar-presentation.module.css";
 import { cn } from "@/lib/utils";
 import { discoveryNetworkPages, NetworkPageCache } from "@/lib/connect/network-page-cache";
@@ -201,7 +201,7 @@ export function PersonProfilePreview() {
   const title = networkMode === "discovery" ? "Your network" : networkMode === "mutuals" ? "Mutual connections" : networkMode === "connections" ? "Connections" : "Profile";
   return <TypographyScopeProvider className={active?.presentation === "connect" ? connectTypography.surface : undefined}><Dialog modal open={Boolean(active)} onOpenChange={open => { if (!open) close(); }}>
     {active ? <DialogContent data-person-profile-preview data-connect-type-scale={calendar ? "page" : undefined} aria-label={networkMode ? title : "Person profile"} showCloseButton={false}
-      className={cn(calendar && calendarPresentation.portal, "!h-[min(42rem,calc(100dvh-2rem))] !w-[calc(100%-1rem)] !max-w-[880px] !gap-0 !overflow-hidden !p-0 [--preview-gutter:0.75rem] sm:!w-[calc(100%-2rem)] sm:[--preview-gutter:1.25rem]")}
+      className={cn(calendar && calendarPresentation.portal, "!h-[min(42rem,calc(100dvh-2rem))] !w-[calc(100%-1rem)] !max-w-[var(--app-shell-reading,47.5rem)] !gap-0 !overflow-hidden !p-0 [--preview-gutter:0.75rem] sm:!w-[calc(100%-2rem)] sm:[--preview-gutter:1.25rem]")}
       onCloseAutoFocus={event => { event.preventDefault(); if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true }); }}>
       <div className="flex shrink-0 items-center gap-2 border-b bg-background px-[var(--preview-gutter)] py-2">
         <button type="button" aria-label="Back to previous screen" className="flex size-11 shrink-0 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring" onClick={close}><ArrowLeft aria-hidden="true" className="size-5 rtl:rotate-180" /></button>

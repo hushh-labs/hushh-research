@@ -21,6 +21,7 @@ from typing import Any, Iterator, NotRequired, TypedDict, cast
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from api.utils.fcm_messages import build_push_message
 from api.utils.firebase_admin import ensure_firebase_admin
@@ -33,6 +34,7 @@ from hushh_mcp.operons.location.policy import (
     LOCATION_PEER_UNAVAILABLE,
     LOCATION_PEER_UNAVAILABLE_MESSAGE,
     MAX_LOCATION_SHARE_HOURS,
+    MAX_SCHEDULED_TRIP_SHARE_HOURS,
     TIMED_LOCATION_SHARE_DURATION_MODE,
     UNTIL_STOPPED_LOCATION_SHARE_DURATION_MODE,
     format_duration_label,
@@ -49,7 +51,17 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
 from hushh_mcp.services.connection_discovery_sql import PUBLIC_RECOMMENDATION_FILTER_SQL
 from hushh_mcp.services.connection_mutuals import MUTUAL_DIRECTORY_FILTER_SQL
 from hushh_mcp.services.contact_sync_contract import CONTACT_SYNC_CONSENT_CONTRACT_VERSION
-from hushh_mcp.services.directory_candidate_statement import build_directory_candidate_statement
+from hushh_mcp.services.directory_candidate_statement import (
+    SEARCH_DIRECTORY_CAP,
+    SUGGESTED_DIRECTORY_CAP,
+    TWO_CHAR_STRANGER_PREFIX_CAP,
+    build_directory_candidate_statement,
+    compact_search_alnum,
+    directory_candidate_rotation_digest,
+    directory_query_specificity_score,
+    is_exact_directory_name_or_word,
+    resolve_directory_rotation_seed,
+)
 from hushh_mcp.services.directory_identity_service import (
     DirectoryIdentityUnavailableError,
     active_directory_user_ids,
@@ -83,6 +95,7 @@ from hushh_mcp.services.people_search_sql import (
     people_query_match_params,
     typed_directory_name_query,
 )
+from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS
 from hushh_mcp.services.push_tokens_service import (
     PUSH_SMS_DEVICES_FOR_USER_SQL,
     remove_stale_push_token,
@@ -254,6 +267,17 @@ class OneLocationAgentError(RuntimeError):
         super().__init__(message)
 
 
+# Migration 489's exact PostgreSQL definition, also recognized by replay of 150.
+# Presence of the name alone proves nothing: 150 and 489 use the same name.
+_TRIP_CONSTRAINT = (
+    "CHECK ((((duration_mode = 'timed'::text) AND (duration_hours IS NOT NULL) AND "
+    "(duration_hours > (0)::numeric) AND ((duration_hours <= (24)::numeric) OR "
+    "((source_circle_id IS NOT NULL) AND (duration_hours <= (720)::numeric))) AND "
+    "(expires_at IS NOT NULL)) OR ((duration_mode = 'until_stopped'::text) AND "
+    "(duration_hours IS NULL) AND (expires_at IS NULL))))"
+)
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -265,7 +289,10 @@ def _iso(value: Any) -> str | None:
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
         return str(value.astimezone(timezone.utc).isoformat())
-    return str(value)
+    text = str(value).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", text):
+        return f"{text}+00:00"
+    return text
 
 
 def _parse_datetime(value: datetime | str | None, *, field_name: str) -> datetime:
@@ -555,6 +582,87 @@ def _submit_notification_send(
         return False
 
 
+def _submit_notification_batch(
+    *,
+    messaging: Any,
+    items: list[tuple[str, Any]],
+    notification_type: str,
+    user_id: str,
+) -> bool:
+    """Deliver one or more FCM messages on the background executor, batching via send_each when supported."""
+    if not items:
+        return False
+    if len(items) == 1 or not callable(getattr(messaging, "send_each", None)):
+        submitted = False
+        for token, message in items:
+            queued = _submit_notification_send(
+                messaging=messaging,
+                message=message,
+                token=token,
+                notification_type=notification_type,
+                user_id=user_id,
+            )
+            submitted = submitted or queued
+        return submitted
+
+    def _deliver_batch() -> None:
+        stale_errors = tuple(
+            err
+            for err in (
+                getattr(messaging, "UnregisteredError", None),
+                getattr(messaging, "SenderIdMismatchError", None),
+            )
+            if isinstance(err, type) and issubclass(err, BaseException)
+        )
+        # FCM send_each accepts up to 500 messages per call.
+        for start in range(0, len(items), 500):
+            chunk = items[start : start + 500]
+            try:
+                batch_response = messaging.send_each([msg for _, msg in chunk])
+                responses = getattr(batch_response, "responses", None) or []
+                for (token, _), resp in zip(chunk, responses, strict=False):
+                    if getattr(resp, "success", True):
+                        continue
+                    exc = getattr(resp, "exception", None)
+                    if stale_errors and isinstance(exc, stale_errors):
+                        try:
+                            remove_stale_push_token(get_db(), user_id, token)
+                        except Exception as cleanup_exc:
+                            logger.warning(
+                                "one.location.notification_token_cleanup_failed type=%s user=%s error=%s",
+                                notification_type,
+                                redact_log_field("user_id", user_id),
+                                cleanup_exc,
+                            )
+                    elif exc is not None:
+                        logger.warning(
+                            "one.location.notification_send_failed type=%s user=%s error=%s",
+                            notification_type,
+                            redact_log_field("user_id", user_id),
+                            exc,
+                        )
+            except Exception as exc:
+                logger.warning(
+                    "one.location.notification_batch_failed type=%s user=%s count=%d error=%s",
+                    notification_type,
+                    redact_log_field("user_id", user_id),
+                    len(chunk),
+                    exc,
+                )
+
+    try:
+        _NOTIFICATION_EXECUTOR.submit(_deliver_batch)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "one.location.notification_submit_failed type=%s user=%s error=%s",
+            notification_type,
+            redact_log_field("user_id", user_id),
+            exc,
+        )
+        return False
+
+
 def _mask_phone(value: Any) -> str | None:
     digits = "".join(ch for ch in str(value or "") if ch.isdigit())
     if not digits:
@@ -599,9 +707,9 @@ def _hash_public_value(value: str) -> str:
 #
 # Rejected rather than clamped: silently shortening what was asked for is how
 # the client-side clamp hid this in the first place, and no shipped client can
-# reach this branch -- every public-link caller already clamps to two hours
+# reach this branch -- every public-link caller already clamps to three hours
 # before it posts.
-PUBLIC_INVITE_MAX_DURATION_HOURS = 2.0
+PUBLIC_INVITE_MAX_DURATION_HOURS = 3.0
 
 _PUBLIC_INVITE_TOKEN_DOMAIN = b"one-location-public-invite-token:v1:"
 _PUBLIC_INVITE_CODE_VERSION = "derived-v1"
@@ -816,13 +924,25 @@ _SHARE_LANE_MATCH_SQL = """
 
 
 def _share_lane_match_sql(alias: str = "", *, pin: bool = False) -> str:
-    """Keep live, one-time pin, and emergency replacement lanes independent."""
+    """Keep live, one-time, and emergency replacement lanes independent.
+
+    A one-time grant is a pin or any grant sent with share_mode 'static_pin'
+    (for example an arrival check-in). Sending one never ends or shortens a
+    live share with the same person, and a new live share leaves it alone.
+    """
     qualifier = f"{alias}." if alias else ""
-    pin_operator = "=" if pin else "<>"
-    return (
-        _SHARE_LANE_MATCH_SQL.format(alias=qualifier)
-        + f" AND COALESCE({qualifier}metadata->>'share_kind', '') {pin_operator} 'pin'"
+    one_time = (
+        f"(COALESCE({qualifier}metadata->>'share_kind', '') = 'pin'"
+        f" OR COALESCE({qualifier}metadata->>'share_mode', '') = 'static_pin')"
     )
+    return _SHARE_LANE_MATCH_SQL.format(alias=qualifier) + (
+        f" AND {one_time}" if pin else f" AND NOT {one_time}"
+    )
+
+
+def _is_one_time_grant(share_kind: str | None, share_mode: str | None) -> bool:
+    """Match the one-time lane of ``_share_lane_match_sql``."""
+    return share_kind == "pin" or str(share_mode or "").strip().lower() == "static_pin"
 
 
 def _scheduled_lane_match_sql(*, future_scheduled: bool, alias: str = "") -> str:
@@ -841,6 +961,21 @@ def _scheduled_lane_match_sql(*, future_scheduled: bool, alias: str = "") -> str
         f" AND ({qualifier}metadata->>'starts_at' IS NULL"
         f" OR ({qualifier}metadata->>'starts_at')::timestamptz <= NOW())"
     )
+
+
+def _replaced_revoked_event_metadata(
+    *, is_sos_lane: bool, new_grant_id: str = "", counterpart_label: str = ""
+) -> dict[str, str]:
+    """Feed metadata for a grant superseded by a same-lane replacement.
+
+    The SQL-only replace path fills the new grant id and label in-statement.
+    """
+    return {
+        "reason": "replaced",
+        "replaced_by_grant_id": new_grant_id,
+        "counterpart_label": counterpart_label,
+        "share_kind": "sos" if is_sos_lane else "standard",
+    }
 
 
 def _is_sos_lane(share_kind: str | None) -> bool:
@@ -1945,6 +2080,20 @@ class OneLocationAgentService:
             )
             if receipt is not None:
                 return receipt > 0
+            from hushh_mcp.services.omnichannel_notification_engine import (
+                background_push_disabled,
+                check_transactional_push_allowed_sync,
+            )
+
+            if background_push_disabled():
+                return False
+            if not check_transactional_push_allowed_sync(
+                user_id,
+                notification_type=notification_type,
+                data=safe_data,
+                show_alert=show_alert,
+            ):
+                return False
             registrations = get_db().execute_raw(
                 PUSH_SMS_DEVICES_FOR_USER_SQL, {"user_id": user_id}
             )
@@ -1972,7 +2121,7 @@ class OneLocationAgentService:
                     redact_log_field("user_id", user_id),
                 )
                 return False
-            submitted = False
+            batch_items: list[tuple[str, Any]] = []
             seen: set[str] = set()
             for row in rows:
                 token = str(row.get("token") or "").strip()
@@ -1992,15 +2141,13 @@ class OneLocationAgentService:
                     show_alert=show_alert,
                     sms_alarm_version=int(row.get("sms_alarm_version") or 0),
                 )
-                queued = _submit_notification_send(
-                    messaging=messaging,
-                    message=message,
-                    token=token,
-                    notification_type=notification_type,
-                    user_id=user_id,
-                )
-                submitted = submitted or queued
-            return submitted
+                batch_items.append((token, message))
+            return _submit_notification_batch(
+                messaging=messaging,
+                items=batch_items,
+                notification_type=notification_type,
+                user_id=user_id,
+            )
         except Exception as exc:
             logger.warning(
                 "one.location.notification_skipped type=%s user=%s error=%s",
@@ -2907,11 +3054,15 @@ class OneLocationAgentService:
                     """
                     SELECT user_id, agent_id, action, issued_at
                     FROM consent_audit
-                    WHERE user_id = :owner_user_id OR agent_id = :owner_user_id
+                    WHERE (user_id = :owner_user_id OR agent_id = :owner_user_id)
+                      AND action <> ALL(:receipt_actions)
                     ORDER BY issued_at DESC
                     LIMIT 100
                     """,
-                    {"owner_user_id": owner_user_id},
+                    {
+                        "owner_user_id": owner_user_id,
+                        "receipt_actions": sorted(OWNER_RECEIPT_ACTIONS),
+                    },
                 ),
                 (
                     "trusted_connections",
@@ -3443,6 +3594,13 @@ class OneLocationAgentService:
         }
         if safe_label:
             payload["ownerLabel"] = safe_label
+        if isinstance(metadata, dict):
+            link_label = str(metadata.get("link_label") or "").strip()
+            intended_audience = str(metadata.get("intended_audience") or "").strip()
+            if link_label:
+                payload["linkLabel"] = link_label
+            if intended_audience:
+                payload["intendedAudience"] = intended_audience
         # The owner's own link, handed back on every read.
         #
         # This branch is owner-only -- the `public` branch above is what a
@@ -3667,13 +3825,27 @@ class OneLocationAgentService:
             # The feed lists both lanes together, so an entry that does not say
             # which one ended reads as ambiguous next to a still-live share
             # with the same person.
-            revoked_via_sms = (
-                str((_loads_json(row.get("metadata")) or {}).get("share_kind") or "")
-                .strip()
-                .lower()
-                == "sos"
+            revoked_meta = _loads_json(row.get("metadata")) or {}
+            revoked_via_sms = str(revoked_meta.get("share_kind") or "").strip().lower() == "sos"
+            revoked_by_replacement = str(
+                revoked_meta.get("reason") or ""
+            ).strip().lower() == "replaced" or bool(
+                str(revoked_meta.get("replaced_by_grant_id") or "").strip()
             )
-            if revoked_via_sms:
+            if revoked_by_replacement:
+                if revoked_via_sms:
+                    title = (
+                        f"SMS share updated with {recipient_label}"
+                        if owner_user_id == user_id
+                        else f"{owner_label} updated SMS location sharing"
+                    )
+                else:
+                    title = (
+                        f"Location share updated with {recipient_label}"
+                        if owner_user_id == user_id
+                        else f"{owner_label} updated location sharing"
+                    )
+            elif revoked_via_sms:
                 title = (
                     f"SMS sharing stopped with {recipient_label}"
                     if owner_user_id == user_id
@@ -4797,6 +4969,14 @@ class OneLocationAgentService:
               LIMIT 1
             ) k ON TRUE
             WHERE a.user_id <> :owner_user_id
+              AND BTRIM(a.user_id) <> BTRIM(:owner_user_id)
+              AND NOT EXISTS (
+                SELECT 1
+                FROM actor_identity_cache owner_identity
+                WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
+                  AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                  AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email))
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM public.account_deletion_tombstones tombstone
                 WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -4953,6 +5133,14 @@ class OneLocationAgentService:
                 END) AS normalized_name
               FROM actor_identity_cache identity
               WHERE identity.user_id <> :owner_user_id
+                AND BTRIM(identity.user_id) <> BTRIM(:owner_user_id)
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_identity_cache owner_identity
+                  WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
+                    AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                    AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone
                   WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -5149,6 +5337,7 @@ class OneLocationAgentService:
         extended_network_user_ids: list[str] | None = None,
         include_recommendations: bool = True,
         advisor_service: str | None = None,
+        rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search existing Connect profiles before pagination.
 
@@ -5419,6 +5608,86 @@ class OneLocationAgentService:
                        OR (open_review.status = 'pending'
                            AND open_review.expires_at > clock_timestamp())))"""
 
+        is_broad_directory_search = (
+            target is None
+            and targets is None
+            and lookup_emails is None
+            and mutual_target_user_id is None
+            and network_user_ids is None
+            and extended_network_user_ids is None
+            and advisor_service is None
+        )
+        compact_alnum_needle = compact_search_alnum(raw_query)
+        is_empty_discovery = is_broad_directory_search and raw_query == ""
+        is_single_char_search = (
+            is_broad_directory_search and raw_query != "" and len(compact_alnum_needle) < 2
+        )
+        is_two_char_search = (
+            is_broad_directory_search and raw_query != "" and len(compact_alnum_needle) == 2
+        )
+        directory_rotation_seed = (
+            resolve_directory_rotation_seed(owner_user_id, rotation_seed)
+            if is_broad_directory_search
+            else ""
+        )
+
+        social_order_sql = (
+            "CASE WHEN a.has_direct_relationship = TRUE THEN 0 "
+            "WHEN a.social_mutual_count > 0 THEN 1 ELSE 2 END, "
+            "a.social_mutual_count DESC,"
+        )
+        specificity_order_sql = (
+            "GREATEST(LENGTH(REGEXP_REPLACE(LOWER(COALESCE(a.display_name, '')), "
+            "'[^[:alnum:]]+', '', 'g')), 1) ASC,"
+        )
+        priority_order_sql = (
+            "CASE WHEN a.user_id = ANY(CAST(:extended_network_user_ids AS TEXT[])) THEN 0 ELSE 1 END,"
+            if extended_network_user_ids is not None
+            else ""
+        )
+        post_tier_order_sql = ""
+        social_filter_sql = ""
+        exact_word_pattern: str | None = None
+        if is_broad_directory_search:
+            if is_empty_discovery:
+                priority_order_sql = social_order_sql
+            else:
+                post_tier_order_sql = f"{social_order_sql} {specificity_order_sql}"
+                if is_single_char_search:
+                    social_filter_sql = (
+                        "AND (a.has_direct_relationship = TRUE OR a.social_mutual_count > 0)"
+                    )
+                elif is_two_char_search:
+                    alnum_words = " ".join(
+                        "".join(ch if ch.isalnum() else " " for ch in raw_query).split()
+                    )
+                    escaped_exact_word = (
+                        (alnum_words or compact_alnum_needle)
+                        .replace("!", "!!")
+                        .replace("%", "!%")
+                        .replace("_", "!_")
+                    )
+                    exact_word_pattern = f"% {escaped_exact_word} %"
+                    priority_order_sql = (
+                        "CASE WHEN a.has_direct_relationship = TRUE "
+                        "OR a.social_mutual_count > 0 "
+                        "OR (' ' || LOWER(REGEXP_REPLACE(COALESCE(a.display_name, ''), "
+                        "'[^[:alnum:]]+', ' ', 'g')) || ' ') LIKE :exact_word_pattern ESCAPE '!' "
+                        "OR REGEXP_REPLACE(LOWER(COALESCE(a.display_name, '')), "
+                        "'[^[:alnum:]]+', '', 'g') = :compact_alnum_query "
+                        "THEN 0 ELSE 1 END,"
+                    )
+
+        secondary_order_override: dict[str, str] = {}
+        if service_aliases:
+            secondary_order_override = {
+                "secondary_order_sql": "MD5(a.user_id || :advisor_rotation_seed)"
+            }
+        elif is_broad_directory_search:
+            secondary_order_override = {
+                "secondary_order_sql": "MD5(a.user_id || :directory_rotation_seed)"
+            }
+
         directory_sql = build_directory_candidate_statement(
             usable_name=usable_name,
             separator_sql=_DIRECTORY_SEPARATOR_SQL,
@@ -5426,16 +5695,10 @@ class OneLocationAgentService:
             verified_email_clause=verified_email_clause,
             mutual_filter_clause=mutual_filter_clause,
             typed_name_sql=typed_name_sql,
-            priority_order_sql=(
-                "CASE WHEN a.user_id = ANY(CAST(:extended_network_user_ids AS TEXT[])) THEN 0 ELSE 1 END,"
-                if extended_network_user_ids is not None
-                else ""
-            ),
-            **(
-                {"secondary_order_sql": "MD5(a.user_id || :advisor_rotation_seed)"}
-                if service_aliases
-                else {}
-            ),
+            priority_order_sql=priority_order_sql,
+            post_tier_order_sql=post_tier_order_sql,
+            social_filter_sql=social_filter_sql,
+            **secondary_order_override,
         )
         params: dict[str, Any] = {
             "owner_user_id": owner_user_id,
@@ -5458,6 +5721,11 @@ class OneLocationAgentService:
             "fetch_limit": 100,
             "offset": 0,
         }
+        if is_broad_directory_search:
+            params["directory_rotation_seed"] = directory_rotation_seed
+            if exact_word_pattern is not None:
+                params["exact_word_pattern"] = exact_word_pattern
+                params["compact_alnum_query"] = compact_alnum_needle
         if lookup_emails is not None:
             params["verified_emails"] = lookup_emails
         if exclude_network_user_ids:
@@ -5509,7 +5777,14 @@ class OneLocationAgentService:
 
         eligible_rows: list[dict[str, Any]] = []
         seen_user_ids: set[str] = set()
-        required_count = offset + limit + 1
+        if not is_broad_directory_search:
+            required_count = offset + limit + 1
+        elif is_empty_discovery:
+            required_count = SUGGESTED_DIRECTORY_CAP
+        elif is_two_char_search:
+            required_count = SEARCH_DIRECTORY_CAP + 20
+        else:
+            required_count = SEARCH_DIRECTORY_CAP
         while len(eligible_rows) < required_count:
             check_deadline()
             rows = self._execute_many(directory_sql, params)
@@ -5521,10 +5796,18 @@ class OneLocationAgentService:
             check_deadline()
             for row in rows:
                 uid = str(row.get("user_id") or "")
+                exact_email_lookup = (
+                    typed_search
+                    and "@" in raw_query
+                    and bool(row.get("contact_listed"))
+                    and str(row.get("email") or "").strip().lower() == raw_query
+                )
                 if (
                     uid in active_user_ids
                     and uid not in seen_user_ids
-                    and label_from_identity_row(row, allow_email_handle=False)
+                    and (
+                        label_from_identity_row(row, allow_email_handle=False) or exact_email_lookup
+                    )
                     and match_rank(row) is not None
                 ):
                     seen_user_ids.add(uid)
@@ -5535,22 +5818,117 @@ class OneLocationAgentService:
         eligible_by_id = {str(row["user_id"]): row for row in fallback_rows}
         eligible_by_id.update({str(row["user_id"]): row for row in eligible_rows})
         eligible_rows = list(eligible_by_id.values())
-        extended_ids = set(extended_network_user_ids or [])
-        eligible_rows.sort(
-            key=lambda row: (
-                0 if extended_network_user_ids is None or row["user_id"] in extended_ids else 1,
-                cast(int, match_rank(row)),
-                hashlib.md5(
-                    (str(row["user_id"]) + str(params["advisor_rotation_seed"])).encode(),
-                    usedforsecurity=False,
-                ).hexdigest()
-                if service_aliases
-                else str(row["display_name"]).strip().lower(),
-                str(row["user_id"]),
+
+        def _row_social_rank(row: dict[str, Any]) -> tuple[int, int]:
+            has_direct = bool(row.get("has_direct_relationship"))
+            mutual_cnt = max(0, int(row.get("social_mutual_count") or 0))
+            tier = 0 if has_direct else 1 if mutual_cnt > 0 else 2
+            return (tier, -mutual_cnt)
+
+        if is_broad_directory_search:
+            if is_empty_discovery:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        *_row_social_rank(row),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                eligible_rows = eligible_rows[:SUGGESTED_DIRECTORY_CAP]
+                has_more = len(eligible_rows) > offset + limit
+                page_rows = eligible_rows[offset : offset + limit]
+            elif is_single_char_search:
+                eligible_rows = [
+                    row
+                    for row in eligible_rows
+                    if bool(row.get("has_direct_relationship"))
+                    or int(row.get("social_mutual_count") or 0) > 0
+                ]
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                page_rows = eligible_rows[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            elif is_two_char_search:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        0
+                        if is_exact_directory_name_or_word(row.get("display_name"), raw_query)
+                        else 1,
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                admitted_rows: list[dict[str, Any]] = []
+                stranger_prefix_count = 0
+                for row in eligible_rows:
+                    row_has_social = (
+                        bool(row.get("has_direct_relationship"))
+                        or int(row.get("social_mutual_count") or 0) > 0
+                    )
+                    row_is_exact = is_exact_directory_name_or_word(
+                        row.get("display_name"), raw_query
+                    )
+                    if row_has_social or row_is_exact:
+                        admitted_rows.append(row)
+                    elif stranger_prefix_count < TWO_CHAR_STRANGER_PREFIX_CAP:
+                        stranger_prefix_count += 1
+                        admitted_rows.append(row)
+                page_rows = admitted_rows[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            else:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                eligible_rows = eligible_rows[:SEARCH_DIRECTORY_CAP]
+                has_more = len(eligible_rows) > offset + limit
+                page_rows = eligible_rows[offset : offset + limit]
+        else:
+            extended_ids = set(extended_network_user_ids or [])
+            eligible_rows.sort(
+                key=lambda row: (
+                    0 if extended_network_user_ids is None or row["user_id"] in extended_ids else 1,
+                    cast(int, match_rank(row)),
+                    hashlib.md5(
+                        (str(row["user_id"]) + str(params["advisor_rotation_seed"])).encode(),
+                        usedforsecurity=False,
+                    ).hexdigest()
+                    if service_aliases
+                    else str(row["display_name"]).strip().lower(),
+                    str(row["user_id"]),
+                )
             )
-        )
-        has_more = len(eligible_rows) > offset + limit
-        page_rows = eligible_rows[offset : offset + limit]
+            has_more = len(eligible_rows) > offset + limit
+            page_rows = eligible_rows[offset : offset + limit]
         if lookup_emails is not None:
             # Exact emails stay inside this server-side Calendar read. They are
             # never added to Connect's public directory response.
@@ -6521,6 +6899,7 @@ class OneLocationAgentService:
         recipient_user_id: str,
         requested_circle_id: str | None,
         grant_params: dict[str, Any],
+        replaced_grant_ids_out: list[str] | None = None,
     ) -> dict[str, Any] | None:
         """Atomically authorize and replace a relationship-backed grant."""
         share_kind = ""
@@ -6576,19 +6955,21 @@ class OneLocationAgentService:
                         # below is a module-level constant of static SQL text and the
                         # lane itself is BOUND as `:is_sos_lane`; nothing
                         # caller-supplied reaches this statement.
-                        + _share_lane_match_sql()
+                        + _share_lane_match_sql(pin=bool(params.get("is_one_time")))
                         + _scheduled_lane_match_sql(
                             future_scheduled=bool(params.get("is_future_scheduled"))
                         )
-                        + " RETURNING expires_at"
+                        + " RETURNING id, expires_at"
                     ),
                     params,
                 )
+                replaced_rows = [dict(replaced) for replaced in replaced_shares.mappings().all()]
                 # Refusing rolls the lane replacement back in the same transaction.
                 # A timed rule cannot shorten an independently authorized longer share.
                 if params.get("auto_approve_until") is not None and any(
-                    expiry is None or expiry > params["expires_at"]
-                    for expiry in replaced_shares.scalars()
+                    replaced.get("expires_at") is None
+                    or replaced["expires_at"] > params["expires_at"]
+                    for replaced in replaced_rows
                 ):
                     raise OneLocationAgentError(
                         "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
@@ -6666,6 +7047,42 @@ class OneLocationAgentService:
                         ),
                     },
                 )
+                replaced_metadata_json = _json_param(
+                    _replaced_revoked_event_metadata(
+                        is_sos_lane=bool(params.get("is_sos_lane")),
+                        new_grant_id=str(row.get("id") or ""),
+                        counterpart_label=(
+                            str(params.get("recipient_display_name") or "").strip()
+                            or "A trusted person"
+                        ),
+                    )
+                )
+                for replaced in replaced_rows:
+                    replaced_id = str(replaced.get("id") or "")
+                    if not replaced_id:
+                        continue
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO one_location_events (
+                              owner_user_id, actor_user_id, recipient_user_id,
+                              grant_id, event_type, metadata, created_at
+                            )
+                            VALUES (
+                              :owner_user_id, :owner_user_id, :recipient_user_id,
+                              CAST(:grant_id AS UUID), 'location_share_revoked',
+                              CAST(:event_metadata_json AS JSONB), NOW()
+                            )
+                            """
+                        ),
+                        {
+                            **params,
+                            "grant_id": replaced_id,
+                            "event_metadata_json": replaced_metadata_json,
+                        },
+                    )
+                if replaced_grant_ids_out is not None and replaced_rows:
+                    replaced_grant_ids_out.extend(str(item["id"]) for item in replaced_rows)
                 return dict(row)
         except OneLocationAgentError:
             raise
@@ -6680,6 +7097,103 @@ class OneLocationAgentService:
                 "Could not create the location share.",
                 status_code=500,
             ) from exc
+
+    def _extended_trips_supported(self) -> bool:
+        # Resolve the same relation as the writer on this database connection.
+        # A missing, unvalidated, shadowed or different predicate stays closed.
+        try:
+            row = self._execute_one(
+                """SELECT COUNT(*) = 1 AND bool_and(
+                     c.conname = 'one_location_share_grants_duration_contract'
+                     AND c.convalidated AND NOT c.connoinherit
+                     AND pg_catalog.pg_get_constraintdef(c.oid) = :definition
+                   ) AS supported
+                   FROM pg_catalog.pg_constraint c
+                   JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
+                   JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid
+                     AND a.attname = 'duration_hours' AND a.attnum = ANY(c.conkey)
+                   WHERE c.conrelid = pg_catalog.to_regclass('one_location_share_grants')
+                     AND c.contype = 'c' AND r.relpersistence = 'p' AND r.relkind = 'r'""",
+                {"definition": _TRIP_CONSTRAINT},
+            )
+        except (DatabaseExecutionError, SQLAlchemyError):
+            return False
+        return bool(row and row.get("supported") is True)
+
+    def require_circle_trip_duration(
+        self,
+        hours: float | None,
+        *,
+        starts_at: datetime | None = None,
+        ends_at: datetime | None = None,
+        supported: Callable[[], bool] | None = None,
+    ) -> None:
+        # Compare exact timestamps before the display duration is rounded to
+        # hundredths of an hour. A scheduled start can itself be days away.
+        extended = (hours is not None and hours > MAX_LOCATION_SHARE_HOURS) or (
+            starts_at is not None
+            and ends_at is not None
+            and ends_at - starts_at > timedelta(hours=MAX_LOCATION_SHARE_HOURS)
+        )
+        if extended and not (supported or self._extended_trips_supported)():
+            raise OneLocationAgentError(
+                "LOCATION_CIRCLE_TRIP_UNAVAILABLE",
+                "Circle trips longer than 24 hours are unavailable. Choose 24 hours or less and review again.",
+                status_code=409,
+            )
+
+    def _resolve_grant_duration(
+        self,
+        *,
+        duration_hours: float | None,
+        duration_mode: str | None,
+        share_kind: str,
+        source_circle_id: str | None,
+        starts_at: datetime | None,
+        reviewed_expires_at: datetime | str | None,
+        now: datetime,
+    ) -> tuple[float | None, datetime | None, str, bool]:
+        """Resolve consent terms identically for scheduled and atomic grants."""
+        duration_anchor = starts_at if (starts_at is not None and starts_at > now) else now
+        trip_max = (
+            MAX_SCHEDULED_TRIP_SHARE_HOURS
+            if source_circle_id
+            and (starts_at is not None or (duration_hours or 0) > MAX_LOCATION_SHARE_HOURS)
+            else None
+        )
+        duration, expires_at, resolved_duration_mode = _resolve_share_duration(
+            duration_hours=duration_hours,
+            duration_mode=duration_mode,
+            share_kind=share_kind,
+            now=duration_anchor,
+            max_hours=trip_max,
+        )
+        reviewed_expires_dt = (
+            _parse_datetime(reviewed_expires_at, field_name="expiresAt")
+            if reviewed_expires_at is not None
+            else None
+        )
+        if resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE and source_circle_id:
+            self.require_circle_trip_duration(
+                duration_hours, starts_at=duration_anchor, ends_at=reviewed_expires_dt
+            )
+        if (
+            reviewed_expires_dt is not None
+            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
+        ):
+            if reviewed_expires_dt <= duration_anchor:
+                raise OneLocationAgentError(
+                    "LOCATION_GRANT_EXPIRED",
+                    "The reviewed location share end time has already passed.",
+                    status_code=409,
+                )
+            return duration, reviewed_expires_dt, resolved_duration_mode, True
+        return (
+            duration,
+            expires_at,
+            resolved_duration_mode,
+            duration_anchor > now and expires_at is not None,
+        )
 
     def create_grant(
         self,
@@ -6701,9 +7215,11 @@ class OneLocationAgentService:
         starts_at: datetime | str | None = None,
         task_label: str | None = None,
         calendar_event_id: str | None = None,
+        notify_without_location: bool = False,
         _key_writer_guarded: bool = False,
         _auto_approve_until: datetime | None = None,
         _reviewed_expires_at: datetime | str | None = None,
+        _replaced_grant_ids_out: list[str] | None = None,
     ) -> dict[str, Any]:
         if share_kind == "pin":
             raise OneLocationAgentError(
@@ -6731,6 +7247,7 @@ class OneLocationAgentService:
             )
 
             value_epoch = capture_value_epoch_sync(owner_user_id)
+            replaced_grant_ids: list[str] = []
             with self._key_bound_writer_guard(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
@@ -6753,9 +7270,11 @@ class OneLocationAgentService:
                     starts_at=starts_at,
                     task_label=task_label,
                     calendar_event_id=calendar_event_id,
+                    notify_without_location=notify_without_location,
                     _key_writer_guarded=True,
                     _reviewed_expires_at=_reviewed_expires_at,
-                    **({"_auto_approve_until": _auto_approve_until} if _auto_approve_until else {}),
+                    _replaced_grant_ids_out=replaced_grant_ids,
+                    _auto_approve_until=_auto_approve_until,
                 )
             if grant.get("id") and resolved_kind in {"share", "check_in", "pin", "sos"}:
                 self._after_location_commit(
@@ -6767,7 +7286,14 @@ class OneLocationAgentService:
                     )
                 )
 
-            if reason != "request_approved" and resolved_kind != "sos":
+            self._send_replaced_grant_revoked_notifications(
+                replaced_grant_ids=replaced_grant_ids,
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                new_grant_id=str(grant.get("id") or ""),
+                is_sos_lane=_is_sos_lane(resolved_kind),
+            )
+            if reason != "request_approved" and (resolved_kind != "sos" or notify_without_location):
                 self._send_location_share_created_notification(
                     grant=grant,
                     owner_user_id=owner_user_id,
@@ -6803,42 +7329,18 @@ class OneLocationAgentService:
             _parse_datetime(starts_at, field_name="startsAt") if starts_at is not None else None
         )
         now_utc = _utcnow()
-        duration_anchor = (
-            starts_at_dt if (starts_at_dt is not None and starts_at_dt > now_utc) else now_utc
-        )
         resolved_kind = share_kind or _classify_share_kind(reason)
-        trip_max = (
-            720.0
-            if source_circle_id and (starts_at_dt is not None or (duration_hours or 0) > 24.0)
-            else None
+        duration, expires_at, resolved_duration_mode, explicit_expiry_override = (
+            self._resolve_grant_duration(
+                duration_hours=duration_hours,
+                duration_mode=duration_mode,
+                share_kind=resolved_kind,
+                source_circle_id=source_circle_id,
+                starts_at=starts_at_dt,
+                reviewed_expires_at=_reviewed_expires_at,
+                now=now_utc,
+            )
         )
-        duration, expires_at, resolved_duration_mode = _resolve_share_duration(
-            duration_hours=duration_hours,
-            duration_mode=duration_mode,
-            share_kind=resolved_kind,
-            now=duration_anchor,
-            max_hours=trip_max,
-        )
-        explicit_expiry_override = False
-        reviewed_expires_dt = (
-            _parse_datetime(_reviewed_expires_at, field_name="expiresAt")
-            if _reviewed_expires_at is not None
-            else None
-        )
-        if (
-            reviewed_expires_dt is not None
-            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
-        ):
-            if reviewed_expires_dt <= duration_anchor:
-                raise OneLocationAgentError(
-                    "LOCATION_GRANT_EXPIRED",
-                    "The reviewed location share end time has already passed.",
-                    status_code=409,
-                )
-            expires_at = reviewed_expires_dt
-            explicit_expiry_override = True
-        elif starts_at_dt is not None and starts_at_dt > now_utc and expires_at is not None:
-            explicit_expiry_override = True
         if _auto_approve_until is not None:
             # The request duration was validated above. A rule ending in five
             # minutes may grant five minutes despite the normal 15-minute minimum.
@@ -6939,6 +7441,7 @@ class OneLocationAgentService:
             "recipient_key_id": key_id,
             "is_sos_lane": is_sos_lane,
             "is_future_scheduled": is_future_scheduled,
+            "is_one_time": _is_one_time_grant(resolved_kind, normalized_share_mode),
             "capability_scopes": _json_param(LOCATION_CAPABILITY_SCOPES),
             "duration_hours": duration,
             "expires_at": expires_at,
@@ -6959,12 +7462,14 @@ class OneLocationAgentService:
             "recipient_phone_number": recipient.get("phone_number"),
         }
         row: dict[str, Any] | None
+        replaced_ids: list[str] = []
         if enforce_connection:
             row = self._create_enforced_grant_row(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
                 requested_circle_id=source_circle_id,
                 grant_params=grant_params,
+                replaced_grant_ids_out=replaced_ids,
             )
         else:
             # Same two-lane replacement rule as the enforced path above: an
@@ -6973,7 +7478,7 @@ class OneLocationAgentService:
             # kind. This is the branch `approve_request` reaches (it calls
             # `create_grant` without `enforce_connection`), so approving a
             # plain access request must not tear down a live SOS share either.
-            self._execute_many(
+            replaced_rows = self._execute_many(
                 """
                 UPDATE one_location_share_grants
                 SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
@@ -6983,7 +7488,9 @@ class OneLocationAgentService:
                 # is a module-level constant of static SQL text and the lane itself is
                 # BOUND as `:is_sos_lane`; nothing caller-supplied reaches this
                 # statement.
-                + _share_lane_match_sql()
+                + _share_lane_match_sql(
+                    pin=_is_one_time_grant(resolved_kind, normalized_share_mode)
+                )
                 + _scheduled_lane_match_sql(future_scheduled=is_future_scheduled)
                 + """
                 RETURNING id
@@ -6994,6 +7501,7 @@ class OneLocationAgentService:
                     "is_sos_lane": is_sos_lane,
                 },
             )
+            replaced_ids = [str(item["id"]) for item in replaced_rows]
             row = self._execute_one(
                 """
                 INSERT INTO one_location_share_grants (
@@ -7069,19 +7577,16 @@ class OneLocationAgentService:
                 },
                 required=True,
             )
-        # Request approval has its own richer notification immediately after
-        # this call. Sending share-created as well produces two alerts for one
-        # user action. SMS waits until its first encrypted envelope is durably
-        # stored so a recipient is never told a location is available too early.
-        if not _key_writer_guarded and reason != "request_approved" and resolved_kind != "sos":
-            self._send_location_share_created_notification(
-                grant=created_grant,
+            self._insert_replaced_grant_revoked_events(
+                replaced_grant_ids=replaced_ids,
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
-                duration=_duration_metadata_value(duration),
-                reason=reason,
-                resolved_kind=resolved_kind,
+                counterpart_label=recipient_label,
+                new_grant_id=str(created_grant["id"]),
+                is_sos_lane=is_sos_lane,
             )
+        if _replaced_grant_ids_out is not None:
+            _replaced_grant_ids_out.extend(replaced_ids)
         return created_grant
 
     def create_grant_with_initial_envelope(
@@ -7148,47 +7653,18 @@ class OneLocationAgentService:
         starts_at_dt = (
             _parse_datetime(starts_at, field_name="startsAt") if starts_at is not None else None
         )
-        now_for_duration = _utcnow()
-        duration_anchor = (
-            starts_at_dt
-            if (starts_at_dt is not None and starts_at_dt > now_for_duration)
-            else now_for_duration
-        )
         resolved_kind = share_kind or _classify_share_kind(reason)
-        trip_max = (
-            720.0
-            if source_circle_id and (starts_at_dt is not None or (duration_hours or 0) > 24.0)
-            else None
+        duration, expires_at, resolved_duration_mode, explicit_expiry_override = (
+            self._resolve_grant_duration(
+                duration_hours=duration_hours,
+                duration_mode=duration_mode,
+                share_kind=resolved_kind,
+                source_circle_id=source_circle_id,
+                starts_at=starts_at_dt,
+                reviewed_expires_at=_reviewed_expires_at,
+                now=_utcnow(),
+            )
         )
-        duration, expires_at, resolved_duration_mode = _resolve_share_duration(
-            duration_hours=duration_hours,
-            duration_mode=duration_mode,
-            share_kind=resolved_kind,
-            now=duration_anchor,
-            max_hours=trip_max,
-        )
-        explicit_expiry_override = False
-        reviewed_expires_dt = (
-            _parse_datetime(_reviewed_expires_at, field_name="expiresAt")
-            if _reviewed_expires_at is not None
-            else None
-        )
-        if (
-            reviewed_expires_dt is not None
-            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
-        ):
-            if reviewed_expires_dt <= duration_anchor:
-                raise OneLocationAgentError(
-                    "LOCATION_GRANT_EXPIRED",
-                    "The reviewed location share end time has already passed.",
-                    status_code=409,
-                )
-            expires_at = reviewed_expires_dt
-            explicit_expiry_override = True
-        elif (
-            starts_at_dt is not None and starts_at_dt > now_for_duration and expires_at is not None
-        ):
-            explicit_expiry_override = True
         # Record which relationship authorized this share. When the caller names
         # a Circle it must be that Circle; otherwise a Circle-only peer still
         # gets its source Circle stamped, so revoking the Circle later revokes
@@ -7464,7 +7940,7 @@ class OneLocationAgentService:
             # is a module-level constant of static SQL text with a fixed alias
             # substituted, and the lane itself is BOUND as `:is_sos_lane`; nothing
             # caller-supplied reaches this statement.
-            + _share_lane_match_sql("g", pin=resolved_kind == "pin")
+            + _share_lane_match_sql("g", pin=_is_one_time_grant(resolved_kind, share_mode))
             + _scheduled_lane_match_sql(future_scheduled=False, alias="g")
             + """
                 AND EXISTS (SELECT 1 FROM eligible_recipient)
@@ -7543,6 +8019,24 @@ class OneLocationAgentService:
               CROSS JOIN eligible_recipient e
               RETURNING id
             ),
+            revoked_grant_events AS (
+              INSERT INTO one_location_events (
+                owner_user_id, actor_user_id, recipient_user_id, grant_id,
+                event_type, metadata, created_at
+              )
+              SELECT
+                g.owner_user_id, g.owner_user_id, g.recipient_user_id, r.id,
+                'location_share_revoked',
+                CAST(:replaced_event_metadata_json AS JSONB) || jsonb_build_object(
+                  'replaced_by_grant_id', g.id::TEXT,
+                  'counterpart_label', COALESCE(NULLIF(e.display_name, ''), 'A trusted person')
+                ),
+                NOW()
+              FROM revoked_grants r
+              CROSS JOIN completed_grant g
+              CROSS JOIN eligible_recipient e
+              RETURNING id
+            ),
             created_envelope_event AS (
               INSERT INTO one_location_events (
                 owner_user_id, actor_user_id, recipient_user_id, grant_id,
@@ -7588,7 +8082,11 @@ class OneLocationAgentService:
                 WHERE active_key.user_id = g.recipient_user_id
                   AND active_key.key_id = g.recipient_key_id
                   AND active_key.status = 'active'
-              ) AS recipient_key_active
+              ) AS recipient_key_active,
+              ARRAY(
+                SELECT r.id::TEXT FROM revoked_grants r
+                WHERE NOT g.idempotent_replay
+              ) AS replaced_grant_ids
             FROM selected_grant g
             JOIN selected_envelope e ON e.grant_id = g.id
             LEFT JOIN actor_identity_cache a ON a.user_id = g.recipient_user_id
@@ -7622,6 +8120,9 @@ class OneLocationAgentService:
                 # built independently of `create_grant`'s, so a missing bind
                 # here fails OPEN to the old kind-blind replacement.
                 "is_sos_lane": _is_sos_lane(resolved_kind),
+                "replaced_event_metadata_json": _json_param(
+                    _replaced_revoked_event_metadata(is_sos_lane=_is_sos_lane(resolved_kind))
+                ),
                 "envelope_metadata_json": envelope_fields["metadata_json"],
                 **{key: value for key, value in envelope_fields.items() if key != "metadata_json"},
             },
@@ -7731,6 +8232,13 @@ class OneLocationAgentService:
             )
         recipient_alerted: bool | None = None
         if not idempotent_replay:
+            self._send_replaced_grant_revoked_notifications(
+                replaced_grant_ids=row.get("replaced_grant_ids") or [],
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                new_grant_id=str(grant["id"]),
+                is_sos_lane=_is_sos_lane(resolved_kind),
+            )
             alerted = self._send_location_share_created_notification(
                 grant=grant,
                 owner_user_id=owner_user_id,
@@ -8896,6 +9404,8 @@ class OneLocationAgentService:
         owner_user_id: str,
         duration_hours: float,
         location_snapshot: dict[str, Any] | None = None,
+        link_label: str | None = None,
+        intended_audience: str | None = None,
         command_operation_id: str | None = None,
         command_binding: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -8930,6 +9440,8 @@ class OneLocationAgentService:
                     owner_user_id=owner_user_id,
                     duration_hours=duration_hours,
                     location_snapshot=location_snapshot,
+                    link_label=link_label,
+                    intended_audience=intended_audience,
                 ),
             )
         except ActionDirectiveAuthorityError as exc:
@@ -8963,11 +9475,23 @@ class OneLocationAgentService:
         owner_user_id: str,
         duration_hours: float,
         location_snapshot: dict[str, Any] | None = None,
+        link_label: str | None = None,
+        intended_audience: str | None = None,
     ) -> dict[str, Any]:
         if not owner_user_id:
             raise OneLocationAgentError(
                 "LOCATION_AUTH_REQUIRED", "A user is required.", status_code=401
             )
+        cleaned_link_label = (
+            " ".join(str(link_label).split())[:80]
+            if link_label and str(link_label).strip()
+            else None
+        )
+        cleaned_intended_audience = (
+            " ".join(str(intended_audience).split())[:120]
+            if intended_audience and str(intended_audience).strip()
+            else None
+        )
         try:
             duration = normalize_duration_hours(duration_hours)
         except ValueError as exc:
@@ -8979,7 +9503,7 @@ class OneLocationAgentService:
         if duration > PUBLIC_INVITE_MAX_DURATION_HOURS:
             raise OneLocationAgentError(
                 "LOCATION_DURATION_INVALID",
-                "A public location link can stay live for at most 2 hours.",
+                "A public location link can stay live for at most 3 hours.",
                 status_code=422,
             )
         # Validated before either branch below: a malformed snapshot is a 422
@@ -9068,6 +9592,10 @@ class OneLocationAgentService:
                     refreshed_metadata["publicLocation"] = public_location
                 if owner_safe_label:
                     refreshed_metadata["owner_safe_label"] = owner_safe_label
+                if cleaned_link_label:
+                    refreshed_metadata["link_label"] = cleaned_link_label
+                if cleaned_intended_audience:
+                    refreshed_metadata["intended_audience"] = cleaned_intended_audience
                 refreshed = self._execute_one(
                     """
                     UPDATE one_location_public_invites
@@ -9148,6 +9676,10 @@ class OneLocationAgentService:
         # reads `metadata.owner_safe_label` and nothing ever wrote it.
         if owner_safe_label:
             metadata["owner_safe_label"] = owner_safe_label
+        if cleaned_link_label:
+            metadata["link_label"] = cleaned_link_label
+        if cleaned_intended_audience:
+            metadata["intended_audience"] = cleaned_intended_audience
         # `expires_at` is computed by the database, from the same clock every
         # read of this row is compared against. Stamping it from the app host
         # instead put the start of the window on one clock and the end of it on
@@ -9682,6 +10214,18 @@ class OneLocationAgentService:
             {"owner_user_id": owner_user_id, "invite_id": invite_id},
         )
         if not row:
+            existing = self._execute_one(
+                """
+                SELECT *
+                FROM one_location_public_invites
+                WHERE id = CAST(:invite_id AS UUID)
+                  AND owner_user_id = :owner_user_id
+                  AND status = 'revoked'
+                """,
+                {"owner_user_id": owner_user_id, "invite_id": invite_id},
+            )
+            if existing:
+                return self._public_invite_payload(existing) or {}
             raise OneLocationAgentError(
                 "LOCATION_PUBLIC_INVITE_NOT_FOUND",
                 "Active public request link was not found.",
@@ -10125,7 +10669,11 @@ class OneLocationAgentService:
                     FROM one_location_share_grants g
                     LEFT JOIN actor_identity_cache r ON r.user_id = g.recipient_user_id
                     WHERE g.owner_user_id = :user_id
-                    ORDER BY g.created_at DESC
+                    ORDER BY (
+                      g.status = 'active'
+                      AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
+                    ) DESC,
+                    g.created_at DESC
                     LIMIT :source_limit
                     """,
                 {"user_id": user_id, "source_limit": None if require_complete else 50},
@@ -10847,6 +11395,85 @@ class OneLocationAgentService:
             {"recipient_user_id": recipient_user_id, "grant_ids": requested},
         )
         return sorted(str(row["id"]) for row in rows)
+
+    def _insert_replaced_grant_revoked_events(
+        self,
+        *,
+        replaced_grant_ids: list[str],
+        owner_user_id: str,
+        recipient_user_id: str,
+        counterpart_label: str,
+        new_grant_id: str,
+        is_sos_lane: bool,
+    ) -> None:
+        metadata = _replaced_revoked_event_metadata(
+            is_sos_lane=is_sos_lane,
+            new_grant_id=new_grant_id,
+            counterpart_label=counterpart_label,
+        )
+        for replaced_id in replaced_grant_ids:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                grant_id=replaced_id,
+                event_type="location_share_revoked",
+                metadata=metadata,
+                required=True,
+            )
+
+    def _send_replaced_grant_revoked_notifications(
+        self,
+        *,
+        replaced_grant_ids: list[str],
+        owner_user_id: str,
+        recipient_user_id: str,
+        new_grant_id: str,
+        is_sos_lane: bool,
+        _notification_outbox: list[_MetadataNotification] | None = None,
+    ) -> None:
+        """Silently retire superseded grants on the recipient's devices.
+
+        The new grant's own share or approval push is the one visible alert;
+        a second alert for the same tap reads as two things happening. The
+        grant is already committed, so a failure here must not skip that push.
+        """
+        if not replaced_grant_ids:
+            return
+        try:
+            share_kind = "sos" if is_sos_lane else "standard"
+            noun = "SMS location share" if is_sos_lane else "location share"
+            owner_label = _identity_notification_label(self._identity_row(owner_user_id))
+            for replaced_id in replaced_grant_ids:
+                notification = _MetadataNotification(
+                    user_id=recipient_user_id,
+                    notification_type="location_share_revoked",
+                    title=f"{noun[0].upper()}{noun[1:]} updated",
+                    body=f"{owner_label} updated their {noun} with you.",
+                    notification_tag=f"one-location-revoked:{replaced_id}",
+                    request_url=_one_location_url(grantId=replaced_id, section="shared"),
+                    data={
+                        "grant_id": replaced_id,
+                        "owner_user_id": owner_user_id,
+                        "owner_display_label": owner_label,
+                        "recipient_user_id": recipient_user_id,
+                        "share_kind": share_kind,
+                        "reason": "replaced",
+                        "replaced_by_grant_id": new_grant_id or None,
+                        "sync_only": "true",
+                    },
+                    show_alert=False,
+                )
+                if _notification_outbox is None:
+                    self._send_metadata_notification(**notification)
+                else:
+                    _notification_outbox.append(notification)
+        except Exception as exc:
+            logger.warning(
+                "one.location.replaced_revoke_notify_failed grant=%s error=%s",
+                redact_log_value(new_grant_id),
+                redact_log_value(str(exc)),
+            )
 
     def revoke_grant(self, *, owner_user_id: str, grant_id: str) -> dict[str, Any]:
         with self._event_bound_writer():
@@ -12052,6 +12679,7 @@ class OneLocationAgentService:
         bound_circle_id = _reviewed_circle_id or request_binding.get("circleId")
         if request_binding and expected_request_revision is None:
             expected_request_revision = initial_revision
+        replaced_grant_ids: list[str] = []
         with self._key_bound_writer_guard(
             owner_user_id=owner_user_id,
             recipient_user_id=expected_requester_user_id,
@@ -12532,6 +13160,7 @@ class OneLocationAgentService:
                         else {}
                     ),
                     _key_writer_guarded=True,
+                    _replaced_grant_ids_out=replaced_grant_ids,
                 )
             )
             if _reviewed_extension is not None and precision:
@@ -12684,6 +13313,14 @@ class OneLocationAgentService:
             approved_body = f"{owner_label} shared their live location with you {granted_label}."
         else:
             approved_body = f"{owner_label} approved your location request."
+        self._send_replaced_grant_revoked_notifications(
+            replaced_grant_ids=replaced_grant_ids,
+            owner_user_id=owner_user_id,
+            recipient_user_id=requester_user_id,
+            new_grant_id=str(grant.get("id") or ""),
+            is_sos_lane=_is_sos_lane(str(grant.get("shareKind") or "")),
+            _notification_outbox=_notification_outbox,
+        )
         notification = _MetadataNotification(
             user_id=requester_user_id,
             notification_type="location_access_approved",
@@ -13287,6 +13924,7 @@ class OneLocationAgentService:
         owner_user_id: str,
         include_sos: bool = False,
         include_public_links: bool = True,
+        include_nearby_check_in: bool = False,
     ) -> dict[str, Any]:
         """Immediately revoke all active outgoing shares (US-022 instant stop / US-034 Home arrival)."""
         lane_filter = "" if include_sos else _SHARE_LANE_MATCH_SQL.format(alias="")
@@ -13300,11 +13938,36 @@ class OneLocationAgentService:
             WHERE owner_user_id = :owner_user_id
               AND status = 'active'
               {lane_filter}
-            RETURNING id, recipient_user_id
+            RETURNING id, recipient_user_id, metadata
             """,  # nosec B608 - static lane filter fragment with bound :is_sos_lane
             query_params,
         )
         revoked_ids = [str(r["id"]) for r in rows if r.get("id")]
+        revoked_recipient_ids: list[str] = []
+        revoked_sos_recipient_ids: list[str] = []
+        for r in rows:
+            uid = str(r.get("recipient_user_id") or "")
+            if not uid:
+                continue
+            if uid not in revoked_recipient_ids:
+                revoked_recipient_ids.append(uid)
+            meta = _loads_json(r.get("metadata"))
+            meta_dict = meta if isinstance(meta, dict) else {}
+            is_sos_row = str(meta_dict.get("share_kind") or "") == "sos" or str(
+                meta_dict.get("reason") or ""
+            ) in {"sos", "sos_panic", "emergency_override"}
+            if is_sos_row and uid not in revoked_sos_recipient_ids:
+                revoked_sos_recipient_ids.append(uid)
+        revoked_recipient_names = self._resolve_recipient_display_names(revoked_recipient_ids)
+        revoked_sos_recipient_names = self._resolve_recipient_display_names(
+            revoked_sos_recipient_ids
+        )
+        if include_sos and revoked_sos_recipient_ids:
+            self._notify_sos_safe_stopped(
+                owner_user_id=owner_user_id,
+                recipient_ids=revoked_sos_recipient_ids,
+                stopped_count=len(revoked_sos_recipient_ids),
+            )
         revoked_links: list[str] = []
         if include_public_links:
             link_rows = self._execute_many(
@@ -13321,7 +13984,25 @@ class OneLocationAgentService:
                 {"owner_user_id": owner_user_id},
             )
             revoked_links = [str(r["id"]) for r in link_rows if r.get("id")]
-        if revoked_ids or revoked_links:
+        checked_out_place: str | None = None
+        if include_nearby_check_in:
+            try:
+                from hushh_mcp.services.one_location_nearby_presence_service import (
+                    OneLocationNearbyPresenceService,
+                )
+
+                nearby_svc = OneLocationNearbyPresenceService()
+                nearby_state = nearby_svc.get_state(user_id=owner_user_id)
+                presence = nearby_state.get("presence") if isinstance(nearby_state, dict) else None
+                if isinstance(presence, dict) and presence.get("status") == "active":
+                    checked_out_place = (
+                        str(presence.get("placeLabel") or "Nearby check-in").strip()
+                        or "Nearby check-in"
+                    )
+                    nearby_svc.checkout(user_id=owner_user_id)
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.revoke_all.nearby_checkout_failed")
+        if revoked_ids or revoked_links or checked_out_place:
             try:
                 self._insert_event(
                     owner_user_id=owner_user_id,
@@ -13331,6 +14012,7 @@ class OneLocationAgentService:
                         "reason": "stop_all_chat",
                         "revoked_grant_count": len(revoked_ids),
                         "revoked_link_count": len(revoked_links),
+                        "checked_out_nearby": bool(checked_out_place),
                     },
                     required=False,
                 )
@@ -13340,7 +14022,93 @@ class OneLocationAgentService:
             "revokedCount": len(revoked_ids),
             "revokedGrantIds": revoked_ids,
             "revokedLinkIds": revoked_links,
+            "revokedRecipientNames": revoked_recipient_names,
+            "revokedSosRecipientNames": revoked_sos_recipient_names,
+            "checkedOutPlace": checked_out_place,
         }
+
+    def _resolve_recipient_display_names(self, recipient_ids: list[str]) -> list[str]:
+        if not recipient_ids:
+            return []
+        names: list[str] = []
+        seen: set[str] = set()
+        for uid in recipient_ids:
+            label = ""
+            try:
+                row = self._identity_row(uid)
+                if isinstance(row, dict):
+                    label = str(row.get("display_name") or row.get("email") or "").strip()
+            except Exception:  # noqa: BLE001
+                label = ""
+            if label and label not in seen:
+                seen.add(label)
+                names.append(label)
+        return names
+
+    def _notify_sos_safe_stopped(
+        self,
+        *,
+        owner_user_id: str,
+        recipient_ids: list[str],
+        stopped_count: int,
+    ) -> tuple[int, int]:
+        owner_label = "Someone"
+        if recipient_ids:
+            try:
+                owner_label = _identity_notification_label(self._identity_row(owner_user_id))
+            except Exception:  # noqa: BLE001
+                owner_label = "Someone"
+        notified_count = 0
+        push_queued_count = 0
+        for recipient_uid in recipient_ids:
+            event_tag = f"one-location-sos-stopped:{owner_user_id}:{recipient_uid}"
+            event_data: dict[str, str | None] = {
+                "owner_user_id": owner_user_id,
+                "owner_display_label": owner_label,
+                "share_kind": "sos",
+                "status": "sos_stopped",
+                "stopped_grant_count": str(stopped_count),
+            }
+            sse_sent = False
+            try:
+                from api.consent_listener import publish_user_state_event_threadsafe
+
+                publish_user_state_event_threadsafe(
+                    recipient_uid,
+                    {
+                        "type": "location_sos_safe_stopped",
+                        "user_id": recipient_uid,
+                        "title": "Save My Soul ended",
+                        "body": f"{owner_label} ended their Save My Soul alert.",
+                        "request_url": _one_location_url(section="shared"),
+                        "deep_link": "/one/location",
+                        "notification_tag": event_tag,
+                        "notification_category": "ONE_LOCATION",
+                        **{k: v for k, v in event_data.items() if v is not None},
+                    },
+                )
+                sse_sent = True
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.sos.safe_stop_sse_failed")
+            push_queued = False
+            try:
+                push_queued = self._send_metadata_notification(
+                    user_id=recipient_uid,
+                    notification_type="location_sos_safe_stopped",
+                    title="Save My Soul ended",
+                    body=f"{owner_label} ended their Save My Soul alert.",
+                    notification_tag=event_tag,
+                    request_url=_one_location_url(section="shared"),
+                    data=event_data,
+                    show_alert=True,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.sos.safe_stop_push_failed")
+            if push_queued:
+                push_queued_count += 1
+            if sse_sent or push_queued:
+                notified_count += 1
+        return notified_count, push_queued_count
 
     def start_emergency_override(
         self,
@@ -13481,12 +14249,12 @@ class OneLocationAgentService:
               g.revoked_at,
               g.metadata,
               COALESCE(
-                NULLIF(TRIM(ap.display_name), ''),
-                NULLIF(TRIM(ap.email), ''),
+                NULLIF(TRIM(aic.display_name), ''),
+                NULLIF(TRIM(aic.email), ''),
                 'Connection'
               ) AS recipient_label
             FROM one_location_share_grants g
-            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            LEFT JOIN actor_identity_cache aic ON aic.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
               AND g.created_at >= :cutoff
             ORDER BY g.created_at DESC
@@ -13598,6 +14366,8 @@ class OneLocationAgentService:
         circles_raw = circle_svc.list_circles(user_id=owner_user_id)
         circles: list[dict[str, Any]] = []
         member_circles: dict[str, list[str]] = {}
+        circle_ids: list[str] = []
+        circle_name_by_id: dict[str, str] = {}
         for c in circles_raw:
             cname = str(c.get("name") or "").strip()
             cid = str(c.get("id") or "").strip()
@@ -13610,15 +14380,54 @@ class OneLocationAgentService:
                     "kind": str(c.get("kind") or "custom"),
                 }
             )
-            if cid and hasattr(circle_svc, "list_circle_members"):
-                try:
-                    members = circle_svc.list_circle_members(user_id=owner_user_id, circle_id=cid)
-                    for m in members or []:
-                        muid = str(m.get("userId") or m.get("user_id") or "").strip()
-                        if muid:
-                            member_circles.setdefault(muid, []).append(cname)
-                except Exception:  # noqa: BLE001
-                    pass
+            if cid:
+                circle_ids.append(cid)
+                circle_name_by_id[cid] = cname
+        if circle_ids:
+            try:
+                membership_rows = self._execute_many(
+                    """
+                    SELECT
+                      CAST(m.circle_id AS TEXT) AS circle_id,
+                      m.user_id
+                    FROM one_location_circle_memberships m
+                    JOIN one_location_circles c ON c.id = m.circle_id
+                    WHERE m.circle_id = ANY(CAST(:circle_ids AS UUID[]))
+                      AND m.status = 'active'
+                      AND c.status = 'active'
+                      AND m.user_id <> :owner_user_id
+                    """,
+                    {"circle_ids": circle_ids, "owner_user_id": owner_user_id},
+                )
+                for row in membership_rows or []:
+                    muid = str(row.get("user_id") or "").strip()
+                    matched_cname = circle_name_by_id.get(str(row.get("circle_id") or "").strip())
+                    if muid and matched_cname:
+                        names = member_circles.setdefault(muid, [])
+                        if matched_cname not in names:
+                            names.append(matched_cname)
+            except Exception:  # noqa: BLE001 - fallback for unit stubs without raw SQL table
+                for fallback_cid, fallback_cname in circle_name_by_id.items():
+                    try:
+                        if hasattr(circle_svc, "list_circle_members"):
+                            members = circle_svc.list_circle_members(
+                                user_id=owner_user_id, circle_id=fallback_cid
+                            )
+                        elif hasattr(circle_svc, "get_circle"):
+                            detail = circle_svc.get_circle(
+                                user_id=owner_user_id, circle_id=fallback_cid
+                            )
+                            members = (detail or {}).get("members") or []
+                        else:
+                            members = []
+                        for m in members or []:
+                            muid = str(m.get("userId") or m.get("user_id") or "").strip()
+                            if muid and muid != owner_user_id:
+                                names = member_circles.setdefault(muid, [])
+                                if fallback_cname not in names:
+                                    names.append(fallback_cname)
+                    except Exception:  # noqa: BLE001
+                        pass
         people: list[dict[str, Any]] = []
         for item in recipients:
             uid = str(item.get("userId") or "")
@@ -13664,62 +14473,12 @@ class OneLocationAgentService:
         recipient_ids = sorted(
             {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
         )
-        owner_label = "Someone"
-        if recipient_ids:
-            try:
-                owner_label = _identity_notification_label(self._identity_row(owner_user_id))
-            except Exception:  # noqa: BLE001
-                owner_label = "Someone"
-        notified_count = 0
-        push_queued_count = 0
-        for recipient_uid in recipient_ids:
-            event_tag = f"one-location-sos-stopped:{owner_user_id}:{recipient_uid}"
-            event_data: dict[str, str | None] = {
-                "owner_user_id": owner_user_id,
-                "owner_display_label": owner_label,
-                "share_kind": "sos",
-                "status": "sos_stopped",
-                "stopped_grant_count": str(len(stopped_ids)),
-            }
-            sse_sent = False
-            try:
-                from api.consent_listener import publish_user_state_event_threadsafe
-
-                publish_user_state_event_threadsafe(
-                    recipient_uid,
-                    {
-                        "type": "location_sos_safe_stopped",
-                        "user_id": recipient_uid,
-                        "title": "Save My Soul ended",
-                        "body": f"{owner_label} ended their Save My Soul alert.",
-                        "request_url": _one_location_url(section="shared"),
-                        "deep_link": "/one/location",
-                        "notification_tag": event_tag,
-                        "notification_category": "ONE_LOCATION",
-                        **{k: v for k, v in event_data.items() if v is not None},
-                    },
-                )
-                sse_sent = True
-            except Exception:  # noqa: BLE001
-                logger.warning("one_location.sos.safe_stop_sse_failed")
-            push_queued = False
-            try:
-                push_queued = self._send_metadata_notification(
-                    user_id=recipient_uid,
-                    notification_type="location_sos_safe_stopped",
-                    title="Save My Soul ended",
-                    body=f"{owner_label} ended their Save My Soul alert.",
-                    notification_tag=event_tag,
-                    request_url=_one_location_url(section="shared"),
-                    data=event_data,
-                    show_alert=True,
-                )
-            except Exception:  # noqa: BLE001
-                logger.warning("one_location.sos.safe_stop_push_failed")
-            if push_queued:
-                push_queued_count += 1
-            if sse_sent or push_queued:
-                notified_count += 1
+        notified_recipient_names = self._resolve_recipient_display_names(recipient_ids)
+        notified_count, push_queued_count = self._notify_sos_safe_stopped(
+            owner_user_id=owner_user_id,
+            recipient_ids=recipient_ids,
+            stopped_count=len(stopped_ids),
+        )
         try:
             self._insert_event(
                 owner_user_id=owner_user_id,
@@ -13739,6 +14498,7 @@ class OneLocationAgentService:
             "revokedCount": len(stopped_ids),
             "revokedGrantIds": stopped_ids,
             "notifiedRecipients": notified_count,
+            "notifiedRecipientNames": notified_recipient_names,
             "pushQueuedRecipients": push_queued_count,
         }
 
@@ -13751,20 +14511,21 @@ class OneLocationAgentService:
         settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
         priority_ids = list(settings.sos_priority_user_ids or ())
         sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
+        sms_id_set = set(sms_ids)
         recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
         by_id = {str(item.get("userId") or ""): item for item in recipients if item.get("userId")}
         ordered_names: list[str] = []
         seen: set[str] = set()
+        # Match real Save My Soul eligibility: only configured emergency contacts
+        # (ordered by priority first, then remaining emergency contacts) with a
+        # registered Location encryption key receive an SOS alert.
         for uid in (*priority_ids, *sms_ids):
+            if uid not in sms_id_set or uid in seen:
+                continue
             rec = by_id.get(uid)
-            if rec and uid not in seen:
+            if rec and rec.get("keyId") and rec.get("canReceiveLocation", True) is not False:
                 seen.add(uid)
                 ordered_names.append(str(rec.get("displayName") or "Emergency contact"))
-        for rec in recipients:
-            uid = str(rec.get("userId") or "")
-            if uid and uid not in seen and rec.get("keyId"):
-                seen.add(uid)
-                ordered_names.append(str(rec.get("displayName") or "Connection"))
             if len(ordered_names) >= 25:
                 break
         try:
@@ -13774,6 +14535,7 @@ class OneLocationAgentService:
                 event_type="location_sos_tested",
                 metadata={
                     "ready_contact_count": len(ordered_names),
+                    "configured_sms_contact_count": len(sms_ids),
                     "location_sent": False,
                     "contacts_alerted": False,
                 },
@@ -13781,16 +14543,28 @@ class OneLocationAgentService:
             )
         except Exception:  # noqa: BLE001
             logger.warning("one_location.sos.test_audit_failed")
-        summary = (
-            f"Save My Soul test done: no location sent, contacts not alerted. "
-            f"{len(ordered_names)} verified contact{'s' if len(ordered_names) != 1 else ''} ready."
-        )
+        if ordered_names:
+            summary = (
+                f"SMS alert test done: no location sent, contacts not alerted. "
+                f"{len(ordered_names)} emergency contact{'s' if len(ordered_names) != 1 else ''} ready."
+            )
+        elif sms_ids:
+            summary = (
+                "SMS alert test done: no location sent, contacts not alerted. "
+                "Your emergency contacts are not yet ready to receive encrypted Location alerts."
+            )
+        else:
+            summary = (
+                "SMS alert test done: no location sent, contacts not alerted. "
+                "No emergency contacts configured yet — add at least one emergency contact before sending an alert."
+            )
         return {
             "status": "test_passed",
             "dryRun": True,
             "locationSent": False,
             "contactsAlerted": False,
             "recipientCount": len(ordered_names),
+            "emergencyContactCount": len(sms_ids),
             "orderedContacts": ordered_names[:10],
             "sharingEnabled": settings.sharing_state == "on",
             "osPermissionReported": settings.os_permission_reported,
@@ -13813,16 +14587,18 @@ class OneLocationAgentService:
             """
             SELECT
               g.id,
+              g.status,
               g.created_at,
+              g.expires_at,
               g.task_label,
               g.metadata,
               COALESCE(
-                NULLIF(TRIM(ap.display_name), ''),
-                NULLIF(TRIM(ap.email), ''),
+                NULLIF(TRIM(aic.display_name), ''),
+                NULLIF(TRIM(aic.email), ''),
                 'Connection'
               ) AS recipient_label
             FROM one_location_share_grants g
-            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            LEFT JOIN actor_identity_cache aic ON aic.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
               AND g.created_at >= :cutoff
               AND (
@@ -13836,8 +14612,10 @@ class OneLocationAgentService:
             """,
             {"owner_user_id": owner_user_id, "cutoff": cutoff, "limit": bounded_limit},
         )
+        now = _utcnow()
         by_place: dict[str, int] = {}
         entries: list[dict[str, Any]] = []
+        active_private_check_ins: list[dict[str, Any]] = []
         for row in rows:
             raw_meta = _loads_json(row.get("metadata"))
             meta = raw_meta if isinstance(raw_meta, dict) else {}
@@ -13845,16 +14623,121 @@ class OneLocationAgentService:
                 str(row.get("task_label") or meta.get("place_label") or "Check-in").strip()
                 or "Check-in"
             )
+            recipient_label = str(row.get("recipient_label") or "Connection")
+            row_status = str(row.get("status") or "")
+            expires_raw = row.get("expires_at")
+            is_live_private = False
+            remaining_private_minutes: int | None = None
+            if row_status == "active":
+                if expires_raw is None:
+                    is_live_private = True
+                else:
+                    try:
+                        exp_dt = _parse_datetime(expires_raw, field_name="expiresAt")
+                        secs = int((exp_dt - now).total_seconds())
+                        if secs > 0:
+                            is_live_private = True
+                            remaining_private_minutes = max(1, (secs + 59) // 60)
+                    except Exception:  # noqa: BLE001
+                        is_live_private = False
             by_place[place] = by_place.get(place, 0) + 1
-            entries.append(
-                {
-                    "place": place,
-                    "recipientLabel": str(row.get("recipient_label") or "Connection"),
-                    "createdAt": _iso(row.get("created_at")),
-                }
+            entry_payload: dict[str, Any] = {
+                "place": place,
+                "recipientLabel": recipient_label,
+                "createdAt": _iso(row.get("created_at")),
+                "kind": "private",
+            }
+            if is_live_private:
+                entry_payload["status"] = "active"
+                active_private_check_ins.append(
+                    {
+                        "place": place[:120],
+                        "recipientLabel": recipient_label,
+                        "checkedInAt": _iso(row.get("created_at")),
+                        "expiresAt": _iso(expires_raw),
+                        "remainingMinutes": remaining_private_minutes,
+                        "kind": "private",
+                    }
+                )
+            entries.append(entry_payload)
+        active_check_in: dict[str, Any] | None = None
+        try:
+            from hushh_mcp.services.one_location_nearby_presence_service import (
+                OneLocationNearbyPresenceService,
             )
+
+            nearby_state = OneLocationNearbyPresenceService().get_state(user_id=owner_user_id)
+            presence = nearby_state.get("presence") if isinstance(nearby_state, dict) else None
+            if isinstance(presence, dict) and presence.get("status") == "active":
+                place = str(presence.get("placeLabel") or "Nearby venue").strip() or "Nearby venue"
+                checked_in_at = presence.get("checkedInAt")
+                expires_at = presence.get("expiresAt")
+                remaining_minutes: int | None = None
+                is_expired = False
+                if isinstance(expires_at, str) and expires_at.strip():
+                    try:
+                        exp_dt = datetime.fromisoformat(expires_at.strip().replace("Z", "+00:00"))
+                        if exp_dt.tzinfo is None:
+                            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                        secs = int((exp_dt - _utcnow()).total_seconds())
+                        if secs <= 0:
+                            is_expired = True
+                        else:
+                            remaining_minutes = max(1, (secs + 59) // 60)
+                    except ValueError:
+                        remaining_minutes = None
+                if not is_expired:
+                    active_check_in = {
+                        "active": True,
+                        "place": place[:120],
+                        "checkedInAt": str(checked_in_at) if checked_in_at else None,
+                        "expiresAt": str(expires_at) if expires_at else None,
+                        "remainingMinutes": remaining_minutes,
+                        "kind": "nearby",
+                    }
+                    by_place[place] = by_place.get(place, 0) + 1
+                    entries.insert(
+                        0,
+                        {
+                            "place": place[:120],
+                            "recipientLabel": "Nearby check-in",
+                            "createdAt": str(checked_in_at) if checked_in_at else None,
+                            "kind": "nearby",
+                            "status": "active",
+                        },
+                    )
+        except Exception:  # noqa: BLE001 - nearby check-in lookup is additive and fault-isolated
+            logger.debug("location.checkin_history.nearby_lookup_skipped", exc_info=False)
+        if active_check_in is None and active_private_check_ins:
+            latest_private = active_private_check_ins[0]
+            private_recipients = list(
+                dict.fromkeys(
+                    item["recipientLabel"]
+                    for item in active_private_check_ins
+                    if item.get("recipientLabel")
+                )
+            )
+            base_place = str(latest_private["place"] or "Check-in").strip() or "Check-in"
+            if private_recipients:
+                shown = ", ".join(private_recipients[:5])
+                extra = len(private_recipients) - 5
+                suffix = f" +{extra} more" if extra > 0 else ""
+                place_summary = f"{base_place} (shared with {shown}{suffix})"[:120]
+            else:
+                place_summary = base_place[:120]
+            active_check_in = {
+                "active": True,
+                "place": place_summary,
+                "checkedInAt": latest_private["checkedInAt"],
+                "expiresAt": latest_private["expiresAt"],
+                "remainingMinutes": latest_private["remainingMinutes"],
+                "kind": "private",
+            }
         return {
             "days": bounded_days,
+            "isCheckedIn": active_check_in is not None,
+            "activeCheckIn": active_check_in,
+            "activePrivateCheckIns": active_private_check_ins[:25],
             "totalCount": len(entries),
             "byPlace": by_place,
             "entries": entries[:25],
@@ -13872,12 +14755,12 @@ class OneLocationAgentService:
               g.expires_at,
               g.revoked_at,
               COALESCE(
-                NULLIF(TRIM(ap.display_name), ''),
-                NULLIF(TRIM(ap.email), ''),
+                NULLIF(TRIM(aic.display_name), ''),
+                NULLIF(TRIM(aic.email), ''),
                 'Emergency contact'
               ) AS recipient_label
             FROM one_location_share_grants g
-            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            LEFT JOIN actor_identity_cache aic ON aic.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
               AND (
                 COALESCE(g.metadata->>'share_kind', '') = 'sos'
@@ -13935,7 +14818,10 @@ class OneLocationAgentService:
 
         Never returns raw coordinates or bearer URLs to LLM memory.
         """
-        state = self.list_state(user_id=owner_user_id)
+        try:
+            state = self.list_state(user_id=owner_user_id, read_only=True)
+        except TypeError:
+            state = self.list_state(user_id=owner_user_id)
         now = _utcnow()
         links: list[dict[str, Any]] = []
         for invite in state.get("publicInvites", []):
@@ -13963,15 +14849,26 @@ class OneLocationAgentService:
                         )
                 except Exception:  # noqa: BLE001
                     remaining_label = "active"
-            links.append(
-                {
-                    "inviteId": str(invite.get("id") or ""),
-                    "status": "active",
-                    "remainingMinutes": remaining_minutes,
-                    "remainingLabel": remaining_label,
-                    "expiresAt": str(expires_raw or "") or None,
-                }
-            )
+            link_entry: dict[str, Any] = {
+                "inviteId": str(invite.get("id") or ""),
+                "status": "active",
+                "remainingMinutes": remaining_minutes,
+                "remainingLabel": remaining_label,
+                "expiresAt": str(expires_raw or "") or None,
+            }
+            label_str = str(invite.get("linkLabel") or "").strip()
+            audience_str = str(invite.get("intendedAudience") or "").strip()
+            if label_str:
+                link_entry["linkLabel"] = label_str
+            if audience_str:
+                link_entry["intendedAudience"] = audience_str
+            if label_str and audience_str:
+                link_entry["displayLabel"] = f'"{label_str}" for {audience_str}'
+            elif label_str:
+                link_entry["displayLabel"] = f'"{label_str}"'
+            elif audience_str:
+                link_entry["displayLabel"] = f"for {audience_str}"
+            links.append(link_entry)
         return {"activeCount": len(links), "links": links}
 
     def list_incoming_shares_summary(
@@ -13980,12 +14877,23 @@ class OneLocationAgentService:
         recipient_user_id: str,
         include_expired: bool = False,
         days: int = 7,
+        state: dict[str, Any] | None = None,
+        read_only: bool = True,
     ) -> dict[str, Any]:
         """Metadata-only summary of incoming shares (active + optional expired window, LOC-067/069/073)."""
-        state = self.list_state(user_id=recipient_user_id)
+        if isinstance(state, dict):
+            resolved_state = state
+        else:
+            try:
+                resolved_state = self.list_state(
+                    user_id=recipient_user_id,
+                    read_only=read_only,
+                )
+            except TypeError:
+                resolved_state = self.list_state(user_id=recipient_user_id)
         now = _utcnow()
         active: list[dict[str, Any]] = []
-        for grant in state.get("receivedGrants", []):
+        for grant in resolved_state.get("receivedGrants", []):
             if grant.get("status") != "active":
                 continue
             exp_raw = grant.get("expiresAt")
@@ -14014,12 +14922,12 @@ class OneLocationAgentService:
                   g.expires_at,
                   g.revoked_at,
                   COALESCE(
-                    NULLIF(TRIM(ap.display_name), ''),
-                    NULLIF(TRIM(ap.email), ''),
+                    NULLIF(TRIM(aic.display_name), ''),
+                    NULLIF(TRIM(aic.email), ''),
                     'Connection'
                   ) AS owner_label
                 FROM one_location_share_grants g
-                LEFT JOIN actor_profiles ap ON ap.user_id = g.owner_user_id
+                LEFT JOIN actor_identity_cache aic ON aic.user_id = g.owner_user_id
                 WHERE g.recipient_user_id = :recipient_user_id
                   AND g.created_at >= :cutoff
                   AND (

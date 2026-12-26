@@ -1165,8 +1165,8 @@ class CreatePublicLinkInput(ToolInput):
     duration_hours: float = Field(
         default=1,
         gt=0,
-        le=2,
-        description="How long the link stays live, in hours: 0.25, 1, or 2 (at most two hours). Default 1.",
+        le=3,
+        description="How long the link stays live, in hours: 0.25, 1, 2, or 3 (at most three hours). Default 1.",
     )
 
 
@@ -1417,7 +1417,7 @@ TOOLS: tuple[ToolSpec, ...] = (
         input_model=CreatePublicLinkInput,
         output_model=CreatePublicLinkResult,
         description=(
-            "Create an expiring public location link anyone can open, for at most two hours. "
+            "Create an expiring public location link anyone can open, for at most three hours. "
             "Returns the URL and a client_step to open the share sheet."
         ),
         handler=create_public_link,

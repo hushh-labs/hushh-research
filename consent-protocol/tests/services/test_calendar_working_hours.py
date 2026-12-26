@@ -3,7 +3,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from hushh_mcp.services import calendar_booking_store
+from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule, Shift
+from hushh_mcp.services.calendar_booking_store import internal_schedule
 from hushh_mcp.services.calendar_insights_service import CalendarInsightsService, WorkingHoursConfig
+from hushh_mcp.services.google_connection_service import GoogleConnectionService
 
 
 async def test_working_hours_local_week_and_minimum():
@@ -37,3 +41,77 @@ async def test_working_hours_local_week_and_minimum():
 def test_invalid_hours(kwargs):
     with pytest.raises(ValueError):
         WorkingHoursConfig(**kwargs)
+
+
+def _stored(monkeypatch, schedule):
+    """A hosted owner whose stored default schedule is `schedule`."""
+    monkeypatch.setattr(calendar_booking_store, "saved_schedule", AsyncMock(return_value=schedule))
+    return SimpleNamespace(connections=object.__new__(GoogleConnectionService))
+
+
+_GUEST_DEFAULTS = pytest.mark.parametrize(
+    "guest_default",
+    [AvailabilitySchedule.booking_default, AvailabilitySchedule.legacy_booking_default],
+    ids=["whole_day", "legacy_08_to_22"],
+)
+
+
+@_GUEST_DEFAULTS
+async def test_wide_guest_hours_are_not_the_owners_working_hours(monkeypatch, guest_default):
+    """Booking links store wide daily guest hours (today the whole day, before 08:00 to 22:00).
+    Insights must not suggest focus time there."""
+    calendar = _stored(monkeypatch, guest_default("UTC"))
+    service = CalendarInsightsService(SimpleNamespace(calendar=calendar))
+    service.events = AsyncMock(return_value=([], True))
+    result = await service.overview(user_id="owner", date="2030-03-10", time_zone="UTC")
+    assert len(result["focus"]) == 5
+    assert result["focus"][0]["start_at"].startswith("2030-03-04T09:00")
+    assert result["focus"][-1]["end_at"].startswith("2030-03-08T17:00")
+    assert not [
+        block for block in result["focus"] if block["start_at"][:10] in ("2030-03-09", "2030-03-10")
+    ]
+    assert await internal_schedule(calendar, "owner") is None
+
+
+async def test_the_owners_own_saved_hours_still_drive_focus_time(monkeypatch):
+    chosen = AvailabilitySchedule(
+        time_zone="UTC",
+        weekly={day: [Shift(start="10:00", end="15:00")] for day in (0, 1, 2, 3, 4, 5)},
+    )
+    calendar = _stored(monkeypatch, chosen)
+    service = CalendarInsightsService(SimpleNamespace(calendar=calendar))
+    service.events = AsyncMock(return_value=([], True))
+    result = await service.overview(user_id="owner", date="2030-03-10", time_zone="UTC")
+    assert len(result["focus"]) == 6
+    assert result["focus"][0]["start_at"].startswith("2030-03-04T10:00")
+    assert result["focus"][-1]["end_at"].startswith("2030-03-09T15:00")
+    assert await internal_schedule(calendar, "owner") == chosen
+
+
+async def test_a_weekday_default_and_no_stored_hours_read_the_same(monkeypatch):
+    weekday = AvailabilitySchedule.standard("UTC")
+    assert await internal_schedule(_stored(monkeypatch, weekday), "owner") == weekday
+    assert await internal_schedule(_stored(monkeypatch, None), "owner") is None
+
+
+@pytest.mark.parametrize(
+    ("guest_default", "opens", "last_end"),
+    [
+        # 23:59 is stored as the end of the civil day, so the last block runs to midnight.
+        (AvailabilitySchedule.booking_default, "00:00", "2030-03-10T00:00"),
+        (AvailabilitySchedule.legacy_booking_default, "08:00", "2030-03-09T22:00"),
+    ],
+    ids=["whole_day", "legacy_08_to_22"],
+)
+async def test_without_the_guard_the_wide_hours_would_reach_insights(
+    monkeypatch, guest_default, opens, last_end
+):
+    """Negative control: with the guard off, the guest hours (weekends included) reach insights."""
+    monkeypatch.setattr(AvailabilitySchedule, "is_booking_default", lambda self: False)
+    calendar = _stored(monkeypatch, guest_default("UTC"))
+    service = CalendarInsightsService(SimpleNamespace(calendar=calendar))
+    service.events = AsyncMock(return_value=([], True))
+    result = await service.overview(user_id="owner", date="2030-03-10", time_zone="UTC")
+    assert result["focus"][0]["start_at"].startswith(f"2030-03-04T{opens}")
+    assert result["focus"][-1]["start_at"].startswith(f"2030-03-09T{opens}")
+    assert result["focus"][-1]["end_at"].startswith(last_end)

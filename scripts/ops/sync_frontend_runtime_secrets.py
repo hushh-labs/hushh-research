@@ -42,6 +42,9 @@ def _read_secret(project: str, secret: str) -> str:
         check=False,
     )
     if result.returncode != 0:
+        if "NOT_FOUND" not in result.stderr:
+            sys.stderr.write(f"Could not read GCP secret: {secret}.\n{result.stderr}")
+            raise SystemExit(result.returncode)
         return ""
     return (result.stdout or "").strip()
 
@@ -72,26 +75,26 @@ def _upsert_secret(project: str, secret: str, value: str) -> None:
 def _measurement_secret_names(environment: str) -> tuple[str, ...]:
     if environment == "production":
         return (
-            "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
             "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION",
+            "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
         )
     return (
-        "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
         "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT",
         "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING",
+        "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
     )
 
 
 def _gtm_secret_names(environment: str) -> tuple[str, ...]:
     if environment == "production":
         return (
-            "NEXT_PUBLIC_GTM_ID",
             "NEXT_PUBLIC_GTM_ID_PRODUCTION",
+            "NEXT_PUBLIC_GTM_ID",
         )
     return (
-        "NEXT_PUBLIC_GTM_ID",
         "NEXT_PUBLIC_GTM_ID_UAT",
         "NEXT_PUBLIC_GTM_ID_STAGING",
+        "NEXT_PUBLIC_GTM_ID",
     )
 
 

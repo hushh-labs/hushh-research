@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { GmailRecentReceipts } from "@/components/gmail/gmail-recent-receipts";
@@ -17,7 +18,7 @@ const branding = query.get("brands") === "true";
 const phase4 = query.get("phase4") === "true";
 const phase4Receipts: ReceiptListItem[] = [
   {
-    id: 1, source_id: "p4-kwd", receipt_key: "p4-kwd", source_kind: "gmail_live", gmail_message_id: "RAW_P4_1",
+    ...settledReceipt("KWD 12.345"), id: 1, source_id: "p4-kwd", receipt_key: "p4-kwd", source_kind: "gmail_live", gmail_message_id: "RAW_P4_1",
     subject: "RAW_SUBJECT", from_email: "raw@example.com", cleaned_preview: "RAW_PASSAGE", short_detail: "RAW_DETAIL",
     merchant_name: "Kuwait Roasters", merchant_domain: "roasters.example",
     category: "Food", icon_hint: "food", category_confidence: 1, amount: 12.345, amount_decimal: "12.345", currency: "KWD",
@@ -25,7 +26,7 @@ const phase4Receipts: ReceiptListItem[] = [
     transaction_date: "2026-10-12",
   },
   {
-    id: 2, source_id: "p4-jpy", receipt_key: "p4-jpy", source_kind: "gmail_live", gmail_message_id: "RAW_P4_2",
+    ...settledReceipt("JPY 1500"), id: 2, source_id: "p4-jpy", receipt_key: "p4-jpy", source_kind: "gmail_live", gmail_message_id: "RAW_P4_2",
     subject: "RAW_SUBJECT", from_email: "raw@example.com", cleaned_preview: "RAW_PASSAGE", short_detail: "RAW_DETAIL",
     merchant_name: "Tokyo Rail", merchant_domain: "tokyorail.example",
     category: "Transport", icon_hint: "transport", category_confidence: 1, amount: 1500, amount_decimal: "1500", currency: "JPY",
@@ -33,7 +34,7 @@ const phase4Receipts: ReceiptListItem[] = [
     transaction_date: "2026-10-11",
   },
   {
-    id: 3, source_id: "p4-inr", receipt_key: "p4-inr", source_kind: "gmail_live", gmail_message_id: "RAW_P4_3",
+    ...settledReceipt("INR 24899"), id: 3, source_id: "p4-inr", receipt_key: "p4-inr", source_kind: "gmail_live", gmail_message_id: "RAW_P4_3",
     subject: "RAW_SUBJECT", from_email: "raw@example.com", cleaned_preview: "RAW_PASSAGE", short_detail: "RAW_DETAIL",
     merchant_name: "Maple Homes", merchant_domain: "maplehomes.example",
     category: "Bills", icon_hint: "bills", category_confidence: 1, amount: 24899, amount_decimal: "24899.00", currency: "INR",
@@ -51,7 +52,7 @@ const phase4Receipts: ReceiptListItem[] = [
     transaction_date: "2026-10-09",
   },
   {
-    id: 5, source_id: "p4-cursor", receipt_key: "p4-cursor", source_kind: "gmail_live", gmail_message_id: "RAW_P4_5",
+    ...settledReceipt("USD 20"), id: 5, source_id: "p4-cursor", receipt_key: "p4-cursor", source_kind: "gmail_live", gmail_message_id: "RAW_P4_5",
     subject: "RAW_SUBJECT", from_email: "raw@example.com", cleaned_preview: "RAW_PASSAGE", short_detail: "RAW_DETAIL",
     merchant_name: "Cursor", merchant_domain: "cursor.example",
     category: "Software & Subscriptions", icon_hint: "software", category_confidence: 1, amount: 20, amount_decimal: "20.00", currency: "USD",
@@ -60,7 +61,7 @@ const phase4Receipts: ReceiptListItem[] = [
   },
 ];
 const receipts: ReceiptListItem[] = phase4 ? phase4Receipts : Array.from({ length: 13 }, (_, i) => ({
-  id: i + 1, source_id: `synthetic-source-${i}`, gmail_message_id: `RAW_PROVIDER_${i}`,
+  ...settledReceipt(`USD ${10 + i}`), source_kind: "gmail_live", id: i + 1, source_id: `synthetic-source-${i}`, gmail_message_id: `RAW_PROVIDER_${i}`,
   subject: "RAW_SUBJECT", from_email: "raw@example.com", cleaned_preview: "RAW_PASSAGE", short_detail: "RAW_DETAIL",
   merchant_name: branding && i === 0 ? "Internshala Trainings" : branding && i === 1 ? "Udemy" : i % 2 ? "Amazon" : "Apple",
   merchant_domain: branding && i === 0 ? "internshala.com" : branding && i === 1 ? "email.udemy.com" : i % 2 ? "amazon.com" : "apple.com",
@@ -84,6 +85,7 @@ function Fixture() {
     await new Promise((resolve) => setTimeout(resolve, 180));
     const resolvedItem: ReceiptListItem = {
       ...phase4Receipts[3]!,
+      ...settledReceipt("INR 1450"),
       amount: 1450,
       amount_decimal: "1450.00",
       currency: "INR",
@@ -146,7 +148,7 @@ function Fixture() {
           identifiers: row?.identifiers ?? [],
           transaction_date: row?.transaction_date ?? "2026-10-01",
         },
-        source_evidence: [], email_excerpt: null, live_unavailable: "Reconnect Mail or sync again to load the original email and source evidence.",
+        source_evidence: [], email_excerpt: null, live_unavailable: "Reconnect Gmail or sync again to load the original email and source evidence.",
       }; }} /></div> : null}
     <button onClick={() => void failRefresh()}>Fail synthetic refresh</button>
     <button onClick={() => void delayScan()}>Start delayed synthetic scan</button>

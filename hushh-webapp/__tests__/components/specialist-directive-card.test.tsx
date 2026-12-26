@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -254,7 +254,7 @@ describe("SpecialistPendingConsentRequestCard", () => {
     expect(onApprove).toHaveBeenCalledWith(item);
 
     fireEvent.click(screen.getByTestId("specialist-pending-consent-deny"));
-    fireEvent.click(screen.getByTestId("specialist-pending-consent-deny"));
+    expect(onDeny).toHaveBeenCalledTimes(1);
     expect(onDeny).toHaveBeenCalledWith(item);
 
     fireEvent.click(screen.getByTestId("specialist-pending-consent-details"));
@@ -320,11 +320,10 @@ describe("SpecialistPendingConsentRequestCard", () => {
     expect(screen.queryByTestId("specialist-pending-consent-duration")).toBeNull();
   });
 
-  it("arms Deny on the first tap and only denies on the second", () => {
-    vi.useFakeTimers();
+  it("uses the unified Decline label and invokes onDeny on one tap so the shared 5-second Undo owns recovery", () => {
     const onDeny = vi.fn();
     const item = {
-      id: "req_armed",
+      id: "req_undo_decline",
       requesterLabel: "Macy's",
       scope: "attr.profile.city",
       status: "pending",
@@ -340,34 +339,28 @@ describe("SpecialistPendingConsentRequestCard", () => {
     );
 
     const deny = screen.getByTestId("specialist-pending-consent-deny");
-    expect(deny).toHaveTextContent("Don't allow");
-    expect(deny.getAttribute("aria-label")).toBe("Don't allow (tap again to confirm)");
-
-    fireEvent.click(deny);
-    expect(onDeny).not.toHaveBeenCalled();
-    expect(deny).toHaveTextContent("Sure?");
-    expect(deny.getAttribute("aria-label")).toBe("Confirm Don't allow");
-    expect(deny.getAttribute("data-armed")).toBe("true");
+    expect(deny).toHaveTextContent("Decline");
+    expect(deny.getAttribute("data-armed")).toBeNull();
 
     fireEvent.click(deny);
     expect(onDeny).toHaveBeenCalledTimes(1);
     expect(onDeny).toHaveBeenCalledWith(item);
-    expect(deny).toHaveTextContent("Don't allow");
+    expect(deny).toHaveTextContent("Decline");
     expect(deny.getAttribute("data-armed")).toBeNull();
   });
 
-  it("disarms Deny on its own if the second tap never comes", () => {
-    vi.useFakeTimers();
+  it("ignores clicks on Decline while busy", () => {
     const onDeny = vi.fn();
 
     render(
       <SpecialistPendingConsentRequestCard
         item={{
-          id: "req_disarm",
+          id: "req_busy",
           requesterLabel: "Macy's",
           scope: "attr.profile.city",
           status: "pending",
         }}
+        busy
         onApprove={vi.fn()}
         onDeny={onDeny}
         onDetails={vi.fn()}
@@ -375,24 +368,9 @@ describe("SpecialistPendingConsentRequestCard", () => {
     );
 
     const deny = screen.getByTestId("specialist-pending-consent-deny");
-    fireEvent.click(deny);
-    expect(deny).toHaveTextContent("Sure?");
-
-    act(() => {
-      vi.advanceTimersByTime(3400);
-    });
-    expect(deny).toHaveTextContent("Sure?");
-
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
-    expect(deny).toHaveTextContent("Don't allow");
-    expect(deny.getAttribute("aria-label")).toBe("Don't allow (tap again to confirm)");
-
-    // A tap after the window arms again rather than denying.
+    expect(deny).toBeDisabled();
     fireEvent.click(deny);
     expect(onDeny).not.toHaveBeenCalled();
-    expect(deny).toHaveTextContent("Sure?");
   });
 
   it.each([
@@ -432,16 +410,15 @@ describe("SpecialistPendingConsentRequestCard", () => {
     expect(screen.queryByTestId("specialist-pending-consent-deny")).toBeNull();
   });
 
-  it("disarms Deny when status becomes terminal", () => {
+  it("hides Decline when status becomes terminal and shows Decline again if restored to pending", () => {
     const item = {id: "request", requesterLabel: "Alex", scope: "attr.profile.city"};
     const actions = {onApprove: vi.fn(), onDeny: vi.fn(), onDetails: vi.fn()};
     const {rerender} = render(<SpecialistPendingConsentRequestCard item={item} {...actions} />);
-    fireEvent.click(screen.getByTestId("specialist-pending-consent-deny"));
-    expect(screen.getByTestId("specialist-pending-consent-deny")).toHaveTextContent("Sure?");
+    expect(screen.getByTestId("specialist-pending-consent-deny")).toHaveTextContent("Decline");
     rerender(<SpecialistPendingConsentRequestCard item={{...item, status: "expired"}} {...actions} />);
     expect(screen.queryByTestId("specialist-pending-consent-deny")).toBeNull();
     rerender(<SpecialistPendingConsentRequestCard item={item} {...actions} />);
-    expect(screen.getByTestId("specialist-pending-consent-deny")).toHaveTextContent("Don't allow");
+    expect(screen.getByTestId("specialist-pending-consent-deny")).toHaveTextContent("Decline");
     expect(actions.onDeny).not.toHaveBeenCalled();
   });
 

@@ -1,10 +1,23 @@
 "use client";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { acquireNativeNavigationBlock } from "@/lib/capacitor/native-navigation";
 import { isSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
-import { createPointerVelocityTracker } from "@/lib/motion/closed-form-spring";
+import {
+  createPointerVelocityTracker,
+  runCompositorSpring,
+  SPRING_PRESETS,
+  type SpringDriverHandle,
+} from "@hushh/morphy/physics/closed-form-spring";
+import {
+  afterNextPaint,
+  claimSurfaceSpring,
+  createFrameWriter,
+  interruptSurfaceSpring,
+  releaseSurfaceSpring,
+  surfaceSpringRunning,
+} from "@hushh/morphy/physics/gesture-frame";
 import { renderedDrawerOffset } from "./drawer-motion";
 
 type PullMode = "drawer" | "subscreen";
@@ -14,7 +27,13 @@ type Pull = {
   y: number;
   time: number;
   width: number;
+  /** Offset that pushes the panel's leading edge fully off screen. */
+  closedOffset: number;
   offset: number;
+  /** Last offset written to the panel (the drawn position). */
+  offsetDrawn: number;
+  /** Signed finger travel spent recognising the pull; tracking starts after it. */
+  slop: number;
   engaged: boolean;
   mode: PullMode;
   activeScreen: HTMLElement | null;
@@ -22,6 +41,15 @@ type Pull = {
 };
 
 const SUBSCREEN_LEFT_EDGE_PX = 40;
+const AXIS_LOCK_PX = 10;
+
+/** Rightward pull from open: resist left of the open position, clamp past closed. */
+function trackedOffset(raw: number, width: number): number {
+  if (raw >= 0) return Math.min(width, raw);
+  // Leftward past open is a short UIScrollView-style resistance.
+  const overshoot = -raw;
+  return -(1 - 1 / ((overshoot * 0.55) / 24 + 1)) * 24;
+}
 
 /** A presentation-only rightward pull. The existing Sheet keeps modal, focus,
  * route and native-overlay ownership; only its owner may commit dismissal.
@@ -46,8 +74,6 @@ export function ProfilePaneDrag({
   scrimRef: RefObject<HTMLDivElement | null>;
   onClose: () => void;
 }) {
-  const [dragging, setDragging] = useState(false);
-  useNativeNavigationBlocked(dragging, "profile-drag");
   const owner = useRef({ open, canGoBack, onBack, onClose });
   const reconcile = useRef<((open: boolean) => void) | null>(null);
   useLayoutEffect(() => {
@@ -65,9 +91,84 @@ export function ProfilePaneDrag({
     let timer = 0;
     const velocityTracker = createPointerVelocityTracker();
     let generation = 0;
+    let spring: SpringDriverHandle | null = null;
+    let exiting = false;
+    let cancelBlockSchedule: (() => void) | null = null;
+    let releaseBlock: (() => void) | null = null;
+    // Native shell isolation is bookkeeping, not motion: claim it after the
+    // first moved frame is on screen, release it once the pane rests.
+    const isolateNativeShell = () => {
+      if (releaseBlock || cancelBlockSchedule) return;
+      cancelBlockSchedule = afterNextPaint(() => {
+        cancelBlockSchedule = null;
+        releaseBlock = acquireNativeNavigationBlock("profile-drag");
+      });
+    };
+    const releaseNativeShell = () => {
+      cancelBlockSchedule?.(); cancelBlockSchedule = null;
+      releaseBlock?.(); releaseBlock = null;
+    };
+    const stopSpring = (): number | null => {
+      const current = spring;
+      spring = null;
+      if (current) releaseSurfaceSpring(panel, current);
+      if (!current?.getState().running) return null;
+      current.cancel();
+      return current.getState().value;
+    };
     const cancelSettlement = () => {
       generation += 1;
       window.clearTimeout(timer);
+    };
+    const coverage = (offset: number, width: number) =>
+      String(Math.min(1, Math.max(0, 1 - offset / Math.max(1, width))));
+    // The only per-frame writes during a pull.
+    const drawPull = (current: Pull, offset: number) => {
+      if (current.mode === "subscreen") {
+        const distance = Math.max(0, offset);
+        const progress = distance / Math.max(1, current.width);
+        if (current.activeScreen) current.activeScreen.style.transform = `translate3d(${distance}px, 0, 0)`;
+        if (current.parentScreen) {
+          current.parentScreen.style.transform = `translate3d(${-0.28 * (current.width - distance)}px, 0, 0)`;
+          current.parentScreen.style.opacity = String(0.55 + 0.45 * progress);
+        }
+        return;
+      }
+      current.offsetDrawn = offset;
+      panel.style.transform = `translate3d(${offset}px, 0, 0)`;
+      scrim.style.opacity = coverage(offset, current.width);
+    };
+    const writer = createFrameWriter((offset) => { if (pull) drawPull(pull, offset); });
+    /** One spring for spring-back, dismissal and re-grab, seeded with the finger. */
+    const springPanel = (from: number, to: number, width: number, velocity: number, done: () => void) => {
+      stopSpring();
+      panel.dataset.profilePull = "spring";
+      scrim.dataset.profilePull = "spring";
+      panel.style.transition = "none";
+      scrim.style.transition = "none";
+      panel.style.willChange = "transform";
+      scrim.style.willChange = "opacity";
+      // Reduce Motion finishes inside the call, before a const would be assigned.
+      let handle: SpringDriverHandle | null = null;
+      handle = runCompositorSpring({
+        tracks: [
+          { element: panel, property: "transform", format: (value) => `translate3d(${value}px, 0, 0)` },
+          { element: scrim, property: "opacity", format: (value) => coverage(value, width) },
+        ],
+        from,
+        to,
+        options: { ...SPRING_PRESETS.drawer, initialVelocity: velocity },
+        onComplete: () => {
+          if (spring !== handle && spring !== null) return;
+          spring = null;
+          if (handle) releaseSurfaceSpring(panel, handle);
+          done();
+        },
+      });
+      if (handle.getState().running) {
+        spring = handle;
+        claimSurfaceSpring(panel, handle);
+      }
     };
     let suppressClickUntil = 0;
     const clearSubscreenStyles = (activeNode: HTMLElement | null, parentNode: HTMLElement | null) => {
@@ -103,9 +204,11 @@ export function ProfilePaneDrag({
       for (const property of ["transform", "transition", "transition-duration", "transition-timing-function", "will-change", "--profile-pull-x"]) panel.style.removeProperty(property);
       for (const property of ["opacity", "transition", "transition-duration", "transition-timing-function", "will-change", "--profile-pull-opacity"]) scrim.style.removeProperty(property);
       settling = false;
-      setDragging(false);
+      exiting = false;
+      releaseNativeShell();
     };
     const restore = (releaseVelocityPxPerSec = 0) => {
+      writer.flush();
       const currentPull = pull;
       const engaged = currentPull?.engaged || settling;
       const width = currentPull?.width ?? Math.max(1, panel.offsetWidth);
@@ -129,66 +232,45 @@ export function ProfilePaneDrag({
         timer = window.setTimeout(() => {
           if (generation === currentGeneration) {
             clearSubscreenStyles(activeScreen, parentScreen);
-            setDragging(false);
+            releaseNativeShell();
           }
         }, durationMs + 15);
         return;
       }
-      const startOffset = Math.max(0, Math.min(width, renderedDrawerOffset(panel)));
+      const running = stopSpring();
+      const startOffset = running ?? Math.max(-width, Math.min(width, currentPull?.offsetDrawn ?? renderedDrawerOffset(panel)));
       cancelSettlement();
-      const currentGeneration = generation;
       settling = true;
-      panel.dataset.profilePull = "drag";
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const durationMs = 180;
-      const normSlope = startOffset > 2
-        ? Math.min(1.04, Math.max(0.55, 0.18 * ((Math.abs(releaseVelocityPxPerSec) * (durationMs / 1000)) / startOffset)))
-        : 1;
-      const curve = `cubic-bezier(0.18, ${normSlope.toFixed(3)}, 0.3, 1)`;
-      panel.dataset.profilePull = "settle";
-      scrim.dataset.profilePull = "settle";
-      panel.style.setProperty("transition-duration", reduced ? "0ms" : `${durationMs}ms`, "important");
-      panel.style.setProperty("transition-timing-function", curve, "important");
-      scrim.style.setProperty("transition-duration", reduced ? "0ms" : `${durationMs}ms`, "important");
-      scrim.style.setProperty("transition-timing-function", curve, "important");
-      panel.style.setProperty("--profile-pull-x", "0px");
-      panel.style.transform = "translate3d(0px, 0, 0)";
-      scrim.style.opacity = "1";
-      scrim.style.setProperty("--profile-pull-opacity", "1");
-      if (reduced) {
-        clear();
-        return;
-      }
-      timer = window.setTimeout(() => {
-        if (generation === currentGeneration) clear();
-      }, durationMs + 10);
+      exiting = false;
+      springPanel(startOffset, 0, width, releaseVelocityPxPerSec, () => clear());
     };
     reconcile.current = (nextOpen) => {
       if (nextOpen) {
         if (pull?.engaged || settling) restore();
-        else { cancelSettlement(); clear(); }
+        // An opening pull's spring (Profile preview) still owns the panel and settles it.
+        else if (!surfaceSpringRunning(panel)) { cancelSettlement(); clear(); }
         return;
       }
       cancelSettlement();
-      if (panel.dataset.profilePull === "exit") return;
+      if (exiting) return;
       if (!pull?.engaged && !settling) return;
       if (pull?.mode === "subscreen") {
         clearSubscreenStyles(pull.activeScreen, pull.parentScreen);
         pull = null;
-        setDragging(false);
+        releaseNativeShell();
         return;
       }
       // Close may interrupt spring-back, after the pointer was cleared. Exit
       // from the rendered position rather than suppressing the exit animation.
-      const offset = Math.max(0, Math.min(panel.offsetWidth, renderedDrawerOffset(panel)));
-      panel.style.setProperty("--profile-pull-x", `${offset}px`);
-      scrim.style.setProperty("--profile-pull-opacity", String(1 - offset / Math.max(1, panel.offsetWidth)));
-      panel.style.removeProperty("transition");
-      scrim.style.removeProperty("transition");
+      writer.flush();
+      const width = Math.max(1, pull?.width ?? panel.offsetWidth);
+      const closedOffset = pull?.closedOffset ?? width;
+      const running = stopSpring();
+      const offset = running ?? Math.max(0, Math.min(width, pull?.offsetDrawn ?? renderedDrawerOffset(panel)));
       pull = null;
       settling = true;
-      panel.dataset.profilePull = "exit";
-      scrim.dataset.profilePull = "exit";
+      exiting = true;
+      springPanel(offset, closedOffset, width, 0, () => clear(false));
     };
     const start = (event: TouchEvent) => {
       suppressClickUntil = 0;
@@ -207,6 +289,9 @@ export function ProfilePaneDrag({
       }
       const touch = event.touches[0];
       if (!touch || panel.offsetWidth <= 0) return;
+      // A running spring (ours, or the opening pull's) stops where it is drawn.
+      const caught = stopSpring() ?? interruptSurfaceSpring(panel);
+      if (caught !== null) exiting = false;
       const panelRect = panel.getBoundingClientRect();
       const localPanelX = touch.clientX - panelRect.left;
       const wantsSubscreenPop =
@@ -217,18 +302,26 @@ export function ProfilePaneDrag({
         localPanelX <= SUBSCREEN_LEFT_EDGE_PX;
       if (!wantsSubscreenPop && touch.clientX <= 28) return;
       const stackPair = wantsSubscreenPop ? resolveStackPair() : { activeScreen: null, parentScreen: null };
-      const mode: PullMode = wantsSubscreenPop && stackPair.activeScreen ? "subscreen" : "drawer";
-      const offset = mode === "drawer" ? Math.min(panel.offsetWidth, Math.max(0, renderedDrawerOffset(panel))) : 0;
+      const mode: PullMode = caught === null && wantsSubscreenPop && stackPair.activeScreen ? "subscreen" : "drawer";
+      const offset = mode === "drawer"
+        ? Math.min(panel.offsetWidth, Math.max(0, caught ?? renderedDrawerOffset(panel)))
+        : 0;
       cancelSettlement();
       settling = false;
+      writer.cancel();
       velocityTracker.reset(touch.clientX, event.timeStamp);
+      const width = panel.offsetWidth;
       pull = {
         id: touch.identifier,
         x: touch.clientX,
         y: touch.clientY,
         time: event.timeStamp,
-        width: panel.offsetWidth,
+        width,
+        // Push the leading edge past the screen edge, not merely one width.
+        closedOffset: Math.max(width, window.innerWidth - (panelRect.left - offset)),
         offset,
+        offsetDrawn: offset,
+        slop: 0,
         engaged: offset > 0,
         mode,
         activeScreen: stackPair.activeScreen,
@@ -236,25 +329,26 @@ export function ProfilePaneDrag({
       };
       if (pull.engaged && mode === "drawer") {
         panel.style.transition = "none"; scrim.style.transition = "none";
-        panel.style.transform = `translate3d(${offset}px, 0, 0)`;
         panel.dataset.profilePull = "drag";
-        panel.style.setProperty("--profile-pull-x", `${offset}px`);
-        scrim.style.opacity = String(1 - offset / pull.width);
-        scrim.style.setProperty("--profile-pull-opacity", scrim.style.opacity);
-        setDragging(true);
+        scrim.dataset.profilePull = "drag";
+        drawPull(pull, offset);
+        isolateNativeShell();
       }
     };
     const move = (event: TouchEvent) => {
       if (!pull) return;
       const touch = Array.from(event.touches).find(point => point.identifier === pull?.id);
-      if (!touch || event.touches.length !== 1 || blocked()) { restore(0); return; }
+      // Cheap ownership checks only: no document query or layout read per move.
+      if (!touch || event.touches.length !== 1 || !owner.current.open) { restore(0); return; }
       const dx = touch.clientX - pull.x;
       const dy = touch.clientY - pull.y;
       if (!pull.engaged) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
-        if (dx <= 0 || dx <= Math.abs(dy) * 1.45) { pull = null; return; }
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < AXIS_LOCK_PX) return;
+        if (dx <= 0 || dx <= Math.abs(dy) * 1.45 || blocked()) { pull = null; return; }
         pull.engaged = true;
-        setDragging(true);
+        // Track from the recognised point: the slop is not replayed as a jump.
+        pull.slop = AXIS_LOCK_PX;
+        isolateNativeShell();
         if (pull.mode === "subscreen") {
           if (pull.activeScreen) {
             pull.activeScreen.style.transition = "none";
@@ -275,23 +369,7 @@ export function ProfilePaneDrag({
         }
       }
       velocityTracker.push(touch.clientX, event.timeStamp);
-      const distance = Math.min(pull.width, Math.max(0, pull.offset + dx));
-      if (pull.mode === "subscreen") {
-        const progress = distance / Math.max(1, pull.width);
-        if (pull.activeScreen) {
-          pull.activeScreen.style.transform = `translate3d(${distance}px, 0, 0)`;
-        }
-        if (pull.parentScreen) {
-          const parallaxPx = -0.28 * (pull.width - distance);
-          pull.parentScreen.style.transform = `translate3d(${parallaxPx}px, 0, 0)`;
-          pull.parentScreen.style.opacity = String(0.55 + 0.45 * progress);
-        }
-      } else {
-        panel.style.setProperty("--profile-pull-x", `${distance}px`);
-        panel.style.transform = `translate3d(${distance}px, 0, 0)`;
-        scrim.style.opacity = String(1 - distance / pull.width);
-        scrim.style.setProperty("--profile-pull-opacity", scrim.style.opacity);
-      }
+      writer.schedule(trackedOffset(pull.offset + dx - pull.slop, pull.width));
       suppressClickUntil = performance.now() + 500;
       event.stopPropagation();
     };
@@ -311,6 +389,7 @@ export function ProfilePaneDrag({
         (dx >= 72 || projectedOffset >= pull.width * 0.46 || (dx >= 24 && effectiveVelocity >= 0.45));
       event.stopPropagation();
       suppressClickUntil = performance.now() + 500;
+      writer.flush();
       if (!commit) { restore(instantVx); return; }
       if (pull.mode === "subscreen") {
         const currentPull = pull;
@@ -330,28 +409,18 @@ export function ProfilePaneDrag({
         owner.current.onBack?.();
         timer = window.setTimeout(() => {
           clearSubscreenStyles(currentPull.activeScreen, currentPull.parentScreen);
-          setDragging(false);
+          releaseNativeShell();
         }, popDurationMs + 25);
         return;
       }
-      const exitWidth = pull.width;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const exitDurationMs = reduced ? 0 : 200;
+      const released = pull;
       pull = null;
       settling = true;
-      panel.dataset.profilePull = "exit";
-      scrim.dataset.profilePull = "exit";
-      panel.style.setProperty("transition-duration", `${exitDurationMs}ms`, "important");
-      panel.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
-      scrim.style.setProperty("transition-duration", `${exitDurationMs}ms`, "important");
-      scrim.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
-      panel.style.transform = `translate3d(${exitWidth}px, 0, 0)`;
-      scrim.style.opacity = "0";
+      exiting = true;
+      // Dismissal continues the finger: same spring, seeded with its velocity.
+      springPanel(released.offsetDrawn, released.closedOffset, released.width, instantVx, () => clear(false));
       appHaptic("selection");
       owner.current.onClose(); // Once, through the existing controlled Sheet.
-      timer = window.setTimeout(() => {
-        clear(false);
-      }, exitDurationMs + 20);
     };
     const click = (event: MouseEvent) => {
       if (event.detail !== 0 && performance.now() < suppressClickUntil) {
@@ -374,6 +443,8 @@ export function ProfilePaneDrag({
     window.addEventListener("resize", resized);
     return () => {
       cancelSettlement();
+      writer.cancel();
+      stopSpring();
       reconcile.current = null;
       if (pull?.mode === "subscreen") {
         clearSubscreenStyles(pull.activeScreen, pull.parentScreen);

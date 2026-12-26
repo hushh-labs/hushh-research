@@ -12,7 +12,7 @@
 import { AlertTriangle, MicOff, Settings, X } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { VoiceError } from "@/lib/one-voice/session-types";
 import { cn } from "@/lib/utils";
 
@@ -50,7 +50,8 @@ const TITLE_BY_CODE: Record<string, string> = {
   worklet_unavailable: "Voice can't run in this browser",
   voice_unavailable: "Voice is unavailable",
   disabled: "Voice is off",
-  auth: "Unlock to continue",
+  auth: "Sign in or unlock your vault to continue",
+  unauthorized: "Sign in or unlock your vault to continue",
   consent_reapproval_required: "Approval needed for Voice",
   capacity: "Voice is busy",
   replaced: "Voice moved",

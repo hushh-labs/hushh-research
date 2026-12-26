@@ -9,8 +9,6 @@ export type MailboxStatus = {
   waiting: number | null;
   updating: boolean;
   failed: boolean;
-  /** The mailbox is waiting for the owner to say how far back to look. */
-  window: boolean;
 };
 
 /**

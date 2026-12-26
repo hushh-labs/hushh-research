@@ -15,8 +15,13 @@
  *   * the LAST bullet with a label wins, because corrections are appended
  *     rather than rewritten in place (`insertSoulFacts`).
  *
+ *   * in the paged memory.md only the core pages describe the owner; a topic
+ *     page may hold a relative's `Date of birth`. The identity page wins.
+ *
  * Pure and import-safe: callers supply the already-decrypted Markdown.
  */
+
+import { isMemoryV2Markdown, parseMemoryV2 } from "./memory-v2";
 
 export interface SoulLabelledFact {
   /** The label exactly as written, for display and for source references. */
@@ -34,6 +39,15 @@ const LABELLED_BULLET = /^\s{0,3}[-*]\s+([^:\n]{1,64}?)\s*:\s*(.+?)\s*$/;
 export function readLabelledSoulFacts(
   markdown: string | null | undefined,
 ): Map<string, SoulLabelledFact> {
+  if (markdown && isMemoryV2Markdown(markdown)) {
+    const parsed = parseMemoryV2(markdown);
+    const bodyOf = (slug: string) => parsed.ok ? (parsed.pages.find(page => page.slug === slug)?.body ?? "") : "";
+    return new Map(["memory", "soul", "style", "identity"].flatMap(slug => [...readLabelledLines(bodyOf(slug))]));
+  }
+  return readLabelledLines(markdown);
+}
+
+function readLabelledLines(markdown: string | null | undefined): Map<string, SoulLabelledFact> {
   const facts = new Map<string, SoulLabelledFact>();
   if (!markdown) return facts;
   let fence: { marker: string; size: number } | null = null;

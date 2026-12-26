@@ -1,4 +1,4 @@
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 // @vitest-environment jsdom
 import {
   act,
@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createElement, startTransition } from "react";
+import { createElement, startTransition, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { readFileSync } from "node:fs";
@@ -54,6 +54,7 @@ vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
@@ -164,7 +165,7 @@ function detailProps(
       pendingInvites: [],
       remainingCapacity: 0,
     })),
-    onInviteConnections: vi.fn(),
+    onInviteConnections: vi.fn(async (_circleId: string, userIds: string[]) => userIds),
     onCancelMemberInvite: vi.fn(),
     onConnectMember: vi.fn(async () => undefined),
     onLeave: vi.fn(),
@@ -199,7 +200,7 @@ describe("named Circle flows", () => {
       const owner = pageCircleOwner(create);
       render(owner.renderFlow());
       fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Synthetic circle" } });
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
       fireEvent.click(await screen.findByRole("button", { name: "Add people later" }));
       expect(create).toHaveBeenCalledTimes(1);
       expect(owner.complete).toHaveBeenCalledTimes(1);
@@ -215,11 +216,11 @@ describe("named Circle flows", () => {
       const owner = pageCircleOwner(create);
       render(owner.renderFlow());
       fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Synthetic circle" } });
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Create circle" })).toBeEnabled());
       expect(create).toHaveBeenCalledTimes(1);
       expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toHaveLength(0);
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
       await screen.findByRole("button", { name: "Add people later" });
       expect(create).toHaveBeenCalledTimes(2);
       expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toHaveLength(1);
@@ -244,7 +245,7 @@ describe("named Circle flows", () => {
       const event = vi.spyOn(observability, "trackEvent").mockReturnValue(true);
       render(<CreateCircleFlow {...createProps()} />);
       fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Synthetic circle" } });
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
       await screen.findByRole("button", { name: "Add people later" });
       expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toHaveLength(1);
     });
@@ -301,7 +302,7 @@ describe("named Circle flows", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Investments" } });
     fireEvent.click(screen.getByRole("radio", { name: "Finance", exact: true }));
     expect(screen.getByRole("textbox", { name: "Type name (optional)" })).toHaveValue("Finance");
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await waitFor(() => expect(props.onSubmit).toHaveBeenCalledWith("Investments", "other", undefined, "Finance"));
     await screen.findByRole("button", { name: "Add people later" });
   });
@@ -311,10 +312,10 @@ describe("named Circle flows", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Project team" } });
     fireEvent.click(screen.getByRole("radio", { name: "Other", exact: true }));
     fireEvent.change(screen.getByRole("textbox", { name: "Type name (optional)" }), { target: { value: "Work" } });
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create circle" })).toBeDisabled();
     expect(screen.getByText(/Delete a type before adding another/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Finance", exact: true }));
-    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create circle" })).toBeEnabled();
     expect(screen.getAllByRole("radio")).toHaveLength(6);
   });
 
@@ -459,9 +460,9 @@ describe("named Circle flows", () => {
     props.onAddPeople.mockRejectedValueOnce(new Error("Temporarily unavailable"));
     render(<CreateCircleFlow {...props} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     const choice = await screen.findByRole("button", { name: "Add Asha Meena" });
-    expect(choice).toHaveAccessibleDescription(/^Connected .+ · Connected from your contacts$/);
+    expect(choice).toHaveAccessibleDescription(/Connected .*Oct 30, 2026.*Connected from your contacts/);
     expect(screen.getByRole("img", { name: "Connected from your contacts" })).toBeInTheDocument();
     expect(screen.getByText("Connected from your contacts", { exact: false })).toHaveClass("sr-only");
     fireEvent.click(choice);
@@ -477,12 +478,39 @@ describe("named Circle flows", () => {
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("reports partial additions in one toast when only part of a selection is added", async () => {
+    const props = createProps();
+    props.onLoadPeople.mockResolvedValue({
+      eligibleConnections: [
+        { connectionId: "c-asha", userId: "asha", displayName: "Asha Meena", isRia: false },
+        { connectionId: "c-neel", userId: "neel", displayName: "Neel Rao", isRia: false },
+      ],
+      pendingInvites: [],
+      remainingCapacity: 10,
+      page: 1,
+      hasMore: false,
+      totalCount: 2,
+    });
+    props.onAddPeople.mockResolvedValue(["asha"]);
+
+    render(<CreateCircleFlow {...props} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Neel Rao" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add 2 people", exact: true }));
+
+    await waitFor(() => expect(props.onComplete).toHaveBeenCalledWith("new-circle"));
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Added 1 of 2 people.", { className: connectTypography.toast });
+  });
+
   it("can defer people while contacts are loading or unavailable", async () => {
     const props = createProps();
     props.onLoadPeople.mockRejectedValue(new Error("Unavailable"));
     render(<CreateCircleFlow {...props} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByText("Could not load your contacts.");
     fireEvent.click(screen.getByRole("button", { name: "Add people later" }));
     expect(props.onComplete).toHaveBeenCalledWith("new-circle");
@@ -493,13 +521,13 @@ describe("named Circle flows", () => {
     const props = createProps();
     render(<CreateCircleFlow {...props} pathname={ROUTES.CONNECT} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
     act(() => { expect(unwindBackLayer(ROUTES.CONNECT, new URLSearchParams("action=create-circle"))).toBe(true); });
     expect(screen.getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Close friends" } });
     fireEvent.click(screen.getByRole("radio", { name: "Friends" }));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await waitFor(() => expect(props.onSubmit).toHaveBeenLastCalledWith("Close friends", "friends", "new-circle"));
     expect(screen.getByRole("button", { name: "Remove Asha Meena" })).toBeInTheDocument();
   });
@@ -510,7 +538,7 @@ describe("named Circle flows", () => {
     props.onAddPeople.mockImplementation(() => new Promise<void>((resolve) => { resolveAdd = resolve; }));
     render(<CreateCircleFlow {...props} pathname={ROUTES.CONNECT} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
     const add = screen.getByRole("button", { name: "Add 1 person", exact: true });
     fireEvent.click(add);
@@ -649,11 +677,12 @@ describe("named Circle flows", () => {
     }));
     props.onInviteConnections = vi.fn()
       .mockRejectedValueOnce(new Error("Try again"))
-      .mockImplementation(async () => {
+      .mockImplementation(async (_circleId: string, userIds: string[]) => {
         current = { ...current, memberCount: 2, members: [...current.members, {
           userId: "asha", displayName: "Asha Rao", role: "member",
           phoneVerified: true, secureLocationReady: true,
         }] };
+        return userIds;
       });
     const onComplete = vi.fn();
     render(<CircleDetailFlow circleId="family" livingCircleExperience memberSetup
@@ -751,7 +780,7 @@ describe("named Circle flows", () => {
         pendingInvites: [],
         remainingCapacity: 20 - current.memberCount,
       }));
-      props.onInviteConnections = vi.fn(async () => {
+      props.onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => {
         current = {
           ...current,
           memberCount: 2,
@@ -763,6 +792,7 @@ describe("named Circle flows", () => {
             secureLocationReady: true,
           }],
         };
+        return userIds;
       });
       render(<CircleDetailFlow circleId="family" livingCircleExperience {...props} />);
     await openCirclePeoplePicker();
@@ -781,6 +811,21 @@ describe("named Circle flows", () => {
     },
   );
 
+  it("shows the remaining capacity and bounds selection to that number", async () => {
+    const props = detailProps(vi.fn(async () => circle("family", "Family")));
+    props.onLoadEligibleConnections = vi.fn(async () => ({
+      eligibleConnections: [
+        { connectionId: "c-one", userId: "one", displayName: "Asha" },
+        { connectionId: "c-two", userId: "two", displayName: "Jordan" },
+      ], pendingInvites: [], remainingCapacity: 1,
+    }));
+    render(<CircleDetailFlow circleId="family" {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add people" }));
+    expect(await screen.findByText("You can add up to 1 person at a time.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Select Asha" }));
+    expect(screen.getByRole("button", { name: "Select Jordan" })).toBeDisabled();
+  });
+
   it("distinguishes sanitized names with relationship context and submits the selected identity", async () => {
     const props = detailProps(vi.fn(async () => circle("family", "Family")));
     props.onLoadEligibleConnections = vi.fn(async () => ({
@@ -794,15 +839,14 @@ describe("named Circle flows", () => {
     await openCirclePeoplePicker();
     const choices = await screen.findAllByRole("checkbox", { name: "Add Hussh member to Family" });
     expect(choices).toHaveLength(3);
-    expect(choices[0]).toHaveAccessibleDescription(/^Connected /);
-    expect(choices[1]).toHaveAccessibleDescription(/^Connected /);
-    const description = (choice: HTMLElement) => document.getElementById(choice.getAttribute("aria-describedby")!)!.textContent!;
-    const selectedDescription = description(choices[1]);
-    expect(description(choices[0])).not.toBe(selectedDescription);
+    const selected = screen.getByRole("checkbox", { name: "Add Hussh member to Family", description: /Connected .*Oct 19, 2026/ });
+    const selectedDescription = document.getElementById(selected.getAttribute("aria-describedby")!)!.textContent!;
+    expect(screen.getByText(/Connected .*Oct 18, 2026/)).toBeVisible();
+    expect(screen.getByText(/Connected .*Oct 19, 2026/)).toBeVisible();
     expect(choices[2]).toHaveAccessibleDescription("Connection details unavailable");
     expect(choices[0].getAttribute("aria-describedby")).not.toBe(choices[1].getAttribute("aria-describedby"));
     expect(screen.queryByText(/one@example|two@example|\*\*\*1234/)).toBeNull();
-    fireEvent.click(choices[1]);
+    fireEvent.click(selected);
     fireEvent.click(screen.getByRole("tab", { name: "Selected (1)" }));
     expect(screen.getByRole("checkbox", { name: "Add Hussh member to Family" })).toHaveAccessibleDescription(selectedDescription);
     fireEvent.click(screen.getByRole("button", { name: "Add people", exact: true }));
@@ -828,7 +872,7 @@ describe("named Circle flows", () => {
       await slowRead;
       return { eligibleConnections: [people[2]], pendingInvites: [], remainingCapacity: 1 };
     });
-    props.onInviteConnections = vi.fn(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    props.onInviteConnections = vi.fn((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { finishSave = () => resolve(userIds); }));
     render(<CircleDetailFlow circleId="family" livingCircleExperience {...props} />);
     await openCirclePeoplePicker();
     const asha = await screen.findByRole("checkbox", { name: "Add Asha to Family" });
@@ -886,7 +930,7 @@ describe("named Circle flows", () => {
       eligibleConnections: [{ connectionId: "c-asha", userId: "asha", displayName: "Asha" }],
       pendingInvites: [], remainingCapacity: 19,
     }));
-    props.onInviteConnections = vi.fn(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    props.onInviteConnections = vi.fn((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { finishSave = () => resolve(userIds); }));
     const initial = { circleId: "family", currentUserId: "owner-user", sessionScope: "unlock-1" };
     const view = render(<CircleDetailFlow {...props} {...initial} livingCircleExperience />);
     await openCirclePeoplePicker();
@@ -933,8 +977,8 @@ describe("named Circle flows", () => {
       pendingInvites: [], remainingCapacity: 19,
     }));
     props.onInviteConnections = vi.fn()
-      .mockImplementationOnce(() => new Promise<void>((resolve) => { firstSave = resolve; }))
-      .mockImplementationOnce(() => new Promise<void>((resolve) => { secondSave = resolve; }));
+      .mockImplementationOnce((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { firstSave = () => resolve(userIds); }))
+      .mockImplementationOnce((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { secondSave = () => resolve(userIds); }));
     const initial = { circleId: "family", currentUserId: "owner-user", sessionScope: "unlock-1" };
     const view = render(<CircleDetailFlow {...props} {...initial} />);
     const submit = async () => {
@@ -1259,13 +1303,13 @@ describe("named Circle flows", () => {
       target: { value: "Meena Family" },
       },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Circle limit reached.", { className: connectTypography.toast }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
     expect(onSubmit).toHaveBeenLastCalledWith("Meena Family", "family", undefined);
   });
@@ -1274,7 +1318,7 @@ describe("named Circle flows", () => {
     const onSubmit = vi.fn().mockResolvedValue(circle("new-circle", "A"));
     render(<CreateCircleFlow {...createProps()} onSubmit={onSubmit} />);
 
-    const create = screen.getByRole("button", { name: "Next" });
+    const create = screen.getByRole("button", { name: "Create circle" });
     const input = screen.getByPlaceholderText(
       "Family, close friends, project team",
     );
@@ -1801,7 +1845,7 @@ describe("named Circle flows", () => {
       ],
       remainingCapacity: 2,
     }));
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
     const onCancelMemberInvite = vi.fn(async () => undefined);
 
     render(
@@ -1871,7 +1915,7 @@ describe("named Circle flows", () => {
     };
     const onCopyCode = vi.fn(async () => undefined);
     const onShareCode = vi.fn(async () => undefined);
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
 
     render(
       <CircleDetailFlow
@@ -2979,7 +3023,7 @@ describe("named Circle flows", () => {
       pendingInvites: [],
       remainingCapacity: 2,
     };
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
 
     render(
       <CircleDetailFlow
@@ -3027,7 +3071,7 @@ describe("named Circle flows", () => {
       userId: `user-${index + 1}`,
       displayName: `Person ${String(index + 1).padStart(2, "0")}`,
     }));
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
 
     render(
       <CircleDetailFlow
@@ -3078,7 +3122,7 @@ describe("named Circle flows", () => {
       userId: `sms-person-${index + 1}`,
       displayName: `SMS Person ${index + 1}`,
     }));
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
     render(<CircleDetailFlow
       circleId="sms-circle"
       {...detailProps(async () => ({
@@ -3245,6 +3289,31 @@ describe("named Circle flows", () => {
     ).toBeNull();
   });
 
+  it("hides rename controls for an SMS Circle owner", async () => {
+    const smsCircle = {
+      ...circle("circle-sms-rename", "SMS Circle"),
+      systemKind: "sms" as const,
+      isSystem: true,
+      viewerCapabilities: {
+        canInviteMembers: true,
+        canViewInviteCode: false,
+        canRotateInviteCode: false,
+        canManageCircle: true,
+        canModerateInvites: true,
+      },
+    };
+    render(
+      <CircleDetailFlow
+        circleId="circle-sms-rename"
+        {...detailProps(vi.fn(async () => smsCircle))}
+      />,
+    );
+
+    expect(await screen.findByText("SMS Circle")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByText("Rename Circle")).toBeNull();
+  });
+
   it("still offers an ordinary Circle's owner the delete door", async () => {
     render(
       <CircleDetailFlow
@@ -3256,6 +3325,7 @@ describe("named Circle flows", () => {
     expect(
       await screen.findByRole("button", { name: /Delete circle/i }),
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Leave circle/i })).toBeNull();
   });
 });
@@ -3726,7 +3796,7 @@ describe("an impatient second tap never makes a second Circle", () => {
       screen.getByPlaceholderText("Family, close friends, project team"),
       { target: { value: "Roommates" } },
     );
-    const create = screen.getByRole("button", { name: "Next" });
+    const create = screen.getByRole("button", { name: "Create circle" });
     fireEvent.click(create);
     fireEvent.click(create);
     fireEvent.click(create);
@@ -3749,7 +3819,7 @@ describe("an impatient second tap never makes a second Circle", () => {
       screen.getByPlaceholderText("Family, close friends, project team"),
       { target: { value: "Roommates" } },
     );
-    const create = screen.getByRole("button", { name: "Next" });
+    const create = screen.getByRole("button", { name: "Create circle" });
 
     fireEvent.click(create);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
@@ -3865,5 +3935,63 @@ describe("native Circle capability and scope", () => {
     await waitFor(() => expect(nativeLocation.layer?.confirmation).toBeUndefined());
     expect(props.onDelete).not.toHaveBeenCalled();
     expect(props.onLeave).not.toHaveBeenCalled();
+  });
+});
+
+describe("optional Circle description metadata", () => {
+  it("keeps the default Circle hosts unchanged when description rendering is not supplied", async () => {
+    nativeLocation.enabled = false;
+    render(<CircleDetailFlow circleId="circle-1" {...detailProps(async () => ({
+      ...circle("circle-1", "Family"), description: "Members-only description",
+    }))} />);
+    await screen.findByRole("heading", { name: "Family" });
+    expect(screen.queryByText("Members-only description")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  });
+
+  it("keeps an acknowledged description when an earlier overview arrives later", async () => {
+    nativeLocation.enabled = false;
+    const initial = { ...circle("circle-1", "Family"), description: "Before", updatedAt: "2026-12-15T12:01:00Z" };
+    let finish!: (value: OneLocationCircleDetail) => void;
+    const load = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(() =>
+      new Promise<OneLocationCircleDetail>(resolve => { finish = resolve; }));
+    const props = detailProps(load);
+    const renderDescription: NonNullable<ComponentProps<typeof CircleDetailFlow>["renderDescription"]> = (loaded, onSaved) =>
+      <div><p>{loaded.description}</p><button onClick={() => onSaved({
+        id: loaded.id, description: "After", updatedAt: "2026-12-15T12:00:00Z",
+      })}>Acknowledge description</button></div>;
+    const view = render(<CircleDetailFlow circleId="circle-1" {...props} renderDescription={renderDescription} reloadSignal={0} />);
+    await screen.findByText("Before", { exact: true });
+    view.rerender(<CircleDetailFlow circleId="circle-1" {...props} renderDescription={renderDescription} reloadSignal={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge description" }));
+    await screen.findByText("After", { exact: true });
+    await act(async () => finish(initial));
+    expect(screen.getByText("After", { exact: true })).toBeTruthy();
+  });
+
+  it.each(["circle", "owner", "unlock"])("rejects description acknowledgments from the previous %s scope", async change => {
+    nativeLocation.enabled = false;
+    const initial = { ...circle("circle-1", "Family"), description: "First scope" };
+    let finish!: (value: OneLocationCircleDetail) => void;
+    let acknowledge: ((value: { id: string; description: string }) => void) | undefined;
+    const load = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(() =>
+      new Promise<OneLocationCircleDetail>(resolve => { finish = resolve; }));
+    const props = detailProps(load);
+    const renderDescription: NonNullable<ComponentProps<typeof CircleDetailFlow>["renderDescription"]> = (loaded, onSaved) => {
+      acknowledge = onSaved;
+      return <p>{loaded.description}</p>;
+    };
+    const first = { circleId: "circle-1", currentUserId: "owner-user", sessionScope: "unlock-1" };
+    const view = render(<CircleDetailFlow {...props} {...first} renderDescription={renderDescription} />);
+    await screen.findByText("First scope");
+    const oldAcknowledgment = acknowledge!;
+    const next = { ...first, ...(change === "circle" ? { circleId: "circle-2" }
+      : change === "owner" ? { currentUserId: "another-owner" } : { sessionScope: "unlock-2" }) };
+    view.rerender(<CircleDetailFlow {...props} {...next} renderDescription={renderDescription} />);
+    await waitFor(() => expect(finish).toBeDefined());
+    act(() => oldAcknowledgment({ id: "circle-1", description: "Retired metadata" }));
+    await act(async () => finish({ ...circle(next.circleId, "Next"), description: "Current scope" }));
+    expect(await screen.findByText("Current scope")).toBeTruthy();
+    expect(screen.queryByText("Retired metadata")).toBeNull();
   });
 });

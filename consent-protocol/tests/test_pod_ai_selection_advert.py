@@ -21,7 +21,7 @@ with pytest.MonkeyPatch.context() as _pod_import_env:
 
 ADVERT = {
     "version": 1,
-    "providers": ["gemini", "openai"],
+    "providers": ["gemini", "openai", "anthropic"],
     "defaultVerification": True,
 }
 
@@ -117,13 +117,17 @@ def test_a_sealed_openai_selection_turns_web_search_off_in_the_report(monkeypatc
     for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"):
         monkeypatch.delenv(name, raising=False)
     assert web_search_capability()["available"] is True, "negative control: own Gemini"
-    pod_ai_selection.set_active_ai_selection(
-        AiSelection("openai", None, "sk-x", None, None, None, 1, "s", 1)
-    )
-    try:
-        assert web_search_capability() == {"available": False, "reason": "requires_gemini_model"}
-    finally:
-        pod_ai_selection.set_active_ai_selection(None)
+    for non_gemini in ("openai", "anthropic"):
+        pod_ai_selection.set_active_ai_selection(
+            AiSelection(non_gemini, None, "sk-x", None, None, None, 1, "s", 1)
+        )
+        try:
+            assert web_search_capability() == {
+                "available": False,
+                "reason": "requires_gemini_model",
+            }
+        finally:
+            pod_ai_selection.set_active_ai_selection(None)
 
 
 # -- C5: the provider catalog -----------------------------------------------------------
@@ -164,7 +168,14 @@ def test_the_provider_catalog_is_server_owned_and_signed_in_only():
                 "agentCapability": "openai",
                 "defaultModel": "gpt-5.6-luna",
             },
-            {"id": "anthropic", "name": "Claude", "availability": "coming_soon", "methods": []},
+            {
+                "id": "anthropic",
+                "name": "Claude",
+                "availability": "available",
+                "methods": ["own_key"],
+                "agentCapability": "anthropic",
+                "defaultModel": "claude-sonnet-4-5",
+            },
             {"id": "grok", "name": "Grok", "availability": "coming_soon", "methods": []},
         ],
     }

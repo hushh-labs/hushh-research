@@ -10,7 +10,7 @@ import {
 import {
   roleClasses,
   type SemanticRole,
-} from "@/lib/morphy-ux/tokens/semantic-roles";
+} from "@hushh/morphy/tokens/semantic-roles";
 import type { ClientAction } from "@/lib/one-location/types";
 
 const CONFIRM_LABEL: Record<ClientAction["type"], string> = {

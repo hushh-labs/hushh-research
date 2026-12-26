@@ -126,6 +126,8 @@ def test_every_machine_websocket_is_closed_before_it_is_accepted(walled):
 #: Realistic values for the owner app's parameterised agent-chat routes.
 _REAL = {
     "conversation_id": "conv-1",
+    "message_id": "msg-0001",
+    "card_id": "0b6f6a1e-2f4c-5d1a-9a59-5f1f3c1e2d3b",
     "user_id": "owner-a",
     "client_message_id": "client-msg-0001",
     "bundle_id": "0b6f6a1e-2f4c-4d1a-9a59-5f1f3c1e2d3b",

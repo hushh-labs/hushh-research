@@ -224,6 +224,59 @@ class UiGateTests(unittest.TestCase):
         self.assertIn('UI_CONTRACT_BASE_SHA="$(python3 "$REPO_ROOT/scripts/ci/resolve-ui-contract-base.py")"', source)
         self.assertIn("export UI_CONTRACT_BASE_SHA\n", source)
 
+    def test_web_core_joins_both_checks_before_build_and_preserves_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+            env.update(PATH=f"{root}{os.pathsep}{env['PATH']}", WEB_CI_DEPS_INSTALLED="0",
+                       WEB_CI_CLEAN_INSTALL="0", UI_CONTRACT_BASE_SHA="fixture")
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / "scripts/ci").mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/web-common.sh", root / "scripts/ci")
+            (root / "deploy/mail-api").mkdir(parents=True)
+            web = root / "hushh-webapp"
+            web.mkdir()
+            (web / "package-lock.json").touch()
+            (web / "next.config.ts").touch()
+            (root / "node").write_text("#!/bin/sh\nexit 0\n")
+            (root / "npm").write_text("""#!/usr/bin/env bash
+case "${2:-}" in
+  typecheck|lint)
+    touch "$2.started"
+    for ((i=0; i<100; i++)); do
+      [[ -f typecheck.started && -f lint.started ]] && break
+      sleep 0.02
+    done
+    (( i < 100 )) || exit 124
+    touch "$2.done"
+    if [[ $2 == typecheck ]]; then exit "$TSC"; else exit "$LINT"; fi ;;
+  build)
+    [[ -f typecheck.done && -f lint.done ]] || exit 125
+    touch built ;;
+esac
+""")
+            for tool in ("node", "npm"):
+                (root / tool).chmod(0o755)
+            cases = [
+                (0, 0, 0, []), (3, 0, 1, []), (0, 4, 1, []),
+                (3, 4, 1, ["--recovery"]), (124, 0, 124, []), (0, 127, 127, ["--recovery"]),
+            ]
+            for tsc, lint, expected, args in cases:
+                with self.subTest(tsc=tsc, lint=lint):
+                    for marker in ("typecheck.started", "lint.started", "typecheck.done", "lint.done", "built"):
+                        (web / marker).unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", str(ROOT / "scripts/ci/web-core-check.sh"), *args], cwd=root,
+                        env=dict(env, TSC=str(tsc), LINT=str(lint)), timeout=10, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertTrue((web / "typecheck.done").exists() and (web / "lint.done").exists())
+                    self.assertEqual((web / "built").exists(), expected < 124)
+                    if expected == 1:
+                        for label, status in (("typecheck", tsc), ("lint", lint)):
+                            if status:
+                                self.assertIn(f"{label} (exit {status})", result.stderr)
+
     def test_core_scanner_keeps_architecture_and_accessibility_not_appearance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -232,7 +285,7 @@ class UiGateTests(unittest.TestCase):
             shutil.copyfile(ROOT / "hushh-webapp/scripts/architecture/verify-design-system.mjs", script)
             sources = {
                 "components/ui/button.tsx": "export const Button = () => <button />;",
-                "lib/morphy-ux/index.ts": "export {};",
+                "packages/morphy/src/index.ts": "export {};",
                 "components/profile/profile-workspace-page.tsx": "export {};",
                 "components/profile/pkm-data-manager.tsx": "const SummaryTile = () => null;",
                 "components/dashboard/one-agent-roster.tsx": '<section aria-label="One agents" />',

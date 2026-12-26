@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
 import {
   SurfaceCard,
@@ -20,7 +21,7 @@ import {
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { parseTimestamp } from "@/lib/one-location/share-countdown";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
@@ -36,12 +37,14 @@ export type LocationChatActionRecovery = {
   id: string;
   label: string;
   variant?: "primary" | "secondary";
+  href?: string;
 };
 
 type DurationMode = "timed" | "until_stopped";
 
 type LocationChatActionDuration = {
   kind: "duration" | "extension";
+  label?: string;
   minutes?: number;
   options: readonly number[];
   allowUntilStopped?: boolean;
@@ -72,6 +75,7 @@ type LocationChatActionReceipt = {
   updatedAt?: string | null;
   actions?: readonly LocationChatActionRecovery[];
   canStop?: boolean;
+  stopLabel?: string;
 };
 
 export type LocationChatActionModel = {
@@ -98,6 +102,7 @@ type LocationChatActionCardProps = {
   model: LocationChatActionModel;
   busy?: boolean;
   onConfirm?: (input: LocationChatActionInput, event: ButtonEvent) => void;
+  onSelectionChange?: (selection: LocationChatActionInput) => void;
   onDismiss?: () => void;
   onDecline?: (event: ButtonEvent) => void;
   onRecover?: (actionId: string, event: ButtonEvent) => void;
@@ -152,7 +157,7 @@ function DurationOptions({ duration, value, disabled, onChange }: {
   }
   return (
     <div className="space-y-2">
-      <FormLabel as="p" id={labelId}>{duration.kind === "extension" ? "Extra time" : "Duration"}</FormLabel>
+      <FormLabel as="p" id={labelId}>{duration.label ?? (duration.kind === "extension" ? "Extra time" : "Duration")}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
         className="flex flex-wrap gap-2"
@@ -199,7 +204,7 @@ function RecipientOptions({ choices, label = "Choose a person", value, disabled,
       <FormLabel as="p" id={labelId}>{label}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
-        className="gap-2"
+        className={cn("gap-2", choices.length > 4 && "max-h-60 overflow-y-auto pr-1")}
         disabled={disabled}
         value={value}
         onValueChange={onChange}
@@ -260,18 +265,19 @@ function DeclineOrStopButton({ label, busy, onClick }: {
   );
 }
 
-function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
+function ReviewControls({ model, busy, onConfirm, onSelectionChange, onDismiss, onDecline }: {
   model: LocationChatActionModel & LocationChatActionReview;
   busy: boolean;
-} & Pick<LocationChatActionCardProps, "onConfirm" | "onDismiss" | "onDecline">) {
+} & Pick<LocationChatActionCardProps, "onConfirm" | "onSelectionChange" | "onDismiss" | "onDecline">) {
   const [selectedChoice, setSelectedChoice] = useState<string>();
   const [selectedDuration, setSelectedDuration] = useState<string>();
   const { duration } = model;
-  const choiceId = selectedChoice ?? model.choiceId ?? "";
+  const controlled = Boolean(onSelectionChange);
+  const choiceId = controlled ? (model.choiceId ?? "") : (selectedChoice ?? model.choiceId ?? "");
   const defaultDuration = duration?.defaultMode === "until_stopped"
     ? "until_stopped"
     : duration?.minutes !== undefined ? String(duration.minutes) : "";
-  const durationValue = selectedDuration ?? defaultDuration;
+  const durationValue = controlled ? defaultDuration : (selectedDuration ?? defaultDuration);
   const untilStopped = durationValue === "until_stopped";
   const durationMinutes = duration?.options.find((minutes) => String(minutes) === durationValue);
   const validDuration = !duration || (untilStopped
@@ -292,6 +298,26 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
   const showCurrentEnd = currentEndAt === null || currentTimestamp !== null;
   const showNextEnd = nextEndAt === null || parseTimestamp(nextEndAt) !== null;
 
+  const handleChoiceChange = (nextChoice: string) => {
+    if (!controlled) setSelectedChoice(nextChoice);
+    onSelectionChange?.({
+      choiceId: nextChoice || undefined,
+      durationMinutes: untilStopped ? undefined : durationMinutes,
+      durationMode: duration ? (untilStopped ? "until_stopped" : "timed") : undefined,
+    });
+  };
+
+  const handleDurationChange = (nextDuration: string) => {
+    if (!controlled) setSelectedDuration(nextDuration);
+    const nextUntilStopped = nextDuration === "until_stopped";
+    const nextMinutes = duration?.options.find((minutes) => String(minutes) === nextDuration);
+    onSelectionChange?.({
+      choiceId: choiceId || undefined,
+      durationMinutes: nextUntilStopped ? undefined : nextMinutes,
+      durationMode: duration ? (nextUntilStopped ? "until_stopped" : "timed") : undefined,
+    });
+  };
+
   return (
     <>
       {model.choices?.length ? (
@@ -300,11 +326,11 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
           choices={model.choices}
           value={hasChoice ? choiceId : ""}
           disabled={busy}
-          onChange={setSelectedChoice}
+          onChange={handleChoiceChange}
         />
       ) : null}
       {duration ? (
-        <DurationOptions duration={duration} value={validDuration ? durationValue : ""} disabled={busy} onChange={setSelectedDuration} />
+        <DurationOptions duration={duration} value={validDuration ? durationValue : ""} disabled={busy} onChange={handleDurationChange} />
       ) : null}
       {showCurrentEnd || showNextEnd ? (
         <dl className={FACTS_CLASS} aria-live="polite">
@@ -331,7 +357,7 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
               className={BUTTON_CLASS}
               size="standard"
               variant={model.confirmTone}
-              disabled={busy || !hasChoice || !validDuration || !!model.error}
+              disabled={busy || !hasChoice || !validDuration}
               onClick={(event) => onConfirm({
                 choiceId: choiceId || undefined,
                 durationMinutes: untilStopped ? undefined : durationMinutes,
@@ -351,6 +377,7 @@ export function LocationChatActionCard({
   model,
   busy = false,
   onConfirm,
+  onSelectionChange,
   onDismiss,
   onDecline,
   onRecover,
@@ -374,7 +401,8 @@ export function LocationChatActionCard({
   const updatedAt = isReceipt && parseTimestamp(model.updatedAt) !== null ? model.updatedAt : undefined;
   const actions = isReview ? undefined : model.actions;
   const stop = isReceipt && model.canStop ? onStop : undefined;
-  const showActions = !!(actions?.length && onRecover) || !!stop || (!isReview && !!onDismiss);
+  const hasActionLinks = Boolean(actions?.some((action) => Boolean(action.href)));
+  const showActions = !!(actions?.length && (onRecover || hasActionLinks)) || !!stop || (!isReview && !!onDismiss);
   const showFacts = !!model.facts?.length || endsAt !== undefined || !!updatedAt;
 
   return (
@@ -421,25 +449,48 @@ export function LocationChatActionCard({
         ) : null}
         {model.error ? <RowDescription as="p" role="alert" className={roleClasses("danger").glyph}>{model.error}</RowDescription> : null}
         {isReview ? (
-          <ReviewControls model={model} busy={busy} onConfirm={onConfirm} onDismiss={onDismiss} onDecline={onDecline} />
+          <ReviewControls
+            model={model}
+            busy={busy}
+            onConfirm={onConfirm}
+            onSelectionChange={onSelectionChange}
+            onDismiss={onDismiss}
+            onDecline={onDecline}
+          />
         ) : null}
         {showActions ? (
           <div className={ACTIONS_CLASS}>
             {onDismiss ? (
               <Button size="compact" variant="ghost" className={BUTTON_CLASS} disabled={busy} onClick={onDismiss}>Dismiss</Button>
             ) : null}
-            {stop ? <DeclineOrStopButton label="Stop sharing" busy={busy} onClick={stop} /> : null}
-            {onRecover && actions?.map((action) => (
-              <Button
-                key={action.id}
-                size={action.variant === "primary" ? "standard" : "compact"}
-                variant={action.variant === "primary" ? "default" : "secondary"}
-                className={BUTTON_CLASS}
-                disabled={busy}
-                onClick={(event) => onRecover(action.id, event)}
-              >
-                {action.label}
-              </Button>
+            {stop ? <DeclineOrStopButton label={isReceipt && model.stopLabel ? model.stopLabel : "Stop sharing"} busy={busy} onClick={stop} /> : null}
+            {actions?.map((action) => (
+              action.href ? (
+                <Button
+                  key={action.id}
+                  asChild
+                  size={action.variant === "primary" ? "standard" : "compact"}
+                  variant={action.variant === "primary" ? "default" : "secondary"}
+                  className={BUTTON_CLASS}
+                >
+                  {/^https?:\/\//i.test(action.href) ? (
+                    <a href={action.href} target="_blank" rel="noopener noreferrer">{action.label}</a>
+                  ) : (
+                    <Link href={action.href} prefetch={false}>{action.label}</Link>
+                  )}
+                </Button>
+              ) : onRecover ? (
+                <Button
+                  key={action.id}
+                  size={action.variant === "primary" ? "standard" : "compact"}
+                  variant={action.variant === "primary" ? "default" : "secondary"}
+                  className={BUTTON_CLASS}
+                  disabled={busy}
+                  onClick={(event) => onRecover(action.id, event)}
+                >
+                  {action.label}
+                </Button>
+              ) : null
             ))}
           </div>
         ) : null}

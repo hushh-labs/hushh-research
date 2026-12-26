@@ -11,18 +11,18 @@ from typing import Any
 
 import pytest
 
-from api.routes.kai import _public_market_cache as public_market_cache_module
-from api.routes.kai import losers as losers_routes
-from api.routes.kai._public_market_cache import PublicModuleCache
-from hushh_mcp.agents.kai.debate_engine import DebateEngine
-from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
-from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import (
+from api.routes.finance import _public_market_cache as public_market_cache_module
+from api.routes.finance import losers as losers_routes
+from api.routes.finance._public_market_cache import PublicModuleCache
+from hushh_mcp.agents.finance.debate_engine import DebateEngine
+from hushh_mcp.agents.finance.fundamental_agent import FundamentalInsight
+from hushh_mcp.agents.finance.sentiment_agent import SentimentInsight
+from hushh_mcp.agents.finance.valuation_agent import (
     ValuationAgent,
     ValuationInsight,
     _deep_valuation_insight,
 )
-from hushh_mcp.operons.kai import fetchers
+from hushh_mcp.operons.finance import fetchers
 from hushh_mcp.services import market_insights_cache as cache_module
 from hushh_mcp.services.market_insights_cache import MarketInsightsCache
 from hushh_mcp.services.market_refresh_policy import (

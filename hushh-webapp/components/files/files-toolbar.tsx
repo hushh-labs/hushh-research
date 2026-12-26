@@ -85,7 +85,7 @@ export function FilesToolbar({
                 <Button
                   variant="ghost"
                   size="compact"
-                  className="h-8 max-w-44 truncate rounded-lg px-2 text-[13.5px] font-semibold tracking-[-0.01em]"
+                  className="min-h-8 h-auto max-w-44 truncate rounded-lg px-2 py-1 text-one-label font-semibold tracking-[-0.01em] [@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
                   disabled={locked}
                   aria-current={
                     !trash && index === folders.length - 1 ? "page" : undefined
@@ -97,7 +97,7 @@ export function FilesToolbar({
               </span>
             ))}
             {trash ? (
-              <span className="flex shrink-0 items-center gap-1 px-1.5 text-[13.5px] font-medium text-muted-foreground">
+              <span className="flex shrink-0 items-center gap-1 px-1.5 text-one-label font-medium text-muted-foreground">
                 <ChevronRight className="size-3.5" />
                 Trash
               </span>
@@ -113,7 +113,7 @@ export function FilesToolbar({
               onClick={onToggleSelectMode}
               disabled={loading || locked}
               aria-pressed={selectMode}
-              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+              className="min-h-8 h-auto rounded-full px-2.5 py-1 text-one-label font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] [@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
             >
               {selectMode ? "Done" : "Edit"}
             </Button>
@@ -123,8 +123,8 @@ export function FilesToolbar({
             size="icon-touch"
             aria-label="File settings"
             onClick={onSettings}
-            disabled={loading || locked}
-            className="size-9 rounded-full"
+            disabled={locked}
+            className="rounded-full"
           >
             <Settings2 className="size-4" />
           </Button>
@@ -132,6 +132,7 @@ export function FilesToolbar({
             label="Files options"
             title="Files"
             triggerIcon={MoreHorizontal}
+            contentClassName="[&_[role=menuitem]]:text-one-label [&_[role=menuitem]]:[@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
             items={[
               {
                 id: "activity",
@@ -161,7 +162,7 @@ export function FilesToolbar({
             placeholder="Search files and wiki"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
+            className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
           />
         </div>
         ) : null}
@@ -187,10 +188,9 @@ export function FilesToolbar({
             <Plus className="size-4" />
           </Button>
           <Button
-            size="compact"
+            size="prominent"
             disabled={trash || loading || locked || blocked}
             onClick={onUpload}
-            className="h-10 rounded-full px-4 text-[13.5px] font-semibold"
           >
             <Upload className="size-3.5" />
             Upload

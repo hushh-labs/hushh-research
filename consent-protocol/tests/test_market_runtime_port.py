@@ -6,7 +6,7 @@ from datetime import datetime
 import httpx
 import pytest
 
-import hushh_mcp.operons.kai.fetchers as fetchers
+import hushh_mcp.operons.finance.fetchers as fetchers
 from tests.helpers.market_runtime import (  # noqa: F401
     _unexpected_validate,
     _valid_token,

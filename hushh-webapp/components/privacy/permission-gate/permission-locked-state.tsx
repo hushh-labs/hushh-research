@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 import type { PermissionRule } from "./permission-rules";
 

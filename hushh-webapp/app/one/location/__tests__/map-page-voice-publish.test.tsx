@@ -57,7 +57,7 @@ vi.mock("@/components/location/map/location-map-screen", () => ({
     createElement("div", { "data-testid": "replacement-your-map" }),
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: (metadata: unknown) => publishSpy(metadata),
 }));
 
@@ -102,7 +102,7 @@ describe("Location map page preserves immersive UI and voice metadata", () => {
   it.each(["check-in", "event-check-in"])("redirects legacy %s before mounting Your Map", (action) => {
     routeHarness.query = `action=${action}&source=map`;
     render(<OneLocationMapPage />);
-    expect(screen.getByRole("status")).toHaveTextContent("Checking you in");
+    expect(screen.getByRole("status")).toHaveTextContent("Finding places near you");
     expect(screen.queryByTestId("immersive-your-map")).toBeNull();
     expect(mapLifecycle.mount).not.toHaveBeenCalled();
     expect(routeHarness.replace).toHaveBeenCalledWith("/one/location/check-in?source=map", { scroll: false });

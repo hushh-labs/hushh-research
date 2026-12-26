@@ -12,6 +12,7 @@
                 <data android:scheme="https" android:host="dev.one.hushh.si" />
                 <data android:scheme="https" android:host="dev.one.hushh.ai" />
                 <data android:scheme="https" android:host="dev.one.hussh.ai" />
+                <data android:pathPrefix="/one/finance/plaid/oauth/return" />
                 <data android:pathPrefix="/one/kai/plaid/oauth/return" />
                 <data android:pathPrefix="/one/profile/google/oauth/return" />
                 <data android:pathPrefix="/one/profile/gmail/oauth/return" />
@@ -27,6 +28,8 @@
                 <data android:path="/one/location/map" />
                 <data android:path="/one/email" />
                 <data android:path="/one/calendar" />
+                <data android:path="/one/finance" />
+                <data android:pathPrefix="/one/finance/" />
                 <data android:path="/one/kai" />
                 <data android:pathPrefix="/one/kai/" />
                 <data android:path="/one/files" />

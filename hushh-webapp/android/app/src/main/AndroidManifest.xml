@@ -29,6 +29,8 @@
              authorize the canonical native passkey relying party. -->
         <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="hushh_activity_alerts_v1" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_hussh_one" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/notification_accent" />
         <!-- Restricted Android Maps SDK key is generated from the build
              environment. Never point this at the web or backend Maps key. -->
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="@string/google_maps_key" />
@@ -136,6 +138,7 @@
                 <data android:scheme="https" android:host="one.hussh.ai" />
                 <data android:scheme="https" android:host="stage.one.hussh.ai" />
                 <data android:scheme="https" android:host="uat.one.hussh.ai" />
+                <data android:pathPrefix="/one/finance/plaid/oauth/return" />
                 <data android:pathPrefix="/one/kai/plaid/oauth/return" />
                 <data android:pathPrefix="/one/profile/google/oauth/return" />
                 <data android:pathPrefix="/one/profile/gmail/oauth/return" />
@@ -153,6 +156,8 @@
                 <data android:path="/one/location/map" />
                 <data android:path="/one/email" />
                 <data android:path="/one/calendar" />
+                <data android:path="/one/finance" />
+                <data android:pathPrefix="/one/finance/" />
                 <data android:path="/one/kai" />
                 <data android:pathPrefix="/one/kai/" />
                 <data android:path="/one/files" />
@@ -161,6 +166,8 @@
                 <data android:path="/one/wallet" />
                 <data android:path="/one/wallet-card" />
                 <data android:path="/one/pkm" />
+                <data android:path="/one/profile/world-model" />
+                <data android:path="/one/referrals" />
                 <data android:path="/one/career" />
                 <data android:path="/one/tasks" />
                 <data android:path="/one/todos" />

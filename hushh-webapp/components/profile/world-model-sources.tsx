@@ -7,7 +7,7 @@ import type { PwmClaim } from "@/lib/services/world-model-decision-service";
 import { usePathname } from "next/navigation";
 import { ProfileResearchCard } from "@/components/agent/profile-research-card";
 import { SettingsGroup, SettingsRow } from "@/components/profile/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {

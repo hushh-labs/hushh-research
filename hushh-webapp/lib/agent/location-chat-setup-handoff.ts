@@ -68,8 +68,7 @@ export function getPendingLocationChatSetupId() { return pointer()?.id ?? null; 
 
 export async function beginLocationChatSetup(input: LocationChatSetupScope & Intent): Promise<string | null> {
   const auth = validScope(input);
-  const { id, action, people, circles, durationHours, durationMode, direction, conversation } = input.proposal;
-  const proposal = parseMainLocationProposal({ type: "location.chat_action", id, action, people, circles, durationHours, durationMode, direction, conversation });
+  const proposal = parseMainLocationProposal({ type: "location.chat_action", ...input.proposal });
   if (!auth || !proposal?.conversation || proposal.action === "share_pin" || !validChatId(input.conversationId) || !validChatId(input.messageId)) return null;
   const previous = pointer();
   const next: Pointer = { id: crypto.randomUUID(), expiresAt: Date.now() + TTL, phase: "intro" };

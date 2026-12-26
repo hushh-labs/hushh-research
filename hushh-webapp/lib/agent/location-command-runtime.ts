@@ -17,7 +17,7 @@ import {
   decryptData,
   type EncryptedPayload,
 } from "@/lib/vault/encrypt";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { PrivateLocationCommand } from "@/lib/agent/location-command-private";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import type { AgentActionRuntimeResult } from "@/lib/agent/agent-action-runtime";
@@ -289,7 +289,7 @@ export class LocationCommandRuntime {
           },
         });
     if (this.ports.authority()?.userId !== authority.userId)
-      throw new Error("Your account changed. Unlock to continue.");
+      throw new Error("Your account changed. Unlock your vault to continue.");
     if (!response.ok) {
       const detail = (await response.json().catch(() => ({})))?.detail;
       const code =
@@ -318,7 +318,7 @@ export class LocationCommandRuntime {
     }
     const result = (await response.json()) as T;
     if (this.ports.authority()?.userId !== authority.userId)
-      throw new Error("Your account changed. Unlock to continue.");
+      throw new Error("Your account changed. Unlock your vault to continue.");
     return result;
   }
 
@@ -384,7 +384,7 @@ export class LocationCommandRuntime {
 
   async submit(
     transcript: string,
-    requestId = crypto.randomUUID(),
+    requestId: string = crypto.randomUUID(),
     accepted?: () => void,
     typedAction?: LocationCommandPlan["steps"][number],
     chosenResourceId?: string,

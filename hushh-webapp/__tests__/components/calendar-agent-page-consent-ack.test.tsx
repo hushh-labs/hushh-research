@@ -49,13 +49,12 @@ describe("CalendarAgentPage consent window", () => {
 
   describe("acknowledging the consent window", () => {
     const ACK_KEY = "one_google_oauth_popup_ack_v1";
-    const meetScopes = "https://www.googleapis.com/auth/meetings.space.readonly https://www.googleapis.com/auth/drive.meet.readonly https://www.googleapis.com/auth/drive.metadata.readonly";
-    const account = (generation: string, scopeCsv = "") => ({
-      account_id: "default", connected: true, status: "connected" as const, access_level: "read" as const,
-      calendar_list_access: true, provider_subject_sha256: "a".repeat(64), grant_generation: generation, scope_csv: scopeCsv,
+    const account = (access_level: "manage" | "read") => ({
+      account_id: "default", connected: true, status: "connected" as const,
+      calendar_list_access: true, access_level, scope_csv: "",
     });
     const initial = { configured: true, connected: true, status: "connected" as const,
-      google_email: "initial@example.test", access_level: "read" as const, scope_csv: "", accounts: [account("old-A")] };
+      google_email: "initial@example.test", access_level: "read" as const, scope_csv: "", accounts: [account("read")] };
     const authorizeUrl = () => ({ authorize_url:
       `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${encodeURIComponent(new URL("/one/profile/google/oauth/return", window.location.origin).href)}` });
     const ack = () => { const raw = window.localStorage.getItem(ACK_KEY); return raw ? JSON.parse(raw) as { attemptId: string } : null; };
@@ -76,31 +75,31 @@ describe("CalendarAgentPage consent window", () => {
     });
     afterEach(() => { window.localStorage.removeItem(ACK_KEY); });
 
-    it("acknowledges a meeting-access settlement only after the new grant is verified here", async () => {
+    it("acknowledges a Calendar scheduling settlement only after manage access is verified here", async () => {
       let finishVerify!: (value: unknown) => void;
       mocks.status.mockResolvedValueOnce(initial);
       mocks.status.mockImplementationOnce(() => new Promise(resolve => { finishVerify = resolve; }));
       render(<CalendarAgentPage />);
       await screen.findByText("initial@example.test");
-      fireEvent.click(screen.getByRole("button", { name: "Allow meeting files default" }));
+      fireEvent.click(screen.getByRole("button", { name: "Review Calendar scheduling" }));
       const attempt = await settle("succeeded");
       await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
       expect(ack()).toBeNull();
       expect(mocks.attemptSettled).not.toHaveBeenCalled();
-      await act(async () => finishVerify({ ...initial, accounts: [account("new-A", meetScopes)] }));
+      await act(async () => finishVerify({ ...initial, accounts: [account("manage")] }));
       await waitFor(() => expect(ack()?.attemptId).toBe(attempt.attemptId));
       expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned");
       // The original page brings itself forward once it has taken over.
       expect(focusPage).toHaveBeenCalled();
     });
 
-    it("does not acknowledge a grant it could not verify as new", async () => {
+    it("does not acknowledge a scheduling upgrade when access is still read only", async () => {
       mocks.status.mockResolvedValueOnce(initial);
-      // The same old generation comes back: nothing new was granted.
+      // The read-only grant cannot authorize scheduling.
       mocks.status.mockResolvedValue(initial);
       render(<CalendarAgentPage />);
       await screen.findByText("initial@example.test");
-      fireEvent.click(screen.getByRole("button", { name: "Allow meeting files default" }));
+      fireEvent.click(screen.getByRole("button", { name: "Review Calendar scheduling" }));
       await settle("succeeded");
       await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
@@ -111,7 +110,7 @@ describe("CalendarAgentPage consent window", () => {
       mocks.status.mockResolvedValue(initial);
       render(<CalendarAgentPage />);
       await screen.findByText("initial@example.test");
-      fireEvent.click(screen.getByRole("button", { name: "Allow meeting files default" }));
+      fireEvent.click(screen.getByRole("button", { name: "Review Calendar scheduling" }));
       const attempt = await settle(outcome);
       await waitFor(() => expect(ack()?.attemptId).toBe(attempt.attemptId));
     });
@@ -120,7 +119,7 @@ describe("CalendarAgentPage consent window", () => {
       mocks.status.mockResolvedValue(initial);
       render(<CalendarAgentPage />);
       await screen.findByText("initial@example.test");
-      fireEvent.click(screen.getByRole("button", { name: "Allow meeting files default" }));
+      fireEvent.click(screen.getByRole("button", { name: "Review Calendar scheduling" }));
       await waitForConsentWindow();
       await act(async () => window.dispatchEvent(new MessageEvent("message", {
         origin: window.location.origin, source: mocks.popup,

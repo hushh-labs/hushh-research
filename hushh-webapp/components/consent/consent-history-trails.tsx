@@ -53,6 +53,8 @@ export function formatLifecycleEventLabel(event: {
     .toUpperCase();
   const named = LIFECYCLE_EVENT_LABELS[action];
   if (named) return named;
+  // A status-only event reads in the same words as the History status chip.
+  if (!action && event.status) return formatConsentHistoryStatus(event.status);
   const value = String(event.action || event.status || "Consent event")
     .replaceAll("_", " ")
     .toLowerCase();
@@ -125,16 +127,18 @@ export function consentHistoryBadgeClassName(status?: string | null) {
 
 export function formatConsentHistoryStatus(status?: string | null) {
   const normalized = String(status || "pending").trim().toLowerCase();
+  // One past-tense word per owner action, matching the buttons that took it:
+  // Allow -> "Allowed", Decline -> "Declined", Stop sharing -> "Stopped sharing".
   const labels: Record<string, string> = {
-    approved: "Approved",
+    approved: "Allowed",
     active: "Active",
     granted: "Shared",
     shared: "Shared",
     allowed: "Allowed",
-    consent_granted: "Approved",
+    consent_granted: "Allowed",
     answered: "Answered",
     completed: "Completed",
-    revoked: "Access ended",
+    revoked: "Stopped sharing",
     ended: "Access ended",
     cancelled: "Withdrawn",
     withdrawn: "Withdrawn",
@@ -144,13 +148,21 @@ export function formatConsentHistoryStatus(status?: string | null) {
     timeout: "Expired",
     pending: "Waiting",
     request_pending: "Waiting",
-    accepted: "Accepted",
+    accepted: "Allowed",
     pod_access_allowed: "System check",
     pod_access_denied: "Blocked",
+    memory_deleted: "Deleted",
+    reply_stopped: "Stopped",
+    device_removed: "Removed",
   };
   if (labels[normalized]) return labels[normalized];
   const spaced = normalized.replaceAll("_", " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** The owner's receipts for deleted memory, a stopped reply or a device's removed access. */
+export function isOwnerReceiptEntry(entry: ConsentCenterEntry) {
+  return entry.metadata?.audit_kind === "owner_receipt";
 }
 
 function eventTimeMs(value?: string | number | null) {
@@ -272,11 +284,12 @@ export function ConsentHistoryTrails({
         {items.map((item) => (
           <div key={item.key} className="py-[var(--settings-row-py)]">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-[1_1_10rem] break-words">
                 {item.eyebrow ? (
                   <div
                     data-consent-role="fact-label"
-                    className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground"
+                    data-one-type-role="caption"
+                    className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground"
                   >
                     {item.eyebrow}
                   </div>
@@ -291,7 +304,7 @@ export function ConsentHistoryTrails({
                   {item.title}
                 </div>
                 {item.subtitle ? (
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <p data-one-type-role="caption" className="mt-1 text-one-caption text-muted-foreground">
                     {item.subtitle}
                   </p>
                 ) : null}
@@ -304,9 +317,10 @@ export function ConsentHistoryTrails({
                   </div>
                 ) : null}
               </div>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+              <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                 <Badge
                   data-consent-role="status"
+                  data-one-type-role="caption"
                   className={cn(
                     "capitalize",
                     consentHistoryBadgeClassName(item.statusTone ?? item.statusLabel),

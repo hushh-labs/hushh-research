@@ -131,6 +131,30 @@ esac
         self.assertEqual(result.returncode, 130)
         self.assertEqual(len(calls), 1)
 
+    def test_affected_scope_runs_exactly_the_named_files_in_one_job(self):
+        files = ["tests/a.py", "tests/a_postgres.py", "tests/b.py", "tests/b_postgres.py", "tests/c.py"]
+        env = {"PROTOCOL_TEST_SCOPE": "affected", "PROTOCOL_SELECTED_TESTS": "tests/c.py tests/a.py tests/b_postgres.py"}
+        result, calls = self._run_manifest(files, "parallel", shard={
+            **env, "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, [["-q", "-n", "auto", "--dist", "loadfile", "tests/a.py", "tests/c.py"],
+                                 ["--collect-only", "-q", "tests/"]])
+        result, calls = self._run_manifest(files, "database", shard={
+            **env, "PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": "1"})
+        self.assertEqual((result.returncode, calls), (0, [["-q", "tests/b_postgres.py"]]), result.stderr)
+        # Nothing affected still proves that every test file imports.
+        result, calls = self._run_manifest(files, "parallel", shard={**env, "PROTOCOL_SELECTED_TESTS": ""})
+        self.assertEqual((result.returncode, calls), (0, [["--collect-only", "-q", "tests/"]]), result.stderr)
+        # A name the manifest lacks, a later shard or an unknown scope refuses before pytest.
+        for refused in ({"PROTOCOL_SELECTED_TESTS": "tests/a.py tests/gone.py"},
+                        {"PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "2"},
+                        {"PROTOCOL_TEST_SCOPE": "some"}):
+            result, calls = self._run_manifest(files, "parallel", shard={**env, **refused})
+            self.assertEqual((result.returncode, calls), (2, []), refused)
+        # The queue's `all` ignores a stray list.
+        result, calls = self._run_manifest(files, "parallel", shard={**env, "PROTOCOL_TEST_SCOPE": "all"})
+        self.assertEqual(calls[0][5:], ["tests/a.py", "tests/b.py", "tests/c.py"])
+
     def test_unknown_partition_refuses_before_pytest(self):
         result, calls = self._run_manifest(["tests/ordinary.py"], "unknown")
         self.assertNotEqual(result.returncode, 0)
@@ -176,6 +200,31 @@ esac
         self.assertCountEqual(observed_parallel, parallel_files[:4])
         self.assertEqual(len(set(observed_parallel)), 4)
         self.assertEqual(collection_calls, 1)
+
+    def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
+        replay = "tests/test_migrations_are_replay_safe.py"
+        moved = replay + "::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
+        endpoint = "tests/test_endpoint_version_across_homes.py"
+        files = ["tests/a.py", endpoint, replay, "tests/b.py"]
+        args = ["-q", "-n", "auto", "--dist", "loadfile"]
+        shards = [
+            [f"--deselect={moved}", files[0], replay, files[3]],
+            [moved],
+            [endpoint],
+        ]
+        for index, expected in enumerate(shards, 1):
+            result, calls = self._run_manifest(files, "parallel", shard={
+                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": str(index),
+            })
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls[0], [*args, *expected])
+
+        result, calls = self._run_manifest(files, "parallel", shard={
+            "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1",
+            "PROTOCOL_TEST_SCOPE": "affected", "PROTOCOL_SELECTED_TESTS": replay,
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[0], [*args, replay])
 
     def test_invalid_or_empty_database_shards_fail_before_pytest(self):
         files = ["tests/a_postgres.py"]

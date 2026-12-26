@@ -2,8 +2,14 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { isChatCardAnswered, markChatCardAnswered, subscribeChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
-import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import {
+  getAuthSessionGeneration,
+  snapshotValidatedAuthSessionPrincipal,
+  subscribeAuthSessionGeneration,
+} from "@/lib/auth/session-owner";
+import { subscribeCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ConnectorBrandTile } from "@/components/agent/connector-brand-mark";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +20,7 @@ import {
   SurfaceCardHeader,
   SurfaceCardTitle,
 } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   humanizeA2uiCopy,
   humanizeA2uiStatusLabel,
@@ -86,6 +92,11 @@ const EVERYDAY_CONNECTOR_METADATA: Record<
   stripe: {
     displayName: "Payouts",
     purpose: "Receive payouts and manage settlement details for approved requests.",
+    supportsMultiple: false,
+  },
+  stripe_paying: {
+    displayName: "Stripe Paying",
+    purpose: "Connect a payment method to prepare bill and subscription payments. Nothing is charged before you tap confirm.",
     supportsMultiple: false,
   },
   location: {
@@ -196,25 +207,51 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
       if (signal.aborted) return;
       try {
         const accounts = await privateGoogleAccounts(provider, signal);
-        if (!signal.aborted) {
-          setResult({ scope, accounts: mapLiveGoogleAccounts(accounts), checkedAt: new Date(), grantChanged });
+        if (signal.aborted) return;
+        const rows = mapLiveGoogleAccounts(accounts);
+        setResult({ scope, accounts: rows, checkedAt: new Date(), grantChanged });
+        // A delivery snapshot can contain only the previously connected
+        // primary. Only an owner-bound completion can request the extra read.
+        if (provider === "calendar" &&
+            (grantChanged || !rows.length || rows.some(row => row.status !== "connected" || !row.canManage))) {
+          return { grantChanged };
         }
+        return;
       } catch {
-        if (!signal.aborted) setResult({ scope, accounts: null, checkedAt: null, grantChanged: false });
+        if (signal.aborted) return;
+        setResult({ scope, accounts: null, checkedAt: null, grantChanged: false });
+        return { grantChanged };
       }
     };
-    void check();
+    let inventory = check();
+    // Delivery can trigger a read before Calendar verifies the completed connection.
+    // Completion identifies the owner only. Recheck stale inventory once per
+    // delivery and let the fresh account rows establish permissions.
+    const retryCalendarRead = async (ownerId: string | null) => {
+      if (!ownerId) return;
+      const current = inventory;
+      const stale = await current;
+      if (!stale || current !== inventory || active?.signal.aborted) return;
+      const principal = snapshotValidatedAuthSessionPrincipal();
+      if (principal?.ownerId !== ownerId || principal.generation !== scope.generation ||
+          snapshotVaultSessionEpoch() !== scope.epoch) return;
+      inventory = check(stale.grantChanged).then(() => undefined);
+    };
+    const unsubscribe = provider === "calendar"
+      ? subscribeCalendarConnectionChanged(retryCalendarRead)
+      : undefined;
     const onGoogleChanged = (event: Event) => {
       const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
-      if (!detail?.connector || detail.connector === provider) void check(detail?.reason === "changed");
+      if (!detail?.connector || detail.connector === provider) inventory = check(detail?.reason === "changed");
     };
     const onMailChanged = (event: Event) => {
-      if (provider === "gmail") void check((event as CustomEvent).detail === "changed");
+      if (provider === "gmail") inventory = check((event as CustomEvent).detail === "changed");
     };
     window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onGoogleChanged);
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onMailChanged);
     return () => {
       active?.abort();
+      unsubscribe?.();
       window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onGoogleChanged);
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onMailChanged);
     };
@@ -227,12 +264,15 @@ export function isConnectorStatusSurface(surface: A2uiSurface): boolean {
 }
 
 export function A2uiConnectorSurfaceCard({
+  cardId = null,
   node,
   surface,
   pendingIntent,
   onTriggerAction,
   onCancelPendingAction,
 }: {
+  /** The server's own id for this card, so a finished connection is still known after a reload. */
+  cardId?: string | null;
   node: Extract<A2uiComponent, { component: "SurfaceCard" }>;
   surface: A2uiSurface;
   pendingIntent?: string | null;
@@ -243,7 +283,16 @@ export function A2uiConnectorSurfaceCard({
     typeof surface.dataModel?.provider === "string"
       ? surface.dataModel.provider.trim().toLowerCase()
       : "custom";
-  const provider = rawProvider === "google_drive" ? "drive" : rawProvider;
+  const rawPurpose =
+    typeof surface.dataModel?.purpose === "string"
+      ? surface.dataModel.purpose.trim().toLowerCase()
+      : "";
+  const provider =
+    rawProvider === "google_drive"
+      ? "drive"
+      : rawProvider === "stripe" && rawPurpose === "paying"
+        ? "stripe_paying"
+        : rawProvider;
   const meta = EVERYDAY_CONNECTOR_METADATA[provider] ?? DEFAULT_CONNECTOR_META;
 
   const isGoogle = GOOGLE_CONNECTORS.has(provider as GoogleConnector);
@@ -265,6 +314,12 @@ export function A2uiConnectorSurfaceCard({
   const hasReauth = accounts.some(a => a.status === "needs_reauth");
   const hasReadGap = accounts.some(a => a.status === "other");
   const hostedAccount = accounts.some(a => a.hosted);
+  const ownerId = snapshotValidatedAuthSessionPrincipal()?.ownerId ?? null;
+  // A grant notice lasts only until the next check. The saved mark keeps this card
+  // settled after a renewal or a reload, while the live accounts still decide.
+  const answered = useSyncExternalStore(subscribeChatCardLedger,
+    () => Boolean(cardId && isChatCardAnswered(ownerId, cardId)), () => false);
+  const granted = Boolean(result?.grantChanged) || answered;
   // The grant list describes permissions. It cannot overturn a failed chat read.
   const effectiveStatus = (() => {
     if (!isGoogle) {
@@ -276,22 +331,26 @@ export function A2uiConnectorSurfaceCard({
     if (!result.accounts) return "unavailable";
     if (provider === "calendar" && rawStatus === "unavailable") return "unverified";
     if (accounts.length === 0) return "connect_required";
-    if (hasReauth || (backendNeedsReconnect && !result.grantChanged)) return "needs_reauth";
+    if (hasReauth || (backendNeedsReconnect && !granted)) return "needs_reauth";
     if (hasReadGap) return "unverified";
     if (provider === "calendar") {
       // The surface has no target account ID. Never infer a scheduling grant
       // for one account from another account's permissions.
       const permissionCard = rawStatus === "permission_required" || rawStatus === "read_only";
-      if (permissionCard || rawStatus === "connected" || result.grantChanged) {
+      if (permissionCard || rawStatus === "connected" || granted) {
         if (accounts.every(a => !a.canManage)) return "read_only";
         // Historical permission cards survive reloads. A new account check
         // establishes current access independently of any in-tab notification.
         if (permissionCard) return accounts.every(a => a.canManage) ? "connected" : "unverified";
       }
     }
-    if (rawStatus !== "connected" && !result.grantChanged) return "unverified";
+    if (rawStatus !== "connected" && !granted) return "unverified";
     return "connected";
   })();
+  const settledHere = Boolean(result?.grantChanged) && effectiveStatus === "connected";
+  useEffect(() => {
+    if (settledHere) markChatCardAnswered(ownerId, cardId);
+  }, [cardId, ownerId, settledHere]);
 
   const isSigningIn = Boolean(
     pendingIntent &&
@@ -423,23 +482,26 @@ export function A2uiConnectorSurfaceCard({
       }
     }
     if (effectiveStatus === "connect_required") {
-      const hasConnectAction = extracted.some(
+      // Someone who has not connected yet needs one thing: the connect button.
+      // Manage and Refresh belong to the connector page, not this card.
+      const connectActions = extracted.filter(
         (a) => a.intent.startsWith("connector.connect:") || a.intent === "plaid.connect",
       );
-      if (!hasConnectAction) {
-        return [
-          {
-            label: `Connect ${meta.displayName}`,
-            intent: `connector.connect:${provider}`,
-            variant: "primary" as const,
-            semanticRole: "action" as const,
-          },
-        ];
-      }
+      if (connectActions.length > 0) return connectActions.slice(0, 1);
+      return [
+        {
+          label: `Connect ${meta.displayName}`,
+          intent: `connector.connect:${provider}`,
+          variant: "primary" as const,
+          semanticRole: "action" as const,
+        },
+      ];
     }
     return extracted;
   }, [accounts.length, hostedAccount, isGoogle, effectiveStatus, meta.displayName, meta.supportsMultiple, provider, surface]);
 
+  // Nothing is linked yet: show one short line and one button.
+  const firstConnect = effectiveStatus === "connect_required" && accounts.length === 0;
   const primaryActions = actions.filter((a) => a.variant === "primary" || actions.length === 1);
   const secondaryActions = actions.filter((a) => a.variant !== "primary" && actions.length > 1);
 
@@ -460,15 +522,17 @@ export function A2uiConnectorSurfaceCard({
           <div className="flex min-w-0 items-center gap-3">
             <ConnectorBrandTile provider={provider} hintText={brandHint} />
             <div className="min-w-0 space-y-0.5">
-              <SurfaceCardTitle className="text-[15.5px] font-semibold leading-[1.25] tracking-[-0.018em] text-foreground">
+              <SurfaceCardTitle className="text-one-title font-semibold text-foreground">
                 {displayTitle}
               </SurfaceCardTitle>
-              <SurfaceCardDescription className="text-[12.5px] leading-[1.38] text-muted-foreground">
+              <SurfaceCardDescription className="text-one-caption text-muted-foreground">
                 {effectiveStatus === "unavailable" ? "One could not check your accounts. Try again."
                   : effectiveStatus === "read_only" ? "To schedule events, review Calendar access and allow changes."
                   : hostedAccount && effectiveStatus === "needs_reauth" ? "Review access to check which account needs attention."
                   : effectiveStatus === "unverified" ? "One could not verify access for this request."
                   : effectiveStatus === "restricted" ? "Review your deployment settings to use this connection."
+                  : firstConnect && provider === "stripe_paying" ? meta.purpose
+                  : firstConnect ? `Connect ${meta.displayName} to continue.`
                   : meta.purpose}
               </SurfaceCardDescription>
             </div>
@@ -478,7 +542,7 @@ export function A2uiConnectorSurfaceCard({
             data-slot="a2ui-status-badge"
             variant="outline"
             className={cn(
-              "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums",
+              "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-one-action font-medium tabular-nums",
               statusBadgeConfig.role.tile,
               statusBadgeConfig.role.border,
               statusBadgeConfig.role.glyph,
@@ -501,6 +565,13 @@ export function A2uiConnectorSurfaceCard({
           >
             {accounts.map((acct) => {
               const initial = (acct.identifier[0] ?? "•").toUpperCase();
+              const rowNeedsReauth =
+                acct.status !== "connected" ||
+                (effectiveStatus === "needs_reauth" && !hasReauth);
+              const rowDetail =
+                acct.status === "connected" && rowNeedsReauth
+                  ? `${acct.isPrimary ? "Primary · " : ""}Reconnect needed`
+                  : acct.detail;
               return (
                 <div
                   key={acct.key}
@@ -509,24 +580,24 @@ export function A2uiConnectorSurfaceCard({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-[11.5px] font-semibold text-foreground/85 dark:bg-white/[0.08]"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-one-caption font-semibold text-foreground/85 dark:bg-white/[0.08]"
                     >
                       {initial}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+                      <p className="truncate text-one-label font-medium text-foreground">
                         {acct.identifier}
                       </p>
                       <p
                         className={cn(
-                          "text-[11.5px] leading-[1.3]",
-                          acct.status !== "connected"
+                          "text-one-caption",
+                          rowNeedsReauth
                             ? "font-medium text-amber-600 dark:text-amber-400"
                             : "text-muted-foreground",
                         )}
                       >
                         {effectiveStatus === "unverified" && acct.status === "connected" ? "Granted · " : null}
-                        {acct.detail}
+                        {rowDetail}
                       </p>
                     </div>
                   </div>
@@ -535,7 +606,7 @@ export function A2uiConnectorSurfaceCard({
                     aria-hidden="true"
                     className={cn(
                       "size-2 shrink-0 rounded-full",
-                      acct.status !== "connected" ? "bg-amber-500"
+                      rowNeedsReauth ? "bg-amber-500"
                         : effectiveStatus === "connected" ? "bg-emerald-500/90" : "bg-muted-foreground/55",
                     )}
                   />
@@ -547,13 +618,13 @@ export function A2uiConnectorSurfaceCard({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
           {isSigningIn ? (
-            <p className="text-[11.5px] leading-[1.35] text-muted-foreground/85">
+            <p className="text-one-caption text-muted-foreground/85">
               Finish approving sign-in in the browser window.
             </p>
           ) : null}
 
-          {result?.checkedAt && !isSigningIn ? (
-            <time className="text-xs text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
+          {result?.checkedAt && !isSigningIn && !firstConnect ? (
+            <time className="text-one-caption text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
               Accounts checked {result.checkedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
             </time>
           ) : null}

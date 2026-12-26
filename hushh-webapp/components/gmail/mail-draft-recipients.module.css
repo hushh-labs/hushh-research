@@ -1,46 +1,45 @@
-/* Who a reply goes to, beside the draft: the person replied to is fixed, and everything else is the owner's choice. */
-.wrap { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
+/* Who an email goes to: one line per field with a rule under it. */
+.wrap { display: flex; min-width: 0; flex-direction: column; }
 .head { position: relative; min-width: 0; }
-/* Only the To line needs room for the control; From and the rest keep the full width. */
-.head > dl > dd:first-of-type { padding-right: 76px; }
 .reveal {
   position: absolute;
-  top: -10px;
-  right: -8px;
+  right: 0;
+  bottom: 0;
   min-width: 44px;
   min-height: 44px;
   padding: 0 8px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
   background: transparent;
-  color: var(--app-accent);
+  color: var(--app-accent-deep, var(--app-accent));
   font: inherit;
-  font-size: 14px;
+  font-size: var(--one-type-action-size);
   font-weight: 550;
   letter-spacing: 0.01em;
   white-space: nowrap;
   cursor: pointer;
 }
 .reveal:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
-.panel { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
-.toggle { display: flex; align-items: flex-start; gap: 10px; color: var(--app-label); font-size: 15px; line-height: 22px; }
+.panel { display: flex; min-width: 0; flex-direction: column; }
+.toggle { display: flex; min-height: 44px; align-items: flex-start; gap: 10px; padding-block: 11px; border-bottom: 1px solid var(--app-separator); color: var(--app-label); font-size: var(--one-type-caption-size); line-height: 22px; }
 .toggle input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--app-accent); }
-.toggleNote { display: block; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
-.row { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
-.label { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 550; }
+.toggleNote { display: block; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: anywhere; }
+.row { display: flex; min-width: 0; min-height: 44px; flex-flow: row wrap; align-items: center; gap: 4px 8px; border-bottom: 1px solid var(--app-separator); }
+.label { width: 56px; flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 550; }
 .input {
   min-width: 0;
   min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--app-separator);
-  border-radius: 12px;
-  background: var(--app-card-surface-default-solid);
+  flex: 1 1 100px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mail-radius-inner);
+  background: transparent;
   color: var(--app-label);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 6px 0; list-style: none; }
 .chip {
   display: inline-flex;
   max-width: 100%;
@@ -48,21 +47,23 @@
   align-items: center;
   gap: 6px;
   padding: 0 6px 0 12px;
-  border-radius: 999px;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
   background: var(--app-accent-tint);
-  color: var(--app-accent);
-  font-size: 14px;
+  color: var(--app-accent-deep, var(--app-accent));
+  font-size: var(--one-type-caption-size);
 }
 .chip span { min-width: 0; overflow-wrap: anywhere; }
 .chip button {
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
   background: transparent;
   color: inherit;
   font: inherit;
   line-height: 24px;
   cursor: pointer;
 }
-.problem { margin: 0; color: var(--app-destructive, #c62828); font-size: 13px; line-height: 18px; }
+.problem { margin: 0; padding-block: 8px; color: var(--app-destructive, #c62828); font-size: var(--one-type-caption-size); line-height: 18px; }
+:global(.dark) :is(.reveal, .chip) { color: #8cbaff; }
+@media (pointer: coarse) { .chip button { width: 44px; height: 44px; margin-inline-end: -6px; } }

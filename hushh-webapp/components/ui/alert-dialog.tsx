@@ -3,12 +3,12 @@
 import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 
-import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
+import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple"
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
-import type { ColorVariant, ComponentEffect } from "@/lib/morphy-ux/types"
+import type { ColorVariant, ComponentEffect } from "@hushh/morphy/ui/types"
 
 // Map the shadcn Button variant used by AlertDialog actions onto the closest
 // Morphy ripple palette so the Material 3 press feedback matches the surface.

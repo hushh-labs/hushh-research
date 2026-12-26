@@ -35,6 +35,7 @@ export type GoogleOAuthPopupAttempt = {
   accessLevel?: "read" | "manage";
   calendarAdditional?: boolean;
   meetingFiles?: true;
+  inPlaceMeetingRenewal?: true;
   targetAccountId?: string;
   expectedSubjectSha256?: string;
   priorGrantGeneration?: string;
@@ -47,7 +48,19 @@ export type GoogleOAuthPopupSettlement = {
   service: GoogleOAuthPopupService;
   outcome: "succeeded" | "cancelled" | "failed";
   message?: string;
+  calendarAccountHash?: string;
 };
+
+// The storage fallback carries no account identifier. This hint selects a row
+// from the opener's fresh owner-scoped status, never a permission.
+export async function calendarAccountHash(
+  attempt: Pick<GoogleOAuthPopupAttempt, "attemptId" | "ownerId">,
+  accountId: string,
+): Promise<string> {
+  const data = JSON.stringify([attempt.attemptId, attempt.ownerId, accountId]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function validId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{8,96}$/.test(value);
@@ -107,6 +120,11 @@ export function createGoogleOAuthPopupAttempt(
     service,
     startedAt: Date.now(),
     ownerId: options.ownerId,
+    // Distinguish an in-place renewal from a library upgrade whose return
+    // context was lost. The latter must never fall back to a plain renewal.
+    ...(service === "calendar" && options.meetingFiles && options.calendarAdditional &&
+      options.targetAccountId && options.targetAccountId !== "default" && !options.meetingReturn
+      ? { inPlaceMeetingRenewal: true as const } : {}),
     ...(options.accessLevel ? { accessLevel: options.accessLevel } : {}),
     ...(options.calendarAdditional ? { calendarAdditional: true } : {}),
     ...(options.meetingFiles ? { meetingFiles: true } : {}),
@@ -159,6 +177,22 @@ export function navigateGoogleOAuthPopup(
   popup.location.replace(authorizeUrl);
 }
 
+function validMeetingBinding(attempt: Partial<GoogleOAuthPopupAttempt>): boolean {
+  const hasProof = attempt.expectedSubjectSha256 !== undefined || attempt.priorGrantGeneration !== undefined;
+  if (attempt.inPlaceMeetingRenewal !== undefined) {
+    return attempt.inPlaceMeetingRenewal === true && attempt.service === "calendar" &&
+      attempt.meetingFiles === true && attempt.returnMode !== "same_window" &&
+      attempt.calendarAdditional === true && attempt.accessLevel !== undefined &&
+      attempt.targetAccountId !== undefined && attempt.targetAccountId !== "default" &&
+      !attempt.meetingReturn && !hasProof;
+  }
+  if (!attempt.meetingFiles) return !attempt.meetingReturn && !hasProof;
+  if (attempt.service !== "calendar") return false;
+  if (attempt.meetingReturn) return attempt.targetAccountId === attempt.meetingReturn.accountId;
+  // First connection or Add can request optional scopes without a target.
+  return attempt.targetAccountId === undefined && !hasProof;
+}
+
 export function readGoogleOAuthPopupAttempt(): GoogleOAuthPopupAttempt | null {
   try {
     const parsed = JSON.parse(
@@ -171,7 +205,7 @@ export function readGoogleOAuthPopupAttempt(): GoogleOAuthPopupAttempt | null {
         parsed.service === "calendar") &&
       validId(parsed.attemptId) &&
       typeof parsed.ownerId === "string" &&
-      parsed.ownerId.length > 0 &&
+      parsed.ownerId.trim().length > 0 &&
       parsed.ownerId.length <= 256 &&
       typeof parsed.startedAt === "number" &&
       (parsed.returnMode === undefined ||
@@ -183,14 +217,11 @@ export function readGoogleOAuthPopupAttempt(): GoogleOAuthPopupAttempt | null {
       (parsed.calendarAdditional === undefined ||
         parsed.calendarAdditional === true) &&
       (parsed.meetingFiles === undefined || parsed.meetingFiles === true) &&
-      (parsed.targetAccountId === undefined || /^[A-Za-z0-9_-]{1,128}$/.test(parsed.targetAccountId)) &&
-      (parsed.expectedSubjectSha256 === undefined || /^[a-f0-9]{64}$/.test(parsed.expectedSubjectSha256)) &&
+      (parsed.targetAccountId === undefined || typeof parsed.targetAccountId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(parsed.targetAccountId)) &&
+      (parsed.expectedSubjectSha256 === undefined || typeof parsed.expectedSubjectSha256 === "string" && /^[a-f0-9]{64}$/.test(parsed.expectedSubjectSha256)) &&
       (parsed.priorGrantGeneration === undefined || typeof parsed.priorGrantGeneration === "string" && parsed.priorGrantGeneration.length <= 128) &&
       (parsed.meetingReturn === undefined || validCalendarMeetingReturn(parsed.meetingReturn)) &&
-      (!parsed.meetingFiles || (parsed.service === "calendar" &&
-        (parsed.targetAccountId === undefined
-          ? parsed.meetingReturn === undefined
-          : parsed.targetAccountId === parsed.meetingReturn?.accountId))) &&
+      validMeetingBinding(parsed) &&
       Date.now() - parsed.startedAt >= 0 &&
       Date.now() - parsed.startedAt <= MAX_AGE_MS
     )
@@ -212,6 +243,9 @@ export function isGoogleOAuthPopupSettlement(
     (item.service === "gmail_send" || item.service === "gmail_read" ||
       item.service === "calendar") &&
     validId(item.attemptId) &&
+    (item.calendarAccountHash === undefined ||
+      (item.service === "calendar" && item.outcome === "succeeded" &&
+        typeof item.calendarAccountHash === "string" && /^[a-f0-9]{64}$/.test(item.calendarAccountHash))) &&
     ["succeeded", "cancelled", "failed"].includes(String(item.outcome))
   );
 }
@@ -220,6 +254,7 @@ export function settleGoogleOAuthPopup(
   attempt: GoogleOAuthPopupAttempt,
   outcome: GoogleOAuthPopupSettlement["outcome"],
   message?: string,
+  accountHash?: string,
 ): void {
   const settlement: GoogleOAuthPopupSettlement = {
     schemaVersion: 1,
@@ -228,6 +263,8 @@ export function settleGoogleOAuthPopup(
     service: attempt.service,
     outcome,
     ...(message ? { message } : {}),
+    ...(attempt.service === "calendar" && attempt.calendarAdditional && outcome === "succeeded" &&
+      accountHash && /^[a-f0-9]{64}$/.test(accountHash) ? { calendarAccountHash: accountHash } : {}),
   };
   try {
     window.opener?.postMessage(settlement, window.location.origin);

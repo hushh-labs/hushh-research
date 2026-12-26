@@ -99,7 +99,7 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
 
 import { ApiService } from "@/lib/services/api-service";
 import { Kai } from "@/lib/capacitor/kai";
-import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
+import { consumeCanonicalKaiStream } from "@/lib/streaming/finance-stream-client";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mockFetch = global.fetch as ReturnType<typeof vi.fn>;

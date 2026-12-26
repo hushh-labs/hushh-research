@@ -5,15 +5,15 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from api.routes.kai.stream import (
+from api.routes.finance.stream import (
     _context_row_analyze_eligibility,
     _require_known_ticker_or_422,
     _resolve_symbol_eligibility,
 )
-from hushh_mcp.agents.kai.debate_engine import DebateEngine
-from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
-from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+from hushh_mcp.agents.finance.debate_engine import DebateEngine
+from hushh_mcp.agents.finance.fundamental_agent import FundamentalInsight
+from hushh_mcp.agents.finance.sentiment_agent import SentimentInsight
+from hushh_mcp.agents.finance.valuation_agent import ValuationInsight
 from hushh_mcp.market_data.history import (
     UnsupportedHistoryListing,
     require_us_equity_listing,
@@ -206,7 +206,7 @@ def test_project_advisors_state_accepts_fee_structure_list_without_crashing() ->
 
 
 def test_derive_fair_value_reconciles_with_valuation_recommendation() -> None:
-    from api.routes.kai.stream import _derive_fair_value
+    from api.routes.finance.stream import _derive_fair_value
 
     label_over, score_over, gap_over = _derive_fair_value(
         price_targets={"base_case": 440.0},
@@ -229,7 +229,7 @@ def test_derive_fair_value_reconciles_with_valuation_recommendation() -> None:
 
 
 def test_fundamental_agent_detects_etf_and_avoids_degraded_flag() -> None:
-    from hushh_mcp.agents.kai.fundamental_agent import FundamentalAgent
+    from hushh_mcp.agents.finance.fundamental_agent import FundamentalAgent
 
     agent = FundamentalAgent()
     assert agent._is_etf_or_fund_security("SPY", {}) is True
@@ -274,3 +274,82 @@ def test_optimizer_payload_includes_cash_balance_and_total_denominator() -> None
     cash_row = next(row for row in payload["health_radar"] if row["dimension"] == "Cash buffer")
     assert cash_row["detail"] == "4.5% cash"
     assert any(row["symbol"] == "JNJ" for row in payload["losers"])
+
+
+def test_etf_committee_evidence_admits_spy_without_sec_10k_or_screening() -> None:
+    from hushh_mcp.agents.finance.stock_committee_adk import assess_committee_evidence
+
+    spy_dossier = {
+        "ticker": "SPY",
+        "is_etf_or_fund": True,
+        "quote": {
+            "symbol": "SPY",
+            "name": "SPDR S&P 500 ETF Trust",
+            "quote_type": "ETF",
+            "price": 595.4,
+            "week_52_high": 612.0,
+            "week_52_low": 495.0,
+        },
+        "peer_quotes": {
+            "VOO": {"symbol": "VOO", "price": 546.2},
+            "IVV": {"symbol": "IVV", "price": 597.1},
+        },
+        "sec_facts": None,
+        "screening": None,
+        "news": [{"title": "S&P 500 ETF inflows accelerate into year-end"}],
+    }
+    evidence = assess_committee_evidence(spy_dossier)
+    assert evidence["fundamental"]["available"] is True
+    assert evidence["valuation"]["available"] is True
+    assert evidence["sentiment"]["available"] is True
+
+    empty_spy = assess_committee_evidence(
+        {
+            "ticker": "SPY",
+            "is_etf_or_fund": True,
+            "quote": None,
+            "peer_quotes": {},
+            "sec_facts": None,
+            "screening": None,
+            "news": [],
+        }
+    )
+    assert empty_spy["fundamental"]["available"] is False
+    assert "ETF quote" in str(empty_spy["fundamental"]["reason"])
+    assert "10-K" not in str(empty_spy["fundamental"]["reason"])
+
+    corp_without_sec = assess_committee_evidence(
+        {
+            "ticker": "TSLA",
+            "is_etf_or_fund": False,
+            "quote": {"symbol": "TSLA", "name": "Tesla, Inc.", "price": 349.0, "pe_ratio": 90.0},
+            "peer_quotes": {},
+            "sec_facts": None,
+            "screening": None,
+            "news": [{"title": "Tesla deliveries update"}],
+        }
+    )
+    assert corp_without_sec["fundamental"]["available"] is False
+    assert "SEC filing" in str(corp_without_sec["fundamental"]["reason"])
+
+
+@pytest.mark.asyncio
+async def test_fetch_shared_peer_quotes_seeds_etf_benchmark_peers_for_spy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.agents.finance.stock_committee_adk import fetch_shared_peer_quotes
+    from hushh_mcp.one_adk import finance_market_tools
+
+    captured: list[list[str]] = []
+
+    async def fake_get_market_quotes(tickers: list[str]) -> dict[str, object]:
+        captured.append(list(tickers))
+        return {
+            "quotes": [{"ticker": sym, "price": 500.0 + idx} for idx, sym in enumerate(tickers)]
+        }
+
+    monkeypatch.setattr(finance_market_tools, "get_market_quotes", fake_get_market_quotes)
+    peers = await fetch_shared_peer_quotes("SPY")
+    assert captured and "VOO" in captured[0] and "IVV" in captured[0]
+    assert "SPY" not in peers
+    assert "VOO" in peers and peers["VOO"]["price"] > 0

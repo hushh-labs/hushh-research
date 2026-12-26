@@ -44,7 +44,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional, Protocol
@@ -60,6 +60,12 @@ from hushh_mcp.services.pod_log_replay import (
 from hushh_mcp.services.pod_log_replay import (
     PodLogTampered as PodLogTampered,
 )
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows dev hosts lack POSIX fcntl
+    fcntl = None  # type: ignore[assignment]
+from hushh_mcp.services.pod_log_fold import forget as forget_log_folds
 from hushh_mcp.services.pod_log_replay import (
     replay_chain,
 )
@@ -261,6 +267,8 @@ class LocalObjectStore:
 
     @staticmethod
     def _sync_directory(directory: Path) -> None:
+        if os.name == "nt":
+            return
         descriptor = os.open(directory, os.O_RDONLY)
         try:
             os.fsync(descriptor)
@@ -872,9 +880,15 @@ _REMOTE_STORE_TYPE_NAMES = frozenset(
         "PrefixTokenObjectStore",
         "S3ObjectStore",
         "AzureBlobObjectStore",
+        "FilesGcsStore",
+        "FilesPrefixStore",
+        "FilesAzureStore",
     }
 )
 _REMOTE_OPEN_LEASE_SECONDS = 2.0
+# How long a head read by a fold may anchor the append computed from that fold.
+# Kept short so an erasure fence still meets at most one late sealed upload.
+_SEEN_HEAD_SECONDS = 0.5
 _RECORD_BLOB_CACHE_MAX_ENTRIES = 512
 _RECORD_BLOB_CACHE_MAX_BYTES = 16 * 1024 * 1024
 _RECORD_KEY_SEQ_RE = re.compile(r"^records/([0-9]{12})-[0-9a-f]{4,64}\.bin$")
@@ -884,10 +898,175 @@ _PREFETCH_LOOKAHEAD = 128
 _PREFETCH_BATCH_SIZE = 100
 _PREFETCH_BATCH_CONCURRENCY = 3
 _PREFETCH_SKIPPED = object()
+# A long history is thousands of reads; one that stalls must not discard the rest.
+_HISTORY_READ_RETRY_SECONDS = (0.25, 1.0)
 
 
 def _is_remote_object_store(store: Any) -> bool:
     return type(store).__name__ in _REMOTE_STORE_TYPE_NAMES
+
+
+_SHARED_READ_RETAIN_BYTES = 32 * 1024 * 1024
+_SHARED_READ_MAX_ENTRIES = 512
+_SHARED_READ_OMITTED = object()
+
+
+class _SharedRecordReads:
+    """Bounded LRU cache + singleflight for immutable sealed record blobs.
+
+    Only ciphertext bytes for create-only ``records/*.bin`` objects are retained
+    across history walks, within a bounded byte and entry budget. Every walk still
+    unseals, orders, hashes and anchors its own chain, then rechecks the erasure
+    fence. ``clear()`` drops all cached bytes on any tamper, delete, or fence.
+    """
+
+    def __init__(
+        self,
+        retain_bytes: int = _SHARED_READ_RETAIN_BYTES,
+        max_entries: int = _SHARED_READ_MAX_ENTRIES,
+        *,
+        retain_across_walks: bool = False,
+    ) -> None:
+        self._tasks: dict[str, asyncio.Future[Any]] = {}
+        self._waiters: dict[str, int] = {}
+        self._recent: OrderedDict[str, Optional[bytes]] = OrderedDict()
+        self._recent_bytes = 0
+        self._retain = retain_bytes
+        self._max_entries = max(1, int(max_entries))
+        self._retain_across_walks = bool(retain_across_walks)
+        self._walks = 0
+
+    def begin(self) -> None:
+        self._walks += 1
+
+    def end(self) -> None:
+        self._walks = max(0, self._walks - 1)
+        if self._walks == 0:
+            if not self._retain_across_walks:
+                self.clear()
+                return
+            # Drop any negative (None) entries when walks finish, but retain
+            # immutable content-addressed records/*.bin ciphertext blobs in the LRU.
+            for key in [
+                k for k, v in self._recent.items() if v is None or not _RECORD_KEY_SEQ_RE.match(k)
+            ]:
+                evicted = self._recent.pop(key, None)
+                self._recent_bytes = max(0, self._recent_bytes - len(evicted or b""))
+
+    def clear(self) -> None:
+        self._recent.clear()
+        self._recent_bytes = 0
+
+    def _keep(self, key: str, value: Optional[bytes]) -> None:
+        if key in self._recent:
+            self._recent.move_to_end(key)
+            return
+        if self._walks <= 0 and (
+            not self._retain_across_walks or value is None or not _RECORD_KEY_SEQ_RE.match(key)
+        ):
+            return
+        size = len(value or b"")
+        if size > self._retain:
+            return
+        while self._recent and (
+            self._recent_bytes + size > self._retain or len(self._recent) >= self._max_entries
+        ):
+            _, evicted = self._recent.popitem(last=False)
+            self._recent_bytes = max(0, self._recent_bytes - len(evicted or b""))
+        self._recent[key] = value
+        self._recent_bytes += size
+
+    def _settle(self, key: str, task: asyncio.Future[Any]) -> None:
+        if self._tasks.get(key) is task:
+            del self._tasks[key]
+        if task.cancelled() or task.exception() is not None:
+            return
+        value = task.result()
+        if value is not _SHARED_READ_OMITTED:
+            self._keep(key, value)
+
+    def _task_for(self, key: str, start: Callable[[], Any]) -> asyncio.Future[Any]:
+        loop = asyncio.get_running_loop()
+        task = self._tasks.get(key)
+        if task is None or task.get_loop() is not loop:
+            task = asyncio.ensure_future(start())
+            self._tasks[key] = task
+            task.add_done_callback(lambda done, k=key: self._settle(k, done))
+        return task
+
+    async def _join(self, key: str, task: asyncio.Future[Any], restart: Callable[[], Any]) -> Any:
+        self._waiters[key] = self._waiters.get(key, 0) + 1
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if task.cancelled() and current is not None and not current.cancelling():
+                # The last other walk stopped this read; this walk reads on its own.
+                return await restart()
+            # Stop the download only when no other walk still needs it.
+            if not task.done() and self._waiters.get(key, 0) <= 1:
+                task.cancel()
+            raise
+        finally:
+            remaining = self._waiters.get(key, 0) - 1
+            if remaining > 0:
+                self._waiters[key] = remaining
+            else:
+                self._waiters.pop(key, None)
+
+    async def get(self, key: str, fetch: Callable[[str], Any]) -> Optional[bytes]:
+        if key in self._recent:
+            self._recent.move_to_end(key)
+            return self._recent[key]
+        return await self._join(key, self._task_for(key, lambda: fetch(key)), lambda: fetch(key))
+
+    async def get_many(
+        self, keys: list[str], fetch_many: Callable[[list[str]], Any]
+    ) -> dict[str, Optional[bytes]]:
+        """Bulk read; keys another walk is already reading join that read instead."""
+        out: dict[str, Optional[bytes]] = {}
+        joined: dict[str, asyncio.Future[Any]] = {}
+        missing: list[str] = []
+        for key in keys:
+            if key in self._recent:
+                out[key] = self._recent[key]
+            elif key in self._tasks and self._tasks[key].get_loop() is asyncio.get_running_loop():
+                joined[key] = self._tasks[key]
+            else:
+                missing.append(key)
+        if missing:
+            batch = asyncio.ensure_future(fetch_many(list(missing)))
+
+            async def pick(target: str) -> Any:
+                result = await asyncio.shield(batch)
+                if not isinstance(result, dict):
+                    raise TypeError("bulk record read returned no mapping")
+                return result.get(target, _SHARED_READ_OMITTED)
+
+            for key in missing:
+                joined[key] = self._task_for(key, lambda k=key: pick(k))
+
+        async def alone(target: str) -> Any:
+            result = await fetch_many([target])
+            if not isinstance(result, dict):
+                raise TypeError("bulk record read returned no mapping")
+            return result.get(target, _SHARED_READ_OMITTED)
+
+        for key, task in joined.items():
+            value = await self._join(key, task, lambda k=key: alone(k))
+            if value is not _SHARED_READ_OMITTED:
+                out[key] = value
+        return out
+
+
+class _ReplayFlight:
+    """One shared full-history walk and the callers currently awaiting it."""
+
+    __slots__ = ("task", "waiters")
+
+    def __init__(self, task: asyncio.Task[Any]) -> None:
+        self.task = task
+        self.waiters = 0
 
 
 class PodCommitLog:
@@ -912,6 +1091,9 @@ class PodCommitLog:
         self._live_resumption_subkey = hmac.new(
             seal_key, b"hussh-pod-commit-log-live-resumption-v1", hashlib.sha256
         ).digest()
+        self._memory_fence_subkey = hmac.new(
+            seal_key, b"hussh-pod-commit-log-memory-fence-v1", hashlib.sha256
+        ).digest()
         self._max_retries = max_retries
         self._owner_id = owner_id
         remote = _is_remote_object_store(store)
@@ -924,8 +1106,16 @@ class PodCommitLog:
             bool(cache_immutable_records) if cache_immutable_records is not None else remote
         )
         self._open_verified_at: Optional[float] = None
+        # The head a fold just read: (observed at, head, object version).
+        self._seen_head: Optional[tuple[float, dict[str, Any], ObjectVersion]] = None
         self._blob_cache: OrderedDict[str, bytes] = OrderedDict()
         self._blob_cache_bytes = 0
+        self._shared_reads = _SharedRecordReads(retain_across_walks=self._cache_immutable_records)
+        # At most one full replay runs per log; concurrent callers join it.
+        self._replay_flight: Optional[_ReplayFlight] = None
+        # Bumped whenever read caches are invalidated (tamper, fence), so derived
+        # projections keyed to this log restart from a full verified fold.
+        self._read_epoch = 0
 
     @property
     def object_store(self) -> ObjectStore:
@@ -937,14 +1127,50 @@ class PodCommitLog:
         """Domain-separated 32-byte subkey for authority-bound Live session resumption."""
         return self._live_resumption_subkey
 
+    @property
+    def memory_fence_subkey(self) -> bytes:
+        """Domain-separated 32-byte subkey for the fingerprints of deleted memory."""
+        return self._memory_fence_subkey
+
+    @property
+    def read_epoch(self) -> int:
+        """Changes whenever read caches are invalidated; derived caches must restart."""
+        return self._read_epoch
+
     def _invalidate_read_caches(self) -> None:
         self._open_verified_at = None
+        self._seen_head = None
         self._blob_cache.clear()
         self._blob_cache_bytes = 0
+        self._shared_reads.clear()
+        clear_store_cache = getattr(self._store, "clear_immutable_record_cache", None)
+        if callable(clear_store_cache):
+            clear_store_cache()
+        self._read_epoch += 1
+        # Later callers start a fresh walk; current waiters keep their own outcome.
+        self._replay_flight = None
+        # Decrypted status folds must not outlive a fence or a tamper refusal.
+        forget_log_folds(self)
 
     def _record_open_verified(self) -> None:
         if self._open_lease_seconds > 0.0:
             self._open_verified_at = time.monotonic()
+
+    def _take_seen_head(
+        self, expected_seq: int | None
+    ) -> Optional[tuple[dict[str, Any], ObjectVersion]]:
+        """The head the caller's own fold just read, once; otherwise read it again.
+
+        The head write is a compare-and-swap on that exact object version, so a
+        competing commit or an erasure fence still refuses the append.
+        """
+        seen, self._seen_head = self._seen_head, None
+        if seen is None or expected_seq is None:
+            return None
+        observed_at, head, version = seen
+        if head["seq"] != expected_seq or time.monotonic() - observed_at >= _SEEN_HEAD_SECONDS:
+            return None
+        return head, version
 
     def _cache_sealed_blob(self, key: str, blob: bytes) -> None:
         if not self._cache_immutable_records:
@@ -1160,9 +1386,14 @@ class PodCommitLog:
         if expected_seq is not None and (type(expected_seq) is not int or expected_seq < 0):
             raise ValueError("expected sequence must be a nonnegative integer")
         for _ in range(self._max_retries):
-            head_bytes, generation = await self._store.get_with_generation(self.HEAD)
-            head = self._read_head(head_bytes)
-            self._record_open_verified()
+            seen = self._take_seen_head(expected_seq)
+            head: Optional[dict[str, Any]]
+            if seen is not None:
+                head, generation = seen
+            else:
+                head_bytes, generation = await self._store.get_with_generation(self.HEAD)
+                head = self._read_head(head_bytes)
+                self._record_open_verified()
             if expected_seq is not None and (head["seq"] if head else 0) != expected_seq:
                 raise PodLogConflict("the caller's log snapshot is stale")
             if head is not None:
@@ -1211,7 +1442,66 @@ class PodCommitLog:
         raise PodLogConflict("the log head kept moving; giving up after retries")
 
     async def replay(self) -> list[dict[str, Any]]:
-        """Every record, oldest first, chain-verified. Raises on tampering."""
+        """Every record, oldest first, chain-verified. Raises on tampering.
+
+        Concurrent calls on this log share one verified walk instead of each
+        decrypting the whole history. A caller that joins a walk already in
+        progress then verifies the tail from that walk's anchor to the head it
+        observes, so it still sees every commit made before it called (and is
+        still refused after an erasure fence). Every caller gets its own list;
+        the record dicts are shared and must be treated as read-only. The shared
+        walk stops when its last waiter is cancelled, and nothing keeps its
+        records once every waiter has returned.
+        """
+        loop = asyncio.get_running_loop()
+        while True:
+            active = self._replay_flight
+            if active is not None and not active.task.done() and active.task.get_loop() is loop:
+                flight, joined = active, True
+            else:
+                flight, joined = self._start_replay_flight(loop), False
+            flight.waiters += 1
+            try:
+                records, cursor = await asyncio.shield(flight.task)
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if flight.task.cancelled() and current is not None and not current.cancelling():
+                    # The last other waiter stopped the shared walk; start a new one.
+                    continue
+                if not flight.task.done() and flight.waiters <= 1:
+                    flight.task.cancel()
+                    self._release_replay_flight(flight)
+                raise
+            finally:
+                flight.waiters -= 1
+            break
+        if joined:
+            return await self._replay_catch_up(records, cursor)
+        return list(records)
+
+    def _start_replay_flight(self, loop: asyncio.AbstractEventLoop) -> _ReplayFlight:
+        flight = _ReplayFlight(loop.create_task(self._replay_verified()))
+        self._replay_flight = flight
+        flight.task.add_done_callback(lambda _done: self._release_replay_flight(flight))
+        return flight
+
+    def _release_replay_flight(self, flight: _ReplayFlight) -> None:
+        if self._replay_flight is flight:
+            self._replay_flight = None
+
+    async def _replay_catch_up(
+        self, records: list[dict[str, Any]], cursor: PodLogCursor | None
+    ) -> list[dict[str, Any]]:
+        """Extend a joined walk to the head this caller observes, chain-anchored."""
+        try:
+            tail, _ = await self.replay_since(cursor)
+        except PodLogConflict:
+            # A tail past the bounded catch-up limits: verify the whole history.
+            fresh, _ = await self._replay_verified()
+            return fresh
+        return [*records, *tail]
+
+    async def _replay_verified(self) -> tuple[list[dict[str, Any]], PodLogCursor | None]:
         started = time.monotonic()
         head_bytes, _ = await self._store.get_with_generation(self.HEAD)
         head = self._read_head(head_bytes)
@@ -1224,7 +1514,8 @@ class PodCommitLog:
         for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         pod_phase("replay_verified", started, records=len(records))
-        return records
+        cursor = PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
+        return records, cursor
 
     async def replay_since(
         self,
@@ -1269,7 +1560,8 @@ class PodCommitLog:
         """
         if cursor is not None:
             self._read_head(_canonical({"seq": cursor.seq, "key": cursor.key, "sha": cursor.sha}))
-        raw, _ = await self._store.get_with_generation(self.HEAD)
+        observed_at = time.monotonic()
+        raw, version = await self._store.get_with_generation(self.HEAD)
         head = self._read_head(raw)
         self._record_open_verified()
         _, fetched_remote, newly_fetched = await self._replay_head_tracked(
@@ -1281,6 +1573,8 @@ class PodCommitLog:
             await self.require_open(force=True)
         for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
+        if head is not None and self._open_lease_seconds > 0.0:
+            self._seen_head = (observed_at, head, version)
         return PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
 
     async def _list_prefetch_record_keys(
@@ -1389,7 +1683,10 @@ class PodCommitLog:
         batch_key_tasks: dict[str, asyncio.Task[dict[str, Optional[bytes]]]] = {}
         pending_batches: set[asyncio.Task[dict[str, Optional[bytes]]]] = set()
         batched_blobs: dict[str, Optional[bytes]] = {}
-        prefetch_idx = 0
+        # Keys still to fetch, newest first: the order the chain walk needs them.
+        prefetch_queue: deque[str] = deque(prefetch_keys)
+        # Keys a bulk reply left out, newest first: each is read on its own.
+        single_queue: deque[str] = deque()
         prefetched_bytes = 0
         aborted = False
         batch_failed = False
@@ -1401,11 +1698,35 @@ class PodCommitLog:
             and callable(get_many_fn)
             and ("get" not in store_dict or "get_many" in store_dict)
         )
-        sem = (
-            asyncio.Semaphore(_PREFETCH_CONCURRENCY)
-            if (prefetch_keys and not use_batch_prefetch)
-            else None
-        )
+        sem = asyncio.Semaphore(_PREFETCH_CONCURRENCY) if prefetch_keys else None
+        # A fresh read (erasure fencing) never joins another walk's downloads.
+        shared = self._shared_reads if use_cache else None
+
+        async def _store_get(target_key: str) -> Optional[bytes]:
+            from hushh_mcp.services.pod_s3_object_store import (
+                PodMultiCloudStorageError,
+                PodMultiCloudStorageForbidden,
+            )
+
+            for delay in (*_HISTORY_READ_RETRY_SECONDS, None):
+                try:
+                    if shared is None:
+                        return await self._store.get(target_key)
+                    return await shared.get(target_key, self._store.get)
+                except PodMultiCloudStorageForbidden:
+                    raise
+                except PodMultiCloudStorageError:
+                    if delay is None or aborted:
+                        raise
+                await asyncio.sleep(delay)
+            raise AssertionError("unreachable")
+
+        def _read_singly(keys: list[str]) -> None:
+            nonlocal single_queue
+            for key in keys:
+                batch_key_tasks.pop(key, None)
+            # Zero-padded sequences make key order the chain order.
+            single_queue = deque(sorted([*keys, *single_queue], reverse=True))
 
         async def _fetch_speculative(target_key: str) -> Any:
             nonlocal prefetched_bytes
@@ -1414,57 +1735,68 @@ class PodCommitLog:
             async with sem:
                 if aborted or (max_bytes is not None and prefetched_bytes > max_bytes):
                     return _PREFETCH_SKIPPED
-                blob_data = await self._store.get(target_key)
+                blob_data = await _store_get(target_key)
                 if blob_data is not None:
                     prefetched_bytes += len(blob_data)
                 return blob_data
 
         async def _fetch_batch_speculative(batch_keys: list[str]) -> dict[str, Optional[bytes]]:
             nonlocal prefetched_bytes, batch_failed
-            if aborted or batch_failed or not callable(get_many_fn):
+            if aborted or not callable(get_many_fn):
+                return {}
+            if batch_failed:
+                _read_singly(batch_keys)
                 return {}
             if max_bytes is not None and prefetched_bytes > max_bytes:
                 return {}
             try:
-                result = await get_many_fn(batch_keys, prefix="records")
+                if shared is None:
+                    result = await get_many_fn(batch_keys, prefix="records")
+                else:
+                    result = await shared.get_many(
+                        batch_keys, lambda keys: get_many_fn(keys, prefix="records")
+                    )
             except Exception:  # noqa: BLE001
-                batch_failed = True
-                return {}
+                result = None
             if not isinstance(result, dict):
                 batch_failed = True
+                _read_singly(batch_keys)
                 return {}
             for value in result.values():
                 if isinstance(value, bytes):
                     prefetched_bytes += len(value)
+            omitted = [key for key in batch_keys if key not in result]
+            if omitted:
+                # The store caps a bulk reply by size, so these records are large. Read
+                # them side by side; the rest of the history still goes in bulk.
+                _read_singly(omitted)
             return result
 
         def _schedule_prefetch() -> None:
-            nonlocal prefetch_idx
             if aborted:
                 return
-            if use_batch_prefetch and not batch_failed:
+            bulk = use_batch_prefetch and not batch_failed
+            while (
+                (single_queue or (prefetch_queue and not bulk))
+                and len(in_flight) < _PREFETCH_LOOKAHEAD
+                and (max_bytes is None or prefetched_bytes <= max_bytes)
+            ):
+                next_key = (single_queue or prefetch_queue).popleft()
+                in_flight[next_key] = asyncio.create_task(_fetch_speculative(next_key))
+            if bulk and not single_queue:
                 while (
-                    prefetch_idx < len(prefetch_keys)
+                    prefetch_queue
                     and len(pending_batches) < _PREFETCH_BATCH_CONCURRENCY
                     and (max_bytes is None or prefetched_bytes <= max_bytes)
                 ):
-                    chunk = prefetch_keys[prefetch_idx : prefetch_idx + _PREFETCH_BATCH_SIZE]
-                    prefetch_idx += len(chunk)
+                    chunk = [
+                        prefetch_queue.popleft()
+                        for _ in range(min(_PREFETCH_BATCH_SIZE, len(prefetch_queue)))
+                    ]
                     batch_task = asyncio.create_task(_fetch_batch_speculative(chunk))
                     pending_batches.add(batch_task)
                     for chunk_key in chunk:
                         batch_key_tasks[chunk_key] = batch_task
-                return
-            if sem is None:
-                return
-            while (
-                prefetch_idx < len(prefetch_keys)
-                and len(in_flight) < _PREFETCH_LOOKAHEAD
-                and (max_bytes is None or prefetched_bytes <= max_bytes)
-            ):
-                next_key = prefetch_keys[prefetch_idx]
-                prefetch_idx += 1
-                in_flight[next_key] = asyncio.create_task(_fetch_speculative(next_key))
 
         def _remember_fetched(key: str, blob: bytes) -> None:
             nonlocal newly_fetched_bytes
@@ -1491,8 +1823,7 @@ class PodCommitLog:
                     _remember_fetched(key, batched_val)
                     return batched_val
                 return None
-            batch_task = batch_key_tasks.pop(key, None)
-            if batch_task is not None:
+            while (batch_task := batch_key_tasks.pop(key, None)) is not None:
                 batch_result = await batch_task
                 pending_batches.discard(batch_task)
                 for res_key, res_val in batch_result.items():
@@ -1518,11 +1849,16 @@ class PodCommitLog:
                         return speculative
                     return None
             fetched_remote = True
-            blob = await self._store.get(key)
+            for queue in (single_queue, prefetch_queue):
+                if queue and queue[0] == key:
+                    queue.popleft()
+            blob = await _store_get(key)
             if blob is not None:
                 _remember_fetched(key, blob)
             return blob
 
+        if shared is not None:
+            shared.begin()
         _schedule_prefetch()
         try:
             records = await replay_chain(
@@ -1540,6 +1876,8 @@ class PodCommitLog:
             raise
         finally:
             aborted = True
+            if shared is not None:
+                shared.end()
             batched_blobs.clear()
             batch_key_tasks.clear()
             all_pending: list[asyncio.Task[Any]] = list(in_flight.values()) + list(pending_batches)

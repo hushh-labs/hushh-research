@@ -1,3 +1,4 @@
+import { locationApprovalTier } from "@/lib/agent/approval-policy";
 import { isSharedDevIosSimulator } from "@/lib/app-env";
 import { splitSpokenNames } from "@/lib/one-location/resolve-spoken-names";
 
@@ -5,7 +6,7 @@ export const MAIN_CHAT_LOCATION_ENABLED = process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_
 
 export const locationRecoveryActions = ["setup_location", "enable_location", "enable_device_location", "resume_updates", "pause_updates"] as const;
 export const locationSafetyActions = ["sos_review", "sos_stop", "sos_test", "sms_contacts", "emergency_share"] as const;
-export const locationWorkspaceActions = ["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
+export const locationWorkspaceActions = ["withdraw_request", "manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "checkout_nearby", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing", "invite_to_one"] as const;
 export type LocationRecoveryAction = typeof locationRecoveryActions[number];
 export type LocationSafetyAction = typeof locationSafetyActions[number];
 export type LocationWorkspaceAction = typeof locationWorkspaceActions[number];
@@ -20,6 +21,7 @@ export type MainLocationAction = typeof actions[number];
 export type MainLocationProposal = {
   id: string;
   conversation?: true;
+  autoExecute?: true;
   attemptId?: string;
   action: MainLocationAction;
   people?: string[];
@@ -32,6 +34,7 @@ export type MainLocationProposal = {
   startsAt?: string;
   endsAt?: string;
   taskLabel?: string;
+  intendedAudience?: string;
   includeEta?: boolean;
   destination?: string;
   geofenceTrigger?: "share_on_arrival" | "stop_on_arrival" | "check_in_on_arrival" | "check_in_on_departure";
@@ -39,8 +42,14 @@ export type MainLocationProposal = {
   geofencePlaceKind?: "public_place" | "saved_home";
   stopAll?: boolean;
   historyDays?: number;
-  circleMemberOp?: "add" | "remove" | "create" | "rename";
+  circleMemberOp?: "add" | "remove" | "create" | "rename" | "delete";
   newCircleName?: string;
+  smsContactOp?: "add" | "remove" | "priority";
+  sharingState?: "off";
+  placeOp?: "review" | "save" | "delete";
+  placeLabel?: string;
+  placeLatitude?: number;
+  placeLongitude?: number;
   neverShareHistory?: boolean;
   checkInPlace?: string;
   checkInMessage?: string;
@@ -54,6 +63,15 @@ export type MainLocationContinuation = {
   circles: string[];
   durationHours?: number;
   durationMode?: "timed" | "until_stopped";
+  shareMode?: "live" | "static_pin" | "task_bound";
+  precision?: "precise" | "approximate" | "city";
+  startsAt?: string;
+  endsAt?: string;
+  taskLabel?: string;
+  intendedAudience?: string;
+  includeEta?: boolean;
+  destination?: string;
+  autoStopOnArrival?: boolean;
 };
 
 // Earlier private-pod images can still return the authored route action.
@@ -110,7 +128,7 @@ const legacyLocationLocalReview = new Map<string, MainLocationAction>([
   ["location.send_check_in", "check_in"],
   ["location.nearby_check_in", "nearby_check_in"],
   ["location.confirm_nearby_check_in", "nearby_check_in"],
-  ["location.checkout_nearby", "nearby_check_in"],
+  ["location.checkout_nearby", "checkout_nearby"],
   ["location.share_public_link", "manage_links"],
   ["location.revoke_public_link", "manage_links"],
   ["location.trigger_sos", "sos_review"],
@@ -143,6 +161,15 @@ export function locationReviewForLegacyAction(actionId: string, path: string, sl
     if (slots.enabled === "off") action = "disable_auto_approve";
   }
   const draft: Omit<MainLocationProposal, "id"> = { action };
+  if (actionId === "location.delete_saved_location") {
+    draft.placeOp = "delete";
+    const placeLabel = locationNameHint(slots.label ?? slots.place ?? slots.name);
+    if (placeLabel) draft.placeLabel = placeLabel;
+  } else if (actionId === "location.save_current_location") {
+    draft.placeOp = "save";
+    const placeLabel = locationNameHint(slots.label ?? slots.place ?? slots.name);
+    if (placeLabel) draft.placeLabel = placeLabel;
+  }
   if (legacyPersonHints.has(action) && typeof slots.person === "string") {
     const names = (action === "set_duration" ? [slots.person] : splitSpokenNames(slots.person)).map(locationNameHint);
     if (names.length <= 20 && names.every((name) => name !== undefined)) draft.people = names;
@@ -207,10 +234,14 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     "setup_location", "enable_location", "enable_device_location", "resume_updates",
     "sos_review", "sos_stop", "sos_test",
     "manage_places", "manage_ratings", "manage_contacts", "manage_settings",
-    "disable_auto_approve", "manage_links", "nearby_check_in", "view_self", "manage_geofences",
+    "disable_auto_approve", "manage_links", "checkout_nearby", "view_self", "manage_geofences",
   ].some((entry) => entry === action);
   if (dedicatedReview && (people?.length || circles?.length || input.durationHours != null ||
       input.durationMode != null || input.direction != null)) return null;
+  if (action === "nearby_check_in" && (people?.length || circles?.length || input.durationMode != null ||
+      input.direction != null ||
+      (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) ||
+        input.durationHours < 0.25 || input.durationHours > 2)))) return null;
   if (action === "emergency_share" && (people?.length || circles?.length || input.durationMode != null || input.direction != null ||
       (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) || input.durationHours > 2)))) return null;
   if (action === "sms_contacts" && (input.durationHours != null || input.durationMode != null || input.direction != null)) return null;
@@ -221,6 +252,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
   const startsAt = typeof input.startsAt === "string" && input.startsAt.trim() ? input.startsAt.trim().slice(0, 64) : undefined;
   const endsAt = typeof input.endsAt === "string" && input.endsAt.trim() ? input.endsAt.trim().slice(0, 64) : undefined;
   const taskLabel = typeof input.taskLabel === "string" && input.taskLabel.trim() ? input.taskLabel.trim().slice(0, 120) : undefined;
+  const intendedAudience = typeof input.intendedAudience === "string" && input.intendedAudience.trim() ? input.intendedAudience.trim().slice(0, 120) : undefined;
   const destination = typeof input.destination === "string" && input.destination.trim() ? input.destination.trim().slice(0, 160) : undefined;
   const geofenceTrigger =
     input.geofenceTrigger === "share_on_arrival" ||
@@ -237,17 +269,35 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     input.circleMemberOp === "add" ||
     input.circleMemberOp === "remove" ||
     input.circleMemberOp === "create" ||
-    input.circleMemberOp === "rename"
+    input.circleMemberOp === "rename" ||
+    input.circleMemberOp === "delete"
       ? input.circleMemberOp : undefined;
   const newCircleName = typeof input.newCircleName === "string" && input.newCircleName.trim()
     ? input.newCircleName.trim().slice(0, 120) : undefined;
+  const smsContactOp =
+    input.smsContactOp === "add" ||
+    input.smsContactOp === "remove" ||
+    input.smsContactOp === "priority"
+      ? input.smsContactOp : undefined;
+  const sharingState = input.sharingState === "off" ? "off" as const : undefined;
+  const placeOp =
+    input.placeOp === "review" || input.placeOp === "save" || input.placeOp === "delete"
+      ? input.placeOp
+      : undefined;
+  const placeLabel = typeof input.placeLabel === "string" && input.placeLabel.trim()
+    ? input.placeLabel.trim().slice(0, 120) : undefined;
+  const rawPlaceLat = typeof input.placeLatitude === "number" && Number.isFinite(input.placeLatitude) &&
+    input.placeLatitude >= -90 && input.placeLatitude <= 90 ? input.placeLatitude : undefined;
+  const rawPlaceLng = typeof input.placeLongitude === "number" && Number.isFinite(input.placeLongitude) &&
+    input.placeLongitude >= -180 && input.placeLongitude <= 180 ? input.placeLongitude : undefined;
+  const hasPlaceCoords = rawPlaceLat !== undefined && rawPlaceLng !== undefined;
   const checkInPlace = typeof input.checkInPlace === "string" && input.checkInPlace.trim()
     ? input.checkInPlace.trim().slice(0, 140) : undefined;
   const checkInMessage = typeof input.checkInMessage === "string" && input.checkInMessage.trim()
     ? input.checkInMessage.trim().slice(0, 160) : undefined;
   const sourceOwner = typeof input.sourceOwner === "string" && input.sourceOwner.trim()
     ? input.sourceOwner.trim().slice(0, 120) : undefined;
-  return {
+  const proposal: MainLocationProposal = {
     id: input.id, action, people, circles,
     ...(input.conversation === true ? { conversation: true as const } : {}),
     ...(typeof input.durationHours === "number" && Number.isFinite(input.durationHours) && input.durationHours > 0
@@ -259,6 +309,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(startsAt ? { startsAt } : {}),
     ...(endsAt ? { endsAt } : {}),
     ...(taskLabel ? { taskLabel } : {}),
+    ...(intendedAudience ? { intendedAudience } : {}),
     ...(input.includeEta === true ? { includeEta: true } : {}),
     ...(destination ? { destination } : {}),
     ...(geofenceTrigger ? { geofenceTrigger } : {}),
@@ -268,10 +319,21 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(historyDays ? { historyDays } : {}),
     ...(circleMemberOp ? { circleMemberOp } : {}),
     ...(newCircleName ? { newCircleName } : {}),
+    ...(smsContactOp ? { smsContactOp } : {}),
+    ...(sharingState ? { sharingState } : {}),
+    ...(placeOp ? { placeOp } : {}),
+    ...(placeLabel ? { placeLabel } : {}),
+    ...(hasPlaceCoords ? { placeLatitude: rawPlaceLat, placeLongitude: rawPlaceLng } : {}),
     ...(input.neverShareHistory === true ? { neverShareHistory: true } : {}),
     ...(checkInPlace ? { checkInPlace } : {}),
     ...(checkInMessage ? { checkInMessage } : {}),
     ...(sourceOwner ? { sourceOwner } : {}),
     ...(input.autoStopOnArrival === true ? { autoStopOnArrival: true } : {}),
   };
+  // Skipping the question is only ever for changes that end or reduce access. A new end time
+  // is judged again by the card, which knows when each share ends now.
+  if (input.autoExecute === true &&
+      // "Always allow" for a request is checked by the card, against this person's own choice.
+      (action === "set_duration" || action === "ask" || locationApprovalTier(proposal) === "auto_execute")) proposal.autoExecute = true;
+  return proposal;
 }

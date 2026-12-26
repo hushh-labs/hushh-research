@@ -10,7 +10,7 @@ the score bonus). These tests lock in the deterministic behavior.
 
 import importlib
 
-portfolio = importlib.import_module("api.routes.kai.portfolio")
+portfolio = importlib.import_module("api.routes.finance.portfolio")
 
 
 def test_candidate_rank_includes_symbol_tiebreaker():

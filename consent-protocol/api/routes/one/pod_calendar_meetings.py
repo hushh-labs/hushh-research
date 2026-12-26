@@ -6,26 +6,28 @@ doors only address a meeting and shape what leaves: a meeting is named by the ke
 earlier day read returned (the pod re-reads that civil day and matches it, so a caller can open
 only a meeting the day already showed), and no provider event or calendar identifier is returned.
 
-Everything here is behind the owner's app session and the ``ONE_PRIVATE_MEETING_FILES_ENABLED``
-rollout gate, because it adds private content to what a private agent sends to its owner's own
-signed-in session: file states and Google open links (``files``, ``library``, ``file-link``), and
-the original notes text and findings read from the notes (``workspace``). The brief door sends
-only One's verified suggestions. See the Calendar private meeting-file security review.
+All reads require the owner's app session. Meeting files and notes also require
+``ONE_PRIVATE_MEETING_FILES_ENABLED``. Calendar activity and archive have their own
+read-only door outside that rollout, and the brief sends only verified suggestions.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+from functools import partial
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
+    _ACCOUNT,
     _HEADERS,
-    EventDetail,
+    ScheduleEvent,
     _event,
     _failure,
     _schedule,
@@ -33,8 +35,20 @@ from api.routes.one.pod_calendar_schedule import (
 from api.routes.one.pod_todo_sources import _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.one_feature_settings import one_private_meeting_files_enabled
+from hushh_mcp.services.calendar_read_runtime import (
+    lookup_event_digest,
+    read_cache_active,
+    read_cache_scope,
+    remember_event_digest,
+)
+from hushh_mcp.services.pod_connector_credentials import read_login
 
-router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
+router = APIRouter(
+    prefix="/api/one/pod",
+    tags=["personal-agent"],
+    route_class=PrivateNoStoreRoute,
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 _MAX_BODY = 24_576
 _FILE_KINDS = {"recording", "notes"}
@@ -42,19 +56,29 @@ _FILE_KINDS = {"recording", "notes"}
 
 class _Day(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
     date: str = Field(min_length=10, max_length=10)
     time_zone: str = Field(min_length=1, max_length=128)
 
 
+class CalendarActivityRead(_Day):
+    mode: Literal["activity", "archive", "combined"]
+    history_offset: int = Field(default=0, ge=0, le=1199)
+
+
 class MeetingLibraryRead(_Day):
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
+    mode: Literal["files", "overview", "history", "activity", "archive", "combined"] = "files"
+    query: str = Field(default="", max_length=120)
+    history_offset: int = Field(default=0, ge=0, le=1199)
+    days: int = Field(default=1, ge=1, le=14)
 
 
-class MeetingFilesRead(EventDetail):
+class MeetingFilesRead(ScheduleEvent):
     pass
 
 
-class MeetingFileLink(EventDetail):
+class MeetingFileLink(ScheduleEvent):
     artifact_ref: str = Field(pattern=r"^[a-f0-9]{16}$")
     download: bool = False
 
@@ -71,7 +95,7 @@ class _Known(BaseModel):
     text: str = Field(min_length=1, max_length=300)
 
 
-class MeetingWorkspaceRead(EventDetail):
+class MeetingWorkspaceRead(ScheduleEvent):
     earlier: list[_Earlier] = Field(default_factory=list, max_length=2)
     known: list[_Known] = Field(default_factory=list, max_length=20)
 
@@ -81,23 +105,54 @@ def _require_enabled() -> None:
         raise _refuse(404, "CALENDAR_MEETING_FILES_NOT_ENABLED")
 
 
-def _artifacts() -> tuple[Any, Any, Any, str]:
+def _artifacts(account_id: str = "default") -> tuple[Any, Any, Any, str]:
     """The shared resolver on the pod's own Google login."""
     from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
     from hushh_mcp.services.calendar_meeting_artifacts import CalendarMeetingArtifacts
 
-    calendar, schedule = _schedule()
-    insights = CalendarInsightsService(schedule=schedule, account_id="default")
+    calendar, schedule = _schedule(account_id)
+    insights = CalendarInsightsService(
+        schedule=schedule,
+        account_id=account_id,
+        read_grant=partial(
+            calendar.connections.read_calendar_grant_identity, account_id=account_id
+        ),
+    )
     # The Drive-connector lifecycle fence only serves hub chat; a pod has no second Drive grant.
     resolver = CalendarMeetingArtifacts(insights=insights, oauth=SimpleNamespace(lifecycle=None))
-    return calendar, schedule, resolver, "default"
+    return calendar, schedule, resolver, account_id
 
 
 async def _find(
-    schedule: Any, calendar: Any, owner: str, ref: str, date: str, zone: str
+    schedule: Any,
+    calendar: Any,
+    owner: str,
+    ref: str,
+    date: str,
+    zone: str,
+    *,
+    account_id: str = "default",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The provider event a keyed digest names, found by re-reading its civil day."""
-    held = calendar.connections.require_current()
+    """The provider event a keyed digest names, resolved directly via digest index or civil-day fallback."""
+    held = await read_login(calendar.connections.require_current)
+    cached_ids = lookup_event_digest(
+        user_id=owner,
+        account_id=account_id,
+        subject=held.account_subject,
+        digest=ref,
+    )
+    get_event_fn = getattr(calendar, "get_event", None)
+    if cached_ids is not None and callable(get_event_fn):
+        cal_id, ev_id = cached_ids
+        try:
+            raw_event = await get_event_fn(user_id=owner, calendar_id=cal_id, event_id=ev_id)
+            if isinstance(raw_event, dict):
+                candidate = {**raw_event, "calendar_id": raw_event.get("calendar_id") or cal_id}
+                shaped = _event(candidate, owner, held.account_subject)
+                if shaped["id"] == ref:
+                    return candidate, shaped
+        except Exception:  # noqa: BLE001 - fall back to civil-day scan on miss
+            pass
     result = await schedule.today(user_id=owner, date=date, time_zone=zone)
     events = result.get("events")
     if not isinstance(events, list):
@@ -109,6 +164,14 @@ async def _find(
             and isinstance(item.get("calendar_id"), str)
         ):
             shaped = _event(item, owner, held.account_subject)
+            remember_event_digest(
+                user_id=owner,
+                account_id=account_id,
+                subject=held.account_subject,
+                digest=shaped["id"],
+                calendar_id=item["calendar_id"],
+                event_id=item["id"],
+            )
             if shaped["id"] == ref:
                 return item, shaped
     raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
@@ -137,24 +200,153 @@ def _files(detail: dict[str, Any], account: str) -> dict[str, Any]:
     }
 
 
-async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
-    _require_enabled()
-    owner = await _admit(door)
-    calendar, schedule, _, account = _artifacts()
-    try:
-        from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+async def _read_calendar_insights(
+    read: CalendarActivityRead | MeetingLibraryRead, **door: Any
+) -> dict[str, Any]:
+    """Calendar-only Insights on the bound account, independent of meeting-file access.
 
-        held = calendar.connections.require_current()
-        library = await CalendarInsightsService(schedule=schedule, account_id=account).library(
+    Every mode here is a display-only read, so identical Google calls inside the short window
+    are shared (the middleware already opens this scope for ``/insights``; the meeting-library
+    door is not on its list). Calendar writes drop the owner's copies.
+    """
+    if read_cache_active():
+        return await _read_calendar_insights_now(read, **door)
+    with read_cache_scope():
+        return await _read_calendar_insights_now(read, **door)
+
+
+async def _read_calendar_insights_now(
+    read: CalendarActivityRead | MeetingLibraryRead, **door: Any
+) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+
+    owner = await _admit(door)
+    calendar, schedule = _schedule(read.account_id)
+    try:
+        from hushh_mcp.services.pod_connector_credentials import ensure_loaded
+
+        await ensure_loaded()
+        held = await read_login(calendar.connections.require_current)
+        binding = await schedule._read_binding(owner)
+        if read.mode in {"activity", "archive", "combined"}:
+            from hushh_mcp.services.calendar_insights_activity import (
+                activity_event,
+                read_activity,
+                read_activity_combined,
+            )
+
+            def _present_event(event: dict[str, Any]) -> dict[str, Any]:
+                return dict(
+                    activity_event(
+                        event,
+                        event_id=_key(
+                            owner, held.account_subject, f"{event['calendar_id']}:{event['id']}"
+                        ),
+                        calendar_id=_key(
+                            owner, held.account_subject, f"calendar:{event['calendar_id']}"
+                        ),
+                        private=True,
+                        owner=owner,
+                    )
+                )
+
+            svc = CalendarInsightsService(schedule=schedule, account_id=read.account_id)
+            if read.mode == "combined":
+                response = await read_activity_combined(
+                    svc,
+                    owner=owner,
+                    day=read.date,
+                    zone=read.time_zone,
+                    offset=read.history_offset,
+                    present=_present_event,
+                )
+            else:
+                response = await read_activity(
+                    svc,
+                    owner=owner,
+                    day=read.date,
+                    zone=read.time_zone,
+                    mode="activity" if read.mode == "activity" else "archive",
+                    offset=read.history_offset,
+                    present=_present_event,
+                )
+        elif read.mode == "overview":
+            response = await CalendarInsightsService(
+                schedule=schedule, account_id=read.account_id
+            ).overview(user_id=owner, date=read.date, time_zone=read.time_zone)
+        elif isinstance(read, MeetingLibraryRead):
+            response = await _history(read, owner, schedule, binding, held.account_subject)
+        else:
+            raise _refuse(422, "CALENDAR_WINDOW_INVALID")
+        await _admit(door)
+        await calendar._check_read_binding(owner, binding)
+        await read_login(calendar.connections.require_current)
+        return {**response, "account_id": read.account_id}
+    except HTTPException:
+        raise
+    except ValueError:
+        raise _refuse(422, "CALENDAR_WINDOW_INVALID") from None
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
+async def _history(
+    read: MeetingLibraryRead, owner: str, schedule: Any, binding: tuple[str, ...], subject: str
+) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+    from hushh_mcp.services.pod_action_proposals import (
+        ProposalStoreUnavailable,
+        pod_action_proposals,
+    )
+
+    try:
+        receipts = await pod_action_proposals().calendar_cancellations(
+            owner_id=owner, account_id=read.account_id, account_subject=subject
+        )
+        history_ready = True
+    except ProposalStoreUnavailable:
+        receipts, history_ready = [], False
+    result: dict[str, Any] = await calendar_history(
+        schedule,
+        owner=owner,
+        binding=binding,
+        day=read.date,
+        zone=read.time_zone,
+        query=read.query,
+        offset=read.history_offset,
+        receipts=receipts,
+        history_ready=history_ready,
+        present=lambda event: _event(event, owner, subject),
+    )
+    return result
+
+
+async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+    if read.mode != "files":
+        return await _read_calendar_insights(read, **door)
+    _require_enabled()
+    if read_cache_active():
+        return await _run_meeting_library_now(read, **door)
+    with read_cache_scope():
+        return await _run_meeting_library_now(read, **door)
+
+
+async def _run_meeting_library_now(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+    owner = await _admit(door)
+    calendar, _, resolver, account = _artifacts(read.account_id)
+    try:
+        held = await read_login(calendar.connections.require_current)
+        library = await resolver.insights.library(
             user_id=owner,
             date=read.date,
             time_zone=read.time_zone,
             cursor=read.cursor,
             query="",
             kind="all",
+            days=read.days,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         rows = []
         for row in library.get("meetings") or []:
             if not isinstance(row, dict) or not isinstance(row.get("calendar_id"), str):
@@ -199,9 +391,11 @@ async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str
 async def run_meeting_files(read: MeetingFilesRead, **door: Any) -> dict[str, Any]:
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, resolver, account = _artifacts()
+    calendar, schedule, resolver, account = _artifacts(read.account_id)
     try:
-        item, shaped = await _find(schedule, calendar, owner, read.id, read.date, read.time_zone)
+        item, shaped = await _find(
+            schedule, calendar, owner, read.id, read.date, read.time_zone, account_id=account
+        )
         detail = await resolver.detail(
             user_id=owner,
             calendar_id=item["calendar_id"],
@@ -211,7 +405,7 @@ async def run_meeting_files(read: MeetingFilesRead, **door: Any) -> dict[str, An
             content=False,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         return {"event": {"id": shaped["id"]}, **_files(detail, account)}
     except HTTPException:
         raise
@@ -223,9 +417,11 @@ async def run_meeting_file_link(read: MeetingFileLink, **door: Any) -> dict[str,
     """The Google link for one file the account can still read right now, re-checked live."""
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, resolver, account = _artifacts()
+    calendar, schedule, resolver, account = _artifacts(read.account_id)
     try:
-        item, _ = await _find(schedule, calendar, owner, read.id, read.date, read.time_zone)
+        item, _ = await _find(
+            schedule, calendar, owner, read.id, read.date, read.time_zone, account_id=account
+        )
         detail = await resolver.detail(
             user_id=owner,
             calendar_id=item["calendar_id"],
@@ -235,7 +431,7 @@ async def run_meeting_file_link(read: MeetingFileLink, **door: Any) -> dict[str,
             content=False,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         file = next(
             (
                 a
@@ -269,12 +465,16 @@ async def run_meeting_workspace(read: MeetingWorkspaceRead, **door: Any) -> dict
 
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, resolver, account = _artifacts()
+    calendar, schedule, resolver, account = _artifacts(read.account_id)
     try:
-        item, _ = await _find(schedule, calendar, owner, read.id, read.date, read.time_zone)
+        item, _ = await _find(
+            schedule, calendar, owner, read.id, read.date, read.time_zone, account_id=account
+        )
         earlier = []
         for prior in read.earlier:
-            found, _ = await _find(schedule, calendar, owner, prior.id, prior.date, read.time_zone)
+            found, _ = await _find(
+                schedule, calendar, owner, prior.id, prior.date, read.time_zone, account_id=account
+            )
             earlier.append(Target(found["calendar_id"], found["id"], prior.date, read.time_zone))
         result = await build_workspace(
             artifacts=resolver,
@@ -287,7 +487,7 @@ async def run_meeting_workspace(read: MeetingWorkspaceRead, **door: Any) -> dict
             include_text=False,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         workspace: dict[str, Any] = result
         return workspace
     except HTTPException:
@@ -306,29 +506,37 @@ async def run_schedule_brief(facts: Any, **door: Any) -> dict[str, Any]:
     try:
         prep = []
         if one_private_meeting_files_enabled():
-            for request in facts.prep_sources:
-                if not request.source_id:
-                    continue
-                found, _ = await _find(
-                    schedule,
-                    calendar,
-                    owner,
-                    request.source_id,
-                    request.source_date,
-                    facts.time_zone,
-                )
-                notes = await prep_notes(
-                    resolver,
-                    owner_id=owner,
-                    account_id=account,
-                    meeting_ref=request.meeting_ref,
-                    source_date=request.source_date,
-                    target=Target(
-                        found["calendar_id"], found["id"], request.source_date, facts.time_zone
-                    ),
-                )
-                if notes is not None:
-                    prep.append(notes)
+            eligible = [req for req in facts.prep_sources if req.source_id]
+            if eligible:
+                sem = asyncio.Semaphore(4)
+
+                async def _load_one_prep(request: Any) -> Any:
+                    async with sem:
+                        found, _ = await _find(
+                            schedule,
+                            calendar,
+                            owner,
+                            request.source_id,
+                            request.source_date,
+                            facts.time_zone,
+                            account_id=account,
+                        )
+                        return await prep_notes(
+                            resolver,
+                            owner_id=owner,
+                            account_id=account,
+                            meeting_ref=request.meeting_ref,
+                            source_date=request.source_date,
+                            target=Target(
+                                found["calendar_id"],
+                                found["id"],
+                                request.source_date,
+                                facts.time_zone,
+                            ),
+                        )
+
+                loaded = await asyncio.gather(*(_load_one_prep(req) for req in eligible))
+                prep = [notes for notes in loaded if notes is not None]
         try:
             result = await compose_brief(
                 facts,
@@ -339,7 +547,7 @@ async def run_schedule_brief(facts: Any, **door: Any) -> dict[str, Any]:
         except BriefUnavailable:
             raise _refuse(503, "CALENDAR_BRIEF_UNAVAILABLE") from None
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         brief: dict[str, Any] = result
         return brief
     except HTTPException:
@@ -383,6 +591,7 @@ def _brief_model() -> type[BaseModel]:
 
 
 _route("/calendar/schedule/brief", _brief_model(), run_schedule_brief)
+_route("/calendar/insights", CalendarActivityRead, _read_calendar_insights)
 _route("/calendar/meetings/library", MeetingLibraryRead, run_meeting_library)
 _route("/calendar/meetings/files", MeetingFilesRead, run_meeting_files)
 _route("/calendar/meetings/file-link", MeetingFileLink, run_meeting_file_link)

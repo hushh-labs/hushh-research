@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -65,11 +65,41 @@ export function registerNativeParityReportCases(root: string) {
 }
 
 export function registerNativeInventoryCases(source: (relativePath: string) => string) {
-  it("classifies every standard app route in the native inventory", () => {
-    const layout = JSON.parse(source("lib/navigation/app-route-layout.contract.json")) as Array<{ route: string; mode: string }>;
-    const inventory = JSON.parse(source("native-route-inventory.json")) as { routes: Array<{ route: string }> };
-    const classified = new Set(inventory.routes.map(entry => entry.route));
-    expect(layout.filter(entry => entry.mode === "standard" && !classified.has(entry.route)).map(entry => entry.route)).toEqual([]);
+  it("rejects missing hidden routes and exclusions without usable reasons", () => {
+    const root = process.cwd();
+    const directory = mkdtempSync(join(tmpdir(), "native-inventory-"));
+    try {
+      for (const name of ["ios", "android", "lib"]) {
+        symlinkSync(join(root, name), join(directory, name), "junction");
+      }
+      const inventory = JSON.parse(source("native-route-inventory.json"));
+      const verify = () => {
+        writeFileSync(join(directory, "native-route-inventory.json"), JSON.stringify(inventory));
+        return spawnSync(process.execPath, [join(root, "scripts/native/verify-native-static-parity.mjs")], {
+          cwd: directory, encoding: "utf8",
+        });
+      };
+      expect(verify().status).toBe(0);
+      const route = "/email/unsubscribe/[token]";
+      const index = inventory.routes.findIndex((entry: { route: string }) => entry.route === route);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const [removed] = inventory.routes.splice(index, 1);
+      inventory.total_routes--;
+      inventory.excluded_routes--;
+      const missing = verify();
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toContain(`missing app routes: ${route}`);
+
+      inventory.routes.push({ ...removed, reason: "web only" });
+      inventory.total_routes++;
+      inventory.excluded_routes++;
+      const unjustified = verify();
+      expect(unjustified.status).toBe(1);
+      expect(unjustified.stderr).toContain("excluded routes need a");
+      expect(unjustified.stderr).toContain(route);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("keeps canonical Profile inventory redirects and XCTest fixtures off deleted routes", () => {

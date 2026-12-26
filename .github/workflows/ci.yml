@@ -69,6 +69,9 @@ env:
   UAT_CI_BASE: ${{ inputs.uat_base_sha }}
   CI_VALIDATION_POLICY: core-focused-v1
   CI_VALIDATION_LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'all' && 'release' || 'focused' }}
+  # Only pull requests into dev narrow unit tests to exact import closures.
+  # Merge groups and pull requests into uat or main keep the wider selection.
+  CI_UNIT_SELECTION: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && 'dev-pull-request' || 'wide' }}
   CI_NATIVE_PARITY_REQUIRED: "0"
   CI_DOCS_PARITY_REQUIRED: "0"
   GITLEAKS_VERSION: "8.24.2"
@@ -241,7 +244,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ inputs.uat_candidate_sha && '0' || '1' }}
+          # A UAT promotion is compared with Dev, so it needs every branch's history.
+          fetch-depth: ${{ (inputs.uat_candidate_sha || github.base_ref == 'uat') && '0' || '1' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' }}
       - *prepare_isolated
 
@@ -253,11 +257,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
             --head-ref "$PR_HEAD_REF" \
+            --head-sha "$PR_HEAD_SHA" \
             --actor "$PR_AUTHOR"
 
   repo-governance:
@@ -351,6 +357,23 @@ jobs:
       auth_health: ${{ steps.filter.outputs.auth_health }}
       dependencies: ${{ steps.filter.outputs.dependencies }}
       queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
+      # Only a pull request to dev that touches no database input may defer
+      # the Protocol Database shards; the merge queue always runs them.
+      database: ${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && (steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}
+      # `affected` only on a pull request to dev: one job per kind runs the
+      # named files. The merge queue, uat, main and dispatch always run `all`.
+      backend_tests: ${{ steps.backend-tests.outputs.backend_tests || 'all' }}
+      backend_test_files: ${{ steps.backend-tests.outputs.backend_test_files }}
+      database_reason: ${{ steps.database.outputs.database_reason }}
+      # `false` only on a pull request to dev that changes none of the lane's
+      # own inputs. The merge queue, uat, main and dispatch always run both.
+      integration_lane: ${{ steps.resolve.outputs.integration_lane }}
+      mcp_lane: ${{ steps.resolve.outputs.mcp_lane }}
+      # `true` when a pull request to dev touches a protected pipeline path. Those
+      # land through the owner route (admin-merge), which never runs a merge-queue
+      # pass, so the pull request itself runs every lane and its receipt is exact.
+      owner_route: ${{ steps.owner-route.outputs.owner_route || 'false' }}
+      unit_selection: ${{ steps.owner-route.outputs.unit_selection || 'wide' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -610,6 +633,43 @@ jobs:
               - 'hushh-webapp/package-lock.json'
               - 'hushh-webapp/lib/auth/session-invalidation.ts'
               - 'hushh-webapp/lib/firebase/auth-context.tsx'
+            # Work landing on dev builds iOS only for native project changes.
+            # uat and main keep the wider `ios` list above, so a package or
+            # bridge change is still built before a release.
+            ios_native:
+              - 'hushh-webapp/ios/**'
+              - 'hushh-webapp/capacitor.config.ts'
+              - 'scripts/ci/resolve-ios-packages.sh'
+            # Inputs of the account deletion, PKM upgrade and route contracts.
+            # Other pull requests to dev leave this lane to the merge queue.
+            integration_input:
+              - '.github/workflows/**'
+              - 'scripts/ci/**'
+              - 'deploy/**'
+              - 'consent-protocol/db/**'
+              - 'hushh-webapp/app/api/_utils/backend.ts'
+              - 'hushh-webapp/app/api/ria/**'
+              - 'hushh-webapp/lib/auth/session-invalidation.ts'
+              - 'hushh-webapp/lib/firebase/auth-context.tsx'
+              - '**/*delete-account*'
+              - '**/*account-delet*'
+              - '**/*account_delet*'
+              - '**/*account-cloud-cleanup*'
+              - '**/*account-lifecycle*'
+              - '**/*account_lifecycle*'
+              - '**/*erasure*'
+              - '**/*pkm*upgrade*'
+            # What the published package adds around the backend runtime. Its
+            # copy of hushh_mcp is verified again in the merge queue.
+            mcp_input:
+              - '.github/workflows/**'
+              - 'scripts/ci/**'
+              - 'packages/hushh-mcp/**'
+              - 'consent-protocol/mcp_server.py'
+              - 'consent-protocol/mcp_modules/**'
+              - 'consent-protocol/requirements.txt'
+              - 'consent-protocol/.env.example'
+              - 'consent-protocol/config/managed-ai-runtime.json'
             android:
               - 'hushh-webapp/android/**'
               - 'hushh-webapp/lib/capacitor/**'
@@ -659,7 +719,7 @@ jobs:
             # app/globals.css with Tailwind. These are their transitive imports, the files they read from disk, and
             # the configs and lockfile that build and run them. components/icons
             # (12 of its 14 files, reached through index barrels) and
-            # lib/morphy-ux (13 primitives that import one another) are listed
+            # packages/morphy (the Morphy package: primitives that import one another) are listed
             # whole, so a new import inside either stays covered. Elsewhere
             # name runtime inputs only: Vite/Oxc erases explicit type imports.
             # Keep unrelated families excluded; blanket lib/** would also
@@ -762,7 +822,7 @@ jobs:
               - 'hushh-webapp/lib/kai/actions/voice-surface-metadata.ts'
               - 'hushh-webapp/lib/legal/legal-documents.ts'
               - 'hushh-webapp/lib/legal/private-text-disclosure.ts'
-              - 'hushh-webapp/lib/morphy-ux/**'
+              - 'hushh-webapp/packages/morphy/**'
               - 'hushh-webapp/lib/navigation/back-layers.ts'
               - 'hushh-webapp/lib/navigation/kai-bottom-chrome-visibility.ts'
               - 'hushh-webapp/lib/theme/accent.ts'
@@ -777,6 +837,20 @@ jobs:
               - 'hushh-webapp/tsconfig.json'
               - 'hushh-webapp/package.json'
               - 'hushh-webapp/package-lock.json'
+
+      # Guarded by scripts/ci/test_owner_route_selection.py.
+      - name: Select the owner route for protected pipeline changes
+        id: owner-route
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED_FILES: ${{ runner.temp }}/owner-route-selection.json
+        run: |
+          cat > "$CHANGED_FILES" <<'HUSSH_OWNER_ROUTE_JSON'
+          ${{ toJSON(steps.filter.outputs.queue_selection_files) }}
+          HUSSH_OWNER_ROUTE_JSON
+          python3 scripts/ci/owner_route_selection.py --event pull_request \
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
 
       # Preserve explicit frontend/backend diagnostics and default-branch auto.
       # Release scope=all uses the filter's native ownership instead.
@@ -798,7 +872,16 @@ jobs:
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.auth_health }}
           NON_AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.non_auth_health }}
+          TARGET_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
+          IOS_FILTER: ${{ steps.filter.outputs.ios }}
+          IOS_NATIVE_FILTER: ${{ steps.filter.outputs.ios_native }}
+          INTEGRATION_FILTER: ${{ steps.filter.outputs.integration_input }}
+          MCP_FILTER: ${{ steps.filter.outputs.mcp_input }}
+          OWNER_ROUTE: ${{ steps.owner-route.outputs.owner_route }}
         run: |
+          # Every unknown value runs the lane.
+          integration_lane=true
+          mcp_lane=true
           if [ "${{ steps.override.outcome }}" = "success" ]; then
             echo "frontend=${{ steps.override.outputs.frontend }}" >> "$GITHUB_OUTPUT"
             echo "backend=${{ steps.override.outputs.backend }}" >> "$GITHUB_OUTPUT"
@@ -825,7 +908,15 @@ jobs:
               echo "backend=${{ steps.filter.outputs.backend }}" >> "$GITHUB_OUTPUT"
               echo "document=${{ steps.filter.outputs.document }}" >> "$GITHUB_OUTPUT"
             fi
-            echo "ios=${{ steps.filter.outputs.ios }}" >> "$GITHUB_OUTPUT"
+            ios="$IOS_FILTER"
+            case "$EVENT_NAME:${TARGET_REF#refs/heads/}" in
+              pull_request:dev|merge_group:dev) ios="$IOS_NATIVE_FILTER" ;;
+            esac
+            if [ "$EVENT_NAME:$TARGET_REF" = pull_request:dev ] && [ "$OWNER_ROUTE" = false ]; then
+              if [ "$INTEGRATION_FILTER" = false ]; then integration_lane=false; fi
+              if [ "$MCP_FILTER" = false ]; then mcp_lane=false; fi
+            fi
+            echo "ios=$ios" >> "$GITHUB_OUTPUT"
             echo "android=${{ steps.filter.outputs.android }}" >> "$GITHUB_OUTPUT"
             echo "editor=${{ steps.filter.outputs.editor }}" >> "$GITHUB_OUTPUT"
             if [ "$EVENT_NAME" = "pull_request" ] \
@@ -836,7 +927,44 @@ jobs:
               echo "auth_health_only=false" >> "$GITHUB_OUTPUT"
             fi
           fi
+          echo "integration_lane=$integration_lane" >> "$GITHUB_OUTPUT"
+          echo "mcp_lane=$mcp_lane" >> "$GITHUB_OUTPUT"
         if: always()
+
+      # Guarded by scripts/ci/test_database_lane_selection.py.
+      - name: Select database contracts for this pull request
+        id: database
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED_FILES: ${{ runner.temp }}/database-selection.json
+        run: |
+          cat > "$CHANGED_FILES" <<'HUSSH_DATABASE_SELECTION_JSON'
+          ${{ toJSON(steps.filter.outputs.queue_selection_files) }}
+          HUSSH_DATABASE_SELECTION_JSON
+          python3 scripts/ci/database_lane_selection.py --event pull_request \
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+
+      # Guarded by scripts/ci/test_backend_test_selection.py. The base manifest
+      # is optional: without it, any manifest edit runs every test.
+      - name: Select backend tests for this pull request
+        id: backend-tests
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+          steps.owner-route.outputs.owner_route == 'false' &&
+          steps.resolve.outputs.backend == 'true' && !github.event.pull_request.draft
+        env:
+          CHANGED_FILES: ${{ runner.temp }}/database-selection.json
+          BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DATABASE_LANE: ${{ steps.database.outputs.database }}
+        run: |
+          if git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"; then
+            git show "$BASE_SHA:consent-protocol/scripts/test-ci.manifest.txt" > "$BASE_MANIFEST" || rm -f "$BASE_MANIFEST"
+          fi
+          python3 scripts/ci/backend_test_selection.py --event pull_request --base-ref dev \
+            --changed-files "$CHANGED_FILES" --base-manifest "$BASE_MANIFEST" \
+            --database-lane "$DATABASE_LANE" >> "$GITHUB_OUTPUT"
 
   ui-contracts:
     name: "UI Contracts"
@@ -877,10 +1005,32 @@ jobs:
 
       - *ci_impact
 
+      # Same owner-route decision as the Path filters job, from the tested merge,
+      # so the shard plan matches the selection Web Unit Contracts runs.
+      - name: Select the owner route for protected pipeline changes
+        id: unit-owner-route
+        # No step condition: UI Contracts always runs. Non-pull-request events
+        # resolve to the wide selection inside the selector.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED_FILES: ${{ runner.temp }}/unit-owner-route.json
+        run: |
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            git diff --no-renames --name-only HEAD^1 HEAD \
+              | python3 -c 'import json, sys; print(json.dumps([line for line in sys.stdin.read().splitlines() if line]))' \
+              > "$CHANGED_FILES"
+          else
+            : > "$CHANGED_FILES"
+          fi
+          python3 scripts/ci/owner_route_selection.py --event "$EVENT_NAME" \
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+
       - name: Plan unit concurrency
         id: unit-plan
         env:
           CI_ACCOUNT_DELETION_CLIENT_OWNED: "1"
+          CI_UNIT_SELECTION: ${{ steps.unit-owner-route.outputs.unit_selection || 'wide' }}
           PRODUCTION_RECOVERY_SHA: *recovery_sha
         run: |
           if [ -n "$PRODUCTION_RECOVERY_SHA" ]; then
@@ -902,6 +1052,14 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # actions: read and id-token: write serve only the backup compute planner
+    # steps below, which are skipped unless vars.CI_COMPUTE_BACKEND opts in.
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: read
+      actions: read
+      id-token: write
     outputs:
       frontend: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.frontend }}
       backend: ${{ needs.paths.outputs.backend_required }}
@@ -909,6 +1067,15 @@ jobs:
       android: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.android }}
       editor: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.editor }}
       document: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.document }}
+      database: ${{ needs.paths.outputs.database }}
+      backend_tests: ${{ needs.paths.outputs.backend_tests }}
+      backend_test_files: ${{ needs.paths.outputs.backend_test_files }}
+      integration_lane: ${{ needs.paths.outputs.integration_lane }}
+      mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
+      owner_route: ${{ needs.paths.outputs.owner_route }}
+      unit_selection: ${{ needs.paths.outputs.unit_selection }}
+      # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
+      compute: ${{ steps.compute-plan.outputs.compute }}
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
@@ -1004,12 +1171,89 @@ jobs:
   # ============================================================================
   # Frontend (Next.js + Capacitor)
   # ============================================================================
+
+      # Backup Linux compute (docs/operations/ci/cloud-build-compute-mirror.md).
+      # Every step below is skipped while vars.CI_COMPUTE_BACKEND is unset or
+      # github, so the default run is unchanged. Any planner doubt keeps GitHub.
+      - name: Check out backup compute policy
+        if: &compute_planning >-
+          (vars.CI_COMPUTE_BACKEND == 'cloudbuild' || vars.CI_COMPUTE_BACKEND == 'auto' || vars.CI_COMPUTE_BACKEND == 'shadow') &&
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
+        uses: actions/checkout@v6
+        with:
+          # Trusted base: the planner, policy and build config never come from the PR head.
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          sparse-checkout: |
+            config
+            deploy
+            scripts/ci
+          persist-credentials: false
+      - if: *compute_planning
+        name: Read the tested ci.yml as data
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/workflows/ci.yml" > "$RUNNER_TEMP/tested-ci.yml"
+          echo "CI_COMPUTE_TESTED_WORKFLOW=$RUNNER_TEMP/tested-ci.yml" >> "$GITHUB_ENV"
+      - name: Read backup compute identity
+        id: compute-policy
+        if: *compute_planning
+        run: |
+          if [ ! -f scripts/ci/ci_compute_backend.py ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Backup compute planner absent on base branch; falling back to GitHub compute."
+            exit 0
+          fi
+          python3 scripts/ci/ci_compute_backend.py identity >> "$GITHUB_OUTPUT"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Authenticate backup compute
+        id: compute-auth
+        if: >-
+          (vars.CI_COMPUTE_BACKEND == 'cloudbuild' || vars.CI_COMPUTE_BACKEND == 'auto' || vars.CI_COMPUTE_BACKEND == 'shadow') &&
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' &&
+          steps.compute-policy.outputs.available == 'true'
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with: &compute_auth
+          workload_identity_provider: ${{ steps.compute-policy.outputs.provider }}
+          service_account: ${{ steps.compute-policy.outputs.service_account }}
+          project_id: ${{ steps.compute-policy.outputs.project }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Set up Cloud SDK for backup compute
+        id: compute-sdk
+        if: steps.compute-auth.outcome == 'success'
+        continue-on-error: true
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Plan Linux lane compute
+        id: compute-plan
+        if: *compute_planning
+        continue-on-error: true
+        env:
+          CI_COMPUTE_BACKEND: ${{ vars.CI_COMPUTE_BACKEND }}
+          CI_COMPUTE_AUTH_OUTCOME: ${{ steps.compute-sdk.outcome }}
+          CI_COMPUTE_EXACT_SOURCE: ${{ inputs.uat_candidate_sha }}${{ inputs.production_recovery_sha }}
+          CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f scripts/ci/ci_compute_backend.py ]; then
+            echo "compute=github" >> "$GITHUB_OUTPUT"
+            printf '### Linux lane compute\n\n**github**: base branch lacks scripts/ci/ci_compute_backend.py\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "compute=github (base branch lacks scripts/ci/ci_compute_backend.py)"
+            exit 0
+          fi
+          python3 scripts/ci/ci_compute_backend.py plan
+
   web-core-check:
     name: "Web Core (Next.js)"
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -1083,7 +1327,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -1119,7 +1364,8 @@ jobs:
     needs: [preflight-gate, ui-contracts]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     # Unknown impact retains all tests through native Vitest sharding.
     timeout-minutes: 45
@@ -1175,6 +1421,7 @@ jobs:
       - name: Run affected unit contracts
         run: bash scripts/ci/orchestrate.sh web-full-suite
         env:
+          CI_UNIT_SELECTION: ${{ needs['preflight-gate'].outputs.unit_selection || 'wide' }}
           WEB_FULL_SUITE_SHARD: ${{ matrix.shard }}
           CI_ACCOUNT_DELETION_CLIENT_OWNED: "1"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
@@ -1198,13 +1445,15 @@ jobs:
 
   ios-native-check:
     name: "iOS Native (Xcode)"
-    needs: [preflight-gate]
+    needs: [preflight-gate, ios-web-export]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.ios == 'true')
     runs-on: xcode-27
     timeout-minutes: 60
-    env:
+    env: &ios_native_env
+      # Shared with ios-web-export, so the export and the app around it cannot be
+      # built from different settings.
       # Also part of the Swift package cache key; the saver pins the same.
       XCODE_VERSION: "27.2"
       XCODE_PROJECT: hushh-webapp/ios/App/App.xcodeproj
@@ -1233,6 +1482,18 @@ jobs:
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
+
+      # The lane still runs when the export did not succeed, so this required
+      # check reports a failure. A skipped job would read as "not selected".
+      - name: Require the native web export
+        shell: bash
+        env:
+          WEB_EXPORT: ${{ needs['ios-web-export'].result }}
+        run: |
+          if [ "$WEB_EXPORT" != success ]; then
+            echo "::error::iOS Web Export (Linux) ended '${WEB_EXPORT}'; there is no app bundle to build or test."
+            exit 1
+          fi
 
       - name: Select release-parity Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -1277,21 +1538,65 @@ jobs:
           plutil -insert GOOGLE_APP_ID -string "1:123456789:ios:abcdef1234567890abcdef" "$PLIST"
           plutil -lint "$PLIST"
 
-      # Resolution stays sequential after cap sync. A background prefetch under
-      # the web export was measured on run 36371292301: the export slowed from
-      # 223s to 478s on the shared macOS runner and the resolve after sync still
-      # took 218s, because sync regenerates the package graph the prefetch used.
-      - name: Build the native web export
+      # `cap:build` runs this hook before the export. Its CryptoKit half compiles
+      # the Swift calling code and proves it against the browser code in both
+      # directions, and does nothing off macOS, so the Linux export cannot cover
+      # it. --if-present matches npm's own rule for older recovery sources.
+      - name: Verify native calling against CryptoKit
         shell: bash
-        run: npm run --prefix hushh-webapp cap:build
+        run: npm run --prefix hushh-webapp --if-present precap:build
 
+      - name: Download the native web export
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-native-web-export
+          path: ${{ runner.temp }}/ios-web-export
+
+      - name: Unpack the native web export
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf "${RUNNER_TEMP}/ios-web-export/ios-web-export.tgz" -C hushh-webapp
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/index.html"
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/hushh-native-runtime-contract.json"
+
+      # Resolution stays sequential after cap sync, because sync regenerates the
+      # package graph: a prefetch started before it saved nothing (36371292301).
+      # `cap:sync:ios` first re-renders globals.css here and refuses an export
+      # whose stylesheet does not match this checkout.
       - name: Sync the generated Capacitor iOS project
         shell: bash
         run: npm run --prefix hushh-webapp cap:sync:ios
 
-      # A cold simulator boot sat between the build and the first test (~110s
-      # from link to first test on 36346187928). Booting now overlaps it with
-      # resolution and compilation; xcodebuild waits for a device still booting.
+      # PRs restore only; the Main-owned dependency-cache workflow saves each
+      # new exact key. PR-scoped saves cannot be shared with other PRs.
+      # Restore compressed binary downloads only. The old multi-GiB clone cache
+      # took 293s to restore in run 42792960565; Git/workspace state is rebuilt
+      # by SwiftPM. Exact graph/toolchain keys and checksum verification remain.
+      - name: Restore Swift binary downloads from main
+        id: spm-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/spm-cache/artifacts
+          key: ios-spm-artifacts-v2-xcode${{ env.XCODE_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hushh-webapp/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'hushh-webapp/ios/App/CapApp-SPM/Package.swift') }}
+
+      - name: Resolve Swift package dependencies
+        shell: bash
+        env:
+          SPM_CACHE_HIT: ${{ steps.spm-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          # A partial cache restore is a miss; retain the bounded collision retry.
+          if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
+          bash scripts/ci/resolve-ios-packages.sh
+
+      # Booting overlaps compilation, which needs several minutes before the
+      # first test; xcodebuild waits for a device still booting. It must not
+      # overlap the restore or resolve. In run 50101277545 a 302MB npm cache
+      # restored in 5s before the boot and the 310MB Swift cache took 5 minutes
+      # after it; the resolve then took 8 minutes, against 2.5 to 4 minutes for
+      # cold resolves on the same runner type with no simulator
+      # (ios-swift-package-cache.yml).
       - name: Boot the iPhone Simulator in the background
         shell: bash
         run: |
@@ -1332,28 +1637,6 @@ jobs:
           nohup xcrun simctl bootstatus "${SIMULATOR_ID}" -b \
             > "${RUNNER_TEMP}/simulator-boot.log" 2>&1 &
 
-      # PRs restore only; the Main-owned dependency-cache workflow saves each
-      # new exact key. PR-scoped saves cannot be shared with other PRs.
-      # Restore compressed binary downloads only. The old multi-GiB clone cache
-      # took 293s to restore in run 42792960565; Git/workspace state is rebuilt
-      # by SwiftPM. Exact graph/toolchain keys and checksum verification remain.
-      - name: Restore Swift binary downloads from main
-        id: spm-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}/spm-cache/artifacts
-          key: ios-spm-artifacts-v2-xcode${{ env.XCODE_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hushh-webapp/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'hushh-webapp/ios/App/CapApp-SPM/Package.swift') }}
-
-      - name: Resolve Swift package dependencies
-        shell: bash
-        env:
-          SPM_CACHE_HIT: ${{ steps.spm-cache.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          # A partial cache restore is a miss; retain the bounded collision retry.
-          if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
-          bash scripts/ci/resolve-ios-packages.sh
-
       - name: Compile app and run native iOS unit tests
         shell: bash
         run: |
@@ -1362,24 +1645,47 @@ jobs:
           test -n "${SIMULATOR_ID:-}" || { echo "::error::SIMULATOR_ID was not selected"; exit 1; }
           # Shared-Keychain tests need the App/NSE entitlements in the simulator.
           # Ad-hoc signing requires no distribution identity or provisioning key.
-          xcodebuild test \
-            -showBuildTimingSummary \
-            -project "${XCODE_PROJECT}" \
-            -scheme "${XCODE_SCHEME}" \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${SIMULATOR_ID}" \
-            -derivedDataPath "${RUNNER_TEMP}/derived-data" \
-            -packageCachePath "${RUNNER_TEMP}/spm-cache" \
-            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm" \
-            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" \
-            -skipMacroValidation \
-            -skipPackagePluginValidation \
-            -parallel-testing-enabled NO \
-            -maximum-parallel-testing-workers 1 \
-            -only-testing:AppTests \
-            -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+          ios_args=(
+            -showBuildTimingSummary
+            -project "${XCODE_PROJECT}"
+            -scheme "${XCODE_SCHEME}"
+            -configuration Debug
+            -destination "platform=iOS Simulator,id=${SIMULATOR_ID}"
+            -derivedDataPath "${RUNNER_TEMP}/derived-data"
+            -packageCachePath "${RUNNER_TEMP}/spm-cache"
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm"
+            -onlyUsePackageVersionsFromResolvedFile
+            -skipPackageUpdates
+            -skipMacroValidation
+            -skipPackagePluginValidation
+            -parallel-testing-enabled NO
+            -maximum-parallel-testing-workers 1
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+          )
+          # AppTests runs inside App.app. Verify the host exited before XCTest
+          # tries to launch that bundle again for the recovery journey.
+          log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+          # Each suite owns one cleanup, even on failure or cancellation.
+          run_ios_suite() (
+            cleanup_native_test_app() {
+              local test_result=$?
+              local cleanup_result=0
+              trap - EXIT
+              python3 hushh-webapp/scripts/native/ios-simulator-cleanup.py "$SIMULATOR_ID" || cleanup_result=$?
+              if (( test_result != 0 )); then
+                exit "$test_result"
+              fi
+              exit "$cleanup_result"
+            }
+            trap cleanup_native_test_app EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            xcodebuild test "${ios_args[@]}" "$@"
+          )
+          run_ios_suite -only-testing:AppTests \
+            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee "$log"
+          run_ios_suite -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
+            -resultBundlePath "${RUNNER_TEMP}/AppUITests.xcresult" 2>&1 | tee -a "$log"
 
       - name: Assert the built app actually ships its App Shortcuts
         shell: bash
@@ -1442,10 +1748,69 @@ jobs:
           name: ios-native-xcode-tests
           path: |
             ${{ runner.temp }}/AppTests.xcresult
+            ${{ runner.temp }}/AppUITests.xcresult
             ${{ runner.temp }}/xcodebuild-ios-tests.log
             ${{ runner.temp }}/simulator-boot.log
             ${{ runner.temp }}/xcodebuild-package-resolution-*.log
           if-no-files-found: ignore
+          retention-days: 7
+
+  # ============================================================================
+  # The iOS app's web bundle. Nothing in it needs a Mac, and macOS is 5 of the
+  # org's 20 job slots, so Linux builds it and iOS Native tests the same files.
+  # ============================================================================
+  ios-web-export:
+    name: "iOS Web Export (Linux)"
+    needs: [preflight-gate]
+    if: >-
+      !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.ios == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: *ios_native_env
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || '1' }}
+          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+      - *prepare_isolated
+      - *prepare_recovery
+
+      - uses: actions/setup-node@v6
+        with:
+          # Same Node major as iOS Native and TestFlight.
+          node-version: "22"
+          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
+          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
+          cache-dependency-path: hushh-webapp/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci --prefix hushh-webapp
+
+      - name: Build the native web export
+        shell: bash
+        run: npm run --prefix hushh-webapp cap:build
+
+      # One archive: artifact uploads drop dot-directories by default and are
+      # slow for thousands of small files.
+      - name: Pack the native web export
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/index.html"
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/hushh-native-runtime-contract.json"
+          tar -czf "${RUNNER_TEMP}/ios-web-export.tgz" -C hushh-webapp "${NEXT_DIST_DIR}"
+          ls -l "${RUNNER_TEMP}/ios-web-export.tgz"
+
+      - name: Upload the native web export
+        uses: actions/upload-artifact@v6
+        with:
+          name: ios-native-web-export
+          path: ${{ runner.temp }}/ios-web-export.tgz
+          if-no-files-found: error
+          compression-level: 0
+          # A full re-run replaces the first attempt's export.
+          overwrite: true
           retention-days: 7
 
   # ============================================================================
@@ -1457,7 +1822,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.android == 'true')
+      (needs['preflight-gate'].outputs.android == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -1532,7 +1898,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: &protocol_services
@@ -1608,6 +1975,8 @@ jobs:
         env:
           PYTEST_ADDOPTS: "--durations=20 --durations-min=1"
           PROTOCOL_TEST_PARTITION: parallel
+          PROTOCOL_TEST_SCOPE: ${{ needs['preflight-gate'].outputs.backend_tests }}
+          PROTOCOL_SELECTED_TESTS: ${{ needs['preflight-gate'].outputs.backend_test_files }}
           PROTOCOL_PARALLEL_SHARD_COUNT: "3"
           PROTOCOL_PARALLEL_SHARD_INDEX: "${{ env.CI_PROTOCOL_SHARD }}"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
@@ -1621,7 +1990,9 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: *protocol_services
@@ -1634,7 +2005,9 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: *protocol_services
@@ -1650,7 +2023,9 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1707,6 +2082,8 @@ jobs:
         env:
           PYTEST_ADDOPTS: "--durations=20 --durations-min=1"
           PROTOCOL_TEST_PARTITION: database
+          PROTOCOL_TEST_SCOPE: ${{ needs['preflight-gate'].outputs.backend_tests }}
+          PROTOCOL_SELECTED_TESTS: ${{ needs['preflight-gate'].outputs.backend_test_files }}
           # The pinned recovery runner predates sharding and runs this entire partition.
           PROTOCOL_DATABASE_SHARD_COUNT: "4"
           PROTOCOL_DATABASE_SHARD_INDEX: "${{ env.CI_DATABASE_SHARD }}"
@@ -1721,7 +2098,10 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1736,7 +2116,10 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1751,7 +2134,10 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1767,7 +2153,9 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.mcp_lane != 'false' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1801,7 +2189,9 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true' || needs['preflight-gate'].outputs.backend == 'true' || needs['preflight-gate'].outputs.document == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true' || needs['preflight-gate'].outputs.backend == 'true' || needs['preflight-gate'].outputs.document == 'true') &&
+      needs['preflight-gate'].outputs.integration_lane != 'false' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1887,7 +2277,8 @@ jobs:
 
   main-freshness-gate:
     name: "Destination sync guidance"
-    if: github.event_name == 'pull_request'
+    # Nothing reads it on a pull request to dev: the queue tests the combined result.
+    if: github.event_name == 'pull_request' && github.base_ref != 'dev'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1924,9 +2315,10 @@ jobs:
   # kept out of ci-status's `needs` and run with continue-on-error so it can
   # never block a merge. Deliberate reverts clear it with the
   # `intentional-revert` label plus a `Merge-Regression-Ack:` line.
+  # Into dev it runs only for `ops/` sync branches, where landed work gets lost.
   merge-fidelity-gate:
     name: "Merge Fidelity Gate (advisory)"
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && (github.base_ref == 'main' || github.base_ref == 'integration/pr-train' || github.base_ref == 'dev' || github.base_ref == 'uat' || github.base_ref == 'uat-isolated')
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && (github.base_ref == 'main' || github.base_ref == 'integration/pr-train' || github.base_ref == 'dev' && startsWith(github.head_ref, 'ops/') || github.base_ref == 'uat' || github.base_ref == 'uat-isolated')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     continue-on-error: true
@@ -1998,6 +2390,68 @@ jobs:
   # must report `success`, and so must the authority checks that have no path
   # filter at all. `if: always()` is deliberate; `!cancelled()` would let a
   # cancelled run leave this check skipped, which GitHub reads as a pass.
+  # ============================================================================
+  # Backup Linux compute: the same lane jobs as Cloud Build builds
+  # (docs/operations/ci/cloud-build-compute-mirror.md). Skipped unless Preflight
+  # Gate chose cloudbuild or shadow; Actions stays the only verdict issuer.
+  # ============================================================================
+  cloudbuild-lanes:
+    name: "Cloud Build Lanes"
+    needs: [preflight-gate, ui-contracts]
+    if: >-
+      !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.compute == 'cloudbuild' || needs['preflight-gate'].outputs.compute == 'shadow')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      web-core-check: ${{ steps.lanes.outputs['web-core-check'] }}
+      web-targeted-check: ${{ steps.lanes.outputs['web-targeted-check'] }}
+      web-full-suite-check: ${{ steps.lanes.outputs['web-full-suite-check'] }}
+      android-native-check: ${{ steps.lanes.outputs['android-native-check'] }}
+      protocol-check: ${{ steps.lanes.outputs['protocol-check'] }}
+      protocol-check-two: ${{ steps.lanes.outputs['protocol-check-two'] }}
+      protocol-check-three: ${{ steps.lanes.outputs['protocol-check-three'] }}
+      protocol-database-check: ${{ steps.lanes.outputs['protocol-database-check'] }}
+      protocol-database-check-two: ${{ steps.lanes.outputs['protocol-database-check-two'] }}
+      protocol-database-check-three: ${{ steps.lanes.outputs['protocol-database-check-three'] }}
+      protocol-database-check-four: ${{ steps.lanes.outputs['protocol-database-check-four'] }}
+      mcp-package-check: ${{ steps.lanes.outputs['mcp-package-check'] }}
+      integration-check: ${{ steps.lanes.outputs['integration-check'] }}
+      shadow_results: ${{ steps.lanes.outputs.shadow_results }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Trusted base: the planner, policy and build config never come from the PR head.
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          sparse-checkout: |
+            config
+            deploy
+            scripts/ci
+          persist-credentials: false
+      - name: Read the tested ci.yml as data
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/workflows/ci.yml" > "$RUNNER_TEMP/tested-ci.yml"
+          echo "CI_COMPUTE_TESTED_WORKFLOW=$RUNNER_TEMP/tested-ci.yml" >> "$GITHUB_ENV"
+      - name: Read backup compute identity
+        id: compute-policy
+        run: python3 scripts/ci/ci_compute_backend.py identity >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@v3
+        with: *compute_auth
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Run Linux lanes on Cloud Build
+        id: lanes
+        env:
+          CI_COMPUTE_MODE: ${{ needs['preflight-gate'].outputs.compute }}
+          CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/ci_compute_backend.py run --mode "$CI_COMPUTE_MODE"
+      - name: Cancel this run's Cloud Build lanes
+        if: cancelled()
+        run: python3 scripts/ci/ci_compute_backend.py cancel
+
   ci-status:
     name: ${{ github.event_name == 'merge_group' && 'Combined Result Gate' || github.event_name == 'workflow_dispatch' && 'Branch Validation Gate' || (github.event.pull_request.draft && 'Draft Safety Gate' || 'CI Status Gate') }}
     permissions:
@@ -2014,6 +2468,7 @@ jobs:
       - web-core-check
       - web-targeted-check
       - web-full-suite-check
+      - ios-web-export
       - ios-native-check
       - android-native-check
       - protocol-check
@@ -2025,6 +2480,7 @@ jobs:
       - protocol-database-check-four
       - mcp-package-check
       - integration-check
+      - cloudbuild-lanes
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -2036,6 +2492,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           SCOPE: ${{ inputs.scope }}
+          DATABASE_REASON: ${{ needs.paths.outputs.database_reason }}
         run: |
           UI_CONTRACTS="${{ needs['ui-contracts'].result }}"
           SECRET_SCAN="${{ needs['secret-scan'].result }}"
@@ -2047,6 +2504,7 @@ jobs:
           WEB_CORE="${{ needs['web-core-check'].result }}"
           WEB_TARGETED="${{ needs['web-targeted-check'].result }}"
           WEB_FULL_SUITE="${{ needs['web-full-suite-check'].result }}"
+          IOS_WEB_EXPORT="${{ needs['ios-web-export'].result }}"
           IOS_NATIVE="${{ needs['ios-native-check'].result }}"
           ANDROID_NATIVE="${{ needs['android-native-check'].result }}"
           PROTOCOL="${{ needs['protocol-check'].result }}"
@@ -2065,6 +2523,56 @@ jobs:
           IOS_SELECTED="${{ needs['preflight-gate'].outputs.ios }}"
           ANDROID_SELECTED="${{ needs['preflight-gate'].outputs.android }}"
           EDITOR_SELECTED="${{ needs['preflight-gate'].outputs.editor }}"
+          # Backup compute: empty unless Preflight Gate chose cloudbuild or shadow.
+          COMPUTE="${{ needs['preflight-gate'].outputs.compute }}"
+          CLOUDBUILD_LANES="${{ needs['cloudbuild-lanes'].result }}"
+          if [ "$COMPUTE" = cloudbuild ]; then
+            # Same lane names and rules; results come from the Cloud Build builds.
+            WEB_CORE="${{ needs['cloudbuild-lanes'].outputs['web-core-check'] || needs['web-core-check'].result }}"
+            WEB_TARGETED="${{ needs['cloudbuild-lanes'].outputs['web-targeted-check'] || needs['web-targeted-check'].result }}"
+            WEB_FULL_SUITE="${{ needs['cloudbuild-lanes'].outputs['web-full-suite-check'] || needs['web-full-suite-check'].result }}"
+            ANDROID_NATIVE="${{ needs['cloudbuild-lanes'].outputs['android-native-check'] || needs['android-native-check'].result }}"
+            PROTOCOL="${{ needs['cloudbuild-lanes'].outputs['protocol-check'] || needs['protocol-check'].result }}"
+            PROTOCOL_TWO="${{ needs['cloudbuild-lanes'].outputs['protocol-check-two'] || needs['protocol-check-two'].result }}"
+            PROTOCOL_THREE="${{ needs['cloudbuild-lanes'].outputs['protocol-check-three'] || needs['protocol-check-three'].result }}"
+            PROTOCOL_DATABASE="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check'] || needs['protocol-database-check'].result }}"
+            PROTOCOL_DATABASE_TWO="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-two'] || needs['protocol-database-check-two'].result }}"
+            PROTOCOL_DATABASE_THREE="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-three'] || needs['protocol-database-check-three'].result }}"
+            PROTOCOL_DATABASE_FOUR="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-four'] || needs['protocol-database-check-four'].result }}"
+            MCP_PACKAGE="${{ needs['cloudbuild-lanes'].outputs['mcp-package-check'] || needs['mcp-package-check'].result }}"
+            INTEGRATION="${{ needs['cloudbuild-lanes'].outputs['integration-check'] || needs['integration-check'].result }}"
+          fi
+          DATABASE_SELECTED="${{ needs['preflight-gate'].outputs.database }}"
+          # Database contracts are required whenever backend is selected,
+          # except on a pull request to dev that touches no database input.
+          # The merge queue (and uat, main, dispatch) always requires them.
+          DATABASE_REQUIRED=false
+          if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then
+            DATABASE_REQUIRED=true
+          fi
+          # Affected backend tests fit one job per kind; a full run needs every shard.
+          BACKEND_TESTS="${{ needs['preflight-gate'].outputs.backend_tests }}"
+          PROTOCOL_SHARDS_REQUIRED="$BACKEND_SELECTED"
+          DATABASE_SHARDS_REQUIRED="$DATABASE_REQUIRED"
+          if [ "$BACKEND_TESTS" = "affected" ]; then
+            PROTOCOL_SHARDS_REQUIRED=false
+            DATABASE_SHARDS_REQUIRED=false
+          fi
+          # The same rule for the MCP package and integration lanes.
+          MCP_LANE="${{ needs['preflight-gate'].outputs.mcp_lane }}"
+          INTEGRATION_LANE="${{ needs['preflight-gate'].outputs.integration_lane }}"
+          MCP_REQUIRED=false
+          if [ "$BACKEND_SELECTED" = "true" ] && [ "$MCP_LANE" != "false" ]; then
+            MCP_REQUIRED=true
+          fi
+          INTEGRATION_SELECTED=false
+          if [ "$FRONTEND_SELECTED" = "true" ] || [ "$BACKEND_SELECTED" = "true" ] || [ "$DOCUMENT_SELECTED" = "true" ]; then
+            INTEGRATION_SELECTED=true
+          fi
+          INTEGRATION_REQUIRED=false
+          if [ "$INTEGRATION_SELECTED" = "true" ] && [ "$INTEGRATION_LANE" != "false" ]; then
+            INTEGRATION_REQUIRED=true
+          fi
 
           printf 'secret-scan=%s\n' "$SECRET_SCAN"
           printf 'dco-check=%s\n' "$DCO"
@@ -2075,6 +2583,7 @@ jobs:
           printf 'web-core-check=%s\n' "$WEB_CORE"
           printf 'web-targeted-check=%s\n' "$WEB_TARGETED"
           printf 'web-full-suite-check=%s\n' "$WEB_FULL_SUITE"
+          printf 'ios-web-export=%s\n' "$IOS_WEB_EXPORT"
           printf 'ios-native-check=%s\n' "$IOS_NATIVE"
           printf 'android-native-check=%s\n' "$ANDROID_NATIVE"
           printf 'protocol-check=%s\n' "$PROTOCOL"
@@ -2088,6 +2597,10 @@ jobs:
           printf 'integration-check=%s\n' "$INTEGRATION"
 
           fail=0
+          if [ "$COMPUTE" = cloudbuild ] && [ "$CLOUDBUILD_LANES" != success ]; then
+            echo "Linux lanes ran on Cloud Build; Cloud Build Lanes reported ${CLOUDBUILD_LANES:-missing}."
+            fail=1
+          fi
           if [ "$UI_CONTRACTS" != "success" ]; then
             echo "UI contracts (Back and Search) must pass; skipped checks cannot approve a PR."
             fail=1
@@ -2106,6 +2619,10 @@ jobs:
             echo "Changed frontend sources require successful affected unit contracts."
             fail=1
           fi
+          if [ "${{ needs['preflight-gate'].outputs.ios }}" = "true" ] && [ "$IOS_WEB_EXPORT" != "success" ]; then
+            echo "Changed iOS sources require a successful native web export."
+            fail=1
+          fi
           if [ "${{ needs['preflight-gate'].outputs.ios }}" = "true" ] && [ "$IOS_NATIVE" != "success" ]; then
             echo "Changed iOS sources require a successful native build and XCTest run."
             fail=1
@@ -2118,15 +2635,49 @@ jobs:
             echo "Changed backend sources require a successful protocol check."
             fail=1
           fi
-          if [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then
+          if [ "$DATABASE_REQUIRED" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then
             echo "Changed backend sources require successful isolated serial database contracts."
             fail=1
           fi
-          if [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] && [ "$MCP_PACKAGE" != "success" ]; then
+          case "$DATABASE_SELECTED" in
+            true|false) ;;
+            *) echo "Database selection is '$DATABASE_SELECTED', not true or false."; fail=1 ;;
+          esac
+          if { [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; } && [ "$DATABASE_SELECTED" != "true" ]; then
+            echo "Database contracts may be deferred only on a pull request to dev; this ${EVENT_NAME} run must run them."
+            fail=1
+          fi
+          if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" = "false" ]; then
+            echo "Protocol Database contracts did not run on this pull request (${DATABASE_REASON:-no database input changed})."
+            echo "They run in the merge queue, which must pass before this PR can land. This run is not reusable as queue proof."
+          fi
+          case "$BACKEND_TESTS" in
+            all) ;;
+            affected)
+              if [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; then
+                echo "Affected backend tests may run only on a pull request to dev; this ${EVENT_NAME} run must run all."
+                fail=1
+              fi
+              ;;
+            *) echo "Backend test selection is '$BACKEND_TESTS', not all or affected."; fail=1 ;;
+          esac
+          for lane in "mcp_lane=$MCP_LANE" "integration_lane=$INTEGRATION_LANE"; do
+            case "${lane#*=}" in
+              true) ;;
+              false)
+                if [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; then
+                  echo "${lane%%=*} may be deferred only on a pull request to dev; this ${EVENT_NAME} run must run it."
+                  fail=1
+                fi
+                ;;
+              *) echo "Lane selection ${lane%%=*} is '${lane#*=}', not true or false."; fail=1 ;;
+            esac
+          done
+          if [ "$MCP_REQUIRED" = "true" ] && [ "$MCP_PACKAGE" != "success" ]; then
             echo "Changed backend sources require a successful MCP package check."
             fail=1
           fi
-          if { [ "${{ needs['preflight-gate'].outputs.frontend }}" = "true" ] || [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] || [ "$DOCUMENT_SELECTED" = "true" ]; } && [ "$INTEGRATION" != "success" ]; then
+          if [ "$INTEGRATION_REQUIRED" = "true" ] && [ "$INTEGRATION" != "success" ]; then
             echo "Changed frontend or backend sources require a successful integration check."
             fail=1
           fi
@@ -2158,16 +2709,16 @@ jobs:
             fail=1
           fi
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_TWO" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_THREE" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
+            if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_TWO" != success ]; then fail=1; fi
+            if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_THREE" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
           elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_TWO:$PROTOCOL_THREE:$PROTOCOL_DATABASE_TWO:$PROTOCOL_DATABASE_THREE:$PROTOCOL_DATABASE_FOUR" != all:true:true:true:skipped:skipped:skipped:skipped:skipped ]]; then
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
           fi
-          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$MCP_PACKAGE" "$INTEGRATION"; do
+          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_WEB_EXPORT" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$MCP_PACKAGE" "$INTEGRATION"; do
             case "$result" in
               failure|cancelled|timed_out|abandoned|"") fail=1 ;;
             esac
@@ -2212,24 +2763,21 @@ jobs:
           record_failure "Web Core" "$WEB_CORE" "$FRONTEND_SELECTED"
           record_failure "Web Targeted" "$WEB_TARGETED" "$FRONTEND_SELECTED"
           record_failure "Web Unit Contracts" "$WEB_FULL_SUITE" "$FRONTEND_SELECTED"
-          INTEGRATION_REQUIRED=false
-          if [ "$FRONTEND_SELECTED" = "true" ] || [ "$BACKEND_SELECTED" = "true" ] || [ "$DOCUMENT_SELECTED" = "true" ]; then
-            INTEGRATION_REQUIRED=true
-          fi
+          record_failure "iOS Web Export" "$IOS_WEB_EXPORT" "$IOS_SELECTED"
           record_failure "iOS Native" "$IOS_NATIVE" "$IOS_SELECTED"
           record_failure "Android Native" "$ANDROID_NATIVE" "$ANDROID_SELECTED"
           record_failure "Protocol" "$PROTOCOL" "$BACKEND_SELECTED"
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            record_failure "Protocol (2/3)" "$PROTOCOL_TWO" "$BACKEND_SELECTED"
-            record_failure "Protocol (3/3)" "$PROTOCOL_THREE" "$BACKEND_SELECTED"
+            record_failure "Protocol (2/3)" "$PROTOCOL_TWO" "$PROTOCOL_SHARDS_REQUIRED"
+            record_failure "Protocol (3/3)" "$PROTOCOL_THREE" "$PROTOCOL_SHARDS_REQUIRED"
           fi
-          record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$BACKEND_SELECTED"
+          record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$DATABASE_REQUIRED"
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$BACKEND_SELECTED"
-            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$BACKEND_SELECTED"
-            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$BACKEND_SELECTED"
+            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_SHARDS_REQUIRED"
           fi
-          record_failure "MCP Package" "$MCP_PACKAGE" "$BACKEND_SELECTED"
+          record_failure "MCP Package" "$MCP_PACKAGE" "$MCP_REQUIRED"
           record_failure "Integration" "$INTEGRATION" "$INTEGRATION_REQUIRED"
           for lane in "frontend=$FRONTEND_SELECTED" "backend=$BACKEND_SELECTED" "ios=$IOS_SELECTED" "android=$ANDROID_SELECTED" "editor=$EDITOR_SELECTED"; do
             case "${lane#*=}" in
@@ -2270,8 +2818,23 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| Frontend | $(selection_state "$FRONTEND_SELECTED") | core=$WEB_CORE; targeted=$WEB_TARGETED; suite=$WEB_FULL_SUITE |"
             echo "| Backend | $(selection_state "$BACKEND_SELECTED") | protocol=$PROTOCOL; database=$PROTOCOL_DATABASE; MCP=$MCP_PACKAGE; integration=$INTEGRATION |"
-            echo "| iOS | $(selection_state "$IOS_SELECTED") | native=$IOS_NATIVE |"
+            if [ "$BACKEND_SELECTED" = "true" ] && [ "$BACKEND_TESTS" = "affected" ]; then
+              echo "| Backend tests | affected by this change | the merge queue runs all of them |"
+            fi
+            if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" = "false" ]; then
+              echo "| Database contracts | deferred to the merge queue | ${DATABASE_REASON:-no database input changed} |"
+            fi
+            if [ "$BACKEND_SELECTED" = "true" ] && [ "$MCP_LANE" = "false" ]; then
+              echo "| MCP package | deferred to the merge queue | no package input changed |"
+            fi
+            if [ "$INTEGRATION_SELECTED" = "true" ] && [ "$INTEGRATION_LANE" = "false" ]; then
+              echo "| Integration | deferred to the merge queue | no integration input changed |"
+            fi
+            echo "| iOS | $(selection_state "$IOS_SELECTED") | export=$IOS_WEB_EXPORT; native=$IOS_NATIVE |"
             echo "| Android | $(selection_state "$ANDROID_SELECTED") | native=$ANDROID_NATIVE |"
+            if [ -n "$COMPUTE" ]; then
+              echo "| Linux lane compute | $COMPUTE | Cloud Build Lanes=$CLOUDBUILD_LANES |"
+            fi
             echo "| Detailed presentation | local development | explicit Safari/performance commands |"
             echo "| Auth-health focus | $(selection_state "$AUTH_HEALTH_ONLY") | focused tests run through Governance=$REPO_GOVERNANCE |"
             echo ""
@@ -2285,6 +2848,29 @@ jobs:
             exit 1
           fi
           echo "All required CI jobs passed or were intentionally skipped."
+
+      - name: Compare shadow Cloud Build lanes
+        if: needs['preflight-gate'].outputs.compute == 'shadow'
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          shadow = json.loads(needs["cloudbuild-lanes"]["outputs"].get("shadow_results") or "{}")
+          rows = ["### Shadow parity: GitHub verdict vs Cloud Build", "",
+                  "| Lane job | GitHub | Cloud Build | Match |", "| --- | --- | --- | --- |"]
+          mismatches = 0
+          for job, cloud in sorted(shadow.items()):
+              github = needs.get(job, {}).get("result", "missing")
+              match = github == cloud
+              mismatches += not match
+              rows.append(f"| {job} | {github} | {cloud} | {'yes' if match else 'NO'} |")
+          rows += ["", f"Cloud Build Lanes job: {needs['cloudbuild-lanes']['result']}; mismatches: {mismatches}."]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(rows) + "\n")
+          print("\n".join(rows))
+          PY
 
       - name: Verify Akshat sandbox CI inputs
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/New_memory_architecutre'
@@ -2329,6 +2915,18 @@ jobs:
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
           QUEUE_AUTH_HEALTH_ONLY: ${{ needs.paths.outputs.auth_health_only }}
+          # Fail closed: a lane is complete only when it ran or nothing selected it.
+          # Frontend unit tests are narrowed on every pull request to dev unless
+          # it takes the owner route, which runs the wide selection.
+          QUEUE_LANES_DEFERRED: >-
+            ${{ (needs['preflight-gate'].outputs.frontend == 'false' || github.base_ref != 'dev' ||
+                 needs['preflight-gate'].outputs.unit_selection == 'wide') &&
+                (needs['preflight-gate'].outputs.backend == 'false' ||
+                 needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.backend_tests == 'all' &&
+                 needs['preflight-gate'].outputs.mcp_lane == 'true') &&
+                (needs['preflight-gate'].outputs.integration_lane == 'true' ||
+                 needs['preflight-gate'].outputs.frontend == 'false' && needs['preflight-gate'].outputs.backend == 'false' && needs['preflight-gate'].outputs.document == 'false') &&
+                'false' || 'true' }}
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         # Serialize as a JSON string into a quoted heredoc, never shell code or
         # one large environment value (Linux limits each value to about 128 KiB).

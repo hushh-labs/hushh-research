@@ -49,11 +49,18 @@ vi.mock("@/lib/hermes/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link.current,
 }));
 
+vi.mock("@/components/agent/puppy-menu-models", () => ({
+  PuppyMenuModels: ({ onScreen, hushhId, deviceId }: { onScreen: boolean; hushhId: string; deviceId: string }) =>
+    <output data-testid="menu-models">{JSON.stringify({ onScreen, hushhId, deviceId })}</output>,
+}));
+
 vi.mock("@/components/agent/puppy-model-picker", () => ({
   PuppyModelPicker: () => null,
 }));
 
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
+import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
+import { clearPuppySetupTiming } from "@/lib/agent/puppy-setup-timing";
 import { AgentDockPortal, AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
 import type { PuppyLink } from "@/lib/services/puppy-one-service";
@@ -124,6 +131,17 @@ afterEach(() => {
 });
 
 describe("PuppyOneSurface identity", () => {
+  it("lists the computer's models for the chat menu while One is on screen, and steps back for Puppy", async () => {
+    mocks.localHost = false;
+    mocks.link.current = reporting();
+    const modelMenu = createPuppyModelMenu();
+    const view = render(<PuppyOneSurface active={false} modelMenu={modelMenu} />);
+    expect(JSON.parse((await screen.findByTestId("menu-models", {}, { timeout: 3000 })).textContent!))
+      .toEqual({ onScreen: false, hushhId: "pod-1", deviceId: "dev-1" });
+    view.rerender(<PuppyOneSurface active modelMenu={modelMenu} />);
+    expect(screen.queryByTestId("menu-models")).toBeNull();
+  });
+
   it("opens the Puppy composer on first activation without a second Start step", async () => {
     mocks.fetchPuppyStatus.mockResolvedValue({ connected: true, model: "local-model" });
     function Workspace() {
@@ -271,7 +289,7 @@ describe("PuppyOneSurface when it is not the surface on screen", () => {
     expect(mocks.fetchPuppyResources).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("opens the private chat for an eligible Confidential Sandbox (localhost=%s)", async (localHost) => {
+  it.each([true, false])("opens the private chat for an eligible Private Sandbox (localhost=%s)", async (localHost) => {
     mocks.localHost = localHost;
     mocks.hosting.mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace",
       state: "active", hushhId: "ha1_owner", puppySandboxRelayEnabled: true });
@@ -302,5 +320,39 @@ describe("PuppyOneSurface when it is not the surface on screen", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
+  });
+
+  it("keeps hidden localhost conversations from starting or clearing active setup timing", async () => {
+    clearPuppySetupTiming();
+    mocks.localHost = true;
+    mocks.link.current = link({ state: "unlinked" });
+    mocks.fetchPuppyStatus.mockResolvedValue({ connected: false });
+
+    const twoConvs = [
+      { id: "conv-1", title: "First", updatedAt: 1 },
+      { id: "conv-2", title: "Second", updatedAt: 2 },
+    ];
+    const view = render(
+      <PuppyOneSurface
+        active
+        conversations={twoConvs}
+        activeConversationId="conv-1"
+      />,
+    );
+    const started = () => window.sessionStorage.getItem("puppy.setup.started:local");
+    await waitFor(() => expect(started()).not.toBeNull());
+    const startedAt = started();
+
+    // Removing the hidden conversation must not clear the visible conversation's setup mark.
+    view.rerender(
+      <PuppyOneSurface
+        active
+        conversations={[twoConvs[0]]}
+        activeConversationId="conv-1"
+      />,
+    );
+    expect(started()).toBe(startedAt);
+
+    clearPuppySetupTiming();
   });
 });

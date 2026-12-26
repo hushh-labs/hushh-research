@@ -3,8 +3,8 @@ import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { ROUTES } from "@/lib/navigation/routes";
 import type { LiveMirrorViewState } from "@/lib/pkm/use-live-mirror-view";
 import {
-  CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
+  CORE_AGENT_MARKDOWN_IDS,
   peekCoreAgentMarkdownFile,
 } from "@/lib/pkm/agent-core-markdown-files";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";

@@ -69,7 +69,7 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => harness.vault }));
 vi.mock("@/lib/persona/persona-context", () => ({
   usePersonaState: () => ({ switchPersona: vi.fn() }),
 }));
-vi.mock("@/lib/stores/kai-session-store", () => ({
+vi.mock("@/lib/stores/finance-session-store", () => ({
   useKaiSession: (selector: (value: unknown) => unknown) =>
     selector(harness.session),
 }));
@@ -130,7 +130,7 @@ vi.mock("@/lib/agent/agent-action-runtime", () => ({
 vi.mock("@/lib/agent/agent-gateway-action-settlement", () => ({
   settleAgentGatewayAction: vi.fn(),
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   getVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/cache/cache-sync-service", () => ({ CacheSyncService: {} }));

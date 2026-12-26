@@ -42,7 +42,7 @@ try {
     // Python owns this run's cache even if it must terminate the Node process.
     optimizeDeps: { entries: [fixture.slice(1)], holdUntilCrawlEnd: true },
     define: { "process.env": JSON.stringify({ NEXT_PUBLIC_APP_URL: "https://one.invalid" }) },
-    resolve: { alias: [...alias, { find: "@", replacement: root }] },
+    resolve: { alias: [...alias, { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     server: { host: "127.0.0.1", port: 0, proxy: { "/api": config.backend, "/__document_fixture/settle": config.backend, "/__document_fixture/replace-key": config.backend, "/__document_fixture/pause-intake": config.backend } },
     plugins: [{ name: "isolated-document-loop", enforce: "pre", transform(source, id) {
       // Observe the real error-copy boundary without replacing any operation.

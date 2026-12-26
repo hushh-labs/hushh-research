@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel, PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
@@ -12,6 +13,7 @@ import {
   QUIET_HOURS_DESCRIPTION,
   QUIET_HOURS_TITLE,
 } from "@/components/account/lifecycle-email-preference-panel";
+import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-service";
 
@@ -50,8 +52,11 @@ import { NativeSupportComposer } from "./native-support-composer";
 import { projectNativeProfileLegal } from "./profile-native-legal";
 import type { NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./profile-menu-model";
+import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
+import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
 import { NativeVaultPasswordEditor } from "./native-vault-password-editor";
@@ -94,7 +99,7 @@ import {
   ProfileStackNavigator,
   type ProfileStackEntry,
 } from "@/components/profile/profile-stack-navigator";
-import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-kai-preferences-panel";
+import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-finance-preferences-panel";
 import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
@@ -129,8 +134,8 @@ import { ProfileAvatarEditor } from "@/components/profile/profile-avatar-editor"
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
+  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -149,8 +154,8 @@ import { PhoneVerificationFlow } from "@/components/auth/phone-verification-flow
 import { phoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { VOICE_CONFIRM_DATA_KEY } from "@/lib/kai/actions/voice-action-card";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { VOICE_CONFIRM_DATA_KEY } from "@/lib/finance/actions/voice-action-card";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
@@ -205,14 +210,16 @@ import {
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
 import { usePersonaState } from "@/lib/persona/persona-context";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Icon } from "@hushh/morphy/ui";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
+import { Button as ActionButton } from "@/components/ui/button";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { getProvider, ProviderIcon } from "@/components/profile/provider-identity";
 import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
-import { validateDisplayName } from "@/components/profile/display-name-editor";
+import { validateDisplayName, sanitizeDisplayName } from "@/components/profile/display-name-editor";
 import { DisplayNameEditor } from "@/components/profile/display-name-editor";
 import { NativeDisplayNameEditor } from "@/components/profile/native-display-name-editor";
 import { NativePhoneVerificationFlow } from "@/components/profile/native-phone-verification-flow";
@@ -274,7 +281,7 @@ import type { VaultMethod } from "@/lib/services/vault-method-service";
 import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   PersonalKnowledgeModelService,
   type PersonalKnowledgeModelMetadata,
@@ -575,6 +582,15 @@ function ProfilePageContent({
   >("profile_data");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [cloudCleanupProvider, setCloudCleanupProvider] = useState<"azure" | "gcp" | null>(null);
+  // Every stop confirms first, here as in the Consent list, detail and History.
+  const [pendingAccessStop, setPendingAccessStop] = useState<{
+    scope: string;
+    requestId: string | null;
+    counterpartId: string | null;
+    isPaid: boolean;
+    counterpartLabel: string;
+    informationLabel: string | null;
+  } | null>(null);
   const cloudCleanupRequired = cloudCleanupProvider !== null;
   useEffect(() => { setCloudCleanupProvider(null); }, [applicationOwnerId]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -1311,7 +1327,18 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: scope => handleRevoke(scope, undefined, { quiet: true }),
+    revoke: async grant => {
+      const generation = nativePrivacyObservation().state?.generation;
+      stopProfileSharing({
+        scope: grant.scope,
+        requestId: grant.requestId ?? null,
+        counterpartId: grant.counterpartUserId ?? null,
+        counterpartLabel: selectedConnection?.requesterLabel || "this person",
+      }, () => {
+        const state = nativePrivacyObservation().state;
+        return Boolean(state?.appIsActive && !state.shielded && state.generation === generation);
+      });
+    },
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -1619,6 +1646,27 @@ function ProfilePageContent({
       void refreshConsentCenter(true);
     },
   });
+
+  useEffect(() => { setPendingAccessStop(null); }, [applicationOwnerId]);
+
+  function stopProfileSharing(
+    stop: Pick<NonNullable<typeof pendingAccessStop>, "scope" | "requestId" | "counterpartId" | "counterpartLabel">,
+    current = () => true,
+  ) {
+    scheduleConsentStop({
+      userId: applicationOwnerId,
+      name: stop.counterpartLabel,
+      canSend: () => current() && Boolean(getVaultOwnerToken()),
+      grants: [{
+        key: stop.requestId || stop.scope,
+        send: () => handleRevoke(stop.scope, stop.requestId, {
+          quiet: true,
+          counterpartId: stop.counterpartId,
+        }),
+      }],
+      success: "Stopped sharing with " + stop.counterpartLabel + ".",
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -2137,36 +2185,13 @@ function ProfilePageContent({
       setGmailActionBusy("disconnect");
       const next = await gmail.disconnectGmail();
       if (!next) return;
-      morphyToast.success("Mail disconnected. Receipts deleted.");
+      morphyToast.success("Gmail disconnected.");
     } catch (error) {
       const message = sanitizeGmailUserMessage(error, {
         fallback:
-          "We couldn't disconnect Mail right now. Please try again in a moment.",
+          "We couldn't disconnect Gmail right now. Please try again in a moment.",
       });
       console.error("[ProfilePage] Failed to disconnect Gmail:", error);
-      morphyToast.error(message);
-    } finally {
-      setGmailActionBusy(null);
-    }
-  }
-
-  async function handleSyncGmailNow() {
-    if (!applicationOwnerId) return;
-    try {
-      setGmailActionBusy("sync");
-      const payload = await gmail.syncNow();
-      if (!payload?.run?.run_id) {
-        morphyToast.custom("We're already syncing your receipts.");
-        return;
-      }
-      morphyToast.custom("Syncing your receipts now.");
-    } catch (error) {
-      const message = sanitizeGmailUserMessage(error, {
-        fallback:
-          "We couldn't sync your receipts. Please try again in a moment.",
-        authFallback: "Reconnect Mail to continue syncing your receipts.",
-      });
-      console.error("[ProfilePage] Failed to start Gmail sync:", error);
       morphyToast.error(message);
     } finally {
       setGmailActionBusy(null);
@@ -2222,7 +2247,7 @@ function ProfilePageContent({
       ? "This permanently removes encrypted records."
       : vaultUnlockReason === "reset_account"
         ? "Saved details reset. Account and vault stay."
-        : "Unlock to continue.";
+        : vaultUnlockPrompt("to continue.");
 
   const displayedUnlockMethod = effectiveVaultMethod ?? vaultMethod;
   const recommendedQuickMethod =
@@ -2357,7 +2382,7 @@ function ProfilePageContent({
       },
       {
         id: "profile_access",
-        label: "Access & sharing",
+        label: PROFILE_LABELS.consent,
         purpose: "opens consent-backed access and sharing controls.",
         actionId: "route.profile_access_panel",
         role: "card",
@@ -2415,11 +2440,11 @@ function ProfilePageContent({
       },
       {
         id: "profile_gmail",
-        label: "Mail receipts",
-        purpose: "opens Mail receipt sync and receipt-memory management.",
+        label: "Mail",
+        purpose: "opens the Mail connection.",
         actionId: "route.profile_receipts",
         role: "card",
-        voiceAliases: ["gmail receipts", "receipts"],
+        voiceAliases: ["gmail", "mail"],
       },
       {
         id: "profile_referrals",
@@ -2505,7 +2530,7 @@ function ProfilePageContent({
           activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -2519,7 +2544,7 @@ function ProfilePageContent({
                       : activePanel === "security"
                         ? PROFILE_LABELS.security
                         : activePanel === "gmail"
-                          ? "Mail receipts"
+                          ? "Mail"
                           : PROFILE_LABELS.support,
           ...(activeDetail ? [activeDetail] : []),
         ]
@@ -2530,9 +2555,9 @@ function ProfilePageContent({
           "Agent updates",
           "Payments and earnings",
           "Request pricing",
-          "Access & sharing",
+          PROFILE_LABELS.consent,
           ...(localCrmEnabled ? ["Connected Systems"] : []),
-          "Mail receipts",
+          "Mail",
           PROFILE_LABELS.security,
           "Trusted devices",
           PROFILE_LABELS.referrals,
@@ -2544,13 +2569,10 @@ function ProfilePageContent({
         ? []
         : activePanel === "gmail"
           ? [
-              gmailPresentation.isConnected
-                ? "Sync Mail receipts"
-                : gmailPresentation.state === "needs_reauthentication"
-                  ? "Reconnect Mail"
-                  : "Connect Mail",
-              "Open receipts",
-              ...(gmailPresentation.isConnected ? ["Disconnect Mail"] : []),
+              ...(gmailPresentation.isConnected ? []
+                : [gmailPresentation.state === "needs_reauthentication" ? "Reconnect Gmail" : "Connect Gmail"]),
+              "Open Mail",
+              ...(gmailPresentation.isConnected ? ["Disconnect Gmail"] : []),
             ]
           : activePanel === "support"
             ? [
@@ -2600,7 +2622,7 @@ function ProfilePageContent({
           ? activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -2614,7 +2636,7 @@ function ProfilePageContent({
                   : activePanel === "security"
                     ? PROFILE_LABELS.security
                     : activePanel === "gmail"
-                      ? "Mail receipts"
+                      ? "Mail"
                       : activePanel === "hosting"
                         ? "Hosting"
                         : activePanel === "software-updates"
@@ -3632,7 +3654,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.review}
           iconTone="capability"
-          title="Consent center"
+          title={PROFILE_LABELS.consent}
           description="Review sharing."
           trailing={<Badge variant="secondary">Manage</Badge>}
           chevron
@@ -3719,7 +3741,7 @@ function ProfilePageContent({
           icon={PROFILE_ICONS.name}
           iconTone="capability"
           title="Display name"
-          description={user.displayName || "Not available"}
+          description={sanitizeDisplayName(user.displayName, applicationOwnerId) || "Not available"}
           trailing={
             <span className="profile-account-inline-action">
               {editingDisplayName ? "Close" : "Edit"}
@@ -3800,17 +3822,28 @@ function ProfilePageContent({
           voiceLabel="Payouts" voicePurpose="Opens payout setup and transaction history."
           chevron onClick={() => openVaultBackedPanel("payouts")} />
       </SettingsGroup>
-      <SettingsGroup title="Email">
+      <ProfileDisclosureGroup
+        icon={PROFILE_ICONS.mail}
+        title="Email updates"
+        description="Product news and account reminders."
+        testId="account-email-updates-toggle"
+      >
         <div id="email-updates">
           <MarketingPreferencePanel model={emailPreference} title={PRODUCT_UPDATES_TITLE} />
           <LifecycleEmailPreferencePanel model={lifecycleEmailPreference} />
         </div>
-      </SettingsGroup>
-      <SettingsGroup title="Account actions">
+      </ProfileDisclosureGroup>
+      <ProfileDisclosureGroup
+        icon={PROFILE_ICONS.reset}
+        tone="destructive"
+        title="Reset & delete account"
+        description="Clear saved details or permanently delete your account."
+        testId="account-danger-zone-toggle"
+      >
         <SettingsRow
           icon={PROFILE_ICONS.reset}
           iconTone="capability"
-          className="profile-account-reset-row"
+          tone="destructive"
           title="Reset account"
           description={resetRowDescription}
           chevron
@@ -3827,7 +3860,7 @@ function ProfilePageContent({
           chevron
           onClick={() => void handleDeleteClick()}
         />
-      </SettingsGroup>
+      </ProfileDisclosureGroup>
     </div>
   );
 
@@ -3878,16 +3911,25 @@ function ProfilePageContent({
       </SettingsGroup>
       </>
       )}
-      <ChatSendPreference />
-      <ExperimentalNativeInterface />
       <NotificationsPreferenceGroup />
-      <CommunicationPreferencesSection
-        nativeScene={presentation === "native-page"}
-        userId={applicationOwnerId ?? null}
-        vaultKey={vaultKey}
-        vaultOwnerToken={vaultOwnerToken}
-        onRequestUnlock={() => requestVaultUnlock("profile_data")}
-      />
+      <ProfileDisclosureGroup
+        icon={PROFILE_ICONS.preferences}
+        title="More preferences"
+        description="Send key, interface options, and response style."
+        testId="preferences-more-toggle"
+      >
+        <div className="space-y-4 p-3">
+          <ChatSendPreference />
+          <ExperimentalNativeInterface />
+          <CommunicationPreferencesSection
+            nativeScene={presentation === "native-page"}
+            userId={applicationOwnerId ?? null}
+            vaultKey={vaultKey}
+            vaultOwnerToken={vaultOwnerToken}
+            onRequestUnlock={() => requestVaultUnlock("profile_data")}
+          />
+        </div>
+      </ProfileDisclosureGroup>
     </div>
   );
 
@@ -3934,14 +3976,14 @@ function ProfilePageContent({
               id="support-success-heading"
               ref={supportSuccessHeadingRef}
               tabIndex={-1}
-              className="text-[20px] font-semibold leading-[25px] text-foreground outline-none"
+              className="text-one-title font-semibold text-foreground outline-none"
             >
               {
                 SUPPORT_INTENT_PRESENTATION[supportComposerState.kind]
                   .successTitle
               }
             </h2>
-            <p className="text-[15px] leading-5 text-muted-foreground">
+            <p className="text-one-caption text-muted-foreground">
               {supportComposerState.kind === "support_request" &&
               effectiveReplyEmail
                 ? supportReplyLine
@@ -3954,7 +3996,7 @@ function ProfilePageContent({
             variant="none"
             effect="fill"
             showRipple={false}
-            className="h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-[17px] font-semibold leading-[22px] text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             onClick={() => {
               setSupportComposerState({ status: "editing" });
               updateProfileView({ panel: null, detail: null }, "replace");
@@ -3974,7 +4016,7 @@ function ProfilePageContent({
           <div className="space-y-2">
             <p
               id="support-intent-label"
-              className="text-[15px] font-semibold leading-5 text-foreground"
+              className="text-one-label font-semibold text-foreground"
             >
               What do you need?
             </p>
@@ -4006,7 +4048,7 @@ function ProfilePageContent({
           <div className="mt-5 space-y-1.5">
             <label
               htmlFor="support-message"
-              className="text-[15px] font-semibold leading-5 text-foreground"
+              className="text-one-label font-semibold text-foreground"
             >
               Message
             </label>
@@ -4027,23 +4069,23 @@ function ProfilePageContent({
                   ? supportSendStatusId
                   : null,
               )}
-              className="min-h-[176px] resize-y rounded-[12px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard)] px-4 py-3 text-[16px] leading-[22px] shadow-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+              className="min-h-[176px] resize-y rounded-[12px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard)] px-4 py-3 text-one-body shadow-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             />
             {supportMessageError ? (
               <p
                 id={supportMessageErrorId}
                 role="alert"
-                className="px-1 text-[13px] leading-[18px] text-destructive"
+                className="px-1 text-one-caption text-destructive"
               >
                 {supportMessageError}
               </p>
             ) : null}
           </div>
 
-          <p className="mt-3 text-[13px] leading-[18px] text-muted-foreground">
+          <p className="mt-3 text-one-caption text-muted-foreground">
             {supportReplyLine}
           </p>
-          <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">
+          <p className="mt-1 text-one-caption text-muted-foreground">
             Your message goes to One support, with an internal copy to our
             support lead. No automatic receipt is sent.
           </p>
@@ -4052,7 +4094,7 @@ function ProfilePageContent({
             <p
               id={supportSendStatusId}
               role="alert"
-              className="mt-3 text-[13px] leading-[18px] text-destructive"
+              className="mt-3 text-one-caption text-destructive"
             >
               {supportComposerState.message}
             </p>
@@ -4065,7 +4107,7 @@ function ProfilePageContent({
             effect="fill"
             showRipple={false}
             loading={sendingSupportMessage}
-            className="mt-5 h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-[17px] font-semibold leading-[22px] text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+            className="mt-5 min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             aria-describedby={
               supportComposerState.status === "error"
                 ? supportSendStatusId
@@ -4108,7 +4150,7 @@ function ProfilePageContent({
           icon={PROFILE_ICONS.refresh}
           iconTone="capability"
           title="Actions"
-          description="Sync, receipts, or disconnect."
+          description="Open, refresh or disconnect."
           chevron
           onClick={() =>
             updateProfileView(
@@ -4182,7 +4224,21 @@ function ProfilePageContent({
               mutable={vaultAccess.canMutateSecureData} busy={switchingVaultMethod} needsRefresh={vaultMethodsNeedRefresh}
               onSelect={(wrapper) => void vaultMethods.select(wrapper)}
               onRemove={vaultMethods.requestRemove}
-              onAdd={vaultAccess.canMutateSecureData && recommendedQuickMethod ? () => void vaultMethods.add(recommendedQuickMethod) : undefined}
+              onAdd={
+                vaultAccess.canMutateSecureData &&
+                recommendedQuickMethod &&
+                !(
+                  recommendedQuickMethod === "generated_default_native_biometric" &&
+                  Boolean(localBiometricWrapperId) &&
+                  enrolledVaultWrappers.some(
+                    (wrapper) =>
+                      wrapper.method === "generated_default_native_biometric" &&
+                      (wrapper.wrapperId ?? "default") === localBiometricWrapperId,
+                  )
+                )
+                  ? () => void vaultMethods.add(recommendedQuickMethod)
+                  : undefined
+              }
               addLabel={recommendedQuickMethod === "generated_default_native_biometric"
                 ? `Add ${capabilityMatrix?.biometricLabel || "biometrics"}` : enrolledPasskeyWrappers.length ? "Add another passkey" : "Add passkey"}
               onChangePassphrase={vaultMethods.openPassword} onRefresh={() => void vaultMethods.refresh()} />
@@ -4221,24 +4277,14 @@ function ProfilePageContent({
                 : "No Mail inbox connected yet."
           }
         />
-        <SettingsRow
-          icon={PROFILE_ICONS.refresh}
-          iconTone="capability"
-          title="Latest sync"
-          description={gmailLastSyncText}
-          trailing={
-            gmail.syncRun?.status || gmailPresentation.latestSyncBadge ? (
-              <Badge variant="secondary">
-                {gmail.syncRun?.status || gmailPresentation.latestSyncBadge}
-              </Badge>
-            ) : undefined
-          }
-          stackTrailingOnMobile
-        />
       </SettingsGroup>
       {gmail.statusError ? (
-        <SurfaceInset className="px-3.5 py-3.5 text-sm text-destructive sm:px-4 sm:py-4">
-          {gmail.statusError}
+        <SurfaceInset className="space-y-2 px-3.5 py-3.5 text-sm text-muted-foreground sm:px-4 sm:py-4">
+          <p>{gmail.statusError}</p>
+          <ActionButton type="button" variant="secondary" size="action" disabled={gmail.loadingStatus}
+            onClick={() => void gmail.refreshStatus({ force: true })}>
+            Try again
+          </ActionButton>
         </SurfaceInset>
       ) : null}
     </div>
@@ -4250,10 +4296,9 @@ function ProfilePageContent({
       needsReauthentication={gmailPresentation.state === "needs_reauthentication"}
       configured={gmail.status?.configured !== false}
       busy={gmailActionsBusy}
-      onSync={() => void handleSyncGmailNow()}
       onConnect={() => router.push(ROUTES.GMAIL)}
       onRefresh={() => void gmail.refreshStatus({ force: true })}
-      onOpenReceipts={() => router.push(ROUTES.GMAIL)}
+      onOpenMail={() => router.push(ROUTES.GMAIL)}
       onDisconnect={() => void handleDisconnectGmail()}
     />
   );
@@ -4468,7 +4513,7 @@ function ProfilePageContent({
     // pane reads even though it is mounted beside the provider.
     profileStackEntries.push({
       key: "panel:world-model",
-      title: "Personal World Model",
+      title: PROFILE_LABELS.worldModel,
       content: (
         <div
           className={cn(
@@ -4593,7 +4638,7 @@ function ProfilePageContent({
     if (activeDetail === "sharing") {
       profileStackEntries.push({
         key: "detail:sharing",
-        title: "Access & sharing",
+        title: PROFILE_LABELS.consent,
         description: "Review live access.",
         content: accessContent,
       });
@@ -4613,8 +4658,37 @@ function ProfilePageContent({
           >
             <PkmAccessConnectionDetailPanel
               connection={selectedConnection}
-              onRevokeAccess={async (scope) => {
-                await handleRevoke(scope);
+              onRevokeAccess={async (scope, requestId) => {
+                const grant = selectedConnection.grants.find(
+                  (candidate) =>
+                    candidate.scope === scope &&
+                    (!requestId || candidate.requestId === requestId),
+                );
+                setPendingAccessStop({
+                  scope,
+                  requestId: grant?.requestId ?? null,
+                  counterpartId: grant?.counterpartUserId ?? null,
+                  isPaid: grant?.isPaid === true,
+                  counterpartLabel: selectedConnection.requesterLabel,
+                  informationLabel:
+                    grant?.readableAccessLabel || grant?.domainTitle || null,
+                });
+              }}
+            />
+            <ConsentSharingRevokeDialog
+              open={pendingAccessStop !== null}
+              onOpenChange={(open) => {
+                if (!open) setPendingAccessStop(null);
+              }}
+              counterpartLabel={pendingAccessStop?.counterpartLabel ?? "this person"}
+              informationLabel={pendingAccessStop?.informationLabel ?? null}
+              isPaid={pendingAccessStop?.isPaid ?? false}
+              onConfirm={() => {
+                const stop = pendingAccessStop;
+                setPendingAccessStop(null);
+                if (stop) {
+                  stopProfileSharing(stop);
+                }
               }}
             />
           </div>
@@ -4732,6 +4806,7 @@ function ProfilePageContent({
               icon={PROFILE_ICONS.signOut}
               iconTone="capability"
               title="Sign out"
+              tone="destructive"
               description="Sign out on this device."
               onClick={() => void handleSignOut()}
               chevron
@@ -4751,22 +4826,22 @@ function ProfilePageContent({
   } else if (!routeBlockedByVault && activePanel === "gmail") {
     profileStackEntries.push({
       key: "panel:gmail",
-      title: "Mail receipts",
-      description: "Receipts and sync.",
+      title: "Mail",
+      description: "Connection and actions.",
       content: gmailContent,
     });
     if (activeDetail === "gmail-connection") {
       profileStackEntries.push({
         key: "detail:gmail-connection",
         title: "Connection",
-        description: "Inbox and sync.",
+        description: "Status and inbox.",
         content: gmailConnectionContent,
       });
     } else if (activeDetail === "gmail-actions") {
       profileStackEntries.push({
         key: "detail:gmail-actions",
         title: "Actions",
-        description: "Sync, receipts, or disconnect.",
+        description: "Open, refresh or disconnect.",
         content: gmailActionsContent,
       });
     }
@@ -4786,7 +4861,7 @@ function ProfilePageContent({
     });
   }
 
-  const menuGroups = profileMenuGroups(canShowPkmAgentLab);
+  const menuGroups = profileMenuGroups(canShowPkmAgentLab, pendingConsents);
   const menuActions: ProfileMenuActions = {
     hosting: () => updateProfileView({ panel: "hosting", detail: null }, "push"),
     "software-updates": () => updateProfileView({ panel: "software-updates", detail: null }, "push"),
@@ -4797,6 +4872,7 @@ function ProfilePageContent({
     preferences: openPreferencesPanel,
     security: openSecurityPanel,
     devices: () => openVaultBackedPanel("security", "trusted-devices"),
+    consent: () => router.push(ROUTES.CONSENTS),
     connectors: () => openVaultBackedPanel("connectors"),
     invite: () => updateProfileView({ panel: "referrals", detail: null }, "push"),
     support: () => updateProfileView({ panel: "support", detail: null }, "push"),
@@ -4863,18 +4939,62 @@ function ProfilePageContent({
               });
             }}
           >
-            {menuGroups.map(group => <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
-              {group.entries.map(entry => <SettingsRow key={entry.id}
-                icon={entry.icon} iconTone="capability" title={entry.label} chevron
-                tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
-                trailing={"localOnly" in entry ? <Badge variant="secondary">Local</Badge> : undefined}
-                testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
-                voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
-                voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}
-                voiceLabel={"voiceActionId" in entry || entry.id === "security" || entry.id === "invite" ? entry.label : undefined}
-                voicePurpose={"voicePurpose" in entry ? entry.voicePurpose : entry.id === "security" ? "Opens vault, account access, and account deletion controls." : entry.id === "invite" ? "Opens your referral link and referral status." : undefined}
-                onClick={() => { void menuActions[entry.id](); }} />)}
-            </SettingsGroup>)}
+            {menuGroups.map((group) => {
+              const renderMenuRow = (entry: (typeof group.entries)[number]) => (
+                <SettingsRow
+                  key={entry.id}
+                  icon={entry.icon}
+                  iconTone="capability"
+                  title={entry.label}
+                  chevron
+                  tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
+                  trailing={entry.trailing ? <Badge variant="secondary">{entry.trailing}</Badge> : undefined}
+                  testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
+                  voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
+                  voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}
+                  voiceLabel={"voiceActionId" in entry || entry.id === "security" || entry.id === "invite" ? entry.label : undefined}
+                  voicePurpose={"voicePurpose" in entry ? entry.voicePurpose : entry.id === "security" ? "Opens vault, account access, and account deletion controls." : entry.id === "invite" ? "Opens your referral link and referral status." : undefined}
+                  onClick={() => { void menuActions[entry.id](); }}
+                />
+              );
+
+              if (group.id === "settings") {
+                const PRIMARY_SETTING_IDS = new Set([
+                  "account",
+                  "connectors",
+                  "preferences",
+                  "hosting",
+                  "security",
+                  "consent",
+                  "devices",
+                  "world-model",
+                ]);
+                const primaryEntries = group.entries.filter((entry) => PRIMARY_SETTING_IDS.has(entry.id));
+                const secondaryEntries = group.entries.filter((entry) => !PRIMARY_SETTING_IDS.has(entry.id));
+
+                return (
+                  <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="content">
+                    {primaryEntries.map(renderMenuRow)}
+                    {secondaryEntries.length > 0 ? (
+                      <ProfileInlineDisclosure
+                        icon={PROFILE_ICONS.preferences}
+                        title={`More settings (${secondaryEntries.length})`}
+                        description="Payouts, referrals, updates, and help"
+                        testId="profile-more-settings-toggle"
+                      >
+                        {secondaryEntries.map(renderMenuRow)}
+                      </ProfileInlineDisclosure>
+                    ) : null}
+                  </SettingsGroup>
+                );
+              }
+
+              return (
+                <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
+                  {group.entries.map(renderMenuRow)}
+                </SettingsGroup>
+              );
+            })}
           </div>
         </SurfaceStack>
       </AppPageContentRegion>
@@ -4891,14 +5011,16 @@ function ProfilePageContent({
         open={passphraseDialogOpen && (!vaultNativeActive || nativeVaultPasswordFallback)}
         onOpenChange={(open) => { if (!open) vaultMethods.closePassword(); }}
       >
-        <DialogContent className="w-[calc(100%-1rem)] max-h-[calc(100svh-1rem)] overflow-y-auto sm:max-w-md">
-          <DialogTitle>Change password</DialogTitle>
-          <DialogDescription>
-            Set a new password for Vault unlock. Your passkey and biometric
-            methods stay active.
-          </DialogDescription>
-          <div className="space-y-3 pt-2">
+        <TaskDialogContent size="form">
+          <DialogHeader>
+            <DialogTitle>Change password</DialogTitle>
+            <DialogDescription>
+              Set a new password for Vault unlock. Your passkey and biometric methods stay active.
+            </DialogDescription>
+          </DialogHeader>
+          <TaskSurfaceBody className="space-y-3">
             <Input
+              className="h-11"
               type="password"
               placeholder="New password (min 8 characters)"
               autoComplete="new-password"
@@ -4906,6 +5028,7 @@ function ProfilePageContent({
               onChange={(event) => vaultMethods.editPassword("password", event.target.value)}
             />
             <Input
+              className="h-11"
               type="password"
               placeholder="Confirm password"
               autoComplete="new-password"
@@ -4913,18 +5036,17 @@ function ProfilePageContent({
               onChange={(event) => vaultMethods.editPassword("confirmation", event.target.value)}
             />
             <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end">
-              <Button
-                variant="none"
-                effect="fade"
-                size="default"
+              <ActionButton
+                variant="secondary"
+                size="action"
                 className="w-full sm:w-auto"
                 onClick={vaultMethods.closePassword}
                 disabled={switchingVaultMethod}
               >
                 Cancel
-              </Button>
-              <Button
-                size="default"
+              </ActionButton>
+              <ActionButton
+                size="flow"
                 className="w-full sm:w-auto"
                 disabled={
                   switchingVaultMethod ||
@@ -4934,10 +5056,10 @@ function ProfilePageContent({
                 onClick={() => void vaultMethods.savePassword()}
               >
                 {switchingVaultMethod ? "Saving..." : "Save new password"}
-              </Button>
+              </ActionButton>
             </div>
-          </div>
-        </DialogContent>
+          </TaskSurfaceBody>
+        </TaskDialogContent>
       </Dialog>
 
       <AlertDialog
@@ -5106,20 +5228,14 @@ function ProfilePageContent({
       {presentation !== "native-page" ? vaultOverlays : null}
 
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <AlertDialogContent
-          className={cn(
-            "w-[calc(100%-1rem)] sm:max-w-lg",
-            cloudCleanupRequired && "max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",
-            !cloudCleanupRequired && accountStyles.accountDialogCompact,
-            !cloudCleanupRequired && isPanePresentation && accountStyles.accountDialog,
-            !cloudCleanupRequired && isPanePresentation && accountStyles.dangerDialog,
-          )}
+        <TaskAlertDialogContent taskSize={cloudCleanupRequired ? "form" : "confirm"}
+          className={cloudCleanupRequired ? "overflow-y-auto overscroll-contain" : undefined}
           overlayClassName={
             !cloudCleanupRequired && isPanePresentation ? accountStyles.accountDialogOverlay : undefined
           }
         >
           <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-[color:var(--app-destructive)]">
+            <AlertDialogTitle className="flex items-center gap-2">
               <Icon icon={AlertTriangle} size="md" />
               {deleteDialogTitle}
             </AlertDialogTitle>
@@ -5134,14 +5250,14 @@ function ProfilePageContent({
             onFinish={handleDeleteAccount} onLeave={handleSignOut} /> : null}
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
             <AlertDialogCancel
-              className="w-full sm:w-auto"
+              size="action"
               disabled={isDeleting}
             >
               {cloudCleanupRequired ? "Close" : "Cancel"}
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              className="min-h-10 w-full px-4 py-2 text-center leading-tight sm:w-auto sm:min-w-[10rem]"
+              size="flow"
               onClick={(event) => {
                 event.preventDefault();
                 void handleDeleteAccount();
@@ -5152,16 +5268,11 @@ function ProfilePageContent({
               {isDeleting ? "Deleting..." : "Delete account"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
 
       <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
-        <AlertDialogContent
-          className={cn(
-            "w-[calc(100%-1rem)] sm:max-w-lg",
-            accountStyles.accountDialogCompact,
-            isPanePresentation && accountStyles.accountDialog,
-          )}
+        <TaskAlertDialogContent taskSize="confirm"
           overlayClassName={
             isPanePresentation ? accountStyles.accountDialogOverlay : undefined
           }
@@ -5177,14 +5288,14 @@ function ProfilePageContent({
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
             <AlertDialogCancel
-              className="w-full sm:w-auto"
+              size="action"
               disabled={isResetting}
             >
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="default"
-              className="min-h-10 w-full px-4 py-2 text-center leading-tight sm:w-auto sm:min-w-[10rem]"
+              variant="destructive"
+              size="flow"
               onClick={(event) => {
                 event.preventDefault();
                 void handleResetAccount();
@@ -5194,7 +5305,7 @@ function ProfilePageContent({
               {isResetting ? "Resetting..." : "Reset account"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </AppPageShell>
   );
@@ -5204,11 +5315,11 @@ function ProfilePageContent({
     (detail, mode) => updateProfileView({ panel: "legal", detail }, mode), () => router.push(ROUTES.DELETE_ACCOUNT), legalParent === true);
   const nativeAccountPage: NativeProfilePage = { id: "account", title: PROFILE_LABELS.account, sections: [
     { id: "account-portrait", rows: [
-      { id: "account-photo", label: user.displayName || "Your account", detail: user.email || undefined, enabled: true, portrait: true,
+      { id: "account-photo", label: sanitizeDisplayName(user.displayName, applicationOwnerId) || "Your account", detail: user.email || undefined, enabled: true, portrait: true,
         ...(nativePortrait ? { portraitData: nativePortrait } : {}) },
     ] },
     { id: "account-identity", title: "Identity", rows: [
-      { id: "account-name", label: "Display name", detail: user.displayName || "Not available", enabled: true, artworkId: "account-name", trailing: "Edit" },
+      { id: "account-name", label: "Display name", detail: sanitizeDisplayName(user.displayName, applicationOwnerId) || "Not available", enabled: true, artworkId: "account-name", trailing: "Edit" },
       { id: "account-mail", label: "Mail", detail: user.email || "Not available", enabled: true, readOnly: true, artworkId: "account-mail" },
       { id: "account-phone", label: "Phone number", detail: phoneSummaryText, enabled: accountPhoneStatus !== "loading", artworkId: "account-phone", trailing: phoneAction, chevron: true },
       { id: "account-provider", label: "Sign-in provider", detail: provider.name, enabled: true, readOnly: true },
@@ -5489,32 +5600,22 @@ function NotificationsPreferenceGroup() {
   const pushPrompt = useFeedPushPrompt("settings");
   return (
     <SettingsGroup title="Notifications">
-      {pushPrompt ? (
-        <FeedPushPromptView model={pushPrompt} />
-      ) : (
-        <SettingsRow
-          icon={PROFILE_ICONS.bell}
-          iconTone="capability"
-          title="Device alerts"
-          description="Messages, shares, and requests"
-        />
-      )}
+      {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> : null}
+      <PushNotificationPreferencePanel />
     </SettingsGroup>
   );
 }
 
 function ChatSendPreference() {
   const [settings, updateSettings] = useSettings();
-  const [saving, setSaving] = useState(false);
+  // The settings service flips the cached value at once and rolls back on a
+  // failed save, so the switch never waits or disables itself.
   const change = async (queueWhileReplying: boolean) => {
-    if (!settings || saving) return;
-    setSaving(true);
+    if (!settings) return;
     try {
       await updateSettings({ queueWhileReplying });
     } catch {
       morphyToast.error("Couldn’t save the chat preference.");
-    } finally {
-      setSaving(false);
     }
   };
   return (
@@ -5522,11 +5623,11 @@ function ChatSendPreference() {
       <SettingsRow
         icon={PROFILE_ICONS.message}
         iconTone="capability"
-        title="Queue follow-up messages"
-        description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
+        title="Queue messages while One is replying"
+        description="Off: messages reach One right away."
         trailing={
-          <Switch size="ios" aria-label="Queue follow-up messages"
-            checked={settings?.queueWhileReplying === true} disabled={!settings || saving}
+          <Switch size="ios" aria-label="Queue messages while One is replying"
+            checked={settings?.queueWhileReplying === true} disabled={!settings}
             onCheckedChange={(next) => void change(next)} />
         }
       />

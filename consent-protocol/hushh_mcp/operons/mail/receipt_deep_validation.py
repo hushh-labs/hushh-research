@@ -10,7 +10,7 @@ import os
 import re
 import uuid
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, get_args
 
 from google.adk.agents import LlmAgent, SequentialAgent
 from google.adk.agents.run_config import RunConfig, StreamingMode
@@ -39,6 +39,7 @@ from hushh_mcp.operons.mail.merchant_domain import (
 )
 from hushh_mcp.operons.mail.receipt_grounding_plugin import (
     AmountProvenance,
+    amount_source_fields,
     verify_grounded_money,
 )
 from hushh_mcp.operons.mail.receipt_resolver_tools import (
@@ -54,11 +55,10 @@ from hushh_mcp.runtime_providers.gemini_config import (
     thinking_config_for,
 )
 from hushh_mcp.runtime_providers.json_schema import bind_validated_output_schema
+from hushh_mcp.services.gmail_receipt_settlement import owner_settlement
 
 DEFAULT_OCR_TIMEOUT_SECONDS = 8.0
-_VALID_PROVENANCES: frozenset[str] = frozenset(
-    {"structured_jsonld", "pdf_attachment", "email_body", "subject", "thread", "attachment_ocr"}
-)
+_VALID_PROVENANCES: frozenset[str] = frozenset(get_args(AmountProvenance))
 _THREAD_FOLLOWUP_STATUSES: frozenset[str] = frozenset({"refunded", "cancelled", "delivered"})
 
 
@@ -270,31 +270,23 @@ def _normalize_provenance(provenance: str | None) -> AmountProvenance:
     return "email_body"
 
 
+def _replace_source_quote(item: dict[str, Any], kind: str, quote: str | None) -> None:
+    other = [e for e in item.get("source_evidence", []) if e["kind"] != kind]
+    if quote and 3 <= len(quote) <= 240 and not re.search(r"https?://|www\.|mailto:", quote, re.I):
+        other.insert(0, {"kind": kind, "text": quote})
+    item["source_evidence"] = other[:8]
+
+
 def _apply_money(
     updated: dict[str, Any],
     raw_output: dict[str, Any],
-    base_evidence: dict[str, Any],
-    session: ResolverToolSession,
+    evidence: dict[str, Any],
 ) -> bool:
     if not any(
         raw_output.get(k) is not None for k in ("amount_value", "currency_code", "amount_quote")
     ):
         return False
-    merged_evidence = {
-        **base_evidence,
-        "thread_text": "\n".join(session.evidence_pools["thread"]),
-        "attachment_ocr_text": "\n".join(session.evidence_pools["attachment_ocr"]),
-        "pdf_text": "\n".join(
-            filter(
-                None,
-                [
-                    str(base_evidence.get("pdf_text") or ""),
-                    *session.evidence_pools["pdf_attachment"],
-                ],
-            )
-        ),
-    }
-    money = verify_grounded_money(raw_output, merged_evidence)
+    money = verify_grounded_money(raw_output, evidence)
     if money.amount_decimal is None or money.currency is None:
         return False
 
@@ -312,10 +304,14 @@ def _apply_money(
         return False
 
     if amount_changed:
+        # A previous settlement can never be silently carried onto new money.
+        updated["owner_settlement"] = None
         updated["amount"] = money.amount
         updated["amount_decimal"] = money.amount_decimal
         updated["currency"] = money.currency
-        updated["amount_provenance"] = _normalize_provenance(money.amount_provenance)
+        updated.pop("amount_document_format", None)
+        updated.update(amount_source_fields(_normalize_provenance(money.amount_provenance)))
+        _replace_source_quote(updated, "amount", money.amount_quote)
     if lines_changed:
         updated["line_items"] = new_lines
     if money.arithmetic_needs_review:
@@ -402,7 +398,16 @@ def apply_verified_resolution(
     """Validate resolver fields deterministically against target and retrieved evidence."""
     updated = copy.deepcopy(base_item)
     corpus = _combined_corpus(base_evidence, session)
-    changed = _apply_money(updated, raw_output, base_evidence, session)
+    evidence = {
+        **base_evidence,
+        "thread_text": "\n".join(session.evidence_pools["thread"]),
+        "attachment_ocr_parts": session.evidence_pools["attachment_ocr"],
+        "pdf_parts": [
+            *(base_evidence.get("pdf_parts") or [base_evidence.get("pdf_text")]),
+            *session.evidence_pools["pdf_attachment"],
+        ],
+    }
+    changed = _apply_money(updated, raw_output, evidence)
     if _apply_merchant_and_category(updated, raw_output, corpus, session, owner_overrides):
         changed = True
     raw_status = raw_output.get("status")
@@ -423,13 +428,31 @@ def apply_verified_resolution(
         and can_update_status
     ):
         updated["status"] = raw_status
+        updated["owner_settlement"] = None
+        _replace_source_quote(updated, "status", status_quote)
         changed = True
+    source = updated.get("amount_provenance")
+    if updated.get("amount_document_format") in ("docx", "txt"):
+        source = f"{updated['amount_document_format']}_attachment"
+    if changed and not updated.get("owner_settlement"):
+        updated["owner_settlement"] = owner_settlement(
+            raw_output,
+            evidence,
+            status=updated.get("status"),
+            amount_quote=next(
+                (
+                    entry["text"]
+                    for entry in updated.get("source_evidence", [])
+                    if entry["kind"] == "amount"
+                ),
+                None,
+            ),
+            provenance=source,
+            needs_review=updated.get("attention_state") == "needs_review",
+        )
     if changed:
         updated["extraction_tier"] = "tier2_adk_deep"
-        if (
-            updated.get("amount") is not None
-            and updated.get("amount_provenance") not in _VALID_PROVENANCES
-        ):
+        if updated.get("amount") is not None and source not in _VALID_PROVENANCES:
             updated["amount_provenance"] = "email_body"
         updated["resolvable_signals"] = compute_resolvable_signals(
             amount=updated.get("amount"),

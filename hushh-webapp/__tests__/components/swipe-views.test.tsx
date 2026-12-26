@@ -10,7 +10,7 @@ import {
   SwipeViews,
   clampSwipePosition,
   measureFillViewportMinHeight,
-} from "@/lib/morphy-ux/ui/swipe-views";
+} from "@hushh/morphy/ui/swipe-views";
 import { setTopShellTabSwipeState, topShellTabSwipePositionVariable, requestTopShellTabSelection, useTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
 
 const embla = vi.hoisted(() => ({
@@ -683,6 +683,88 @@ describe("SwipeViews", () => {
     expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith("second");
   });
 
+  it("measures its stops from its own box on every page", () => {
+    const view = render(
+      <SwipeViews tabSetId="own-box" activeValue="first" options={OPTIONS}>
+        <div>first panel content</div><div>second panel content</div>
+      </SwipeViews>,
+    );
+    expect(view.container.querySelector('[data-swipe-views-root="true"]')).toHaveClass("relative");
+  });
+
+  describe("arrival", () => {
+    let rendered = 0;
+    let target = 0;
+    let down = false;
+    const changed = vi.fn();
+    const committed = vi.fn();
+    const emit = (event: string) => act(() => embla.listeners.get(event)?.());
+    const pager = (activeValue: string) => (
+      <SwipeViews tabSetId="arrival" activeValue={activeValue} options={[...OPTIONS]}
+        onSelectionChange={(value) => changed(value)} onSelectionCommit={(value) => committed(value)}>
+        <div>first panel content</div><div>second panel content</div>
+      </SwipeViews>
+    );
+
+    beforeEach(() => {
+      rendered = 0; target = 0; down = false;
+      changed.mockReset(); committed.mockReset();
+      embla.engine = {
+        slideRects: [{ width: 400 }, { width: 400 }],
+        scrollSnaps: [0, -400],
+        limit: { min: -400, max: 0 },
+        dragHandler: { pointerDown: () => down },
+        offsetLocation: { get: () => rendered, set: (next: number) => { rendered = next; } },
+        target: { get: () => target, set: (next: number) => { target = next; } },
+        location: { set: vi.fn() }, previousLocation: { set: vi.fn() },
+        translate: { to: vi.fn() },
+      } as unknown as ReturnType<EmblaCarouselType["internalEngine"]>;
+    });
+
+    function release() {
+      down = true;
+      emit("pointerDown");
+      rendered = -200;
+      emit("scroll");
+      down = false;
+      target = -400;
+      embla.selectedIndex = 1;
+      emit("select");
+      emit("pointerUp");
+    }
+
+    it("commits a released swipe once its pane is in place, and settle does not repeat it", () => {
+      const view = render(pager("first"));
+      release();
+      // A page that follows the selection re-renders with new props mid-glide.
+      view.rerender(pager("second"));
+      rendered = -396;
+      emit("scroll");
+      expect(committed).not.toHaveBeenCalled();
+      rendered = -397.5;
+      emit("scroll");
+      expect(committed).toHaveBeenCalledExactlyOnceWith("second");
+      rendered = -400;
+      emit("scroll");
+      emit("settle");
+      expect(committed).toHaveBeenCalledOnce();
+      expect(changed).toHaveBeenCalledExactlyOnceWith("second");
+    });
+
+    it("never commits under a finger, or for a pane it is only passing", () => {
+      render(pager("first"));
+      release();
+      down = true;
+      rendered = -400;
+      emit("scroll");
+      expect(committed).not.toHaveBeenCalled();
+      down = false;
+      target = 0;
+      emit("scroll");
+      expect(committed).not.toHaveBeenCalled();
+    });
+  });
+
   describe("viewport resize", () => {
     // The engine measures width once. When the container narrows without the
     // window changing — a vertical scrollbar appearing as pane content streams
@@ -1076,6 +1158,52 @@ describe("SwipeViews", () => {
       );
       expect(pager?.style.minHeight).toBe("261px");
       expect(observed).toEqual(expect.arrayContaining([root, main, wrapper]));
+      embla.ref.mockReset();
+    });
+
+    it("grows back when a notice above it closes inside a column that keeps its size", () => {
+      const { root, main, wrapper } = mountScrollRoot();
+      const callbacks: (() => void)[] = [];
+      const unobserved: Element[] = [];
+      // Frames run after they are requested, as in a browser.
+      const frames: FrameRequestCallback[] = [];
+      globalThis.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+        frames.push(callback)) as typeof globalThis.requestAnimationFrame;
+      const paint = () => act(() => frames.splice(0).forEach((callback) => callback(0)));
+      globalThis.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push(() => callback([], this as unknown as ResizeObserver));
+        }
+        observe(element: Element) { observed.push(element); }
+        unobserve(element: Element) { unobserved.push(element); }
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      const notice = document.createElement("aside");
+      main.insertBefore(notice, wrapper);
+      let offsetTop = 239;
+      embla.ref.mockImplementation((node: HTMLElement | null) => {
+        if (!node) return;
+        embla.rootNode = node;
+        layout(node, { offsetParent: root });
+        Object.defineProperty(node, "offsetTop", { configurable: true, get: () => offsetTop });
+      });
+      const view = render(
+        <SwipeViews tabSetId="fill-notice" activeValue="first" options={OPTIONS} viewportMinHeight="fill">
+          <div>first panel content</div><div>second panel content</div>
+        </SwipeViews>,
+        { container: wrapper },
+      );
+      const pager = view.container.querySelector<HTMLElement>('[data-swipe-views-root="true"]');
+      paint();
+      expect(pager?.style.minHeight).toBe("261px");
+      expect(observed.filter((element) => element === notice)).toHaveLength(1);
+
+      notice.remove();
+      offsetTop = 79;
+      act(() => callbacks.forEach((callback) => callback()));
+      paint();
+      expect(pager?.style.minHeight).toBe("421px");
+      expect(unobserved).toContain(notice);
       embla.ref.mockReset();
     });
 

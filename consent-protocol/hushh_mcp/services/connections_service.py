@@ -45,7 +45,17 @@ from hushh_mcp.services.contact_sync_contract import (
     contact_sync_preference_state,
     resolve_revoked_contact_match,
 )
-from hushh_mcp.services.directory_candidate_statement import dedupe_person_entries
+from hushh_mcp.services.directory_candidate_statement import (
+    SEARCH_DIRECTORY_CAP,
+    SUGGESTED_DIRECTORY_CAP,
+    TWO_CHAR_STRANGER_PREFIX_CAP,
+    compact_search_alnum,
+    dedupe_person_entries,
+    directory_candidate_rotation_digest,
+    directory_query_specificity_score,
+    is_exact_directory_name_or_word,
+    resolve_directory_rotation_seed,
+)
 from hushh_mcp.services.directory_identity_service import (
     DirectoryIdentityUnavailableError,
     active_directory_user_ids,
@@ -187,6 +197,7 @@ def _default_directory_search(
     name_only: bool = False,
     typed_search: bool = False,
     exclude_network_user_ids: list[str] | None = None,
+    rotation_seed: str | None = None,
 ) -> dict[str, Any]:
     from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
 
@@ -199,6 +210,8 @@ def _default_directory_search(
         name_only=name_only,
         typed_search=typed_search,
         exclude_network_user_ids=exclude_network_user_ids,
+        rotation_seed=rotation_seed,
+        include_recommendations=False,
     )
 
 
@@ -212,6 +225,7 @@ def _default_directory_profiles(owner_user_id: str, user_ids: list[str]) -> list
         owner_user_id=owner_user_id,
         candidate_user_ids=user_ids,
         limit=len(user_ids),
+        include_recommendations=False,
     )
     return cast(list[dict[str, Any]], result["items"])
 
@@ -1345,6 +1359,77 @@ class ConnectionsService:
         }
 
     # ---- Writes ----
+    def request_from_ref(
+        self, requester_user_id: str, *, person_ref: str, conversation_id: str
+    ) -> dict[str, Any]:
+        """Send the request behind a chat profile card, checking everything again.
+
+        The reference only names a person. Whether they can still be found, the relationship
+        and earlier requests are read now, the last two under the same lock as the send.
+        """
+        from hushh_mcp.services.connect_person_ref import (
+            ConnectRefError,
+            chat_digest,
+            open_connect_person,
+        )
+
+        try:
+            person = open_connect_person(
+                person_ref, owner=requester_user_id, chat=chat_digest(conversation_id)
+            )
+        except ConnectRefError:
+            raise ConnectionsError(
+                "CONNECTION_CARD_EXPIRED",
+                "This card has expired. Ask One to find them again.",
+                status_code=410,
+            ) from None
+        self._assert_directory_visible(requester_user_id, person.target)
+        return self.create_request(
+            requester_user_id,
+            addressee_user_id=person.target,
+            card_issued_at_ms=person.issued_at_ms,
+        )
+
+    def _assert_card_unused(
+        self,
+        requester_user_id: str,
+        target: str,
+        *,
+        issued_at_ms: int,
+        pending: dict[str, Any] | None,
+    ) -> None:
+        """Refuse a card tap that would answer their request, or send a second one.
+
+        Runs inside ``create_request``'s transaction, after its lock and its wait for a
+        request someone is answering, so two taps can't both pass. A second tap still
+        returns the request already waiting.
+        """
+        if pending:
+            if str(pending.get("requester_user_id") or "") != requester_user_id:
+                raise ConnectionsError(
+                    "CONNECTION_REQUEST_INCOMING",
+                    "They already sent you a request. You can accept it in Connect.",
+                    status_code=409,
+                )
+            return
+        used = self._execute_one(
+            """
+            SELECT id
+            FROM connection_requests
+            WHERE requester_user_id = :a
+              AND addressee_user_id = :b
+              AND created_at >= to_timestamp(CAST(:card_issued_at_ms AS DOUBLE PRECISION) / 1000)
+            LIMIT 1
+            """,
+            {"a": requester_user_id, "b": target, "card_issued_at_ms": issued_at_ms},
+        )
+        if used:
+            raise ConnectionsError(
+                "CONNECTION_CARD_USED",
+                "This card was already used. Ask One to find them again.",
+                status_code=409,
+            )
+
     def create_request(
         self,
         requester_user_id: str,
@@ -1354,6 +1439,7 @@ class ConnectionsService:
         message: str | None = None,
         requested_scope_handles: list[str] | None = None,
         offered_scope_handles: list[str] | None = None,
+        card_issued_at_ms: int | None = None,
     ) -> dict[str, Any]:
         requester_user_id = (requester_user_id or "").strip()
         if not requester_user_id:
@@ -1436,6 +1522,13 @@ class ConnectionsService:
                 """,
                 {"a": requester_user_id, "b": target},
             )
+            if card_issued_at_ms is not None:
+                self._assert_card_unused(
+                    requester_user_id,
+                    target,
+                    issued_at_ms=card_issued_at_ms,
+                    pending=existing,
+                )
             if existing:
                 # A pending request is idempotent only when it represents the
                 # same bilateral scope envelope. Returning an older request
@@ -3205,6 +3298,7 @@ class ConnectionsService:
         name_only: bool = False,
         typed_search: bool = False,
         exclude_network_user_ids: list[str] | None = None,
+        rotation_seed: str | None = None,
     ) -> tuple[dict[str, Any], bool, bool]:
         """Call the injected directory search with the options it supports.
 
@@ -3229,6 +3323,8 @@ class ConnectionsService:
         accepts_exclude = "exclude_network_user_ids" in parameters or accepts_options
         if exclude_network_user_ids and accepts_exclude:
             options["exclude_network_user_ids"] = exclude_network_user_ids
+        if rotation_seed is not None and ("rotation_seed" in parameters or accepts_options):
+            options["rotation_seed"] = rotation_seed
         return (
             directory_search(owner_user_id, **options),
             accepts_audience,
@@ -3326,6 +3422,7 @@ class ConnectionsService:
         name_only: bool = False,
         typed_search: bool = False,
         exclude_connected: bool = False,
+        rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search visible people; name resolvers opt out of contact-only matches."""
         user_id = (user_id or "").strip()
@@ -3351,6 +3448,8 @@ class ConnectionsService:
         # still has to happen in Python below.
         audience_pending = audience != DIRECTORY_AUDIENCE_ALL
         exclude_pending = bool(excluded_connected_set)
+        pre_settled_metadata: dict[str, dict[str, Any]] | None = None
+        pre_resolved_refs: dict[str, str] | None = None
         directory_search = getattr(self, "_directory_search", None)
         if directory_search is not None:
             directory_page, audience_applied, exclude_applied = self._call_directory_search(
@@ -3363,6 +3462,7 @@ class ConnectionsService:
                 name_only=name_only,
                 typed_search=typed_search,
                 exclude_network_user_ids=excluded_connected_ids or None,
+                rotation_seed=rotation_seed,
             )
             people = directory_page.get("items") or []
             has_more = bool(directory_page.get("hasMore"))
@@ -3371,17 +3471,21 @@ class ConnectionsService:
             if exclude_applied:
                 exclude_pending = False
         else:
-            # The in-memory fallback has to answer the same question the SQL
-            # path answers, or the two disagree about who is findable depending
-            # on which one a deployment happens to take. Same two tiers, same
-            # A-Z within each, and the same rule that ranking and matching
-            # finish BEFORE the page is cut.
+            # The in-memory fallback mirrors the SQL directory's social-graph
+            # discovery and anti-enumeration contract before cutting the page.
             people = self._directory_lookup(user_id) or []
             if excluded_connected_set:
                 people = [
                     p for p in people if str(p.get("userId") or "") not in excluded_connected_set
                 ]
                 exclude_pending = False
+            if audience_pending:
+                people = self._filter_people_by_audience(people, audience)
+                audience_pending = False
+
+            compact_alnum = compact_search_alnum(needle)
+            seed_digest = resolve_directory_rotation_seed(user_id, rotation_seed)
+            candidate_tiers: dict[str, int] = {}
             if needle:
 
                 def _tier(person: dict[str, Any]) -> int | None:
@@ -3395,33 +3499,125 @@ class ConnectionsService:
                         typed_search=typed_search,
                     )
 
-                ranked = [(tier, p) for p in people if (tier := _tier(p)) is not None]
-                ranked.sort(
-                    key=lambda entry: (
-                        entry[0],
-                        str(entry[1].get("displayName") or "").strip().lower(),
-                        str(entry[1].get("userId") or ""),
-                    )
+                matched_people: list[dict[str, Any]] = []
+                for candidate in people:
+                    tier = _tier(candidate)
+                    if tier is not None:
+                        candidate_tiers[str(candidate.get("userId") or "")] = tier
+                        matched_people.append(candidate)
+                people = matched_people
+
+            pre_resolved_refs = self._public_person_refs(
+                [str(p.get("userId") or "") for p in people]
+            )
+            pre_settled_metadata = {}
+            for chunk_start in range(0, len(people), 50):
+                chunk = people[chunk_start : chunk_start + 50]
+                pre_settled_metadata.update(
+                    ConnectionRowMetadata(
+                        self,
+                        user_id,
+                        [
+                            {
+                                **p,
+                                "publicPersonRef": pre_resolved_refs.get(
+                                    str(p.get("userId") or "")
+                                ),
+                            }
+                            for p in chunk
+                        ],
+                        self._directory_profiles,
+                    ).settle()
                 )
-                people = [p for _, p in ranked]
-            else:
+
+            def _fallback_social_rank(person: dict[str, Any]) -> tuple[int, int]:
+                uid = str(person.get("userId") or "")
+                meta = (pre_settled_metadata or {}).get(uid, {})
+                rel = meta.get("relationship") or person.get("relationship")
+                rel_status = rel.get("status") if isinstance(rel, dict) else rel
+                has_direct = bool(
+                    person.get("hasDirectRelationship") or (rel_status and rel_status != "none")
+                )
+                mutual_cnt = max(
+                    0,
+                    int(
+                        meta.get("mutualConnectionCount")
+                        or person.get("mutualConnectionCount")
+                        or 0
+                    ),
+                )
+                social_tier = 0 if has_direct else 1 if mutual_cnt > 0 else 2
+                return (social_tier, -mutual_cnt)
+
+            offset = (page - 1) * limit
+            if not needle:
                 people = sorted(
                     people,
                     key=lambda p: (
-                        str(p.get("displayName") or "").strip().lower(),
+                        *_fallback_social_rank(p),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
                         str(p.get("userId") or ""),
                     ),
+                )[:SUGGESTED_DIRECTORY_CAP]
+                has_more = offset + limit < len(people)
+                people = people[offset : offset + limit]
+            elif len(compact_alnum) < 2:
+                people = [p for p in people if _fallback_social_rank(p)[0] < 2]
+                people.sort(
+                    key=lambda p: (
+                        candidate_tiers.get(str(p.get("userId") or ""), 4),
+                        *_fallback_social_rank(p),
+                        -directory_query_specificity_score(p.get("displayName"), compact_alnum),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
+                        str(p.get("userId") or ""),
+                    )
                 )
-            # Split BEFORE the page is cut, exactly as the SQL path does. A
-            # filter applied after LIMIT can only subtract from a page that was
-            # already chosen wrongly: pages of uneven size, and every advisor
-            # past the first page unreachable.
-            if audience_pending:
-                people = self._filter_people_by_audience(people, audience)
-                audience_pending = False
-            offset = (page - 1) * limit
-            has_more = offset + limit < len(people)
-            people = people[offset : offset + limit]
+                people = people[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            elif len(compact_alnum) == 2:
+                people.sort(
+                    key=lambda p: (
+                        candidate_tiers.get(str(p.get("userId") or ""), 4),
+                        *_fallback_social_rank(p),
+                        0 if is_exact_directory_name_or_word(p.get("displayName"), needle) else 1,
+                        -directory_query_specificity_score(p.get("displayName"), compact_alnum),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
+                        str(p.get("userId") or ""),
+                    )
+                )
+                admitted_people: list[dict[str, Any]] = []
+                stranger_count = 0
+                for candidate in people:
+                    has_social = _fallback_social_rank(candidate)[0] < 2
+                    is_exact = is_exact_directory_name_or_word(candidate.get("displayName"), needle)
+                    if has_social or is_exact:
+                        admitted_people.append(candidate)
+                    elif stranger_count < TWO_CHAR_STRANGER_PREFIX_CAP:
+                        stranger_count += 1
+                        admitted_people.append(candidate)
+                people = admitted_people[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            else:
+                people.sort(
+                    key=lambda p: (
+                        candidate_tiers.get(str(p.get("userId") or ""), 4),
+                        *_fallback_social_rank(p),
+                        -directory_query_specificity_score(p.get("displayName"), compact_alnum),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
+                        str(p.get("userId") or ""),
+                    )
+                )
+                people = people[:SEARCH_DIRECTORY_CAP]
+                has_more = offset + limit < len(people)
+                people = people[offset : offset + limit]
 
         if audience_pending:
             people = self._filter_people_by_audience(people, audience)
@@ -3435,17 +3631,25 @@ class ConnectionsService:
         # resolution searches everyone, and a row that only knew its kind from
         # its tab would go back to being unlabelled there. Same for roleLabel.
         ria_user_ids = self._verified_ria_user_ids([str(p.get("userId") or "") for p in people])
-        public_person_refs = self._public_person_refs([str(p.get("userId") or "") for p in people])
+        public_person_refs = (
+            pre_resolved_refs
+            if pre_resolved_refs is not None
+            else self._public_person_refs([str(p.get("userId") or "") for p in people])
+        )
 
-        metadata = ConnectionRowMetadata(
-            self,
-            user_id,
-            [
-                {**p, "publicPersonRef": public_person_refs.get(str(p.get("userId") or ""))}
-                for p in people
-            ],
-            self._directory_profiles,
-        ).settle()
+        metadata = (
+            pre_settled_metadata
+            if pre_settled_metadata is not None
+            else ConnectionRowMetadata(
+                self,
+                user_id,
+                [
+                    {**p, "publicPersonRef": public_person_refs.get(str(p.get("userId") or ""))}
+                    for p in people
+                ],
+                self._directory_profiles,
+            ).settle()
+        )
 
         items = [
             {
@@ -3732,6 +3936,9 @@ class ConnectionsService:
             {candidates_sql}
             SELECT c.id AS connection_id, c.user_id,
                    a.display_name, COALESCE(NULLIF(BTRIM(a.custom_photo_url), ''), NULLIF(BTRIM(a.photo_url), '')) AS photo_url, a.email, a.email_verified, a.phone_number, a.phone_verified, c.created_at,
+                   viewer_self.display_name AS viewer_display_name,
+                   CASE WHEN viewer_self.email_verified = TRUE THEN viewer_self.email ELSE NULL END AS viewer_email,
+                   CASE WHEN viewer_self.phone_verified = TRUE THEN viewer_self.phone_number ELSE NULL END AS viewer_phone,
                    EXISTS (
                      SELECT 1
                      FROM connection_origins contact_origin
@@ -3742,6 +3949,7 @@ class ConnectionsService:
                    ) AS connected_from_contacts
             FROM candidates c
             LEFT JOIN actor_identity_cache a ON a.user_id = c.user_id
+            LEFT JOIN actor_identity_cache viewer_self ON viewer_self.user_id = :user_id
             WHERE c.user_id = ANY(CAST(:active_user_ids AS TEXT[]))
             ORDER BY c.created_at DESC
             """,  # nosec B608
@@ -3756,7 +3964,7 @@ class ConnectionsService:
                 "connectionId": str(r.get("connection_id") or ""),
                 "userId": str(r.get("user_id") or ""),
                 "publicPersonRef": public_person_refs.get(str(r.get("user_id") or "")),
-                "displayName": label_from_identity_row(r, allow_email_handle=False) or None,
+                "displayName": label_from_identity_row(r, allow_email_handle=True) or None,
                 "photoUrl": r.get("photo_url"),
                 "email": r.get("email"),
                 "emailVerified": r.get("email_verified") is True,
@@ -3768,7 +3976,16 @@ class ConnectionsService:
             }
             for r in rows
         ]
-        return list(dedupe_person_entries(raw_items, viewer_user_id=user_id))
+        viewer_row = rows[0] if rows else {}
+        return list(
+            dedupe_person_entries(
+                raw_items,
+                viewer_user_id=user_id,
+                viewer_email=viewer_row.get("viewer_email"),
+                viewer_phone=viewer_row.get("viewer_phone"),
+                viewer_display_name=viewer_row.get("viewer_display_name"),
+            )
+        )
 
     def list_connections_page(
         self,
@@ -3792,7 +4009,7 @@ class ConnectionsService:
         offset = (normalized_page - 1) * normalized_limit
 
         candidates_sql = f"""
-            WITH filtered AS (
+            WITH base_connections AS (
               SELECT
                 connection.id AS connection_id,
                 CASE
@@ -3800,13 +4017,29 @@ class ConnectionsService:
                   ELSE connection.user_a_id
                 END AS user_id,
                 identity.display_name, COALESCE(NULLIF(BTRIM(identity.custom_photo_url), ''), NULLIF(BTRIM(identity.photo_url), '')) AS photo_url, identity.email, identity.email_verified, identity.phone_number, identity.phone_verified, connection.created_at,
-                LOWER(BTRIM(COALESCE(
-                  NULLIF(identity.display_name, ''),
-                  CASE
+                LOWER(CASE
+                  WHEN NULLIF(BTRIM(identity.display_name), '') IS NOT NULL
+                   AND BTRIM(identity.display_name) <> CASE
+                     WHEN connection.user_a_id = :user_id THEN connection.user_b_id
+                     ELSE connection.user_a_id
+                   END
+                   AND LOWER(BTRIM(identity.display_name)) NOT LIKE 'ria:%'
+                   AND BTRIM(identity.display_name) !~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
+                   AND NOT (
+                     POSITION(' ' IN BTRIM(identity.display_name)) = 0
+                     AND LENGTH(BTRIM(identity.display_name)) >= 20
+                     AND POSITION('@' IN BTRIM(identity.display_name)) = 0
+                   ) THEN BTRIM(identity.display_name)
+                  WHEN NULLIF(BTRIM(SPLIT_PART(COALESCE(identity.email, ''), '@', 1)), '') IS NOT NULL
+                   AND NOT (
+                     POSITION(' ' IN BTRIM(SPLIT_PART(identity.email, '@', 1))) = 0
+                     AND LENGTH(BTRIM(SPLIT_PART(identity.email, '@', 1))) >= 20
+                   ) THEN BTRIM(SPLIT_PART(identity.email, '@', 1))
+                  ELSE CASE
                     WHEN connection.user_a_id = :user_id THEN connection.user_b_id
                     ELSE connection.user_a_id
                   END
-                ))) AS normalized_name
+                END) AS normalized_name
               FROM connections connection
               LEFT JOIN actor_identity_cache identity
                 ON identity.user_id = CASE
@@ -3861,19 +4094,6 @@ class ConnectionsService:
                   )), 'hex')
                 )
                 AND (
-                  :query = ''
-                  OR POSITION(
-                    :query IN LOWER(BTRIM(COALESCE(
-                      NULLIF(identity.display_name, ''),
-                      CASE
-                        WHEN connection.user_a_id = :user_id
-                        THEN connection.user_b_id
-                        ELSE connection.user_a_id
-                      END
-                    )))
-                  ) > 0
-                )
-                AND (
                   :audience = 'all'
                   OR EXISTS (
                     SELECT 1
@@ -3886,6 +4106,14 @@ class ConnectionsService:
                       AND {_RIA_VERIFIED_STATUS_SQL}
                   )
                 )
+            ),
+            filtered AS (
+              SELECT * FROM base_connections
+              WHERE (
+                :query = ''
+                OR POSITION(:query IN normalized_name) > 0
+                OR POSITION(:query IN LOWER(BTRIM(COALESCE(email, '')))) > 0
+              )
             )
         """  # nosec B608 # the RIA predicate is a static module constant.
         candidate_params = {
@@ -3943,6 +4171,9 @@ class ConnectionsService:
               page_rows.display_name, page_rows.photo_url, page_rows.email,
               page_rows.email_verified, page_rows.phone_number, page_rows.phone_verified,
               page_rows.created_at, page_rows.normalized_name,
+              viewer_self.display_name AS viewer_display_name,
+              CASE WHEN viewer_self.email_verified = TRUE THEN viewer_self.email ELSE NULL END AS viewer_email,
+              CASE WHEN viewer_self.phone_verified = TRUE THEN viewer_self.phone_number ELSE NULL END AS viewer_phone,
               total.total_count,
               CASE WHEN page_rows.connection_id IS NULL THEN FALSE ELSE EXISTS (
                 SELECT 1
@@ -3960,6 +4191,7 @@ class ConnectionsService:
               ) END AS is_ria
             FROM total
             LEFT JOIN page_rows ON TRUE
+            LEFT JOIN actor_identity_cache viewer_self ON viewer_self.user_id = :user_id
             ORDER BY page_rows.match_rank, page_rows.normalized_name,
                      page_rows.user_id, page_rows.connection_id
             """,  # nosec B608 # the RIA predicate is a static module constant.
@@ -3981,9 +4213,10 @@ class ConnectionsService:
                 "connectionId": str(row.get("connection_id") or ""),
                 "userId": str(row.get("user_id") or ""),
                 "publicPersonRef": public_person_refs.get(str(row.get("user_id") or "")),
-                "displayName": label_from_identity_row(row, allow_email_handle=False) or None,
+                "displayName": label_from_identity_row(row, allow_email_handle=True) or None,
                 "photoUrl": row.get("photo_url"),
                 "email": row.get("email"),
+                "emailVerified": row.get("email_verified") is True,
                 "createdAt": row.get("created_at"),
                 "isRia": bool(row.get("is_ria")),
                 "connectedFromContacts": bool(row.get("connected_from_contacts")),
@@ -3994,7 +4227,14 @@ class ConnectionsService:
             }
             for row in page_rows
         ]
-        items = dedupe_person_entries(raw_page_items, viewer_user_id=viewer_id)
+        viewer_row = page_rows[0] if page_rows else {}
+        items = dedupe_person_entries(
+            raw_page_items,
+            viewer_user_id=viewer_id,
+            viewer_email=viewer_row.get("viewer_email"),
+            viewer_phone=viewer_row.get("viewer_phone"),
+            viewer_display_name=viewer_row.get("viewer_display_name"),
+        )
         collapsed = len(raw_page_items) - len(items)
         adjusted_total = max(len(items), total_count - collapsed)
         return {

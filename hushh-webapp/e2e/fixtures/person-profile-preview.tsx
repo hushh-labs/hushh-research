@@ -21,7 +21,7 @@ function Fixture() {
       selected={selected} disabled={false} ariaLabel="Select Aarav for circle" onToggle={() => setSelected(!selected)} />
     <ContactRow userId="second-peer" label="Maya Singh" selected={false} busy={false} ready onAdd={() => { throw new Error("Profile taps must not add contacts"); }} onRemove={() => {}} />
     <p role="status">{selected ? "1 selected" : "0 selected"}</p>
-    <button type="button" onClick={event => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}>Explore your network</button>
+    <button type="button" onClick={event => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}>Explore the network</button>
   </DialogContent></Dialog><PersonProfilePreview />
   <button type="button" data-fixture-native-back onClick={() => dismissTopmostOverlay()}>Native Back</button></>;
 }

@@ -40,6 +40,7 @@ def _configure_lane(monkeypatch: pytest.MonkeyPatch, lane: str = "uat") -> None:
     ("raw_input", "expected"),
     [
         ("finance", "feature_finance"),
+        ("/one/finance", "feature_finance"),
         ("/one/kai", "feature_finance"),
         ("chat:agent_kai", "feature_finance"),
         ("portfolio_import", "feature_finance"),

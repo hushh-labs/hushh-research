@@ -645,7 +645,7 @@ Sources: [tab registry:79](../../lib/navigation/top-shell-tabs.ts#L79), [tab cha
 
 The switch is a local privacy preference that flips immediately. On: clears previous error, increments intent, optimistically clears pause/enables preview unless known platform refusal, then `ensureForegroundLocationReady` requires a new measurement. Older completion cannot override a later tap. Failure rolls back only its own intent and uses **Location is off for Hussh.** or **Couldn't find you. Try again.**; success **Your live location preview is ready.** `myLocationError` is supplied in the view model but is not rendered by the active hub itself; do not invent an inline error paragraph for this field. Permission recovery below remains independently mounted.
 
-Off: synchronously stops automatic private publishing, sets local `paused=true`, `selfPreviewEnabled=false`, clears local Nearby indicator and self-preview, disables background sharing. Existing grant consent/expiry survives; stopping updates is not revoking every grant. If Nearby is available it then performs idempotent Nearby DELETE, skipping a recently confirmed checkout via dedupe window; it does not first GET presence. With locked vault: **Location updates are paused on this device, but I could not check you out of nearby presence -- unlock One and pause again to finish that.** Remote failure: **Location updates are paused on this device, but I could not check you out of nearby presence -- you may still be visible to people around you.** Success: **Location updates are paused on this device.** A newer On intent suppresses the older pause announcement. [On/off handlers:11205–11439](../../app/one/location/page.tsx#L11051).
+Off: synchronously stops automatic private publishing, sets local `paused=true`, `selfPreviewEnabled=false`, clears local Nearby indicator and self-preview, disables background sharing. Existing grant consent/expiry survives; stopping updates is not revoking every grant. If Nearby is available it then performs idempotent Nearby DELETE, skipping a recently confirmed checkout via dedupe window; it does not first GET presence. With locked vault: **Location updates are paused on this device, but I could not check you out of nearby presence. Unlock your vault and pause again to finish that.** Remote failure: **Location updates are paused on this device, but I could not check you out of nearby presence -- you may still be visible to people around you.** Success: **Location updates are paused on this device.** A newer On intent suppresses the older pause announcement. [On/off handlers:11205-11439](../../app/one/location/page.tsx#L11051).
 
 #### Permission recovery
 
@@ -657,8 +657,12 @@ Exact [guide variants:124](../../lib/one-location/location-permission-recovery.t
 | --- | --- |
 | Chromium desktop: **Chrome is blocking location for this site** | Click the icon just left of the web address, at the top of this window. / Turn Location on. / Come back here — it turns on by itself. |
 | Chromium Android: same title | Tap the lock or icon left of the web address. / Tap Permissions, then turn Location on. / Come back here — it turns on by itself. |
-| Safari desktop: **Safari is blocking location for this site** | Open Safari, then Settings, then Websites, then Location. / Set this site to Allow. / Come back here — it turns on by itself. |
-| iOS browsers: same Safari title | Tap the aA icon in the address bar, then Website Settings. / Set Location to Allow. / If it is still off, open Settings, then Privacy & Security, then Location Services, and turn on Safari Websites. |
+| Safari desktop: **Safari is blocking location for this site** | Open Safari, then Settings, then Websites, then Location. / Set this site to Allow. / Come back here -- it turns on by itself. |
+| Safari iOS: **Safari is blocking location for this site** | Tap the icon in the address bar (aA or Page Menu), then Website Settings. / Set Location to Allow. / If still off, open Settings, then Privacy & Security, then Location Services, then Safari Websites. |
+| Google app iOS (`GSA/`): **Google app is blocking location for this site** | Open iPhone Settings, then Privacy & Security, then Location Services, then Google, and allow While Using the App. / Or tap the share icon and open this page in Safari. / Come back here -- it turns on by itself. |
+| Chrome iOS (`CriOS/`): **Chrome is blocking location for this site** | Open iPhone Settings, then Privacy & Security, then Location Services, then Chrome, and allow While Using the App. / Return to Chrome, tap the icon left of the web address, and turn Location on. / Come back here -- it turns on by itself. |
+| Edge / Firefox iOS (`EdgiOS/` / `FxiOS/`): browser-named blocking title | Open iPhone Settings, then Privacy & Security, then Location Services, then the browser app, and allow While Using the App. / Return to the browser and allow Location. / Come back here -- it turns on by itself. |
+| Other iOS in-app WebViews: **This in-app browser is blocking location** | Tap the share or menu button and choose Open in Safari. / Allow location when Safari asks. / Or allow Location for this app in iPhone Settings, then Privacy & Security, then Location Services -- it turns on by itself. |
 | Firefox: **Firefox is blocking location for this site** | Click the lock icon left of the web address. / Next to Blocked, for Access your location, click the X to clear it. / Reload this page and turn location on again. |
 | Native iOS: **iPhone Settings is blocking location for Hussh** | Open Settings. / Set Location to While Using the App. / Come back here — it turns on by itself. |
 | Native Android: **Android Settings is blocking location for Hussh** | Open Settings. / Tap Permissions, then Location, then Allow only while using the app. / Come back here — it turns on by itself. |
@@ -1347,7 +1351,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | No one in this Circle can receive it yet. | [L311](../../components/one-location/redesign/check-in-flow.tsx#L311) |
 | Could not load this Circle. | [L318](../../components/one-location/redesign/check-in-flow.tsx#L318) |
 | Until I stop | [L413](../../components/one-location/redesign/check-in-flow.tsx#L413) |
-| Unlock One before sending this check-in. | [L521](../../components/one-location/redesign/check-in-flow.tsx#L521) |
+| Unlock your vault before sending this check-in. | [L521](../../components/one-location/redesign/check-in-flow.tsx#L521) |
 | The original private check-in has expired or is unavailable. Review this screen; earlier deliveries will not be repeated. | [L527](../../components/one-location/redesign/check-in-flow.tsx#L527) |
 | Unlock the original account to resume this check-in. | [L531](../../components/one-location/redesign/check-in-flow.tsx#L531) |
 | A different private check-in draft is open. Review it before continuing the unfinished task. | [L543](../../components/one-location/redesign/check-in-flow.tsx#L543) |
@@ -1762,7 +1766,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 
 | Exact text/template | Source line(s) |
 |---|---|
-| Unlock One before sharing your location. | [L5386](../../app/one/location/page.tsx#L5216) |
+| Unlock your vault before sharing your location. | [L5386](../../app/one/location/page.tsx#L5216) |
 | Your current location share is still being sent. | [L5392](../../app/one/location/page.tsx#L5222) |
 | Wait for your Circle selection to finish loading. | [L5402](../../app/one/location/page.tsx#L5232) |
 | Nobody is selected yet. Pick who you want to share with, then say share again. | [L5431](../../app/one/location/page.tsx#L5261), [L5513](../../app/one/location/page.tsx#L5343) |
@@ -1833,7 +1837,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Couldn't ask {ownerLabel} for more time. Try again. | [L7396](../../app/one/location/page.tsx#L7243) |
 | Time updated. | [L7500](../../app/one/location/page.tsx#L7347) |
 | Couldn't change the time. Try again. | [L7507](../../app/one/location/page.tsx#L7354) |
-| Unlock One and review the active SOS first. | [L7546](../../app/one/location/page.tsx#L7393) |
+| Unlock your vault and review the active SMS first. | [L7546](../../app/one/location/page.tsx#L7393) |
 | Sign in to review the active SOS. | [L7547](../../app/one/location/page.tsx#L7394) |
 | An SOS operation is still finishing. Review its result first. | [L7549](../../app/one/location/page.tsx#L7396) |
 | {result.revoked.length} shares stopped; {result.unresolved.length} still need review. | [L7575](../../app/one/location/page.tsx#L7422) |
@@ -1846,7 +1850,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Refresh your session before sending a location request. | [L8253](../../app/one/location/page.tsx#L8100) |
 | The selected people changed. Review who you want to ask. | [L8280](../../app/one/location/page.tsx#L8127) |
 | Location Request sent | [Ask for location](../../app/one/location/page.tsx#L8269), [direct Ask flow](../../components/location/ask/ask-for-location-flow.tsx#L269) |
-| Unlock One to create a public link. | [L8414](../../app/one/location/page.tsx#L8261) |
+| Unlock your vault to create a public link. | [L8414](../../app/one/location/page.tsx#L8261) |
 | Review this public link again. | [L8418](../../app/one/location/page.tsx#L8265), [L9736](../../app/one/location/page.tsx#L9582) |
 | A public-link operation is still finishing. Review its result first. | [L8420](../../app/one/location/page.tsx#L8267), [L9738](../../app/one/location/page.tsx#L9584) |
 | Location is not ready. Review the Location controls, then retry. | [L8433](../../app/one/location/page.tsx#L8280) |
@@ -1888,7 +1892,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 
 | Exact text/template | Source line(s) |
 |---|---|
-| Unlock One to revoke the public link. | [L9731](../../app/one/location/page.tsx#L9577) |
+| Unlock your vault to revoke the public link. | [L9731](../../app/one/location/page.tsx#L9577) |
 | The command was canceled. | [L9734](../../app/one/location/page.tsx#L9580) |
 | The command changed. Review the link after unlocking. | [L9747](../../app/one/location/page.tsx#L9593) |
 | The service did not confirm revocation. | [L9748](../../app/one/location/page.tsx#L9594) |
@@ -2487,7 +2491,7 @@ These are mounted Location/contact or shared Consent container literals absent f
 | Showing saved consent information | [L3802](../../components/consent/consent-center-page.tsx#L3807) |
 | The latest refresh failed. You can keep reviewing cached information or refresh from the page header. | [L3803](../../components/consent/consent-center-page.tsx#L3808) |
 | Consent service is unavailable | [L3811](../../components/consent/consent-center-page.tsx#L3816) |
-| Request direction | [L3852](../../components/consent/consent-center-page.tsx#L3857) |
+| Request direction | [L4411](../../components/consent/consent-center-page.tsx#L4411) |
 | Request status | [L4116](../../components/consent/consent-center-page.tsx#L4121) |
 | We’re loading the consent request from this link. | [L4117](../../components/consent/consent-center-page.tsx#L4122) |
 | Loading request | [L4121](../../components/consent/consent-center-page.tsx#L4126) |
@@ -2681,7 +2685,7 @@ Sources: [menu and both confirmation branches](../../components/one-location/red
 | Candidates | `Your connections`; normal help when capacity>20: `Add up to 20 people at a time. {available} available; {capacity} Circle slots remain.`; capacity1 `You can add 1 more person right now.`; other `You can add {capacity} more people right now. {available} available.`. SMS suppresses this group help. | Local selected Map, max min20/capacity; deselection stays possible at capacity. Not a membership write until footer Add. Candidate name/description/avatar match shared selector projection above. |
 | Sheet loading/error/empty | `Loading connections…`; current read error / `Could not load your connections.` + `Retry`; `No room left in this Circle` + `Circle is full.`; `No matching connections`; `No connections to add`. Empty unsearched nonfull action `Find people` closes sheet and routes `/one/connect?tab=all`. | Retry reruns GET only. `Load more connections` reads next page. None of these actions creates a membership or grants access. |
 | Pending historical invitations | Heading `Pending`; inviteeDisplayName via shared helper (fallback `One connection`), inviteePhotoUrl, description `Waiting`; trailing `Cancel`, one busy invite at a time. | POST current `/api/one/location/circle-member-invites/{inviteId}/cancel` under V; toast `Circle invitation cancelled.`, eligibility reload. Error `Could not cancel the Circle invitation.` / component `Could not cancel the invitation.`. Cancellation is distinct from removing already added member. |
-| Add selected | Footer `{N} selected`; `Add people` or `Add 1 person` / `Add {N} people`. Disabled no authority/no selection/loading/submitting/cancellingInvite. | POST `/api/one/location/circle-member-invites` `{circleId,inviteeUserIds}` under V. Synchronous single-flight; accepted then clears selection/search, fences stale reads, closes sheet, reloads detail. Toast `Added to the Circle.` or `{selectedCount} people added to the Circle.`; parent currently discards per-user added/skipped response (see limitation). Failure `Could not add them to the Circle.` / component `Could not add them.`; clears selection then reloads authority and eligibility, closes if invite power lost. |
+| Add selected | Footer `{N} selected`; `Add people` or `Add 1 person` / `Add {N} people`. Disabled no authority/no selection/loading/submitting/cancellingInvite. | POST `/api/one/location/circle-member-invites` `{circleId,inviteeUserIds}` under V. Synchronous single-flight; accepted then clears selection/search, fences stale reads, closes sheet, reloads detail. Toast `Added to the Circle.` / `{addedCount} people added to the Circle.` on full add, `Added {addedCount} of {requestedCount} people.` on partial add, or warning `No people were added.` when `added` is empty. Failure `Could not add them to the Circle.` / component `Could not add them.`; clears selection then reloads authority and eligibility, closes if invite power lost. |
 | Add sheet dismiss | Current non-living Location onOpenChange closes, clears query/selection and invalidates pending reads. Drag dismissal disabled. | There is **no people-submit busy-close fence** in this Location variant's controlled onOpenChange. Closing does not cancel in-flight membership write; owner/unlock scope fences old results separately. Connect living variant has a different guard and is not this mount. |
 | Invite code initially absent | `Invite code`; `Create a code to invite someone to this Circle.`; `Cancel`, `Create code`. If `inviteCodeNeedsOwnerRotation` and cannot rotate: `Invite code unavailable`, `Ask the Circle owner for a new code.`. | Create POST `/api/one/location/circles/{id}/invite-code`, optionally `?rotate=true` for owner-required replacement, V, no body. Response `inviteCode` supplies code; toast `Invite code ready.`/`Invite code rotated.`. Error `Could not create an invite code.`. Cancel local. |
 | Active invite code | Exact returned code, `Joining does not share location.`; `Copy code`/`Copied`, `Share invite`, optional `Replace code`. | Copy uses clipboard helper only, toast `Circle code copied.`/`Could not copy the Circle code.`. Component nevertheless sets Copied for1600ms after callback resolves, so failed-copy helper return does not necessarily prevent transient Copied label. No API. |
@@ -2700,11 +2704,11 @@ Primary sources: [rename/add/code UI and destructive branches](../../components/
 [batch contract](../../lib/one-location/circle-invite-contract.ts#L1).
 
 All listed ordinary Circle calls require V; local missing-authority fallbacks
-are exact strings: `Unlock One before opening a Circle.`,
-`Unlock One before creating a Circle.`, `Unlock One before joining a Circle.`,
-`Unlock One before changing a Circle.`, `Unlock One before inviting people.`,
-`Unlock One before changing a Circle invitation.`,
-`Unlock One before leaving a Circle.`, `Unlock One before deleting a Circle.`.
+are exact strings: `Unlock your vault before opening a Circle.`,
+`Unlock your vault before creating a Circle.`, `Unlock your vault before joining a Circle.`,
+`Unlock your vault before changing a Circle.`, `Unlock your vault before inviting people.`,
+`Unlock your vault before changing a Circle invitation.`,
+`Unlock your vault before leaving a Circle.`, `Unlock your vault before deleting a Circle.`.
 These are separate from the Firebase-only onboarding bootstrap/preview paths.
 [Page guards](../../app/one/location/page.tsx#L8636).
 

@@ -42,7 +42,7 @@ export function canPreview(mime: string): boolean {
 export type Refusal = { name: string; reason: string };
 
 /**
- * Which of the chosen files can be attached next to what is already on the reply. Files are taken
+ * Which of the chosen files can be attached next to what is already on the email. Files are taken
  * in the order chosen; each one that does not fit is named with the reason, never skipped silently.
  */
 export function admit(
@@ -59,8 +59,8 @@ export function admit(
     if (ext.some((part) => BLOCKED.has(part))) reason = "Gmail does not accept this type of file.";
     else if (file.size === 0) reason = "This file is empty.";
     else if (file.size > MAX_ATTACHMENT_FILE_BYTES) reason = `This file is larger than ${formatBytes(MAX_ATTACHMENT_FILE_BYTES)}.`;
-    else if (count >= MAX_ATTACHMENT_FILES) reason = `A reply can carry up to ${MAX_ATTACHMENT_FILES} files.`;
-    else if (total + file.size > MAX_ATTACHMENT_TOTAL_BYTES) reason = `Files on one reply can total up to ${formatBytes(MAX_ATTACHMENT_TOTAL_BYTES)}.`;
+    else if (count >= MAX_ATTACHMENT_FILES) reason = `An email can carry up to ${MAX_ATTACHMENT_FILES} files.`;
+    else if (total + file.size > MAX_ATTACHMENT_TOTAL_BYTES) reason = `Files on one email can total up to ${formatBytes(MAX_ATTACHMENT_TOTAL_BYTES)}.`;
     if (reason) {
       refused.push({ name: file.name, reason });
       continue;
@@ -117,4 +117,43 @@ export function attemptWords(body: string, attachments: ReadonlyArray<Pick<MailA
 /** What the sent email must carry for it to be this one: the name and size of each file. */
 export function sentFiles(attachments: ReadonlyArray<Pick<MailAttachment, "name" | "size">> | undefined) {
   return (attachments ?? []).map(({ name, size }) => ({ name, size }));
+}
+
+/** Stable across restaging. Mirrors the pod's ordered, owner-scoped review terms. */
+export async function mailReviewHash(input: {
+  owner: string;
+  box: { account: string; connection: string; address: string };
+  source: string;
+  replyAll?: boolean;
+  handOver?: boolean;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  body: string;
+  htmlBody?: string;
+  attachments?: readonly MailAttachment[];
+}): Promise<string> {
+  const addresses = (values: string[] = []) => values.map((value) => value.trim().toLowerCase());
+  const terms = [
+    input.owner, input.box.account, input.box.connection, input.box.address.toLowerCase(),
+    input.source, !!input.replyAll, !!input.handOver, addresses(input.to), addresses(input.cc), addresses(input.bcc),
+    input.subject, input.body, input.htmlBody ?? "",
+    (input.attachments ?? []).map((file) => [file.name, file.mime, file.size, file.sha256]),
+  ];
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(terms)));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Who an email goes to. A reply has one person, exactly as the email names them; a new email can have several. */
+export const recipientsOf = (draft: { to: string; delegate?: boolean }) =>
+  draft.delegate ? draft.to.split(",").map((address) => address.trim()).filter(Boolean) : [draft.to];
+
+export function replyReviewHash(
+  owner: string, box: import("./mail-followup-model").FollowupMailbox,
+  source: string, draft: NonNullable<import("./mail-followup-model").MailFollowup["draft"]>,
+) {
+  return mailReviewHash({
+    ...draft, owner, box, to: recipientsOf(draft), source: draft.delegate ? draft.saved?.source ?? "" : source,
+  });
 }

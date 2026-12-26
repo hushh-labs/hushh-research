@@ -41,6 +41,7 @@ import { Capacitor } from "@capacitor/core";
 import { useVault } from "@/lib/vault/vault-context";
 import { type PendingConsent } from "@/lib/consent";
 import { consentInformationLabel } from "@/lib/consent/consent-owner-copy";
+import { buildConsentRequestSheetHref } from "@/lib/consent/consent-decision-contract";
 import {
   IncomingConsentChatBanner,
   type IncomingConsentBannerItem,
@@ -1008,6 +1009,17 @@ export function ConsentNotificationProvider({
           // Ending access never acknowledges a recipient's emergency alarm.
           dismissOneLocationShareNotification(grantId);
         }
+        const replacedGrant =
+          msgType === "location_share_revoked" &&
+          (String(data.reason || "").trim().toLowerCase() === "replaced" ||
+            Boolean(String(data.replaced_by_grant_id || "").trim()));
+        if (replacedGrant) {
+          // A same-lane replacement creates a fresh share notice for the new
+          // grant. Clean up only the superseded grant id silently so reversed
+          // delivery never leaves a false stop alert on top.
+          publishStateMutation();
+          return true;
+        }
       }
       if (msgType === "location_access_approved" && grantId) {
         toast.dismiss(`one-location-share:${grantId}`);
@@ -1184,14 +1196,100 @@ export function ConsentNotificationProvider({
   // Important: use the authenticated user object from our auth context.
   // This app can sign into a dedicated Firebase auth app, so `getAuth().currentUser`
   // may be null even while `useAuth()` is correctly authenticated.
+  const manualPushRetryRef = useRef(false);
+  const manualPushRetryInFlightRef = useRef(false);
+
   const retryPushRegistration = useCallback(() => {
     if (!user || !applicationOwnerId) return;
+    if (manualPushRetryInFlightRef.current) return;
+    manualPushRetryInFlightRef.current = true;
+    manualPushRetryRef.current = true;
     clearPersistedDeliveryState(applicationOwnerId);
+    disabledSseUser.current = null;
     requestPushPermissionRef.current = true;
     pushRetryAttemptRef.current = 0;
     setIsRetryingPushRegistration(true);
     setFcmInitGeneration((current) => current + 1);
   }, [user, applicationOwnerId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onRetryRequested = () => retryPushRegistration();
+    window.addEventListener("hushh:retry_push_registration", onRetryRequested);
+    return () => {
+      window.removeEventListener("hushh:retry_push_registration", onRetryRequested);
+    };
+  }, [retryPushRegistration]);
+
+  const lastHeartbeatAtRef = useRef<number>(0);
+  const lastHeartbeatTzRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user || !applicationOwnerId || typeof window === "undefined") return undefined;
+    const subagentFromPath = (path: string | null): string | undefined => {
+      const p = String(path || "").toLowerCase();
+      if (p.startsWith("/one/connect")) return "connect";
+      if (p.startsWith("/one/email")) return "mail";
+      if (p.startsWith("/one/calendar")) return "calendar";
+      if (p.startsWith("/one/finance")) return "finance";
+      if (p.startsWith("/one/location")) return "location";
+      if (p.startsWith("/one/files")) return "files";
+      if (p.startsWith("/one/pkm") || p.startsWith("/one/profile/world-model")) return "memory";
+      if (p.startsWith("/one/wallet")) return "wallet";
+      if (p.startsWith("/one/consent")) return "consent";
+      if (p.startsWith("/one/career")) return "career";
+      if (p.startsWith("/one/tasks")) return "scheduled";
+      if (p.startsWith("/one/referrals")) return "referrals";
+      if (p === "/") return "one";
+      return undefined;
+    };
+
+    const sendHeartbeat = async (force = false) => {
+      try {
+        const { detectLocalIanaTimeZone } = await import(
+          "@/lib/services/lifecycle-email-preference-service"
+        );
+        const tz = detectLocalIanaTimeZone();
+        const nowMs = Date.now();
+        const tzChanged = Boolean(tz && tz !== lastHeartbeatTzRef.current);
+        if (!force && !tzChanged && nowMs - lastHeartbeatAtRef.current < 15 * 60 * 1000) {
+          return;
+        }
+        const token = await ApiService.getFirebaseIdTokenForOwner(applicationOwnerId);
+        if (!token) return;
+        lastHeartbeatAtRef.current = nowMs;
+        if (tz) lastHeartbeatTzRef.current = tz;
+        const platform = Capacitor.isNativePlatform()
+          ? (Capacitor.getPlatform() as "ios" | "android")
+          : "web";
+        const touchedSubagent = subagentFromPath(pathname);
+        await ApiService.apiFetch("/api/one/presence/heartbeat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...(tz ? { timeZone: tz } : {}),
+            ...(touchedSubagent ? { touchedSubagent } : {}),
+            platform,
+          }),
+        }).catch(() => {});
+      } catch {
+        // Presence heartbeat is best-effort telemetry; never interrupt app flows.
+      }
+    };
+
+    void sendHeartbeat(false);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void sendHeartbeat(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user, applicationOwnerId, pathname]);
 
   useEffect(() => {
     void prepareFCMListeners().catch((error) => {
@@ -1216,6 +1314,8 @@ export function ConsentNotificationProvider({
       acknowledgedNotificationOpenIdsRef.current = new Set<string>();
       notificationOpenAcksInFlightRef.current = new Set<string>();
       reviewedIdsRef.current = new Set<string>();
+      manualPushRetryRef.current = false;
+      manualPushRetryInFlightRef.current = false;
       setFcmInitStatus(null);
       setFcmInitGeneration(0);
       setDeliveryMode("inbox_only");
@@ -1227,6 +1327,14 @@ export function ConsentNotificationProvider({
 
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const isManualRetry = manualPushRetryRef.current;
+    manualPushRetryRef.current = false;
+    const retryWatchdog = setTimeout(() => {
+      if (!cancelled) {
+        manualPushRetryInFlightRef.current = false;
+        setIsRetryingPushRegistration(false);
+      }
+    }, 20_000);
     if (lastAuthenticatedUidRef.current !== applicationOwnerId) {
       pushRetryAttemptRef.current = 0;
       ingestedMessageIdsRef.current = new Set<string>();
@@ -1286,6 +1394,17 @@ export function ConsentNotificationProvider({
         setDeliveryMode(deliveryModeFromInitStatus(result.status));
         if (result.status === "push_failed") scheduleRegistrationRetry();
         else pushRetryAttemptRef.current = 0;
+        if (isManualRetry) {
+          if (result.status === "push_active") {
+            toast.success("Notifications reconnected.");
+          } else if (result.status === "push_blocked") {
+            toast.error("Notifications are blocked in browser settings.");
+          } else if (result.status === "unsupported") {
+            toast.error("Notifications are not supported in this browser.");
+          } else if (result.status === "push_failed") {
+            toast.error("Could not reconnect notifications. Try again later.");
+          }
+        }
         console.info("[NotificationProvider] Delivery init:", result);
       } catch (err) {
         if (cancelled) return;
@@ -1299,9 +1418,13 @@ export function ConsentNotificationProvider({
         setFcmInitStatus("push_failed");
         setDeliveryMode("push_failed_fallback_active");
         setDeliveryDetail(detail);
+        if (isManualRetry) {
+          toast.error("Could not reconnect notifications. Try again later.");
+        }
         scheduleRegistrationRetry();
       } finally {
         if (!cancelled) {
+          manualPushRetryInFlightRef.current = false;
           setIsRetryingPushRegistration(false);
         }
       }
@@ -1312,6 +1435,7 @@ export function ConsentNotificationProvider({
     return () => {
       cancelled = true;
       clearTimeout(retryTimer);
+      clearTimeout(retryWatchdog);
     };
   }, [fcmInitGeneration, user, applicationOwnerId]);
 
@@ -2732,10 +2856,18 @@ export function ConsentNotificationProvider({
     >
       <IncomingConsentChatBanner
         item={chatShortcutBanner}
-        onReviewInChat={(banner) => {
+        onReview={(banner) => {
           setChatShortcutBanner(null);
+          const from =
+            pathname && !isConsentWorkspaceRoute(pathname)
+              ? pathname
+              : undefined;
           router.push(
-            `${ROUTES.HOME}?focusConsentRequest=${encodeURIComponent(banner.requestId)}`,
+            buildConsentRequestSheetHref({
+              requestId: banner.requestId,
+              bundleId: banner.bundleId,
+              from,
+            }),
           );
         }}
         onDismiss={() => setChatShortcutBanner(null)}

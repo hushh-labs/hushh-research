@@ -554,7 +554,7 @@ function readSources(root: string, directories: string[], extension: RegExp): So
 }
 
 describe("reserved-branch writer inventory", () => {
-  const webSources = readSources(WEB_ROOT, ["app", "components", "hooks", "lib"], /\.tsx?$/);
+  const webSources = readSources(WEB_ROOT, ["app", "components", "hooks", "lib", "packages"], /\.tsx?$/);
   const inventory = collectWriterLabels(webSources);
 
   it("finds the writers it is meant to find", () => {

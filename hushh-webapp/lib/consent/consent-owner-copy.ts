@@ -256,3 +256,37 @@ export function consentRequestHeadline(input: {
 }): string {
   return `${input.requesterShortName} wants your ${joinInformationLabels(input.labels, 2)}`;
 }
+
+/**
+ * The empty message for one Consent list. Every list is read with the same
+ * search words, so a list with no match says so and names the words. History
+ * never says that nothing happened: the owner may have cleared it.
+ */
+export function consentListEmptyMessage(params: {
+  surface: "requests" | "active" | "history" | "connections";
+  query: string;
+  sentDocumentRequests?: boolean;
+}): string {
+  const query = params.query.trim();
+  if (query) {
+    const noun =
+      params.surface === "active"
+        ? "active access matches"
+        : params.surface === "history"
+          ? "history matches"
+          : `${params.surface} match`;
+    return `No ${noun} “${query}”.`;
+  }
+  switch (params.surface) {
+    case "requests":
+      return params.sentDocumentRequests
+        ? "Nothing you sent is waiting for a response."
+        : "No requests need your review.";
+    case "active":
+      return "No one currently has active access.";
+    case "history":
+      return "No history to show.";
+    default:
+      return "No connections are available yet.";
+  }
+}

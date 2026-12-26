@@ -16,6 +16,7 @@ import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { useOneConversationSession, type MailComposeHandoff } from "@/lib/agent/one-conversation-session";
 import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import * as chatMemory from "@/lib/agent/use-chat-memory";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
@@ -190,5 +191,70 @@ describe("ordinary Chat with no Mail handoff", { timeout: 30000 }, () => {
     expect(screen.queryByRole("button", { name: "Back to Mail" })).toBeNull();
     expect(fixture.router.push).not.toHaveBeenCalled();
     expectNothingSentSavedOrRemembered();
+  });
+});
+
+describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
+  const DRAFT_ID = `gmod_${"d".repeat(32)}`;
+  const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const toolResult = (name: string, response: unknown) => `data: ${JSON.stringify({
+    id: `evt-${name}`, author: "one", partial: false,
+    content: { parts: [{ functionResponse: { id: `call-${name}`, name, response } }] },
+  })}\n\n`;
+  const draftOpened = toolResult("open_gmail_email_draft", {
+    status: "draft_opened",
+    envelope: { to: "maya@example.com", cc: "", bcc: "" },
+    draft: {
+      instruction: "Email Maya", to: "maya@example.com", cc: "", bcc: "",
+      subject: "Dinner", body: "Friday at 7?", proposalId: DRAFT_ID,
+    },
+    gmail_send: "ready",
+  });
+
+  async function openThenType(result: unknown) {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const answers = [draftOpened, toolResult("gmail_manage_drafts", result)];
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      return new Response(
+        frame("start", { sessionId: threadId }) + answers.shift() + frame("done", {}),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    });
+    workspace();
+    const say = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    await say("Email Maya about dinner");
+    expect(await screen.findByTestId("one-email-draft-send")).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    await say("Confirm and send");
+  }
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["sent", "one-email-history-sent", "Mail sent"],
+    ["already_sent", "one-email-history-sent", "Mail sent"],
+    ["outcome_unknown", "one-email-history-outcome_unknown", "Check Sent Mail before sending again."],
+    ["draft_saved", "one-email-history-saved", "Saved in Gmail Drafts. Not sent."],
+  ])("closes the card on %s and leaves one record of it", async (status, testId, words) => {
+    const remembered = vi.spyOn(chatMemory, "useChatMemory");
+    await openThenType({ status, proposal_id: DRAFT_ID });
+    await waitFor(() => expect(screen.queryByTestId("one-email-draft-send")).toBeNull());
+    const record = await screen.findByTestId(testId);
+    expect(record).toHaveTextContent(words);
+    expect(record).not.toHaveTextContent(/gmod_/);
+    // Only an email that went out counts as done in chat memory.
+    await waitFor(() => expect(remembered.mock.lastCall![0].messages.some(message =>
+      message.actionReceipt === "completed" && message.actionArea === "email")).toBe(words === "Mail sent"));
+  });
+
+  it("keeps the card when another draft was the one sent", async () => {
+    await openThenType({ status: "sent", proposal_id: `gmod_${"e".repeat(32)}` });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    expect(screen.getByTestId("one-email-draft-send")).toBeVisible();
   });
 });

@@ -22,8 +22,8 @@ export const mailReminderSchema = z.object({
   account: identity,
   connection: identity,
   /** Which list the decision is about. */
-  subject: z.enum(["reminder", "attention", "update"]),
-  /** The Overview item: a reminder's `rem_…` id, a card's id, a Recent update's id, or the id of a reminder the owner wrote. */
+  subject: z.enum(["reminder", "attention", "update", "conversation"]),
+  /** The Overview item: a reminder's `rem_…` id, a card's id, a Recent update's id, a conversation, or the id of a reminder the owner wrote. */
   item: z.string().min(1).max(64),
   /** `set`: the owner asked to be reminded. `snoozed`: hidden until its time. `dismissed`: hidden. */
   state: z.enum(["set", "snoozed", "dismissed"]),
@@ -168,13 +168,14 @@ export function updateStamp(update: Pick<UpdateItem, "evidence">): string | null
   return update.evidence[0]?.sourceId ?? null;
 }
 
-/** The messages the owner already has a Follow-up for in this mailbox, whatever column it is in. */
+/** Only explicit tracking moves a whole message out of Overview. Automatic tracking is per request. */
 function followedMessages(tasks: readonly TodoItem[], mailbox: Mailbox): Set<string> {
   const followed = new Set<string>();
   for (const task of tasks) {
     const item = task.mailFollowup;
     if (
       item &&
+      !item.automatic &&
       task.status !== "deleted" &&
       task.sourceAgent === "gmail" &&
       item.account === mailbox.account &&
@@ -185,25 +186,52 @@ function followedMessages(tasks: readonly TodoItem[], mailbox: Mailbox): Set<str
   return followed;
 }
 
+const askKey = (ask: { source: string; quote: string }) => JSON.stringify([ask.source, ask.quote]);
+
+/** Requests One tracked by itself that are finished, dismissed or snoozed in Follow-ups. */
+function settledAsks(tasks: readonly TodoItem[], mailbox: Mailbox, now: Date): Set<string> {
+  return new Set(tasks.flatMap(({ status, mailFollowup: item }) =>
+    item?.automatic && item.account === mailbox.account && item.connection === mailbox.connection &&
+    (status !== "pending" || Date.parse(item.snoozedUntil ?? "") > now.getTime())
+      ? [askKey(item), ...(item.next ? [askKey(item.next)] : [])] : []));
+}
+
+/** The messages whose card is dismissed or snoozed on the Overview right now. */
+export function putAwaySources(tasks: readonly TodoItem[], mailbox: Mailbox, now: Date): Set<string> {
+  const allowed = attentionAllowed(tasks, mailbox, now);
+  return new Set([...decisions(tasks, mailbox, "attention")].flatMap(([id, { meta }]) =>
+    meta.stamp && !allowed(id, meta.stamp) ? [meta.stamp] : []));
+}
+
 /**
  * Which cards are on the Overview. A card whose conversation is already a Follow-up (a draft was started or sent,
- * or the owner tracks it) has moved there and is not listed twice. A card the owner snoozed is hidden until its
+ * or the owner tracks it) has moved there and is not listed twice. One whose every request was put away in
+ * Follow-ups is put away here too. A card the owner snoozed is hidden until its
  * time; one they dismissed is hidden. Either returns when the conversation changes (a new message to answer). A
  * decision about a card the brief no longer holds changes nothing. The same ask that arrived more than once is one
  * card that says how many times it came.
  */
 export function visibleAttention(cards: readonly AttentionItem[], tasks: readonly TodoItem[], mailbox: Mailbox, now: Date): AttentionItem[] {
-  const held = decisions(tasks, mailbox, "attention");
+  const allowed = attentionAllowed(tasks, mailbox, now);
   const followed = followedMessages(tasks, mailbox);
+  const settled = settledAsks(tasks, mailbox, now);
   return foldAttentionRepeats(cards).filter((card) => {
-    // The follow-up is tied to the message the draft was written on, so a newer message to answer is a new card.
-    if (followed.has(card.action.sourceId)) return false;
-    const decision = held.get(card.id);
-    if (!decision || decision.meta.stamp !== cardStamp(card)) return true;
+    const open = (card.obligations ?? []).filter((ask) => ask.status === "open");
+    return !followed.has(card.action.sourceId) && allowed(card.id, cardStamp(card)) &&
+      !(open.length && open.every(({ evidence: [proof] }) => proof && settled.has(askKey({ source: proof.sourceId, quote: proof.quote }))));
+  });
+}
+
+/** A dismissal or snooze governs both Overview and automatic tracking until this message changes. */
+export function attentionAllowed(tasks: readonly TodoItem[], mailbox: Mailbox, now: Date) {
+  const held = decisions(tasks, mailbox, "attention");
+  return (id: string, stamp: string) => {
+    const decision = held.get(id);
+    if (!decision || decision.meta.stamp !== stamp) return true;
     if (decision.meta.state === "dismissed") return decision.task.status !== "deleted";
     if (decision.meta.state === "snoozed") return !(decision.task.status === "pending" && endsAfter(decision.task, now));
     return true;
-  });
+  };
 }
 
 /**

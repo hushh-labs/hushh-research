@@ -153,7 +153,7 @@ export function ShareLaneRow({
           aria-label={
             removing
               ? isSms
-                ? `Stop viewing the Save My Soul share from ${counterpartName}`
+                ? `Stop viewing the SMS share from ${counterpartName}`
                 : `Stop viewing the location share from ${counterpartName}`
               : isSms
                 ? `Stop the SMS share with ${counterpartName}`
@@ -240,14 +240,13 @@ export function ActiveShareComparison({
   }
   return (
     <div ref={containerRef} className="@container" data-testid="one-location-share-comparison" data-share-layout="comparison">
-      <div aria-hidden="true" data-testid="one-location-share-comparison-headings" className={cn(
-        ACTIVE_SHARE_COMPARISON_GRID_CLASSNAME,
-        TYPOGRAPHY_CLASSNAMES.rowDescription,
-        "mb-2 hidden px-[var(--settings-row-px)] text-[color:var(--app-secondary-label)] @min-[46rem]:grid",
-      )}>
-        <span>Person</span><span>Location share</span><span>SMS</span>
-      </div>
       <SettingsGroup separatorInset density="compact">
+        <div aria-hidden="true" data-testid="one-location-share-comparison-headings" className={cn(
+          ACTIVE_SHARE_COMPARISON_GRID_CLASSNAME,
+          "hidden border-b border-[color:var(--app-separator)] px-[var(--settings-row-px)] py-3 ui-text-row-label-compact font-medium text-[color:var(--app-label)] @min-[46rem]:grid",
+        )}>
+          <span>Person</span><span>Location share</span><span>SMS</span>
+        </div>
         {groups.map((group) => {
           const name = recipientName(group.primaryGrant);
           return (

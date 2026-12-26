@@ -9,13 +9,13 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import type { TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 
 const NO_SAVED_TASKS: readonly TodoItem[] = [];
 
@@ -34,14 +34,19 @@ export function ChatGoalDraft({ plan, controls }: {
   };
 }) {
   const approachPickerId = useId();
-  const { approaches, clarification } = plan;
+  const [showQuickEdit, setShowQuickEdit] = useState(false);
+  const { approaches, clarification, stages, goalKind } = plan;
   const disabled = !controls || controls.disabled;
   const onAnswer = controls?.onAnswer;
   const showActions = !clarification && (!approaches || Boolean(controls?.selection));
+  const hasStages = Boolean(stages?.length);
+  const isBuying = goalKind === "buying";
   return (
     <section aria-label={controls ? "Draft goal" : "Earlier goal draft"} className="my-3 max-w-xl space-y-3">
       <div className="min-w-0 space-y-1 break-words">
-        <p className="text-xs font-medium text-muted-foreground">{controls ? "Draft goal" : "Earlier draft"}</p>
+        <p className="text-xs font-medium text-muted-foreground">
+          {controls ? "Review goal before saving" : "Earlier draft"}
+        </p>
         <h3 className="text-base font-semibold">{plan.title}</h3>
         <p className="whitespace-pre-wrap text-sm">{plan.outcome}</p>
         {plan.targetDate && (
@@ -65,11 +70,39 @@ export function ChatGoalDraft({ plan, controls }: {
           ))}
         </div>
       )}
-      {(!approaches || controls?.selection) && Boolean(plan.steps?.length) && (
-        <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
-          {plan.steps?.map(step => <li key={step}>{step}</li>)}
-        </ul>
-      )}
+      {(!approaches || controls?.selection) && hasStages && stages ? (
+        <div aria-label="Goal stages" className="space-y-2.5">
+          {stages.map((stage, stageIndex) => (
+            <div key={`${stage.name}-${stageIndex}`} className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+              <p className="text-xs font-semibold text-foreground/90">
+                {`Stage ${stageIndex + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
+              </p>
+              <ul className="mt-1.5 space-y-1 text-sm">
+                {stage.steps.map((step, stepIndex) => (
+                  <li key={`${step.title}-${stepIndex}`} className="flex items-start justify-between gap-2 break-words">
+                    <span>{step.title}</span>
+                    <span className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {step.owner === "one" ? "One" : "You"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : (!approaches || controls?.selection) && Boolean(plan.steps?.length) ? (
+        <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+          <p className="text-xs font-semibold text-foreground/90">Plan steps</p>
+          <ul aria-label="Proposed tasks" className="mt-1.5 space-y-1.5 text-sm">
+            {plan.steps?.map(step => (
+              <li key={step} className="flex items-start gap-2 break-words">
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                <span>{step}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {clarification && (
         <div className="space-y-2">
           <p className="break-words text-sm font-medium">{clarification.question}</p>
@@ -90,9 +123,53 @@ export function ChatGoalDraft({ plan, controls }: {
       )}
       {controls?.error && <p role="alert" className="text-sm text-muted-foreground">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
-          <Button type="button" variant="none" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
+            {isBuying && onAnswer ? (
+              <Button type="button" variant="plain" disabled={disabled}
+                onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}>
+                Compare prices now
+              </Button>
+            ) : plan.targetDate && onAnswer ? (
+              <>
+                <Button type="button" variant="plain" disabled={disabled}
+                  onClick={() => onAnswer(`Change the target date for ${plan.title}.`)}>
+                  Change time
+                </Button>
+                <Button type="button" variant="plain" disabled={disabled}
+                  onClick={() => onAnswer(`Add a reminder for ${plan.title}.`)}>
+                  Add reminder
+                </Button>
+              </>
+            ) : null}
+            {onAnswer ? (
+              <Button type="button" variant="plain" disabled={disabled}
+                onClick={() => setShowQuickEdit((value) => !value)}>
+                Edit
+              </Button>
+            ) : null}
+            <Button type="button" variant="none" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
+          </div>
+          {showQuickEdit && onAnswer ? (
+            <div role="group" aria-label="Quick edit options" className="flex flex-wrap gap-1.5 pt-1">
+              {(["Date", "Budget", "Steps", "Name"] as const).map((field) => (
+                <Button
+                  key={field}
+                  type="button"
+                  size="compact"
+                  variant="plain"
+                  disabled={disabled}
+                  onClick={() => {
+                    setShowQuickEdit(false);
+                    onAnswer(`Edit the ${field.toLowerCase()} for ${plan.title}.`);
+                  }}
+                >
+                  {field}
+                </Button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ))}
     </section>
@@ -100,12 +177,19 @@ export function ChatGoalDraft({ plan, controls }: {
 }
 
 export function ChatGoalPlanCard({
-  proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
+  draftId, restored = false, answered = false, proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
   actionsDisabled = false, onAnswer, earlierTurn = false,
 }: {
+  /** The goal is saved under this id, so saving this card twice still makes one goal. */
+  draftId: string;
+  /** Read back from an earlier session, where the owner may already have saved it. */
+  restored?: boolean;
+  /** The owner finished with this draft on this device. It shows what came of it, not Save. */
+  answered?: boolean;
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
-  onSettled?: (outcome: ChatPlanningOutcome) => void;
+  /** `found` means an earlier save turned up. Nothing was saved just now. */
+  onSettled?: (outcome: ChatPlanningOutcome, found?: boolean) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
   earlierTurn?: boolean;
@@ -134,20 +218,37 @@ export function ChatGoalPlanCard({
   const [checking, setChecking] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftId] = useState(() => crypto.randomUUID());
+  const [mustCheck] = useState(restored || answered);
+  const [checkingSaved, setCheckingSaved] = useState(mustCheck);
+  const [removed, setRemoved] = useState(false);
+  // A silent token renewal keeps the review. Locking, or another owner, ends it.
   const [admission] = useState(() => ({
     owner: snapshotValidatedAuthSessionOwner(),
-    epoch: snapshotVaultSessionEpoch(),
+    unlock: snapshotVaultUnlockGeneration(),
   }));
   const reviewVersion = useRef(0);
   const inFlight = useRef(false);
   useEffect(() => () => { reviewVersion.current += 1; }, []);
+  // Ask once whether this draft was already saved. Saving again is safe either way.
+  const settledRef = useRef(settle);
+  settledRef.current = settle;
+  const checkedFor = useRef(credentials);
+  useEffect(() => {
+    if (!mustCheck) return;
+    let current = true;
+    GoalsPkmService.findSavedDraft({ ...checkedFor.current, draftId, title: proposal.title }).then(goal => {
+      if (!current) return;
+      if (goal && goal.status !== "deleted") settledRef.current({ kind: "goal", state: "saved", goalId: goal.id }, true);
+      else if (goal || answered) setRemoved(true);
+    }).catch(() => { if (current && answered) setRemoved(true); }).finally(() => { if (current) setCheckingSaved(false); });
+    return () => { current = false; };
+  }, [mustCheck, answered, draftId, proposal.title]);
 
   function currentReview() {
-    const { owner, epoch } = admission;
+    const { owner, unlock } = admission;
     const version = reviewVersion.current;
     return () => reviewVersion.current === version && owner?.userId === credentials.userId &&
-      isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
+      isValidatedAuthSessionOwnerCurrent(owner) && isVaultUnlockGenerationCurrent(unlock);
   }
 
   function close() {
@@ -176,9 +277,9 @@ export function ChatGoalPlanCard({
 
   useBackLayer(ROUTES.HOME, open ? 3 : 0, back);
 
-  function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>) {
+  function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>, found?: boolean) {
     setOutcome(next);
-    onSettled?.(next);
+    onSettled?.(next, found);
   }
 
   async function loadSavedTasks() {
@@ -287,15 +388,15 @@ export function ChatGoalPlanCard({
   const stepCount = basePlan.steps?.length ?? 0;
   const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
-  const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
-  if (earlierTurn && !submitted && !outcome) return <ChatGoalDraft plan={proposal} />;
+  const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || checkingSaved || open);
+  if ((earlierTurn || removed) && !submitted && !outcome) return <ChatGoalDraft plan={proposal} />;
   // A different review can temporarily own the controls. Keep the agent's question in the transcript.
   if (conversational && hidden && clarification && !submitted && !outcome) {
     return <p className="my-2 break-words text-sm">{clarification.question}</p>;
   }
   const visible = !hidden || (conversational && Boolean(submitted));
   return (
-    <div hidden={!visible && !outcome}>
+    <div data-one-type-scale="16-14-12" hidden={!visible && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
         <ChatGoalDraft plan={submitted ?? { ...inlinePlan, approaches, clarification }} controls={{
           selection,
@@ -328,7 +429,7 @@ export function ChatGoalPlanCard({
           onReview={openReview} onDismiss={() => settle({ kind: "goal", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
-        <DialogContent className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
+        <DialogContent data-one-type-scale="16-14-12" className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
           onEscapeKeyDown={event => { event.preventDefault(); back(); }}>
           <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
             <DialogTitle>{draft ? "Review goal plan" : "Choose an approach"}</DialogTitle>
@@ -340,7 +441,7 @@ export function ChatGoalPlanCard({
             <>
               {approaches && chosenApproach ? (
                 <div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-5">
-                  <span className="min-w-0 break-words text-sm font-medium">{chosenApproach.label}</span>
+                  <span data-one-type-role="label" className="min-w-0 break-words text-sm font-medium">{chosenApproach.label}</span>
                   {submitted ? null : <Button type="button" variant="none" size="compact"
                     className="min-h-11 shrink-0" onClick={backToApproaches}>Change approach</Button>}
                 </div>
@@ -363,15 +464,15 @@ export function ChatGoalPlanCard({
                       <RadioGroupItem id={id} value={value}
                         aria-labelledby={id + "-title"} aria-describedby={id + "-tradeoff"} className="mt-0.5" />
                       <span className="min-w-0 space-y-1.5 break-words text-sm">
-                        <span id={id + "-title"} className="block font-medium">{approach.label}</span>
-                        <span id={id + "-tradeoff"} className="block text-muted-foreground">{approach.tradeoff}</span>
-                        <span className="block text-muted-foreground">First step · {approach.steps[0]}</span>
+                        <span id={id + "-title"} data-one-type-role="label" className="block font-medium">{approach.label}</span>
+                        <span id={id + "-tradeoff"} data-one-type-role="caption" className="block text-muted-foreground">{approach.tradeoff}</span>
+                        <span data-one-type-role="caption" className="block text-muted-foreground">First step · {approach.steps[0]}</span>
                       </span>
                     </label>
                   );
                 })}
               </RadioGroup>
-              {matchAvailable ? <p className="text-sm text-muted-foreground">{GOAL_MATCH_DESCRIPTION}</p> : null}
+              {matchAvailable ? <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">{GOAL_MATCH_DESCRIPTION}</p> : null}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="none" onClick={close}>Cancel</Button>
                 <Button type="button" disabled={!chosenApproach} onClick={reviewApproach}>

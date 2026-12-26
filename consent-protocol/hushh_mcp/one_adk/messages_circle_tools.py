@@ -11,9 +11,12 @@ fall back to email or ask for an email address.
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
+import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from typing import Any, Protocol
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -22,9 +25,13 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import always_allowed, approval_note
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.owner_time import owner_zone
+
+logger = logging.getLogger(__name__)
 
 
 class MessagesReadPort(Protocol):
@@ -129,6 +136,29 @@ def _clean_text(value: object, *, limit: int) -> str:
 def _clean_body(value: object, *, limit: int = 2000) -> str:
     raw = str(value or "").strip()
     return "".join(ch for ch in raw if ch.isprintable() or ch in ("\n", "\t"))[:limit].strip()
+
+
+_TIMESTAMP_KEYS = frozenset({"createdAt", "editedAt", "last_message_at"})
+
+
+def _in_owner_time(value: Any, tool_context: ToolContext) -> Any:
+    """Restate UTC timestamps on the owner's clock, so chat names the day their thread shows."""
+    zone = owner_zone(str(tool_context.state.get("hussh:timezone") or "").strip())
+
+    def walk(node: Any, key: str = "") -> Any:
+        if isinstance(node, dict):
+            return {name: walk(child, name) for name, child in node.items()}
+        if isinstance(node, list):
+            return [walk(child) for child in node]
+        if key not in _TIMESTAMP_KEYS or not isinstance(node, str):
+            return node
+        try:
+            moment = datetime.fromisoformat(node)
+        except ValueError:
+            return node
+        return moment.astimezone(zone).isoformat() if moment.tzinfo else node
+
+    return walk(value)
 
 
 def _admit_owner(tool_context: ToolContext) -> tuple[str | None, dict[str, Any] | None]:
@@ -238,7 +268,10 @@ async def list_recent_messages(
     bounded_limit = max(1, min(int(limit or 10), 25))
     try:
         state = await _load_messages_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.list_recent_messages_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "MESSAGES_UNAVAILABLE",
@@ -263,7 +296,7 @@ async def list_recent_messages(
         "channel": "one_direct_message",
         "unread_count": int(state.get("unreadCount") or 0),
         "count": len(summaries),
-        "threads": summaries,
+        "threads": _in_owner_time(summaries, tool_context),
     }
 
 
@@ -286,7 +319,10 @@ async def read_message_thread(
     bounded_limit = max(1, min(int(limit or 15), 25))
     try:
         state = await _load_messages_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.read_message_thread_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "MESSAGES_UNAVAILABLE",
@@ -323,7 +359,7 @@ async def read_message_thread(
         "can_send": bool(matched.get("canSend", True)),
         "unread_count": int(matched.get("unreadCount") or 0),
         "count": len(messages),
-        "messages": messages,
+        "messages": _in_owner_time(messages, tool_context),
     }
 
 
@@ -339,7 +375,10 @@ async def list_circle_messages(
     bounded_limit = max(1, min(int(limit or 15), 25))
     try:
         state = await _load_circle_chat_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.list_circle_messages_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "CIRCLE_CHAT_UNAVAILABLE",
@@ -373,7 +412,7 @@ async def list_circle_messages(
             "unread_count": int(matched.get("unreadCount") or 0),
             "muted": bool(matched.get("muted")),
             "count": len(recent),
-            "messages": recent,
+            "messages": _in_owner_time(recent, tool_context),
             "encryption_note": (
                 "Circle chat messages are end-to-end encrypted on your devices; "
                 "open the Circle thread in One to decrypt message bodies."
@@ -398,8 +437,30 @@ async def list_circle_messages(
         "status": "ok",
         "channel": "one_circle_chat",
         "count": len(overview),
-        "circles": overview,
+        "circles": _in_owner_time(overview, tool_context),
     }
+
+
+def verified_circle_rosters(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Require complete membership evidence before describing or proposing an audience."""
+    circles = state.get("circles")
+    if state.get("rosterIncomplete", False) is not False or not isinstance(circles, list):
+        raise ValueError("roster unavailable")
+    for circle in circles:
+        members = circle.get("members")
+        if (
+            not isinstance(members, list)
+            or not members
+            or circle.get("memberCount", len(members)) != len(members)
+        ):
+            raise ValueError("roster incomplete")
+        for member in members:
+            if member.get("isSelf") is True:
+                continue
+            name = member.get("displayName")
+            if not isinstance(name, str) or not name.strip() or name.strip() == "Circle member":
+                raise ValueError("member unavailable")
+    return circles
 
 
 async def list_circle_members(
@@ -411,31 +472,59 @@ async def list_circle_members(
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
     try:
-        state = await _load_circle_chat_state(owner)
-    except Exception:  # noqa: BLE001
+        all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.list_circle_members_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "CIRCLE_ROSTER_UNAVAILABLE",
             "message": "Your circle member roster is temporarily unavailable right now.",
         }
-    all_circles = [c for c in (state.get("circles") or []) if isinstance(c, dict)]
     clean_name = _clean_text(circle_name, limit=80)
 
     def _format_circle(circle: dict[str, Any]) -> dict[str, Any]:
         members = [m for m in (circle.get("members") or []) if isinstance(m, dict)]
-        member_names = [str(m.get("displayName") or "Circle member") for m in members]
-        other_member_names = [
-            str(m.get("displayName") or "Circle member")
-            for m in members
-            if not bool(m.get("isSelf"))
-        ]
+        name_counts: dict[str, int] = {}
+        for m in members:
+            key = str(m.get("displayName") or "Circle member").strip().casefold()
+            name_counts[key] = name_counts.get(key, 0) + 1
+        seen_non_self: dict[str, int] = {}
+        member_names: list[str] = []
+        member_labels: list[str] = []
+        other_member_names: list[str] = []
+        for m in members:
+            raw_name = str(m.get("displayName") or "Circle member").strip() or "Circle member"
+            key = raw_name.casefold()
+            member_names.append(raw_name)
+            if bool(m.get("isSelf")):
+                member_labels.append(f"{raw_name} (You)")
+            else:
+                if name_counts.get(key, 0) > 1:
+                    seen_non_self[key] = seen_non_self.get(key, 0) + 1
+                    labeled = (
+                        f"{raw_name} (Account {seen_non_self[key]})"
+                        if seen_non_self[key] > 1
+                        else raw_name
+                    )
+                else:
+                    labeled = raw_name
+                member_labels.append(labeled)
+                other_member_names.append(labeled)
+        total_count = max(int(circle.get("memberCount") or 0), len(members))
         return {
             "circle_id": circle.get("circleId"),
             "circle_name": circle.get("name"),
             "kind": circle.get("kind"),
             "role": circle.get("role"),
-            "member_count": max(int(circle.get("memberCount") or 0), len(members)),
+            "member_count": total_count,
+            "total_member_count": total_count,
+            "other_member_count": len(other_member_names),
+            "has_other_members": len(other_member_names) > 0,
+            "shareable_for_location": len(other_member_names) > 0,
             "member_names": member_names,
+            "member_labels": member_labels,
             "other_member_names": other_member_names,
             "members": [
                 {
@@ -477,6 +566,36 @@ async def list_circle_members(
     }
 
 
+def _circle_recipient_matches(
+    state: dict[str, Any], needle: str, *, partial: bool
+) -> dict[str, tuple[str, bool]]:
+    """Compare distinct people, never treating a missing identity as a non-match."""
+    matches: dict[str, tuple[str, bool]] = {}
+    for circle in verified_circle_rosters(state):
+        for member in circle["members"]:
+            if member.get("isSelf") is True:
+                continue
+            name = member["displayName"]
+            normalized = name.strip().lower()
+            if normalized == needle or (partial and needle in normalized):
+                ref = member.get("personRef")
+                if not isinstance(ref, str) or not ref.strip():
+                    raise ValueError("member unavailable")
+                relationship = member.get("relationship")
+                member_can_send = (
+                    True
+                    if relationship is None
+                    else str(relationship).strip().lower() == "connected"
+                )
+                clean_ref = ref.strip()
+                existing = matches.get(clean_ref)
+                matches[clean_ref] = (
+                    name.strip(),
+                    member_can_send if existing is None else (existing[1] or member_can_send),
+                )
+    return matches
+
+
 async def propose_send_message(
     recipient_name: str,
     body: str,
@@ -486,7 +605,7 @@ async def propose_send_message(
     """Stage a confirmation-gated One Direct Message proposal without sending or using email.
 
     Always routes through One Direct Messages (never falls back to Gmail or asks for an
-    email address). Nothing is sent until the owner explicitly taps Confirm.
+    email address). Nothing is sent until the owner approves it.
     """
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
@@ -515,34 +634,77 @@ async def propose_send_message(
         msg_state = await _load_messages_state(owner)
         conversations = [c for c in (msg_state.get("conversations") or []) if isinstance(c, dict)]
         lookup_key = clean_thread or clean_recipient
-        matched, _ = _match_conversation(conversations, lookup_key)
+        matched, candidates = _match_conversation(conversations, lookup_key)
+        if matched is None and candidates:
+            return {
+                "status": "ambiguous",
+                "code": "MESSAGE_RECIPIENT_AMBIGUOUS",
+                "sent": False,
+                "message": "More than one person matches. Please specify the recipient.",
+            }
+        # _match_conversation also supports fuzzy read searches. Only an
+        # actual identifier may bypass name disambiguation for a write.
+        if (
+            clean_thread
+            and matched
+            and clean_thread not in (matched.get("conversationId"), matched.get("peerPersonRef"))
+        ):
+            matched = None
         if matched is not None:
             resolved_thread_id = str(matched.get("conversationId") or "") or resolved_thread_id
             resolved_person_ref = matched.get("peerPersonRef")
+            if not isinstance(resolved_person_ref, str) or not resolved_person_ref.strip():
+                raise ValueError("recipient unavailable")
             resolved_name = str(matched.get("peerDisplayName") or resolved_name)
             can_send = bool(matched.get("canSend", True))
-    except Exception:  # noqa: BLE001 - best-effort recipient resolution
-        pass
+    except Exception as exc:  # noqa: BLE001 - don't guess when the owner feed is unavailable
+        logger.warning(
+            "messages_circle_tools.propose_send_message_feed_failed error=%s", type(exc).__name__
+        )
+        return {
+            "status": "unavailable",
+            "code": "MESSAGES_UNAVAILABLE",
+            "sent": False,
+            "message": "Messages are temporarily unavailable. Please try again.",
+        }
 
-    if not resolved_person_ref and clean_recipient:
+    if clean_recipient and not clean_thread:
         try:
             circle_state = await _load_circle_chat_state(owner)
             needle = clean_recipient.lower()
-            for circle in circle_state.get("circles") or []:
-                if not isinstance(circle, dict):
-                    continue
-                for member in circle.get("members") or []:
-                    if not isinstance(member, dict) or member.get("isSelf"):
-                        continue
-                    mname = str(member.get("displayName") or "").strip()
-                    if mname.lower() == needle or needle in mname.lower():
-                        resolved_person_ref = member.get("personRef")
-                        resolved_name = mname
-                        break
-                if resolved_person_ref:
-                    break
-        except Exception:  # noqa: BLE001
-            pass
+            matches = _circle_recipient_matches(
+                circle_state, needle, partial=resolved_name.lower() != needle
+            )
+            if resolved_person_ref:
+                matches[resolved_person_ref] = (resolved_name, can_send)
+            if len(matches) > 1:
+                return {
+                    "status": "ambiguous",
+                    "code": "MESSAGE_RECIPIENT_AMBIGUOUS",
+                    "sent": False,
+                    "message": "More than one person matches. Please specify the recipient.",
+                }
+            if not resolved_person_ref and matches:
+                resolved_person_ref, (resolved_name, can_send) = next(iter(matches.items()))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "messages_circle_tools.propose_send_message_circle_lookup_failed error=%s",
+                type(exc).__name__,
+            )
+            return {
+                "status": "unavailable",
+                "code": "MESSAGES_UNAVAILABLE",
+                "sent": False,
+                "message": "I couldn't verify the recipient. Please choose a connected conversation.",
+            }
+
+    if not resolved_person_ref:
+        return {
+            "status": "not_found",
+            "code": "MESSAGE_RECIPIENT_NOT_FOUND",
+            "sent": False,
+            "message": "I couldn't identify that person. Please choose a connected recipient.",
+        }
 
     if not can_send:
         return {
@@ -564,11 +726,17 @@ async def propose_send_message(
             "actionId": "messages.send_direct",
             "type": "messages.send_confirm",
             "proposalId": proposal_id,
+            "clientMessageId": str(uuid.uuid4()),
             "channel": "one_direct_message",
             "conversationId": resolved_thread_id,
             "recipientPersonRef": resolved_person_ref,
             "recipientName": resolved_name,
             "body": clean_body,
+            **(
+                {"alwaysAllowed": True}
+                if always_allowed(tool_context, "messages.send_direct")
+                else {}
+            ),
             "needsConfirmation": True,
             "confirmLabel": "Send message",
         },
@@ -590,7 +758,7 @@ async def propose_send_message(
         "directive": directive,
         "message": (
             f"Ready to send your One direct message to {resolved_name}. "
-            "Review and tap Send message to confirm; nothing has been sent yet."
+            f"{approval_note('messages.send_direct', 'Send message')} Nothing has been sent yet."
         ),
     }
 
@@ -619,13 +787,8 @@ async def propose_send_circle_message(
             "message": "Provide the message text you want to post to the circle.",
         }
 
-    resolved_circle_id: str | None = None
-    resolved_circle_name = clean_circle
-    member_count = 0
-    member_names: list[str] = []
     try:
-        circle_state = await _load_circle_chat_state(owner)
-        all_circles = [c for c in (circle_state.get("circles") or []) if isinstance(c, dict)]
+        all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
         matched, candidates = _match_circle(all_circles, clean_circle)
         if matched is None:
             if len(candidates) > 1:
@@ -636,25 +799,43 @@ async def propose_send_circle_message(
                     "sent": False,
                     "message": "Multiple circles match that name. Choose the exact circle before sending.",
                 }
-            if all_circles:
-                return {
-                    "status": "not_found",
-                    "code": "CIRCLE_NOT_FOUND",
-                    "available_circles": [str(c.get("name") or "") for c in all_circles],
-                    "sent": False,
-                    "message": f"No circle named '{clean_circle}' was found.",
-                }
-        else:
-            resolved_circle_id = str(matched.get("circleId") or "") or None
-            resolved_circle_name = str(matched.get("name") or clean_circle)
-            member_count = int(matched.get("memberCount") or 0)
-            member_names = [
-                str(m.get("displayName") or "Circle member")
-                for m in (matched.get("members") or [])
-                if isinstance(m, dict) and not m.get("isSelf")
-            ]
-    except Exception:  # noqa: BLE001 - still stage reviewable proposal if roster read fails
-        pass
+            return {
+                "status": "not_found",
+                "code": "CIRCLE_NOT_FOUND",
+                "available_circles": [str(c.get("name") or "") for c in all_circles],
+                "sent": False,
+                "message": f"No circle named '{clean_circle}' was found.",
+            }
+        resolved_circle_id = matched.get("circleId")
+        resolved_circle_name = matched["name"]
+        member_count = len(matched["members"])
+        member_names = [m["displayName"] for m in matched["members"] if not m.get("isSelf")]
+        if not isinstance(resolved_circle_id, str) or not resolved_circle_id.strip():
+            raise ValueError("circle audience unavailable")
+        if not member_names:
+            return {
+                "status": "unavailable",
+                "code": "CIRCLE_EMPTY",
+                "circle_id": resolved_circle_id,
+                "circle_name": resolved_circle_name,
+                "member_count": member_count,
+                "sent": False,
+                "add_members_url": "/one/connect?tab=circles",
+                "message": (
+                    f"{resolved_circle_name} doesn't have any other members yet, so no message was sent. "
+                    "Add members to this circle in Circles (/one/connect?tab=circles) first, then try again."
+                ),
+            }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.propose_send_circle_message_failed error=%s", type(exc).__name__
+        )
+        return {
+            "status": "unavailable",
+            "code": "CIRCLE_ROSTER_UNAVAILABLE",
+            "sent": False,
+            "message": "I couldn't verify who is in that circle. Please try again.",
+        }
 
     proposal_id = f"circle_send_{secrets.token_hex(10)}"
     directive = {
@@ -689,7 +870,8 @@ async def propose_send_circle_message(
         "directive": directive,
         "message": (
             f"Ready to post your message to the {resolved_circle_name} circle. "
-            "Review and confirm before sending; nothing has been posted yet."
+            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}')} "
+            "Nothing has been posted yet."
         ),
     }
 

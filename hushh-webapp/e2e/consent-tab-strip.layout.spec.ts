@@ -28,7 +28,7 @@ test.beforeAll(async () => {
     }],
     resolve: { alias: [
       { find: "next/navigation", replacement: path.join(root, "e2e/fixtures/consent-tab-navigation.ts") },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
@@ -55,8 +55,8 @@ test.beforeAll(async () => {
 
 test.afterAll(() => { if (outDir) fs.rmSync(outDir, { recursive: true, force: true }); });
 
-for (const width of [320, 350, 360, 390, 400, 430, 768, 1440])
-  test(`the mounted Consent tabs keep complete 15px labels at ${width}px`, async ({ page }) => {
+for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
+  test(`the mounted Consent tabs keep complete labels and 44px targets at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await page.route("http://localhost/consent-tab-strip", (route) => route.fulfill({
       contentType: "text/html",
@@ -66,8 +66,8 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440])
     await page.addScriptTag({ content: script });
     await awaitProductFont(page);
     const tabs = page.getByRole("tab");
-    await expect(tabs).toHaveCount(4);
-    await expect(tabs).toHaveText(["Requests", "Active", "History", "Connections"]);
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs).toHaveText(["Requests", "Shared", "History"]);
     const geometry = await tabs.evaluateAll((nodes) => nodes.map((node) => {
       const label = node.querySelector('[data-ui-role="agent-tab-label"]')!;
       const box = node.getBoundingClientRect();
@@ -77,17 +77,19 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440])
         weight: style.fontWeight, clipped: text.left < box.left - 1 || text.right > box.right + 1,
         height: box.height, selected: node.getAttribute("aria-selected") };
     }));
-    expect(geometry.map((item) => item.label)).toEqual(["Requests", "Active", "History", "Connections"]);
+    expect(geometry.map((item) => item.label)).toEqual(["Requests", "Shared", "History"]);
     for (const item of geometry) {
-      expect([item.size, item.line, item.weight]).toEqual(["15px", "20px", "550"]);
+      expect([item.size, item.line, item.weight]).toEqual(width >= 640
+        ? ["14px", "20px", "600"]
+        : ["15px", "20px", "550"]);
       expect(item.clipped, item.label!).toBe(false);
       expect(item.height).toBeGreaterThanOrEqual(44);
     }
-    await tabs.nth(3).focus();
+    await tabs.nth(2).focus();
     await page.keyboard.press("Home");
     await expect(tabs.nth(0)).toBeFocused();
     await page.keyboard.press("End");
-    await expect(tabs.nth(3)).toBeFocused();
-    await expect(page.getByTestId("selected-consent-tab")).toHaveText("connections");
+    await expect(tabs.nth(2)).toBeFocused();
+    await expect(page.getByTestId("selected-consent-tab")).toHaveText("history");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   });

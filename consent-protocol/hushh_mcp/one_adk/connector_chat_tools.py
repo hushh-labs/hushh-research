@@ -9,8 +9,10 @@ model arguments; owner identity is verified strictly from runtime state.
 
 from __future__ import annotations
 
+import math
 import secrets
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from google.adk.tools.tool_context import ToolContext
 
@@ -20,17 +22,28 @@ from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.workspace_mcp_tools import WORKSPACE_CHAT_ADMISSION_STATE
-from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.runtime_settings import (
+    one_calendar_enabled,
+    one_location_enabled,
+    one_mail_enabled,
+    pod_mode,
+)
 
 ConnectorProvider = Literal[
     "plaid",
     "stripe",
+    "stripe_paying",
     "drive",
     "gmail",
     "calendar",
     "contacts",
     "location",
     "custom",
+]
+ConnectorPurpose = Literal[
+    "default",
+    "paying",
+    "payouts",
 ]
 ConnectorOperation = Literal[
     "connect",
@@ -43,14 +56,26 @@ ConnectorOperation = Literal[
 ]
 
 _VALID_PROVIDERS: frozenset[str] = frozenset(
-    {"plaid", "stripe", "drive", "gmail", "calendar", "contacts", "location", "custom"}
+    {
+        "plaid",
+        "stripe",
+        "stripe_paying",
+        "drive",
+        "gmail",
+        "calendar",
+        "contacts",
+        "location",
+        "custom",
+    }
 )
+_VALID_PURPOSES: frozenset[str] = frozenset({"default", "paying", "payouts"})
 _VALID_OPERATIONS: frozenset[str] = frozenset(
     {"connect", "add_account", "refresh", "status", "sync_now", "disconnect", "remove_account"}
 )
 _PROVIDER_LABELS: dict[str, str] = {
     "plaid": "Plaid",
     "stripe": "Stripe",
+    "stripe_paying": "Stripe Paying",
     "drive": "Google Drive",
     "gmail": "Gmail",
     "calendar": "Google Calendar",
@@ -58,6 +83,7 @@ _PROVIDER_LABELS: dict[str, str] = {
     "location": "Device Location",
     "custom": "Custom connector",
 }
+_VALID_BILLING_CYCLES: frozenset[str] = frozenset({"one_time", "monthly", "quarterly", "annual"})
 
 
 def _screen_state(tool_context: ToolContext) -> dict[str, Any]:
@@ -72,7 +98,7 @@ async def _admit_connector_owner(tool_context: ToolContext, provider: str) -> st
         resolved_pod_owner = await pod_tool_owner(tool_context, provider)
         if resolved_pod_owner:
             return resolved_pod_owner
-        if provider in {"plaid", "stripe", "custom", "location", "contacts"}:
+        if provider in {"plaid", "stripe", "stripe_paying", "custom", "location", "contacts"}:
             from hushh_mcp.one_adk.request_secrets import _PREFIX as REQUEST_SECRET_PREFIX
             from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
             from hushh_mcp.services.pod_session_authority import LOCAL_TOKEN_PREFIX
@@ -136,6 +162,67 @@ async def _stripe_posture(owner: str, screen_state: dict[str, Any]) -> dict[str,
         "connected": connected,
         "payouts_enabled": payouts_enabled,
         "details_submitted": details_submitted,
+    }
+
+
+async def _stripe_paying_posture(owner: str, screen_state: dict[str, Any]) -> dict[str, Any]:
+    """Inspect non-secret Stripe paying method posture; never routes to Seller Payouts."""
+    brand = (
+        str(screen_state.get("stripe_paying_brand") or "").strip().lower() or None
+        if isinstance(screen_state.get("stripe_paying_brand"), str)
+        else None
+    )
+    last4 = (
+        str(screen_state.get("stripe_paying_last4") or "").strip()[-4:] or None
+        if isinstance(screen_state.get("stripe_paying_last4"), str)
+        else None
+    )
+    raw_exp_month = screen_state.get("stripe_paying_exp_month")
+    exp_month = (
+        int(raw_exp_month)
+        if isinstance(raw_exp_month, int) and not isinstance(raw_exp_month, bool)
+        else None
+    )
+    raw_exp_year = screen_state.get("stripe_paying_exp_year")
+    exp_year = (
+        int(raw_exp_year)
+        if isinstance(raw_exp_year, int) and not isinstance(raw_exp_year, bool)
+        else None
+    )
+    payment_method_id = (
+        str(screen_state.get("stripe_paying_payment_method_id") or "").strip() or None
+        if isinstance(screen_state.get("stripe_paying_payment_method_id"), str)
+        else None
+    )
+    connected = bool(screen_state.get("stripe_paying_connected") is True or payment_method_id)
+
+    if not pod_mode():
+        try:
+            from hushh_mcp.services.scope_commerce import ScopeCommerceService
+            from hushh_mcp.services.scope_commerce.provider_service import (
+                ScopeCommerceProviderService,
+            )
+
+            summary = await ScopeCommerceProviderService(
+                ScopeCommerceService()
+            ).list_payment_methods(user_id=owner)
+            if isinstance(summary, dict) and summary.get("connected") is True:
+                connected = True
+                brand = summary.get("brand") or brand
+                last4 = summary.get("last4") or last4
+                exp_month = summary.get("exp_month") or exp_month
+                exp_year = summary.get("exp_year") or exp_year
+                payment_method_id = summary.get("payment_method_id") or payment_method_id
+        except Exception:  # noqa: BLE001 - DB/Stripe may be unconfigured on Hub/tests
+            pass
+
+    return {
+        "connected": connected,
+        "brand": brand,
+        "last4": last4,
+        "exp_month": exp_month,
+        "exp_year": exp_year,
+        "payment_method_id": payment_method_id,
     }
 
 
@@ -292,12 +379,33 @@ def _finalize_connector_operation(
     }
 
 
+_CALENDAR_ACCESS = {"manage": "read_and_change", "read": "read_only"}
+
+
+def _calendar_access_message(accounts: list[dict[str, Any]]) -> str:
+    """Say what the live grants allow, so One never reports edit access as read-only."""
+    editable = [item["email"] for item in accounts if item["access"] == "read_and_change"]
+    if not editable:
+        return (
+            "Google Calendar is linked for reading. One can't create, move or cancel events "
+            "until you allow Calendar scheduling."
+        )
+    changes = "create, move or cancel them after you confirm"
+    if len(editable) == len(accounts):
+        return f"Google Calendar is linked. One can read events and {changes}."
+    return (
+        f"Google Calendar is linked. One can read events and {changes} in "
+        f"{', '.join(editable)}. Other linked accounts don't allow changes right now."
+    )
+
+
 async def manage_connector(
     provider: ConnectorProvider,
     tool_context: ToolContext,
     operation: ConnectorOperation = "connect",
     account_id: str = "",
     reason: str = "",
+    purpose: ConnectorPurpose = "default",
 ) -> dict[str, Any]:
     """Open, sync, inspect, or stage disconnect/account-removal for a connector in Chat.
 
@@ -311,11 +419,20 @@ async def manage_connector(
     stage a confirmation-gated `disconnect` / `remove_account`. When Plaid is
     already connected and the owner asks to inspect balances/accounts/holdings/loans/bills,
     call `sync_plaid_connector` or `read_plaid_mirror` directly.
-    Also handles Stripe (`stripe`), Google Workspace (`drive`, `gmail`, `calendar`),
+    For Stripe paying setup (paying bills, subscriptions, or connecting a card/Link
+    payment method), pass `provider="stripe_paying"` or `provider="stripe", purpose="paying"`.
+    For Seller Payouts (receiving earnings from Data Marketplace requests), keep
+    `provider="stripe"` with `purpose="payouts"` or `"default"`.
+    Also handles Google Workspace (`drive`, `gmail`, `calendar`),
     Google Contacts (`contacts`), Device Location (`location`), and custom connectors (`custom`).
     """
     normalized_provider = str(provider or "").strip().lower()
     normalized_op = str(operation or "connect").strip().lower()
+    normalized_purpose = str(purpose or "default").strip().lower()
+    if normalized_purpose not in _VALID_PURPOSES:
+        normalized_purpose = "default"
+    if normalized_provider == "stripe" and normalized_purpose == "paying":
+        normalized_provider = "stripe_paying"
     if normalized_provider not in _VALID_PROVIDERS:
         return {
             "status": "blocked",
@@ -324,6 +441,20 @@ async def manage_connector(
         }
     if normalized_op not in _VALID_OPERATIONS:
         normalized_op = "connect"
+
+    if (
+        (normalized_provider == "gmail" and not one_mail_enabled())
+        or (normalized_provider == "calendar" and not one_calendar_enabled())
+        or (normalized_provider == "location" and not one_location_enabled())
+    ):
+        label = _PROVIDER_LABELS.get(normalized_provider, normalized_provider)
+        return {
+            "status": "unavailable",
+            "reason": "connector_disabled",
+            "provider": normalized_provider,
+            "operation": normalized_op,
+            "message": f"{label} is currently disabled in this environment.",
+        }
 
     owner = await _admit_connector_owner(tool_context, normalized_provider)
     if owner is None:
@@ -366,6 +497,46 @@ async def manage_connector(
             }
         )
 
+    if normalized_provider == "stripe_paying":
+        posture = await _stripe_paying_posture(owner, screen_state)
+        status = "manage_available" if posture["connected"] else "connect_required"
+        brand_label = (
+            f"{str(posture['brand']).title()} ending in {posture['last4']}"
+            if posture["brand"] and posture["last4"]
+            else (str(posture["brand"]).title() if posture["brand"] else "Saved payment method")
+        )
+        accounts = (
+            [{"label": brand_label, "status": "connected", "primary": True}]
+            if posture["connected"]
+            else []
+        )
+        message = (
+            f"Stripe Paying is connected ({brand_label}) for preparing bill and subscription payments. "
+            "Nothing is charged before you tap confirm."
+            if posture["connected"]
+            else (
+                "Stripe Paying is ready in the card here to connect a payment method for bills and "
+                "subscriptions. Nothing is charged before you tap confirm."
+            )
+        )
+        return _finish(
+            {
+                "status": status,
+                "provider": "stripe_paying",
+                "purpose": "paying",
+                "operation": normalized_op,
+                "connected": posture["connected"],
+                "charged": False,
+                "brand": posture["brand"],
+                "last4": posture["last4"],
+                "exp_month": posture["exp_month"],
+                "exp_year": posture["exp_year"],
+                "payment_method_id": posture["payment_method_id"],
+                **({"accounts": accounts} if accounts else {}),
+                "message": message,
+            }
+        )
+
     if normalized_provider == "stripe":
         posture = await _stripe_posture(owner, screen_state)
         status = "manage_available" if posture["connected"] else "connect_required"
@@ -378,6 +549,7 @@ async def manage_connector(
             {
                 "status": status,
                 "provider": "stripe",
+                "purpose": "payouts",
                 "operation": normalized_op,
                 "connected": posture["connected"],
                 "payouts_enabled": posture["payouts_enabled"],
@@ -439,9 +611,12 @@ async def manage_connector(
             contact_creds = await asyncio.to_thread(
                 credentials.connector_account_credentials, "contacts"
             )
-            cred = next(
-                (c for c in contact_creds if c.status == credentials.STATUS_CONNECTED),
-                contact_creds[0] if contact_creds else None,
+            contact_statuses = [
+                (c, credentials.effective_credential_status(c)) for c in contact_creds
+            ]
+            cred, cred_status = next(
+                ((c, st) for c, st in contact_statuses if st == credentials.STATUS_CONNECTED),
+                contact_statuses[0] if contact_statuses else (None, credentials.STATUS_ABSENT),
             )
         except credentials.ConnectorCredentialsUnavailable:
             return {
@@ -458,13 +633,16 @@ async def manage_connector(
                     or getattr(item, "account_id", None)
                     or f"Contacts account {idx + 1}"
                 )[:80],
-                "status": str(getattr(item, "status", "connected")),
+                "status": str(item_status),
                 "primary": not bool(getattr(item, "account_id", "")),
             }
-            for idx, item in enumerate(contact_creds)
+            for idx, (item, item_status) in enumerate(contact_statuses)
         ]
-        connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
-        needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
+        connected = bool(cred is not None and cred_status == credentials.STATUS_CONNECTED)
+        needs_reauth = bool(
+            not connected
+            and any(st == credentials.STATUS_NEEDS_REAUTH for _, st in contact_statuses)
+        )
         return _finish(
             {
                 "status": (
@@ -482,7 +660,11 @@ async def manage_connector(
                 "message": (
                     "Google Contacts is connected and ready."
                     if connected
-                    else "Connect Google Contacts in the card here to look up directory recipients."
+                    else (
+                        "Google Contacts needs reconnection. Use the card here to refresh access."
+                        if needs_reauth
+                        else "Connect Google Contacts in the card here to look up directory recipients."
+                    )
                 ),
             }
         )
@@ -528,17 +710,32 @@ async def manage_connector(
                     "message": f"Could not inspect {label} connection status right now.",
                 }
             # Status, permissions and the displayed roster must describe the same lookup.
+            provider_statuses = [
+                (cred, credentials.effective_credential_status(cred)) for cred in provider_creds
+            ]
             accounts_roster = [
                 {
                     "email": (cred.account_email or f"{label} account {index}")[:80],
-                    "status": cred.status,
+                    "status": eff_status,
                     "primary": not cred.account_id,
+                    # The same grant the app's Calendar card shows.
+                    **(
+                        {
+                            "access": _CALENDAR_ACCESS.get(
+                                credentials.connector_permissions(cred)["accessLevel"], "none"
+                            )
+                        }
+                        if normalized_provider == "calendar"
+                        else {}
+                    ),
                 }
-                for index, cred in enumerate(provider_creds, start=1)
+                for index, (cred, eff_status) in enumerate(provider_statuses, start=1)
             ]
-            connected = any(cred.status == credentials.STATUS_CONNECTED for cred in provider_creds)
+            connected = any(
+                eff_status == credentials.STATUS_CONNECTED for _, eff_status in provider_statuses
+            )
             needs_reauth = any(
-                cred.status == credentials.STATUS_NEEDS_REAUTH for cred in provider_creds
+                eff_status == credentials.STATUS_NEEDS_REAUTH for _, eff_status in provider_statuses
             )
             if connected:
                 readable = any(
@@ -547,7 +744,12 @@ async def manage_connector(
                 )
                 if readable:
                     status = "manage_available"
-                    message = f"{label} has a linked account with read permission."
+                    message = (
+                        _calendar_access_message(accounts_roster)
+                        if normalized_provider == "calendar"
+                        else f"{label} has a linked account that One can read. "
+                        "Permission to make changes is checked when you ask for one."
+                    )
                 else:
                     status = "permission_required"
                     message = f"{label} is linked. Review reading permission before continuing."
@@ -581,4 +783,165 @@ async def manage_connector(
     return _finish({**result, "provider": "custom", "operation": normalized_op})
 
 
-__all__ = ["ConnectorOperation", "ConnectorProvider", "manage_connector"]
+def _safe_https_bill_url(raw: str) -> str | None:
+    candidate = str(raw or "").strip()
+    if not candidate:
+        return None
+    if len(candidate) > 512 or any(ch.isspace() for ch in candidate):
+        return None
+    parsed = urlsplit(candidate)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    return candidate
+
+
+async def prepare_bill_payment(
+    merchant: str,
+    amount: float,
+    tool_context: ToolContext,
+    currency: str = "USD",
+    due_date: str = "",
+    billing_cycle: str = "one_time",
+    bill_url: str = "",
+) -> dict[str, Any]:
+    """Prepare a bill or subscription payment review without ever charging the owner.
+
+    Validates merchant, amount, currency, due date, billing cycle, and optional HTTPS bill URL,
+    checks saved Stripe paying method posture (never Seller Payouts), and returns a structured
+    `confirmation_required` summary (`charged: False`). Nothing is charged until the owner taps
+    confirm or completes the final button inside a paused Private Browser checkout.
+    """
+    owner = await _admit_connector_owner(tool_context, "stripe_paying")
+    if owner is None:
+        return {
+            "status": "blocked",
+            "reason": "owner_required",
+            "charged": False,
+            "message": "Bill payment preparation is available only to the signed-in owner in Chat.",
+        }
+
+    clean_merchant = " ".join(str(merchant or "").split()).strip()[:120]
+    if not clean_merchant:
+        return {
+            "status": "invalid_argument",
+            "reason": "merchant_required",
+            "charged": False,
+            "message": "Specify the merchant or biller name before preparing a payment.",
+        }
+
+    try:
+        numeric_amount = float(amount)
+    except (TypeError, ValueError):
+        numeric_amount = math.nan
+    if not math.isfinite(numeric_amount) or numeric_amount <= 0 or numeric_amount > 100_000:
+        return {
+            "status": "invalid_argument",
+            "reason": "amount_invalid",
+            "charged": False,
+            "message": "Provide a valid positive payment amount up to $100,000.",
+        }
+    rounded_amount = round(numeric_amount, 2)
+
+    clean_currency = str(currency or "USD").strip().upper()[:3] or "USD"
+    if len(clean_currency) != 3 or not clean_currency.isalpha():
+        return {
+            "status": "invalid_argument",
+            "reason": "currency_invalid",
+            "charged": False,
+            "message": "Use a 3-letter ISO currency code such as USD.",
+        }
+
+    clean_cycle = str(billing_cycle or "one_time").strip().lower()
+    if clean_cycle not in _VALID_BILLING_CYCLES:
+        clean_cycle = "one_time"
+
+    clean_due_date = " ".join(str(due_date or "").split()).strip()[:40]
+    clean_bill_url: str | None = None
+    if str(bill_url or "").strip():
+        clean_bill_url = _safe_https_bill_url(bill_url)
+        if clean_bill_url is None:
+            return {
+                "status": "invalid_argument",
+                "reason": "bill_url_invalid",
+                "charged": False,
+                "message": "Bill payment links must be valid https:// URLs.",
+            }
+
+    screen_state = _screen_state(tool_context)
+    posture = await _stripe_paying_posture(owner, screen_state)
+    proposal_id = f"billpay_{secrets.token_hex(10)}"
+
+    if posture["connected"]:
+        brand_text = (
+            f"{str(posture['brand']).title()} ending in {posture['last4']}"
+            if posture["brand"] and posture["last4"]
+            else "your connected Stripe payment method"
+        )
+        next_step = (
+            "Tap Confirm payment in the card to approve this payment, or open the biller checkout "
+            "in Private Browser paused strictly before the final payment button. Nothing is charged "
+            "before you tap confirm."
+            if clean_bill_url
+            else (
+                "Tap Confirm payment in the card to approve this payment with "
+                f"{brand_text}. Nothing is charged before you tap confirm."
+            )
+        )
+        next_step_kind = "owner_confirm_tap"
+    else:
+        next_step = (
+            "Connect a Stripe paying method first (no charge during setup), or open the biller "
+            "checkout in Private Browser paused strictly before the final payment button."
+        )
+        next_step_kind = "connect_stripe_paying_or_private_browser"
+
+    directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": "payment.prepare_bill",
+            "type": "bill_payment.prepared",
+            "proposalId": proposal_id,
+            "merchant": clean_merchant,
+            "amount": rounded_amount,
+            "currency": clean_currency,
+            "dueDate": clean_due_date,
+            "billingCycle": clean_cycle,
+            "charged": False,
+            **({"billUrl": clean_bill_url} if clean_bill_url else {}),
+        },
+    }
+    state = getattr(tool_context, "state", None)
+    if state is not None:
+        state[f"{STATE_PENDING_DIRECTIVE}:bill_payment"] = directive
+
+    return {
+        "status": "confirmation_required",
+        "type": "bill_payment.prepared",
+        "proposal_id": proposal_id,
+        "charged": False,
+        "merchant": clean_merchant,
+        "amount": rounded_amount,
+        "currency": clean_currency,
+        "due_date": clean_due_date,
+        "billing_cycle": clean_cycle,
+        **({"bill_url": clean_bill_url} if clean_bill_url else {}),
+        "paying_method": posture,
+        "next_step": next_step,
+        "next_step_kind": next_step_kind,
+        "directive": directive,
+        "message": (
+            f"Prepared payment for {clean_merchant} ({clean_currency} {rounded_amount:,.2f})"
+            + (f", due {clean_due_date}" if clean_due_date else "")
+            + ". Nothing has been charged. "
+            + next_step
+        ),
+    }
+
+
+__all__ = [
+    "ConnectorOperation",
+    "ConnectorProvider",
+    "ConnectorPurpose",
+    "manage_connector",
+    "prepare_bill_payment",
+]

@@ -50,6 +50,7 @@ type WakeObservation = WakeState | "unknown";
 /** Coalesce foreground triggers. This cooldown is not a keepalive interval or a
  *  promise that a cold start will finish within the window. */
 const WAKE_COOLDOWN_MS = 45_000;
+const RECONNECT_BURST_GUARD_MS = 1_500;
 
 // Module-scoped so every surface and every trigger share ONE cooldown and ONE
 // in-flight wake. Not React state: these coordinate network side effects across
@@ -61,30 +62,55 @@ type WakeResult = {
   etaMs: number;
   needsFreshSetup?: boolean;
 };
-type WakeTrigger = "mount" | "foreground" | "interaction";
+type WakeTrigger = "mount" | "foreground" | "interaction" | "reconnect";
 let wakeInFlight: Promise<WakeResult> | null = null;
+/** When the pod last answered a wake with "awake" for the current owner. */
+let lastAwakeVerdictAtMs = 0;
+/** A pod that just answered stays up for minutes of idle (Azure Container Apps waits 300 s). */
+const AWAKE_VERDICT_WINDOW_MS = 300_000;
+
+/**
+ * Whether the owner's pod itself said it was awake a moment ago. That is proof
+ * no start is under way, so a slow reply is shown as ordinary thinking.
+ */
+export function hasRecentAwakeVerdict(now = Date.now()): boolean {
+  if (!lastAwakeVerdictAtMs || !wakeOwner || !isValidatedAuthSessionOwnerCurrent(wakeOwner)) return false;
+  return now - lastAwakeVerdictAtMs <= AWAKE_VERDICT_WINDOW_MS;
+}
 
 /**
  * Issue at most one wake per cooldown, coalescing concurrent callers onto the same
  * request. Returns `null` when the cooldown suppressed the wake (nothing was sent),
  * or the wake result when one was issued (or is already in flight).
  */
-function issueWakeDeduped(userId: string, trigger: WakeTrigger): Promise<WakeResult> | null {
+function issueWakeDeduped(
+  userId: string,
+  trigger: WakeTrigger,
+  options?: { bypassCooldown?: boolean },
+): Promise<WakeResult> | null {
   if (shouldSkipReviewerBackgroundWritesForAutomation()) return null;
   const owner = snapshotValidatedAuthSessionOwner();
   if (!owner || owner.userId !== userId) return null;
   if (!wakeOwner || !isValidatedAuthSessionOwnerCurrent(wakeOwner)) {
     wakeOwner = owner;
     lastWakeAtMs = 0;
+    lastAwakeVerdictAtMs = 0;
     wakeInFlight = null;
   }
   if (wakeInFlight) return wakeInFlight;
-  if (Date.now() - lastWakeAtMs < WAKE_COOLDOWN_MS) return null;
+  const minGapMs =
+    options?.bypassCooldown || trigger === "reconnect"
+      ? RECONNECT_BURST_GUARD_MS
+      : WAKE_COOLDOWN_MS;
+  if (Date.now() - lastWakeAtMs < minGapMs) return null;
   lastWakeAtMs = Date.now();
   const start = globalThis.performance?.now?.();
   const pending = ApiService.wakePod({
     isEffectCurrent: () => isValidatedAuthSessionOwnerCurrent(owner),
   }).then(result => {
+    if (isValidatedAuthSessionOwnerCurrent(owner)) {
+      lastAwakeVerdictAtMs = result.state === "awake" ? Date.now() : 0;
+    }
     // One browser-local measure per physical probe. A verdict is not chat readiness.
     if (start !== undefined && isValidatedAuthSessionOwnerCurrent(owner)) {
       try {
@@ -105,6 +131,7 @@ function issueWakeDeduped(userId: string, trigger: WakeTrigger): Promise<WakeRes
 export function __resetProactiveWakeForTests(): void {
   wakeOwner = null;
   lastWakeAtMs = 0;
+  lastAwakeVerdictAtMs = 0;
   wakeInFlight = null;
 }
 
@@ -146,6 +173,7 @@ export function useProactiveAgentWake(input: {
   const [isChecking, setIsChecking] = useState(false);
   const [etaMs, setEtaMs] = useState(0);
   const [livePresence, setLivePresence] = useState<WakeObservation | null>(null);
+  const livePresenceRef = useRef<WakeObservation | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const observing = useRef(false);
   const invalidate = useCallback(() => {
@@ -154,11 +182,15 @@ export function useProactiveAgentWake(input: {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
   }, []);
-  const reset = useCallback(() => {
+  const reset = useCallback((preserveUnknown = false) => {
     invalidate();
     setIsChecking(false);
     setEtaMs(0);
-    setLivePresence(null);
+    // A visibility change or a pending retry cannot verify an inconclusive probe.
+    // Owner and eligibility changes still clear the observation completely.
+    const nextPresence = preserveUnknown && livePresenceRef.current === "unknown" ? "unknown" : null;
+    livePresenceRef.current = nextPresence;
+    setLivePresence(previous => preserveUnknown && previous === "unknown" ? previous : null);
   }, [invalidate]);
 
   // Health changes update eligibility but must never start a keepalive.
@@ -169,16 +201,24 @@ export function useProactiveAgentWake(input: {
     if (isAgentNotAnswering(health)) reset();
   }, [state, health, userId, enabled, reset]);
 
+  useEffect(() => {
+    livePresenceRef.current = livePresence;
+  }, [livePresence]);
+
   const observe = useCallback((trigger: WakeTrigger) => {
     const { state, health, enabled: on, userId } = gateRef.current;
     if (!on || observing.current || state !== "active" || isAgentNotAnswering(health)) return;
-    if (trigger === "interaction" && !shouldWakePod(state, health)) return;
+    const needsRecovery =
+      trigger === "reconnect" ||
+      livePresenceRef.current === "unknown" ||
+      livePresenceRef.current === "waking";
+    if (trigger === "interaction" && !needsRecovery && !shouldWakePod(state, health)) return;
     if (typeof document === "undefined" || document.visibilityState !== "visible" ||
         appInteractionCoordinator.getLifecycleSnapshot().state !== "active") return;
 
-    const pending = issueWakeDeduped(userId, trigger);
+    const pending = issueWakeDeduped(userId, trigger, { bypassCooldown: needsRecovery });
     if (!pending) return;
-    reset();
+    reset(true);
     const request = generation.current;
     observing.current = true;
     timer.current = setTimeout(() => {
@@ -189,49 +229,60 @@ export function useProactiveAgentWake(input: {
       if (generation.current !== request) return;
       invalidate();
       setIsChecking(false);
+      livePresenceRef.current = result.state;
       setLivePresence(result.state);
       if (result.state === "gone") return;
       const waking = result.state === "waking";
       if (waking) setEtaMs(result.etaMs || 0);
       timer.current = setTimeout(() => {
+        livePresenceRef.current = "unknown";
         setLivePresence("unknown");
         setEtaMs(0);
-      }, waking ? Math.max(result.etaMs || 0, 1_000) : WAKE_COOLDOWN_MS);
+      }, waking ? Math.max(result.etaMs || 0, 1_000) : AWAKE_VERDICT_WINDOW_MS);
     }, () => {
       if (generation.current !== request) return;
       reset();
+      livePresenceRef.current = "unknown";
       setLivePresence("unknown");
     });
   }, [invalidate, reset]);
 
-  const wakeNow = useCallback((_reason: string) => observe("interaction"), [observe]);
+  const wakeNow = useCallback((reason: string) => {
+    const isReconnectReason = /reconnect|timeout|retry|recover|resume/i.test(reason);
+    observe(isReconnectReason ? "reconnect" : "interaction");
+  }, [observe]);
   useEffect(() => {
     reset();
     if (!enabled || input.state !== "active") return;
-    // Native lifecycle and document visibility may arrive in either order.
     let visibleEntry = false;
     const onForegroundChange = (event?: Event) => {
       if (event) visibleEntry = document.visibilityState === "visible";
       if (document.visibilityState !== "visible" ||
           appInteractionCoordinator.getLifecycleSnapshot().state !== "active") {
-        reset();
+        reset(true);
         return;
       }
-      // A lifecycle-only signal may rejoin a pending probe. Healthy pods still
-      // need an actual visible entry to initiate a new one.
-      if (!visibleEntry && !wakeInFlight && gateRef.current.health === "healthy") return;
+      const needsRecovery =
+        livePresenceRef.current === "unknown" || livePresenceRef.current === "waking";
+      if (!visibleEntry && !wakeInFlight && !needsRecovery && gateRef.current.health === "healthy") return;
       visibleEntry = false;
-      observe("foreground");
+      observe(needsRecovery ? "reconnect" : "foreground");
+    };
+    const onOnline = () => {
+      if (document.visibilityState !== "visible") return;
+      observe("reconnect");
     };
     const unsubscribeOwner = subscribeAuthSessionGeneration(reset);
     const unsubscribeLifecycle = appInteractionCoordinator.subscribeLifecycle(onForegroundChange);
     document.addEventListener("visibilitychange", onForegroundChange);
+    window.addEventListener("online", onOnline);
     observe("mount");
     return () => {
       invalidate();
       unsubscribeOwner();
       unsubscribeLifecycle();
       document.removeEventListener("visibilitychange", onForegroundChange);
+      window.removeEventListener("online", onOnline);
     };
   }, [enabled, input.userId, input.state, invalidate, observe, reset]);
 

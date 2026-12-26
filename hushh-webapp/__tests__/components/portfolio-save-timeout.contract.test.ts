@@ -11,7 +11,7 @@ function read(relativePath: string): string {
 
 describe("statement Save to Vault completion contract", () => {
   it("keeps the source choice in the saved record, with no server call after the save", () => {
-    const source = read("components/kai/views/portfolio-review-view.tsx");
+    const source = read("components/finance/views/portfolio-review-view.tsx");
 
     // The statement save itself records the active source; the server
     // preference table was removed with the server-held Plaid path.
@@ -30,7 +30,7 @@ describe("statement Save to Vault completion contract", () => {
   });
 
   it("does not keep the dashboard Plaid flow open while refreshing projections", () => {
-    const source = read("components/kai/views/dashboard-master-view.tsx");
+    const source = read("components/finance/views/dashboard-master-view.tsx");
 
     // Connect and relink run on the vault path; the refresh after either is
     // fired, never awaited inside the Link session.

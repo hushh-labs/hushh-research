@@ -22,6 +22,35 @@ describe("DevEx configuration integrity", () => {
     );
   });
 
+  it("rejects a hardcoded Puppy connect command outside its one owner", async () => {
+    const eslint = new ESLint({ cwd: webappRoot });
+    const banned = (messages: { ruleId: string | null; message: string }[]) =>
+      messages.some(
+        (m) => m.ruleId === "no-restricted-syntax" && m.message.includes("puppyConnectCommand"),
+      );
+    for (const code of [
+      'export const a = "Run /hussh-one connect in Hermes.";',
+      "export const b = (lane: string) => `Run /hussh-one connect ${lane}.`;",
+      "export const J = () => <code>/hussh-one connect</code>;",
+    ]) {
+      const [result] = await eslint.lintText(code, { filePath: "components/agent/probe.tsx" });
+      expect(banned(result?.messages ?? []), code).toBe(true);
+    }
+    const [other] = await eslint.lintText('export const c = "Run /hussh-one status.";', {
+      filePath: "components/agent/probe.tsx",
+    });
+    expect(banned(other?.messages ?? [])).toBe(false);
+    const [owner] = await eslint.lintText('export const d = "/hussh-one connect dev";', {
+      filePath: "lib/services/puppy-one-service.ts",
+    });
+    expect(banned(owner?.messages ?? [])).toBe(false);
+    // The app-source block must keep the general bans it re-declares.
+    const [direct] = await eslint.lintText('export const e = () => fetch("/x");', {
+      filePath: "components/agent/probe.tsx",
+    });
+    expect(direct?.messages.some((m) => m.message.startsWith("Direct fetch()"))).toBe(true);
+  });
+
   it("enforces design-system import boundaries inside components/ui", async () => {
     const eslint = new ESLint({ cwd: webappRoot });
     const boundaryRules = new Set([

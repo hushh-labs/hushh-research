@@ -104,6 +104,15 @@ describe("an approved Azure update's outcome", () => {
     });
   });
 
+  it("retains the failed verdict when a job returns a malformed display message", () => {
+    const record = job("failed", {
+      errorCode: "UPGRADE_REVISION_FAILED",
+      errorMessage: { detail: "provider diagnostics" },
+    });
+    expect(azureUpdateVerdict({ ...FOLLOW, approvedVersion: APPROVED, status: null, job: record }))
+      .toEqual({ kind: "failed", message: "The update stopped before it was confirmed." });
+  });
+
   it.each(["UPGRADE_REVISION_FAILED", "UPGRADE_FAILED"])(
     "calls %s failed at once, even while the hub holds the update",
     (errorCode) => {

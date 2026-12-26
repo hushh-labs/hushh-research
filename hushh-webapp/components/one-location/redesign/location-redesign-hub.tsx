@@ -1,6 +1,7 @@
 "use client";
 
 import { useNativeWorkspaceEvent } from "@/lib/capacitor/use-native-workspace-handoff";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 
 
 /**
@@ -47,6 +48,7 @@ import {
   Loader2,
   Copy,
   Link2,
+  MapPin,
   Pencil,
   Plus,
   RefreshCw,
@@ -83,16 +85,26 @@ import {
   resolveShareDurationHours,
   shareReplacementsLosingTime,
 } from "@/lib/one-location/share-replacement";
-import { ActionMenu } from "@/components/app-ui/action-menu";
 import {
   FindPersonSearchIcon,
-  InvitePersonPlusIcon,
   ManageConnectionsIcon,
 } from "@/components/icons/ui/people-action-icons";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import {
+  AlertDialog, AlertDialogContent as UnscopedStopAllDialogContent,
+  AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogCancel, AlertDialogAction,
+} from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import {
@@ -162,8 +174,6 @@ import {
   useExpandedShareLanes,
 } from "./share-lanes";
 import {
-  LOCATION_CONNECT_ACTION_PILL_CLASSNAME,
-  LOCATION_CONNECT_ACTION_TARGET_CLASSNAME,
   LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME,
   LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME,
 } from "./location-action-styles";
@@ -184,7 +194,7 @@ import {
 import {
   PUBLIC_LINK_CREATE_FORM_CLASSNAME,
   PUBLIC_LINK_DURATION_GROUP_CLASSNAME,
-  PUBLIC_LINK_PRIMARY_CTA_CLASSNAME,
+  PUBLIC_LINK_CREATE_BUTTON_CLASSNAME,
   PUBLIC_LINK_SELECT_CLASSNAME,
   SHARE_CONFIRM_ACTIONS_CLASSNAME,
   SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME,
@@ -207,6 +217,7 @@ import {
 } from "@/components/one-location/redesign/live-share-status-card";
 import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
+import { PlaceRatings } from "@/components/location/ratings/place-ratings";
 import { PlacesVisitedFlow } from "@/components/one-location/redesign/places-visited-flow";
 import { CheckInFlow } from "@/components/one-location/redesign/check-in-flow";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
@@ -217,7 +228,7 @@ import {
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { VirtualContactList } from "@/components/one-location/redesign/contact-picker/virtual-list";
 import { ContactAvatar } from "@/components/one-location/redesign/contact-picker/atoms";
@@ -227,9 +238,12 @@ import {
   sectionRecipients,
 } from "@/lib/one-location/recipient-sections";
 import { ROUTES } from "@/lib/navigation/routes";
-import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
+import {
+  circleMemberCountLabel,
+  circleSharePickerCountLabel,
+} from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
-import { usePageEnterAnimation } from "@/lib/morphy-ux/hooks/use-page-enter";
+import { usePageEnterAnimation } from "@hushh/morphy/ui/hooks/use-page-enter";
 import { resolveSmsContactsBackAction } from "@/lib/navigation/top-shell-breadcrumbs";
 import {
   CircleDetailFlow,
@@ -286,7 +300,7 @@ function readStoredAskFlowDraft(): AskFlowDraft | null {
       durationHours:
         typeof parsed.durationHours === "string" && parsed.durationHours
           ? parsed.durationHours
-          : "1",
+          : ONE_LOCATION_SHARE_DEFAULT_DURATION_HOURS,
       requestMessage:
         typeof parsed.requestMessage === "string" ? parsed.requestMessage : "",
       reason:
@@ -351,22 +365,39 @@ function connectCirclesHref(): string {
   return `${ROUTES.CONNECT}?${params.toString()}`;
 }
 
-function waitingResponsesLabel(count: number): string {
+function waitingResponsesLabel(
+  count: number,
+  pendingNames: readonly string[] = [],
+): string {
+  const uniqueNames = Array.from(
+    new Set(pendingNames.map((name) => name.trim()).filter(Boolean)),
+  );
+  if (uniqueNames.length === 1) {
+    return `Waiting for ${uniqueNames[0]} to reply`;
+  }
+  if (uniqueNames.length === 2) {
+    return `Waiting for ${uniqueNames[0]} and ${uniqueNames[1]} to reply`;
+  }
+  if (uniqueNames.length > 2) {
+    const rest = uniqueNames.length - 1;
+    return `Waiting for ${uniqueNames[0]} and ${rest} ${rest === 1 ? "other" : "others"} to reply`;
+  }
   return `Waiting for ${count} ${count === 1 ? "response" : "responses"}`;
 }
 
 import type { PrivateCheckInRequest, PrivateCheckInResult } from "@/lib/one-location/command-private-check-in";
 export type { PrivateCheckInRequest, PrivateCheckInResult } from "@/lib/one-location/command-private-check-in";
 
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   resolveRegisteredTopShellTabValue,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { LocationTypographyProvider, withLocationTypography } from "./location-typography";
 
 const DialogContent = withLocationTypography(UnscopedDialogContent);
+const StopAllDialogContent = withLocationTypography(UnscopedStopAllDialogContent);
 
 const LOCATION_TAB_DEFINITION = TOP_SHELL_TAB_REGISTRY.location;
 type LocationHubTab = (typeof LOCATION_TAB_DEFINITION.tabs)[number]["value"];
@@ -444,6 +475,7 @@ export type LocationHubViewModel = {
   mapPresenceEnabled: boolean | null;
   onMapPresenceChange: (next: boolean) => void;
   locationPaused: boolean;
+  accountSharingOff?: boolean;
   locationAccuracyLimited: boolean;
   /**
    * Location is on and the device has not produced a fix yet. Drives the status
@@ -452,6 +484,8 @@ export type LocationHubViewModel = {
    */
   locationAcquiring: boolean;
   myLocationPoint: PlainLocationPoint | null;
+  myLocationAddress?: string | null;
+  lastLocationCheckedMessage?: string | null;
   myLocationError: string | null;
 
   /* data lists */
@@ -490,6 +524,7 @@ export type LocationHubViewModel = {
   pendingOwnerRequests: OneLocationAccessRequest[];
   requestedByMe: OneLocationAccessRequest[];
   latestActivePublicInvite: OneLocationPublicInvite | null;
+  activePublicInviteCount?: number;
   latestActiveCircleInvite: OneLocationCircleInvite | null;
   activityReceipts: { id: string; title: string; detail: string }[];
 
@@ -519,6 +554,8 @@ export type LocationHubViewModel = {
    */
   publicLinkDurationHours: string;
   setPublicLinkDurationHours: (value: string) => void;
+  inviteDurationHours?: string;
+  setInviteDurationHours?: (value: string) => void;
   circleInviteUrl: string;
 
   /* setters (presentation state owned by page) */
@@ -599,6 +636,7 @@ export type LocationHubViewModel = {
   onWithdrawRequest: (requestId: string) => void;
   onViewGrant: (grant: OneLocationGrant) => void;
   onStopGrant: (grantId: string) => void;
+  onStopAllShares?: () => Promise<boolean>;
   /** Grant currently showing the duration editor, or null. */
   editingGrantId: string | null;
   /**
@@ -718,7 +756,7 @@ export type LocationHubViewModel = {
   onInviteNamedCircleConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onAcceptNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
   onDeclineNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
   onCancelNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
@@ -752,6 +790,8 @@ export type LocationHubViewModel = {
   // an early bail-out, so narrowing it back to `void` here would strip the
   // signal the panel needs to release its fired latch.
   onTriggerSos: (message?: string | null) => void | Promise<void>;
+  onTriggerSosWithoutLocation?: (message: string) => Promise<void> | void;
+  sosSentRecipientNames?: string[];
   onPrepareSosSend?: (signal: AbortSignal) => void;
   onStopSos: () => void;
   onAddSmsContact: (recipientUserId: string) => void;
@@ -847,6 +887,7 @@ type FlowKind =
   | "sms-contacts"
   | "settings"
   | "places-visited"
+  | "ratings"
   | "active-shares"
   | "shared-with-me"
   | "needs-review";
@@ -908,6 +949,7 @@ const FLOW_TO_ACTION: Record<Exclude<FlowKind, "none">, string> = {
   "sms-contacts": "sms-contacts",
   settings: "settings",
   "places-visited": "places-visited",
+  ratings: "ratings",
   "active-shares": "active-shares",
   "shared-with-me": "shared-with-me",
   "needs-review": "needs-review",
@@ -965,6 +1007,7 @@ const ACTION_TO_FLOW: Record<string, FlowKind> = {
       flow as FlowKind,
     ]),
   ),
+  sms: "sos",
   [PRIVATE_CHECK_IN_ACTION]: "check-in",
 };
 
@@ -1084,9 +1127,38 @@ const FLOW_STEP_CONFIRM_CLASSNAME =
 const STICKY_FLOW_ACTION_CLASSNAME =
   "sticky bottom-0 z-20 -mx-1 bg-[linear-gradient(to_bottom,transparent,rgba(242,242,247,0.92)_24%,rgba(242,242,247,0.98))] px-1 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)] pt-3 dark:bg-[linear-gradient(to_bottom,transparent,color-mix(in_srgb,var(--background)_92%,transparent)_24%,var(--background))]";
 
-function selectedCountCopy(count: number, emptyCopy: string) {
-  if (count <= 0) return emptyCopy;
-  return `${count} selected`;
+const PLAIN_STEP_EYEBROW_WRAPPER =
+  "[&_.ui-text-eyebrow]:!text-[14px] [&_.ui-text-eyebrow]:!font-medium [&_.ui-text-eyebrow]:!normal-case [&_.ui-text-eyebrow]:!tracking-normal [&_.ui-text-eyebrow]:!text-[color:var(--app-secondary-label)]";
+
+function recipientDisambiguator(
+  recipient: OneLocationRecipient,
+): string | null {
+  const withOptionalEmail = recipient as OneLocationRecipient & {
+    maskedEmail?: string | null;
+  };
+  const email =
+    typeof withOptionalEmail.maskedEmail === "string"
+      ? withOptionalEmail.maskedEmail.trim()
+      : "";
+  if (email) return email;
+  const phone =
+    typeof recipient.maskedPhone === "string"
+      ? recipient.maskedPhone.trim()
+      : "";
+  if (phone) return phone;
+  return null;
+}
+
+function formatAskRecipientNames(
+  recipients: readonly OneLocationRecipient[],
+  label: (recipient: OneLocationRecipient) => string,
+): string {
+  const names = recipients.map((recipient) => label(recipient).trim()).filter(Boolean);
+  if (names.length === 0) return "They";
+  if (names.length === 1) return names[0]!;
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  const remaining = names.length - 2;
+  return `${names[0]}, ${names[1]}, and ${remaining} ${remaining === 1 ? "other" : "others"}`;
 }
 
 function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
@@ -1126,11 +1198,17 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     ),
   );
   const [flow, setFlow] = useState<FlowKind>(() => {
-    const action = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
+    const rawAction = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
+    const action = LEGACY_ACTION_TO_FLOW[rawAction] ?? rawAction;
     const requested = ACTION_TO_FLOW[action];
-    // Notification detail is already known before Next normalizes the URL.
-    // Render it on the first commit, including with a warm presentation cache.
-    return requested === "shared-with-me" || requested === "needs-review"
+    // Notification detail and deep-linked task flows (circle-detail, sos/sms,
+    // settings) are already known before Next normalizes the URL. Render them
+    // on the first commit instead of flashing the hub or a blank frame.
+    return requested === "shared-with-me" ||
+      requested === "needs-review" ||
+      requested === "circle-detail" ||
+      requested === "sos" ||
+      requested === "settings"
       ? requested
       : resolveLocationNotificationFocus(searchParams).detailAction ?? "none";
   });
@@ -1203,9 +1281,22 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   const focusedCircleMemberInviteId =
     String(searchParams.get("circleInviteId") || "").trim() || null;
   // Router state can settle one paint after a tap. Keep the local focused
-  // surface alive until its authored `?action=` update arrives so a stale query
-  // snapshot cannot close a newly opened detail flow.
-  const pendingFlowRef = useRef<FlowKind>("none");
+  // surface alive (or closed) until its authored `?action=` update arrives so
+  // a stale query snapshot cannot close a newly opened detail flow or re-open
+  // a deleted circle while `router.replace` is settling.
+  const pendingFlowRef = useRef<FlowKind | null>(null);
+  const [sosCustomMessage, setSosCustomMessage] = useState("");
+  const prevSosActiveRef = useRef(vm.sosActive);
+  useEffect(() => {
+    const wasActive = prevSosActiveRef.current;
+    prevSosActiveRef.current = vm.sosActive;
+    if (wasActive !== vm.sosActive) {
+      setSosCustomMessage("");
+    }
+  }, [vm.sosActive]);
+  useEffect(() => {
+    setSosCustomMessage("");
+  }, [vm.userId]);
   const [collapsedGrantIds, setCollapsedGrantIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -1292,7 +1383,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   const [askInitialStep, setAskInitialStep] = useState<"person" | "details">(
     "person",
   );
-  const [reason, setReason] = useState<ReasonValue | null>("Safety check-in");
+  const [reason, setReason] = useState<ReasonValue | null>(null);
   const activeFlowRef = useRef<FlowKind>("none");
   const resetShareComposer = vm.resetShareComposer;
   const startShareComposer = vm.startShareComposer;
@@ -1455,7 +1546,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         vm.resetRequestComposer();
         vm.setRecipientSearch("");
         vm.setSelectedRequestOwnerIds([recipientId]);
-        setReason("Safety check-in");
+        setReason(null);
         setAskInitialStep("details");
       } else {
         setAskInitialStep("person");
@@ -1480,7 +1571,11 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
       setSelectedCircleId(null);
       setFlowSource(null);
       activeFlowRef.current = "none";
-      pendingFlowRef.current = "none";
+      const hasPendingUrlAction = Boolean(
+        (searchParams.get(FLOW_ACTION_PARAM) || "").trim() ||
+          resolveLocationNotificationFocus(searchParams).detailAction,
+      );
+      pendingFlowRef.current = hasPendingUrlAction ? "none" : null;
       setShareStep("person");
       setAskInitialStep("person");
       vm.setShareReviewOpen(false);
@@ -1528,6 +1623,14 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     vm.setShareReviewOpen(false);
     router.replace(nearbyCheckInReturnHref, { scroll: false });
   }, [nearbyCheckInReturnHref, router, vm]);
+
+  const setShareReviewOpenRef = useRef(vm.setShareReviewOpen);
+  const clearNamedCircleShareContextRef = useRef(vm.clearNamedCircleShareContext);
+  useLayoutEffect(() => {
+    setShareReviewOpenRef.current = vm.setShareReviewOpen;
+    clearNamedCircleShareContextRef.current = vm.clearNamedCircleShareContext;
+  });
+  const searchParamsKey = searchParams.toString();
 
   // Keep the flow view in sync with the URL action param: the chrome/OS back
   // button strips the param, which closes the flow back to the hub. A direct
@@ -1608,13 +1711,14 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     }
     const desired = requested;
     if (
-      pendingFlowRef.current !== "none" &&
+      pendingFlowRef.current !== null &&
       desired !== pendingFlowRef.current
     ) {
       return;
     }
-    const wasPendingProgrammaticOpen = pendingFlowRef.current === desired;
-    pendingFlowRef.current = "none";
+    const wasPendingProgrammaticOpen =
+      pendingFlowRef.current !== null && pendingFlowRef.current === desired;
+    pendingFlowRef.current = null;
     const previousFlow = activeFlowRef.current;
     if (previousFlow === "share" && desired !== "share") {
       resetShareDraft();
@@ -1627,12 +1731,15 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     }
     activeFlowRef.current = desired;
     setFlow((current) => (current === desired ? current : desired));
-    setSelectedCircleId(searchParams.get("circleId"));
+    const urlCircleId = searchParams.get("circleId");
+    setSelectedCircleId((current) =>
+      desired === "circle-detail" && !urlCircleId ? current : urlCircleId,
+    );
     setFlowSource(searchParams.get(FLOW_SOURCE_PARAM));
     if (desired === "none") {
       setShareStep("person");
-      vm.setShareReviewOpen(false);
-      vm.clearNamedCircleShareContext();
+      setShareReviewOpenRef.current(false);
+      clearNamedCircleShareContextRef.current();
     }
   }, [
     nearbyCheckInAvailable,
@@ -1640,7 +1747,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     resetShareDraft,
     router,
     searchParams,
-    vm,
+    searchParamsKey,
   ]);
 
   // When a share completes successfully (page bumps shareCompletedTick), close
@@ -1653,7 +1760,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
       // from the "Now" tab, so no explicit tab change is needed.
       setFlow("none");
       activeFlowRef.current = "none";
-      pendingFlowRef.current = "none";
+      const hasPendingUrlAction = Boolean(
+        (searchParams.get(FLOW_ACTION_PARAM) || "").trim(),
+      );
+      pendingFlowRef.current = hasPendingUrlAction ? "none" : null;
       setShareStep("person");
       if (nearbyPrivateCheckIn) {
         router.replace(nearbyCheckInReturnHref, { scroll: false });
@@ -1704,6 +1814,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
             step={shareStep}
             setStep={setShareStep}
             onClose={closeShareFlow}
+            onOpenCircle={(circleId) => openCircleDetail(circleId, "push")}
             onSendTemporaryLink={() => {
               resetShareDraft();
               closeFlow("links");
@@ -1728,6 +1839,8 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         ) : flow === "sos" ? (
           <SosFlow
             vm={vm}
+            customMessage={sosCustomMessage}
+            onCustomMessageChange={setSosCustomMessage}
             onClose={() => closeFlow("now")}
             onEditContacts={() => {
               if (smsSystemCircleId) {
@@ -1791,7 +1904,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
               selectedCircleId || String(searchParams.get("circleId") || "")
             }
             currentUserId={vm.userId}
-            sessionScope={vm.onLoadNamedCircleOverview}
+            sessionScope={vm.circleSessionScope}
             initialCircleSummary={vm.circles.find((circle) => circle.id === (selectedCircleId || String(searchParams.get("circleId") || "")))}
             busy={vm.busy === "namedCircle"}
             onBack={() =>
@@ -1879,6 +1992,8 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
           />
         ) : flow === "places-visited" ? (
           <PlacesVisitedFlow />
+        ) : flow === "ratings" ? (
+          <PlaceRatings />
         ) : // Every FlowKind above is matched, and `none` never reaches here.
         // This used to fall through to the temporary-link screen, so any
         // flow slug nobody had wired up quietly rendered "Share outside your
@@ -1918,6 +2033,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         busy={vm.locationAcquiring}
         onRetry={vm.onShowMyLocation}
         onOpenSettings={vm.onOpenLocationSettings}
+        lastCheckedMessage={vm.lastLocationCheckedMessage}
       />
 
       <NativeLocationReactOnly>
@@ -1970,6 +2086,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
               onOpenSharedWithMe={() => openFlow("shared-with-me")}
               onOpenNeedsReview={() => openFlow("needs-review")}
               onRequestLocation={() => openFlow("ask")}
+              onOpenLinks={() => setTab("links")}
             />
           </LocationHubPanel>
 
@@ -1989,7 +2106,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
           </LocationHubPanel>
 
           <LocationHubPanel>
-            <LinksHub vm={vm} />
+            <LinksHub vm={vm} onInvite={() => openFlow("invite")} />
           </LocationHubPanel>
         </SwipeViews>
       </div>
@@ -2055,7 +2172,7 @@ function LiveShareDurationDialog({
       }}
     >
       <DialogContent
-        className="max-w-[min(420px,calc(100%-2rem))] gap-4 rounded-[24px] p-4 sm:max-w-[420px]"
+        className="max-w-[min(560px,calc(100%-2rem))] gap-4 rounded-[18px] p-[18px] sm:max-w-[560px]"
         showCloseButton={!vm.liveShareDurationSaving}
         srDescription="Choose how long this live location share should continue."
         aria-modal="true"
@@ -2132,6 +2249,7 @@ function NowHub({
   onOpenSharedWithMe,
   onOpenNeedsReview,
   onRequestLocation,
+  onOpenLinks,
 }: {
   vm: LocationHubViewModel;
   onEditLiveShareDurationStart: (
@@ -2147,6 +2265,7 @@ function NowHub({
   onOpenSharedWithMe: () => void;
   onOpenNeedsReview: () => void;
   onRequestLocation: () => void;
+  onOpenLinks?: () => void;
 }) {
   const activityRows = [
     {
@@ -2196,6 +2315,17 @@ function NowHub({
     },
   ];
   const share = vm.liveShare;
+  const isLocationPaused = Boolean(vm.locationPaused || vm.locationPausedUntil);
+  const resumeLocationUpdatesAction = vm.locationPausedUntil
+    ? vm.onResumeLocationUpdates
+    : vm.onShowMyLocation;
+  const hasLivePublicLink = Boolean(
+    vm.latestActivePublicInvite || vm.publicInviteUrl,
+  );
+  const livePublicLinkCount = Math.max(
+    hasLivePublicLink ? 1 : 0,
+    vm.activePublicInviteCount ?? 0,
+  );
   const singleGrant = Boolean(share?.grantCount === 1 && share.stoppableGrantId);
   const endsAt = parseTimestamp(share?.endsAt);
   const startedAt = parseTimestamp(share?.startedAt);
@@ -2216,12 +2346,12 @@ function NowHub({
       { key: "share-more", label: "Share with more", tone: "primary", run: onStartShare },
       ...(singleGrant && !share.singleGrantIsSms ? [{ key: "duration", label: endsAt === null ? "Set an end time" : "Change end time", tone: "ghost" as const,
         run: () => vm.onEditLiveShareDurationStart(undefined) }] : []),
-    ] }] : [{ key: "share-intro", label: "You're not sharing", detail: "Choose a Circle or contact.", artworkId: "location-share-pulse",
+    ] }] : [{ key: "share-intro", label: "You're not sharing", artworkId: "location-share-pulse",
       inlineActions: [{ key: "share", label: "Share location", tone: "primary", run: onStartShare }] }] },
     { key: "actions", layout: "tiles", rows: [
       { key: "ask", label: "Ask for location", symbol: "person.crop.circle.badge.questionmark", run: onRequestLocation },
       { key: "check-in", label: "Check In", symbol: "mappin.and.ellipse", run: onCheckIn },
-      { key: "sos", label: "Save My Soul", detail: "Emergency alert", symbol: "sos.circle", destructive: true, run: onSos },
+      { key: "sos", label: "SMS", detail: "Send your location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
     ] },
     { key: "more", rows: [
       ...activityRows.filter(row => row.value > 0).map(row => ({ key: row.voiceControlId, label: row.title, detail: String(row.value), run: row.onClick })),
@@ -2231,42 +2361,152 @@ function NowHub({
   ];
   return (
     <NativeLocationLayer tab="now" title="Location" sections={nativeSections}>
-    <div className="space-y-2.5" data-testid="one-location-now-hub">
+    <div className="space-y-2.5 pb-[calc(var(--app-scroll-bottom-pad,96px)+16px)] pt-4" data-testid="one-location-now-hub">
       {/* Sharing is the one thing on this screen that keeps running after you
           leave it, so it reports itself first and keeps its own clock. */}
       {vm.liveShare ? (
-        <LiveShareStatusCard
-          status={vm.liveShare}
-          onManage={onOpenActiveShares}
-          onStop={
-            vm.liveShare.grantCount === 1 && vm.liveShare.stoppableGrantId
-              ? () => vm.onStopGrant(vm.liveShare?.stoppableGrantId ?? "")
-              : undefined
-          }
-          stopBusy={
-            vm.liveShare.grantCount === 1 &&
-            Boolean(vm.liveShare.stoppableGrantId) &&
-            vm.revokingGrantId === vm.liveShare.stoppableGrantId
-          }
-          // Same gate as Stop, for the same reason: with several shares
-          // running there is no single one for "change time" to mean.
-          onChangeDuration={
-            vm.liveShare.grantCount === 1 &&
-            vm.liveShare.stoppableGrantId &&
-            !vm.liveShare.singleGrantIsSms
-              ? (trigger) => onEditLiveShareDurationStart(undefined, trigger)
-              : undefined
-          }
-          onShareMore={onStartShare}
-          onEnded={vm.onLiveShareEnded}
-        />
+        <>
+          <LiveShareStatusCard
+            status={vm.liveShare}
+            paused={isLocationPaused}
+            pausedUntil={vm.locationPausedUntil}
+            onResume={resumeLocationUpdatesAction}
+            onManage={onOpenActiveShares}
+            onStop={
+              vm.liveShare.grantCount === 1 && vm.liveShare.stoppableGrantId
+                ? () => vm.onStopGrant(vm.liveShare?.stoppableGrantId ?? "")
+                : undefined
+            }
+            stopBusy={
+              vm.liveShare.grantCount === 1 &&
+              Boolean(vm.liveShare.stoppableGrantId) &&
+              vm.revokingGrantId === vm.liveShare.stoppableGrantId
+            }
+            // Same gate as Stop, for the same reason: with several shares
+            // running there is no single one for "change time" to mean.
+            onChangeDuration={
+              vm.liveShare.grantCount === 1 &&
+              vm.liveShare.stoppableGrantId &&
+              !vm.liveShare.singleGrantIsSms
+                ? (trigger) => onEditLiveShareDurationStart(undefined, trigger)
+                : undefined
+            }
+            onShareMore={onStartShare}
+            onEnded={vm.onLiveShareEnded}
+          />
+          {vm.locationEnabled && vm.myLocationAddress ? (
+            <div
+              data-testid="one-location-now-current-address"
+              className="flex items-center gap-2 rounded-[14px] bg-[color:var(--app-primary-surface)] px-4 py-2.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)] ring-1 ring-inset ring-[color:var(--app-separator)]"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
+              <span className="min-w-0 truncate">{vm.myLocationAddress}</span>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {hasLivePublicLink ? (
+        <section
+          aria-label="Active public location link"
+          data-testid="one-location-now-public-link"
+          className="rounded-[20px] bg-[color:var(--app-primary-surface)] p-4 ring-1 ring-inset ring-[color:var(--app-separator)]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  isLocationPaused ? "bg-amber-500" : "bg-emerald-500",
+                )}
+              />
+              <span
+                data-location-type-role="status"
+                className={cn(
+                  "text-[13px] font-semibold uppercase leading-[18px] tracking-[0.06em]",
+                  isLocationPaused
+                    ? "text-amber-700 dark:text-amber-300"
+                    : "text-emerald-700 dark:text-emerald-300",
+                )}
+              >
+                {isLocationPaused
+                  ? `Public link paused · ${livePublicLinkCount} active ${livePublicLinkCount === 1 ? "link" : "links"}`
+                  : `Public link live · ${livePublicLinkCount} active ${livePublicLinkCount === 1 ? "link" : "links"}`}
+              </span>
+            </span>
+            {onOpenLinks ? (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={onOpenLinks}
+                className="h-auto p-0 text-[13px] font-semibold text-[color:var(--app-accent)]"
+              >
+                Manage
+              </Button>
+            ) : null}
+          </div>
+          <p className="mt-1.5 text-[14px] leading-[20px] text-[color:var(--app-secondary-label)]">
+            {vm.latestActivePublicInvite?.linkLabel?.trim()
+              ? `${vm.latestActivePublicInvite.linkLabel.trim()} · `
+              : ""}
+            {publicLinkExpirySummary(
+              vm.latestActivePublicInvite,
+              vm.expiresCountdownLabel,
+              vm.publicLinkDurationHours,
+              vm.nowMs,
+            )}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {vm.publicInviteUrl ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="rounded-full"
+                onClick={() => void vm.onCopyPublicInvite()}
+              >
+                Copy link
+              </Button>
+            ) : null}
+            {!vm.liveShare ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="rounded-full"
+                onClick={onStartShare}
+              >
+                Share with people
+              </Button>
+            ) : null}
+            {vm.latestActivePublicInvite ? (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                disabled={vm.busy === "publicRevoke"}
+                onClick={() =>
+                  vm.latestActivePublicInvite &&
+                  vm.onRevokePublicInvite(vm.latestActivePublicInvite)
+                }
+                className="h-auto px-2 text-[13px] font-medium text-[color:var(--app-destructive)]"
+              >
+                {vm.busy === "publicRevoke" ? "Revoking…" : "Revoke link"}
+              </Button>
+            ) : null}
+          </div>
+        </section>
       ) : null}
       {/* Every row and cell below carries the `control_ids` / `action_id` pair
           it was authored with in the Location voice action contract, so One and
           the search bar can name the individual control a person is asking for
           rather than only the screen it lives on. */}
-      {!vm.liveShare ? (
-        <LocationPrimaryShareCard onClick={onStartShare} />
+      {!vm.liveShare && !hasLivePublicLink ? (
+        <LocationPrimaryShareCard
+          onClick={onStartShare}
+          locationAddress={vm.locationEnabled ? vm.myLocationAddress : null}
+        />
       ) : null}
       <LocationActionGrid
         items={[
@@ -2282,6 +2522,7 @@ function NowHub({
           },
           {
             title: "Check In",
+            subtitle: "Nearby or private",
             ariaLabel: "Check In",
             icon: <LocationMenuGlyph name="checkIn" size={21} />,
             tone: "blue",
@@ -2290,9 +2531,9 @@ function NowHub({
             actionId: "location.open_check_in",
           },
           {
-            title: "Save My Soul",
-            subtitle: "Emergency alert",
-            ariaLabel: "Save My Soul emergency alert",
+            title: "SMS",
+            subtitle: "Send your location to emergency contacts.",
+            ariaLabel: "SMS — Send your location to emergency contacts.",
             icon: <SmsTextIcon />,
             tone: "red",
             onClick: onSos,
@@ -2497,7 +2738,7 @@ function LocationActionGrid({ items }: { items: LocationActionGridItem[] }) {
               </RowLabel>
               <RowDescription data-location-type-role="row-description"
                 as="span"
-                className="mt-0.5 block min-w-0 !text-[13px] !font-medium !leading-[18px] !text-[color:var(--app-destructive)]"
+                className="mt-0.5 block min-w-0 !text-[13px] !font-normal !leading-[18px] text-[color:var(--app-secondary-label)]"
               >
                 {emergencyItem.subtitle}
               </RowDescription>
@@ -2665,6 +2906,21 @@ function LocationDetailFlow({
 }) {
   const native = useNativeLocationEnabled();
   const [nativeMapGrantId, setNativeMapGrantId] = useState<string | null>(null);
+  const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
+  const [stoppingAll, setStoppingAll] = useState(false);
+  const stoppingAllRef = useRef(false);
+  useEffect(() => { setStopAllConfirmOpen(false); }, [vm.userId]);
+  const confirmStopAll = async () => {
+    if (stoppingAllRef.current || !vm.onStopAllShares) return;
+    stoppingAllRef.current = true;
+    setStoppingAll(true);
+    try {
+      if (await vm.onStopAllShares()) setStopAllConfirmOpen(false);
+    } finally {
+      stoppingAllRef.current = false;
+      setStoppingAll(false);
+    }
+  };
   // Match RequestCard: a completed decision stays latched until its read
   // model refresh removes the request. A native acknowledgement is not that refresh.
   const decisions = useRef({ owner: vm.userId, requests: new globalThis.Map<string, "pending" | "approved" | "declined">() });
@@ -2687,7 +2943,11 @@ function LocationDetailFlow({
     for (const id of decisions.current.requests.keys()) if (!current.has(id)) decisions.current.requests.delete(id);
   }, [vm.pendingOwnerRequests]);
   const [richReview, setRichReview] = useState(false);
-  useBackLayer(ROUTES.ONE_LOCATION, (richReview || nativeMapGrantId) ? 2 : 0, () => { setRichReview(false); setNativeMapGrantId(null); return true; }, { action: kind });
+  useBackLayer(ROUTES.ONE_LOCATION, stopAllConfirmOpen ? 3 : (richReview || nativeMapGrantId) ? 2 : 0, () => {
+    if (stopAllConfirmOpen) { if (!stoppingAllRef.current) setStopAllConfirmOpen(false); }
+    else { setRichReview(false); setNativeMapGrantId(null); }
+    return true;
+  }, { action: kind });
   // One row/card per PERSON, not per grant. A pair can now hold two live
   // grants -- an ordinary share and an SMS (SOS) one -- and rendering a grant
   // list rendered the same person twice, each row offering a Stop that left the
@@ -2889,7 +3149,21 @@ function LocationDetailFlow({
       enabled: !decisions.current.requests.has(request.id), pending: decisions.current.requests.get(request.id) === "pending", inlineActions: [{ key: "approve", label: locationApproveActionLabel(request, vm.nowMs), tone: "primary" as const, run: () => decide(request.id, "approved", () => vm.onApprove(request)) }, { key: "decline", label: "Decline", tone: "danger" as const, run: () => decide(request.id, "declined", () => vm.onDeny(request.id)) },
         ...approveShorterDurationOptions(request).map(option => ({ key: `shorter:${option.hours}`, label: `${request.isExtension || request.extendsGrantId ? "Add" : "Allow"} ${option.label}`, tone: "ghost" as const, placement: "menu" as const, run: () => decide(request.id, "approved", () => vm.onApprove(request, { durationHoursOverride: option.hours, durationModeOverride: "timed" })) }))] },
   ] }));
-  const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "summary", rows: [{ key: "summary", label: copy.title, detail: copy.description }] },
+  const canStopAll = kind === "active-shares" && ownerGrantGroups.length > 0 && Boolean(vm.onStopAllShares);
+  const activeSmsGrantCount = ownerGrantGroups.reduce(
+    (count, group) => count + group.grants.filter(isSmsTriggeredGrant).length,
+    0,
+  );
+  const activeShareCountLabel =
+    ownerGrantGroups.length === 1
+      ? "1 active share"
+      : `${ownerGrantGroups.length} active shares`;
+  const stopAllDescription = activeSmsGrantCount > 0
+    ? `Stop ${activeShareCountLabel}, including your active SMS alert. Public location links and nearby check-ins will stay active.`
+    : `Stop ${activeShareCountLabel} (all location and SMS shares). Public location links and nearby check-ins will stay active.`;
+  const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "summary", rows: [{ key: "summary", label: copy.title, detail: copy.description },
+    ...(canStopAll ? [{ key: "stop-all", label: "Stop all", destructive: true, enabled: !vm.busy && !vm.revokingGrantId && !stoppingAll, run: () => setStopAllConfirmOpen(true) }] : []),
+  ] },
     ...(kind === "active-shares" ? activeSections : kind === "shared-with-me" ? receivedSections : reviewSections),
     ...(!(kind === "active-shares" ? activeSections : kind === "shared-with-me" ? receivedSections : reviewSections).length ? [{ key: "empty", rows: [{ key: "empty", label: kind === "needs-review" ? "No requests to review" : kind === "active-shares" ? "Not sharing your location" : "No one is sharing with you" }] }] : []),
     ...(kind === "active-shares" && onStartShare ? [{ key: "share", rows: [{ key: "share", label: "Share location", run: onStartShare }] }] : []),
@@ -2898,11 +3172,16 @@ function LocationDetailFlow({
   const mapGrant = vm.receivedGrants.find(grant => grant.id === nativeMapGrantId);
   const mapPoint = mapGrant ? vm.decryptedPoints[mapGrant.id] : undefined;
   return (
-    <NativeLocationLayer flow={kind} title={copy.title} sections={nativeSections} webChild={nativeMapGrantId !== null}>
+    <NativeLocationLayer flow={kind} title={copy.title} sections={nativeSections} webChild={nativeMapGrantId !== null}
+      confirmation={stopAllConfirmOpen ? { title: "Stop all shares?", description: stopAllDescription,
+        confirm: { key: "stop-all", label: "Stop all", destructive: true, enabled: !stoppingAll, pending: stoppingAll, run: () => void confirmStopAll() },
+        cancelLabel: "Keep sharing", cancel: () => { if (!stoppingAllRef.current) setStopAllConfirmOpen(false); },
+      } : undefined}>
     {native ? nativeMapGrantId ? <div className="space-y-4"><TaskFlowHeader title={mapGrant ? vm.grantOwnerLabel(mapGrant) : "Location map"} /><Button onClick={() => setNativeMapGrantId(null)}>Done</Button>{mapPoint && mapGrant ? vm.renderMapPreview(mapPoint, false, `${mapGrant.id}:${grantViewportResetKeys[mapGrant.id] ?? 0}`) : <p>Location is no longer available.</p>}</div> : null : (
     <div className="space-y-5" data-testid={`one-location-${kind}`}>
       {richReview ? <Button onClick={() => setRichReview(false)}>Back to list</Button> : null}
-      <TaskFlowHeader
+      <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0 flex-1"><TaskFlowHeader
         eyebrow={
           kind === "active-shares" || kind === "needs-review"
             ? undefined
@@ -2910,19 +3189,66 @@ function LocationDetailFlow({
         }
         title={copy.title}
         description={copy.description}
-      />
+      /></div>
+      {canStopAll ? <Button type="button" variant="link" size="compact" disableHoverRipple
+        className="min-h-11 shrink-0 rounded-full px-3 text-[color:var(--app-destructive)]"
+        disabled={Boolean(vm.busy || vm.revokingGrantId) || stoppingAll}
+        onClick={() => setStopAllConfirmOpen(true)}>
+        Stop all
+      </Button> : null}
+      </div>
+      <AlertDialog open={stopAllConfirmOpen && !native} onOpenChange={open => { if (!stoppingAllRef.current) setStopAllConfirmOpen(open); }}>
+        <StopAllDialogContent size="sm" data-location-type-scale="connect">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop all shares?</AlertDialogTitle>
+            <AlertDialogDescription>{stopAllDescription}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={stoppingAll}>Keep sharing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={stoppingAll} onClick={event => { event.preventDefault(); void confirmStopAll(); }}>
+              {stoppingAll ? "Stopping…" : "Stop all"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </StopAllDialogContent>
+      </AlertDialog>
       {kind === "active-shares" ? (
         ownerGrantGroups.length ? (
-          <ActiveShareComparison
-            groups={ownerGrantGroups}
-            recipientName={vm.grantRecipientLabel}
-            renderAvatar={(group, name) => (
-              <ActiveShareAvatar userId={group.counterpartUserId} name={name} photoUrl={group.primaryGrant.recipientPhotoUrl} />
-            )}
-            onStopGrant={vm.onStopGrant}
-            revokingGrantId={vm.revokingGrantId}
-            onChangeEndTime={onEditLiveShareDurationStart}
-          />
+          <div className="space-y-3">
+            {vm.locationPaused || vm.locationPausedUntil ? (
+              <div
+                role="status"
+                data-testid="one-location-active-shares-paused-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+              >
+                <span>
+                  Location updates are paused on this device. Your listed shares stay active until you stop or resume them.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="rounded-full"
+                  onClick={() =>
+                    vm.locationPausedUntil
+                      ? vm.onResumeLocationUpdates?.()
+                      : vm.onShowMyLocation()
+                  }
+                >
+                  Resume
+                </Button>
+              </div>
+            ) : null}
+            <ActiveShareComparison
+              groups={ownerGrantGroups}
+              recipientName={vm.grantRecipientLabel}
+              renderAvatar={(group, name) => (
+                <ActiveShareAvatar userId={group.counterpartUserId} name={name} photoUrl={group.primaryGrant.recipientPhotoUrl} />
+              )}
+              onStopGrant={vm.onStopGrant}
+              revokingGrantId={vm.revokingGrantId}
+              onChangeEndTime={onEditLiveShareDurationStart}
+            />
+          </div>
         ) : (
           <EmptyState
             title="No active shares"
@@ -2975,6 +3301,13 @@ function LocationDetailFlow({
                     isSmsTriggered={Boolean(group.smsGrant)}
                     name={ownerName}
                     photoUrl={grant.ownerPhotoUrl}
+                    grantStatus={
+                      group.grants.some((row) => row.status === "active")
+                        ? "active"
+                        : grant.status === "expired"
+                          ? "expired"
+                          : "revoked"
+                    }
                     statusLine={
                       multiLane ? (
                         `${group.grants.length} ${group.grants.some((row) => row.shareKind === "pin") ? "shares" : "live shares"}`
@@ -3273,7 +3606,8 @@ function toggleAutoApproveCircle(
 }
 
 function scopeMemberCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "person" : "people"}`;
+  if (count <= 1) return "Only you";
+  return `${count} people`;
 }
 
 const AUTO_APPROVE_DURATION_OPTIONS: ReadonlyArray<{
@@ -3303,9 +3637,10 @@ function LocationSettingsFlow({
   const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
   const [draftScope, setDraftScope] = useState<AutoApproveScope | null>(null);
   const [draftDurationHours, setDraftDurationHours] = useState<number | null>(null);
+  const onLoadAccountSettings = vm.onLoadAccountSettings;
   useEffect(() => {
-    vm.onLoadAccountSettings?.();
-  }, [vm]);
+    onLoadAccountSettings?.();
+  }, [onLoadAccountSettings]);
   const ownedCircles = useMemo(
     () => ownedUserCircleScopeOptions(vm.circles),
     [vm.circles],
@@ -3418,7 +3753,7 @@ function LocationSettingsFlow({
   return (
     <NativeLocationLayer flow="settings" title="Location settings" sections={scopeSheetOpen ? scopeSections : nativeSections} nested={scopeSheetOpen} viewKey={scopeSheetOpen ? "settings:approval-scope" : "settings"}>
     <div
-      className="min-w-0 w-full space-y-6 pb-[max(20px,env(safe-area-inset-bottom))]"
+      className="min-w-0 w-full space-y-6 pb-28"
       data-settings-titles="form-label"
     >
       {/* No header description. Each row below already says what it does, and
@@ -3463,11 +3798,7 @@ function LocationSettingsFlow({
         >
           <SettingsRow
             title="Location precision"
-            description={
-              (vm.locationPrecision ?? "precise") === "approximate"
-                ? "Approximate area (~1 km). Save My Soul is always precise."
-                : "Exact position. Save My Soul is always precise."
-            }
+            description="Nearby area shows your neighbourhood, not your exact spot. SMS always sends your exact spot."
             trailing={
               <div
                 role="group"
@@ -3490,7 +3821,7 @@ function LocationSettingsFlow({
                           : "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
                       )}
                     >
-                      {option === "precise" ? "Precise" : "Approximate"}
+                      {option === "precise" ? "Exact spot" : "Nearby area"}
                     </button>
                   );
                 })}
@@ -3506,8 +3837,8 @@ function LocationSettingsFlow({
             title="Timed pause"
             description={
               vm.locationPausedUntil
-                ? `Updates paused until ${new Date(vm.locationPausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Save My Soul stays ready.`
-                : "Temporarily pause outgoing updates without revoking shares."
+                ? `Updates paused until ${new Date(vm.locationPausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. SMS stays ready.`
+                : "Stop sharing for a while. Your shares start again after."
             }
             trailing={
               vm.locationPausedUntil ? (
@@ -3546,13 +3877,18 @@ function LocationSettingsFlow({
             testId="one-location-timed-pause-row"
           />
           <SettingsRow
-            title="Background sharing"
-            description="Keep publishing active shares while the app is in the background."
+            title="Keep sharing when the app is closed"
+            description={
+              isNative()
+                ? "Keep publishing active shares while the app is closed."
+                : "Mobile app only."
+            }
             trailing={
               <LocationToggle
                 checked={Boolean(vm.backgroundShareEnabled)}
                 onChange={(next) => vm.onBackgroundShareChange?.(next)}
-                label="Keep sharing in the background"
+                disabled={!isNative()}
+                label="Keep sharing when the app is closed"
               />
             }
             trailingInteractive
@@ -3598,10 +3934,10 @@ function LocationSettingsFlow({
 
       <Dialog modal open={scopeSheetOpen && !native} onOpenChange={setScopeSheetOpen}>
         <DialogContent
-          className="max-w-[min(420px,calc(100vw-32px))] gap-5 rounded-[24px] p-5 sm:p-6"
-          showCloseButton={false}
+          className="max-w-[min(420px,calc(100vw-32px))] gap-5 rounded-[24px] p-5 sm:p-6 [&>[data-slot=dialog-close]]:size-10 [&>[data-slot=dialog-close]]:min-h-10 [&>[data-slot=dialog-close]]:min-w-10"
+          showCloseButton
         >
-          <DialogHeader className="gap-1 text-left">
+          <DialogHeader className="gap-1 pr-12 text-left">
             <DialogTitle data-location-type-role="overlay-title" className="ui-text-card-title">
               Auto-approve for
             </DialogTitle>
@@ -3650,6 +3986,15 @@ function LocationSettingsFlow({
                   ))}
                 </div>
               </div>
+            ) : null}
+            {!draftScope ? (
+              <p
+                role="status"
+                data-testid="one-location-auto-approve-empty-hint"
+                className="ui-text-helper-text px-1 text-[color:var(--app-secondary-label)]"
+              >
+                Choose at least one.
+              </p>
             ) : null}
           </div>
 
@@ -3989,7 +4334,7 @@ export function PersonRow({
               disableHoverRipple
               disabled={!shareReady && !onShareUnavailable}
               aria-haspopup={!shareReady && onShareUnavailable ? "dialog" : undefined}
-              className={LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME}
+              className={cn(LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME, "min-h-[44px]")}
               aria-label={`Share your location with ${name}`}
             >
               <span data-location-type-role="compact-action"
@@ -4006,7 +4351,7 @@ export function PersonRow({
               variant="plain"
               size="compact"
               onClick={onAsk}
-              className={LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME}
+              className={cn(LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME, "min-h-[44px]")}
               disableHoverRipple
               aria-label={`Ask ${name} for their location`}
             >
@@ -4045,13 +4390,17 @@ function shareGroupStatusLabel({
   group,
   countdownLabel,
   incoming,
+  locationPaused = false,
 }: {
   group: OneLocationGrantLaneGroup;
   countdownLabel: (value?: string | null) => string;
   incoming?: boolean;
+  locationPaused?: boolean;
 }): string {
   if (group.grants.length > 1) {
-    return `${group.grants.length} active shares`;
+    return !incoming && locationPaused
+      ? `${group.grants.length} shares paused`
+      : `${group.grants.length} active shares`;
   }
   const grant = group.primaryGrant;
   const left =
@@ -4063,8 +4412,10 @@ function shareGroupStatusLabel({
   const prefix = incoming
     ? "Sharing with you"
     : isSmsTriggeredGrant(grant)
-      ? "Save My Soul"
-      : "You’re sharing";
+      ? "SMS"
+      : locationPaused
+        ? "Sharing paused"
+        : "You’re sharing";
   return left ? `${prefix} · ${left}` : prefix;
 }
 
@@ -4073,16 +4424,29 @@ function peopleDirectoryStatus(input: {
   incomingGroup: OneLocationGrantLaneGroup | null;
   pendingRequest: OneLocationAccessRequest | null;
   countdownLabel: (value?: string | null) => string;
+  locationPaused?: boolean;
 }): PeopleDirectoryStatus {
-  const { outgoingGroup, incomingGroup, pendingRequest, countdownLabel } =
+  const { outgoingGroup, incomingGroup, pendingRequest, countdownLabel, locationPaused = false } =
     input;
+  const outgoingPaused =
+    Boolean(locationPaused) &&
+    Boolean(outgoingGroup) &&
+    !isSmsTriggeredGrant(outgoingGroup!.primaryGrant);
   if (outgoingGroup && incomingGroup) {
-    return { label: "Sharing both ways", active: true, kind: "both" };
+    return {
+      label: outgoingPaused ? "Sharing paused · Sharing with you" : "Sharing both ways",
+      active: true,
+      kind: "both",
+    };
   }
   if (outgoingGroup) {
     return {
-      label: shareGroupStatusLabel({ group: outgoingGroup, countdownLabel }),
-      active: true,
+      label: shareGroupStatusLabel({
+        group: outgoingGroup,
+        countdownLabel,
+        locationPaused: outgoingPaused,
+      }),
+      active: !outgoingPaused,
       kind: "outgoing",
     };
   }
@@ -4104,9 +4468,7 @@ function peopleDirectoryStatus(input: {
 }
 
 function personalCircleSummary(circles: readonly OneLocationCircleSummary[]) {
-  const personal = circles.filter(
-    (circle) => circle.systemKind == null && !Boolean(circle.isSystem),
-  );
+  const personal = circles.filter((circle) => !isForeignSmsSystemCircle(circle));
   const created = personal.filter((circle) => circle.role === "owner").length;
   const joined = personal.filter((circle) => circle.role === "member").length;
   return { personal, created, joined };
@@ -4165,7 +4527,7 @@ export function CircleSummaryGroup({
         onClick={onOpenCircles}
         aria-label={`Circles, ${summary.replace(" · ", " and ")}`}
         className={cn(
-          "grid min-h-[68px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left outline-none transition-colors motion-reduce:transition-none",
+          "grid min-h-[68px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2 py-3 text-left outline-none transition-colors motion-reduce:transition-none sm:px-3.5",
           "focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-offset-2",
           "hover:[&_[data-location-row-title]]:text-[color:var(--app-accent)]",
         )}
@@ -4189,8 +4551,8 @@ export function CircleSummaryGroup({
           onClick={onOpenInvitations}
           aria-label={`${invitationTitle}, ${invitationCount} pending`}
           className={cn(
-            "relative grid min-h-[56px] w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors motion-reduce:transition-none",
-            "before:absolute before:left-4 before:right-4 before:top-0 before:h-px before:bg-[color:var(--app-separator)] before:content-['']",
+            "relative grid min-h-[56px] w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-2 py-2.5 text-left outline-none transition-colors motion-reduce:transition-none sm:px-3.5",
+            "before:absolute before:left-2 before:right-2 before:top-0 before:h-px before:bg-[color:var(--app-separator)] before:content-[''] sm:before:left-3.5 sm:before:right-3.5",
             "focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-offset-2",
             "hover:[&_[data-location-row-title]]:text-[color:var(--app-accent)]",
           )}
@@ -4418,6 +4780,7 @@ function PersonActionsDialog({
   useBackLayer(ROUTES.ONE_LOCATION, native && open ? 3 : 0, () => { onOpenChange(false); return true; });
   const cancelBusy =
     Boolean(pendingRequest) && withdrawingRequestId === pendingRequest?.id;
+  const primaryButtons: ReactNode[] = [];
   const actionRows: ReactNode[] = [];
   const action = (
     key: string,
@@ -4427,16 +4790,47 @@ function PersonActionsDialog({
   ) => {
     nativeRows.push({ key, label: title, run: onClick, destructive: options?.tone === "destructive" });
     return (
-    <SettingsRow
-      key={key}
-      title={title}
-      density="compact"
-      tone={options?.tone ?? "default"}
-      chevron={options?.chevron ?? true}
-      onClick={onClick}
-      testId={`one-location-person-action-${key}`}
-    />
-  );
+      <SettingsRow
+        key={key}
+        title={title}
+        density="compact"
+        tone={options?.tone ?? "default"}
+        chevron={options?.chevron ?? true}
+        onClick={onClick}
+        testId={`one-location-person-action-${key}`}
+      />
+    );
+  };
+  const pushShareButton = () => {
+    nativeRows.push({ key: "share", label: "Share my location", run: onShare });
+    primaryButtons.push(
+      <Button
+        key="share"
+        type="button"
+        size="standard"
+        onClick={onShare}
+        data-testid="one-location-person-action-share"
+        className="min-h-11 w-full rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"
+      >
+        Share my location
+      </Button>,
+    );
+  };
+  const pushAskButton = () => {
+    nativeRows.push({ key: "ask", label: "Ask for location", run: onAsk });
+    primaryButtons.push(
+      <Button
+        key="ask"
+        type="button"
+        variant="secondary"
+        size="standard"
+        onClick={onAsk}
+        data-testid="one-location-person-action-ask"
+        className="min-h-11 w-full rounded-full"
+      >
+        Ask for location
+      </Button>,
+    );
   };
 
   if (status.kind === "both") {
@@ -4445,15 +4839,18 @@ function PersonActionsDialog({
   } else if (status.kind === "outgoing") {
     actionRows.push(action("manage", "Manage my sharing", onManageSharing));
     if (!pendingRequest) {
-      actionRows.push(action("ask", "Ask for location", onAsk));
+      pushAskButton();
     }
   } else if (status.kind === "incoming") {
     actionRows.push(action("view", "View their location", onViewLocation));
     if (shareReady) {
-      actionRows.push(action("share", "Share my location", onShare));
+      pushShareButton();
     }
   } else if (status.kind === "pending" && pendingRequest) {
     nativeRows.push({ key: "cancel-request", label: cancelBusy ? "Cancelling…" : "Cancel request", enabled: !cancelBusy, pending: cancelBusy, destructive: true, run: onCancelRequest });
+    if (shareReady) {
+      pushShareButton();
+    }
     actionRows.push(
       <SettingsRow
         key="cancel"
@@ -4465,16 +4862,13 @@ function PersonActionsDialog({
         testId="one-location-person-action-cancel"
       />,
     );
-    if (shareReady) {
-      actionRows.push(action("share", "Share my location", onShare));
-    }
   } else if (shareReady) {
-    actionRows.push(action("share", "Share my location", onShare));
-    actionRows.push(action("ask", "Ask for location", onAsk));
+    pushShareButton();
+    pushAskButton();
   } else {
     // Everyone in this directory already has a relationship on One. A missing
     // receiving key cannot revoke it, and asking does not require their key.
-    actionRows.push(action("ask", "Ask for location", onAsk));
+    pushAskButton();
     actionRows.push(
       action("connection", "Manage connection", onManageConnection),
     );
@@ -4511,13 +4905,18 @@ function PersonActionsDialog({
             </div>
           </div>
         </DialogHeader>
-        <div className="mx-4 mb-4">
-          <SettingsGroup
-            separatorInset
-            shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
-          >
-            {actionRows.slice(0, 3)}
-          </SettingsGroup>
+        <div className="mx-4 mb-4 space-y-2.5">
+          {primaryButtons.length ? (
+            <div className="flex flex-col gap-2">{primaryButtons}</div>
+          ) : null}
+          {actionRows.length ? (
+            <SettingsGroup
+              separatorInset
+              shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
+            >
+              {actionRows.slice(0, 3)}
+            </SettingsGroup>
+          ) : null}
         </div>
       </DialogContent>
     </Dialog></NativeLocationLayer>
@@ -4549,7 +4948,13 @@ export function PeopleHub({
 }) {
   const nativePeople = useNativeLocationPaneActive("people");
   const hasSearch = vm.recipientSearch.trim().length > 0;
-  const filtered = vm.visibleRecipients;
+  const filtered = useMemo(
+    () =>
+      vm.visibleRecipients.filter(
+        (recipient) => !vm.userId || recipient.userId !== vm.userId,
+      ),
+    [vm.userId, vm.visibleRecipients],
+  );
   const [nativePage, setNativePage] = useState(0);
   useEffect(() => setNativePage(0), [vm.recipientSearch]);
   const currentNativePage = Math.min(nativePage, Math.max(0, Math.ceil(filtered.length / 24) - 1));
@@ -4607,6 +5012,7 @@ export function PeopleHub({
     );
   }, [filtered, selectedPersonId, vm.recipients]);
 
+  const isPeopleLocationPaused = Boolean(vm.locationPaused || vm.locationPausedUntil);
   const selectedPersonName = selectedPerson
     ? vm.recipientLabel(selectedPerson)
     : "";
@@ -4618,6 +5024,7 @@ export function PeopleHub({
         pendingRequest:
           pendingRequestByOwnerId.get(selectedPerson.userId) ?? null,
         countdownLabel: vm.expiresCountdownLabel,
+        locationPaused: isPeopleLocationPaused,
       })
     : null;
   const selectedPendingRequest = selectedPerson
@@ -4683,60 +5090,64 @@ export function PeopleHub({
       Find or invite someone
     </Button>
   );
-  const addConnectionsMenu = (
-    <ActionMenu
-      label="Add or manage people"
-      title="People"
-      showMobileTitle={false}
-      triggerIcon={Plus}
-      testId="one-location-add-people"
-      items={[
-        {
-          id: "find-contacts",
-          // Kept mounted and merely DISABLED while a sync is in flight, so a
-          // second tap is refused rather than queued -- single-flight, and
-          // visibly so. Removing the row instead would make the control
-          // disappear mid-action.
-          label:
-            vm.busy === "contactSync"
-              ? "Finding contacts…"
-              : vm.contactSyncSummary
-                ? "Sync contacts again"
-                : "Find contacts",
-          onSelect: () => vm.onSyncContacts(),
-          disabled: vm.busy === "contactSync",
-          busy: vm.busy === "contactSync",
-          voiceControlId: "one-location-find-contacts",
-          icon: FindPersonSearchIcon,
-          iconClassName: "size-6",
-        },
-        ...(vm.contactSyncSummary && vm.onViewContactSyncResults
-          ? [
-              {
-                id: "sync-results",
-                label: "View contact sync results",
-                onSelect: () => vm.onViewContactSyncResults?.(),
-              },
-            ]
-          : []),
-        {
-          id: "invite",
-          label: "Invite to One",
-          onSelect: () => onInvite(),
-          voiceControlId: "one-location-action-invite",
-          icon: InvitePersonPlusIcon,
-          iconClassName: "size-6",
-        },
-        {
-          id: "manage",
-          label: "Manage connections",
-          onSelect: () => onAddConnections(),
-          voiceControlId: "one-location-add-connections",
-          icon: ManageConnectionsIcon,
-          iconClassName: "size-6",
-        },
-      ]}
-    />
+  const invitePeopleButton = (
+    <button
+      type="button"
+      aria-label="Invite to One"
+      title="Invite to One"
+      onClick={onInvite}
+      data-testid="one-location-add-people"
+      data-voice-control-id="one-location-action-invite"
+      className="flex size-[46px] shrink-0 items-center justify-center rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+    >
+      <Plus className="size-5" aria-hidden="true" />
+    </button>
+  );
+  const separatedPeopleActions = (
+    <div
+      className="flex flex-wrap items-center justify-center gap-2 pt-2"
+      data-testid="one-location-people-secondary-actions"
+    >
+      <Button
+        type="button"
+        variant="secondary"
+        size="compact"
+        disabled={vm.busy === "contactSync"}
+        aria-busy={vm.busy === "contactSync" || undefined}
+        data-voice-control-id="one-location-find-contacts"
+        onClick={() => vm.onSyncContacts()}
+        className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
+      >
+        <FindPersonSearchIcon aria-hidden="true" className="mr-1.5 size-5 shrink-0" />
+        {vm.busy === "contactSync"
+          ? "Finding contacts…"
+          : vm.contactSyncSummary
+            ? "Sync contacts again"
+            : "Find contacts"}
+      </Button>
+      {vm.contactSyncSummary && vm.onViewContactSyncResults ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="compact"
+          onClick={() => vm.onViewContactSyncResults?.()}
+          className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
+        >
+          View contact sync results
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        variant="secondary"
+        size="compact"
+        data-voice-control-id="one-location-add-connections"
+        onClick={() => onAddConnections()}
+        className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
+      >
+        <ManageConnectionsIcon aria-hidden="true" className="mr-1.5 size-5 shrink-0" />
+        Manage connections
+      </Button>
+    </div>
   );
 
   const nativeSections: NativeWorkspaceSurfaceSection[] = [
@@ -4746,7 +5157,7 @@ export function PeopleHub({
     ] }] : []),
     { key: "people", title: "People", layout: "cards", rows: filtered.length ? nativeRecipients.map(person => {
       const status = peopleDirectoryStatus({ outgoingGroup: ownerGroupsByUserId.get(person.userId) ?? null, incomingGroup: receivedGroupsByOwnerId.get(person.userId) ?? null,
-        pendingRequest: pendingRequestByOwnerId.get(person.userId) ?? null, countdownLabel: vm.expiresCountdownLabel });
+        pendingRequest: pendingRequestByOwnerId.get(person.userId) ?? null, countdownLabel: vm.expiresCountdownLabel, locationPaused: isPeopleLocationPaused });
       const pending = pendingRequestByOwnerId.get(person.userId) ?? null;
       const ready = vm.isRecipientShareReady(person);
       const command = (key: string, label: string, run: () => unknown, destructive = false) => ({ key: `menu:${key}:${person.userId}`, label, run, placement: "menu" as const, tone: destructive ? "danger" as const : "ghost" as const });
@@ -4778,7 +5189,7 @@ export function PeopleHub({
   ];
   return (
     <NativeLocationLayer tab="people" title="Location" sections={nativeSections} search={{ query: vm.recipientSearch, label: "Search people", change: vm.setRecipientSearch }} >
-    <div className="pt-4 sm:pt-5" data-testid="one-location-people-hub">
+    <div className="pb-28 pt-4" data-testid="one-location-people-hub">
       {/* Full-bleed body: same measure as the hub root (Now | People | Links
           tabs), so it is never a narrower shrinked column on desktop. */}
       <div className="w-full space-y-4 sm:space-y-5">
@@ -4808,8 +5219,8 @@ export function PeopleHub({
           <div className="flex items-center gap-2">
             <div
               className={cn(
-                "min-w-0 flex-1 [&_input]:h-[46px] [&_input]:rounded-[14px] [&_input]:border-0 [&_input]:bg-[color:var(--app-primary-surface)] [&_input]:pl-[46px] [&_input]:pr-[18px] dark:[&_input]:bg-[color:var(--app-secondary-surface)]",
-                "[&_svg]:left-[18px] [&_svg]:text-[color:var(--app-tertiary-label)]",
+                "min-w-0 flex-1 [&_input]:h-[46px] [&_input]:rounded-[14px] [&_input]:border-0 [&_input]:bg-[color:var(--app-primary-surface)] [&_input]:pl-[36px] [&_input]:pr-[18px] sm:[&_input]:pl-[42px] dark:[&_input]:bg-[color:var(--app-secondary-surface)]",
+                "[&_svg]:left-2 [&_svg]:text-[color:var(--app-tertiary-label)] sm:[&_svg]:left-3.5",
               )}
               data-testid="one-location-people-search"
             >
@@ -4819,7 +5230,7 @@ export function PeopleHub({
                 placeholder="Search people"
               />
             </div>
-            {!hasSearch ? addConnectionsMenu : null}
+            {!hasSearch ? invitePeopleButton : null}
           </div>
 
           {filtered.length ? (
@@ -4840,6 +5251,7 @@ export function PeopleHub({
                   pendingRequest:
                     pendingRequestByOwnerId.get(recipient.userId) ?? null,
                   countdownLabel: vm.expiresCountdownLabel,
+                  locationPaused: isPeopleLocationPaused,
                 });
                 return (
                   <PersonRow userId={recipient.userId}
@@ -4886,6 +5298,7 @@ export function PeopleHub({
               />
             </div>
           )}
+          {!hasSearch ? separatedPeopleActions : null}
         </section>
       </div>
 
@@ -4957,11 +5370,58 @@ const PUBLIC_LINK_DURATION_OPTIONS = [
   { value: "0.25", label: "15 min" },
   { value: "1", label: "1 hour" },
   { value: "2", label: "2 hours" },
+  { value: "3", label: "3 hours" },
 ] as const;
 
 function publicLinkStatusLabel(label?: string | null): string {
   if (!label) return "Active";
   return label.replace(/^Stops in\b/i, "Expires in");
+}
+
+function publicLinkPreCreateEndSummary(
+  durationHours: string,
+  nowMs: number,
+): string {
+  const option = PUBLIC_LINK_DURATION_OPTIONS.find(
+    (entry) => entry.value === durationHours,
+  );
+  const hours = Number(durationHours);
+  if (!Number.isFinite(hours) || hours <= 0) {
+    return option?.label ?? "";
+  }
+  const durationLabel =
+    option?.label ??
+    (hours < 1 ? `${Math.round(hours * 60)} min` : hours === 1 ? "1 hour" : `${hours} hours`);
+  const endsAtMs = nowMs + Math.round(hours * 60) * 60_000;
+  return `${durationLabel}, ends ${formatShareEndsAt(endsAtMs)}`;
+}
+
+function publicLinkExpirySummary(
+  invite: OneLocationPublicInvite | null,
+  countdownLabel: (value?: string | null) => string,
+  fallbackDurationHours?: string,
+  nowMs?: number,
+): string {
+  if (!invite) {
+    if (fallbackDurationHours && typeof nowMs === "number") {
+      const hours = Number(fallbackDurationHours);
+      if (Number.isFinite(hours) && hours > 0) {
+        const endsAtIso = new Date(
+          nowMs + Math.round(hours * 60) * 60_000,
+        ).toISOString();
+        const relative = publicLinkStatusLabel(countdownLabel(endsAtIso));
+        const endsAtMs = parseTimestamp(endsAtIso);
+        if (endsAtMs !== null) {
+          return `${relative}, at ${formatShareEndsAt(endsAtMs)}.`;
+        }
+      }
+    }
+    return "Active";
+  }
+  const relative = publicLinkStatusLabel(countdownLabel(invite.expiresAt));
+  const endsAtMs = parseTimestamp(invite.expiresAt);
+  if (endsAtMs === null) return `${relative}.`;
+  return `${relative}, at ${formatShareEndsAt(endsAtMs)}.`;
 }
 
 function LinkIdentityMark({
@@ -5030,79 +5490,135 @@ export function PublicLinkActionRows({
   };
 
   return (
-    <div className="space-y-2.5 px-4 pb-4 pt-1.5">
-      <div className="flex flex-wrap items-center gap-2" data-testid="public-link-actions">
-        <MorphyButton
-          type="button"
-          variant="plain"
-          onClick={onShare}
-          size="compact"
-          className={LOCATION_CONNECT_ACTION_TARGET_CLASSNAME}
-        >
-          <span data-location-type-role="compact-action" className={LOCATION_CONNECT_ACTION_PILL_CLASSNAME}>
-            <Share2 className="h-4 w-4" />
-            Share
-          </span>
-        </MorphyButton>
-        <MorphyButton
-          type="button"
-          variant="plain"
-          onClick={handleCopy}
-          disabled={copyBusy}
-          aria-busy={copyBusy || undefined}
-          size="compact"
-          className={LOCATION_CONNECT_ACTION_TARGET_CLASSNAME}
-        >
-          <span data-location-type-role="compact-action" className={cn(LOCATION_CONNECT_ACTION_PILL_CLASSNAME, "w-[116px]")}>
-            {copyBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Copy className="h-4 w-4" />}
-            {copyBusy ? "Copying…" : copyLabel}
-          </span>
-        </MorphyButton>
-      </div>
-      <div className="pt-1">
-        <button data-location-type-role="compact-action"
-          type="button"
-          onClick={onRevoke}
-          disabled={revokeBusy}
-          className="ui-text-button-label min-h-11 w-full text-left text-[color:var(--app-destructive)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
-        >
-          {revokeBusy ? "Revoking…" : "Revoke link"}
-        </button>
-      </div>
+    <div
+      className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-1"
+      data-testid="public-link-actions"
+    >
+      <button
+        type="button"
+        onClick={onShare}
+        data-location-type-role="compact-action"
+        className={LOCATION_TEXT_CTA_CLASSNAME}
+      >
+        <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>Share</span>
+      </button>
+      <button
+        type="button"
+        onClick={handleCopy}
+        disabled={copyBusy}
+        aria-busy={copyBusy || undefined}
+        data-location-type-role="compact-action"
+        className={LOCATION_TEXT_CTA_CLASSNAME}
+      >
+        {copyBusy ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : (
+          <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+        )}
+        <span>{copyBusy ? "Copying…" : copyLabel}</span>
+      </button>
+      <button
+        type="button"
+        onClick={onRevoke}
+        disabled={revokeBusy}
+        data-location-type-role="compact-action"
+        className={cn(LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME, "sm:ml-auto")}
+      >
+        {revokeBusy ? "Revoking…" : "Revoke link"}
+      </button>
     </div>
   );
 }
 
-/** One active-link row: shared grouped row · title · subtitle · Copy. */
-function ActiveLinkRow({
-  tone,
-  title,
+const LOCATION_TEXT_CTA_CLASSNAME =
+  "ui-text-button-label inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-1 text-[14px] font-medium text-[color:var(--app-accent)] transition-opacity hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:opacity-60";
+
+const LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME =
+  "ui-text-button-label inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-1 text-[14px] font-medium text-[color:var(--app-destructive)] transition-opacity hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60";
+
+function formatPublicLinkDisplay(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  const viewMatch = trimmed.match(/^(https?:\/\/[^?#]+\/view\/)([^/?#]+)/i);
+  if (viewMatch) {
+    const prefix = viewMatch[1]!;
+    const slug = viewMatch[2]!;
+    const dotIndex = slug.indexOf(".");
+    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
+    return `${prefix}${visibleSlug}..`;
+  }
+  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
+}
+
+/** One active-link row: shared grouped row · title · subtitle · unified text CTAs. */
+function ActiveInviteLinkCard({
   subtitle,
+  revokeBusy,
+  onShare,
   onCopy,
+  onManage,
+  onRevoke,
 }: {
-  tone: "accent" | "success";
-  title: string;
   subtitle: string;
+  revokeBusy: boolean;
+  onShare: () => void;
   onCopy: () => void;
+  onManage: () => void;
+  onRevoke: () => void;
 }) {
   return (
-    <SettingsRow
-      density="compact"
-      leading={<LinkIdentityMark tone={tone} />}
-      title={title}
-      description={subtitle}
-      trailing={
-        <MorphyButton
-          type="button"
-          variant="plain"
-          onClick={onCopy}
-          size="compact"
-          className={cn(LOCATION_CONNECT_ACTION_TARGET_CLASSNAME, "shrink-0")}
+    <>
+      <SettingsRow
+        density="compact"
+        leading={<LinkIdentityMark tone="success" />}
+        title={<span data-location-type-role="row-title">Invite link</span>}
+        description={<span data-location-type-role="row-description">{subtitle}</span>}
+      />
+      <div className="w-full border-t border-[color:var(--app-separator)]">
+        <div
+          className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-1"
+          data-testid="invite-link-card-actions"
         >
-          <span data-location-type-role="compact-action" className={LOCATION_CONNECT_ACTION_PILL_CLASSNAME}>Copy</span>
-        </MorphyButton>
-      }
-    />
+          <button
+            type="button"
+            onClick={onShare}
+            data-location-type-role="compact-action"
+            className={LOCATION_TEXT_CTA_CLASSNAME}
+          >
+            <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Share</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCopy}
+            data-location-type-role="compact-action"
+            className={LOCATION_TEXT_CTA_CLASSNAME}
+          >
+            <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            onClick={onManage}
+            data-ui-action-size="action"
+            data-location-type-role="compact-action"
+            className={LOCATION_TEXT_CTA_CLASSNAME}
+          >
+            <span>Invite</span>
+          </button>
+          <button
+            type="button"
+            onClick={onRevoke}
+            disabled={revokeBusy}
+            data-location-type-role="compact-action"
+            className={cn(LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME, "sm:ml-auto")}
+          >
+            {revokeBusy ? "Revoking…" : "Revoke"}
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -5128,7 +5644,7 @@ function ActiveLinkRow({
  * hands back the live one), because a rule that lives only in a component is
  * defeated by a stale tab.
  */
-function LinksHub({ vm }: { vm: LocationHubViewModel }) {
+function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => void }) {
   const temp = vm.latestActivePublicInvite;
   const invite = vm.latestActiveCircleInvite;
   // Two separate questions, and both have to be asked.
@@ -5145,25 +5661,57 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
   // invites a second press.
   const hasLiveLink = Boolean(temp) || Boolean(vm.publicInviteUrl);
   const hasShareableLink = Boolean(vm.publicInviteUrl);
+  const linksNowMs = useCoarseClock(30_000, { enabled: !hasLiveLink || !temp });
+  const preCreateEndSummary = publicLinkPreCreateEndSummary(
+    vm.publicLinkDurationHours,
+    linksNowMs,
+  );
 
-  const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "temporary-link", title: "Temporary link", rows: hasLiveLink ? [
-    { key: "status", label: "Link is live", symbol: "link.circle.fill", iconHex: "#34c759", detail: hasShareableLink ? `${temp ? publicLinkStatusLabel(vm.expiresCountdownLabel(temp.expiresAt)) : "Active"} · Anyone with this link can see your location.` : "People with this link can still see your location until it expires. Stop it to create a new link." },
+  const liveLinkExpiryText = publicLinkExpirySummary(
+    temp,
+    vm.expiresCountdownLabel,
+    vm.publicLinkDurationHours,
+    linksNowMs,
+  );
+  const liveLinkCount = Math.max(
+    hasLiveLink ? 1 : 0,
+    vm.activePublicInviteCount ?? 0,
+  );
+  const liveLinkHeading = temp?.linkLabel?.trim()
+    ? `${temp.linkLabel.trim()} · Link is live`
+    : "Link is live";
+  const liveLinkAudienceNote = temp?.intendedAudience?.trim()
+    ? `For ${temp.intendedAudience.trim()} · `
+    : "";
+  const nativeLinkRows: NativeWorkspaceSurfaceSection["rows"] = hasLiveLink ? [
+    { key: "status", label: liveLinkHeading, symbol: "link.circle.fill", iconHex: "#34c759", detail: hasShareableLink ? `${liveLinkAudienceNote}${liveLinkExpiryText} Anyone with this link can see your live location until it ends.` : "People with this link can still see your location until it expires. Stop it to create a new link." },
     ...(hasShareableLink ? [{ key: "copy", label: "Copy link", run: vm.onCopyPublicInvite }, { key: "share", label: "Share link", run: vm.onSharePublicInvite, web: true }] : []),
     { key: "stop", label: "Stop link", destructive: true, enabled: Boolean(temp) && vm.busy !== "publicRevoke", pending: vm.busy === "publicRevoke", run: () => { if (temp) vm.onRevokePublicInvite(temp); } },
   ] : [
-    { key: "intro", label: "Create a temporary link", symbol: "link.circle", detail: "Anyone with the link can view." },
-    { key: "duration", label: "Duration", choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
+    { key: "intro", label: "Public location link", symbol: "link.circle", detail: "Anyone with the link can see your live location until the link ends." },
+    { key: "duration", label: "Duration", detail: preCreateEndSummary, choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
     { key: "create", label: vm.busy === "publicInvite" ? "Creating link…" : "Create link", prominent: true, pending: vm.busy === "publicInvite", enabled: vm.busy !== "publicInvite", run: vm.onCreatePublicInvite },
-  ] }, ...(invite ? [{ key: "circle-invite", title: "Invite link", rows: [{ key: "copy-circle", label: "Copy invite link", detail: `${vm.expiresCountdownLabel(invite.expiresAt)} · one person`, run: vm.onCopyCircleInvite }] }] : [])];
+  ];
+  const nativeSections: NativeWorkspaceSurfaceSection[] = [
+    { key: "temporary-link", title: "Public location link", rows: [...nativeLinkRows, { key: "invite", label: "Invite", run: onInvite }] },
+    ...(invite ? [{ key: "circle-invite", title: "Invite link", rows: [{ key: "copy-circle", label: "Copy invite link", detail: `${vm.expiresCountdownLabel(invite.expiresAt)} · one person`, run: vm.onCopyCircleInvite }] }] : []),
+  ];
   return (
     <NativeLocationLayer tab="links" title="Location" sections={nativeSections}>
-    <div className="space-y-3">
+    <div className="space-y-3 pb-28 pt-4">
+      <LocationPermissionRecoveryCard
+        blocked={vm.locationBlocked}
+        busy={vm.locationAcquiring}
+        onRetry={vm.onShowMyLocation}
+        onOpenSettings={vm.onOpenLocationSettings}
+        lastCheckedMessage={vm.lastLocationCheckedMessage}
+      />
       <SettingsGroup
-        title="Temporary link"
+        title={hasLiveLink ? "Public location link" : undefined}
         separatorInset={!hasLiveLink}
         density="compact"
         shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
-        contentClassName={hasLiveLink ? "divide-y-0" : undefined}
+        contentClassName={hasLiveLink ? "divide-y-0 py-1" : undefined}
         className="[&>div:first-child]:mt-0"
         testId="one-location-links-temporary-link"
       >
@@ -5173,22 +5721,35 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
               <SettingsRow
                 density="compact"
                 leading={<LinkIdentityMark />}
-                title={<span data-location-type-role="row-title">Link is live</span>}
+                title={<span data-location-type-role="row-title">{liveLinkHeading}</span>}
                 description={
                   <span data-location-type-role="row-description" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-success)]" />
-                    <span>
-                      {temp
-                        ? publicLinkStatusLabel(
-                            vm.expiresCountdownLabel(temp.expiresAt),
-                          )
-                        : "Active"}
+                    <span className="font-medium text-foreground">
+                      {liveLinkCount} active {liveLinkCount === 1 ? "link" : "links"}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>Anyone with this link can see your location.</span>
+                    {temp?.intendedAudience?.trim() ? (
+                      <span className="font-medium text-foreground">For {temp.intendedAudience.trim()}</span>
+                    ) : null}
+                    <span>{liveLinkExpiryText}</span>
+                    <span>Anyone with this link can see your live location until it ends.</span>
                   </span>
                 }
               />
+              {vm.publicInviteUrl ? (
+                <div className="px-4 pb-3">
+                  <a
+                    href={vm.publicInviteUrl}
+                    title={vm.publicInviteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="one-location-links-live-url"
+                    className="block truncate rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] font-medium text-[color:var(--app-accent)] underline-offset-2 hover:underline"
+                  >
+                    {formatPublicLinkDisplay(vm.publicInviteUrl)}
+                  </a>
+                </div>
+              ) : null}
               <div className={PUBLIC_LINK_CONTROLS_CLASSNAME}>
                 <PublicLinkActionRows
                   onCopy={vm.onCopyPublicInvite}
@@ -5196,7 +5757,7 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
                   onRevoke={() => {
                     if (temp) vm.onRevokePublicInvite(temp);
                   }}
-                  revokeBusy={vm.busy === "publicRevoke" || !temp}
+                  revokeBusy={vm.busy === "publicRevoke"}
                 />
               </div>
             </>
@@ -5208,16 +5769,16 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
                 title={<span data-location-type-role="row-title">Link is live</span>}
                 description={<span data-location-type-role="row-description">People who have this link can still see your location until it expires. Stop it to create a new link.</span>}
               />
-              <div className="px-4 pb-4 pt-2">
+              <div className="px-4 pb-2 pt-1">
                 <button data-location-type-role="compact-action"
                   type="button"
                   onClick={() => {
                     if (temp) vm.onRevokePublicInvite(temp);
                   }}
-                  disabled={vm.busy === "publicRevoke" || !temp}
+                  disabled={vm.busy === "publicRevoke"}
                   className="ui-text-button-label min-h-11 w-full text-left text-[color:var(--app-destructive)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
                 >
-                  {vm.busy === "publicRevoke" || !temp
+                  {vm.busy === "publicRevoke"
                     ? "Stopping…"
                     : "Stop link"}
                 </button>
@@ -5229,8 +5790,8 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
             <SettingsRow
               density="compact"
               leading={<LinkIdentityMark />}
-              title={<span data-location-type-role="row-title">Create a temporary link</span>}
-              description={<span data-location-type-role="row-description">Anyone with the link can view.</span>}
+              title={<span data-location-type-role="row-title">Public location link</span>}
+              description={<span data-location-type-role="row-description">Anyone with the link can see your live location until the link ends.</span>}
               className="after:hidden"
             />
             <div className={PUBLIC_LINK_CREATE_FORM_CLASSNAME}>
@@ -5239,21 +5800,25 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
                 onChange={vm.setPublicLinkDurationHours}
                 options={PUBLIC_LINK_DURATION_OPTIONS.map((option) => option)}
                 label="Duration"
+                hint={preCreateEndSummary}
                 presentation="select"
                 maxWidthClassName={PUBLIC_LINK_DURATION_GROUP_CLASSNAME}
                 selectClassName={PUBLIC_LINK_SELECT_CLASSNAME}
               />
-              <Button
-                onClick={vm.onCreatePublicInvite}
-                size="prominent"
-                isLoading={vm.busy === "publicInvite"}
-                data-voice-control-id="one-location-action-temp-link"
-                className={PUBLIC_LINK_PRIMARY_CTA_CLASSNAME}
-              >
-                {vm.busy === "publicInvite"
-                  ? "Creating link…"
-                  : "Create link"}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={vm.onCreatePublicInvite}
+                  size="action"
+                  isLoading={vm.busy === "publicInvite"}
+                  data-ui-primary=""
+                  data-voice-control-id="one-location-action-temp-link"
+                  className={PUBLIC_LINK_CREATE_BUTTON_CLASSNAME}
+                >
+                  {vm.busy === "publicInvite"
+                    ? "Creating link…"
+                    : "Create link"}
+                </Button>
+              </div>
             </div>
           </>
         )}
@@ -5262,21 +5827,54 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
       {/* A Circle invite is a different object on a different table with a
           different ceiling, and it is not subject to the one-at-a-time rule
           above: it admits one named person to a Circle rather than showing the
-          owner to anyone holding a URL. It keeps its row. */}
+          owner to anyone holding a URL. It lives in its own dedicated section
+          so it never mixes with the live public location link card. */}
       {invite ? (
         <SettingsGroup
-          separatorInset
+          title="Invite link"
+          separatorInset={false}
+          density="compact"
           shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
+          contentClassName="divide-y-0"
           testId="one-location-links-invite-link"
         >
-          <ActiveLinkRow
-            tone="success"
-            title="Invite link"
+          <ActiveInviteLinkCard
             subtitle={`${vm.expiresCountdownLabel(invite.expiresAt)} · one person`}
+            revokeBusy={vm.busy === "circleRevoke"}
+            onShare={vm.onShareCircleInvite}
             onCopy={vm.onCopyCircleInvite}
+            onManage={onInvite}
+            onRevoke={() => vm.onRevokeCircleInvite(invite)}
           />
         </SettingsGroup>
-      ) : null}
+      ) : (
+        <SettingsGroup
+          title="Invite link"
+          separatorInset={false}
+          density="compact"
+          shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
+          contentClassName="divide-y-0"
+          testId="one-location-links-invite-section"
+        >
+          <SettingsRow
+            density="compact"
+            leading={<LinkIdentityMark tone="success" />}
+            title={<span data-location-type-role="row-title">Invite to Circle</span>}
+            description={<span data-location-type-role="row-description">Create a personal one-person invite link.</span>}
+            trailing={
+              <button
+                type="button"
+                onClick={onInvite}
+                data-ui-action-size="action"
+                data-location-type-role="compact-action"
+                className={LOCATION_TEXT_CTA_CLASSNAME}
+              >
+                Invite
+              </button>
+            }
+          />
+        </SettingsGroup>
+      )}
     </div>
     </NativeLocationLayer>
   );
@@ -5288,10 +5886,14 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
 
 function SosFlow({
   vm,
+  customMessage,
+  onCustomMessageChange,
   onClose,
   onEditContacts,
 }: {
   vm: LocationHubViewModel;
+  customMessage: string;
+  onCustomMessageChange: (value: string) => void;
   onClose: () => void;
   onEditContacts: () => void;
 }) {
@@ -5318,9 +5920,10 @@ function SosFlow({
         <div className="mb-4">
           <LocationPermissionRecoveryCard
             blocked
-            busy={vm.sosBusy}
+            busy={vm.locationAcquiring || vm.sosBusy}
             onRetry={onResolveSosLocation}
             onOpenSettings={vm.onOpenLocationSettings}
+            lastCheckedMessage={vm.lastLocationCheckedMessage}
           />
         </div>
       ) : null}
@@ -5331,6 +5934,13 @@ function SosFlow({
         active={vm.sosActive}
         dispatchStatus={vm.sosDispatchStatus}
         busy={vm.sosBusy}
+        customMessage={customMessage}
+        onCustomMessageChange={onCustomMessageChange}
+        locationBlocked={vm.locationBlocked}
+        accountSharingOff={vm.accountSharingOff}
+        deviceLocationPaused={vm.locationPaused}
+        onSendWithoutLocation={vm.onTriggerSosWithoutLocation}
+        sentRecipientNames={vm.sosSentRecipientNames}
         onTrigger={vm.onTriggerSos}
         onPrepareSend={vm.onPrepareSosSend}
         onStopSos={vm.onStopSos}
@@ -5376,35 +5986,22 @@ function ShareFlow({
   step,
   setStep,
   onClose,
+  onOpenCircle,
   onSendTemporaryLink,
 }: {
   vm: LocationHubViewModel;
   step: "person" | "details";
   setStep: (s: "person" | "details") => void;
   onClose: () => void;
+  onOpenCircle?: (circleId: string) => void;
   onSendTemporaryLink?: () => void;
 }) {
   // Ticks the "access ends" line so a screen left open for a while does not
   // quote a time that has already slipped past.
   //
-  // Resynced on ENTERING the step, not only every 30 seconds after it. The
-  // clock started at flow mount, so somebody who spent ten minutes choosing
-  // people on step 1 arrived here with a ten-minute-old "now" for up to
-  // another thirty seconds -- long enough to read a wrong end time, and long
-  // enough for the replacement warning below to compare against a share that
-  // has less left than it thinks.
-  // Main scoped this tick to the details step and resyncs it on entry, which
-  // is tighter than a clock that runs on every step: somebody who spent ten
-  // minutes picking people arrives with a fresh "now" to compare against.
-  // Its contract test pins that shape, so this component keeps its own clock
-  // rather than the shared coarse one.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (step !== "details") return;
-    setNowMs(Date.now());
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(intervalId);
-  }, [step]);
+  // Scoped to the details step and resynced on entry via useCoarseClock so
+  // somebody who spent ten minutes picking people arrives with a fresh "now".
+  const nowMs = useCoarseClock(30_000, { enabled: step === "details" });
 
   const setShareReviewOpen = vm.setShareReviewOpen;
   const backToPeople = useCallback(() => {
@@ -5431,7 +6028,21 @@ function ShareFlow({
     onEnterShareConfirm();
   }, [onEnterShareConfirm, step]);
 
-  const filtered = vm.visibleShareRecipients;
+  const filtered = useMemo(
+    () =>
+      vm.visibleShareRecipients.filter(
+        (recipient) => !vm.userId || recipient.userId !== vm.userId,
+      ),
+    [vm.userId, vm.visibleShareRecipients],
+  );
+  const displayNameCounts = useMemo(() => {
+    const counts = new globalThis.Map<string, number>();
+    for (const recipient of filtered) {
+      const key = vm.recipientLabel(recipient).trim().toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [filtered, vm]);
   const selectedCircleByRecipientId = new globalThis.Map<
     string,
     CircleRecipientSelection
@@ -5489,6 +6100,32 @@ function ShareFlow({
     const ready = vm.isRecipientShareReady(r);
     const alreadyHasLocationShare = Boolean(activeGrant);
     const label = vm.recipientLabel(r);
+    const hasDuplicateName =
+      (displayNameCounts.get(label.trim().toLowerCase()) ?? 0) >= 2;
+    const disambiguator = hasDuplicateName ? recipientDisambiguator(r) : null;
+    const secondaryDescription = activeGrant ? (
+      activeGrant.durationMode === "until_stopped" ? (
+        disambiguator ? `${disambiguator} · Until you stop` : "Until you stop"
+      ) : disambiguator ? (
+        <>
+          <span>{disambiguator}</span>
+          <span aria-hidden="true"> · </span>
+          <ShareCountdownText expiresAt={activeGrant.expiresAt} />
+        </>
+      ) : (
+        <ShareCountdownText expiresAt={activeGrant.expiresAt} />
+      )
+    ) : includedThroughCircle ? (
+      disambiguator
+        ? `${disambiguator} · Included through ${includedThroughCircle.circle.name}`
+        : `Included through ${includedThroughCircle.circle.name}`
+    ) : ready ? (
+      disambiguator ?? undefined
+    ) : disambiguator ? (
+      `${disambiguator} · Connected · Location receiving unavailable`
+    ) : (
+      "Connected · Location receiving unavailable"
+    );
     return (
       <SettingsRow leadingInteractive
         trailingInteractive={!ready && !alreadyHasLocationShare && Boolean(onSendTemporaryLink)}
@@ -5496,6 +6133,11 @@ function ShareFlow({
         density="compact"
         textOverflow="truncate"
         disabled={alreadyHasLocationShare || (!ready && !onSendTemporaryLink)}
+        className={
+          selected && ready && !alreadyHasLocationShare
+            ? "bg-[color:var(--app-accent)]/[0.06]"
+            : undefined
+        }
         onClick={
           ready && !alreadyHasLocationShare
             ? () => vm.toggleShareRecipient(r.userId, "share_flow")
@@ -5536,19 +6178,7 @@ function ShareFlow({
         // SAME number, from the same object, that the Active shares screen
         // shows. Two screens describing one grant must not disagree about how
         // long is left on it.
-        description={
-          activeGrant ? (
-            activeGrant.durationMode === "until_stopped" ? (
-              "Until you stop"
-            ) : (
-              <ShareCountdownText expiresAt={activeGrant.expiresAt} />
-            )
-          ) : includedThroughCircle ? (
-            `Included through ${includedThroughCircle.circle.name}`
-          ) : ready ? undefined : (
-            "Connected · Location receiving unavailable"
-          )
-        }
+        description={secondaryDescription}
         trailing={
           <span className="flex shrink-0 items-center gap-3">
             {ready && !alreadyHasLocationShare ? (
@@ -5675,12 +6305,16 @@ function ShareFlow({
     for (const circle of shareableCircles) {
       if (circle.role !== "owner") {
         joined.push(circle);
-      } else if (circle.systemKind === "sms" || circle.isSystem) {
+      } else if (circle.systemKind === "trusted" || circle.systemKind === "sms" || circle.isSystem) {
         ownedSystem.push(circle);
       } else {
         ownedNamed.push(circle);
       }
     }
+    ownedSystem.sort((a, b) => {
+      const rank = (kind?: string | null) => (kind === "trusted" ? 0 : kind === "sms" ? 1 : 2);
+      return rank(a.systemKind) - rank(b.systemKind);
+    });
 
     return [
       {
@@ -5694,7 +6328,7 @@ function ShareFlow({
   const nativeEnabled = useNativeLocationEnabled();
   const [customDuration, setCustomDuration] = useState(false);
   const nativeSections: NativeWorkspaceSurfaceSection[] = step === "details" ? [
-    { key: "consent", rows: [{ key: "consent-summary", label: "Ready to share?", detail: `${shareAudienceSelectionCopy(vm.selectedShareCircleSelections.length, vm.selectedDirectRecipientIds.length)} ${shareEndsAtLabel(vm.shareDurationHours, nowMs)}. You can stop sharing at any time.` },
+    { key: "consent", rows: [{ key: "consent-summary", label: "Ready to share?", detail: `${shareAudienceSelectionCopy(vm.selectedShareCircleSelections.length, vm.selectedDirectRecipientIds.length)} ${shareEndsAtLabel(vm.shareDurationHours, nowMs)}. They'll be notified and see live updates. You can stop sharing at any time.` },
       { key: "change-people", label: "Change who can see you", run: backToPeople },
       ...(vm.shareError ? [{ key: "share-error", label: "Sharing didn’t start", detail: vm.shareError }] : []),
     ] },
@@ -5703,7 +6337,7 @@ function ShareFlow({
     ...(shareReplacementRows.length ? [{ key: "replacement", title: "Existing sharing will change", rows: shareReplacementRows.map(row => ({ key: `replacement:${row.recipientUserId}`, label: row.label, detail: `${row.remainingLabel}. New duration: ${shareReplacementDurationLabel}.` })) }] : []),
   ] : [
     { key: "selection", rows: [{ key: "selection-summary", label: "Who can see you?", detail: shareAudienceSelectionCopy(vm.selectedShareCircleSelections.length, vm.selectedDirectRecipientIds.length) }] },
-    ...shareCircleGroups.map(group => ({ key: group.key, title: group.title, rows: group.circles.map(circle => ({ key: circle.id, label: circle.name, detail: circleMemberCountLabel(circle.memberCount),
+    ...shareCircleGroups.map(group => ({ key: group.key, title: group.title, rows: group.circles.map(circle => ({ key: circle.id, label: circle.name, detail: circle.systemKind === "sms" ? circleSharePickerCountLabel(circle) : circleMemberCountLabel(circle.memberCount),
       selected: vm.selectedShareCircleSelections.some(selection => selection.circle.id === circle.id), pending: vm.pendingShareCircleIds.includes(circle.id), enabled: !vm.pendingShareCircleIds.includes(circle.id), run: () => vm.onSelectShareCircle(circle.id) })) })),
     ...[alreadySharing, notSharing].filter(people => people.length).map((people, index) => ({ key: `recipients-${index}`, title: people === alreadySharing ? "Already sharing" : "People", layout: "cards" as const, rows: people.map(person => {
       const active = activeOrdinaryGrantByRecipientId.get(person.userId), included = selectedCircleByRecipientId.get(person.userId);
@@ -5735,10 +6369,35 @@ function ShareFlow({
       // The shared Location shell bounds both steps to the header's reading
       // measure. Individual duration controls keep their own compact geometry.
       renderNative(<div className="min-w-0 w-full space-y-5 pb-[calc(var(--app-bottom-fixed-ui,96px)+1rem)]">
-        {/* No description: the summary card directly below states who can see
-            you, for how long and when it ends. Repeating that in prose above it
-            is the design explaining itself. */}
-        <TaskFlowHeader eyebrow="Step 2 of 2" title="Ready to share?" />
+        <div className={PLAIN_STEP_EYEBROW_WRAPPER}>
+          <TaskFlowHeader title="Ready to share?" />
+          <p className={MUTED_TEXT}>
+            They'll be notified and see your live location until sharing ends. You can stop sharing at any time.
+          </p>
+        </div>
+
+        <LocationPermissionRecoveryCard
+          blocked={vm.locationBlocked}
+          busy={vm.locationAcquiring}
+          onRetry={vm.onShowMyLocation}
+          onOpenSettings={vm.onOpenLocationSettings}
+          lastCheckedMessage={vm.lastLocationCheckedMessage}
+        />
+
+        {vm.myLocationAddress ? (
+          <div
+            data-testid="one-location-share-current-address"
+            className="flex items-center gap-2 rounded-[14px] bg-[color:var(--app-primary-surface)] px-4 py-3 text-sm text-[color:var(--app-secondary-label)] ring-1 ring-inset ring-[color:var(--app-separator)]"
+          >
+            <MapPin className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
+            <span className="min-w-0 truncate">
+              Sharing from{" "}
+              <strong className="font-medium text-foreground">
+                {vm.myLocationAddress}
+              </strong>
+            </span>
+          </div>
+        ) : null}
 
         {vm.shareError ? (
           <div
@@ -5755,7 +6414,7 @@ function ShareFlow({
         ) : null}
 
         <SectionCard className="p-5 sm:p-6">
-          <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)] lg:gap-8">
+          <div className="flex min-w-0 flex-col gap-6">
             {/* The absolute end time is the part people actually reason
                 about; "4 hours" makes them do the arithmetic themselves. It
                 rides on the label's own line rather than a line of its own
@@ -5763,13 +6422,14 @@ function ShareFlow({
             <DurationSelector
               value={vm.shareDurationHours}
               onChange={vm.setShareDurationHours}
-              // Keep the compact ladder beside the note on wider screens.
+              // Keep the stacked ladder full-width inside the vertical card.
               maxWidthClassName={null}
               label="How long"
               hint={shareEndsAtLabel(vm.shareDurationHours, nowMs)}
               presentation="ladder"
               untilStopValue="until_stopped"
               compact
+              stacked
             />
             {/* space-y-2.5 matches DurationSelector's own label→control gap
                 above. The two label/field pairs sit in the same card, so an
@@ -5796,7 +6456,7 @@ function ShareFlow({
                         : undefined
                   }
                   placeholder="On my way to the meeting"
-                  className="ui-text-input-value block min-h-[92px] w-full resize-none rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 pb-8 pt-3.5 outline-none focus:ring-2 focus:ring-[color:var(--app-accent-ring)] aria-invalid:border-[color:var(--app-destructive)] aria-invalid:focus:ring-[color:var(--app-destructive-border)]"
+                  className="ui-text-input-value block min-h-[92px] w-full resize-none rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 pb-8 pt-3.5 outline-none placeholder:text-muted-foreground/65 focus:ring-2 focus:ring-[color:var(--app-accent-ring)] aria-invalid:border-[color:var(--app-destructive)] aria-invalid:focus:ring-[color:var(--app-destructive-border)]"
                 />
                 {showShareNoteCount ? (
                   <span data-location-type-role="helper"
@@ -5826,6 +6486,7 @@ function ShareFlow({
         </SectionCard>
 
         <SelectedRecipientsRail
+          title="Sharing with"
           ariaLabel="People who can see your location"
           recipients={selectedReady}
           recipientLabel={vm.recipientLabel}
@@ -5849,42 +6510,41 @@ function ShareFlow({
           newDurationLabel={shareReplacementDurationLabel}
         />
 
-        <div className={SHARE_CONFIRM_ACTIONS_CLASSNAME}>
-          <FlowActionGroup
-            stacked
-            separateSecondary={false}
-            primary={
-              <Button
-                // Unchanged for every share that takes nothing away. When one
-                // would, the tap opens the confirm dialog instead of posting, and
-                // the dialog's own action is what reaches `onConfirmShare`.
-                size="prominent"
-                onClick={() => {
-                  if (shareReplacementRows.length) {
-                    setShareReplacementConfirmOpen(true);
-                    return;
-                  }
-                  vm.onConfirmShare();
-                }}
-                disabled={!vm.canShare || shareNoteLimitExceeded}
-                isLoading={vm.busy === "share"}
-                data-voice-control-id="one-location-confirm-share"
-                className={SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME}
-              >
-                Start sharing
-              </Button>
-            }
-            secondary={
-              <Button
-                variant="text"
-                size="standard"
-                onClick={() => onClose()}
-                className="bg-transparent text-[color:var(--app-accent)] hover:bg-transparent"
-              >
-                Cancel
-              </Button>
-            }
-          />
+        <div className={cn(SHARE_CONFIRM_ACTIONS_CLASSNAME, "grid grid-cols-2 gap-3")}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="standard"
+            onClick={() => onClose()}
+            className="h-12 min-h-11 w-full rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill)]"
+          >
+            Cancel
+          </Button>
+          <Button
+            // Unchanged for every share that takes nothing away. When one
+            // would, the tap opens the confirm dialog instead of posting, and
+            // the dialog's own action is what reaches `onConfirmShare`.
+            size="prominent"
+            onClick={() => {
+              if (shareReplacementRows.length) {
+                setShareReplacementConfirmOpen(true);
+                return;
+              }
+              vm.onConfirmShare();
+            }}
+            disabled={!vm.canShare || shareNoteLimitExceeded || vm.busy === "share"}
+            data-voice-control-id="one-location-confirm-share"
+            className={cn(SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME, "h-12 min-h-11")}
+          >
+            {vm.busy === "share" ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                Starting sharing…
+              </>
+            ) : (
+              "Start sharing"
+            )}
+          </Button>
         </div>
 
         <ShareReplacementConfirmDialog
@@ -5905,13 +6565,21 @@ function ShareFlow({
   // step === "person"
   return (
     renderNative(<div className={FLOW_STEP_ONE_CLASSNAME}>
-      <TaskFlowHeader
-        eyebrow="Step 1 of 2"
-        title="Who can see you?"
-        description={shareAudienceSelectionCopy(
-          vm.selectedShareCircleSelections.length,
-          vm.selectedDirectRecipientIds.length,
-        )}
+      <div className={PLAIN_STEP_EYEBROW_WRAPPER}>
+        <TaskFlowHeader title="Who can see you?" />
+      </div>
+      <LocationPermissionRecoveryCard
+        blocked={vm.locationBlocked}
+        busy={vm.locationAcquiring}
+        onRetry={vm.onShowMyLocation}
+        onOpenSettings={vm.onOpenLocationSettings}
+        lastCheckedMessage={vm.lastLocationCheckedMessage}
+      />
+      <PersonSearchInput
+        value={vm.shareRecipientSearch}
+        onChange={vm.setShareRecipientSearch}
+        placeholder="Search people"
+        voiceControlId="one-location-share-recipient-search"
       />
       {/* Trusted is not a group you share with.
        *
@@ -5927,63 +6595,6 @@ function ShareFlow({
        * invite step already filters the same way. Only this picker is
        * narrowed: the People tab, SOS contacts and the SMS flow still list
        * every Circle. */}
-      {shareCircleGroups.map((group) => (
-        <SettingsGroup
-          key={group.key}
-          title={group.title}
-          separatorInset
-          className="[&>div:first-child]:mt-0"
-          testId={`one-location-share-circles-${group.key}`}
-        >
-          {group.circles.map((circle) => {
-            const selected = vm.selectedShareCircleSelections.some(
-              (selection) => selection.circle.id === circle.id,
-            );
-            const pending = vm.pendingShareCircleIds.includes(circle.id);
-            const circleSelectionDescription = circleMemberCountLabel(
-              circle.memberCount,
-            );
-            const circleRole = roleClasses("people");
-            return (
-              <SettingsRow
-                key={circle.id}
-                density="compact"
-                textOverflow="truncate"
-                disabled={pending}
-                onClick={() => void vm.onSelectShareCircle(circle.id)}
-                ariaPressed={selected}
-                ariaLabel={`${selected ? "Deselect" : "Select"} the ${circle.name} Circle, ${circleSelectionDescription}`}
-                leading={
-                  <span
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
-                      circleRole.tile,
-                      circleRole.glyph,
-                    )}
-                  >
-                    <UsersRound className="h-[18px] w-[18px]" />
-                  </span>
-                }
-                title={circle.name}
-                description={
-                  pending
-                    ? "Adding…"
-                    : circle.memberCount <= 1
-                      ? "Only you · Add members to share"
-                      : circleSelectionDescription
-                }
-                trailing={<SelectionDot selected={selected} />}
-              />
-            );
-          })}
-        </SettingsGroup>
-      ))}
-      <PersonSearchInput
-        value={vm.shareRecipientSearch}
-        onChange={vm.setShareRecipientSearch}
-        placeholder="Search people"
-        voiceControlId="one-location-share-recipient-search"
-      />
       {filtered.length ? (
         // ONE scroll region around BOTH groups, not one per group. The list had
         // a 340px budget and a single scrolling surface; two capped groups
@@ -6019,14 +6630,7 @@ function ShareFlow({
           ) : null}
           {notSharing.length ? (
             <SettingsGroup
-              title={
-                <span className="flex w-full items-center justify-between gap-4">
-                  <span>Not sharing</span>
-                  <span className="font-normal text-muted-foreground">
-                    {notSharing.length}
-                  </span>
-                </span>
-              }
+              title={alreadySharing.length ? "Other people" : "People"}
               testId="one-location-share-people"
               separatorInset
               className="[&>div:first-child]:mt-0"
@@ -6049,6 +6653,91 @@ function ShareFlow({
           description="Invite someone first."
         />
       )}
+      {shareCircleGroups.map((group) => (
+        <SettingsGroup
+          key={group.key}
+          title={group.title}
+          separatorInset
+          className="[&>div:first-child]:mt-0"
+          testId={`one-location-share-circles-${group.key}`}
+        >
+          {group.circles.map((circle) => {
+            const selected = vm.selectedShareCircleSelections.some(
+              (selection) => selection.circle.id === circle.id,
+            );
+            const pending = vm.pendingShareCircleIds.includes(circle.id);
+            const isEmptyCircle = circle.memberCount <= 1;
+            const circleDisplayName = circle.name;
+            const circleSelectionDescription =
+              circle.systemKind === "sms"
+                ? circleSharePickerCountLabel(circle)
+                : circleMemberCountLabel(circle.memberCount);
+            const circleRole = roleClasses("people");
+            return (
+              <SettingsRow
+                key={circle.id}
+                density="compact"
+                textOverflow="truncate"
+                disabled={pending}
+                trailingInteractive={isEmptyCircle && Boolean(onOpenCircle)}
+                className={
+                  selected && !isEmptyCircle
+                    ? "bg-[color:var(--app-accent)]/[0.06]"
+                    : undefined
+                }
+                onClick={
+                  isEmptyCircle
+                    ? onOpenCircle
+                      ? () => onOpenCircle(circle.id)
+                      : undefined
+                    : () => void vm.onSelectShareCircle(circle.id)
+                }
+                ariaPressed={isEmptyCircle ? undefined : selected}
+                ariaLabel={
+                  isEmptyCircle
+                    ? `Add members to ${circleDisplayName}`
+                    : `${selected ? "Deselect" : "Select"} the ${circleDisplayName} Circle, ${circleSelectionDescription}`
+                }
+                leading={
+                  <span
+                    className={cn(
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
+                      circleRole.tile,
+                      circleRole.glyph,
+                    )}
+                  >
+                    <UsersRound className="h-[18px] w-[18px]" />
+                  </span>
+                }
+                title={circleDisplayName}
+                description={
+                  pending
+                    ? "Adding…"
+                    : isEmptyCircle
+                      ? "Only you · Add members to share"
+                      : circleSelectionDescription
+                }
+                trailing={
+                  isEmptyCircle ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onOpenCircle?.(circle.id)}
+                      data-testid={`one-location-share-circle-add-members-${circle.id}`}
+                      className="min-h-11 rounded-full px-3 text-[13px] font-semibold"
+                    >
+                      Add members
+                    </Button>
+                  ) : (
+                    <SelectionDot selected={selected} />
+                  )
+                }
+              />
+            );
+          })}
+        </SettingsGroup>
+      ))}
       {vm.shareCircleNotice && !selectedReady.length ? (
         <p
           role="status"
@@ -6063,6 +6752,16 @@ function ShareFlow({
           is visible on a disabled "Start sharing" rather than a button that
           silently does nothing here. */}
       <div className={STICKY_FLOW_ACTION_CLASSNAME}>
+        {!selectedReady.length &&
+        !vm.pendingShareCircleIds.length &&
+        !vm.shareDeliveryPending ? (
+          <p
+            data-testid="one-location-share-continue-hint"
+            className="mb-2 text-center text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+          >
+            Choose at least one person or circle.
+          </p>
+        ) : null}
         <Button
           size="prominent"
           onClick={() => setStep("details")}
@@ -6107,13 +6806,8 @@ function LiveShareDurationEditor({
   saving: boolean;
   surface?: boolean;
 }) {
-  // Same 30-second tick as the share confirm step: an editor left open must
-  // not keep quoting an end time that has already gone past.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(intervalId);
-  }, []);
+  // Shared 30-second coarse clock so an open editor refreshes end times on one wake.
+  const nowMs = useCoarseClock(30_000);
 
   const presetOptions = useMemo(
     () => [
@@ -6411,8 +7105,23 @@ function AskFlow({
   setReason: (r: ReasonValue) => void;
   onClose: (nextTab?: LocationHubTab) => void;
 }) {
-  const filtered = vm.visibleRecipients;
+  const filtered = useMemo(
+    () =>
+      vm.visibleRecipients.filter(
+        (recipient) => !vm.userId || recipient.userId !== vm.userId,
+      ),
+    [vm.userId, vm.visibleRecipients],
+  );
+  const askDisplayNameCounts = useMemo(() => {
+    const counts = new globalThis.Map<string, number>();
+    for (const recipient of filtered) {
+      const key = vm.recipientLabel(recipient).trim().toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [filtered, vm]);
   const [step, setStep] = useState<"person" | "details">(initialStep);
+  const askNowMs = useCoarseClock(30_000, { enabled: step === "details" });
   useBackLayer(ROUTES.ONE_LOCATION, step === "details" ? 2 : 0, () => { setStep("person"); return true; }, { action: "ask" });
   /**
    * The field is local; the FILTER is debounced.
@@ -6621,14 +7330,19 @@ function AskFlow({
   const askRecipientRows = searchActive
     ? rosterRecipientRows
     : eligibleRecipientRows;
-  const pendingNewRequestCount = useMemo(
+  const pendingNewRequests = useMemo(
     () =>
       vm.requestedByMe.filter(
         (request) =>
           isLocationRequestPending(request, statusNowMs) &&
           !request.extendsGrantId,
-      ).length,
+      ),
     [statusNowMs, vm.requestedByMe],
+  );
+  const pendingNewRequestCount = pendingNewRequests.length;
+  const pendingNewRequestNames = useMemo(
+    () => pendingNewRequests.map((request) => vm.requestOwnerLabel(request)),
+    [pendingNewRequests, vm],
   );
 
   /**
@@ -6683,7 +7397,7 @@ function AskFlow({
 
   const [customDuration, setCustomDuration] = useState(false);
   const nativeSections: NativeWorkspaceSurfaceSection[] = step === "details" ? [
-    { key: "recipients", title: "Request Location", rows: [...selectedRequestRecipients.map(person => ({ key: person.userId, label: vm.recipientLabel(person), person: { name: vm.recipientLabel(person), photoUrl: person.photoUrl } })),
+    { key: "recipients", title: "Asking", rows: [...selectedRequestRecipients.map(person => ({ key: person.userId, label: vm.recipientLabel(person), person: { name: vm.recipientLabel(person), photoUrl: person.photoUrl } })),
       { key: "change-people", label: "Change who you are asking", run: () => setStep("person") }] },
     { key: "details", rows: [...nativeLocationDurationRows("request-duration", vm.durationHours, vm.setDurationHours, REQUEST_DURATION_LADDER, customDuration, setCustomDuration),
       { key: "reason", label: "Reason", detail: reason ?? "Pick a reason", choices: REASON_CHIPS.map(value => ({ key: value, label: value, selected: reason === value, run: () => { setReason(value); if (value !== "Other") vm.setRequestMessage(""); } })) },
@@ -6715,12 +7429,17 @@ function AskFlow({
   ];
   const renderNative = (children: ReactNode) => (<NativeLocationLayer flow="ask" navigationDepth={step === "details" ? 4 : 3} title="Ask for location" viewKey={`ask:${step}`} sections={nativeSections} search={step === "person" ? { query: searchDraft, label: "Search people", change: setSearchDraft } : undefined} textEditor={step === "details" && reason === "Other" ? { key: "request-reason", label: "Add reason", placeholder: "What should they know?", maximum: ONE_LOCATION_REQUEST_REASON_MAX_LENGTH, value: vm.requestMessage, normalize: value => value.slice(0, ONE_LOCATION_REQUEST_REASON_MAX_LENGTH), change: vm.setRequestMessage, busy: sendingRequest, enabled: isRequestFormValid, submitLabel: "Send request", submit: sendRequest, cancel: () => onClose() } : undefined}>{children}</NativeLocationLayer>);
   if (step === "details") {
+    const askRecipientNames = formatAskRecipientNames(
+      selectedRequestRecipients,
+      vm.recipientLabel,
+    );
     return (
       renderNative(<div className={FLOW_STEP_CONFIRM_CLASSNAME}>
-        <LocationRequestDurationHeader />
+        <LocationRequestDurationHeader
+          description={`${askRecipientNames} will see your request and choose whether to share.`}
+        />
 
         <SelectedRecipientsRail
-          title="Request Location"
           ariaLabel="People you are asking for location"
           recipients={selectedRequestRecipients}
           recipientLabel={vm.recipientLabel}
@@ -6738,12 +7457,13 @@ function AskFlow({
 
         <div className="space-y-3" data-testid="one-location-ask-form-actions">
           <SectionCard className="p-5 sm:p-6">
-            <div className="grid min-w-0 gap-6 lg:grid-cols-2 lg:gap-8">
+            <div className="flex min-w-0 flex-col gap-6">
               <DurationSelector
                 value={vm.durationHours}
                 onChange={vm.setDurationHours}
                 maxWidthClassName={null}
                 label="How long"
+                hint={shareEndsAtLabel(vm.durationHours, askNowMs)}
                 presentation="ladder"
                 allowUntilStop={false}
                 // Not FULL: the two lanes shared one constant for a moment, and
@@ -6761,7 +7481,7 @@ function AskFlow({
                 presentation="buttons"
               />
               {reason === "Other" ? (
-                <div className="min-w-0 space-y-2.5 lg:col-span-2">
+                <div className="min-w-0 space-y-2.5">
                   <FormLabel as="label" htmlFor="one-location-ask-other-reason">
                     Add reason
                   </FormLabel>
@@ -6792,6 +7512,7 @@ function AskFlow({
           >
             <FlowActionGroup
               stacked
+              separateSecondary={false}
               className="mx-auto max-w-[244px]"
               primary={
                 <Button
@@ -6824,14 +7545,9 @@ function AskFlow({
 
   return (
     renderNative(<div className={FLOW_STEP_ONE_CLASSNAME}>
-      <TaskFlowHeader
-        eyebrow="Step 1 of 2"
-        title="Ask for location"
-        description={selectedCountCopy(
-          selectedRequestRecipients.length,
-          "Choose whom to ask",
-        )}
-      />
+      <div className={PLAIN_STEP_EYEBROW_WRAPPER}>
+        <TaskFlowHeader title="Ask for location" />
+      </div>
 
       {/* No confirmation banner here. The send raises a toast, and each person
           asked says so in their own row -- see the note beside `sendRequest`. */}
@@ -6847,7 +7563,7 @@ function AskFlow({
             className="rounded-[18px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 py-3"
           >
             <p data-location-type-role="section-heading" className="text-[15px] font-semibold leading-5 text-foreground">
-              {waitingResponsesLabel(pendingNewRequestCount)}
+              {waitingResponsesLabel(pendingNewRequestCount, pendingNewRequestNames)}
             </p>
           </div>
         ) : null}
@@ -6876,12 +7592,27 @@ function AskFlow({
                 Boolean(activeGrant) && vm.editingGrantId === activeGrant?.id;
               const pendingRequestId = status.pendingRequestId;
               const recipientLabel = vm.recipientLabel(r);
+              const askDuplicateName =
+                (askDisplayNameCounts.get(recipientLabel.trim().toLowerCase()) ??
+                  0) >= 2;
+              const askDisambiguator = askDuplicateName
+                ? recipientDisambiguator(r)
+                : null;
               const exactStatusSearch =
                 searchActive &&
                 recipientLabel
                   .toLowerCase()
                   .includes(normalizedRecipientSearch);
               const showStateActions = !status.selectable && exactStatusSearch;
+              const baseSubtitle =
+                status.selectable && status.tone === "ready"
+                  ? undefined
+                  : status.subtitle;
+              const composedSubtitle = askDisambiguator
+                ? baseSubtitle
+                  ? `${askDisambiguator} · ${baseSubtitle}`
+                  : askDisambiguator
+                : baseSubtitle;
               return (
                 <RequestRecipientListRow userId={r.userId}
                   key={r.userId}
@@ -6889,11 +7620,7 @@ function AskFlow({
                   photoUrl={r.photoUrl}
                   verified={Boolean(r.isRia)}
                   fromContacts={r.connectedFromContacts}
-                  subtitle={
-                    status.selectable && status.tone === "ready"
-                      ? undefined
-                      : status.subtitle
-                  }
+                  subtitle={composedSubtitle}
                   tone={status.tone}
                   statusLabel={status.statusLabel}
                   selectable={status.selectable}
@@ -6994,6 +7721,14 @@ function AskFlow({
       </section>
 
       <div className={STICKY_FLOW_ACTION_CLASSNAME}>
+        {!selectedRequestRecipients.length ? (
+          <p
+            data-testid="one-location-ask-continue-hint"
+            className="mb-2 text-center text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+          >
+            Choose one person.
+          </p>
+        ) : null}
         <Button
           size="prominent"
           onClick={() => setStep("details")}
@@ -7031,7 +7766,9 @@ function SelectedRecipientsRail({
           <p data-location-type-role="source-heading" className="text-[13px] font-normal leading-[18px] text-muted-foreground">
             {title}
           </p>
-        ) : null}
+        ) : (
+          <span aria-hidden="true" />
+        )}
         {trailing}
       </div>
       {compact ? (
@@ -7108,32 +7845,42 @@ function SelectedRecipientsRail({
 export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
   const created =
     Boolean(vm.circleInviteUrl) || Boolean(vm.latestActiveCircleInvite);
+  const inviteDuration = vm.inviteDurationHours ?? vm.durationHours;
+  const setInviteDuration = vm.setInviteDurationHours ?? vm.setDurationHours;
+  const ownedCircles = useMemo(
+    () => vm.circles.filter((circle) => circle.role === "owner" && !circle.isSystem && circle.systemKind !== "trusted"),
+    [vm.circles],
+  );
+  const [selectedCircleId, setSelectedCircleId] = useState<string>("");
+  const targetCircle = ownedCircles.find((circle) => circle.id === selectedCircleId) ?? ownedCircles[0] ?? null;
+  const inviteScopeLabel = "Connection invite";
+  const inviteDisclosure = targetCircle
+    ? `This link creates a connection first. After they accept, add them to ${targetCircle.name} from Add people. The link doesn't add them to a Circle.`
+    : "This link creates a connection first. After they accept, you can add them to a Circle from Add people.";
 
   const renderNative = (children: ReactNode) => <NativeLocationLayer flow="invite" title="Invite to One" viewKey={created ? "invite:created" : "invite:draft"} sections={[{ key: "invite", rows: created ? [
-    { key: "summary", label: "Invite link created", detail: vm.latestActiveCircleInvite ? vm.expiresLabel(vm.latestActiveCircleInvite.expiresAt) : "They approve first." },
+    { key: "summary", label: "Link created", detail: vm.latestActiveCircleInvite ? vm.expiresLabel(vm.latestActiveCircleInvite.expiresAt) : undefined },
+    { key: "connection", label: "Connect first", detail: inviteDisclosure },
     { key: "share", label: "Share invite", run: vm.onShareCircleInvite, web: true }, { key: "copy", label: "Copy link", run: vm.onCopyCircleInvite },
     ...(vm.latestActiveCircleInvite ? [{ key: "revoke", label: "Revoke invite", destructive: true, enabled: vm.busy !== "circleRevoke", pending: vm.busy === "circleRevoke", run: () => vm.onRevokeCircleInvite(vm.latestActiveCircleInvite!) }] : []),
-  ] : [{ key: "summary", label: "Invite before sharing", detail: "They sign in, verify phone and approve." },
-    { key: "expiry", label: "Expires after", choices: [{ key: "1", label: "1 hour", selected: vm.durationHours === "1", run: () => vm.setDurationHours("1") }, { key: "24", label: "24 hours", selected: vm.durationHours === "24", run: () => vm.setDurationHours("24") }] },
+  ] : [{ key: "summary", label: "Connect first", detail: inviteDisclosure },
+    { key: "expiry", label: "Expires after", choices: [{ key: "1", label: "1 hour", selected: inviteDuration === "1", run: () => setInviteDuration("1") }, { key: "24", label: "24 hours", selected: inviteDuration === "24", run: () => setInviteDuration("24") }] },
     { key: "create", label: "Create invite", prominent: true, enabled: vm.busy !== "circleInvite", pending: vm.busy === "circleInvite", run: vm.onCreateCircleInvite },
   ] }]}>{children}</NativeLocationLayer>;
   if (created) {
     const invite = vm.latestActiveCircleInvite;
     return renderNative(
       <div className="space-y-5">
-        <TaskFlowHeader
-          eyebrow="Share invite link"
-          title="Invite link created"
-          description="They approve first."
-        />
-        <SectionCard>
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+        <TaskFlowHeader title="Link created" />
+        <p className={MUTED_TEXT}>{inviteDisclosure}</p>
+        <SectionCard className="p-0 overflow-hidden">
+          <div className="flex items-center gap-3 px-4 py-4">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
               <UserRoundPlus className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p data-location-type-role="row-title" className="text-base font-semibold text-foreground">
-                Circle invite
+              <p data-location-type-role="row-title" className="truncate text-base font-semibold text-foreground">
+                {inviteScopeLabel}
               </p>
               <p className={MUTED_TEXT}>
                 {invite
@@ -7141,47 +7888,44 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
                   : "Invite expires soon"}
               </p>
             </div>
-            <span data-location-type-role="status" className="rounded-full border border-amber-500/30 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
-              Pending
-            </span>
+          </div>
+          <div className="w-full border-t border-[color:var(--app-separator)]">
+            <div
+              className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-1"
+              data-testid="circle-invite-actions"
+            >
+              <button
+                type="button"
+                onClick={vm.onShareCircleInvite}
+                data-location-type-role="compact-action"
+                className={LOCATION_TEXT_CTA_CLASSNAME}
+              >
+                <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Share invite</span>
+              </button>
+              <button
+                type="button"
+                onClick={vm.onCopyCircleInvite}
+                data-location-type-role="compact-action"
+                className={LOCATION_TEXT_CTA_CLASSNAME}
+              >
+                <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Copy link</span>
+              </button>
+              {invite ? (
+                <button
+                  type="button"
+                  onClick={() => vm.onRevokeCircleInvite(invite)}
+                  disabled={vm.busy === "circleRevoke"}
+                  data-location-type-role="compact-action"
+                  className={cn(LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME, "sm:ml-auto")}
+                >
+                  {vm.busy === "circleRevoke" ? "Revoking…" : "Revoke invite"}
+                </button>
+              ) : null}
+            </div>
           </div>
         </SectionCard>
-        <div className="grid grid-cols-2 gap-2.5" data-testid="circle-invite-actions">
-          <MorphyButton
-            type="button"
-            variant="plain"
-            size="compact"
-            className={cn(LOCATION_CONNECT_ACTION_TARGET_CLASSNAME, "w-full min-w-0")}
-            onClick={vm.onShareCircleInvite}
-          >
-            <span data-location-type-role="compact-action" className={cn(LOCATION_CONNECT_ACTION_PILL_CLASSNAME, "w-full min-w-0 px-2")}>
-              <Send className="h-4 w-4" />
-              Share invite
-            </span>
-          </MorphyButton>
-          <MorphyButton
-            type="button"
-            variant="plain"
-            size="compact"
-            className={cn(LOCATION_CONNECT_ACTION_TARGET_CLASSNAME, "w-full min-w-0")}
-            onClick={vm.onCopyCircleInvite}
-          >
-            <span data-location-type-role="compact-action" className={cn(LOCATION_CONNECT_ACTION_PILL_CLASSNAME, "w-full min-w-0 px-2")}>
-              Copy link
-            </span>
-          </MorphyButton>
-        </div>
-        {invite ? (
-          <Button
-            variant="link"
-            disableHoverRipple
-            onClick={() => vm.onRevokeCircleInvite(invite)}
-            isLoading={vm.busy === "circleRevoke"}
-            className="h-11 w-full rounded-full text-sm text-red-600 hover:text-red-700 dark:text-red-300"
-          >
-            Revoke invite
-          </Button>
-        ) : null}
       </div>
     );
   }
@@ -7190,32 +7934,59 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
     <>
       <h1 className="sr-only">Invite to Circle</h1>
       <div className="space-y-5">
+        <p className={MUTED_TEXT}>{inviteDisclosure}</p>
         <SettingsGroup
-          description="They sign in, verify phone, and approve."
           headingClassName="mt-0"
           separatorInset
         >
+          {ownedCircles.length > 0 ? (
+            <SettingsRow
+              title="Add to later"
+              trailing={
+                <Select
+                  value={targetCircle?.id ?? ""}
+                  onValueChange={setSelectedCircleId}
+                >
+                  <SelectTrigger
+                    aria-label="Target circle"
+                    className="data-[size=default]:h-11 data-[size=default]:min-h-11 w-auto min-w-[160px] max-w-[220px] rounded-xl border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 text-sm text-foreground shadow-none"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {ownedCircles.map((circle) => (
+                      <SelectItem key={circle.id} value={circle.id}>
+                        {circle.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              }
+            />
+          ) : null}
           <SettingsRow
             title="Expires after"
             stackTrailingOnMobile
             className="[&_[data-slot=settings-row-trailing]]:justify-end [&_[data-slot=settings-row-trailing]]:pl-0 [&_[role=radiogroup]]:justify-end"
             trailing={
-              <DurationSelector
-                value={vm.durationHours}
-                onChange={vm.setDurationHours}
-                label=""
-                maxWidthClassName="w-max max-w-full"
-                // 24 hours is the ceiling, not a preference. The API rejects
-                // anything above it (`duration_hours … le=24` on
-                // CreateCircleInviteRequest) and `normalize_duration_hours` raises
-                // "between 15 minutes and 24 hours", so the "7 days" option that
-                // used to sit here could only ever return HTTP 422 — an invite the
-                // owner watched fail with no idea why.
-                options={[
-                  { value: "1", label: "1 hour" },
-                  { value: "24", label: "24 hours" },
-                ]}
-              />
+              <div className="[&>div]:space-y-0 [&>div>div:first-child]:sr-only">
+                <DurationSelector
+                  value={inviteDuration}
+                  onChange={setInviteDuration}
+                  label="Expires after"
+                  maxWidthClassName="w-max max-w-full"
+                  // 24 hours is the ceiling, not a preference. The API rejects
+                  // anything above it (`duration_hours … le=24` on
+                  // CreateCircleInviteRequest) and `normalize_duration_hours` raises
+                  // "between 15 minutes and 24 hours", so the "7 days" option that
+                  // used to sit here could only ever return HTTP 422 — an invite the
+                  // owner watched fail with no idea why.
+                  options={[
+                    { value: "1", label: "1 hour" },
+                    { value: "24", label: "24 hours" },
+                  ]}
+                />
+              </div>
             }
           />
         </SettingsGroup>
@@ -7223,7 +7994,7 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
           size="prominent"
           onClick={vm.onCreateCircleInvite}
           isLoading={vm.busy === "circleInvite"}
-          className="w-full text-[color:var(--app-accent-fg)]"
+          className="h-12 min-h-11 w-full rounded-full text-[color:var(--app-accent-fg)] sm:mx-auto sm:flex sm:max-w-sm"
         >
           Create invite
         </Button>

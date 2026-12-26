@@ -12,6 +12,8 @@ import {
 
 
 import { driveEtaText } from "@/app/one/location/drive-eta";
+import { LiveMap } from "@/components/one-location/live-map";
+import { preloadGoogleMaps } from "@/lib/one-location/use-google-maps";
 import {
   AgentTitle,
   BodyText,
@@ -26,7 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   roleClasses,
   type SemanticRole,
-} from "@/lib/morphy-ux/tokens/semantic-roles";
+} from "@hushh/morphy/tokens/semantic-roles";
 import { usePublicLocationInvite } from "@/lib/one-location/use-public-location-invite";
 import type {
   OneLocationPublicInvite,
@@ -246,10 +248,6 @@ function coordinateQuery(point: PlainLocationPoint): string {
   return `${formatCoordinate(point.latitude)},${formatCoordinate(point.longitude)}`;
 }
 
-function googleMapsEmbedUrl(point: PlainLocationPoint): string {
-  return `https://www.google.com/maps?q=${encodeURIComponent(coordinateQuery(point))}&z=16&output=embed`;
-}
-
 function googleMapsDirectionsUrl(point: PlainLocationPoint): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
     coordinateQuery(point),
@@ -258,12 +256,13 @@ function googleMapsDirectionsUrl(point: PlainLocationPoint): string {
 
 function PublicLocationMap({
   point,
+  ownerName,
 }: {
   point: PlainLocationPoint;
+  ownerName?: string;
 }) {
   const [viewportResetKey, setViewportResetKey] = useState(0);
-  // The point the iframe is currently aimed at, which lags the reported point
-  // until the reported one has actually gone somewhere.
+  // Keep recenter stability so stationary GPS jitter does not needlessly re-center.
   const [mapPoint, setMapPoint] = useState(point);
   useEffect(() => {
     setMapPoint((current) =>
@@ -280,15 +279,20 @@ function PublicLocationMap({
   return (
     <div className="overflow-hidden rounded-[20px] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]">
       <div className="relative h-[clamp(232px,48vw,320px)] overflow-hidden bg-[color:var(--app-card-surface-compact)]">
-        <iframe
-          key={`live-location-map:${viewportResetKey}`}
+        <div
           title="Live location map"
-          src={googleMapsEmbedUrl(mapPoint)}
-          loading="lazy"
-          referrerPolicy="no-referrer-when-downgrade"
-          allowFullScreen
-          className="h-full w-full border-0"
-        />
+          data-map-query={coordinateQuery(mapPoint)}
+          data-viewport-reset-key={String(viewportResetKey)}
+          className="h-full w-full"
+        >
+          <LiveMap
+            point={mapPoint}
+            viewportResetKey={viewportResetKey}
+            displayName={ownerName || ""}
+            hideRecenterControl
+            className="h-full w-full"
+          />
+        </div>
         <div
           // No backdrop blur: the fill is opaque, so there is nothing behind it
           // to blur, and a solid pill is what stays legible over map imagery
@@ -417,6 +421,11 @@ export default function PublicLocationViewPageClient() {
   );
   const { invite, publicLocation, loading, error, confirmedExpired, trustedUntilMonoMs } =
     usePublicLocationInvite(publicToken);
+  // Start downloading Google Maps JS immediately in parallel with invite resolution
+  // so the interactive map renders as soon as the location snapshot lands.
+  useEffect(() => {
+    preloadGoogleMaps();
+  }, []);
   const openedTrackedRef = useRef(false);
   const viewedTrackedRef = useRef(false);
 
@@ -487,7 +496,7 @@ export default function PublicLocationViewPageClient() {
 
   return (
     <main data-location-type-scale="connect" data-location-type-context="flow" className="w-full text-foreground">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col px-3 pb-5 pt-[max(16px,calc(env(safe-area-inset-top)+12px))] sm:px-6 sm:pt-[max(32px,calc(env(safe-area-inset-top)+20px))]">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col px-3 pb-[max(2rem,calc(env(safe-area-inset-bottom)+1.25rem))] pt-[max(16px,calc(env(safe-area-inset-top)+12px))] sm:px-6 sm:pt-[max(32px,calc(env(safe-area-inset-top)+20px))]">
         <div className="rounded-[24px] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--app-card-shadow-standard)] sm:p-6">
           <div className="space-y-4">
             <div>
@@ -531,6 +540,7 @@ export default function PublicLocationViewPageClient() {
                 {showLocation && publicLocation ? (
                   <PublicLocationMap
                     point={publicLocation}
+                    ownerName={ownerName}
                   />
                 ) : (
                   <div

@@ -31,7 +31,9 @@ _CHAT_MODE_INSTRUCTION_SUFFIX = (
     "Use search_files, list_files, read_file, write_file, edit_file, create_folder, organize_file, "
     "propose_file_trash, restore_file, undo_file_change, promote_chat_attachment, or "
     "unpromote_chat_attachment directly. Never claim a file is trashed until the owner confirms the "
-    "staged proposal card. Reply directly in plain text with the exact filenames, metadata, and "
+    "staged proposal card. search_files also finds words inside text files; when a match has "
+    "matched_line, show the file name with that line. When nothing matches, offer to upload "
+    "the file. Reply directly in plain text with the exact filenames, metadata, and "
     "grounded content found; finish_task is not used in this mode."
 )
 

@@ -46,6 +46,8 @@ MAX_REQUEST_ID_LENGTH = 128
 INTER_FRAME_TIMEOUT_SECONDS = 65.0
 FIRST_FRAME_TIMEOUT_SECONDS = 95.0
 REQUEST_DEADLINE_SECONDS = 120.0
+# How long a full buffer may hold up the device before its reply is failed.
+BUFFER_WAIT_SECONDS = 10.0
 
 _TERMINAL = frozenset({"inference.done", "inference.result", "inference.error"})
 _DEVICE_FRAMES = frozenset(
@@ -60,6 +62,18 @@ class PuppyBrokerFenced(RuntimeError):
 
 class PuppyBrokerOffline(RuntimeError):
     """No live link for this owner and device."""
+
+
+def _drain(queue: asyncio.Queue[dict[str, Any]]) -> None:
+    while not queue.empty():
+        queue.get_nowait()
+
+
+def _fail_queue(queue: asyncio.Queue[dict[str, Any]], request_id: str, code: str) -> None:
+    """End a reply now, even when its buffer is full."""
+    if queue.full():
+        _drain(queue)
+    queue.put_nowait({"type": "inference.error", "requestId": request_id, "code": code})
 
 
 class _InferenceResponseDeadline:
@@ -165,10 +179,7 @@ class PuppyBroker:
     @staticmethod
     def _fail_pending(link: DeviceLink, code: str) -> None:
         for request_id, queue in tuple(link.pending.items()):
-            try:
-                queue.put_nowait({"type": "inference.error", "requestId": request_id, "code": code})
-            except asyncio.QueueFull:
-                pass
+            _fail_queue(queue, request_id, code)
 
     async def get(self, key: tuple[str, str]) -> Optional[DeviceLink]:
         async with self._lock:
@@ -232,10 +243,14 @@ class PuppyBroker:
             # A frame for a request that finished or never existed. Dropped, not
             # an error: a late delta after a timeout is ordinary.
             return
+        # A fast model can fill the buffer before the reader runs. Waiting here pauses
+        # the socket read, which slows the device instead of dropping its link.
         try:
-            queue.put_nowait(frame)
-        except asyncio.QueueFull as exc:
-            raise ValueError("Puppy response buffer is full") from exc
+            await asyncio.wait_for(queue.put(frame), BUFFER_WAIT_SECONDS)
+        except TimeoutError:
+            if link.pending.get(request_id) is queue:
+                _fail_queue(queue, request_id, "PUPPY_TIMEOUT")
+                await self._deliver_stop(link, request_id)
 
     @staticmethod
     def _accept_catalog(link: DeviceLink, frame: dict[str, Any]) -> None:
@@ -449,6 +464,7 @@ class PuppyBroker:
             finally:
                 link.last_work_monotonic = time.monotonic()
                 link.pending.pop(request_id, None)
+                _drain(queue)  # Release a device frame still waiting for space.
                 if link.busy_request_id == request_id:
                     link.busy_request_id = None
 

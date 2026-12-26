@@ -9,7 +9,7 @@ import {
 
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { PkmUpgradeStatus } from "@/lib/services/pkm-upgrade-service";
 
 function humanizeDomain(domain: string): string {

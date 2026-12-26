@@ -2,7 +2,7 @@ import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 
 export const ONE_NAME_DOMAIN = "identity";
 export const ONE_NAME_BRANCH = "_private_agent_preferences";
-export const ONE_NAME_MAX_LENGTH = 40;
+export const ONE_NAME_MAX_LENGTH = 16;
 export const DEFAULT_ONE_NAME = "One";
 
 export function normalizeOneName(value: string): string | null {
@@ -16,7 +16,7 @@ export function normalizeOneName(value: string): string | null {
  * A name typed into the main composer is a short answer, not a request. Past
  * this size or word count it is an ordinary message and goes to One as before.
  */
-export const ONE_NAME_ANSWER_MAX_LENGTH = 30;
+export const ONE_NAME_ANSWER_MAX_LENGTH = 16;
 export const ONE_NAME_ANSWER_MAX_WORDS = 4;
 
 /**
@@ -28,9 +28,13 @@ export const ONE_NAME_ANSWER_MAX_WORDS = 4;
  */
 export function parseOneNameAnswer(text: string): string | null {
   const trimmed = text.trim();
-  if (!trimmed || trimmed.length > ONE_NAME_ANSWER_MAX_LENGTH) return null;
+  if (!trimmed) return null;
   const name = normalizeOneName(trimmed);
-  return name && name.split(" ").length <= ONE_NAME_ANSWER_MAX_WORDS ? name : null;
+  return name &&
+    name.length <= ONE_NAME_ANSWER_MAX_LENGTH &&
+    name.split(" ").length <= ONE_NAME_ANSWER_MAX_WORDS
+    ? name
+    : null;
 }
 
 // "call yourself Max", "call you Max", "rename yourself to Max", "change your

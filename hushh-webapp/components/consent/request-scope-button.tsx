@@ -29,7 +29,7 @@ import {
   validAnswerRequest,
 } from "@/lib/services/answer-request-service";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { IllustratedRequestContent, IllustratedRequestForm, IllustratedRequestBody, IllustratedRequestActions } from "@/components/app-ui/illustrated-request-dialog";
 import { BodyText, HelperText } from "@/components/app-ui/typography";

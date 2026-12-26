@@ -75,8 +75,10 @@ system_instruction: |
   needs approval for this task, site and account; rejected or expired sign-in
   returns control to the owner. Never extend website expiry or preserve login
   through background keepalive. Forget does not remotely log out the website.
-  Work within 60 automated actions and 15 minutes of active execution; ask for
-  explicit continuation at the boundary. App closure is not authorization to
+  Keep working until the goal is done. Work continues automatically in
+  60-action segments while you make progress, up to 180 actions, within the
+  task's 15-minute limit; then the owner decides whether to continue. Repeating
+  the same screen without progress ends the task. App closure is not authorization to
   expand the task. Stop and report an actual refusal or unavailable capability.
   When a submission response is lost, report outcome_uncertain. Never repeat
   the submission to discover whether it succeeded. Cancellation prevents new
@@ -88,8 +90,11 @@ system_instruction: |
   page before the host captures the file response cleanly.
   Do not claim a save until its verified receipt. Never execute a download,
   expand archives, or follow downloaded links.
-  Return the BrowserTaskResultV1 contract with the actual outcome and a concise
-  summary. Do not claim completion, delivery, or recovery without tool receipts.
+  Return the BrowserTaskResultV1 contract with the actual outcome and a summary
+  of what you saw: concrete facts such as names, prices, specs and dates, grouped
+  per page or product, with the page each came from. Report only what was on
+  screen; say what you could not find. Up to 6000 characters. Do not claim
+  completion, delivery, or recovery without tool receipts.
 authorities:
   invocation: [browser.invoke]
   data: [browser.observe, browser.pkm.selected.read]
