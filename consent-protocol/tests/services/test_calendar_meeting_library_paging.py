@@ -574,3 +574,62 @@ def test_cancellation_receipts_load_while_the_calendar_pages_are_read():
     # Receipts ran, and a receipt store that could not answer still marks the history as partial.
     assert sorted(order) == ["pages", "receipts"]
     assert result["complete"] is False
+
+
+def test_past_meetings_leave_out_holidays_birthdays_and_status_entries():
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+    holiday = "en.indian#holiday@group.v.calendar.google.com"
+
+    def entry(event_id, event_type="default", **extra):
+        return {
+            "id": event_id,
+            "start": {"date": "2026-10-12"},
+            "end": {"date": "2026-10-13"},
+            "status": "confirmed",
+            "event_type": event_type,
+            **extra,
+        }
+
+    async def list_events(**kwargs):
+        calendar_id = kwargs["calendar_id"]
+        listed = (
+            [entry("diwali")]
+            if calendar_id == holiday
+            else [
+                entry("offsite"),
+                entry("birthday", "birthday"),
+                entry("desk", "workingLocation"),
+                entry("away", "outOfOffice"),
+                entry("focus", "focusTime"),
+                entry("flight", "fromGmail"),
+            ]
+        )
+        return {
+            "events": [{**item, "calendar_id": calendar_id} for item in listed],
+            "next_page_token": None,
+        }
+
+    schedule = SimpleNamespace(
+        calendar=SimpleNamespace(list_events=list_events),
+        _included_calendars=AsyncMock(
+            return_value=[
+                {"id": "owner@example.test", "access_role": "owner", "primary": True},
+                {"id": holiday, "access_role": "reader"},
+            ]
+        ),
+    )
+    result = run(
+        calendar_history(
+            schedule,
+            owner="owner",
+            binding=BINDING,
+            day="2026-10-14",
+            zone="UTC",
+            query="",
+            offset=0,
+            receipts=[],
+            present=lambda event: event,
+        )
+    )
+    assert [meeting["id"] for meeting in result["meetings"]] == ["offsite"]

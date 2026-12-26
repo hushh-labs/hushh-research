@@ -7,7 +7,10 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { downloadFileBlob } from "@/lib/utils/native-download";
 import { cn } from "@/lib/utils";
 
-const MIN_EXPORT_TABLE_ROWS = 3;
+// Without a request, only a long table on its own is worth a file. A guest check, a few
+// times or a day's events are part of the conversation.
+const MIN_EXPORT_TABLE_ROWS = 10;
+const MIN_EXPORT_TABLE_COLUMNS = 3;
 const MIN_EXPORT_LIST_ITEMS = 2;
 const MIN_SUBSTANTIVE_LIST_ITEM_CHARS = 4;
 
@@ -133,29 +136,24 @@ function splitListItemFields(rawItem: string): { item: string; details: string }
   return { item: plain, details: "" };
 }
 
-/** Real data, not prose in two columns: three or more columns, or a column of figures. */
-function holdsData(headers: string[], rows: string[][]): boolean {
-  return headers.length >= 3 ||
-    headers.some((_, column) => rows.every((row) => /\p{Nd}/u.test(row[column] ?? "")));
-}
-
 /**
  * The table or list in a settled reply that is worth a PDF or a spreadsheet.
  *
- * A table of real data qualifies on its own. A list, or a smaller table, only
- * qualifies when the person asked for a file. The server says so for any
- * language, so this never reads the reply for English words.
+ * A long table qualifies when it is the whole answer. Anything else, and any reply that
+ * came with a card, only qualifies when the person asked for a file. The server says so
+ * for any language, so this never reads the reply for English words.
  */
 export function extractStructuredChatExport(
   markdown: string,
-  { fileRequested = false }: { fileRequested?: boolean } = {},
+  { fileRequested = false, besideCard = false }: { fileRequested?: boolean; besideCard?: boolean } = {},
 ): StructuredChatExport | null {
+  if (besideCard && !fileRequested) return null;
   const sanitized = markdown.replace(FENCED_CODE_BLOCK_RE, "").trim();
   if (!sanitized) return null;
 
   const lines = sanitized.split(/\r?\n/);
 
-  // 1. Scan for Markdown tables with >= MIN_EXPORT_TABLE_ROWS data rows.
+  // 1. Scan for Markdown tables, keeping the longest that qualifies.
   let bestTable: { headers: string[]; rows: string[][]; startLine: number } | null = null;
   for (let i = 0; i < lines.length - 2; i += 1) {
     const headerLine = lines[i];
@@ -180,7 +178,8 @@ export function extractStructuredChatExport(
     }
 
     if (
-      (fileRequested || (rows.length >= MIN_EXPORT_TABLE_ROWS && holdsData(headers, rows))) &&
+      (fileRequested ||
+        (rows.length >= MIN_EXPORT_TABLE_ROWS && headers.length >= MIN_EXPORT_TABLE_COLUMNS)) &&
       rows.length > 0 &&
       (!bestTable || rows.length > bestTable.rows.length)
     ) {
@@ -482,18 +481,20 @@ export async function generateChatExportPdfBlob(
 
 export type ChatListExportBarProps = {
   text: string;
-  /** The person asked for a file, so a list qualifies too. */
+  /** The person asked for a file, so a list or a short table qualifies too. */
   fileRequested?: boolean;
+  /** The reply came with a card, so its table is not an answer on its own. */
+  besideCard?: boolean;
   className?: string;
 };
 
 const EXPORT_BUTTON_CLASSNAME =
   "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-black/[0.08] bg-background/80 px-2.5 text-[12px] font-medium text-foreground/85 transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/[0.14] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-55 dark:border-white/[0.10] dark:bg-white/[0.04] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/[0.18] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.08] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-100";
 
-export function ChatListExportBar({ text, fileRequested = false, className }: ChatListExportBarProps) {
+export function ChatListExportBar({ text, fileRequested = false, besideCard = false, className }: ChatListExportBarProps) {
   const structured = useMemo(
-    () => extractStructuredChatExport(text, { fileRequested }),
-    [fileRequested, text],
+    () => extractStructuredChatExport(text, { fileRequested, besideCard }),
+    [besideCard, fileRequested, text],
   );
   const [busyFormat, setBusyFormat] = useState<"pdf" | "csv" | null>(null);
   const [doneFormat, setDoneFormat] = useState<"pdf" | "csv" | null>(null);

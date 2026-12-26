@@ -228,7 +228,7 @@ export function AnalysisView({
             )}
             {activeTab === "valuation" && (
               <p className="text-sm">
-                {result.valuationInsights || "Valuation analysis compares the stock's current price to its intrinsic value using metrics like P/E ratio, DCF models, and peer comparisons."}
+                {result.valuationInsights || "Valuation analysis compares the stock's current price to its intrinsic value using earnings multiples, cash-flow models, and peer comparisons."}
               </p>
             )}
           </div>

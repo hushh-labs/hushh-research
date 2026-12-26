@@ -153,6 +153,8 @@ class A2ATask:
     # Server-authored, owner/conversation-bound Mail selection. It is never a
     # model argument or a tool response; the Email bridge validates it again.
     mail_read_offer: dict | None = field(default=None, repr=False)
+    # What the owner put away or tracks in Mail, from their device for this turn.
+    mail_choices: str = field(default="", repr=False)
     # Trusted, request-only device projection. Never a model delegation argument.
     memory_markdown: str = field(default="", repr=False)
     pending_email_draft: str = field(default="", repr=False)
@@ -260,6 +262,8 @@ class SpecialistTurnResult:
     mail_cards: list[dict] | None = field(default=None, repr=False)
     # The text answers the whole request, so One has nothing to add to it.
     reading_is_all: bool = False
+    # Google files linked in the emails the answer cites (drive_links.drive_links).
+    drive_links: list[dict] | None = field(default=None, repr=False)
     email_page: dict | None = field(default=None, repr=False)
     performance: dict | None = None
     email_selection: dict | None = field(default=None, repr=False)

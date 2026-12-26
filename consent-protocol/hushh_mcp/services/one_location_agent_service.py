@@ -2114,6 +2114,14 @@ class OneLocationAgentService:
                 "notification_category": "ONE_LOCATION",
                 **{key: str(value) for key, value in safe_data.items() if str(value or "").strip()},
             }
+            if (
+                show_alert
+                and str(message_data.get("sync_only") or "").strip().lower() != "true"
+                and "badge_count" not in message_data
+            ):
+                from hushh_mcp.services.chat_notification_state import alert_badge_count
+
+                message_data["badge_count"] = str(alert_badge_count(user_id, db=get_db()))
             if _contains_plaintext_location_key(message_data):
                 logger.warning(
                     "one.location.notification_blocked_plaintext_keys type=%s user=%s",
@@ -6048,7 +6056,7 @@ class OneLocationAgentService:
             agent_id=AgentID(f"device:{recipient_user_id}"),
             scope=ConsentScope.CAP_LOCATION_LIVE_VIEW,
             expires_in_ms=expires_in_ms,
-            **({"expires_at_ms": int(expires_at.timestamp() * 1000)} if expires_at else {}),
+            expires_at_ms=int(expires_at.timestamp() * 1000) if expires_at else None,
         )
         return {"token": token.token, "token_id": token.token}
 
@@ -14051,9 +14059,9 @@ class OneLocationAgentService:
         owner_user_id: str,
         recipient_ids: list[str],
         stopped_count: int,
+        owner_label: str = "",
     ) -> tuple[int, int]:
-        owner_label = "Someone"
-        if recipient_ids:
+        if recipient_ids and not owner_label:
             try:
                 owner_label = _identity_notification_label(self._identity_row(owner_user_id))
             except Exception:  # noqa: BLE001
@@ -14453,31 +14461,154 @@ class OneLocationAgentService:
             "circlesCount": len(circles),
         }
 
-    def stop_emergency_sos(self, *, owner_user_id: str) -> dict[str, Any]:
-        """Immediately stop all active Save My Soul (SOS) and emergency_override shares (LOC-056)."""
-        rows = self._execute_many(
-            """
-            UPDATE one_location_share_grants
-            SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
-            WHERE owner_user_id = :owner_user_id
-              AND status = 'active'
-              AND (
-                COALESCE(metadata->>'share_kind', '') = 'sos'
-                OR COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic', 'emergency_override')
-              )
-            RETURNING id, recipient_user_id
-            """,
-            {"owner_user_id": owner_user_id},
+    def stop_emergency_sos(
+        self,
+        *,
+        owner_user_id: str,
+        grant_ids: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Stop active SOS and emergency_override shares, optionally scoped to confirmed grant ids."""
+        scoped_ids = (
+            None
+            if grant_ids is None
+            else sorted({str(UUID(str(gid))) for gid in grant_ids if str(gid).strip()})
         )
-        stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
-        recipient_ids = sorted(
-            {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
+        if scoped_ids == []:
+            return {
+                "status": "sos_stopped",
+                "revokedCount": 0,
+                "revokedGrantIds": [],
+                "notifiedRecipients": 0,
+                "notifiedRecipientNames": [],
+                "pushQueuedRecipients": 0,
+            }
+        params = {"owner_user_id": owner_user_id, "grant_ids": scoped_ids}
+        active_sos_where = """
+                WHERE owner_user_id = :owner_user_id
+                  AND status = 'active'
+                  AND (
+                    COALESCE(metadata->>'share_kind', '') = 'sos'
+                    OR (
+                      COALESCE(metadata->>'share_kind', '') = ''
+                      AND COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic')
+                    )
+                    OR COALESCE(metadata->>'reason', '') = 'emergency_override'
+                  )
+                  AND (
+                    CAST(:grant_ids AS UUID[]) IS NULL
+                    OR id = ANY(CAST(:grant_ids AS UUID[]))
+                  )
+        """
+        # Identity reads run before the write transaction: a failed read
+        # inside it would abort the revoke. A grant added in between falls
+        # back to the generic label rather than reading under the lock.
+        candidates = self._execute_many(
+            "SELECT DISTINCT recipient_user_id FROM one_location_share_grants"  # nosec B608
+            + active_sos_where,
+            params,
         )
-        notified_recipient_names = self._resolve_recipient_display_names(recipient_ids)
+        unnamed = _identity_notification_label(None)
+        owner_label = (
+            _identity_notification_label(self._identity_row(owner_user_id))
+            if candidates
+            else unnamed
+        )
+        recipient_labels = {
+            recipient_id: _identity_notification_label(self._identity_row(recipient_id))
+            for recipient_id in {str(c["recipient_user_id"]) for c in candidates}
+        }
+        with self._event_bound_writer():
+            rows = self._execute_many(
+                "UPDATE one_location_share_grants"  # nosec B608 # static predicate, bound params
+                " SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()"
+                + active_sos_where
+                + " RETURNING id, recipient_user_id, metadata",
+                params,
+            )
+            stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
+            notices: list[_MetadataNotification] = []
+            for row in rows:
+                grant_id = str(row["id"])
+                recipient_user_id = str(row["recipient_user_id"])
+                recipient_label = recipient_labels.get(recipient_user_id, unnamed)
+                stored_metadata = _loads_json(row.get("metadata"))
+                if not isinstance(stored_metadata, dict):
+                    stored_metadata = {}
+                stored_share_kind = str(stored_metadata.get("share_kind") or "").strip().lower()
+                stored_reason = str(stored_metadata.get("reason") or "").strip().lower()
+                revoked_via_sms = _is_sos_lane(stored_share_kind) or (
+                    not stored_share_kind and stored_reason in {"sos", "sos_panic"}
+                )
+                event_share_kind = "sos" if revoked_via_sms else "standard"
+                connection = getattr(self, "_key_writer_connection", None)
+                try:
+                    with connection.begin_nested() if connection is not None else nullcontext():
+                        self._insert_event(
+                            owner_user_id=owner_user_id,
+                            actor_user_id=owner_user_id,
+                            recipient_user_id=recipient_user_id,
+                            grant_id=grant_id,
+                            event_type="location_share_revoked",
+                            metadata={
+                                "reason": "owner_revoke",
+                                "counterpart_label": recipient_label,
+                                "share_kind": event_share_kind,
+                            },
+                            required=True,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "one_location.sos.stop_event_failed grant_id=%s error=%s",
+                        grant_id,
+                        type(exc).__name__,
+                    )
+                    if getattr(exc, "code", None) == LOCATION_PEER_UNAVAILABLE:
+                        continue
+                notices.append(
+                    _MetadataNotification(
+                        user_id=recipient_user_id,
+                        notification_type="location_share_revoked",
+                        title=(
+                            "SMS location sharing stopped"
+                            if revoked_via_sms
+                            else "Location access revoked"
+                        ),
+                        body=(
+                            f"{owner_label} stopped sharing their location with you over SMS."
+                            if revoked_via_sms
+                            else f"{owner_label} removed your location access."
+                        ),
+                        notification_tag=f"one-location-revoked:{grant_id}",
+                        request_url=_one_location_url(grantId=grant_id, section="shared"),
+                        data={
+                            "grant_id": grant_id,
+                            "owner_user_id": owner_user_id,
+                            "owner_display_label": owner_label,
+                            "recipient_user_id": recipient_user_id,
+                            "recipient_display_label": recipient_label,
+                            "share_kind": event_share_kind,
+                            "sync_only": "true",
+                        },
+                        show_alert=False,
+                    )
+                )
+        for notice in notices:
+            try:
+                self._send_metadata_notification(**notice)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "one_location.sos.safe_stop_notify_failed grant_id=%s error=%s",
+                    notice["data"]["grant_id"],
+                    exc,
+                )
+        recipient_ids = sorted({notice["user_id"] for notice in notices})
+        recipient_names = dict.fromkeys(recipient_labels.get(uid, unnamed) for uid in recipient_ids)
+        notified_recipient_names = [name for name in recipient_names if name != unnamed]
         notified_count, push_queued_count = self._notify_sos_safe_stopped(
             owner_user_id=owner_user_id,
             recipient_ids=recipient_ids,
             stopped_count=len(stopped_ids),
+            owner_label=owner_label,
         )
         try:
             self._insert_event(

@@ -106,6 +106,78 @@ class PromotionSource(unittest.TestCase):
         self.commit("bump", {})
         self.assert_refused("train/26.12.8", PACKAGE)
 
+    def test_version_number_inside_dependency_and_script_is_not_a_release_field(self):
+        def manifest(version, pinned):
+            return json.dumps({
+                "version": version, "dependencies": {"lib": pinned}, "scripts": {"build": f"echo {pinned}"},
+            })
+
+        self.commit("pin", {PACKAGE: manifest("26.12.7", "26.12.7")})
+        self.publish()
+        self.git("checkout", "-q", "-b", "train/26.12.8", "dev")
+        self.release("26.12.8")
+        self.commit("bump", {PACKAGE: manifest("26.12.8", "26.12.7")})
+        self.assert_passes("train/26.12.8")
+        self.write({PACKAGE: manifest("26.12.8", "26.12.8")})
+        self.git("commit", "-qam", "bump and change pins", "--amend")
+        self.assert_refused("train/26.12.8", PACKAGE)
+
+    def test_shipping_selectors_preserve_matching_non_release_values(self):
+        old, new = "26.12.7", "26.12.8"
+        old_code, new_code = "261200070", "261200080"
+        cases = {
+            "hushh-webapp/package-lock.json": (
+                '{"version":"@version@","packages":{"":{"version":"@version@"},"node_modules/lib":{"version":"26.12.7"}}}'
+            ),
+            "consent-protocol/pyproject.toml": '[project]\nversion = "@version@"\ndependencies = ["lib==26.12.7"]',
+            "consent-protocol/uv.lock": (
+                '[[package]]\nname = "lib"\nversion = "26.12.7"\n'
+                '[[package]]\nname = "hushh-consent-protocol"\nversion = "@version@"'
+            ),
+            "deploy/pod-release.json": '{"version":"@version@","summary":"26.12.7"}',
+            "hushh-webapp/android/app/build.gradle": (
+                'versionName "@version@"\nversionCode CODE\nprintln "26.12.7 261200070"'
+            ),
+            "hushh-webapp/ios/App/App.xcodeproj/project.pbxproj": (
+                'buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.hushh.app; MARKETING_VERSION = @version@; };'
+                'buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = other; MARKETING_VERSION = 26.12.7; };'
+            ),
+        }
+        for path, template in cases.items():
+            with self.subTest(path=path):
+                before = template.replace("@version@", old).replace("CODE", old_code)
+                expected = template.replace("@version@", new).replace("CODE", new_code)
+                self.assertEqual(policy._bumped_manifest(path, before, old, new, old_code, new_code), expected)
+
+    def test_git_errors_do_not_print_stderr_or_local_paths(self):
+        missing = "f" * 40
+        ok, message = self.verify("train/test", missing)
+        self.assertFalse(ok)
+        self.assertNotIn(str(self.repo), message)
+        self.assertNotIn("fatal:", message)
+        self.assertNotIn("b'", message)
+
+    def test_release_source_allows_android_codes_but_not_other_configuration(self):
+        self.git("checkout", "-q", "-b", "train/26.12.8", "dev")
+        self.release("26.12.8")
+        config = {"version": "26.12.8", "android_resubmit_slot": 0, "previous_android_version_code": 261200070}
+        self.commit("bump", {policy.RELEASE_VERSION_FILE: json.dumps(config)})
+        self.assert_passes("train/26.12.8")
+        self.commit("unreviewed config", {policy.RELEASE_VERSION_FILE: json.dumps({**config, "flag": True})})
+        self.assert_refused("train/26.12.8", policy.RELEASE_VERSION_FILE)
+
+    def test_release_manifest_mode_change_is_refused(self):
+        self.git("checkout", "-q", "-b", "train/26.12.8", "dev")
+        self.git("update-index", "--chmod=+x", PACKAGE)
+        self.git("commit", "-q", "-m", "mode only")
+        self.assert_refused("train/26.12.8", PACKAGE)
+
+    def test_local_tag_cannot_supply_the_dev_history(self):
+        self.git("checkout", "-q", "-b", "release/test", "uat")
+        self.commit("pending", {PRODUCT: "pending\n"})
+        self.git("tag", "origin/dev")
+        self.assert_refused("release/test", PRODUCT)
+
     def test_copied_dev_commit_passes_but_an_altered_copy_does_not(self):
         self.git("checkout", "-q", "-b", "ops/promote-dev-to-uat-pick", "uat")
         self.commit("uat only", {"uat.txt": "hotfix\n"})
@@ -117,6 +189,49 @@ class PromotionSource(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--amend", "--no-edit")
         self.assert_refused("ops/promote-dev-to-uat-pick", PRODUCT)
+
+    def test_whitespace_equivalence_does_not_prove_dev_content(self):
+        self.git("checkout", "-q", "-b", "release/candidate", "uat")
+        head = self.commit("unreviewed text", {PRODUCT: "reviewedondev\n"})
+        self.assertEqual(self.git("cherry", "origin/dev", head), f"- {head}")
+        for prefix in policy.UAT_PROMOTION_PREFIXES:
+            with self.subTest(prefix=prefix):
+                self.assert_refused(f"{prefix}candidate", PRODUCT)
+
+    def test_unmerged_pick_is_rejected_even_among_valid_train_changes(self):
+        self.git("checkout", "-q", "-b", "feature", "dev")
+        pending = self.commit("not on dev", {"unmerged.py": "pass\n"})
+        self.git("checkout", "-q", "-b", "train/26.12.8", "uat")
+        self.commit("rebuild", {GRAPH: '{"rebuilt": true}\n'})
+        self.git("cherry-pick", "dev")
+        self.git("cherry-pick", pending)
+        self.release("26.12.8")
+        self.commit("bump", {})
+        self.assert_refused("train/26.12.8", "unmerged.py")
+
+    def test_unreviewed_side_parent_is_checked_even_in_clean_merge(self):
+        self.git("checkout", "-q", "-b", "feature", "uat")
+        self.commit("unreviewed", {"side.py": "pass\n"})
+        self.git("checkout", "-q", "-b", "release/candidate", "dev")
+        self.git("merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+        self.assert_refused("release/candidate", "side.py")
+
+    def test_exact_multi_file_copy_survives_later_dev_edits(self):
+        changes = {"a file": "one\n", "another\nfile": "two\n"}
+        source = self.commit("two files", changes)
+        self.commit("dev moves on", {"a file": "three\n"})
+        self.publish()
+        self.git("checkout", "-q", "-b", "release/candidate", "uat")
+        self.git("cherry-pick", source)
+        self.assert_passes("release/candidate")
+        self.git("update-index", "--chmod=+x", "a file")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.assert_refused("release/candidate", "a file")
+
+    def test_shallow_or_non_commit_history_cannot_prove_origin(self):
+        self.assertFalse(self.verify("release/test", self.git("rev-parse", "dev:app.txt"))[0])
+        (self.repo / ".git/shallow").write_text(self.git("rev-parse", "dev") + "\n")
+        self.assert_refused("release/test", "full Git history")
 
     def merge_conflict(self, resolution):
         self.git("checkout", "-q", "uat")
@@ -182,6 +297,11 @@ class PolicyRouting(unittest.TestCase):
 
     def test_ci_passes_the_head_commit_with_full_history(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        workflow = workflow.split("  pr-base-policy:", 1)[1].split("  repo-governance:", 1)[0]
+        self.assertIn("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}", workflow)
+        self.assertIn('if [[ "$PR_BASE_REF" == uat ]]; then', workflow)
+        self.assertLess(workflow.index('git switch --detach "$PR_BASE_SHA"'),
+                        workflow.index("python3 scripts/ci/verify-pr-base-policy.py"))
         self.assertIn("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}", workflow)
         self.assertIn('--head-sha "$PR_HEAD_SHA"', workflow)
         self.assertIn("github.base_ref == 'uat') && '0' || '1'", workflow)

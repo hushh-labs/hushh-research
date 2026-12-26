@@ -140,7 +140,6 @@ describe("Calendar Milestone 2 regressions", () => {
             userId="owner-1"
             event={recurringEvent}
             account={{ account_id: "default", google_email: "me@example.test", connection_status: "connected", status: "complete", events: [recurringEvent], free_windows: [], unreadable_calendars: [] }}
-            accountIds={["default"]}
             zone="UTC"
             now={Date.parse("2030-10-14T09:00:00Z")}
             board={null}
@@ -209,7 +208,12 @@ describe("Calendar Milestone 2 regressions", () => {
     expect(acceptBtn).toBeDisabled();
     expect(acceptBtn).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("invitation-accept-loading")).toBeInTheDocument();
-    expect(mocks.readInvitationCheck).toHaveBeenCalledTimes(1);
+    // CalendarInvitationsBoard triggers readInvitationCheck inside a passive useEffect
+    // after awaiting getIdToken(), which can run on the next macrotask after DOM commit
+    // when React Scheduler yields under parallel worker load.
+    await waitFor(() => {
+      expect(mocks.readInvitationCheck).toHaveBeenCalledTimes(1);
+    });
     expect(capturedSignal).toBeInstanceOf(AbortSignal);
     expect(capturedSignal?.aborted).toBe(false);
 

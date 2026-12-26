@@ -29,7 +29,7 @@ from hushh_mcp.one_adk.tool_scoping import (
 
 _CORE_SAMPLE = ["get_current_time", "list_active_grants", LOAD_TOOLS_TOOL_NAME, "add_to_pkm"]
 _FAMILY_SAMPLE = [
-    "calendar_free_slots",
+    "calendar_availability",
     "propose_calendar_reschedule",
     "gmail_search_mail",
     "open_gmail_reply_draft",
@@ -106,7 +106,7 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
         assert len(later) > len(earlier)
     assert seen[-1] == [
         *sorted(_CORE_SAMPLE),
-        "calendar_free_slots",
+        "calendar_availability",
         "propose_calendar_reschedule",
         "list_tasks",
         "gmail_search_mail",
@@ -142,7 +142,7 @@ def test_family_joins_from_call_history_and_is_recorded_for_later_turns() -> Non
 def test_load_tools_call_in_history_counts_even_before_its_state_write_lands() -> None:
     request = _request("x", history=[_call(LOAD_TOOLS_TOOL_NAME, {"families": ["calendar_read"]})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), request)
-    assert "calendar_free_slots" in _declared(request)
+    assert "calendar_availability" in _declared(request)
 
 
 def test_using_a_read_tool_never_declares_the_write_tools() -> None:

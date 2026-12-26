@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -29,6 +30,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_SELECTED_DRIVE_SHARE,
 )
 from hushh_mcp.one_adk.finance_a2ui import native_finance_receipt_kind
+from hushh_mcp.one_adk.follow_up_suggestions import tool_next_steps
 from hushh_mcp.one_adk.native_chat_output import (
     A2UI_TOOL_NAME,
     _browser_task_receipt,
@@ -98,6 +100,7 @@ _EPHEMERAL = frozenset(
         "temp:hussh:gmail_information_request_workflow_id",
         "temp:hussh:gmail_information_request_context",
         "temp:hussh:pending_email_draft",
+        "temp:hussh:mail_choices",
         "temp:hussh:waiting_card",
         "temp:hussh:card_answer",
         "hussh:pending_directive:chat.answer_card",
@@ -436,7 +439,10 @@ def durable_external_read_projection(session: Session) -> Session:
         if event.author == "one" and not event.partial:
             from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
 
-            for part in event.content.parts or []:
+            event_key = str(
+                getattr(event, "id", "") or getattr(event, "invocation_id", "") or "ev"
+            )[:64]
+            for part_idx, part in enumerate(event.content.parts or []):
                 if (
                     part.function_response
                     and part.function_response.name
@@ -454,6 +460,22 @@ def durable_external_read_projection(session: Session) -> Session:
                             {"validated_a2ui_json": projected_surfaces}
                         )
                         if scrubbed:
+                            call_key = str(getattr(part.function_response, "id", "") or part_idx)[
+                                :64
+                            ]
+                            for s_idx, item in enumerate(scrubbed):
+                                create_obj = item.get("createSurface")
+                                # A connector card keeps the id the live reply used. The app
+                                # remembers a finished connection by that id.
+                                if (
+                                    isinstance(create_obj, dict)
+                                    and (create_obj.get("dataModel") or {}).get("surfaceKind")
+                                    != "connector_status"
+                                ):
+                                    digest = hashlib.sha256(
+                                        f"{event_key}:{call_key}:{part.function_response.name}:{s_idx}".encode()
+                                    ).hexdigest()[:16]
+                                    create_obj["surfaceId"] = f"hist_{digest}"
                             post_tool_surfaces.extend(scrubbed)
         if post_tool_surfaces:
             existing_meta = (
@@ -542,9 +564,14 @@ def durable_external_read_projection(session: Session) -> Session:
             if part.thought and part.text:
                 part.text = None
             if part.function_response and part.function_response.name in READ_TOOLS:
-                part.function_response.response = redacted_read_receipt(
-                    part.function_response.response
+                # The choices the owner was shown, in the same words. Nothing else is kept.
+                steps = tool_next_steps(
+                    part.function_response.name, part.function_response.response
                 )
+                part.function_response.response = {
+                    **redacted_read_receipt(part.function_response.response),
+                    **({"next_steps": steps} if steps else {}),
+                }
             if part.function_call and part.function_call.name in WIKI_TOOL_NAMES:
                 part.function_call.args = {}
             if part.function_response and part.function_response.name in WIKI_TOOL_NAMES:

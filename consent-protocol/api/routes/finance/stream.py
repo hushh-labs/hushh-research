@@ -230,6 +230,98 @@ _NON_TICKER_STT_WORDS = frozenset(
 )
 
 
+_PERSONA_LABEL_MAP = {
+    "aggressive": "Growth-oriented",
+    "conservative": "Careful",
+    "balanced": "Balanced",
+}
+
+
+def _resolve_effective_risk_profile(
+    *,
+    preferences: Optional[Dict[str, Any]],
+    financial_profile_summary: Optional[Dict[str, Any]],
+    request_context: Optional[Dict[str, Any]],
+    portfolio_allocation: Optional[Dict[str, Any]],
+    request_risk_profile: Optional[str],
+    existing_risk_profile: Optional[str] = None,
+) -> tuple[str, str]:
+    """Resolve Stock Analysis risk profile consistently with Portfolio's getEffectiveInvestingPersona.
+
+    Schema-default ``balanced`` stored before a user answers persona questions must NOT
+    override an inferred ``Growth-oriented`` (``aggressive``) or ``Careful`` (``conservative``)
+    posture derived from real holdings.
+    """
+    prefs = preferences if isinstance(preferences, dict) else {}
+    fin_summary = financial_profile_summary if isinstance(financial_profile_summary, dict) else {}
+    req_ctx = request_context if isinstance(request_context, dict) else {}
+    alloc = portfolio_allocation if isinstance(portfolio_allocation, dict) else {}
+
+    drawdown = str(prefs.get("drawdown_response") or "").strip().lower()
+    volatility = str(prefs.get("volatility_preference") or "").strip().lower()
+    has_explicit_answers = bool(
+        prefs.get("detailed_assessment_v1")
+        or (drawdown and volatility)
+        or (
+            fin_summary.get("has_drawdown_response")
+            and fin_summary.get("has_volatility_preference")
+        )
+    )
+
+    stated_from_answers: Optional[str] = None
+    if drawdown in {"reduce", "stay", "buy_more"} and volatility in {"small", "moderate", "large"}:
+        d_score = {"reduce": 0, "stay": 1, "buy_more": 2}[drawdown]
+        v_score = {"small": 0, "moderate": 1, "large": 2}[volatility]
+        if abs(d_score - v_score) != 2:
+            stated_from_answers = ("conservative", "balanced", "aggressive")[min(d_score, v_score)]
+
+    explicit_pref_risk: Optional[str] = stated_from_answers
+    if not explicit_pref_risk:
+        for candidate in (
+            prefs.get("risk_profile"),
+            fin_summary.get("risk_profile"),
+            existing_risk_profile,
+        ):
+            raw = str(candidate or "").strip().lower()
+            if not raw:
+                continue
+            normalized = normalize_risk_profile(raw)
+            if has_explicit_answers or normalized != "balanced":
+                explicit_pref_risk = normalized
+                break
+
+    inferred_portfolio_risk: Optional[str] = None
+    eq_pct = _safe_float(alloc.get("equities"))
+    cash_pct = _safe_float(alloc.get("cash")) or 0.0
+    fi_pct = _safe_float(alloc.get("fixed_income")) or 0.0
+    if (eq_pct is not None and eq_pct > 0) or (cash_pct + fi_pct) > 0:
+        if (cash_pct + fi_pct) >= 55.0 or (eq_pct is not None and eq_pct <= 35.0):
+            inferred_portfolio_risk = "conservative"
+        elif eq_pct is not None and eq_pct >= 75.0:
+            inferred_portfolio_risk = "aggressive"
+        else:
+            inferred_portfolio_risk = "balanced"
+
+    req_persona_raw = str(req_ctx.get("investor_persona_label") or "").strip()
+    req_persona_norm = normalize_risk_profile(req_persona_raw) if req_persona_raw else None
+    raw_req_risk = str(request_risk_profile or "").strip()
+    req_risk_norm = normalize_risk_profile(raw_req_risk) if raw_req_risk else None
+
+    if explicit_pref_risk:
+        resolved = explicit_pref_risk
+    elif req_persona_norm and req_persona_norm != "balanced":
+        resolved = req_persona_norm
+    elif req_risk_norm and req_risk_norm != "balanced":
+        resolved = req_risk_norm
+    elif inferred_portfolio_risk:
+        resolved = inferred_portfolio_risk
+    else:
+        resolved = req_risk_norm or "balanced"
+
+    resolved_norm = normalize_risk_profile(resolved)
+    return resolved_norm, _PERSONA_LABEL_MAP.get(resolved_norm, "Balanced")
+
+
 def _require_known_ticker_or_422(ticker: str) -> str:
     """Validate ticker symbols while admitting ALL real tradable security types.
 
@@ -2498,43 +2590,14 @@ async def analyze_stream_generator(
         full_user_context["preferences"] = {
             key: value for key, value in preference_container.items() if value not in (None, "")
         }
-        explicit_pref_risk = (
-            full_user_context["preferences"].get("risk_profile")
-            or full_user_context.get("financial_profile_summary", {}).get("risk_profile")
-            or full_user_context.get("risk_profile")
+        resolved_risk_tolerance, resolved_persona_label = _resolve_effective_risk_profile(
+            preferences=full_user_context["preferences"],
+            financial_profile_summary=full_user_context.get("financial_profile_summary"),
+            request_context=request_context,
+            portfolio_allocation=full_user_context.get("portfolio_allocation"),
+            request_risk_profile=risk_profile,
+            existing_risk_profile=full_user_context.get("risk_profile"),
         )
-        inferred_portfolio_risk: str | None = None
-        if not explicit_pref_risk:
-            alloc_for_persona = (
-                full_user_context.get("portfolio_allocation")
-                if isinstance(full_user_context.get("portfolio_allocation"), dict)
-                else {}
-            )
-            eq_pct = _safe_float(alloc_for_persona.get("equities"))
-            cash_pct_p = _safe_float(alloc_for_persona.get("cash")) or 0.0
-            fi_pct_p = _safe_float(alloc_for_persona.get("fixed_income")) or 0.0
-            if eq_pct is not None and eq_pct > 0:
-                if eq_pct >= 75.0:
-                    inferred_portfolio_risk = "aggressive"
-                elif eq_pct <= 35.0 or (cash_pct_p + fi_pct_p) >= 50.0:
-                    inferred_portfolio_risk = "conservative"
-                else:
-                    inferred_portfolio_risk = "balanced"
-        raw_req_risk = str(risk_profile or "").strip().lower()
-        resolved_risk_tolerance = normalize_risk_profile(
-            explicit_pref_risk
-            or (
-                raw_req_risk
-                if raw_req_risk and raw_req_risk != "balanced"
-                else (inferred_portfolio_risk or raw_req_risk or "balanced")
-            )
-        )
-        persona_label_map = {
-            "aggressive": "Growth-oriented",
-            "conservative": "Careful",
-            "balanced": "Balanced",
-        }
-        resolved_persona_label = persona_label_map.get(resolved_risk_tolerance, "Balanced")
         full_user_context["risk_profile"] = resolved_risk_tolerance
         full_user_context["risk_tolerance"] = resolved_risk_tolerance
         full_user_context["investor_persona_label"] = resolved_persona_label

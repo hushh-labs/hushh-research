@@ -718,3 +718,31 @@ async def test_modular_provider_validator_and_active_account_fallback_on_rotated
     assert resolved is not None
     assert resolved.credential_id == secondary.credential_id
     assert store.effective_credential_status(resolved) == store.STATUS_CONNECTED
+
+
+async def test_cached_read_never_renews_or_uses_a_stale_or_bridged_grant(log):
+    from dataclasses import replace
+
+    from hushh_mcp.services.pod_connector_tokens import SKEW_S
+
+    held = await _connect(log)
+    now = [1000.0]
+    fake = _Google(_ok("cached"), (400, {"error": "invalid_grant"}))
+    source = _source(log, fake, clock=lambda: now[0])
+    with pytest.raises(ConnectorTokenError):
+        source.cached_read(held, "read")
+    assert not fake.forms
+    assert await source.access_token("gmail") == source.cached_read(held, "read") == "cached"
+    for invalid in (
+        replace(held, generation=2),
+        replace(held, client_profile=store.HUB_BRIDGED_PROFILE),
+    ):
+        store.set_active_connector_credentials({"gmail": invalid})
+        with pytest.raises(ConnectorTokenError):
+            source.cached_read(invalid, "read")
+    store.set_active_connector_credentials({"gmail": held})
+    now[0] += 3600 - SKEW_S
+    with pytest.raises(ConnectorTokenError):
+        source.cached_read(held, "read")
+    assert len(fake.forms) == 1
+    assert store.active_connector_credential("gmail") == held

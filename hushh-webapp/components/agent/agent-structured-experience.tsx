@@ -272,16 +272,16 @@ function AgentStructuredExperienceBody({
     case "one.person_selection.v1":
       return <ExperienceShell experienceType={experience.type} label="Choose a person" title="Who do you mean?"
         summary="Choose the right person to continue." icon={<UserRound className="size-5" />}>
-        <div className="flex flex-col gap-2">
-          {experience.candidates.map((candidate) => <div key={candidate.selectionHandle} className="flex items-center gap-2">
+        <div className="flex flex-col gap-1">
+          {experience.candidates.map((candidate) => <div key={candidate.selectionHandle} className="flex min-w-0 items-center gap-2">
             <button type="button" disabled={!selectPerson}
-            className="relative min-h-11 cursor-pointer rounded-xl px-3 py-2 text-left hover:bg-accent disabled:cursor-default disabled:opacity-50"
+            className="relative min-h-11 min-w-0 flex-1 cursor-pointer rounded-[6px] px-3 py-2 text-left text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:cursor-default disabled:opacity-75"
             onClick={() => selectPerson?.(candidate.selectionHandle, candidate.displayName, experience.sourceTool)}>
-            <span className="block font-medium">{candidate.displayName}</span>
-            {candidate.detail ? <span className="block text-sm text-muted-foreground">{candidate.detail}</span> : null}
+            <span className="block truncate text-sm font-medium text-foreground">{candidate.displayName}</span>
+            {candidate.detail ? <span className="block truncate text-xs text-muted-foreground">{candidate.detail}</span> : null}
             <MaterialRipple variant="none" effect="glass" disabled={!selectPerson} />
           </button>
-          <PersonProfileLink className="ml-auto inline-flex min-h-11 shrink-0 items-center text-sm text-primary underline-offset-4 hover:underline"
+          <PersonProfileLink className="ml-auto inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-foreground/10 bg-foreground/[0.06] px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
             href={candidate.profilePath} aria-label={`View ${candidate.displayName}'s profile`}>View profile</PersonProfileLink>
           </div>)}
           {experience.candidatesIncomplete ? (

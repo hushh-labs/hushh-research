@@ -17,6 +17,13 @@
   font-weight: 600;
 }
 .title span { color: var(--app-secondary-label); font-weight: 400; font-variant-numeric: tabular-nums; }
+.group[data-drop] {
+  min-height: 56px;
+  place-items: center;
+  border-radius: var(--mail-radius);
+  background: var(--app-accent-tint);
+  outline: 1px dashed var(--app-accent);
+}
 /* Done opens where it stands: the whole title is the button. */
 .board .fold {
   display: inline-flex;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { HUSHH_MARK_PATH } from "@/lib/brand/hushh-mark";
 import {
   APPROVED_DISCLOSURE_FORMATTER_CONTRACT_ID,
   buildApprovedDisclosureHtml,
@@ -74,12 +75,10 @@ const holdingsSection: RenderSection = {
 // Characterization: the regression surface that MUST stay stable through the
 // shell-extraction refactor (plain / table / human / structured drafts).
 // ---------------------------------------------------------------------------
-describe("buildApprovedDisclosureHtml — regression surface", () => {
+describe("buildApprovedDisclosureHtml regression surface", () => {
   it("renders the email shell, opening, every value, and signature for a plain draft", () => {
     const html = buildApprovedDisclosureHtml(makeModel({}));
-    // shared email shell chrome. NB: the HTML renderer uses the "hussh One" brand
-    // string in BOTH the header chip and the footer signature; only the PLAINTEXT
-    // signature uses "hushh One". Mirrored verbatim from the renderer.
+    expect(html).toContain(`src="https://one.hussh.si${HUSHH_MARK_PATH}"`);
     expect(html).toContain(">hussh One</div>");
     expect(html).toContain(">approved reply</div>");
     expect(html).toContain("I am replying on behalf of Jane Doe.");

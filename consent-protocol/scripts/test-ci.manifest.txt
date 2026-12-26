@@ -226,6 +226,8 @@ tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_mail_found_answer.py
+tests/services/test_mail_hard_intelligence.py
+tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py
 tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
@@ -234,6 +236,12 @@ tests/test_email_agent_a2a.py
 tests/test_adk_specialist_chat_services.py
 tests/test_one_external_read_boundary.py
 tests/test_one_external_read_projection.py
+tests/test_action_card_history.py
+# A Drive link in an email: only a real Google file, offered once, read within limits.
+tests/services/test_drive_links.py
+tests/test_one_drive_offer.py
+tests/test_one_drive_read_limits.py
+tests/test_finance_uat_23_bug_sweep.py
 tests/test_one_guidance_parity_gate.py
 # Mail routing has one owner per request kind; named recipients resolve only from active connections.
 tests/test_one_mail_instruction.py
@@ -1187,6 +1195,8 @@ tests/test_pod_capability_wiring_is_closed_loop.py
 tests/test_pod_cold_resume_state.py
 tests/test_pod_commit_log.py
 tests/test_pod_history_checkpoint.py
+tests/test_pod_shared_log.py
+tests/test_mail_meeting_settlement.py
 tests/test_pod_completion_judge.py
 tests/test_pod_config.py
 tests/test_pod_connector_keypair_service.py
@@ -1498,6 +1508,8 @@ tests/test_pod_calendar_invitation_offers.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py
 tests/services/test_calendar_invitation_reply.py
+tests/services/test_calendar_board_booking.py
+tests/services/test_calendar_rsvp_service.py
 
 tests/test_personal_agent_notification_checkpoint.py
 tests/test_personal_agent_notification_account_limit.py
@@ -1982,6 +1994,12 @@ tests/test_action_lifecycle.py
 tests/test_chat_task_state.py
 tests/test_chat_reliability_journeys.py
 
+# Chat answer quality: the day brief, file buttons, unsupported apps and slow accounts.
+tests/test_one_day_brief.py
+tests/test_file_offer.py
+tests/test_manage_connector.py
+tests/test_pre_pod_resilience_and_timeouts.py
+
 # December QA contracts for chat history, finance and location.
 tests/agents/test_location_agent_tools.py
 tests/test_finance_qa_21dec_regressions.py
@@ -2003,3 +2021,27 @@ tests/services/test_omnichannel_notification_engine.py
 tests/services/test_one_inactivity_winback_service.py
 tests/services/test_omnichannel_push_e2e_local.py
 tests/services/test_omnichannel_push_postgres.py
+
+# Added or changed since the 26.12.10 cut and missing here, so CI never ran them.
+tests/agents/test_calendar_open_times.py
+tests/one_adk/test_tool_families_on_use.py
+tests/services/test_all_mail_reader.py
+tests/services/test_calendar_milestone2_regressions.py
+tests/services/test_calendar_spaced_openings.py
+tests/services/test_gmail_request_monitor_grant_postgres.py
+tests/test_calendar_people_portraits.py
+tests/test_calendar_read_budgets.py
+tests/test_first_principles_architecture_ratchets.py
+tests/test_message_save_beside_model.py
+tests/test_one_account_status.py
+tests/test_one_closing_line.py
+tests/test_one_prompt_budget.py
+tests/test_one_tool_next_steps.py
+tests/test_people_fuzzy_match_and_attendee_freebusy.py
+tests/test_wave6_nse_quotes_and_compound_location.py
+
+# One skill budgets and the distinction between reminders and scheduled runs.
+tests/test_memory_ryow_and_tasks_reminders.py
+
+# How many facts one Memory preparation answers for, and how it says some were left out.
+tests/services/test_pkm_preparation_batch_contract.py

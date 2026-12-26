@@ -25,6 +25,7 @@ import gzip
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import subprocess
@@ -40,6 +41,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cloudbuild_spend  # noqa: E402
+import cloudbuild_telemetry as telemetry  # noqa: E402
 import gha_workflow as gha  # noqa: E402
 from cloudbuild_lane_runner import decode_facts  # noqa: E402
 
@@ -81,7 +84,9 @@ class Policy:
     lane_image: str
     queued_jobs_threshold: int
     oldest_queued_seconds_threshold: int
-    running_plus_planned_threshold: int
+    xcode_queued_jobs_threshold: int
+    xcode_oldest_queued_seconds_threshold: int
+    daily_spend_cap_usd: float
     runner_label_prefix: str
     max_runs_inspected: int
     max_ongoing_builds: int
@@ -94,6 +99,9 @@ class Policy:
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "Policy":
         auto = raw["auto"]
+        cap = raw["quota"]["daily_spend_cap_usd"]
+        if type(cap) not in (int, float) or not math.isfinite(cap) or cap < 0:
+            raise ValueError("Invalid daily_spend_cap_usd")
         lanes = tuple(raw["lanes"])
         if not lanes or len(set(lanes)) != len(lanes):
             raise ValueError("ci_compute_backend.lanes must be unique and non-empty")
@@ -113,7 +121,11 @@ class Policy:
             lane_image=raw["lane_image"],
             queued_jobs_threshold=int(auto["queued_jobs_threshold"]),
             oldest_queued_seconds_threshold=int(auto["oldest_queued_seconds_threshold"]),
-            running_plus_planned_threshold=int(auto["running_plus_planned_threshold"]),
+            xcode_queued_jobs_threshold=int(auto["xcode_queued_jobs_threshold"]),
+            xcode_oldest_queued_seconds_threshold=int(
+                auto["xcode_oldest_queued_seconds_threshold"]
+            ),
+            daily_spend_cap_usd=cap,
             runner_label_prefix=auto["runner_label_prefix"],
             max_runs_inspected=int(auto["max_runs_inspected"]),
             max_ongoing_builds=int(raw["quota"]["max_ongoing_builds"]),
@@ -346,6 +358,7 @@ def decide_backend(
     ongoing_builds: int | None,
     queue: QueueStats | None,
     policy: Policy,
+    xcode_active: bool = False,
 ) -> Decision:
     """Pick where this run's Linux lanes execute. Every doubt resolves to GitHub."""
     mode = (mode or "github").strip().lower()
@@ -375,25 +388,17 @@ def decide_backend(
         return Decision("cloudbuild", "switch is cloudbuild")
     if queue is None:
         return Decision("github", "auto: GitHub queue depth unavailable")
-    if queue.queued_jobs >= policy.queued_jobs_threshold:
-        return Decision(
-            "cloudbuild",
-            f"auto: {queue.queued_jobs} queued Linux jobs >= {policy.queued_jobs_threshold}",
-        )
-    if queue.oldest_queued_seconds >= policy.oldest_queued_seconds_threshold:
-        return Decision(
-            "cloudbuild", f"auto: oldest queued job waited {int(queue.oldest_queued_seconds)}s"
-        )
-    projected = queue.in_progress_jobs + queue.queued_jobs + lanes_needed
-    if projected > policy.running_plus_planned_threshold:
-        return Decision(
-            "cloudbuild",
-            f"auto: projected Linux jobs {projected} > {policy.running_plus_planned_threshold}",
-        )
+    jobs = policy.xcode_queued_jobs_threshold if xcode_active else policy.queued_jobs_threshold
+    age = (
+        policy.xcode_oldest_queued_seconds_threshold
+        if xcode_active
+        else policy.oldest_queued_seconds_threshold
+    )
+    eligible = queue.queued_jobs >= jobs or queue.oldest_queued_seconds >= age
     return Decision(
-        "github",
-        f"auto: queue healthy ({queue.queued_jobs} queued, oldest "
-        f"{int(queue.oldest_queued_seconds)}s)",
+        "cloudbuild" if eligible else "github",
+        f"auto: Xcode={xcode_active}, Ubuntu queue {queue.queued_jobs}/{jobs} jobs, "
+        f"oldest wait {int(queue.oldest_queued_seconds)}/{age}s",
     )
 
 
@@ -517,6 +522,7 @@ class CloudBuildApi:
         self.project = project
         self.region = region
         self._token = token
+        self._open_result = opener or (lambda request: urllib.request.urlopen(request, timeout=5))
         self._open = opener or (lambda request: urllib.request.urlopen(request, timeout=60))
         self.base = (
             f"https://cloudbuild.googleapis.com/v1/projects/{project}/locations/{region}/builds"
@@ -541,14 +547,23 @@ class CloudBuildApi:
             diagnostic = _http_diagnostic(error, token)
             print(f"Cloud Build {method} HTTP {error.code}: {diagnostic}", file=sys.stderr)
             raise
+        if method == "GET" and not raw:
+            raise ValueError("Empty Cloud Build response")
         return json.loads(raw) if raw else {}
 
     def create(self, build: Mapping[str, Any]) -> str:
         operation = self._call("POST", self.base, build)
         return operation["metadata"]["build"]["id"]
 
-    def _build_page(self, filter_expr: str, page_size: int) -> dict[str, Any]:
-        query = urllib.parse.urlencode({"filter": filter_expr, "pageSize": page_size})
+    def _build_page(
+        self, filter_expr: str, page_size: int, page_token: str = "", *, fields: str = ""
+    ) -> dict[str, Any]:
+        params = {"filter": filter_expr, "pageSize": page_size}
+        if fields:
+            params["fields"] = fields
+        if page_token:
+            params["pageToken"] = page_token
+        query = urllib.parse.urlencode(params)
         return self._call("GET", f"{self.base}?{query}")
 
     def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
@@ -579,6 +594,29 @@ class CloudBuildApi:
         )
         return [name for name in permissions if name not in granted]
 
+    def pool_config(self, pool: str) -> tuple[str, str | None] | None:
+        """Read the current SKU and the start of its provable configuration epoch."""
+        try:
+            request = urllib.request.Request(
+                f"https://cloudbuild.googleapis.com/v1/{pool}",
+                headers={"Authorization": f"Bearer {self._token()}"},
+            )
+            with self._open_result(request) as response:
+                info = json.loads(response.read(65536))
+            machine = info["privatePoolV1Config"]["workerConfig"]["machineType"]
+            # GET addresses the exact policy pool. The response canonicalizes the
+            # project ID to its numeric project number, unlike build.options.pool.
+            if not isinstance(machine, str) or not machine:
+                return None
+            return machine, info.get("updateTime")
+        except Exception:
+            print("Cloud Build pool configuration unavailable.", file=sys.stderr)
+            return None
+
+    def pool_machine(self, pool: str) -> str | None:
+        config = self.pool_config(pool)
+        return config[0] if config else None
+
     def read_object(self, bucket: str, name: str) -> bytes | None:
         url = (
             f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/"
@@ -586,8 +624,10 @@ class CloudBuildApi:
         )
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token()}"})
         try:
-            with self._open(request) as response:
-                return response.read()
+            with self._open_result(request) as response:
+                limit = 256 * 1024
+                data = response.read(limit + 1)
+                return data if len(data) <= limit else None
         except urllib.error.HTTPError:
             return None
 
@@ -871,6 +911,8 @@ class LaneRun:
     status: str = ""
     infra_attempts: int = 0
     notes: list[str] = field(default_factory=list)
+    attempts: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
+    machine: str | None = None
 
 
 def prepare(
@@ -894,9 +936,41 @@ def prepare(
     return runs
 
 
+def submit_attempt(
+    run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]
+) -> None:
+    body = build_body(
+        policy,
+        config,
+        run.payload,
+        lane_tags(run.lane, run.payload, run.key),
+        run.timeout_minutes,
+    )
+    # Always distinguish a failed lookup from an unsupported, unpriced SKU.
+    sku = run.machine if run.machine in telemetry.RATES else "unknown"
+    body["tags"].append(f"machine-{sku if run.machine else 'unresolved'}")
+    run.build_id = api.create(body)
+    run.status = "QUEUED"
+    run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
+
+
+def start_lanes(
+    runs: Sequence[LaneRun], api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]
+) -> str | None:
+    """Resolve once for both developer and GitHub submissions, including their retries."""
+    machine = (
+        api.pool_machine(policy.worker_pool) if policy.worker_pool else policy.fallback_machine_type
+    )
+    for run in runs:
+        run.machine = machine
+        start(run, api, policy, config)
+    return machine
+
+
 def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]) -> None:
+    candidates = api.list_builds(f'tags="{run.key}"')
     existing = trusted_records(
-        api.list_builds(f'tags="{run.key}"'),
+        candidates,
         policy=policy,
         config=config,
         payload=run.payload,
@@ -909,18 +983,12 @@ def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str,
     run.notes.append(action.reason)
     run.infra_attempts = infra_failures(existing)
     if action.kind == "submit":
-        body = build_body(
-            policy,
-            config,
-            run.payload,
-            lane_tags(run.lane, run.payload, run.key),
-            run.timeout_minutes,
-        )
-        run.build_id = api.create(body)
-        run.status = "QUEUED"
+        submit_attempt(run, api, policy, config)
     else:
         run.build_id = action.build_id
-        run.status = next((b.status for b in existing if b.id == action.build_id), "")
+        selected = next(b for b in candidates if b.get("id") == run.build_id)
+        run.status = selected.get("status", "")
+        run.attempts.append((action.kind, selected))
 
 
 def wait_all(
@@ -942,19 +1010,13 @@ def wait_all(
             return
         sleep(policy.poll_seconds)
         for run in pending:
-            run.status = api.get(run.build_id).get("status", "")
+            build = api.get(run.build_id)
+            run.status = build.get("status", "")
+            run.attempts[-1] = (run.attempts[-1][0], build)
             if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
                 run.infra_attempts += 1
                 run.notes.append(f"retrying after infrastructure {run.status}")
-                body = build_body(
-                    policy,
-                    config,
-                    run.payload,
-                    lane_tags(run.lane, run.payload, run.key),
-                    run.timeout_minutes,
-                )
-                run.build_id = api.create(body)
-                run.status = "QUEUED"
+                submit_attempt(run, api, policy, config)
 
 
 def summary_rows(runs: Sequence[LaneRun], policy: Policy) -> list[str]:
@@ -1069,6 +1131,15 @@ def is_fork(env: Mapping[str, str]) -> bool:
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
+def spend_fallback(spend: Mapping[str, Any], policy: Policy) -> str | None:
+    cost = spend["estimated_usd"]
+    if cost is None:
+        return "daily_spend_unavailable"
+    if cost >= policy.daily_spend_cap_usd:
+        return "daily_spend_cap_exceeded"
+    return None
+
+
 def cmd_plan(_: argparse.Namespace) -> int:
     """GitHub step: decide github | cloudbuild | shadow. Never fails the job."""
     env = os.environ
@@ -1091,7 +1162,8 @@ def cmd_plan(_: argparse.Namespace) -> int:
             and not fork
             and not exact_source
         ):
-            ongoing = CloudBuildApi(policy.project, policy.region, gcloud_token(False)).ongoing()
+            api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
+            ongoing = api.ongoing()
         if ongoing is not None:
             # Facts that cannot be sent keep the run on GitHub instead of failing it.
             declared = gha.load_yaml(CLOUDBUILD_CONFIG).get("substitutions") or {}
@@ -1113,7 +1185,35 @@ def cmd_plan(_: argparse.Namespace) -> int:
             ongoing_builds=ongoing,
             queue=queue,
             policy=policy,
+            xcode_active=facts.needs["preflight-gate"]["ios"] == "true"
+            if queue is not None
+            else False,
         )
+        if decision.backend != "github":
+            # Admission happens before GitHub skips Linux jobs. A later fallback
+            # cannot reinstate skipped jobs and must never turn them green.
+            spend = cloudbuild_spend.snapshot(api, policy)
+            reason = spend_fallback(spend, policy)
+            if reason:
+                decision = Decision("github", reason)
+                if path := env.get("CI_COMPUTE_TELEMETRY_FILE"):
+                    report = {
+                        "mode": "github",
+                        "fallback_reason": reason,
+                        "rolling_24h": spend,
+                        "daily_spend_cap_usd": policy.daily_spend_cap_usd,
+                    }
+                    try:
+                        Path(path).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                        _set_output("admission_report", "true")
+                    except OSError:
+                        print("Admission telemetry unavailable", file=sys.stderr)
+            _append(
+                "GITHUB_STEP_SUMMARY",
+                f"24h CI estimate USD {spend['estimated_usd']} / {policy.daily_spend_cap_usd} "
+                f"({spend.get('uncertainty') or 'priced'}). "
+                f"fallback_reason: {reason or 'none'}\n\n",
+            )
     except Exception as error:  # noqa: BLE001 - every planner doubt keeps GitHub compute
         decision = Decision("github", f"planner error: {type(error).__name__}: {error}")
     _set_output("compute", decision.backend)
@@ -1144,8 +1244,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     facts = facts_from_github(env, workflow)
     lanes = select_lanes(workflow, policy, facts.needs, facts.event)
     api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
-    if facts.event == "pull_request" and facts.pr:
-        supersede_older_heads(api, facts)
     runs = prepare(
         lanes,
         facts,
@@ -1156,8 +1254,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         run_id=env.get("GITHUB_RUN_ID", ""),
         run_attempt=env.get("GITHUB_RUN_ATTEMPT", "1"),
     )
-    for run in runs:
-        start(run, api, policy, config)
+    if runs and facts.event == "pull_request" and facts.pr:
+        import cloudbuild_reaper
+
+        cloudbuild_reaper.reap(api, policy, config, facts, env)
+    machine = start_lanes(runs, api, policy, config)
     longest = max((r.timeout_minutes for r in runs), default=0)
     wait_all(
         runs,
@@ -1178,18 +1279,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         "\n".join([f"### Cloud Build lanes ({mode})", "", *summary_rows(runs, policy), ""]) + "\n",
     )
     print(json.dumps({"mode": mode, "jobs": jobs}, sort_keys=True))
+    try:
+        data = telemetry.report(runs, policy, machine, api.read_object)
+        output = {"mode": mode, "jobs": jobs, "telemetry": data}
+        _append("GITHUB_STEP_SUMMARY", telemetry.summary(data))
+        if path := env.get("CI_COMPUTE_TELEMETRY_FILE"):
+            Path(path).write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+    except Exception as error:
+        print(f"Cloud Build telemetry incomplete ({type(error).__name__}).", file=sys.stderr)
     failed = [job for job, result in jobs.items() if result != "success"]
     return 1 if (mode == "cloudbuild" and failed) else 0
-
-
-def supersede_older_heads(api: CloudBuildApi, facts: Facts) -> None:
-    """A new head for the same PR cancels that PR's older GitHub-started builds."""
-    for build in api.list_builds(
-        f'tags="pr-{facts.pr}" AND tags="origin-github" AND (status="WORKING" OR status="QUEUED")'
-    ):
-        if f"sha-{facts.sha}" not in build.get("tags", []):
-            api.cancel(build["id"])
-            print(f"Cancelled superseded build {build['id']}")
 
 
 def cmd_cancel(_: argparse.Namespace) -> int:
@@ -1273,9 +1372,13 @@ def cmd_submit(args: argparse.Namespace) -> int:
         if job not in policy.lanes:
             raise SystemExit(f"Unknown lane {job}. Lanes: {', '.join(policy.lanes)}")
         lanes = [Lane(job, shard)]
+    reason = spend_fallback(cloudbuild_spend.snapshot(api, policy), policy)
+    if reason:
+        print(f"{reason}. Use GitHub compute.", file=sys.stderr)
+        return 2
     runs = prepare(lanes, facts, workflow, policy, cfg, origin="dev")
+    start_lanes(runs, api, policy, config)
     for run in runs:
-        start(run, api, policy, config)
         print(f"{run.lane.id}: {run.action} {run.build_id} {console_url(policy, run.build_id)}")
     if args.wait:
         longest = max(r.timeout_minutes for r in runs)

@@ -43,7 +43,6 @@ import {
 } from "@/components/one-location/onboarding/ready-panel-layout";
 import { resolveOnboardingFinaleMapPoint } from "@/lib/one-location/onboarding-map-point";
 import { normalizeCircleCode } from "@/lib/one-location/pending-circle-join";
-import { isWeb } from "@/lib/capacitor/platform";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import locationOnboardingContract from "@/lib/onboarding/one-location-onboarding.contract.json";
@@ -156,10 +155,8 @@ type OneLocationOnboardingFlowProps = {
    */
   /** Where to centre the finale map. Null renders the stylised fallback. */
   mapPoint?: { lat: number; lng: number } | null;
-  /** Acquire a foreground fix on entry, or when the owner retries. */
-  onPrepareLocation?: (reason: "entry" | "retry") => Promise<boolean>;
-  /** A foreground return observed usable, granted location permission. */
-  locationResumeAttempt?: number;
+  /** Acquire only on an explicit request, including retry after an interrupted request. */
+  onPrepareLocation?: (reason: "retry") => Promise<boolean>;
   /** A completed save retained by the account-scoped page through auth gates. */
   savedPlace?: boolean;
   /** Existing saved-place transaction and account-scoped draft state. */
@@ -191,8 +188,7 @@ type OneLocationOnboardingFlowProps = {
   onAcceptCircleCode?: (code: string) => Promise<void>;
   /**
    * Find-or-create the person's first Circle and return its active,
-   * member-visible invite code. Called when the Invite screen opens so a
-   * brand-new person always has a code to copy/share.
+   * member-visible invite code only when the owner asks for one.
    */
   onPrepareOnboardingCircleInvite?: () => Promise<OnboardingCircleInvite>;
   /** Copy the invite code to the clipboard (parent owns the toast). */
@@ -535,7 +531,7 @@ function ContactsScreen({
                   ? state.summary ||
                     "Only part of your contact list was checked. "
                   : "ONE users with an exact verified phone match connect automatically unless they are hidden, opted out, or were previously disconnected. "}
-                Use the circle code above to invite anyone you want here.
+                Get a circle code to invite anyone you want here.
               </p>
               <div className="mt-4 flex flex-col items-center gap-2">
                 {showGoogleAccountSwitcher && onSyncDifferentGoogleAccount ? (
@@ -618,7 +614,7 @@ function ReadyScreen({
   loading,
   error,
   copied,
-  onRetry,
+  onPrepareCode,
   onCopy,
   onShare,
   onBack,
@@ -662,7 +658,7 @@ function ReadyScreen({
   loading: boolean;
   error: string | null;
   copied: boolean;
-  onRetry: () => void;
+  onPrepareCode?: () => void;
   onCopy: () => void;
   onShare: () => void;
   onBack: () => void;
@@ -741,7 +737,8 @@ function ReadyScreen({
                 <Button data-location-type-role="compact-action"
                   type="button"
                   size="compact"
-                  onClick={onRetry}
+                  onClick={onPrepareCode}
+                  disabled={leaving || completing}
                   className="bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
                 >
                   Try again
@@ -794,14 +791,16 @@ function ReadyScreen({
                   </Button>
                 </div>
               </>
-            ) : (
-              <p data-location-type-role="row-description" className="flex min-h-24 items-center justify-center px-2 text-center text-sm leading-5 text-[#6f7580] dark:text-[color:var(--app-secondary-label)]">
-                {/* Where to get it is the button at the bottom of this screen,
-                  which already says "Open One Location". Saying it again here
-                  is the paragraph this card used to be. */}
-                Your code isn&apos;t ready yet.
-              </p>
-            )}
+            ) : onPrepareCode ? (
+              <div className="flex min-h-24 flex-col items-center justify-center gap-3 text-center">
+                <p data-location-type-role="row-description" className="text-sm">
+                  Creates a circle if you don&apos;t have one.
+                </p>
+                <Button type="button" size="compact" onClick={onPrepareCode} disabled={leaving || completing}>
+                  Get circle code
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           {joinEnabled ? (
@@ -1035,13 +1034,13 @@ export function OneLocationOnboardingFlow({
   nativeTest,
   onBack,
   onComplete,
+  onSkip,
   completeLabel = "Open One Location",
   completeControlId,
   mapPoint = null,
   contactsStepAvailable = true,
   contactsSource = "device",
   onPrepareLocation,
-  locationResumeAttempt = 0,
   place,
   savedPlace = false,
   onSyncOnboardingContacts,
@@ -1090,7 +1089,6 @@ export function OneLocationOnboardingFlow({
     null,
   );
   const [circleInviteCopied, setCircleInviteCopied] = useState(false);
-  const circleInvitePreparedRef = useRef(false);
   const circleInviteInFlightRef = useRef(false);
   const circleInviteCopiedTimerRef = useRef<ReturnType<
     typeof setTimeout
@@ -1128,10 +1126,9 @@ export function OneLocationOnboardingFlow({
   const [locationPreparing, setLocationPreparing] = useState(false);
   const [captureRevision, setCaptureRevision] = useState(0);
   const locationPreparingRef = useRef(false);
-  const autoLocationAttemptedRef = useRef(false);
-  const lastLocationResumeRef = useRef(locationResumeAttempt);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationDenied, setLocationDenied] = useState(false);
+  const [retryCheckedMessage, setRetryCheckedMessage] = useState<string | null>(null);
   const [completionBusy, setCompletionBusy] = useState(false);
   const [settlementRetryCount, setSettlementRetryCount] = useState(0);
   const [activeReadyDisclosure, setActiveReadyDisclosure] = useState<
@@ -1157,7 +1154,6 @@ export function OneLocationOnboardingFlow({
     setCircleInviteError(null);
     try {
       const prepared = await onPrepareOnboardingCircleInvite();
-      circleInvitePreparedRef.current = true;
       setCircleInvite(prepared);
     } catch (error) {
       setCircleInvite(null);
@@ -1174,18 +1170,9 @@ export function OneLocationOnboardingFlow({
     }
   }, [onPrepareOnboardingCircleInvite]);
 
-  // Provision the invite code once, the first time the Invite screen opens.
   useEffect(() => {
     screensSeenRef.current.add(screen);
   }, [screen]);
-
-  useEffect(() => {
-    if (screen !== "ready") return;
-    if (circleInvitePreparedRef.current || circleInviteInFlightRef.current) {
-      return;
-    }
-    void prepareCircleInvite();
-  }, [prepareCircleInvite, screen]);
 
   useEffect(() => {
     return () => {
@@ -1456,22 +1443,30 @@ export function OneLocationOnboardingFlow({
     }
   };
 
-  const requestLocation = useCallback((reason: "entry" | "retry" = "retry") => {
+  const requestLocation = useCallback(() => {
     if (leaving || locationPreparingRef.current || placeSaveInFlightRef.current || !onPrepareLocation) return;
-    autoLocationAttemptedRef.current = true;
+    const wasAlreadyBlocked = Boolean(place?.locationAccessBlocked || locationDenied);
     locationPreparingRef.current = true;
     setLocationError(null);
-    setLocationDenied(false);
+    setRetryCheckedMessage(null);
     setLocationPreparing(true);
     void (async () => {
       try {
-        if (await onPrepareLocation(reason)) {
+        if (await onPrepareLocation("retry")) {
+          setLocationDenied(false);
+          setRetryCheckedMessage(null);
           setCaptureRevision((revision) => revision + 1);
           return;
         }
+        if (wasAlreadyBlocked) {
+          setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
+        }
       } catch (error) {
-        if (isLocationPermissionDeniedError(error) && (reason === "retry" || !isWeb())) {
+        if (isLocationPermissionDeniedError(error)) {
           setLocationDenied(true);
+          if (wasAlreadyBlocked) {
+            setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
+          }
         }
         // The same recovery is available for a rejected acquisition.
       } finally {
@@ -1480,32 +1475,20 @@ export function OneLocationOnboardingFlow({
       }
       setLocationError("Couldn't find your location. Try again, or check that location access is enabled.");
     })();
-  }, [leaving, onPrepareLocation]);
+  }, [leaving, locationDenied, onPrepareLocation, place?.locationAccessBlocked]);
 
-  useEffect(() => {
-    if (lastLocationResumeRef.current === locationResumeAttempt) return;
-    lastLocationResumeRef.current = locationResumeAttempt;
-    // Resume only a failed setup read. Never replace a chosen point or retry
-    // while the original permission sheet/acquisition is still settling.
-    if (screen !== "features" || leaving || !locationError || placeSaved) return;
-    requestLocation();
-  }, [locationResumeAttempt, screen, leaving, locationError, placeSaved, requestLocation]);
-
-  // Ask once when the place screen is ready. Returning from the next screen,
-  // a rerender, or Strict Mode must not repeatedly prompt after a refusal.
-  useEffect(() => {
-    if (screen !== "features" || leaving || !onPrepareLocation || autoLocationAttemptedRef.current) return;
-    if (placeSaved) {
-      autoLocationAttemptedRef.current = true;
-      return;
+  // Deferral exits the journey. Advancing to the invite screen is not a skip.
+  const deferSetup = async () => {
+    if (leaving || completionInFlightRef.current || placeSaveInFlightRef.current || locationPreparingRef.current) return;
+    if (!onSkip) return runBack();
+    setLeaving(true);
+    try {
+      await onSkip();
+      reportOutcome("skip");
+    } catch {
+      setLeaving(false);
     }
-    // Defer until mount effects have settled so a Strict Mode cleanup cannot
-    // invalidate the account session while its first capture is starting.
-    const timer = window.setTimeout(() => {
-      if (!autoLocationAttemptedRef.current) requestLocation("entry");
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [screen, leaving, onPrepareLocation, placeSaved, requestLocation]);
+  };
 
   // All Back surfaces unwind the same local flow, including native Back and
   // legacy/controlled entries that start directly on the feature screen.
@@ -1557,9 +1540,10 @@ export function OneLocationOnboardingFlow({
           requestingLocation={locationPreparing}
           locationError={locationError}
           locationAccessBlocked={Boolean(place?.locationAccessBlocked || locationDenied)}
+          lastLocationCheckedMessage={place?.lastLocationCheckedMessage ?? retryCheckedMessage}
           onboardingPlaceSaved={placeSaved}
           onContinue={() => setScreen("ready")}
-          onSkip={() => setScreen("ready")}
+          onSkip={() => void deferSetup()}
           onSave={async (...args) => {
             if (placeSaveInFlightRef.current || !place) return false;
             placeSaveInFlightRef.current = true;
@@ -1584,7 +1568,7 @@ export function OneLocationOnboardingFlow({
             loading={circleInviteLoading}
             error={circleInviteError}
             copied={circleInviteCopied}
-            onRetry={() => void prepareCircleInvite()}
+            onPrepareCode={onPrepareOnboardingCircleInvite ? () => void prepareCircleInvite() : undefined}
             onCopy={handleCopyCircleInvite}
             onShare={handleShareCircleInvite}
             onBack={handleFlowBack}

@@ -876,4 +876,35 @@ describe("SavedLocationsSection", () => {
       busSpy.mockRestore();
     }
   });
+
+  it("sets a descriptive aria-label including address, status, and visit date on saved place row buttons", async () => {
+    const visit = {
+      ...HOME,
+      id: "visit-a11y",
+      category: "other" as const,
+      label: "Corner Roasters",
+      address: null,
+      savedFrom: "check_in" as const,
+      checkedInAt: "2026-10-21T12:00:00.000Z",
+    };
+    mocks.loadSavedLocations.mockResolvedValue([HOME, visit]);
+    mocks.reverseGeocode.mockResolvedValue({ formattedAddress: null });
+    render(<SavedLocationsSection />);
+    await screen.findByText("Kasturba Road, Bengaluru");
+    const homeButton = screen.getByRole("button", { name: "Home, Kasturba Road, Bengaluru" });
+    expect(homeButton).toHaveAttribute("aria-label", "Home, Kasturba Road, Bengaluru");
+    expect(homeButton).toHaveAttribute("aria-expanded", "false");
+    const expectedDate = new Date(visit.checkedInAt).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    const visitButton = await screen.findByRole("button", {
+      name: `Corner Roasters, Address unavailable, ${expectedDate}`,
+    });
+    expect(visitButton).toHaveAttribute(
+      "aria-label",
+      `Corner Roasters, Address unavailable, ${expectedDate}`,
+    );
+  });
 });

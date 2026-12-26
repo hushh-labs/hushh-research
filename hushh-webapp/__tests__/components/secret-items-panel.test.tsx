@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SecretItemsPanel, type SecretPanelItem } from "@/components/secrets/secret-items-panel";
@@ -69,6 +69,68 @@ function panel(overrides: Partial<Parameters<typeof SecretItemsPanel>[0]> = {}) 
 }
 
 describe("SecretItemsPanel", () => {
+  function vaultActions() {
+    return {
+      summaries: [
+        { id: "other", kind: "government_id" as const },
+        { id: ITEM.id, kind: "credential" as const },
+      ],
+      busyId: null,
+      onEdit: vi.fn(),
+      onUpdate: vi.fn(),
+      testId: "vault-keys-governance-group",
+    };
+  }
+
+  it("keeps each Vault policy and action with the matching secret without pre-decrypting", async () => {
+    const vault = vaultActions();
+    const props = panel({ vault, onRemove: vi.fn() });
+    expect(screen.getAllByText(ITEM.label)).toHaveLength(1);
+    expect(screen.getByTestId("vault-keys-governance-group").textContent)
+      .toContain(ITEM.kindLabel + " · Protected fill · Private");
+    expect(screen.queryByText("One knows these only by name.")).toBeNull();
+    const choose = async (name: string) => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Manage " + ITEM.label }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    };
+    await choose("Set to Vault-only (never)");
+    await choose("Allow revocable Consent sharing");
+    expect(vault.onUpdate.mock.calls).toEqual([
+      [ITEM.id, { agentAccess: "never" }],
+      [ITEM.id, { shareable: true }],
+    ]);
+    await choose("Edit value or note");
+    expect(vault.onEdit).toHaveBeenCalledWith(ITEM.id);
+    await choose("Remove from Secrets");
+    expect(props.onRemove).toHaveBeenCalledWith(ITEM);
+    expect(props.onReveal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "View " + ITEM.label }));
+    expect(props.onReveal).toHaveBeenCalledWith(ITEM.id);
+  });
+
+  it("keeps the Vault reveal window at 45 seconds", () => {
+    vi.useFakeTimers();
+    try {
+      const props = panel({ vault: vaultActions(), revealed: { [ITEM.id]: VALUE } });
+      expect(screen.getByTestId("secret-revealed-value").textContent).toBe(VALUE);
+      act(() => { vi.advanceTimersByTime(44_999); });
+      expect(props.onHide).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(props.onHide).toHaveBeenCalledWith(ITEM.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("withholds Vault actions and plaintext while locked", () => {
+    const props = panel({ vault: vaultActions(), locked: true, revealed: { [ITEM.id]: VALUE } });
+    expect(screen.queryByText(VALUE)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Manage|View/ })).toBeNull();
+    fireEvent.click(screen.getByTestId("secret-unlock"));
+    expect(props.onUnlock).toHaveBeenCalledOnce();
+  });
+
   const browserLogin = { id: "sec_" + "a".repeat(16), label: "Synthetic portal", boundOrigins: ["https://portal.example.com"],
     staySignedInEnabled: false, revision: 1, updatedAt: "2026-11-26" };
   const forgotten = { fenced: true, persisted: true, deletion_requested: true, physical_deletion: "subject_to_cloud_retention", remote_logout: false };

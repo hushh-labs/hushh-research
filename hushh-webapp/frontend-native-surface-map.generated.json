@@ -409,6 +409,30 @@
   ],
   "semantic_views": [
     {
+      "id": "memory.files",
+      "route": "/one/pkm?tab=files",
+      "pathname": "/one/pkm",
+      "tab_set": "memory",
+      "page_file": "app/one/pkm/page.tsx",
+      "native_classification": "native-required-functional"
+    },
+    {
+      "id": "memory.vault",
+      "route": "/one/pkm?tab=vault",
+      "pathname": "/one/pkm",
+      "tab_set": "memory",
+      "page_file": "app/one/pkm/page.tsx",
+      "native_classification": "native-required-functional"
+    },
+    {
+      "id": "memory.sharing",
+      "route": "/one/pkm?tab=sharing",
+      "pathname": "/one/pkm",
+      "tab_set": "memory",
+      "page_file": "app/one/pkm/page.tsx",
+      "native_classification": "native-required-functional"
+    },
+    {
       "id": "public.research",
       "route": "/welcome?tab=research",
       "pathname": "/welcome",
@@ -12703,5 +12727,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "f17b6514a6e46283dc660fa13c399feccf6d5f5a8823ec4911ce893ddee88a14"
+  "content_sha256": "cf6d4986aa961efafe8cf796ddf3093884c8cfb238260c21a37b99721eeca6e6"
 }

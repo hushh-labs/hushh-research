@@ -516,6 +516,27 @@ test.describe("Connect search row", () => {
     });
   }
 
+  test("desktop search input uses the 14px body tier from the 16/14/12 scale", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(
+      await buildFixture(
+        "connect-search-desktop",
+        searchRowBody(true),
+        SEARCH_CANDIDATES,
+      ),
+    );
+    await fontsReady(page);
+
+    const current = await page.evaluate(
+      probePlaceholder,
+      CONNECT_SEARCH_PLACEHOLDER,
+    );
+    expect(current.fontSize).toBe("14px");
+    expect(current.family).toContain("Google Sans Flex");
+  });
+
   test("the clear-button gutter is only reserved once there is a query", async ({
     page,
   }) => {

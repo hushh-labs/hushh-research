@@ -2221,12 +2221,24 @@ describe("AG-UI Agent One client", () => {
   });
 
   it.each([
+    // A private agent from before the typed list sends words only, and a tap sends them.
     [{ status: "shown", suggestions: ["Find a free hour after 2pm", "Move standup to 9:30"] },
-      ["Find a free hour after 2pm", "Move standup to 9:30"]],
+      [{ label: "Find a free hour after 2pm", prompt: "Find a free hour after 2pm", kind: "reply" },
+        { label: "Move standup to 9:30", prompt: "Move standup to 9:30", kind: "reply" }]],
+    [{ status: "shown", suggestions: ["4:00 PM", "5:00 PM"], nextActions: [
+      { label: "4:00 PM", prompt: "Thu 24 Dec, 4:00 to 4:30 PM IST works", kind: "time" },
+      { label: "5:00 PM", prompt: "5:00 PM", kind: "something new" }] },
+      [{ label: "4:00 PM", prompt: "Thu 24 Dec, 4:00 to 4:30 PM IST works", kind: "time" },
+        { label: "5:00 PM", prompt: "5:00 PM", kind: "reply" }]],
+    // A fourth button travels apart from the first three.
+    [{ status: "shown", nextActions: ["One", "Two", "Three"], moreActions: ["Four"] },
+      ["One", "Two", "Three", "Four"].map(label => ({ label, prompt: label, kind: "reply" }))],
     // Negative controls: only a valid server-shown result becomes chips.
     [{ status: "ignored", reason: "call_alone_after_your_answer" }, null],
     [{ status: "shown", suggestions: ["Only one"] }, null],
     [{ status: "shown", suggestions: ["Fine", "x".repeat(81)] }, null],
+    [{ status: "shown", nextActions: [{ label: "Fine", prompt: "Fine" }, { label: "No message" }] }, null],
+    [{ status: "shown", nextActions: ["One", "Two", "Three", "Four", "Five"] }, null],
   ])("renders follow-ups only from a shown result, never as an Activity step", async (result, expected) => {
     const onFollowUpSuggestions = vi.fn();
     const onToolStart = vi.fn();

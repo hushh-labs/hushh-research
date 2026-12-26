@@ -80,103 +80,104 @@ class SubagentBenefitPitch:
 
 
 # Full 11-Subagent Benefit Pitch Catalog (human-facing copy always says "One", zero PII)
+# Strict iPhone lock-screen budget: title <= 28 chars (1 line), body <= 68 chars (max 2 lines).
 SUBAGENT_WINBACK_CATALOG: tuple[SubagentBenefitPitch, ...] = (
     SubagentBenefitPitch(
         subagent_key="connect",
-        title_24h="Your Circle is one tap away in Connect",
-        body_24h="Invite family, friends, or trusted advisors in One Connect to share updates privately.",
-        title_7d="We missed you in One Connect",
-        body_7d="Build your private Circle in Connect to coordinate plans, check-ins, and advisor reviews in 1 tap.",
+        title_24h="Your Circle is one tap away",
+        body_24h="Invite family, friends, or advisors to share updates privately.",
+        title_7d="We missed you in Connect",
+        body_7d="Build your private Circle for quick check-ins and updates.",
         deep_link="/one/connect?tab=circles",
         base_weight=100,
     ),
     SubagentBenefitPitch(
         subagent_key="mail",
-        title_24h="Clear your inbox in 30 seconds",
-        body_24h="One Mail summarizes unread messages and drafts clean replies without leaving your phone.",
-        title_7d="Let One Mail catch you up this week",
-        body_7d="Skip inbox overload. Tap to see priority summaries and pending follow-ups in One Mail.",
+        title_24h="Clear your inbox in 30s",
+        body_24h="One Mail summarizes unread mail and drafts clean replies.",
+        title_7d="Catch up on your inbox",
+        body_7d="See priority mail summaries and follow-ups in One Mail.",
         deep_link="/one/email",
         base_weight=98,
     ),
     SubagentBenefitPitch(
         subagent_key="calendar",
-        title_24h="Never walk into a meeting cold",
-        body_24h="See today's schedule, share a clean booking link, and get instant prep notes in One Calendar.",
-        title_7d="Start next week calm with One Calendar",
-        body_7d="Review upcoming meetings, protect focus time, and share 1-tap booking links inside One.",
+        title_24h="Never enter a meeting cold",
+        body_24h="See today's schedule, booking links, and prep in One Calendar.",
+        title_7d="Start next week calm",
+        body_7d="Review meetings, protect focus time, and share booking links.",
         deep_link="/one/calendar",
         base_weight=96,
     ),
     SubagentBenefitPitch(
         subagent_key="finance",
-        title_24h="Your private portfolio checkup is ready",
-        body_24h="Import statements privately into One Finance for risk analysis and buy/hold/sell clarity.",
-        title_7d="See what shifted in One Finance",
-        body_7d="Run a private holdings check and decision review in One Finance without sharing credentials.",
+        title_24h="Portfolio checkup is ready",
+        body_24h="Import statements privately for risk and holdings insights.",
+        title_7d="See what shifted in Finance",
+        body_7d="Run a private holdings check without sharing credentials.",
         deep_link="/one/finance",
         base_weight=94,
     ),
     SubagentBenefitPitch(
         subagent_key="location",
-        title_24h="Share live ETA with peace of mind",
-        body_24h="Set a timed Circle check-in or emergency SOS contact in One Location in 1 tap.",
-        title_7d="Stay connected safely with One Location",
-        body_7d="Share temporary live location on your terms and save your favorite spots privately.",
+        title_24h="Share your live ETA",
+        body_24h="Set a timed Circle check-in or SOS contact in one tap.",
+        title_7d="Stay connected safely",
+        body_7d="Share live location temporarily and save favorite places.",
         deep_link="/one/location",
         base_weight=90,
     ),
     SubagentBenefitPitch(
         subagent_key="memory",
-        title_24h="Make One smarter about your life",
-        body_24h="Save your key preferences privately in One Memory so every subagent adapts to you.",
-        title_7d="Your private Memory vault is waiting",
-        body_7d="Teach One your preferences once and let every subagent personalize answers automatically.",
-        deep_link="/one/profile/world-model",
+        title_24h="Make One smarter for you",
+        body_24h="Save key preferences privately so One adapts to you.",
+        title_7d="Your Memory vault is ready",
+        body_7d="Teach One your preferences once for better answers everywhere.",
+        deep_link="/one/pkm",
         base_weight=88,
     ),
     SubagentBenefitPitch(
         subagent_key="files",
-        title_24h="Ask questions across your PDFs & Drive",
-        body_24h="Connect a document in One Files for instant answers and controlled private sharing.",
-        title_7d="Find anything in your docs in seconds",
-        body_7d="Use One Files to search contracts, receipts, and PDFs privately with 1-tap Q&A.",
+        title_24h="Ask across PDFs and Drive",
+        body_24h="Connect a file in One Files for instant private answers.",
+        title_7d="Find doc answers in seconds",
+        body_7d="Search contracts, receipts, and PDFs privately in One Files.",
         deep_link="/one/files",
         base_weight=86,
     ),
     SubagentBenefitPitch(
         subagent_key="wallet",
-        title_24h="Keep your essential cards ready",
-        body_24h="Store cards and share temporary access privately on your terms in One Wallet.",
-        title_7d="Organize your passes in One Wallet",
-        body_7d="Access saved cards and time-limited sharing controls in 1 tap inside One Wallet.",
+        title_24h="Keep essential cards ready",
+        body_24h="Store cards and share temporary access in One Wallet.",
+        title_7d="Your passes in One Wallet",
+        body_7d="Access saved cards and timed sharing controls in one tap.",
         deep_link="/one/wallet",
         base_weight=84,
     ),
     SubagentBenefitPitch(
         subagent_key="scheduled",
-        title_24h="Put a daily brief on autopilot",
-        body_24h="Ask One Tasks to check your inbox, calendar, or goals automatically every morning.",
-        title_7d="Let One handle your weekly routine",
-        body_7d="Set a recurring goal or morning brief in One Tasks so One works for you in the background.",
+        title_24h="Put your brief on autopilot",
+        body_24h="Ask One Tasks to check mail, calendar, or goals each morning.",
+        title_7d="Put your week on autopilot",
+        body_7d="Set a recurring goal or morning brief in One Tasks.",
         deep_link="/one/tasks",
         base_weight=82,
     ),
     SubagentBenefitPitch(
         subagent_key="consent",
-        title_24h="Every permission in one place",
-        body_24h="Review who has access to your information and pause or revoke any grant in 1 tap.",
-        title_7d="Your privacy dashboard is ready",
-        body_7d="Check active sharing grants and private requests anytime in One Privacy & Access.",
+        title_24h="Permissions in one place",
+        body_24h="See who has access to your info and pause any grant fast.",
+        title_7d="Privacy dashboard is ready",
+        body_7d="Check active sharing grants and requests in One.",
         deep_link="/one/consent",
         base_weight=80,
     ),
     SubagentBenefitPitch(
         subagent_key="career",
-        title_24h="Sharpen your private career profile",
-        body_24h="Parse your resume privately in One Career to organize your experience and next move.",
-        title_7d="Keep your career context ready in One",
-        body_7d="Update your private career workspace so One helps prep bios, intros, and opportunities.",
+        title_24h="Sharpen your career profile",
+        body_24h="Add your resume privately to organize your next move.",
+        title_7d="Update your career context",
+        body_7d="Keep your career notes ready for bios and opportunities.",
         deep_link="/one/career",
         base_weight=78,
     ),
@@ -252,8 +253,8 @@ def select_winback_pitch(
     if not eligible:
         return (
             "one",
-            "Looks like you have been away from One",
-            "Catch up on your subagents, open updates, and daily brief in one tap.",
+            "We missed you in One",
+            "Catch up on open updates and your daily brief in one tap.",
             "/?brief=weekly_return" if stage in {"7d", "14d", "30d"} else "/",
         )
 
@@ -319,108 +320,149 @@ async def drain_inactivity_winback_pushes(
         if not has_state_table:
             return {"enabled": 1, "winback_sent": 0}
 
-        rows = await conn.fetch(
-            """
-            SELECT e.user_id, e.last_active_at, e.touched_subagents,
-                   e.winback_stage, e.last_winback_sent_at, e.last_pitched_subagent,
-                   p.nudges_and_unfinished_work_enabled, p.quiet_hours_enabled,
-                   p.quiet_hours_start, p.quiet_hours_end,
-                   p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
-                   ep.time_zone AS email_tz,
-                   (SELECT i.time_zone FROM user_push_installations i
-                     WHERE i.user_id = e.user_id AND i.time_zone IS NOT NULL
-                     ORDER BY i.updated_at DESC LIMIT 1) AS device_tz
-              FROM one_user_engagement_state e
-              INNER JOIN one_push_notification_preferences p ON p.user_id = e.user_id
-              LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = e.user_id
-             WHERE e.last_active_at IS NOT NULL
-               AND e.last_active_at <= $1::timestamptz - INTERVAL '24 hours'
-               AND p.proactive_opt_in_at IS NOT NULL
-               AND p.nudges_and_unfinished_work_enabled = TRUE
-               AND NOT EXISTS (
-                   SELECT 1 FROM account_deletion_tombstones t
-                    WHERE t.user_id_hash = 'sha256:' || encode(digest(e.user_id, 'sha256'), 'hex')
-               )
-               AND EXISTS (
-                   SELECT 1 FROM user_push_installations i WHERE i.user_id = e.user_id
-                   UNION ALL
-                   SELECT 1 FROM user_push_tokens u WHERE u.user_id = e.user_id
-               )
-             ORDER BY e.last_active_at ASC
-             LIMIT $2
-            """,
-            utc_now,
-            max(1, min(500, limit * 4)),
-        )
+        # Filter directly in SQL to due win-back stages and paginate by keyset cursor so
+        # already-reminded long-away accounts can never starve newly inactive 24h users.
+        page_size = max(100, min(500, limit * 4))
+        max_scanned = max(2000, limit * 40)
+        scanned = 0
+        cursor_last_active: datetime | None = None
+        cursor_user_id: str | None = None
 
-        for row in rows:
-            if len(claimed_jobs) >= limit:
+        while len(claimed_jobs) < limit and scanned < max_scanned:
+            rows = await conn.fetch(
+                """
+                SELECT e.user_id, e.last_active_at, e.touched_subagents,
+                       e.winback_stage, e.last_winback_sent_at, e.last_pitched_subagent,
+                       p.nudges_and_unfinished_work_enabled, p.quiet_hours_enabled,
+                       p.quiet_hours_start, p.quiet_hours_end,
+                       p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
+                       ep.time_zone AS email_tz,
+                       (SELECT i.time_zone FROM user_push_installations i
+                         WHERE i.user_id = e.user_id AND i.time_zone IS NOT NULL
+                         ORDER BY i.updated_at DESC LIMIT 1) AS device_tz
+                  FROM one_user_engagement_state e
+                  INNER JOIN one_push_notification_preferences p ON p.user_id = e.user_id
+                  LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = e.user_id
+                 WHERE e.last_active_at IS NOT NULL
+                   AND e.last_active_at <= $1::timestamptz - INTERVAL '24 hours'
+                   AND p.proactive_opt_in_at IS NOT NULL
+                   AND p.nudges_and_unfinished_work_enabled = TRUE
+                   AND (
+                       (COALESCE(e.winback_stage, 'active') = 'active'
+                        AND (e.last_winback_sent_at IS NULL OR e.last_winback_sent_at <= $1::timestamptz - INTERVAL '20 hours'))
+                       OR (e.winback_stage = '24h'
+                           AND e.last_active_at <= $1::timestamptz - INTERVAL '72 hours'
+                           AND (e.last_winback_sent_at IS NULL OR e.last_winback_sent_at <= $1::timestamptz - INTERVAL '44 hours'))
+                       OR (e.winback_stage = '72h'
+                           AND e.last_active_at <= $1::timestamptz - INTERVAL '7 days'
+                           AND (e.last_winback_sent_at IS NULL OR e.last_winback_sent_at <= $1::timestamptz - INTERVAL '72 hours'))
+                       OR (e.winback_stage = '7d'
+                           AND e.last_active_at <= $1::timestamptz - INTERVAL '14 days'
+                           AND (e.last_winback_sent_at IS NULL OR e.last_winback_sent_at <= $1::timestamptz - INTERVAL '144 hours'))
+                       OR (e.winback_stage = '14d'
+                           AND e.last_active_at <= $1::timestamptz - INTERVAL '30 days'
+                           AND (e.last_winback_sent_at IS NULL OR e.last_winback_sent_at <= $1::timestamptz - INTERVAL '336 hours'))
+                       OR (e.winback_stage = '30d'
+                           AND e.last_active_at <= $1::timestamptz - INTERVAL '30 days'
+                           AND (e.last_winback_sent_at IS NULL OR e.last_winback_sent_at <= $1::timestamptz - INTERVAL '30 days'))
+                   )
+                   AND (
+                       $3::timestamptz IS NULL
+                       OR (e.last_active_at, e.user_id) > ($3::timestamptz, $4::text)
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM account_deletion_tombstones t
+                        WHERE t.user_id_hash = 'sha256:' || encode(digest(e.user_id, 'sha256'), 'hex')
+                   )
+                   AND EXISTS (
+                       SELECT 1 FROM user_push_installations i WHERE i.user_id = e.user_id
+                       UNION ALL
+                       SELECT 1 FROM user_push_tokens u WHERE u.user_id = e.user_id
+                   )
+                 ORDER BY e.last_active_at ASC, e.user_id ASC
+                 LIMIT $2
+                """,
+                utc_now,
+                page_size,
+                cursor_last_active,
+                cursor_user_id,
+            )
+            if not rows:
                 break
-            user_id = str(row["user_id"])
-            due_stage = compute_due_winback_stage(
-                last_active_at=row["last_active_at"],
-                current_stage=str(row["winback_stage"] or "active"),
-                last_winback_sent_at=row["last_winback_sent_at"],
-                now=utc_now,
-            )
-            if due_stage is None:
-                continue
+            scanned += len(rows)
+            cursor_last_active = rows[-1]["last_active_at"]
+            cursor_user_id = str(rows[-1]["user_id"])
 
-            resolved_tz = resolve_user_timezone(
-                preferred_time_zone=row["pref_tz"],
-                preferred_source=row["time_zone_source"],
-                device_time_zone=row["device_tz"],
-                lifecycle_email_time_zone=row["email_tz"],
-            )
-            if is_within_quiet_hours(
-                resolved_tz=resolved_tz,
-                now=utc_now,
-                quiet_hours_enabled=bool(
-                    True if row["quiet_hours_enabled"] is None else row["quiet_hours_enabled"]
-                ),
-                quiet_hours_start=int(
-                    row["quiet_hours_start"] if row["quiet_hours_start"] is not None else 22
-                ),
-                quiet_hours_end=int(
-                    row["quiet_hours_end"] if row["quiet_hours_end"] is not None else 8
-                ),
-            ):
-                continue
+            for row in rows:
+                if len(claimed_jobs) >= limit:
+                    break
+                user_id = str(row["user_id"])
+                due_stage = compute_due_winback_stage(
+                    last_active_at=row["last_active_at"],
+                    current_stage=str(row["winback_stage"] or "active"),
+                    last_winback_sent_at=row["last_winback_sent_at"],
+                    now=utc_now,
+                )
+                if due_stage is None:
+                    continue
 
-            subagent_key, title, body, deep_link = select_winback_pitch(
-                stage=due_stage,
-                touched_subagents=set(row["touched_subagents"] or []),
-                muted_subagents=set(row["muted_subagents"] or []),
-                last_pitched_subagent=row["last_pitched_subagent"],
-            )
-            trigger_key = f"winback.{due_stage}"
-            discriminator = (
-                f"{due_stage}:{utc_now.date().isoformat()[:7]}"
-                if due_stage == "30d"
-                else f"{due_stage}:{row['last_active_at'].date().isoformat()}"
-            )
-            dedup_key = build_proactive_dedup_key(user_id, trigger_key, discriminator)
+                resolved_tz = resolve_user_timezone(
+                    preferred_time_zone=row["pref_tz"],
+                    preferred_source=row["time_zone_source"],
+                    device_time_zone=row["device_tz"],
+                    lifecycle_email_time_zone=row["email_tz"],
+                )
+                if is_within_quiet_hours(
+                    resolved_tz=resolved_tz,
+                    now=utc_now,
+                    quiet_hours_enabled=bool(
+                        True if row["quiet_hours_enabled"] is None else row["quiet_hours_enabled"]
+                    ),
+                    quiet_hours_start=int(
+                        row["quiet_hours_start"] if row["quiet_hours_start"] is not None else 22
+                    ),
+                    quiet_hours_end=int(
+                        row["quiet_hours_end"] if row["quiet_hours_end"] is not None else 8
+                    ),
+                ):
+                    continue
 
-            job = await _claim_proactive_push_outbox(
-                conn,
-                user_id=user_id,
-                subagent_key=subagent_key,
-                trigger_key=trigger_key,
-                tier="P4",
-                priority="normal",
-                dedup_key=dedup_key,
-                deep_link=deep_link,
-                title=title,
-                body=body,
-                daypart_slot=None,
-                now=utc_now,
-                kind="winback",
-                ttl_hours=48,
-                use_collapse_tag=True,
-                winback_stage=due_stage,
-            )
-            if job is not None:
-                claimed_jobs.append(job)
+                subagent_key, title, body, deep_link = select_winback_pitch(
+                    stage=due_stage,
+                    touched_subagents=set(row["touched_subagents"] or []),
+                    muted_subagents=set(row["muted_subagents"] or []),
+                    last_pitched_subagent=row["last_pitched_subagent"],
+                )
+                trigger_key = f"winback.{due_stage}"
+                discriminator = (
+                    f"{due_stage}:{utc_now.date().isoformat()[:7]}"
+                    if due_stage == "30d"
+                    else f"{due_stage}:{row['last_active_at'].date().isoformat()}"
+                )
+                dedup_key = build_proactive_dedup_key(user_id, trigger_key, discriminator)
+
+                job = await _claim_proactive_push_outbox(
+                    conn,
+                    user_id=user_id,
+                    subagent_key=subagent_key,
+                    trigger_key=trigger_key,
+                    tier="P4",
+                    priority="normal",
+                    dedup_key=dedup_key,
+                    deep_link=deep_link,
+                    title=title,
+                    body=body,
+                    daypart_slot=None,
+                    now=utc_now,
+                    kind="winback",
+                    ttl_hours=48,
+                    use_collapse_tag=True,
+                    winback_stage=due_stage,
+                )
+                if job is not None:
+                    claimed_jobs.append(job)
+            if len(rows) < page_size:
+                break
 
     if not claimed_jobs:
         return {"enabled": 1, "winback_sent": 0}

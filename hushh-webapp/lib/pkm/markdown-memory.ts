@@ -641,10 +641,19 @@ export async function loadMarkdownMemory(params: {
   const existing = peekMarkdownMemory(params.userId);
   const queue = syncQueues.get(params.userId);
   if (existing && (!params.forceRefresh || queue?.running || queue?.jobs.length)) return existing;
-  const loadKey = `${params.userId}:${snapshotVaultSessionEpoch()}:${params.forceRefresh === true}`;
-  const pending = loads.get(loadKey);
+  const epoch = snapshotVaultSessionEpoch();
+  const generation = snapshotMarkdownMemoryGeneration();
+  const key = `${params.userId}:${epoch}`;
+  const loadKey = `${key}:${params.forceRefresh === true}`;
+  const pending = loads.get(`${key}:true`) ?? loads.get(loadKey);
   if (pending) return pending;
-  const loading = readMarkdownMemory(params).finally(() => { if (loads.get(loadKey) === loading) loads.delete(loadKey); });
+  // A stale-first read must not race the forced read and look like a newer local write.
+  const warming = loads.get(`${key}:false`);
+  const read = warming ? warming.catch(() => null).then(() => {
+    if (!isVaultSessionEpochCurrent(epoch) || !isMarkdownMemoryGenerationCurrent(generation)) return null;
+    return readMarkdownMemory(params);
+  }) : readMarkdownMemory(params);
+  const loading = read.finally(() => { if (loads.get(loadKey) === loading) loads.delete(loadKey); });
   loads.set(loadKey, loading);
   return loading;
 }

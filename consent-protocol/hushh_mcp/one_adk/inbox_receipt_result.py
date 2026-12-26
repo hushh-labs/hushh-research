@@ -222,3 +222,27 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
         omitted = any(p or r or c for p, r, c in remaining.values())
         _require(value["truncated"] == omitted)
     return value
+
+
+def left_out(results: list[dict]) -> str:
+    """What a shortened result leaves out, so the rows One lists always add up to the total."""
+    lines = []
+    for item in results:
+        value = item.get("result")
+        if not isinstance(value, dict) or value.get("truncated") is not True:
+            continue
+        lines.append(f"The {item['operation']} result is shortened: say so, and never say none.")
+        if value.get("schema") != SCHEMA or item["operation"] == "list_recent_receipts":
+            continue
+        for total in value.get("currency_totals") or ():
+            currency, paid, refund, count = _total(total)
+            for row in value["results"]:
+                if row["currency"] == currency:
+                    _, p, r, c = _total(row, " merchant")
+                    paid, refund, count = paid - p, refund - r, count - c
+            if count:
+                lines.append(
+                    f"After its {currency} rows add this one: Everything else, {currency} {paid} "
+                    f"paid, {refund} refunded, {count} receipts."
+                )
+    return "".join(f"{line}\n" for line in lines)

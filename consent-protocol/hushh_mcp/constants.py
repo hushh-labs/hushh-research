@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from enum import Enum
 from typing import Mapping, Optional
 
@@ -259,7 +260,7 @@ class ConsentScope(str, Enum):
     def check_access(
         cls,
         requested_scope: str,
-        granted_scopes: list[str],
+        granted_scopes: Sequence[str],
     ) -> bool:
         """
         Check if a requested scope is covered by granted scopes.

@@ -134,7 +134,7 @@ describe("CircleMessagesPane saved selection", () => {
     mocks.listCircles.mockResolvedValue([circle("room")]);
     render(<CircleMessagesPane active initialCircleId="room" />);
     await screen.findByTestId("circle-chat");
-    fireEvent.click(screen.getByRole("button", { name: "Circle details", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Open room circle details", exact: true }));
     const dialog = await screen.findByRole("dialog", { name: "Circle members" });
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add description" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Circle description" }), { target: { value: "  Plans for next week  " } });
@@ -168,7 +168,7 @@ describe("CircleMessagesPane saved selection", () => {
     mocks.update.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     render(<CircleMessagesPane active initialCircleId="room" />);
     await screen.findByTestId("circle-chat");
-    fireEvent.click(screen.getByRole("button", { name: "Circle details", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Open room circle details", exact: true }));
     const dialog = await screen.findByRole("dialog", { name: "Circle members" });
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add description" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Circle description" }), { target: { value: "Retired draft" } });
@@ -480,7 +480,7 @@ describe("CircleMessagesPane saved selection", () => {
     mocks.listCircles.mockResolvedValue([circle("room")]);
     render(<CircleMessagesPane active initialCircleId="room" />);
     await screen.findByTestId("circle-chat");
-    fireEvent.click(screen.getByRole("button", { name: "Circle details", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Open room circle details", exact: true }));
     await screen.findByRole("dialog", { name: "Circle members" });
     await waitFor(() => expect(mocks.overview).toHaveBeenCalledOnce());
     await waitFor(() => expect(mocks.members).toHaveBeenCalledOnce());
@@ -529,7 +529,7 @@ describe("CircleMessagesPane saved selection", () => {
     mocks.listCircles.mockResolvedValue([circle("room")]);
     const view = render(<CircleMessagesPane active initialCircleId={kind === "members" ? "room" : null} />);
     await screen.findByRole("button", { name: "room 2 members" });
-    fireEvent.click(screen.getByRole("button", { name: kind === "members" ? "Circle details" : "Create circle", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: kind === "members" ? "Open room circle details" : "Create circle", exact: true }));
     await screen.findByRole("dialog", { name: kind === "members" ? "Circle members" : "Create circle", exact: true });
     view.rerender(<CircleMessagesPane active={false} />);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -627,6 +627,107 @@ it("retains the selected Circle across lane changes without restarting its chat"
   expect(await screen.findByTestId("circle-chat")).toHaveTextContent("room");
   expect(mocks.startChat).toHaveBeenCalledOnce();
   expect(mocks.stopChat).not.toHaveBeenCalled();
+});
+
+it("filters Circles by unread messages and removes the duplicate header Circle details icon", async () => {
+  mocks.listCircles.mockResolvedValue([circle("room"), circle("family")]);
+  mocks.inbox.mockResolvedValue({
+    items: [
+      { circleId: "room", unreadCount: 2, latest: { id: "m1", createdAt: "2026-12-24T10:00:00Z", deletedForEveryoneAt: null } },
+      { circleId: "family", unreadCount: 0, latest: { id: "m2", createdAt: "2026-12-24T09:00:00Z", deletedForEveryoneAt: null } },
+    ],
+  });
+  render(<CircleMessagesPane active initialCircleId="room" />);
+  await screen.findByTestId("circle-chat");
+  expect(screen.queryByRole("button", { name: "Circle details", exact: true })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open room circle details", exact: true })).toBeInTheDocument();
+
+  const filterGroup = screen.getByRole("group", { name: "Filter Circles chats" });
+  const allBtn = within(filterGroup).getByRole("button", { name: "All" });
+  const unreadBtn = within(filterGroup).getByRole("button", { name: "Unread" });
+  expect(allBtn).toHaveAttribute("aria-pressed", "true");
+  expect(unreadBtn).toHaveAttribute("aria-pressed", "false");
+
+  const sidebar = within(screen.getByRole("complementary", { name: "Circles" }));
+  fireEvent.click(unreadBtn);
+  expect(unreadBtn).toHaveAttribute("aria-pressed", "true");
+  expect(sidebar.getByRole("button", { name: /room/i })).toBeInTheDocument();
+  expect(sidebar.queryByRole("button", { name: /family/i })).not.toBeInTheDocument();
+
+  fireEvent.click(allBtn);
+  expect(sidebar.getByRole("button", { name: /family/i })).toBeInTheDocument();
+});
+
+it("shows No unread circles empty state and recovers via Show all circles", async () => {
+  mocks.listCircles.mockResolvedValue([circle("room")]);
+  mocks.inbox.mockResolvedValue({ items: [] });
+  render(<CircleMessagesPane active />);
+  await screen.findByRole("button", { name: "room 2 members" });
+  const filterGroup = screen.getByRole("group", { name: "Filter Circles chats" });
+  fireEvent.click(within(filterGroup).getByRole("button", { name: "Unread" }));
+  expect(screen.getByText("No unread circles")).toBeInTheDocument();
+  expect(screen.getByText("You're all caught up.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Show all circles" }));
+  expect(screen.getByRole("button", { name: "room 2 members" })).toBeInTheDocument();
+});
+
+it("shows an unavailable alert instead of No unread circles when inbox projection fails", async () => {
+  mocks.listCircles.mockResolvedValue([circle("room")]);
+  mocks.inbox.mockRejectedValueOnce(new Error("inbox down")).mockResolvedValueOnce({
+    items: [{ circleId: "room", unreadCount: 1, latest: { id: "m1", createdAt: "2026-12-24T10:00:00Z", deletedForEveryoneAt: null } }],
+  });
+  render(<CircleMessagesPane active />);
+  await screen.findByRole("button", { name: "room 2 members" });
+  const filterGroup = screen.getByRole("group", { name: "Filter Circles chats" });
+  fireEvent.click(within(filterGroup).getByRole("button", { name: "Unread" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Unread circles are unavailable.");
+  expect(screen.queryByText("No unread circles")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(within(screen.getByRole("complementary", { name: "Circles" })).getByRole("button", { name: /room/i })).toBeInTheDocument();
+});
+
+it("excludes archived unread circles from Unread search, offers Show all circles, and resets filter on auth switch", async () => {
+  window.localStorage.setItem(
+    "one.messages.circle-row-prefs.v1:viewer",
+    JSON.stringify({ pinnedIds: [], archivedIds: ["secret-archived"] }),
+  );
+  mocks.listCircles.mockResolvedValue([circle("room"), circle("secret-archived")]);
+  mocks.inbox.mockResolvedValue({
+    items: [
+      { circleId: "room", unreadCount: 0, latest: { id: "m1", createdAt: "2026-12-24T10:00:00Z", deletedForEveryoneAt: null } },
+      { circleId: "secret-archived", unreadCount: 3, latest: { id: "m2", createdAt: "2026-12-24T10:05:00Z", deletedForEveryoneAt: null } },
+    ],
+  });
+  render(<CircleMessagesPane active />);
+  await screen.findByRole("button", { name: /room/i });
+  const filterGroup = screen.getByRole("group", { name: "Filter Circles chats" });
+  fireEvent.click(within(filterGroup).getByRole("button", { name: "Unread" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search circles" }), { target: { value: "secret" } });
+  expect(screen.queryByRole("button", { name: /secret-archived/i })).not.toBeInTheDocument();
+  expect(screen.getByText("No matching circles")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show all circles" })).toBeInTheDocument();
+  act(() => publishValidatedAuthSessionOwner("another-owner"));
+  expect(within(filterGroup).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(filterGroup).getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it("filters Favorites without adding a star badge to circle rows", async () => {
+  window.localStorage.setItem(
+    "one.messages.circle-row-prefs.v1:viewer",
+    JSON.stringify({ pinnedIds: [], archivedIds: [], favoriteIds: ["room"] }),
+  );
+  mocks.listCircles.mockResolvedValue([circle("room"), circle("family")]);
+  render(<CircleMessagesPane active />);
+  await screen.findByRole("button", { name: "room 2 members" });
+  const sidebar = within(screen.getByRole("complementary", { name: "Circles" }));
+  const filterGroup = screen.getByRole("group", { name: "Filter Circles chats" });
+  const favoritesBtn = within(filterGroup).getByRole("button", { name: "Favorites" });
+  fireEvent.click(favoritesBtn);
+  expect(favoritesBtn).toHaveAttribute("aria-pressed", "true");
+  expect(sidebar.getByRole("button", { name: "room 2 members" })).toBeInTheDocument();
+  expect(sidebar.queryByRole("button", { name: "family 2 members" })).not.toBeInTheDocument();
+  expect(sidebar.queryByLabelText(/favorite|starred/i)).not.toBeInTheDocument();
 });
 
 });

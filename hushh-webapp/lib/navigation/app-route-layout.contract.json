@@ -2171,6 +2171,38 @@
             "mode": "push",
             "transitionMode": "full"
           }
+        },
+        {
+          "href": "/one/pkm?tab=files",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/pkm?tab=vault",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/pkm?tab=sharing",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/pkm?detail=sharing",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         }
       ],
       "kind": "parent"
@@ -7102,7 +7134,7 @@
         {
           "href": "/one/profile/access/connection",
           "expected": {
-            "href": "/one/profile/access",
+            "href": "/one/pkm?tab=sharing",
             "mode": "push",
             "transitionMode": "full"
           }

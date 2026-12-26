@@ -199,6 +199,7 @@ def _read_directory(owner: str, name: str, chat: str = "") -> _Directory:
 
     With ``chat`` the hub also returns what a profile card needs for that chat.
     """
+    from hushh_mcp.services.connect_person_ref import card_read
     from hushh_mcp.services.pod_command_reads import MetadataCommandReadOptions
     from hushh_mcp.services.pod_information_discovery import private_information_discovery
 
@@ -206,7 +207,7 @@ def _read_directory(owner: str, name: str, chat: str = "") -> _Directory:
     if discovery is None:
         return _Directory("not_checked")
     options = MetadataCommandReadOptions(
-        kind="directory", query=name, reference=chat, limit=_DIRECTORY_PAGE
+        kind="directory", query=name, reference=card_read(chat), limit=_DIRECTORY_PAGE
     )
     result = discovery.client.read("command", owner, command=options.model_dump(mode="json"))
     page = result["projection"]
@@ -564,8 +565,9 @@ def owner_named(context: Any, names: list[str]) -> list[str]:
 
 # How every people question reads, whatever the surface. Facts stay in the tool result.
 PLAIN_REPLY = (
-    "Write one short, warm reply in everyday words, easy to scan. End with exactly what to type "
-    "or tap next. Take a short answer such as a number, 'the second one' or 'skip them and book' "
+    "Write one short, warm reply in everyday words, easy to scan. End with exactly what to "
+    "answer next. Give an option the number it carries and no other, in that order, and call it by "
+    "that number everywhere. Take a short answer such as a number, 'the second one' or 'skip them and book' "
     "as final and act on it at once. Never ask again about anything already settled, also not "
     "after a new time. Never say someone is not on Hussh: people choose who can find them, so say "
     "you couldn't find them in the places in searched, by name ('your connections', 'people I can "

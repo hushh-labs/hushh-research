@@ -41,6 +41,8 @@ from hushh_mcp.services.pod_owner_cloud import (
 
 WorkspaceDomain = Literal["calendar", "gmail", "drive", "contacts"]
 STATE_CONNECTED_WORKSPACE_PROVIDERS = "temp:hussh:connected_workspace_providers"
+# Apps this turn checked and found not connected. One that could not be checked is in neither list.
+STATE_MISSING_WORKSPACE_PROVIDERS = "temp:hussh:missing_workspace_providers"
 _LIVE_SURFACES = frozenset({"typed_chat", "scheduled_task"})
 
 
@@ -85,30 +87,34 @@ def _is_verified_live_pod_turn(state: Any) -> bool:
     return consent_ref.startswith("one_secret_ref:")
 
 
-async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool:
-    """Zero-socket in-memory check first, with TTL-cached hub bridge on live Sandbox turns."""
+async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool | None:
+    """Zero-socket in-memory check first, with TTL-cached hub bridge on live Sandbox turns.
+
+    None means it could not be checked, or cannot be connected here at all. Its tools stay
+    away, as for False, but nobody is told to connect it.
+    """
     from hushh_mcp.services import pod_connector_credentials as credentials
 
     if provider == "contacts" and not owner_cloud_agent():
-        return False
+        return None
 
     try:
         states = credentials.connector_states()
     except Exception:  # noqa: BLE001 - fail closed when credential log is unreadable
-        return False
+        return None
     if states is None:
         try:
             loaded = await credentials.ensure_loaded()
         except Exception:  # noqa: BLE001
             loaded = False
         if not loaded:
-            return False
+            return None
         try:
             states = credentials.connector_states()
         except Exception:  # noqa: BLE001
-            return False
+            return None
         if states is None:
-            return False
+            return None
     if states.get(provider) == credentials.STATUS_CONNECTED:
         return True
     try:
@@ -118,19 +124,21 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
         ):
             return True
     except Exception:  # noqa: BLE001
-        return False
+        return None
 
-    if not hosted_ace_runtime() or owner_cloud_agent() or not _is_verified_live_pod_turn(state):
+    if not hosted_ace_runtime() or owner_cloud_agent():
         return False
+    if not _is_verified_live_pod_turn(state):
+        return None
 
     from hushh_mcp.services.pod_hub_client import hub_base_url
 
     if not hub_base_url():
-        return False
+        return None
     try:
         bridged = await asyncio.to_thread(credentials.active_connector_credential, provider)
     except Exception:  # noqa: BLE001 - fail closed to avoid leaking unreachable schemas
-        return False
+        return None
     return bool(bridged is not None and bridged.status == credentials.STATUS_CONNECTED)
 
 
@@ -138,15 +146,15 @@ _WORKSPACE_DOMAINS: tuple[WorkspaceDomain, ...] = ("calendar", "gmail", "drive",
 
 
 # This turn's connection check, started when the turn began (see below).
-_PREFETCHED_PROVIDERS: ContextVar[asyncio.Task[list[str]] | None] = ContextVar(
+_PREFETCHED_PROVIDERS: ContextVar[asyncio.Task[dict[str, bool | None]] | None] = ContextVar(
     "hussh_prefetched_workspace_providers", default=None
 )
 
 
-async def _connected_workspace_providers(state: Any) -> list[str]:
-    """Which Workspace apps this owner has connected, checked now."""
+async def _workspace_accounts(state: Any) -> dict[str, bool | None]:
+    """Whether each Workspace app is connected, checked now. None could not be checked."""
     if not personal_sandbox_workspace_runtime():
-        return []
+        return {}
     enabled = [
         domain
         for domain in _WORKSPACE_DOMAINS
@@ -156,7 +164,7 @@ async def _connected_workspace_providers(state: Any) -> list[str]:
     connected = await asyncio.gather(
         *(_pod_provider_connected(domain, state) for domain in enabled)
     )
-    return [domain for domain, is_connected in zip(enabled, connected, strict=True) if is_connected]
+    return dict(zip(enabled, connected, strict=True))
 
 
 @contextmanager
@@ -173,7 +181,7 @@ def prefetch_pod_workspace_providers(turn_state: Mapping[str, Any]) -> Iterator[
     if not pod_mode() or turn_state.get(STATE_CONNECTED_WORKSPACE_PROVIDERS) is not None:
         yield
         return
-    task = asyncio.get_running_loop().create_task(_connected_workspace_providers(dict(turn_state)))
+    task = asyncio.get_running_loop().create_task(_workspace_accounts(dict(turn_state)))
     token = _PREFETCHED_PROVIDERS.set(task)
     try:
         yield
@@ -185,14 +193,14 @@ def prefetch_pod_workspace_providers(turn_state: Mapping[str, Any]) -> Iterator[
             task.exception()  # retrieved: a failed prefetch is not an unhandled error
 
 
-async def _settled_providers(state: Any) -> list[str]:
+async def _settled_accounts(state: Any) -> dict[str, bool | None]:
     prefetched = _PREFETCHED_PROVIDERS.get()
     if prefetched is not None:
         try:
             return await asyncio.shield(prefetched)
         except Exception:  # noqa: BLE001 - check again inline, as before the prefetch
             pass
-    return await _connected_workspace_providers(state)
+    return await _workspace_accounts(state)
 
 
 async def settle_pod_workspace_providers(callback_context: Any) -> None:
@@ -216,10 +224,13 @@ async def settle_pod_workspace_providers(callback_context: Any) -> None:
 
     started_at = time.perf_counter()
     try:
-        providers = await _settled_providers(state)
+        accounts = await _settled_accounts(state)
     finally:
         record_workspace_settle((time.perf_counter() - started_at) * 1000)
-    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = providers
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = [name for name, on in accounts.items() if on]
+    state[STATE_MISSING_WORKSPACE_PROVIDERS] = [
+        name for name, on in accounts.items() if on is False
+    ]
 
 
 class WorkspaceDomainToolset(BaseToolset):
@@ -353,6 +364,7 @@ __all__ = [
     "DriveToolset",
     "GmailToolset",
     "STATE_CONNECTED_WORKSPACE_PROVIDERS",
+    "STATE_MISSING_WORKSPACE_PROVIDERS",
     "settle_pod_workspace_providers",
     "WorkspaceDomain",
     "WorkspaceDomainToolset",

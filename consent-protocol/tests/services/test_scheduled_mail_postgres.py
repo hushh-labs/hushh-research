@@ -42,13 +42,19 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
+import asyncpg
 import httpx
 import pytest
 
 from db import db_client
 from hushh_mcp.services import gmail_delivery_service, gmail_drafts_service
 from hushh_mcp.services.account_service import AccountService
-from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError, GmailDeliveryService
+from hushh_mcp.services.gmail_delivery_service import (
+    GmailDeliveryError,
+    GmailDeliveryService,
+    get_owner_send_action,
+    reconcile_owner_send_action,
+)
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.gmail_scheduled_drain import drain_scheduled_mail
 
@@ -622,6 +628,84 @@ async def test_schedule_send_replay_is_idempotent_and_concurrent_calls_store_one
     )
 
 
+async def test_one_attempt_never_stores_a_second_schedule(ledger):
+    service, attempt = _service(), str(uuid4())
+
+    async def ask(hours: int) -> dict[str, Any]:
+        return await service.schedule_send(
+            user_id=OWNER,
+            payload=_payload(),
+            send_at=_send_at(hours=hours),
+            recipient_display=NAME,
+            action_id=attempt,
+        )
+
+    assert (await ask(3))["action_id"] == attempt
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await ask(6)
+    assert await ledger.fetchval("SELECT COUNT(*) FROM gmail_owner_send_actions") == 1
+
+
+async def test_a_second_device_finds_the_schedule_the_first_one_stored(ledger):
+    service, send_at = _service(), _send_at()
+    one, two, three = (str(uuid4()) for _ in range(3))
+
+    async def ask(attempt: str) -> dict[str, Any]:
+        return await service.schedule_send(
+            user_id=OWNER,
+            payload=_payload(),
+            send_at=send_at,
+            recipient_display=NAME,
+            action_id=attempt,
+        )
+
+    async def find(attempt: str, user_id: str = OWNER) -> tuple[str, str] | None:
+        found = [
+            await get_owner_send_action(user_id=user_id, action_id=attempt),
+            await reconcile_owner_send_action(user_id=user_id, action_id=attempt),
+        ]
+        assert found[0] == found[1]
+        return found[0] and (found[0]["action_id"], found[0]["state"])
+
+    assert (await ask(one))["created"]
+    for attempt in (two, two, three):
+        again = await ask(attempt)
+        assert (again["created"], again["action_id"]) == (False, one)
+    # The answers were lost. Each asks by its own ID, right away or much later.
+    for attempt in (one, two, three):
+        assert await find(attempt) == (one, "scheduled")
+        assert await find(attempt, OTHER) is None
+    assert [row["action_id"] for row in await service.list_scheduled_sends(user_id=OWNER)] == [one]
+
+    assert (await service.cancel_scheduled_send(user_id=OWNER, action_id=one))["cancelled"]
+    assert await find(two) == (one, "cancelled")
+    # Only now may the same email be scheduled again.
+    four = str(uuid4())
+    assert (await ask(four))["created"] and await find(four) == (four, "scheduled")
+
+
+async def test_two_devices_at_once_both_find_the_one_schedule(ledger):
+    service, send_at = _service(), _send_at()
+    attempts = [str(uuid4()) for _ in range(6)]
+    results = await _together(
+        ledger,
+        [
+            service.schedule_send(
+                user_id=OWNER,
+                payload=_payload(),
+                send_at=send_at,
+                recipient_display=NAME,
+                action_id=attempt,
+            )
+            for attempt in attempts
+        ],
+    )
+    (stored,) = {result["action_id"] for result in results}
+    for attempt in attempts:
+        found = await get_owner_send_action(user_id=OWNER, action_id=attempt)
+        assert found and (found["action_id"], found["state"]) == (stored, "scheduled")
+
+
 async def test_cancel_flips_once_drops_the_payload_and_frees_the_key(ledger):
     service = _service()
     send_at = _send_at()
@@ -814,6 +898,20 @@ async def test_owner_status_reconciles_only_stale_immediate_sending_without_repl
         await gmail_delivery_service.reconcile_owner_send_action(user_id=OWNER, action_id=scheduled)
     )["state"] == "sending"
     assert len(gmail_http.posts) == 0
+
+
+@pytest.mark.parametrize(
+    ("send_at", "expires_at", "state"),
+    [
+        (None, "NOW() - INTERVAL '1 minute'", "expired"),
+        (None, "NOW() + INTERVAL '5 minutes'", "prepared"),
+        ("NOW()", "NOW() - INTERVAL '1 minute'", "prepared"),
+    ],
+)
+async def test_status_says_a_confirmation_expired(ledger, send_at, expires_at, state):
+    action = await _insert(ledger, state="prepared", send_at=send_at, expires_at=expires_at)
+    row = await gmail_delivery_service.reconcile_owner_send_action(user_id=OWNER, action_id=action)
+    assert row["state"] == state
 
 
 async def test_drain_never_claims_terminal_or_in_flight_scheduled_rows(ledger, gmail_http):

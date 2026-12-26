@@ -68,6 +68,8 @@ async function renderReady(
   > = {},
 ) {
   const result = renderFlow({ activeScreen: "ready", ...overrides });
+  expect(result.props.onPrepareOnboardingCircleInvite).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Get circle code" }));
   await waitFor(() =>
     expect(
       screen.getByTestId("one-location-onboarding-invite-code"),
@@ -94,11 +96,10 @@ describe("OneLocationOnboardingFlow introduction", () => {
   it.each(["/one/location", "/one/setup/location"])("unwinds Ready to Features before exiting %s", async (routeId) => {
     const props = createProps({ nativeTest: { ...createProps().nativeTest, routeId } });
     function ControlledFlow() {
-      const [activeScreen, setScreen] = useState<"features" | "ready">("features");
+      const [activeScreen, setScreen] = useState<"features" | "ready">("ready");
       return <OneLocationOnboardingFlow {...props} activeScreen={activeScreen} onScreenChange={setScreen} />;
     }
     const { unmount } = render(<ControlledFlow />);
-    fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
     expect(screen.getByTestId("one-location-onboarding-ready")).toBeTruthy();
     expect(screen.queryByLabelText("One Location setup progress")).toBeNull();
     act(() => { expect(unwindBackLayer(routeId)).toBe(true); });
@@ -127,13 +128,15 @@ describe("OneLocationOnboardingFlow introduction", () => {
     }
 
     it.each([false, "rejects"] as const)(
-      "requests location on entry and offers a retry after failure (%s)",
+      "requests location on a tap and offers a retry after failure (%s)",
       async (outcome) => {
         const onPrepareLocation =
           outcome === "rejects"
             ? vi.fn().mockRejectedValue(new Error("denied"))
             : vi.fn().mockResolvedValue(outcome);
-        render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
+        const props = createProps({ onPrepareLocation });
+        render(<ControlledFlow {...props} />);
+        fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
         await screen.findByText(/Couldn't find your location/);
         expect(onPrepareLocation).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
@@ -141,7 +144,8 @@ describe("OneLocationOnboardingFlow introduction", () => {
         await screen.findByText(/Couldn't find your location/);
         expect(screen.queryByTestId("one-location-onboarding-ready")).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
-        expect(screen.getByTestId("one-location-onboarding-ready")).toBeTruthy();
+        await waitFor(() => expect(props.onSkip).toHaveBeenCalledTimes(1));
+        expect(screen.queryByTestId("one-location-onboarding-ready")).toBeNull();
         expect(screen.queryByTestId("one-location-onboarding-place")).toBeNull();
       },
     );
@@ -151,27 +155,28 @@ describe("OneLocationOnboardingFlow introduction", () => {
       const onPrepareLocation = vi.fn().mockRejectedValue(deniedError);
       render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
 
-      await screen.findByText(/Couldn't find your location/);
-      expect(onPrepareLocation).toHaveBeenCalledWith("entry");
-      // Background non-gesture mount probe must not dump the blocked-browser card before the user taps.
       expect(screen.queryByTestId("location-permission-recovery")).toBeNull();
-
-      // User taps Retry location capture (real gesture) and browser still returns PERMISSION_DENIED.
-      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
-      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(2, "retry"));
+      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(1, "retry"));
       expect(await screen.findByTestId("location-permission-recovery")).toBeInTheDocument();
       // Onboarding already provides the primary Retry location capture button, so no duplicate Check again CTA.
       expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+
+      // Tapping Retry location capture again while still blocked surfaces explicit inline feedback.
+      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(2, "retry"));
+      expect(await screen.findByTestId("location-permission-recovery-status")).toHaveTextContent(
+        /still blocked/i,
+      );
     });
 
-    it("recaptures with an existing point and saves a manually entered address when the map is offline", async () => {
+    it("retries an explicit capture and saves a manually entered address when the map is offline", async () => {
       const onSave = vi.fn().mockResolvedValue(true);
       const capture = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-      const initial = { latitude: 19, longitude: 72 };
       const recaptured = { latitude: 20, longitude: 73 };
       const onPick = vi.fn();
       function OfflineSetup() {
-        const [point, setPoint] = useState(initial);
+        const [point, setPoint] = useState<typeof recaptured | null>(null);
         return <ControlledFlow {...createProps({
           place: { mapInitial: point, address: null, onPickExactLocation: onPick, onSave },
           onPrepareLocation: async (reason) => {
@@ -182,9 +187,10 @@ describe("OneLocationOnboardingFlow introduction", () => {
         })} />;
       }
       render(<OfflineSetup />);
+      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       await screen.findByText(/Couldn't find your location/);
-      expect(capture).toHaveBeenNthCalledWith(1, "entry");
-      expect(screen.getByRole("button", { name: "Save & continue" })).toBeDisabled();
+      expect(capture).toHaveBeenNthCalledWith(1, "retry");
+      expect(screen.queryByRole("button", { name: "Save & continue" })).toBeNull();
       fireEvent.click(await screen.findByRole("button", { name: "Retry location capture" }));
       await waitFor(() => expect(capture).toHaveBeenNthCalledWith(2, "retry"));
       await screen.findByText(/Map preview unavailable/);
@@ -209,6 +215,7 @@ describe("OneLocationOnboardingFlow introduction", () => {
           {...createProps({ onPrepareLocation })}
         />,
       );
+      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       expect(await screen.findByRole("button", { name: /Finding location/ })).toBeDisabled();
       expect(onPrepareLocation).toHaveBeenCalledTimes(1);
       expect(screen.getByRole("button", { name: "Set up later" })).toBeDisabled();
@@ -219,9 +226,7 @@ describe("OneLocationOnboardingFlow introduction", () => {
       expect(screen.getByTestId("one-location-onboarding-features")).toBeTruthy();
       await act(async () => resolveLocation(true));
       expect(screen.queryByTestId("one-location-onboarding-ready")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
-      expect(screen.getByTestId("one-location-onboarding-ready")).toBeTruthy();
-      act(() => { expect(unwindBackLayer(routeId)).toBe(true); });
+      expect(screen.getByRole("button", { name: "Set up later" })).toBeEnabled();
       expect(onPrepareLocation).toHaveBeenCalledTimes(1);
     });
 
@@ -230,6 +235,9 @@ describe("OneLocationOnboardingFlow introduction", () => {
       const props = createProps();
       const view = render(<ControlledFlow {...props} />);
       view.rerender(<ControlledFlow {...props} onPrepareLocation={onPrepareLocation} />);
+      await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
+      expect(onPrepareLocation).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       await waitFor(() => expect(onPrepareLocation).toHaveBeenCalledTimes(1));
       view.unmount();
       render(<ControlledFlow {...props} onPrepareLocation={onPrepareLocation} savedPlace />);
@@ -237,18 +245,23 @@ describe("OneLocationOnboardingFlow introduction", () => {
       expect(onPrepareLocation).toHaveBeenCalledTimes(1);
     });
 
-    it("starts one request after Strict Mode mount cleanup", async () => {
+    it("leaves Strict Mode mounts passive until the owner requests a fix", async () => {
       const onPrepareLocation = vi.fn().mockResolvedValue(true);
       render(<StrictMode><ControlledFlow {...createProps({ onPrepareLocation })} /></StrictMode>);
+      await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
+      expect(onPrepareLocation).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
       await waitFor(() => expect(onPrepareLocation).toHaveBeenCalledTimes(1));
     });
   });
 
-  it("defers the place without skipping the capability or leaving onboarding", () => {
+  it("defers the first screen without preparing an invite or finishing", async () => {
     const { props } = renderFlow();
     fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
-    expect(props.onSkip).not.toHaveBeenCalled();
-    expect(screen.getByTestId("one-location-onboarding-ready")).toBeTruthy();
+    await waitFor(() => expect(props.onSkip).toHaveBeenCalledTimes(1));
+    expect(props.onComplete).not.toHaveBeenCalled();
+    expect(props.onPrepareOnboardingCircleInvite).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("one-location-onboarding-ready")).toBeNull();
     expect(props.onBack).not.toHaveBeenCalled();
   });
 
@@ -368,7 +381,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
     expect(
       screen.getByText(/exact verified phone match connect automatically/),
     ).toBeTruthy();
-    expect(screen.getByText(/circle code above/)).toBeTruthy();
+    expect(screen.getByText(/circle code to invite anyone/)).toBeTruthy();
   });
 
   it("offers the Google account chooser after an empty Google read", async () => {
@@ -659,6 +672,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
         .mockRejectedValue(new Error("offline")),
     });
 
+    fireEvent.click(screen.getByRole("button", { name: "Get circle code" }));
     expect(
       await screen.findByRole("button", { name: "Try again" }),
     ).toBeTruthy();

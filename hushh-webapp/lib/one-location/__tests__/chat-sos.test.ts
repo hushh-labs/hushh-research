@@ -13,7 +13,7 @@ const { service, location } = vi.hoisted(() => ({
     createGrant: vi.fn(),
     storeEnvelope: vi.fn(),
     sendSosEmails: vi.fn(),
-    revokeGrant: vi.fn(),
+    stopEmergencySos: vi.fn(),
   },
   location: { generation: 0, recentFix: null as null | { latitude: number; longitude: number; accuracyM: number | null; capturedAt: string; sourcePlatform: "web" } },
 }));
@@ -117,7 +117,7 @@ it("allows Stop during email fallback and preserves the primary receipt if email
   })));
 
   service.getState.mockResolvedValue({ ownerGrants: [maya] });
-  service.revokeGrant.mockResolvedValue({ id: maya.id, status: "revoked" });
+  service.stopEmergencySos.mockResolvedValue({ revokedGrantIds: [maya.id] });
   const active = await loadChatSosActiveReview(session);
   await expect(stopChatSos({ ...session, review: active })).resolves.toEqual({ revoked: [maya.id], unresolved: [] });
   const mayEmail = service.sendSosEmails.mock.calls[0]?.[0].isEffectCurrent;
@@ -129,7 +129,7 @@ it("allows Stop during email fallback and preserves the primary receipt if email
   });
 });
 
-it("reviews new SOS grants before revocation and retains only failed revocations for retry", async () => {
+it("stops exactly the reviewed SOS grants in one server call and keeps a live one for retry", async () => {
   const maya = grant("Maya");
   const nina = grant("Nina");
   const regular = grant("Maya", "live");
@@ -138,18 +138,21 @@ it("reviews new SOS grants before revocation and retains only failed revocations
   const old = await loadChatSosActiveReview(session);
   service.getState.mockResolvedValue({ ownerGrants: [maya, nina, regular] });
   await expect(stopChatSos({ ...session, review: old })).rejects.toThrow("active alert changed");
-  expect(service.revokeGrant).not.toHaveBeenCalled();
+  expect(service.stopEmergencySos).not.toHaveBeenCalled();
 
   const review = await loadChatSosActiveReview(session);
-  service.revokeGrant.mockResolvedValueOnce({ id: maya.id, status: "revoked" }).mockRejectedValueOnce(new Error("offline"));
+  service.stopEmergencySos.mockResolvedValueOnce({ revokedGrantIds: [maya.id] });
   await expect(stopChatSos({ ...session, review })).resolves.toEqual({ revoked: [maya.id], unresolved: [nina.id] });
+  expect(service.stopEmergencySos).toHaveBeenCalledExactlyOnceWith(session.token, { grantIds: [maya.id, nina.id] });
   expect(loadSosIncident(session.ownerId)?.grantIds).toEqual([nina.id]);
   service.getState.mockResolvedValue({ ownerGrants: [nina, regular] });
-  service.revokeGrant.mockResolvedValueOnce({ id: nina.id, status: "revoked" });
+  service.stopEmergencySos.mockRejectedValueOnce(new Error("offline"));
+  await expect(stopChatSos({ ...session, review: await loadChatSosActiveReview(session) })).rejects.toThrow("offline");
+  expect(loadSosIncident(session.ownerId)?.grantIds).toEqual([nina.id]);
+  service.stopEmergencySos.mockResolvedValueOnce({ revokedGrantIds: [nina.id] });
   await expect(stopChatSos({ ...session, review: await loadChatSosActiveReview(session) })).resolves.toEqual({ revoked: [nina.id], unresolved: [] });
   expect(loadSosIncident(session.ownerId)).toBeNull();
   expect(service.getSmsRecipientRoster).not.toHaveBeenCalled();
-  expect(service.revokeGrant).not.toHaveBeenCalledWith({ vaultOwnerToken: session.token, grantId: regular.id });
 });
 
 it("falls back to a fresh recent SOS position on transient GPS timeout, but still rejects permission denial", async () => {

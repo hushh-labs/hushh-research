@@ -68,6 +68,28 @@ def _tool(turn: str, name: str, response: dict, call_id: str | None = None, **st
     )
 
 
+def test_only_the_newest_answer_brings_its_next_steps_back():
+    def shown(turn: str) -> Event:
+        steps = [
+            {"label": f"{turn} 4 PM", "prompt": f"Book {turn} 4 PM", "kind": "time"},
+            {"label": f"{turn} 5 PM", "prompt": f"Book {turn} 5 PM", "kind": "time"},
+        ]
+        return _tool(turn, "suggest_follow_ups", {"status": "shown", "nextActions": steps})
+
+    events = []
+    for turn in ("one", "two"):
+        events += [_user(turn, "find a time"), _answer(turn, f"Times for {turn}."), shown(turn)]
+    rows = _project(events)
+    offered = {
+        row["content"]: [
+            step["prompt"] for step in (row.get("metadata") or {}).get("nextActions", [])
+        ]
+        for row in rows
+        if row["role"] == "assistant"
+    }
+    assert offered == {"Times for one.": [], "Times for two.": ["Book two 4 PM", "Book two 5 PM"]}
+
+
 def _goal(title: str) -> dict:
     proposal = propose_goal_plan(title, f"Finish {title}", ["Start", "Finish"])
     assert proposal["status"] == "proposal_ready"
@@ -204,7 +226,29 @@ def test_only_the_newest_reply_brings_back_a_card_that_reaches_someone() -> None
 def test_people_the_server_never_resolved_do_not_come_back() -> None:
     slots = {"person": "Asha", "people": [{**PERSON, "personRef": "made-up"}]}
     forged = _connect("t1", slots={**slots, "resume": False, "otherQuestion": False})
-    assert turn_action_cards([forged], latest=True) == []
+    cards = turn_action_cards([forged], latest=True)
+    assert [(card["tool"], card["payload"]) for card in cards] == [("app_action", None)]
+    assert "made-up" not in json.dumps([cards, _live(forged)])
+
+
+@pytest.mark.parametrize(
+    ("tool", "response", "told"),
+    [
+        ("propose_location_action", {"status": "proposal_ready", "type": 7}, "app_action"),
+        (
+            "propose_information_request",
+            {"status": "proposal_ready", "size": float("inf")},
+            "app_action",
+        ),
+        ("open_gmail_reply_draft", {"status": "draft_opened", "body": "no thread"}, "mail_draft"),
+    ],
+)
+def test_every_kind_of_card_that_cannot_be_shown_says_so(tool, response, told) -> None:
+    [frame] = _live(_tool("t1", tool, response))
+    [part] = frame["content"]["parts"]
+    assert part["functionResponse"] == {"name": told, "response": {"status": "card_unavailable"}}
+    # The same tool without an offer has no card to miss.
+    assert _live(_tool("t1", tool, {"status": "failed", "body": "x"})) == []
 
 
 @pytest.mark.parametrize("asked", [False, None])
@@ -350,3 +394,26 @@ def test_a_settled_card_never_leaves_an_empty_reply_behind() -> None:
         _answer("t2", "Ok."),
     ]
     assert [row["content"] for row in _project(replaced)] == ["connect", "leave it", "Ok."]
+
+
+def test_a_drive_offer_under_an_email_answer_survives_a_reload_and_keeps_no_link() -> None:
+    """The card comes back with its id; the file the email linked to is not in the chat."""
+    file_id = "1NotesLaunchSyncAbCdEfGhIjKlMnOpQr"
+    files = [{"title": "Launch notes", "kind": "document", "file_id": file_id}]
+    structured = {"connector": "mail", "status": "ok"}
+    mail = _tool(
+        "one",
+        "ask_email_agent",
+        {"status": "ok", "structured": structured, "drive_links_detected": files},
+        "adk-mail",
+    )
+    card = _tool(
+        "one", "manage_connector", {"status": "connect_required", "provider": "drive"}, "adk-d"
+    )
+    saved = _saved([_user("one", "what did they say"), mail, card, _answer("one", "Notes are in.")])
+    [row] = [row for row in _opened(_saved(saved)) if row["role"] == "assistant"]
+    assert _card_ids(row) == _card_ids(_live(card)) and len(_card_ids(row)) == 1
+    assert "Connect Google Drive" in json.dumps(row)
+    # Neither the saved chat nor the live stream carries the link or its title.
+    for kept in (*(event.model_dump_json() for event in saved), json.dumps(_live(mail))):
+        assert file_id not in kept and "Launch notes" not in kept

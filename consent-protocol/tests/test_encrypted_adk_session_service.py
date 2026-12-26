@@ -2073,6 +2073,13 @@ class _TurnStack:
                         for part in event.content.parts or []
                     ]
                 )
+                if stack.streams:
+                    yield Event(
+                        author=self.name,
+                        invocation_id=ctx.invocation_id,
+                        partial=True,
+                        content=types.Content(role="model", parts=[types.Part(text="Noted.")]),
+                    )
                 yield Event(
                     author=self.name,
                     invocation_id=ctx.invocation_id,
@@ -2082,6 +2089,7 @@ class _TurnStack:
         # The two Wiki reads each wait until both started, so reads made one
         # after another never finish.
         started: list[asyncio.Event] = []
+        self.streams = False
         self.digests = 0
         self.wiki_hot, self.wiki_state = "", "v1_markdown_only"
 
@@ -2210,6 +2218,24 @@ class _TurnStack:
             if event.content is not None
             for part in event.content.parts or []
         ]
+
+
+@pytest.mark.asyncio
+async def test_a_pod_turn_streams_nothing_for_a_message_it_could_not_save(tmp_path, monkeypatch):
+    """The save now runs beside the model, so the answer can be ready first."""
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    assert any(b"Noted." in frame for frame in await stack.send("run-first", "First message."))
+
+    async def refused(*_args) -> None:
+        await asyncio.sleep(0.05)
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(EncryptedAdkSessionService, "_save_event", refused)
+    # Streamed pieces are never stored, so only this turn's own wait holds them back.
+    stack.streams = True
+    frames = await stack.send("run-second", "Second message.")
+
+    assert not any(b"Noted." in frame for frame in frames)
 
 
 @pytest.mark.asyncio

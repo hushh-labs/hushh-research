@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from hushh_mcp.one_adk.email_memory_turn import (
@@ -12,9 +13,18 @@ from hushh_mcp.one_adk.email_memory_turn import (
 from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
 from hushh_mcp.one_adk.private_chat_state import with_private
 from hushh_mcp.one_adk.receipt_memory_turn import resolve_receipt_memory
-from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 from hushh_mcp.services.email_oss.memory import memory_save_digest
 from hushh_mcp.services.email_oss.turn_context import project_email_history
+from hushh_mcp.services.mail_saved_brief import owner_choices
+
+STATE_MAIL_CHOICES = "temp:hussh:mail_choices"
+
+
+def admit_mail_choices(forwarded: dict) -> str:
+    """Take what the owner put away in Mail out of a turn; return an expiring reference to it."""
+    choices = owner_choices(json.dumps(forwarded.pop("mailChoices", None)))
+    return store_request_secret(choices.model_dump_json()) if choices else ""
 
 
 def email_task_context(
@@ -34,6 +44,7 @@ def email_task_context(
         "receipt_cursor": stored_cursor
         if is_email and isinstance(stored_cursor, str) and stored_cursor
         else None,
+        "mail_choices": resolve_request_secret(state.get(STATE_MAIL_CHOICES)) if is_email else "",
         "mail_read_offer": state.get("hussh:mail_read_offer") if is_email else None,
         "memory_markdown": resolve_request_secret(state.get(STATE_EMAIL_MEMORY))
         if is_email

@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cloudbuild_cache as cache  # noqa: E402
 import gha_workflow as gha  # noqa: E402
 
 WORKSPACE = Path(os.environ.get("HUSSH_CI_WORKSPACE", "/workspace/repo"))
@@ -363,6 +364,7 @@ class JobRunner:
         self.facts = facts
         self.job = job
         self.policy = policy
+        self.cache = cache.Cache(policy, WORKSPACE, HOME)
         self.temp = HOME / "work" / "_temp"
         self.temp.mkdir(parents=True, exist_ok=True)
         event_path = self.temp / "_github_workflow" / "event.json"
@@ -587,6 +589,9 @@ class JobRunner:
             return head == self.github["sha"]
         if action == "actions/setup-node":
             self._prepend_path(install_node(str(inputs["node-version"])))
+            if inputs.get("cache") == "npm":
+                kind = cache.LOCKS.get(str(inputs.get("cache-dependency-path")))
+                self.cache.restore(kind, self._process_env({}))
             return True
         if action == "actions/setup-python":
             shim = install_python(
@@ -599,6 +604,9 @@ class JobRunner:
             self._prepend_path(
                 install_uv(str(inputs["version"]), TOOLS / "uv" / str(inputs["version"]))
             )
+            env = self._process_env({})
+            if "UV_CACHE_DIR" not in env and self.cache.restore("uv", env):
+                self.exported["UV_CACHE_DIR"] = str(HOME / ".cache/lane-uv")
             return True
         if action == "actions/setup-java":
             if str(inputs.get("distribution")) != "temurin":
@@ -607,6 +615,7 @@ class JobRunner:
             self.exported["JAVA_HOME"] = str(java_home)
             self.exported[f"JAVA_HOME_{inputs['java-version']}_X64"] = str(java_home)
             self._prepend_path(java_home / "bin")
+            self.cache.restore("gradle", self._process_env({}))
             return True
         if action == "android-actions/setup-android":
             env = self._process_env({})
@@ -620,9 +629,16 @@ class JobRunner:
                 self._prepend_path(path)
             return True
         if action in CACHE_ACTIONS:
+            hit = (
+                action == "actions/cache/restore"
+                and inputs.get("path") == "hushh-webapp/.next/cache"
+                and self.cache.restore("next", self._process_env({}))
+            )
             if step.get("id"):
-                self.steps_ctx.setdefault(step["id"], {})["outputs"] = {"cache-hit": "false"}
-            return True  # a cache miss is a legitimate GitHub outcome too
+                self.steps_ctx.setdefault(step["id"], {})["outputs"] = {
+                    "cache-hit": "true" if hit else "false"
+                }
+            return True
         if action == "actions/upload-artifact":
             return self._upload_artifact(inputs)
         if action.startswith("./"):
@@ -894,7 +910,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         "compute": "cloudbuild",
         "seconds": round(time.time() - started, 1),
         "steps": runner.records,
+        "cache": runner.cache.stats,
     }
+    print("HUSSH_CACHE " + json.dumps(runner.cache.stats), flush=True)
     Path(args.result).write_text(json.dumps(result, indent=2), encoding="utf-8")
     # One word for the verdict step, whose image has no Python to parse JSON.
     Path(f"{args.result}.conclusion").write_text(conclusion, encoding="utf-8")
