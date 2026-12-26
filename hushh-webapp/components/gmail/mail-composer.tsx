@@ -195,6 +195,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         if (controller.signal.aborted || !(cause instanceof ReplyRefused)) return;
         setTo("");
         setRefused(cause.message);
+        setError("");
       })
       .finally(() => { if (!controller.signal.aborted) setReading(false); });
     return () => controller.abort();
@@ -535,7 +536,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   );
   const tools = asking || readOnly ? null : writing ? progress : (
     <>
-      <button type="button" className={styles.tool} disabled={still} onClick={() => (answering ? void write() : setAsking(true))}>
+      <button type="button" className={styles.tool} disabled={still || Boolean(refused)} onClick={() => (answering ? void write() : setAsking(true))}>
         <Sparkle size={18} aria-hidden="true" />
         <span>Write it for me</span>
       </button>

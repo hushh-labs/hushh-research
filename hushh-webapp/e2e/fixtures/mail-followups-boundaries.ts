@@ -174,6 +174,7 @@ function verify(box: FollowupMailbox, source: string) {
     throw Error("Wrong mailbox");
 }
 let first = true;
+export class ReplyRefused extends Error {}
 export class SendRefused extends Error {}
 export class SendUnconfirmed extends Error {}
 export const MailFollowupsService = {

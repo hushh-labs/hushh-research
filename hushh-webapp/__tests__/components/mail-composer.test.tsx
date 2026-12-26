@@ -117,6 +117,7 @@ describe("a reply", () => {
     show();
     await waitFor(() => expect(field("To")).toHaveTextContent("This email is from you. Write a new email instead."));
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(button("Write it for me")).toBeDisabled();
     expect(button("Confirm and send")).toBeDisabled();
   });
 

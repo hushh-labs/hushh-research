@@ -40,6 +40,7 @@ export const TodoListPkmService = {
   },
 };
 
+export class ReplyRefused extends Error {}
 export class SendRefused extends Error {}
 export class SendUnconfirmed extends Error {}
 export const MailFollowupsService = {

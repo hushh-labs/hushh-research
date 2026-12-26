@@ -16,6 +16,7 @@ export class MailChangePermissionError extends Error {}
 export class MailOutcomeUnknownError extends Error {}
 export class MailInboxNotAvailableError extends Error {}
 export class MailPageExpiredError extends Error {}
+export class ReplyRefused extends Error {}
 export class SendRefused extends Error {}
 export class SendUnconfirmed extends Error {}
 
