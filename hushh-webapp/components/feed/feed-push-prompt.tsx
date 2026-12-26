@@ -744,34 +744,34 @@ function OneAppNotificationBannerContent({
           <AlertDialogContent
             size="sm"
             data-testid="one-notification-permission-dialog"
-            className="max-w-[300px] gap-4 rounded-[24px] p-5 sm:max-w-[320px] sm:p-6"
+            className="max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
           >
-            <AlertDialogHeader className="gap-1.5 text-center sm:place-items-center sm:text-center">
+            <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
               <div
                 aria-hidden="true"
-                className="mx-auto mb-1 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
+                className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
               >
                 <Bell className="size-5" />
               </div>
-              <AlertDialogTitle className="text-center text-[17px] font-semibold leading-[22px] tracking-[-0.015em] text-[color:var(--app-primary-label)]">
+              <AlertDialogTitle className="text-center text-[22px] font-bold leading-[1.2] tracking-[-0.5px] text-[color:var(--app-primary-label)]">
                 Allow notifications?
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-center text-[13.5px] leading-[19px] text-[color:var(--app-secondary-label)]">
-                Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.
+              <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
+                Stay up to date with notifications.
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter className="grid grid-cols-2 gap-2.5 sm:grid sm:grid-cols-2">
+            <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
               <AlertDialogCancel
                 variant="secondary"
-                size="standard"
-                className="mt-0 w-full text-[14px] font-medium"
+                size="action"
+                className="mt-0 w-full text-[14px] font-semibold"
                 onClick={handleDismissDialog}
               >
                 Not now
               </AlertDialogCancel>
               <AlertDialogAction
                 variant="default"
-                size="standard"
+                size="action"
                 data-voice-control-id={
                   isLocationRoute ? "one-location-notification-recovery" : undefined
                 }

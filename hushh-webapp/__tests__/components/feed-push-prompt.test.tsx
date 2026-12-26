@@ -342,12 +342,11 @@ describe("OneAppNotificationBanner", () => {
     });
 
     expect(screen.getByTestId("one-notification-permission-dialog")).toBeTruthy();
-    expect(screen.getByText("Allow notifications?")).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.",
-      ),
-    ).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "Allow notifications?" });
+    expect(heading.className).toContain("text-[22px]");
+    expect(screen.getByText("Stay up to date with notifications.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Not now" }).className).toContain("h-11");
+    expect(screen.getByRole("button", { name: "Allow" }).className).toContain("h-11");
 
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
 
