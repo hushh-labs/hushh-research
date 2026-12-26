@@ -1279,7 +1279,7 @@ class GmailMetadataReader:
             raise GmailMetadataError("invalid_argument")
         bounded_pages = max(1, min(int(max_pages), 8))
         bounded_messages = max(1, min(int(max_messages), 300))
-        bounded_hydrations = max(0, min(int(max_body_hydrations), 50))
+        bounded_hydrations = max(0, min(int(max_body_hydrations), 120))
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
             label = _MAILBOX_LABELS[mailbox]

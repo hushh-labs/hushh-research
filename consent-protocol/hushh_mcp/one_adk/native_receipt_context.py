@@ -53,14 +53,20 @@ _RECURRING_RULE = (
 )
 _MAX_READS = 4
 _UNAVAILABLE = {"status": "unavailable", "content_redacted": True}
+# Not marked content_redacted: One drops those as old replies, and never saw this one.
 _SEARCH_MAIL = {
     "status": "search_mail_next",
-    "content_redacted": True,
     "message": (
         "The saved receipts may not cover this yet. Without asking the owner, call "
         "gmail_scan_receipts now with after_date set to this from_date, before_date to this "
         "to_date, and the same timezone, then answer from what it finds. Only if that cannot "
-        "read Gmail, call this function again for the saved receipts. Never mix the two totals."
+        "read Gmail, call this function again for the saved receipts. Never mix the two totals. "
+        "Answer in a sentence or two, then a short list of shop, date and amount, without a table, "
+        "headings or a coverage section. When a shop and a card or payment service both wrote "
+        "about one payment, list and count it once, and leave out payments to a card, statements, "
+        "coupons and anything that is not a purchase. An order_update titled as a receipt or order "
+        "confirmation is a purchase. Give a total only if it follows these "
+        "rules. If the search did not reach every date, say once which dates it covers."
     ),
 }
 

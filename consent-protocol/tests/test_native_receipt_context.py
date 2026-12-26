@@ -31,6 +31,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
 )
 from hushh_mcp.one_adk.inbox_receipt_result import SCHEMA
 from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext, resolve_native_receipt
+from hushh_mcp.one_adk.output_privacy import drop_replayed_tool_placeholders
 from hushh_mcp.one_adk.receipt_client_tools import (
     RECEIPT_TOOL_NAMES,
     STATE_RECEIPT_PENDING,
@@ -235,6 +236,10 @@ def _inbox(request: dict, label: str, *, counted: int = 0, still_reading: bool =
     }
 
 
+def _drop_old_replies(callback_context, llm_request) -> None:
+    drop_replayed_tool_placeholders(llm_request)
+
+
 @pytest.mark.parametrize("handed_over", [True, False])
 @pytest.mark.parametrize("still_reading", [True, False])
 @pytest.mark.parametrize("reachable", [True, False])
@@ -290,6 +295,7 @@ async def test_an_incomplete_list_searches_gmail_in_the_same_turn(
             before_external_read_model,
             receipt_before_model,
             scope_tools_on_use_before_model,
+            _drop_old_replies,
         ],
         after_model_callback=[receipt_after_model],
     )
@@ -326,6 +332,7 @@ async def test_an_incomplete_list_searches_gmail_in_the_same_turn(
     assert answer == "You spent $40.00 at one shop."
     searching, answering = model.steps[-2 if reachable else -4], model.steps[-1]
     assert "gmail_scan_receipts" in searching["tools"]
+    assert "search_mail_next" in searching["prompt"]
     assert ("GMAIL_SHOP" if reachable else "A_PERSON") in answering["prompt"]
     # The held-back values reached neither the model nor the saved chat.
     saved = await sessions.get_session(app_name="receipts", user_id=OWNER, session_id=THREAD)

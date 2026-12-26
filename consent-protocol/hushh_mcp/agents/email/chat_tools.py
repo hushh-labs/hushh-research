@@ -1594,9 +1594,11 @@ async def gmail_read_thread(
     return out_payload
 
 
+# Gmail's own purchase label, or money words in the subject. In the body, those words match most
+# newsletters, which used up the scan limit within a few weeks of mail.
 _DEFAULT_RECEIPT_QUERY = (
-    "(receipt OR invoice OR bill OR payment OR paid OR refund OR order OR "
-    "transaction OR charged OR debited OR subscription OR booking OR statement) "
+    "{category:purchases subject:(receipt OR invoice OR bill OR payment OR paid OR refund OR order OR "
+    "purchase OR transaction OR charged OR debited OR subscription OR booking OR statement)} "
     "-in:spam -in:trash"
 )
 _INVOICE_FOCUSED_QUERY = (
@@ -1748,7 +1750,7 @@ async def gmail_scan_receipts(
                 max_pages=max_pages,
                 max_messages=max_messages,
                 hydrate_selector=needs_hydration,
-                max_body_hydrations=35,
+                max_body_hydrations=120,
             )
             resolved_primary = resolve_owner_gmail_address(user_id) or primary_email_hint
             if resolved_primary:
@@ -1820,7 +1822,7 @@ async def gmail_scan_receipts(
                     max_pages=max_pages,
                     max_messages=max_messages,
                     hydrate_selector=needs_hydration,
-                    max_body_hydrations=35,
+                    max_body_hydrations=120,
                 )
                 for _, _, r in extra_tasks
             ),
@@ -1951,15 +1953,24 @@ async def gmail_scan_receipts(
         )
 
     summary = aggregate_receipt_scan(extracted_records)
+
     # Keep tool output comfortably bounded while preserving exact server-computed totals
-    compact_items = [
-        {
-            k: v
-            for k, v in item.items()
-            if k not in {"needs_body_hydration", "amount_quote"} and v not in (None, [], "")
-        }
-        for item in summary["items"][:60]
-    ]
+    def compact(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # A quarter of receipts goes to the model at once, so each fact is sent one time.
+        shown = ("source_ref", "kind", "merchant", "subject", "date_local", "amount", "currency")
+        shown += ("payment_method", "due_date", "tax_amount", "attachments", "amount_candidates")
+        shown += ("account_email",)
+        return [
+            {
+                k: item[k]
+                for k in (*shown, *(() if item.get("amount") else ("snippet",)))
+                if item.get(k) not in (None, [], "")
+            }
+            for item in items
+        ]
+
+    # Emails with an amount first, so the limit never drops one for an email without.
+    compact_items = compact(sorted(summary["items"], key=lambda r: not r.get("amount"))[:150])
     live_cards = _live_source_cards(
         [
             {
@@ -2009,8 +2020,8 @@ async def gmail_scan_receipts(
             "shown_items": len(compact_items),
             "total_financial_items": len(summary["items"]),
         },
-        "pending_invoices": summary["pending_invoices"],
-        "inward_credits_excluded": summary["inward_credits"],
+        "pending_invoices": compact(summary["pending_invoices"]),
+        "inward_credits_excluded": compact(summary["inward_credits"]),
         "by_merchant": summary["by_merchant"],
         "by_month": summary["by_month"],
         "by_category": summary["by_category"],

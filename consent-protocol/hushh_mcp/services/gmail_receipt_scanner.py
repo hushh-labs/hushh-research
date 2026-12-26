@@ -226,6 +226,20 @@ _REFUND_POLICY_BOILERPLATE_RE = re.compile(
     r"\b(refund\s+policy|non[\s-]*refundable|no\s+refunds?|request\s+a\s+refund|eligible\s+for\s+a\s+refund)\b",
     re.IGNORECASE,
 )
+# "If you paid more than $600 in interest": a limit someone wrote about, not an amount paid.
+_THRESHOLD_AMOUNT_RE = re.compile(
+    r"\b(?:more\s+than|less\s+than|over|under|at\s+least|up\s+to)\s+(?:US)?[$₹€£]\s*\d[\d,]*(?:\.\d+)?",
+    re.IGNORECASE,
+)
+# Paying off a card is not a purchase: what the card bought is already counted.
+_CARD_PAYMENT_RE = re.compile(
+    r"\bpayment\s+to\s+[^.\n]{0,40}\bcredit\s+card\b|"
+    r"\b(?:applied|posted)\s+to\s+your\s+[^.\n]{0,40}\bcredit\s+card\s+account\b",
+    re.IGNORECASE,
+)
+_CARD_ISSUER_PAYMENT_RE = re.compile(
+    r"\bpayment\b[^\n]{0,80}\b(?:applied|posted)\s+to\s+your\s+account\b", re.IGNORECASE
+)
 _INWARD_CREDIT_RE = re.compile(
     r"\b(inward\s+remittance|credited\s+to\s+(?:your\s+)?account|payout\s+(?:sent|received|credited)|"
     r"salary\s+credited|payment\s+received\s+from|direct\s+deposit|wire\s+received|"
@@ -717,7 +731,7 @@ def extract_receipt_record(
     header_plus_snippet = f"{subject}\n{snippet}"
 
     has_financial = bool(_FINANCIAL_SIGNAL_RE.search(combined))
-    amount_evidence = _amount_evidence(combined)
+    amount_evidence = _amount_evidence(_THRESHOLD_AMOUNT_RE.sub("", combined))
     amount, currency, amount_quote = (
         amount_evidence["amount"],
         amount_evidence["currency"],
@@ -744,8 +758,15 @@ def extract_receipt_record(
     is_pending = bool(_PENDING_INVOICE_RE.search(combined))
     is_statement = bool(_STATEMENT_RE.search(header_plus_snippet))
 
+    is_card_payment = bool(_CARD_PAYMENT_RE.search(header_plus_snippet)) or (
+        bool(re.search(r"\bcard\b", sender, re.IGNORECASE))
+        and bool(_CARD_ISSUER_PAYMENT_RE.search(header_plus_snippet))
+    )
+
     if is_refund:
         kind = "refund"
+    elif is_card_payment:
+        kind = "card_payment"
     elif is_inward:
         kind = "inward_credit"
     elif is_pending and not is_paid:
@@ -953,7 +974,9 @@ def aggregate_receipt_scan(
             other_items.append(item)
 
     unconfirmed_payment_count = sum(
-        1 for item in other_items if item.get("amount") and item.get("currency")
+        1
+        for item in other_items
+        if item.get("amount") and item.get("currency") and item["kind"] != "card_payment"
     )
     ambiguous_amount_count = sum(
         1 for item in unique_records if item.get("amount_basis") == "ambiguous"
