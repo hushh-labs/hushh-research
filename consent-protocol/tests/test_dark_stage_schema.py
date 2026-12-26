@@ -29,11 +29,13 @@ def pinned_inputs():
     for group, name in (
         ("iam", "505_connection_request_budgets.sql"),
         ("iam", "506_one_owner_preference_budget.sql"),
+        ("pkm", "507_information_subscriptions.sql"),
     ):
         manifest["ordered_migrations"].remove(name)
         manifest["groups"][group].remove(name)
         del manifest["rollback_migrations"][name]
     del contract["required_tables"]["connection_request_budgets"]
+    del contract["required_tables"]["information_subscriptions"]
     for column in ("one_write_minute", "one_write_count"):
         contract["required_tables"]["vault_keys"].remove(column)
     contract["expected_migration_version"] = 504
