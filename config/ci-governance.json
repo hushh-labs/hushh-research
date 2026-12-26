@@ -324,8 +324,8 @@
       "integration-check"
     ],
     "auto": {
-      "queued_jobs_threshold": 6,
-      "oldest_queued_seconds_threshold": 90,
+      "queued_jobs_threshold": 8,
+      "oldest_queued_seconds_threshold": 120,
       "xcode_queued_jobs_threshold": 24,
       "xcode_oldest_queued_seconds_threshold": 720,
       "runner_label_prefix": "ubuntu",
