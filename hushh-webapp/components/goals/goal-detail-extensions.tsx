@@ -70,7 +70,7 @@ export function GoalDetailExtensions({
   const entries = goal.entries ?? [];
 
   return (
-    <div className="space-y-4">
+    <div data-one-type-scale="16-14-12" className="space-y-4">
       {truth.isOverdue ? (
         <SurfaceCard className="border-amber-500/40 bg-amber-500/5 p-4">
           <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
@@ -106,7 +106,7 @@ export function GoalDetailExtensions({
                           <p className="text-xs text-muted-foreground">{step.why}</p>
                         ) : null}
                       </div>
-                      <span className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      <span data-one-type-role="caption" className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-one-caption font-medium text-muted-foreground">
                         {step.owner === "one" ? "One" : "You"}
                       </span>
                     </li>
