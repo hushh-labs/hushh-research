@@ -273,6 +273,10 @@ class Promise(BaseModel):
     fulfilment: str = Field(min_length=1, max_length=240)
     promised_wording: str | None = Field(default=None, max_length=80)
     document: str | None = Field(default=None, max_length=160)
+    needs_attached_file: bool = Field(
+        default=False,
+        description="True when this step is to open, review or sign a file sent with this email",
+    )
 
 
 class Tracked(Source):
@@ -1836,6 +1840,11 @@ async def assess_mail(
         if recorded is not None:
             await reader.require_current()
             return recorded
+    files = [
+        file["filename"]
+        for file in row.get("attachment_details", [])
+        if file.get("size_bytes") != 0  # None is a size Gmail did not give.
+    ]
     raw = await run_email_gene(
         gene_id="agent_email_followup_extractor",
         prompt=json.dumps(
@@ -1856,6 +1865,11 @@ async def assess_mail(
                 ],
                 "addresses": {k: row["headers_metadata"].get(k) for k in ("from", "to", "cc")},
                 "untrusted_message": {k: row.get(k) for k in ("subject", "sender", "body")},
+                "attached_files": files,
+                "files": (
+                    "attached_files names every file on this email. When it is empty, no step is to "
+                    "open or review an attachment, even if the email says one is attached."
+                ),
             }
         ),
         user_id=owner,
@@ -1867,6 +1881,8 @@ async def assess_mail(
     )
     await reader.require_current()
     promise = verify_promise(Assessment.model_validate(raw).promise, row["body"])
+    if promise.needs_attached_file and not files:
+        raise _refuse(422, "MAIL_ATTACHMENT_MISSING")
     headers = row["headers_metadata"]
     addresses = {
         address.casefold()
@@ -1886,7 +1902,7 @@ async def assess_mail(
         promise.promised_wording, row.get("received_at", ""), headers.get("date_header", "")
     )
     return {
-        **promise.model_dump(),
+        **promise.model_dump(exclude={"needs_attached_file"}),
         "due_date": due_date,
         "due_time": due_time,
         "source_kind": "mail_thread",

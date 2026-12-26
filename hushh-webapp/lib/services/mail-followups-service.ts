@@ -290,6 +290,8 @@ function mailFollowupsClient() {
         throw new OlderPodRefusedRequest("older pod");
       if (path === "thread" && [404, 405, 422].includes(response.status))
         throw new OlderPodRefusedRequest("older pod");
+      if (path === "track" && code === "MAIL_ATTACHMENT_MISSING")
+        throw new Error("No file is attached to this email. Describe what you’re waiting for.");
       if (path === "track" && response.status === 422)
         throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
       if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
