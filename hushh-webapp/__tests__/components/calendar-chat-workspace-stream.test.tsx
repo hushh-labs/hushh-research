@@ -864,6 +864,59 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     });
   });
 
+  it("settles pending rows independently and ignores a second answer during a write", async () => {
+    vi.spyOn(ConnectionsService, "pendingCard").mockImplementation(async ({ personRef }) => ({
+      id: personRef === ref ? "incoming" : "outgoing", incoming: personRef === ref, scopes: false,
+    }));
+    let finish!: () => void;
+    const accept = vi.spyOn(ConnectionsService, "accept").mockImplementation(
+      () => new Promise<void>((resolve) => { finish = resolve; }),
+    );
+    const decline = vi.spyOn(ConnectionsService, "reject").mockResolvedValue(undefined);
+    const cancel = vi.spyOn(ConnectionsService, "cancel").mockResolvedValue(undefined);
+    await plan({ resume: false, people: [
+      { ...person, relationship: "pending_incoming" }, { ...other, relationship: "pending_outgoing" },
+    ] });
+    const [first, second] = screen.getAllByTestId("connect-person-card-row");
+    const stale = within(first!).getByRole("button", { name: "Decline" });
+    fireEvent.click(within(first!).getByRole("button", { name: "Accept" }));
+    fireEvent.click(stale);
+    expect(within(first!).getByRole("status").textContent).toBe("Accepting…");
+    expect(within(first!).queryByRole("button")).toBeNull();
+    await waitFor(() => expect(accept).toHaveBeenCalledOnce());
+    fireEvent.click(within(second!).getByRole("button", { name: "Cancel request" }));
+    await within(second!).findByText("Request cancelled");
+    expect(within(second!).queryByRole("button")).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(decline).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    expect(accept).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a scoped decision on its own row and allows retry after dismissal or failure", async () => {
+    vi.spyOn(ConnectionsService, "pendingCard").mockResolvedValue({ id: "incoming", incoming: true, scopes: true });
+    const accept = vi.spyOn(ConnectionsService, "accept").mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(undefined);
+    await plan({ resume: false, people: [{ ...person, relationship: "pending_incoming" }, other] });
+    const row = within(screen.getAllByTestId("connect-person-card-row")[0]!);
+    const press = async (name: string) => fireEvent.click(await row.findByRole("button", { name }));
+    await press("Accept");
+    await press("Close");
+    expect(accept).not.toHaveBeenCalled();
+    await press("Accept");
+    await press("Connect only");
+    await press("Accept");
+    await press("Connect only");
+    await row.findByText("Connected");
+    expect(accept).toHaveBeenCalledTimes(2);
+    expect(accept).toHaveBeenLastCalledWith(expect.objectContaining({
+      selectedRequestedScopeHandles: [], selectedOfferedScopeHandles: [],
+    }));
+    expect(row.queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("connect-person-send")).toBeTruthy();
+  });
+
   it("reveals one protected address without sending or saving it", async () => {
     const { sent, turns } = await plan({}, undefined, { card: false, directives: [{
       id: "private", actionId: "connect.review_address",

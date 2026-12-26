@@ -116,6 +116,7 @@ import {
   type ConnectCardPerson,
   type ConnectCardStatus,
   type ConnectCardStatuses,
+  type PendingRequestAction,
 } from "@/lib/agent/connect-person-card";
 import { directiveArea, type ActionArea } from "@/lib/agent/action-lifecycle";
 import {
@@ -9344,28 +9345,66 @@ export function AgentChatWorkspace({
   ) => {
     if (!cardChatOnScreen(pending.origin)) return false;
     const id = connectCardId(pending);
-    const next = moveConnectCard(connectStatusesRef.current, id, people, status);
+    const previous = connectStatusesRef.current;
+    const next = moveConnectCard(previous, id, people, status);
     if (next === connectStatusesRef.current) return false;
     connectStatusesRef.current = next;
     setConnectStatuses(next);
-    settleConnectCard(id);
+    settleConnectCard(id, previous);
     return true;
   };
 
   /** Once every person on a card is answered: say what was sent, then pick the task back up. */
-  const settleConnectCard = (id: ConnectCardId) => {
+  const settleConnectCard = (id: ConnectCardId, previous: ConnectCardStatuses) => {
     const open = openConnectCard(id);
     if (!open) return;
-    const { settled, sent, declined } = connectCardProgress(connectStatusesRef.current, id, open.card.people);
+    const { settled, sent, declined, sendsSettled } = connectCardProgress(connectStatusesRef.current, id, open.card.people);
+    // A mixed card can keep pending decisions open after all sends finish.
+    if (sendsSettled && !connectCardProgress(previous, id, open.card.people).sendsSettled) {
+      showConnectReceipt(sent, id.proposalId);
+    }
     if (!settled) return;
     closeConnectCard(open.pending);
-    showConnectReceipt(sent, id.proposalId);
     // When the same message asked for more, the turn it started picks the task up instead.
     if (open.card.resume && !open.pending.finishing && taskTakenUpRef.current !== id.proposalId) {
       enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
         connectorContinuation: connectCardContinuation(declined),
       });
     }
+  };
+
+  const answerPendingRequest = async (
+    pending: NonNullable<typeof pendingAppAction>, person: ConnectCardPerson, action: PendingRequestAction,
+  ) => {
+    const { origin } = pending;
+    const id = connectCardId(pending);
+    const isCurrent = () => cardChatOnScreen(origin) && openConnectCard(id)?.pending === pending;
+    if (!isCurrent()) return;
+    const choosing = connectCardStatus(connectStatusesRef.current, id, person).kind === "chooseSharing";
+    if (choosing !== (action === "dismiss" || action === "connectOnly")) return;
+    if (action === "dismiss") {
+      answerConnectCard(pending, [person], { kind: "idle" });
+      return;
+    }
+    const decision = action === "connectOnly" ? "accept" : action;
+    const [busy, done] = ({
+      accept: ["accepting", "accepted"], reject: ["rejecting", "rejected"], cancel: ["cancelling", "cancelled"],
+    } as const)[decision];
+    if (!answerConnectCard(pending, [person], { kind: busy })) return;
+    const idToken = await ApiService.getFirebaseIdToken().catch(() => null);
+    if (!isCurrent()) return;
+    const outcome = await runChatConnectionAction({
+      actionId: `connect.${decision}_request`, slots: { person: person.name }, personRef: person.personRef,
+      ownerId: origin.ownerId, conversationId: origin.conversationId, isCurrent, idToken,
+      connectOnly: action === "connectOnly",
+    });
+    if (!isCurrent()) return;
+    if (outcome.needsConnectOnly) {
+      answerConnectCard(pending, [person], { kind: "chooseSharing" });
+      return;
+    }
+    answerConnectCard(pending, [person], { kind: outcome.status === "succeeded" ? done : "idle" });
+    replyInChat(outcome.summary);
   };
 
   const sendFromConnectCard = async (pending: NonNullable<typeof pendingAppAction>, person: ConnectCardPerson) => {
@@ -9430,8 +9469,8 @@ export function AgentChatWorkspace({
     const pending = pendingAppActionRef.current;
     const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
     if (!pending || !card) return;
-    const { sending, sent } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
-    showConnectReceipt(sent, pending.event.callId);
+    const { sending, sent, sendsSettled } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
+    if (!sendsSettled) showConnectReceipt(sent, pending.event.callId);
     if (!sending.length) {
       closeConnectCard(pending);
       return;
@@ -20392,27 +20431,7 @@ export function AgentChatWorkspace({
                     footer={!pendingConnectCard.resume && !pendingConnectCard.otherQuestion &&
                       pendingConnectCard.people.some((person) => person.relationship === "none")
                       ? <AlwaysAllowToggle ownerId={applicationOwnerId} category="connect_requests" /> : null}
-                    onPending={async (person, action) => {
-                      const { origin } = pendingAppAction;
-                      const isCurrent = () => cardChatOnScreen(origin);
-                      if (resolvingRequest.current || !isCurrent()) return;
-                      resolvingRequest.current = true;
-                      try {
-                        const outcome = await runChatConnectionAction({
-                          actionId: action === "accept" ? "connect.accept_request" :
-                            action === "reject" ? "connect.reject_request" : "connect.cancel_request",
-                          slots: { person: person.name }, personRef: person.personRef,
-                          ownerId: origin.ownerId, conversationId: origin.conversationId, isCurrent,
-                          offerChoices: (choices) => setRequestChoice({ choices, isCurrent }),
-                          idToken: await ApiService.getFirebaseIdToken().catch(() => null),
-                        });
-                        if (!isCurrent()) return;
-                        if (outcome.status === "succeeded" && pendingConnectCard.people.length === 1) {
-                          closeConnectCard(pendingAppAction);
-                        }
-                        replyInChat(outcome.summary);
-                      } finally { resolvingRequest.current = false; }
-                    }}
+                    onPending={(person, action) => void answerPendingRequest(pendingAppAction, person, action)}
                     onOpenConnect={() => router.push(ROUTES.CONNECT)}
                     reviewPulse={reviewPulseState.active}
                     reviewNudge={reviewPulseState.nudge}

@@ -68,11 +68,12 @@ export async function runChatConnectionAction(input: {
   ownerId: string;
   conversationId?: string | null;
   personRef?: string;
+  connectOnly?: boolean;
   offerChoices?: (choices: ConnectionChoice[]) => void;
   idToken: string | null | undefined;
   /** Checked just before the change, so a switched chat or account stops it. */
   isCurrent: () => boolean;
-}): Promise<{ status: "succeeded" | "failed"; summary: string }> {
+}): Promise<{ status: "succeeded" | "failed"; summary: string; needsConnectOnly?: boolean }> {
   const { actionId, ownerId, idToken } = input;
   const failed = (summary: string) => ({ status: "failed" as const, summary });
   const person = typeof input.slots?.person === "string" ? input.slots.person.trim().slice(0, 200) : "";
@@ -110,7 +111,7 @@ export async function runChatConnectionAction(input: {
       if (actionId === "connect.cancel_request") await ConnectionsService.cancel(args);
       else if (actionId === "connect.reject_request") await ConnectionsService.reject(args);
       else if (actionId === "connect.accept_request") await ConnectionsService.accept({
-        ...args, ...(acceptOnly(match) ? { selectedRequestedScopeHandles: [], selectedOfferedScopeHandles: [] } : {}),
+        ...args, ...(acceptOnly(match) || input.connectOnly ? { selectedRequestedScopeHandles: [], selectedOfferedScopeHandles: [] } : {}),
       });
       else {
         const { removed } = await ConnectionsService.removeConnection({ idToken, connectionId: match.id });
@@ -121,7 +122,12 @@ export async function runChatConnectionAction(input: {
       } else CacheSyncService.onConnectionCapabilityMutated(ownerId);
       return { status: "succeeded" as const, summary: copy.done + " " + match.name + "." };
     };
-    if (matches.length === 1 && !acceptOnly(first)) return await apply(first);
+    // A sealed card has exactly one recipient. Ask on that row, then recheck
+    // the live request with a fresh token instead of retaining a choice callback.
+    if (input.personRef && acceptOnly(first) && !input.connectOnly) {
+      return { ...failed("Connect without sharing information?"), needsConnectOnly: true };
+    }
+    if (matches.length === 1 && (!acceptOnly(first) || input.connectOnly)) return await apply(first);
     if (!input.offerChoices || matches.length > 8) return failed("Please give the full name.");
     if (new Set(matches.map((match) => folded(match.name))).size !== matches.length) {
       return failed("These names match. Review the requests in Connect.");

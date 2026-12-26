@@ -7,6 +7,7 @@ import {
   awaitsConnectAnswer,
   type ConnectCardPerson,
   type ConnectCardStatus,
+  type PendingRequestAction,
 } from "@/lib/agent/connect-person-card";
 
 export type ConnectPersonCardProps = {
@@ -17,13 +18,22 @@ export type ConnectPersonCardProps = {
   onSend: (people: ConnectCardPerson[]) => void;
   onDecline: (people: ConnectCardPerson[]) => void;
   onOpenConnect: () => void;
-  onPending?: (person: ConnectCardPerson, action: "accept" | "reject" | "cancel") => void;
+  onPending?: (person: ConnectCardPerson, action: PendingRequestAction) => void;
   reviewPulse?: boolean;
   reviewNudge?: string | null;
   footer?: ReactNode;
 };
 
 function statusText(person: ConnectCardPerson, status: ConnectCardStatus): string {
+  switch (status.kind) {
+    case "accepting": return "Accepting…";
+    case "rejecting": return "Declining…";
+    case "cancelling": return "Cancelling…";
+    case "chooseSharing": return "Connect without sharing information?";
+    case "accepted": return "Connected";
+    case "rejected": return "Request declined";
+    case "cancelled": return "Request cancelled";
+  }
   if (status.kind === "sent") return "Request sent";
   if (status.kind === "declined") return "No request sent";
   if (person.relationship === "pending_outgoing") return "Request pending";
@@ -98,7 +108,14 @@ export function ConnectPersonCard({
               {failed ? (
                 <p role="alert" className="mt-2.5 text-xs font-medium text-foreground/80">{failed.message}</p>
               ) : null}
-              {onPending && person.relationship !== "none" ? (
+              {onPending && status.kind === "chooseSharing" ? (
+                <div className="mt-3 flex gap-2">
+                  <Button type="button" variant="subdued" className="min-h-11 flex-1"
+                    onClick={() => onPending(person, "dismiss")}>Close</Button>
+                  <Button type="button" className="min-h-11 flex-1"
+                    onClick={() => onPending(person, "connectOnly")}>Connect only</Button>
+                </div>
+              ) : onPending && person.relationship !== "none" && status.kind === "idle" ? (
                 <div className="mt-3 flex gap-2">
                   {person.relationship === "pending_outgoing" ? (
                     <Button type="button" variant="subdued" className="min-h-11 flex-1"
@@ -112,7 +129,7 @@ export function ConnectPersonCard({
                     </>
                   )}
                 </div>
-              ) : person.relationship === "pending_incoming" ? (
+              ) : person.relationship === "pending_incoming" && status.kind === "idle" ? (
                 <Button
                   type="button"
                   size="sm"
