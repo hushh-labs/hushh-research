@@ -114,14 +114,15 @@ def test_paying_off_a_card_is_not_counted_as_spending(sender, subject, snippet):
 
 
 @pytest.mark.parametrize(
-    "snippet",
+    "snippet,total",
     [
-        "You paid $80.00 by credit card. It has been posted to your account.",
-        "Your payment to Power Co with credit card ending 1234 was successful. Total paid: $80.00",
-        "Your payment to Power Co using your credit card was successful. Total paid: $80.00",
+        ("You paid $80.00 by credit card. It has been posted to your account.", "80.00"),
+        ("Your payment to Power Co with credit card ending 1234 is done. Paid: $80.00", "80.00"),
+        ("You paid $42.00. Payment to Netflix with your credit card was successful.", "42.00"),
+        ("Payment to Acme Inc by credit card. Amount paid $25.00", "25.00"),
     ],
 )
-def test_a_bill_paid_by_card_is_still_spending(snippet):
+def test_a_bill_paid_by_card_is_still_spending(snippet, total):
     out = extract_receipt_record(
         {
             "sender": "Power Co <a@power.example>",
@@ -131,3 +132,6 @@ def test_a_bill_paid_by_card_is_still_spending(snippet):
         ordinal=1,
     )
     assert out is not None and out["kind"] == "paid_receipt"
+    summary = aggregate_receipt_scan([out])
+    assert summary["paid_count"] == 1
+    assert summary["totals_by_currency"]["USD"]["net_spend"] == total
