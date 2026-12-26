@@ -96,9 +96,11 @@ import {
 } from "@/lib/agent/typed-confirmation";
 import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import { createTodo } from "@/lib/services/todo-list-pkm-service";
-import { alwaysAllowToTurnOff, isAlwaysAllowed, readAlwaysAllow, setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
+import { alwaysAllowToTurnOff, confirmAlwaysAllowed, setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
+import type { AddressReview } from "@/lib/agent/address-review";
+import { AddressReviewCard } from "@/components/agent/address-review-card";
 import { AlwaysAllowToggle, AutoAllowedNote } from "@/components/agent/always-allow";
-import { isChatConnectionAction, runChatConnectionAction } from "@/lib/agent/chat-connection-actions";
+import { isChatConnectionAction, runChatConnectionAction, type ConnectionChoice } from "@/lib/agent/chat-connection-actions";
 import { AskProposalMessageContext, AskProposalRegistryContext, openAskProposals, type AskProposalRegistry } from "@/lib/agent/ask-proposal-registry";
 import {
   connectCardContinuation,
@@ -3054,11 +3056,23 @@ export function AgentChatWorkspace({
   } | null>(null);
   const turnCountRef = useRef(0);
   // The connection card "Always allow" is sending, so its receipt can say so.
+  const checkedConnectCardRef = useRef<string | null>(null);
   const standingConnectCardRef = useRef<string | null>(null);
   // The connection card whose waiting task the turn that answered it is already continuing.
   const taskTakenUpRef = useRef<string | null>(null);
   // The one record of where each person on a connection card stands. The ref answers a second
   // tap or a typed "no" before React renders; both always change together.
+  const [requestChoice, setRequestChoice] = useState<{
+    choices: ConnectionChoice[]; isCurrent: () => boolean;
+  } | null>(null);
+  const resolvingRequest = useRef(false);
+  const [privateReview, setPrivateReview] = useState<{
+    review: AddressReview; conversationId: string; isCurrent: () => boolean;
+  } | null>(null);
+  useEffect(() => {
+    setPrivateReview(null);
+    setRequestChoice(null);
+  }, [applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]);
   const [connectStatuses, setConnectStatuses] = useState<ConnectCardStatuses>(NO_CONNECT_STATUSES);
   const connectStatusesRef = useRef(connectStatuses);
   const [appActionBusy, setAppActionBusy] = useState(false);
@@ -9390,14 +9404,19 @@ export function AgentChatWorkspace({
   };
 
   // "Always allow connection requests": the server saw the owner ask to connect, and this
-  // device holds the same choice. Someone a meeting only needs still gets the card.
+  // pod still holds the same choice. Someone a meeting only needs still gets the card.
   useEffect(() => {
     const card = pendingAppAction && connectPersonCard(pendingAppAction.event.actionId, pendingAppAction.event.slots);
     if (!pendingAppAction || !card || pendingAppAction.finishing || pendingAppAction.event.alwaysAllowed !== true ||
-        card.resume || card.otherQuestion || !isAlwaysAllowed(applicationOwnerId, "connect.send_request") ||
-        standingConnectCardRef.current === pendingAppAction.event.callId) return;
-    standingConnectCardRef.current = pendingAppAction.event.callId;
-    sendAllFromConnectCard(pendingAppAction, card.people.filter((person) => person.relationship === "none"));
+        card.resume || card.otherQuestion ||
+        checkedConnectCardRef.current === pendingAppAction.event.callId) return;
+    checkedConnectCardRef.current = pendingAppAction.event.callId;
+    void confirmAlwaysAllowed(applicationOwnerId, "connect.send_request").then((allowed) => {
+      if (allowed && pendingAppActionRef.current === pendingAppAction && cardChatOnScreen(pendingAppAction.origin)) {
+        standingConnectCardRef.current = pendingAppAction.event.callId;
+        sendAllFromConnectCard(pendingAppAction, card.people.filter((person) => person.relationship === "none"));
+      }
+    });
     // One attempt per card; the send functions read their state from refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applicationOwnerId, pendingAppAction]);
@@ -10750,6 +10769,8 @@ export function AgentChatWorkspace({
           actionId: toolEvent.actionId,
           slots: toolEvent.slots,
           ownerId: userId,
+          conversationId: turnConversationId,
+          offerChoices: (choices) => setRequestChoice({ choices, isCurrent: reviewIsCurrent }),
           idToken: await ApiService.getFirebaseIdToken().catch(() => null),
           isCurrent: reviewIsCurrent,
         });
@@ -11421,6 +11442,13 @@ export function AgentChatWorkspace({
       }
       const asked = queued.filter((event) => event.autoRun === true || standingKinds.has(event.callId));
       for (const event of asked) {
+        if (standingKinds.has(event.callId) && !await confirmAlwaysAllowed(userId, event.actionId)) {
+          if (reviewIsCurrent() && !turnStopped) {
+            executedToolCalls.delete(event.callId);
+            stageToolForConfirmation(event, nativeActionReview(event.actionId!, event.slots ?? {}) ?? undefined);
+          }
+          continue;
+        }
         if (turnStopped || !reviewIsCurrent()) return;
         const result = await executeFrontendTool(event).catch(() => null);
         if (!reviewIsCurrent()) return;
@@ -12301,6 +12329,7 @@ export function AgentChatWorkspace({
           : null,
         screenContext: (() => {
           const context = buildOneVoiceStructuredScreenContext({
+          voiceSettings: { requireTapConfirmation: readVoicePreferences(applicationOwnerId).requireTapConfirmation },
             appRuntimeState: appRuntimeStateRef.current,
             state: useAgentVoiceState.getState().oneVoiceState,
             lastTransition: useAgentVoiceState.getState().lastTransition,
@@ -12526,6 +12555,11 @@ export function AgentChatWorkspace({
               agentToolEventToVisibleStreamEvent("start", toolEvent),
             );
           },
+          onAddressReview: (review) => {
+            if (reviewIsCurrent() && turnConversationId) {
+              setPrivateReview({ review, conversationId: turnConversationId, isCurrent: reviewIsCurrent });
+            }
+          },
           onCardAnswer: (answer) => {
             // One answer per message, and only from the turn that message started.
             const card = waitingCard;
@@ -12539,7 +12573,7 @@ export function AgentChatWorkspace({
             const toolEvent = arrived.autoRun && readVoicePreferences(userId).requireTapConfirmation
               ? { ...arrived, autoRun: undefined, requiresConfirmation: true } : arrived;
             const standing = toolEvent.alwaysAllowed && toolEvent.actionId !== "connect.send_request" &&
-              isAlwaysAllowed(userId, toolEvent.actionId) && nativeActionReview(toolEvent.actionId!, toolEvent.slots ?? {})
+              !toolEvent.trustedActivationRequired && nativeActionReview(toolEvent.actionId!, toolEvent.slots ?? {})
               ? alwaysAllowCategory(toolEvent.actionId) : null;
             if (toolEvent.raw?.toolName !== "propose_style_settings")
               appendDebugEvent(debugTurnId, "tool_waiting", toolEvent);
@@ -13658,6 +13692,7 @@ export function AgentChatWorkspace({
           return (await loadCustomConnectorSnapshot({ userId, vaultKey, vaultOwnerToken: token })).configurations;
         },
         screenContext: buildOneVoiceStructuredScreenContext({
+          voiceSettings: { requireTapConfirmation: readVoicePreferences(applicationOwnerId).requireTapConfirmation },
           appRuntimeState: appRuntimeStateRef.current,
           state: useAgentVoiceState.getState().oneVoiceState,
           lastTransition: useAgentVoiceState.getState().lastTransition,
@@ -14061,6 +14096,7 @@ export function AgentChatWorkspace({
         message: text,
         confirmedNativeGuest: !authLoading && !user && !sessionVerificationRequired,
         screenContext: buildOneVoiceStructuredScreenContext({
+          voiceSettings: { requireTapConfirmation: readVoicePreferences(applicationOwnerId).requireTapConfirmation },
           appRuntimeState: appRuntimeStateRef.current,
           state: useAgentVoiceState.getState().oneVoiceState,
           lastTransition: useAgentVoiceState.getState().lastTransition,
@@ -15609,12 +15645,17 @@ export function AgentChatWorkspace({
       return false;
     }
     const [submittedText = "", ...attachmentTexts] = kept;
-    const allowed = readAlwaysAllow(applicationOwnerId);
-    const turnOff = !attachments.length && !mediaAttachments.length ? alwaysAllowToTurnOff(submittedText, allowed) : null;
+    const turnOff = !attachments.length && !mediaAttachments.length ? alwaysAllowToTurnOff(submittedText) : null;
     if (turnOff) {
-      for (const kind of turnOff) setAlwaysAllow(applicationOwnerId, kind, false);
       echoTypedReply(submittedText.trim(), "always-allow-off");
-      replyInChat(`One will ask you again before sending ${turnOff.map((kind) => ALWAYS_ALLOW_LABELS[kind]).join(" and ")}.`);
+      const stopped = await setAlwaysAllow(applicationOwnerId, turnOff, false);
+      if (!chatSessionRef.current.isCurrent(chatEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return false;
+      if (!stopped) {
+        replyInChat("I couldn’t save that. Please try again.");
+        return true;
+      }
+      replyInChat(turnOff === "all" ? "Always allow is off for all requests and messages."
+        : `One will ask you again before sending ${ALWAYS_ALLOW_LABELS[turnOff]}.`);
       return true;
     }
     const activeLocation = liveLocationCard();
@@ -20317,6 +20358,27 @@ export function AgentChatWorkspace({
                 ? renderMcpReviewCardItem(activeMcpReview)
                 : null}
 
+              {requestChoice && requestChoice.isCurrent() ? (
+                <section aria-label="Choose a request" className="grid gap-2 rounded-2xl bg-card p-3">
+                  {requestChoice.choices.map((choice, index) => (
+                    <Button key={index} type="button" variant="subdued" className="min-h-11"
+                      onClick={async () => {
+                        if (resolvingRequest.current || !requestChoice.isCurrent()) return;
+                        resolvingRequest.current = true;
+                        setRequestChoice(null);
+                        try {
+                          const result = await choice.choose().catch(() => "This request changed. Please check again.");
+                          if (requestChoice.isCurrent()) replyInChat(result);
+                        } finally { resolvingRequest.current = false; }
+                      }}>{choice.label}</Button>
+                  ))}
+                  <Button type="button" variant="ghost" className="min-h-11" onClick={() => setRequestChoice(null)}>Close</Button>
+                </section>
+              ) : null}
+              {privateReview && vaultKey && isVaultUnlocked && privateReview.isCurrent() ? (
+                <AddressReviewCard key={privateReview.review.choices[0]!.id} {...privateReview}
+                  vaultKey={vaultKey} onClose={() => setPrivateReview(null)} />
+              ) : null}
               {pendingReview === "app" && pendingAppAction ? (
                 portalIfAnchored(
                   pendingAppActionAnchored,
@@ -20327,7 +20389,30 @@ export function AgentChatWorkspace({
                     statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pendingAppAction), person)}
                     onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}
                     onDecline={(people) => { answerConnectCard(pendingAppAction, people, { kind: "declined" }); }}
-                    footer={<AlwaysAllowToggle ownerId={applicationOwnerId} category="connect_requests" />}
+                    footer={!pendingConnectCard.resume && !pendingConnectCard.otherQuestion &&
+                      pendingConnectCard.people.some((person) => person.relationship === "none")
+                      ? <AlwaysAllowToggle ownerId={applicationOwnerId} category="connect_requests" /> : null}
+                    onPending={async (person, action) => {
+                      const { origin } = pendingAppAction;
+                      const isCurrent = () => cardChatOnScreen(origin);
+                      if (resolvingRequest.current || !isCurrent()) return;
+                      resolvingRequest.current = true;
+                      try {
+                        const outcome = await runChatConnectionAction({
+                          actionId: action === "accept" ? "connect.accept_request" :
+                            action === "reject" ? "connect.reject_request" : "connect.cancel_request",
+                          slots: { person: person.name }, personRef: person.personRef,
+                          ownerId: origin.ownerId, conversationId: origin.conversationId, isCurrent,
+                          offerChoices: (choices) => setRequestChoice({ choices, isCurrent }),
+                          idToken: await ApiService.getFirebaseIdToken().catch(() => null),
+                        });
+                        if (!isCurrent()) return;
+                        if (outcome.status === "succeeded" && pendingConnectCard.people.length === 1) {
+                          closeConnectCard(pendingAppAction);
+                        }
+                        replyInChat(outcome.summary);
+                      } finally { resolvingRequest.current = false; }
+                    }}
                     onOpenConnect={() => router.push(ROUTES.CONNECT)}
                     reviewPulse={reviewPulseState.active}
                     reviewNudge={reviewPulseState.nudge}
@@ -20340,7 +20425,9 @@ export function AgentChatWorkspace({
                     confirmLabel={pendingAppAction.event.label || "Run"}
                     footer={(() => {
                       const kind = alwaysAllowCategory(pendingAppAction.event.actionId);
-                      return kind ? <AlwaysAllowToggle ownerId={applicationOwnerId} category={kind} /> : null;
+                      return kind && !pendingAppAction.event.trustedActivationRequired &&
+                        nativeActionReview(pendingAppAction.event.actionId!, pendingAppAction.event.slots ?? {})
+                        ? <AlwaysAllowToggle ownerId={applicationOwnerId} category={kind} /> : null;
                     })()}
                     busy={appActionBusy}
                     reviewPulse={reviewPulseState.active}

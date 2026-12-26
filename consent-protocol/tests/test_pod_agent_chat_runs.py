@@ -1554,3 +1554,69 @@ async def test_sigterm_ends_an_open_native_turn_as_a_retryable_restart(monkeypat
     assert [frame async for frame in turn("next-thread")] == [
         b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
     ]
+
+
+def test_standing_approval_endpoint_is_private_scoped_and_conditional(monkeypatch):
+    from api.routes.one import pod_session
+
+    log = FakeLog()
+    owner = SimpleNamespace(
+        owner="owner-a",
+        hushh_id="pod",
+        authorization="session",
+        log=log,
+        require_access=AsyncMock(),
+    )
+    client = _client()
+    client.app.dependency_overrides[owner_context] = lambda: owner
+    endpoint = "/api/one/pod/agent-chat/approvals"
+    assert client.get(endpoint).json() == {"revision": 0, "allowed": []}
+    update = {"revision": 0, "category": "connect_requests", "enabled": True}
+    assert client.put(endpoint, json={**update, "category": "unknown"}).status_code == 422
+    assert client.put(endpoint, json={**update, "owner": "other"}).status_code == 422
+    assert not log.records
+
+    def verify(token, *, role, scope):
+        assert token == "session" and role == "app" and scope == "pod.config"
+        return None
+
+    monkeypatch.setattr(pod_session, "verified_session", verify)
+    response = client.put(endpoint, json=update)
+    assert response.status_code == 200
+    assert client.get(endpoint).headers["cache-control"] == "no-store"
+    assert client.get(endpoint).json() == {"revision": 1, "allowed": ["connect_requests"]}
+    assert client.put(endpoint, json={**update, "enabled": False}).status_code == 409
+    assert len(log.records) == 1
+
+
+def test_address_review_uses_keyed_session_and_excludes_deleted_turns(monkeypatch):
+    from hushh_mcp.one_adk import address_review as review
+    from hushh_mcp.one_adk import person_history, person_lookup
+
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    state = {"hussh:conversation_id": "chat", "temp:one_execution_surface": "typed_chat"}
+    tool = SimpleNamespace(state=state, invocation_id="live")
+    row = {"name": "Lani", "email": "lani@studio.example", "source": "past_meeting"}
+    person = person_lookup.PersonLookup(name="Lani", status="address_from_history", history=(row,))
+    monkeypatch.setattr(review, "grant", AsyncMock(return_value=("synthetic",)))
+    monkeypatch.setattr(person_history, "_meetings", AsyncMock(return_value={"Lani": [row]}))
+    import asyncio
+
+    assert asyncio.run(review.offer(tool, owner.owner, [person]))
+    session = SimpleNamespace(state=state, events=[SimpleNamespace(invocation_id="live")])
+    owner.sessions = SimpleNamespace(get_session=AsyncMock(return_value=session))
+    monkeypatch.setattr(
+        pod_agent_chat, "_without_deleted_messages", AsyncMock(return_value=(session, [], []))
+    )
+    client = _client()
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+    endpoint = "/api/one/pod/agent-chat/conversations/chat/review-address"
+    body = {"handle": state[review.DIRECTIVE]["payload"]["slots"]["choices"][0]["id"]}
+    response = client.post(endpoint, json=body)
+    assert response.json() == {"address": row["email"]}
+    assert "no-store" in response.headers["cache-control"]
+    owner.require_access.assert_awaited()
+    session.events.clear()
+    assert client.post(endpoint, json=body).status_code == 410
+    assert client.post(endpoint, json={**body, "purpose": "send"}).status_code == 422

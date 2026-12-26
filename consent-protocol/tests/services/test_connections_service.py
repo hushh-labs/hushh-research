@@ -1607,7 +1607,10 @@ def test_cancel_does_not_notify_when_the_request_was_already_resolved():
     notify_calls: list[dict] = []
     svc._cancel_notifier = lambda **kwargs: notify_calls.append(kwargs)
     with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
-        svc.cancel_request("user-a", "req-1")
+        with pytest.raises(ConnectionsError) as stale:
+            svc.cancel_request("user-a", "req-1")
+        assert stale.value.status_code == 409
+    assert not any("UPDATE connection_scope_proposals" in sql for sql, _ in db.calls)
 
     assert notify_calls == []
     assert not any("INSERT INTO feed_events" in sql for sql, _ in db.calls)
@@ -2547,6 +2550,7 @@ def test_list_requests_stringifies_a_real_driver_datetime():
     ]
     proposal_rows = [
         {
+            "connection_request_id": "req-1",
             "id": "prop-1",
             "scope_handle": "handle-1",
             "capability_key": "cap.demo",
@@ -3651,3 +3655,68 @@ def test_tombstone_sealed_pending_requests_feed_transition_and_accept_retirement
     assert exc_info.value.status_code == 410
     assert any("SET status = 'cancelled'" in sql for sql, _ in cancel_writes)
     assert resolved_proposals == [("req-dead-1", "declined", "requester_account_deleted")]
+
+
+def test_cancel_retry_only_replays_an_actual_cancellation():
+    service = _svc()
+    db = _RecordingDB([[{"id": "r", "requester_user_id": "a", "status": "cancelled"}]])
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
+        assert service.cancel_request("a", "r") == {"requestId": "r", "status": "cancelled"}
+    assert len(db.calls) == 1
+
+
+def test_pending_page_is_bounded_and_scopes_are_batched():
+    service = _svc()
+    db = _RecordingDB(
+        [
+            [{"id": str(i)} for i in range(3)],
+            [{"id": "scope", "connection_request_id": "1"}],
+        ]
+    )
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
+        page = service.list_requests("a", direction="incoming", limit=3)
+    assert len(db.calls) == 2
+    assert "LIMIT" in db.calls[0][0]
+    assert [len(row["scopes"]) for row in page] == [0, 1, 0]
+
+
+def test_connection_budget_enforces_both_windows_with_no_local_fallback():
+    from hushh_mcp.services.connection_budget import admit
+
+    db = _RecordingDB([[{"used": 11, "is_owner": False}, {"used": 12, "is_owner": True}], []])
+    with pytest.raises(ConnectionsError) as limited:
+        admit(db, "owner", "chat", "write")
+    assert limited.value.status_code == 429
+    assert "owner" not in db.calls[0][1].values()
+    with pytest.raises(ConnectionsError) as unavailable:
+        admit(db, "owner", "chat", "read")
+    assert unavailable.value.status_code == 503
+
+
+def test_pending_reference_never_targets_a_replacement_request(monkeypatch):
+    from hushh_mcp.services import connect_person_ref as refs
+
+    card = SimpleNamespace(relationship="pending_outgoing", target="other", issued_at_ms=500)
+    monkeypatch.setattr(refs, "open_connect_person", lambda *a, **kw: card)
+    db = _RecordingDB([[]])
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
+        with pytest.raises(ConnectionsError) as stale:
+            _svc().pending_from_ref("a", "opaque", "chat")
+    assert stale.value.status_code == 409
+    sql, args = db.calls[0]
+    assert "created_at <=" in sql and args["issued"] == 500
+    assert args["sender"] == "a" and args["receiver"] == "other"
+
+
+def test_expired_connection_worker_cannot_start_a_write():
+    from hushh_mcp.services.connection_budget import deadline
+
+    token = deadline.set(1.0)
+    try:
+        with patch("hushh_mcp.services.connections_service.get_db") as database:
+            with pytest.raises(ConnectionsError) as timed_out:
+                _svc().admit_request("owner", write=True)
+            assert timed_out.value.status_code == 504
+            database.assert_not_called()
+    finally:
+        deadline.reset(token)

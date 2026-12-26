@@ -516,27 +516,43 @@ export class ConnectionsService {
     };
   }
 
+  static async pendingCard(opts: {
+    idToken: string; personRef: string; conversationId: string; signal: AbortSignal;
+  }): Promise<{ id: string; incoming: boolean; scopes: boolean }> {
+    const response = await ApiService.apiFetch("/api/one/connections/requests/pending-card", {
+      method: "GET", cache: "no-store", signal: opts.signal,
+      headers: {
+        ...authHeaders(opts.idToken),
+        "X-Connection-Person-Ref": opts.personRef,
+        "X-Agent-Conversation-Id": opts.conversationId,
+      },
+    });
+    return jsonOrThrow(response);
+  }
+
   static async listRequests(opts: {
     idToken: string;
     direction: "incoming" | "outgoing";
+    signal?: AbortSignal;
+    chat?: string;
   }): Promise<ConnectionRequest[]> {
-    const response = await ApiService.apiFetch(
-      `/api/one/connections/requests?direction=${opts.direction}`,
-      { method: "GET", headers: authHeaders(opts.idToken) },
-    );
-    const payload = await jsonOrThrow<{ items: ConnectionRequest[] }>(response);
-    return payload.items ?? [];
+    const signal = opts.signal ?? AbortSignal.timeout(8000);
+    const items: ConnectionRequest[] = [];
+    for (let offset = 0; offset < 1000; offset += 100) {
+      const url = "/api/one/connections/requests?direction=" + opts.direction +
+        (offset ? "&offset=" + offset : "") + (opts.chat ? "&chat=" + opts.chat : "");
+      const response = await ApiService.apiFetch(url, {
+        method: "GET", headers: authHeaders(opts.idToken), signal,
+      });
+      const page = await jsonOrThrow<{ items: ConnectionRequest[]; hasMore?: boolean }>(response);
+      items.push(...page.items);
+      if (!page.hasMore) return items;
+    }
+    throw new Error("Too many requests. Narrow the search.");
   }
 
-  static async listIncomingRequests(opts: {
-    idToken: string;
-  }): Promise<ConnectionRequest[]> {
-    const response = await ApiService.apiFetch(
-      "/api/one/connections/requests?direction=incoming",
-      { method: "GET", headers: authHeaders(opts.idToken) },
-    );
-    const payload = await jsonOrThrow<{ items: ConnectionRequest[] }>(response);
-    return payload.items ?? [];
+  static async listIncomingRequests(opts: { idToken: string }): Promise<ConnectionRequest[]> {
+    return this.listRequests({ ...opts, direction: "incoming" });
   }
 
   static async getScopeCatalog(opts: {
@@ -607,7 +623,7 @@ export class ConnectionsService {
       "/api/one/connections/requests",
       {
         method: "POST",
-        ...(opts.signal ? { signal: opts.signal } : {}),
+        signal: opts.signal ?? AbortSignal.timeout(8000),
         headers: authHeaders(opts.idToken),
         body: JSON.stringify({
           ...("personRef" in opts
@@ -677,6 +693,8 @@ export class ConnectionsService {
   static async accept(opts: {
     idToken: string;
     requestId: string;
+    chat?: string;
+    signal?: AbortSignal;
     selectedRequestedScopeHandles?: string[];
     selectedOfferedScopeHandles?: string[];
   }): Promise<void> {
@@ -685,9 +703,9 @@ export class ConnectionsService {
       opts.selectedRequestedScopeHandles !== undefined ||
       opts.selectedOfferedScopeHandles !== undefined;
     const response = await ApiService.apiFetch(
-      `/api/one/connections/requests/${encodeURIComponent(opts.requestId)}/accept`,
+      `/api/one/connections/requests/${encodeURIComponent(opts.requestId)}/accept` + (opts.chat ? "?chat=" + opts.chat : ""),
       {
-        method: "POST",
+        method: "POST", signal: opts.signal ?? AbortSignal.timeout(8000),
         headers: authHeaders(opts.idToken),
         // Omit the body for legacy no-scope accepts. Proposal-bearing requests
         // fail closed on the server until the review UI supplies both selections.
@@ -706,18 +724,20 @@ export class ConnectionsService {
   static async reject(opts: {
     idToken: string;
     requestId: string;
+    chat?: string;
+    signal?: AbortSignal;
     /** Also stop this person from sending another request. */
     block?: boolean;
   }): Promise<void> {
     const response = await ApiService.apiFetch(
-      `/api/one/connections/requests/${encodeURIComponent(opts.requestId)}/reject`,
+      `/api/one/connections/requests/${encodeURIComponent(opts.requestId)}/reject` + (opts.chat ? "?chat=" + opts.chat : ""),
       opts.block
         ? {
-            method: "POST",
+            method: "POST", signal: opts.signal ?? AbortSignal.timeout(8000),
             headers: { ...authHeaders(opts.idToken), "Content-Type": "application/json" },
             body: JSON.stringify({ block: true }),
           }
-        : { method: "POST", headers: authHeaders(opts.idToken) },
+        : { method: "POST", signal: opts.signal ?? AbortSignal.timeout(8000), headers: authHeaders(opts.idToken) },
     );
     await jsonOrThrow<unknown>(response);
   }
@@ -747,10 +767,12 @@ export class ConnectionsService {
   static async cancel(opts: {
     idToken: string;
     requestId: string;
+    chat?: string;
+    signal?: AbortSignal;
   }): Promise<void> {
     const response = await ApiService.apiFetch(
-      `/api/one/connections/requests/${encodeURIComponent(opts.requestId)}/cancel`,
-      { method: "POST", headers: authHeaders(opts.idToken) },
+      `/api/one/connections/requests/${encodeURIComponent(opts.requestId)}/cancel` + (opts.chat ? "?chat=" + opts.chat : ""),
+      { method: "POST", signal: opts.signal ?? AbortSignal.timeout(8000), headers: authHeaders(opts.idToken) },
     );
     await jsonOrThrow<unknown>(response);
   }

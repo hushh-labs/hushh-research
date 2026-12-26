@@ -2306,9 +2306,9 @@ async def ask_consent_agent(
     tool_context: ToolContext,
     target: Literal["consent", "connections"] = "consent",
 ) -> dict[str, Any]:
-    """For changes to trusted people or relationships, call first with target="connections".
-
-    Pass the owner's original words before listing people or looking up app actions.
+    """Pending connections in typed chat go directly to run_app_action with person:
+    connect.cancel_request (outgoing), connect.accept_request or connect.reject_request.
+    For other relationship changes call first with target="connections" and original words.
     For an explicit disconnect use the dedicated removal action with owner confirmation.
     A relationship label change is unsupported. Never replace it with a disconnect.
     If the intended change is unclear ask for clarification. A handoff or suggestion
@@ -2328,6 +2328,17 @@ async def ask_consent_agent(
         }
     journey = journey_for_specialist_request(agent_id, request)
     if journey is not None:
+        from hushh_mcp.one_adk.approval_policy import CHAT_REQUEST_ACTIONS
+
+        if (
+            journey["action_id"] in CHAT_REQUEST_ACTIONS
+            and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        ):
+            return {
+                "status": "in_chat",
+                "action_id": journey["action_id"],
+                "message": "If this matches, call run_app_action now with the person's name in person.",
+            }
         # The word "connection" alone can win the removal journey. A ranked match
         # cannot establish intent to disconnect. Do not try the runner-up or Nav.
         if journey["action_id"] == "connect.remove_connection":

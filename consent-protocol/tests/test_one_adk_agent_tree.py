@@ -6337,7 +6337,13 @@ def test_specialist_declarations_distinguish_actions_from_lookups():
     connections = description(ask_consent_agent)
     assert 'call first with target="connections"' in connections
     assert "Never replace it with a disconnect" in connections
-    assert 'target="connections" first when offered' in description(list_my_connections)
+    assert "For other relationship changes" in connections
+    assert "connect.cancel_request" in connections and "run_app_action" in connections
+    lookup = description(list_my_connections)
+    assert "never with ask_consent_agent" in lookup
+    assert "request_connection=true" in lookup
+    assert "Never set for lookups, meetings or unclear choices" in lookup
+    assert "Cancel, accept or decline a pending connection via run_app_action" in lookup
 
 
 @pytest.mark.asyncio

@@ -221,6 +221,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/clear$/,
   /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/messages\/[A-Za-z0-9_.:-]{1,256}$/,
+  /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/review-address$/,
   /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/answered-cards\/[A-Za-z0-9_.:-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
   new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
@@ -240,6 +241,7 @@ const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat/capabilities",
   "agent-chat/portfolio-context",
   RECEIPT_CHAT_RESULT,
+  "agent-chat/approvals",
   "agent-chat/feedback",
   "agent-chat/proposals",
   "agent-chat/proposals/typed",
@@ -594,6 +596,14 @@ export async function ownerPodRequest(
       }
       if (!isVaultSessionEpochCurrent(vaultEpoch)) throw new Error("POD_VAULT_SESSION_CHANGED");
     }
+    if (route === "agent-chat/approvals" && (path !== route || session.role !== "app" ||
+        !session.scopes.includes("pkm.read") || (method !== "GET" &&
+          (method !== "PUT" || !session.scopes.includes("pod.config"))))) {
+      throw new Error("POD_CHAT_REQUEST_INVALID");
+    }
+    if (route.endsWith("/review-address") && (path !== route || method !== "POST" ||
+        session.role !== "app" || !session.scopes.includes("pkm.read") ||
+        !isVaultSessionEpochCurrent(vaultEpoch))) throw new Error("POD_CHAT_REQUEST_INVALID");
     if (route === "agent-chat/browser-activity" && (method !== "POST" || session.role !== "app" || !session.scopes.includes("pod.status") || !session.scopes.includes("pkm.read") || !session.scopes.includes("browser.observe"))) throw new Error("POD_CHAT_REQUEST_INVALID");
     if (route.startsWith("browser/")) {
       const read =

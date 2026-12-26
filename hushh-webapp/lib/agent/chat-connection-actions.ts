@@ -31,9 +31,16 @@ function named<T extends { name: string }>(rows: readonly T[], wanted: string): 
   return exact.length ? exact : rows.filter((row) => folded(row.name).split(" ")[0] === wanted);
 }
 
+export type ConnectionChoice = {
+  label: string;
+  choose: () => Promise<string>;
+};
 type Row = { id: string; name: string; asksForInformation: boolean };
 
-async function candidates(actionId: ChatConnectionAction, idToken: string, person: string): Promise<{ rows: Row[]; complete: boolean }> {
+async function candidates(
+  actionId: ChatConnectionAction, idToken: string, person: string, owner: string,
+  transport: { chat?: string; signal: AbortSignal },
+): Promise<{ rows: Row[]; complete: boolean }> {
   if (actionId === "connect.remove_connection") {
     const page = await ConnectionsService.listConnectionsPage({ idToken, query: person, limit: 50 });
     return {
@@ -42,10 +49,11 @@ async function candidates(actionId: ChatConnectionAction, idToken: string, perso
     };
   }
   const items = await ConnectionsService.listRequests({
-    idToken, direction: actionId === "connect.cancel_request" ? "outgoing" : "incoming",
+    ...transport, idToken, direction: actionId === "connect.cancel_request" ? "outgoing" : "incoming",
   });
   return {
-    rows: items.filter((item) => item.status === "pending").map((item) => ({
+    rows: items.filter((item) => item.status === "pending" && item.id &&
+      (actionId === "connect.cancel_request" ? item.requesterUserId : item.addresseeUserId) === owner).map((item) => ({
       id: item.id,
       name: connectPersonName({ displayName: item.counterpartDisplayName }),
       asksForInformation: Boolean(item.scopes?.length),
@@ -58,6 +66,9 @@ export async function runChatConnectionAction(input: {
   actionId: ChatConnectionAction;
   slots: Record<string, unknown> | null | undefined;
   ownerId: string;
+  conversationId?: string | null;
+  personRef?: string;
+  offerChoices?: (choices: ConnectionChoice[]) => void;
   idToken: string | null | undefined;
   /** Checked just before the change, so a switched chat or account stops it. */
   isCurrent: () => boolean;
@@ -69,30 +80,62 @@ export async function runChatConnectionAction(input: {
   if (!idToken) return failed("Sign in again to do that.");
   const copy = ACTIONS[actionId];
   try {
-    const { rows, complete } = await candidates(actionId, idToken, person);
-    const matches = named(rows, folded(person));
-    if (matches.length > 1 || (matches.length === 1 && !complete)) {
-      return failed(`More than one person matches ${person}. Open Connect to choose the right one.`);
+    const chat = input.conversationId ? Array.from(new Uint8Array(await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode("one-chat\x1f" + input.conversationId),
+    )), (byte) => byte.toString(16).padStart(2, "0")).join("") : undefined;
+    const transport = { chat, signal: AbortSignal.timeout(8000) };
+    let matches: Row[];
+    if (input.personRef) {
+      if (!input.conversationId) return failed("This chat changed.");
+      const row = await ConnectionsService.pendingCard({
+        idToken, personRef: input.personRef, conversationId: input.conversationId, signal: transport.signal,
+      });
+      if (!row.id || typeof row.scopes !== "boolean" || row.incoming !== (actionId !== "connect.cancel_request") ||
+          actionId === "connect.remove_connection") return failed("This request changed.");
+      matches = [{ id: row.id, name: person, asksForInformation: row.scopes }];
+    } else {
+      const { rows, complete } = await candidates(actionId, idToken, person, ownerId, transport);
+      if (!complete) return failed("Please give the full name.");
+      matches = named(rows, folded(person));
     }
-    const [match] = matches;
-    if (!match) return failed(`${copy.missing} ${person}.`);
-    // A request that also asks for information has choices only its own screen can show.
-    if (actionId === "connect.accept_request" && match.asksForInformation) {
-      return failed(`${match.name} also asked for information. Open Connect to choose what to share.`);
+    if (!input.isCurrent()) return failed("This chat changed.");
+    const [first] = matches;
+    if (!first) return failed(copy.missing + " " + person + ".");
+    const acceptOnly = (match: Row) => actionId === "connect.accept_request" && match.asksForInformation;
+    let used = false;
+    const apply = async (match: Row, choice = false) => {
+      if (used || !input.isCurrent()) return failed("This request changed.");
+      used = true;
+      const args = { idToken, requestId: match.id, chat, signal: choice ? AbortSignal.timeout(8000) : transport.signal };
+      if (actionId === "connect.cancel_request") await ConnectionsService.cancel(args);
+      else if (actionId === "connect.reject_request") await ConnectionsService.reject(args);
+      else if (actionId === "connect.accept_request") await ConnectionsService.accept({
+        ...args, ...(acceptOnly(match) ? { selectedRequestedScopeHandles: [], selectedOfferedScopeHandles: [] } : {}),
+      });
+      else {
+        const { removed } = await ConnectionsService.removeConnection({ idToken, connectionId: match.id });
+        if (removed < 1) return failed("I couldn’t remove this connection.");
+      }
+      if (actionId === "connect.accept_request" || actionId === "connect.remove_connection") {
+        CacheSyncService.onConnectionGraphMutated(ownerId);
+      } else CacheSyncService.onConnectionCapabilityMutated(ownerId);
+      return { status: "succeeded" as const, summary: copy.done + " " + match.name + "." };
+    };
+    if (matches.length === 1 && !acceptOnly(first)) return await apply(first);
+    if (!input.offerChoices || matches.length > 8) return failed("Please give the full name.");
+    if (new Set(matches.map((match) => folded(match.name))).size !== matches.length) {
+      return failed("These names match. Review the requests in Connect.");
     }
-    if (!input.isCurrent()) return failed("This chat changed, so I didn\u2019t do that.");
-    if (actionId === "connect.cancel_request") await ConnectionsService.cancel({ idToken, requestId: match.id });
-    else if (actionId === "connect.reject_request") await ConnectionsService.reject({ idToken, requestId: match.id });
-    else if (actionId === "connect.accept_request") await ConnectionsService.accept({ idToken, requestId: match.id });
-    else {
-      const { removed } = await ConnectionsService.removeConnection({ idToken, connectionId: match.id });
-      if (removed < 1) return failed(`I couldn\u2019t remove your connection with ${match.name}.`);
-    }
-    if (actionId === "connect.accept_request" || actionId === "connect.remove_connection") {
-      CacheSyncService.onConnectionGraphMutated(ownerId);
-    } else CacheSyncService.onConnectionCapabilityMutated(ownerId);
-    return { status: "succeeded", summary: `${copy.done} ${match.name}.` };
+    const verb = {
+      "connect.cancel_request": "Cancel request to", "connect.reject_request": "Decline request from",
+      "connect.accept_request": "Accept request from", "connect.remove_connection": "Remove",
+    }[actionId];
+    input.offerChoices(matches.map((match) => ({
+      label: acceptOnly(match) ? "Connect only with " + match.name : verb + " " + match.name,
+      choose: async () => (await apply(match, true)).summary,
+    })));
+    return failed(matches.length > 1 ? "Which person?" : "Connect without sharing information?");
   } catch {
-    return failed("I couldn\u2019t do that. Try again in a moment.");
+    return failed("I couldn’t verify that request. Please try again.");
   }
 }
