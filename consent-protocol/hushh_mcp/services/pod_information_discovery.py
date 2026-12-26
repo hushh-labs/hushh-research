@@ -369,7 +369,9 @@ async def read_information_discovery(owner: str, options: InformationDiscoveryOp
         service = ConnectionsService()
         async with asyncio.timeout(8):
             await asyncio.to_thread(service.admit_request, owner)
-            rows = await asyncio.to_thread(service.list_requests, owner, direction=direction)
+            rows = await asyncio.to_thread(
+                service.list_requests, owner, direction=direction, limit=101
+            )
         result["hasMore"] = len(rows) > 100
         result["connectionRequests"] = [
             {

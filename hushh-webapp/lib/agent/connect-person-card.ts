@@ -80,6 +80,7 @@ export type PendingRequestAction = "accept" | "reject" | "cancel" | "connectOnly
 
 export type ConnectCardStatus =
   | { kind: "accepting" | "rejecting" | "cancelling" | "chooseSharing" }
+  | { kind: "expired"; message: string }
   | { kind: "accepted" | "rejected" | "cancelled" }
   | { kind: "idle" | "sending" | "sent" | "declined" }
   | Extract<ConnectCardOutcome, { kind: "failed" }>;
@@ -131,6 +132,9 @@ export function moveConnectCard(
       return (next.kind === "sending" || next.kind === "declined") && awaitsConnectAnswer(now);
     }
     // Claim the row before any token or network wait. Only its own result can settle it.
+    if (next.kind === "expired") {
+      return now.kind === "accepting" || now.kind === "rejecting" || now.kind === "cancelling";
+    }
     switch (now.kind) {
       case "idle": return person.relationship === "pending_outgoing"
         ? next.kind === "cancelling" : next.kind === "accepting" || next.kind === "rejecting";
@@ -158,7 +162,7 @@ export function connectCardProgress(
   const requestsSettled = people.every((person) => {
     if (person.relationship === "none") return true;
     const { kind } = connectCardStatus(statuses, card, person);
-    return kind === "accepted" || kind === "rejected" || kind === "cancelled";
+    return kind === "expired" || kind === "accepted" || kind === "rejected" || kind === "cancelled";
   });
   return {
     unanswered, sending, sent: by("sent"), declined: by("declined"), sendsSettled,
@@ -167,6 +171,11 @@ export function connectCardProgress(
 }
 
 const FINAL_STATUSES = new Set([404, 409, 410, 422]);
+
+export function isFinalConnectCardError(error: unknown): error is Error {
+  const status = (error as { status?: unknown } | null)?.status;
+  return error instanceof Error && typeof status === "number" && FINAL_STATUSES.has(status);
+}
 
 export async function sendConnectCardRequest(
   person: ConnectCardPerson,
@@ -183,8 +192,7 @@ export async function sendConnectCardRequest(
     });
     return { kind: "sent" };
   } catch (error) {
-    const status = (error as { status?: unknown } | null)?.status;
-    if (typeof status === "number" && FINAL_STATUSES.has(status) && error instanceof Error) {
+    if (isFinalConnectCardError(error)) {
       return { kind: "failed", message: error.message, final: true };
     }
     return { kind: "failed", message: unavailable, final: false };

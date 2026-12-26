@@ -3754,3 +3754,32 @@ def test_standalone_connect_charges_only_the_owner(operation, cap):
     with pytest.raises(ConnectionsError) as limited:
         admit(db, "owner", "", operation)
     assert limited.value.status_code == 429
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("total", "more"), [(100, False), (400, True)])
+async def test_pod_request_page_bounds_the_scope_batch_before_projection(total, more):
+    from hushh_mcp.services.pod_information_discovery import (
+        InformationDiscoveryOptions,
+        read_information_discovery,
+    )
+
+    rows = [{"id": str(i), "counterpart_user_id": f"user-{i}"} for i in range(total)]
+    batches = []
+
+    def query(sql, params):
+        if "FROM connection_requests" in sql:
+            return rows[: params["limit"]]
+        batches.append(params["ids"])
+        return []
+
+    with (
+        patch.object(ConnectionsService, "admit_request"),
+        patch.object(ConnectionsService, "_execute_many", side_effect=query),
+    ):
+        result = await read_information_discovery(
+            "owner", InformationDiscoveryOptions(operation="connection_requests")
+        )
+    assert len(result["connectionRequests"]) == 100
+    assert result["hasMore"] is more
+    assert batches == [[str(i) for i in range(min(total, 101))]]

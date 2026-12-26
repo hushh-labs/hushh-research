@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 
+import { isFinalConnectCardError } from "@/lib/agent/connect-person-card";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { ConnectionsService } from "@/lib/services/connections-service";
@@ -73,9 +74,10 @@ export async function runChatConnectionAction(input: {
   idToken: string | null | undefined;
   /** Checked just before the change, so a switched chat or account stops it. */
   isCurrent: () => boolean;
-}): Promise<{ status: "succeeded" | "failed"; summary: string; needsConnectOnly?: boolean }> {
+}): Promise<{ status: "succeeded" | "failed"; summary: string; needsConnectOnly?: boolean; expired?: boolean }> {
   const { actionId, ownerId, idToken } = input;
   const failed = (summary: string) => ({ status: "failed" as const, summary });
+  const expired = () => ({ ...failed("Ask again to refresh this request."), expired: true });
   const person = typeof input.slots?.person === "string" ? input.slots.person.trim().slice(0, 200) : "";
   if (!person) return failed("Tell me who you mean.");
   if (!idToken) return failed("Sign in again to do that.");
@@ -92,7 +94,7 @@ export async function runChatConnectionAction(input: {
         idToken, personRef: input.personRef, conversationId: input.conversationId, signal: transport.signal,
       });
       if (!row.id || typeof row.scopes !== "boolean" || row.incoming !== (actionId !== "connect.cancel_request") ||
-          actionId === "connect.remove_connection") return failed("This request changed.");
+          actionId === "connect.remove_connection") return expired();
       matches = [{ id: row.id, name: person, asksForInformation: row.scopes }];
     } else {
       const { rows, complete } = await candidates(actionId, idToken, person, ownerId, transport);
@@ -141,7 +143,8 @@ export async function runChatConnectionAction(input: {
       choose: async () => (await apply(match, true)).summary,
     })));
     return failed(matches.length > 1 ? "Which person?" : "Connect without sharing information?");
-  } catch {
+  } catch (error) {
+    if (input.personRef && isFinalConnectCardError(error)) return expired();
     return failed("I couldn’t verify that request. Please try again.");
   }
 }

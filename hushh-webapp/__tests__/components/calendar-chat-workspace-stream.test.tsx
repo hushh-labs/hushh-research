@@ -911,6 +911,55 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     expect(accept).toHaveBeenCalledOnce();
   });
 
+  it("retires an expired row without a write and resumes after the sibling finishes", async () => {
+    const { turns } = await plan({ people: [
+      { ...person, relationship: "pending_incoming" }, { ...other, relationship: "pending_outgoing" },
+    ] });
+    const cancel = vi.spyOn(ConnectionsService, "cancel").mockResolvedValue(undefined);
+    const accept = vi.spyOn(ConnectionsService, "accept").mockResolvedValue(undefined);
+    const lookup = vi.mocked(ApiService.apiFetch)
+      .mockResolvedValueOnce(gone.clone())
+      .mockResolvedValueOnce(Response.json({ id: "other", incoming: false, scopes: false }));
+    const [first, second] = screen.getAllByTestId("connect-person-card-row");
+    fireEvent.click(within(first!).getByRole("button", { name: "Accept" }));
+    await within(first!).findByText("Ask again to refresh this request.");
+    expect(within(first!).queryByRole("button")).toBeNull();
+    expect(accept).not.toHaveBeenCalled();
+    expect(turns).toHaveLength(1);
+    fireEvent.click(within(second!).getByRole("button", { name: "Cancel request" }));
+    await screen.findByText("Planning turn 2");
+    expect(turns).toHaveLength(2);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ requestId: "other" }));
+    expect(lookup.mock.calls.filter(([url]) => String(url).endsWith("/pending-card"))).toHaveLength(2);
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+
+  it("keeps one refresh hint after the last pending row expires", async () => {
+    const { turns } = await plan({ resume: false, people: [{ ...person, relationship: "pending_outgoing" }] });
+    const cancel = vi.spyOn(ConnectionsService, "cancel").mockResolvedValue(undefined);
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(gone.clone());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel request" }));
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    expect(await screen.findAllByText("Ask again to refresh this request.")).toHaveLength(1);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(turns).toHaveLength(1);
+  });
+
+  it("lets the owner retry a temporary lookup failure without resuming early", async () => {
+    const { turns } = await plan({ resume: false, people: [{ ...person, relationship: "pending_incoming" }] });
+    const accept = vi.spyOn(ConnectionsService, "accept").mockResolvedValue(undefined);
+    vi.mocked(ApiService.apiFetch)
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ id: "incoming", incoming: true, scopes: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await screen.findByText("I couldn’t verify that request. Please try again.");
+    expect(accept).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(accept).toHaveBeenCalledOnce());
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+    expect(turns).toHaveLength(1);
+  });
+
   it("keeps a scoped decision on its own row and allows retry after dismissal or failure", async () => {
     vi.spyOn(ConnectionsService, "pendingCard").mockResolvedValue({ id: "incoming", incoming: true, scopes: true });
     const accept = vi.spyOn(ConnectionsService, "accept").mockRejectedValueOnce(new Error("offline"))

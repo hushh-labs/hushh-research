@@ -9403,6 +9403,12 @@ export function AgentChatWorkspace({
       answerConnectCard(pending, [person], { kind: "chooseSharing" });
       return;
     }
+    if (outcome.expired) {
+      answerConnectCard(pending, [person], { kind: "expired", message: outcome.summary });
+      // If this was the last row, the card closed and the refresh hint belongs in chat.
+      if (!isCurrent()) replyInChat(outcome.summary);
+      return;
+    }
     answerConnectCard(pending, [person], { kind: outcome.status === "succeeded" ? done : "idle" });
     replyInChat(outcome.summary);
   };

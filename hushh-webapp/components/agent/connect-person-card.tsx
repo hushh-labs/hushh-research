@@ -30,6 +30,7 @@ function statusText(person: ConnectCardPerson, status: ConnectCardStatus): strin
     case "rejecting": return "Declining…";
     case "cancelling": return "Cancelling…";
     case "chooseSharing": return "Connect without sharing information?";
+    case "expired": return status.message;
     case "accepted": return "Connected";
     case "rejected": return "Request declined";
     case "cancelled": return "Request cancelled";
