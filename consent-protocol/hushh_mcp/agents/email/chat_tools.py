@@ -87,6 +87,31 @@ _HARD_NEEDS_REPLY_ERROR_CODES = frozenset(
         "invalid_argument",
     }
 )
+_RECEIPT_COLUMNS = {
+    "source_ref": "source_ref",
+    "kind": "type",
+    "merchant": "from",
+    "subject": "subject",
+    "date_local": "date",
+    "amount": "amount",
+    "currency": "currency",
+    "payment_method": "paid with",
+    "due_date": "due",
+    "tax_amount": "tax",
+    "attachments": "attachments",
+    "amount_candidates": "possible amounts",
+    "account_email": "mailbox",
+    "snippet": "snippet",
+}
+_RECEIPT_TYPES = {
+    "paid_receipt": "Paid",
+    "refund": "Refund",
+    "pending_invoice": "Unpaid invoice",
+    "inward_credit": "Money received",
+    "card_payment": "Card payment",
+    "statement": "Statement",
+    "order_update": "Order update",
+}
 _NOTHING_WAITING_NOTE = (
     "Checked up to 25 recent inbox conversations per mailbox, from the last 30 days, without "
     "Gmail's Promotions, Social, Updates and Forums. In none of them is a person's message the "
@@ -1657,7 +1682,7 @@ async def gmail_scan_receipts(
         account: Leave empty to scan every connected mailbox. Pass one address
             only when the owner names that mailbox.
 
-    Each item names its mailbox in ``account_email`` when there are several.
+    Each item names its ``mailbox`` when there are several.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -1963,17 +1988,15 @@ async def gmail_scan_receipts(
     # Keep tool output comfortably bounded while preserving exact server-computed totals
     def compact(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # A quarter of receipts goes to the model at once, so each fact is sent one time.
-        shown = ("source_ref", "kind", "merchant", "subject", "date_local", "amount", "currency")
-        shown += ("payment_method", "due_date", "tax_amount", "attachments", "amount_candidates")
-        shown += ("account_email",)
-        return [
-            {
-                k: item[k]
-                for k in (*shown, *(() if item.get("amount") else ("snippet",)))
-                if item.get(k) not in (None, [], "")
-            }
-            for item in items
-        ]
+        # An answer copies these names into its table, so they are words the owner can read.
+        rows = []
+        for item in items:
+            facts = {name: item.get(key) for key, name in _RECEIPT_COLUMNS.items()}
+            facts["type"] = _RECEIPT_TYPES.get(str(item.get("kind")), "Other")
+            if item.get("amount"):
+                facts.pop("snippet")
+            rows.append({k: v for k, v in facts.items() if v not in (None, [], "")})
+        return rows
 
     # Emails with an amount first, so the limit never drops one for an email without.
     compact_items = compact(sorted(summary["items"], key=lambda r: not r.get("amount"))[:150])

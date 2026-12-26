@@ -1111,7 +1111,12 @@ async def test_gmail_scan_receipts_autopaginates_retries_429_computes_exact_tota
     # INR: pending invoice separated cleanly!
     assert res["totals_by_currency"]["INR"]["pending_invoices_total"] == "12500.00"
     assert res["counts"]["pending_invoices"] == 1
-    assert res["pending_invoices"][0]["due_date"] == "Nov 30, 2026"
+    assert "coverage_note" not in res
+    # The answer copies these names into its table, so none of them may look like code.
+    invoice = res["pending_invoices"][0]
+    assert (invoice["type"], invoice["due"]) == ("Unpaid invoice", "Nov 30, 2026")
+    names = {name for item in res["items"] for name in item} - {"source_ref"}
+    assert not [name for name in names if "_" in name]
 
     # Zero raw Gmail provider IDs or pagination tokens leaked into tool output!
     serialized = json.dumps(res)
@@ -2644,7 +2649,7 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
     monkeypatch.setattr(chat_tools, "_make_additional_gmail_service", lambda *_: services["other"])
     monkeypatch.setattr(chat_tools, "GmailMetadataReader", _ScanReader)
     result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
-    assert {(i["merchant"], i["account_email"]) for i in result["items"]} == {
+    assert {(i["from"], i["mailbox"]) for i in result["items"]} == {
         ("Uber", work),
         ("Lyft", home),
     }

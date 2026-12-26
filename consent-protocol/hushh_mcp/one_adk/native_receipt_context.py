@@ -64,7 +64,7 @@ _SEARCH_MAIL = {
         "Answer in a sentence or two, then a short list of shop, date and amount, without a table, "
         "headings or a coverage section. When a shop and a card or payment service both wrote "
         "about one payment, list and count it once, and leave out payments to a card, statements, "
-        "coupons and anything that is not a purchase. An order_update titled as a receipt or order "
+        "coupons and anything that is not a purchase. An Order update titled as a receipt or order "
         "confirmation is a purchase. Quote a total only from the scan result, and never add "
         "amounts yourself. If a shop and a card service both wrote about one payment, say the "
         "total may count it twice. If the search did not reach every date, say once which dates it covers."
