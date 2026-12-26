@@ -4211,8 +4211,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel disabled={deletingMessage}>No, keep it</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
+                    <AlertDialogCancel size="standard" disabled={deletingMessage}>No, keep it</AlertDialogCancel>
+                    <AlertDialogAction size="standard" variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
                       {deletingMessage ? "Deleting…" : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
@@ -4231,9 +4231,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
             <AlertDialogDescription>All messages in this chat will be permanently removed from your device.</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className={styles.deleteChatFooter}>
-            <AlertDialogCancel disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="standard" disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction size="standard" variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
               {deletingChat ? "Deleting…" : "Delete chat"}
             </AlertDialogAction>
           </AlertDialogFooter>
