@@ -11,6 +11,7 @@ import { readActionCards, savedGoalsOffer } from "@/lib/agent/chat-action-cards"
 import { isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { updateVoicePreferences } from "@/lib/agent/voice-preferences";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { goalInput } from "@/lib/goals/goal-model";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
@@ -759,26 +760,32 @@ describe("Goals workspace", () => {
   });
 
   it("retains a failed name-only draft and reuses its identity when the owner retries", async () => {
+    const name = "Run a book club";
     mocks.create.mockResolvedValueOnce({ result: { success: false } }).mockImplementationOnce(async () => {
-      mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, taskIds: [] }], tasks: [task] });
+      mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, title: name, outcome: name, taskIds: [] }], tasks: [task] });
       return { goalId: goal.id, result: { success: true } };
     });
     render(<GoalsWorkspace />);
     await screen.findByText("No goals yet");
+    expect(screen.queryByRole("button", { name: /guided/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
     expect(screen.queryByLabelText("Category (optional)")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Write a goal name to save.");
     expect(mocks.create).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
+    fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: name } });
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     await screen.findByRole("alert");
-    expect(screen.getByLabelText("Goal name")).toHaveValue(goal.title);
+    expect(screen.getByLabelText("Goal name")).toHaveValue(name);
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     await screen.findByRole("button", { name: "Rename", exact: true });
     const first = mocks.create.mock.calls[0];
-    expect(first?.[0]).toMatchObject({ title: goal.title, outcome: goal.title, taskIds: [], category: null });
+    expect(first?.[0]).toMatchObject({ title: name, outcome: name, taskIds: [], category: null });
+    const saved = goalInput(first[0]);
+    expect(saved.zoneId ?? null).toBeNull();
+    expect(saved.stages ?? []).toEqual([]);
+    expect(saved.targetDate ?? null).toBeNull();
     expect(first?.[1]).toMatchObject({ confirmedByUser: true, draftId: expect.any(String) });
     expect(mocks.create.mock.calls[1]?.[1].draftId).toBe(first?.[1].draftId);
   });
@@ -1198,37 +1205,5 @@ describe("Goals workspace", () => {
     expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Mark complete", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
-  });
-
-  it("keeps Guided intake recoverable on readback failure and reuses draftId on retry", async () => {
-    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [], tasks: [] });
-    mocks.create.mockResolvedValueOnce({ goalId: "g-guided", result: { success: false } });
-    render(<GoalsWorkspace />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Guided" }));
-    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
-      target: { value: "Read more books" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Learning/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-
-    await screen.findByRole("alert");
-    const firstDraftId = mocks.create.mock.calls[0]?.[1]?.draftId;
-    expect(typeof firstDraftId).toBe("string");
-
-    // Retry reuses the exact same draftId; then simulate readback failure after commit.
-    mocks.create.mockResolvedValueOnce({ goalId: "g-guided", result: { success: true } });
-    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [], tasks: [] });
-    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-
-    expect(await screen.findByRole("button", { name: "Retry refresh" })).toBeVisible();
-    expect(mocks.create.mock.calls[1]?.[1]?.draftId).toBe(firstDraftId);
-    expect(screen.queryByRole("button", { name: "Saving…" })).toBeNull();
-
-    fireEvent.click(
-      within(screen.getByRole("alert").parentElement!).getByRole("button", { name: "Close" }),
-    );
-    expect(screen.queryByText("Review your goal")).toBeNull();
   });
 });

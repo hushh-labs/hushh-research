@@ -1205,7 +1205,7 @@ def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         planning = goal_conversation_instruction(context.state.get)
-        assert bool(planning) is (environment in {"dev", "uat"})
+        assert "planning-in-chat.md" in planning
         assert SAVED_GOALS_TOOL not in planning
         assert review("goal", "view", tool_context=context) == {
             "status": "workspace_requested",
@@ -1220,7 +1220,7 @@ def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
 def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monkeypatch):
     """#10928: UAT One told the owner to tap a card that never rendered, then looped.
 
-    The Dev-only goal conversation gate stays as it is. The schedule review rule
+    The schedule review rule
     (never point at a card, re-propose when the owner confirms in words) is a
     truthfulness invariant, so it reaches typed Chat on every environment.
     """
@@ -1250,11 +1250,11 @@ def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monk
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         typed = _Context("typed_chat")
-        assert goal_conversation_enabled(typed.state.get) is (environment in {"dev", "uat"})
+        assert goal_conversation_enabled(typed.state.get)
         assert schedule_review_instruction(typed.state.get) == SCHEDULE_REVIEW_INSTRUCTION
         rendered = agent_tree._one_runtime_instruction(typed)
         assert rendered.count(SCHEDULE_REVIEW_INSTRUCTION) == 1
-        # The gated planning text must not carry a second, divergent card rule.
+        # The planning text must not carry a second, divergent card rule.
         assert "Confirm schedule" not in goal_conversation_instruction(typed.state.get)
         for surface in ("voice", "scheduled_task"):
             other = _Context(surface)
@@ -1319,7 +1319,7 @@ def _only_card(event: Event) -> dict:
     return part["functionResponse"]["response"]
 
 
-def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
+def test_goal_question_survives_native_chat_projection_across_environments(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
     from hushh_mcp.one_adk.goal_plan_proposal import (
         GOAL_PLAN_TOOL,
@@ -1392,17 +1392,18 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
     assert lost["content"]["parts"][0]["functionResponse"]["response"] == unavailable
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
-        "status": "invalid_proposal"
-    }
-    lost = json.loads(project(choice)[6:])
-    assert lost["content"]["parts"][0]["functionResponse"]["response"] == unavailable
-    assert not goal_conversation_instruction(state.get)
-    assert propose_goal_plan(*args, tool_context=context, clarification=question) == {
-        "status": "invalid_proposal"
-    }
+    monkeypatch.setenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", "0")
+    assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == choice
+    restored = json.loads(project(choice)[6:])
+    assert restored["content"]["parts"][0]["functionResponse"]["response"] == choice
+    assert goal_conversation_instruction(state.get)
+    assert propose_goal_plan(*args, tool_context=context, clarification=question) == draft
     assert propose_goal_plan(*args, tool_context=context)["status"] == "proposal_ready"
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    for surface in ("voice", "scheduled_task"):
+        other = SimpleNamespace(state={STATE_EXECUTION_SURFACE: surface})
+        assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=other) == {
+            "status": "invalid_proposal"
+        }
     assert propose_goal_plan(*args, clarification=question) == {"status": "invalid_proposal"}
 
 
