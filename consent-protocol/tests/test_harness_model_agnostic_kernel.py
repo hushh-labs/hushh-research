@@ -106,7 +106,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
     for phrase in (
         "Core Files:",
         "never conflate soul.md with memory.md",
-        "Tool-use enforcement:",
+        "Tool-use enforcement: call real tools before claiming lookups or actions",
         "batch independent read tools in parallel",
         "answer every question in a multi-question turn",
         "inline approval card first",

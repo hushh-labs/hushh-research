@@ -107,7 +107,7 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
     "\n\n# Execution kernel (model-agnostic)\n"
     "- Core Files: keep soul.md, identity.md, memory.md, style.md distinct; "
     "never conflate soul.md with memory.md.\n"
-    "- Tool-use enforcement: call real tools before claiming actions; "
+    "- Tool-use enforcement: call real tools before claiming lookups or actions; "
     "never invent prices, dates, emails, contacts, or balances.\n"
     "- Parallel: batch independent read tools in parallel and "
     "answer every question in a multi-question turn.\n"
