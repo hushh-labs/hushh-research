@@ -15,7 +15,9 @@ function Chat({ owner = "a", unlocked = true, name = "One" }) {
   const controller = useChatOnboarding({ userId: owner, vaultKey: "key", vaultOwnerToken: "token", isVaultUnlocked: unlocked, displayName: name });
   return <>
     {controller.pending && <FirstChatGreeting key={owner} controller={controller} />}
-    <button onClick={controller.acceptTask}>Send task</button>
+    <button onClick={() => controller.acceptTask("first")}>Send task</button>
+    {controller.isFirstReplyRetry("first") && <p>Retry with context</p>}
+    {controller.isFirstReplyRetry("other") && <p>Wrong context</p>}
   </>;
 }
 beforeEach(() => {
@@ -68,6 +70,17 @@ it("a task completes once and never writes identity or nags on remount", () => {
   expect(ports.saveMergedDomain).not.toHaveBeenCalled();
   expect(screen.queryByText(greeting)).toBeNull();
 });
+it.each([{ unlocked: false }, { owner: "" }, { owner: "b" }, { name: "Existing" }])(
+  "keeps retry context only for the original reply in this unlocked session (%j)", (props) => {
+    const view = render(<Chat />);
+    fireEvent.click(screen.getByText("Send task"));
+    expect(screen.getByText("Retry with context")).toBeVisible();
+    expect(screen.queryByText("Wrong context")).toBeNull();
+    view.rerender(<Chat {...props} />);
+    expect(screen.queryByText("Retry with context")).toBeNull();
+    expect(ports.syncOneChatOnboarding).toHaveBeenCalledOnce();
+  },
+);
 it("ignores saved names and clears drafts at lock, logout and account switch", () => {
   const view = render(<Chat name="Existing" />);
   expect(screen.queryByText(greeting)).toBeNull();

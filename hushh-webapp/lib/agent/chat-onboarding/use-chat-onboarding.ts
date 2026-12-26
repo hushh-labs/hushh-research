@@ -31,6 +31,7 @@ type Session = {
   epoch: number;
   state: PreVaultUserState | null;
   accepted: boolean;
+  firstReplyId?: string;
   busy: boolean;
   error: boolean;
   retry?: ReturnType<typeof setTimeout>;
@@ -117,10 +118,16 @@ export function useChatOnboarding({ userId, vaultKey, vaultOwnerToken, isVaultUn
   return {
     pending, choose, busy: Boolean(live?.busy), error: Boolean(live?.error),
     capabilities: state?.setupCapabilityIds,
-    acceptTask() {
+    // Keep only the bubble ID for Try again, scoped to this unlocked owner.
+    isFirstReplyRetry(messageId?: string) {
+      return Boolean(messageId && live && active(live) && displayName === DEFAULT_ONE_NAME &&
+        live.firstReplyId === messageId);
+    },
+    acceptTask(messageId?: string) {
       const session = current.current;
       if (!session || session.owner !== owner || !active(session) || session.accepted) return;
       const asked = pending && isFirstChat(session.state);
+      if (asked) session.firstReplyId = messageId;
       session.accepted = true;
       settle(session, false);
       return asked;

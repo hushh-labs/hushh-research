@@ -1206,6 +1206,62 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     };
 
+    it("applies the native model's bare-name directive through the private identity writer", async () => {
+      vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+      openNameQuestion();
+      const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+      const pod = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+        if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+        if (path !== "agent-chat") return Response.json({});
+        const { threadId } = JSON.parse(String(init?.body));
+        return new Response(frame("start", { sessionId: threadId }) + frame("client_directive", {
+          id: "name", kind: "action", payload: {
+            actionId: "preferences.set_agent_name", type: "preferences.set_agent_name", slots: { name: "Sam" },
+          },
+        }) + frame("done", {}), { headers: { "Content-Type": "text/event-stream" } });
+      });
+      try {
+        workspace();
+        await screen.findByRole("button", { name: "Custom" });
+        send("Sam");
+        await waitFor(() => expect(savedNames()).toHaveLength(1));
+        const turn = pod.mock.calls.find(([path]) => path === "agent-chat");
+        expect(JSON.parse(String(turn?.[1]?.body)).forwardedProps.screenContext.first_chat_question).toBe(
+          "Hi, I'm One. What would you like to call me?",
+        );
+        const [write] = savedNames()[0]!;
+        expect(write).toMatchObject({ userId: "owner", domain: "identity", vaultOwnerToken: "test-owner-token" });
+        const context = { currentManifest: null, currentEncryptedDomain: null, baseFullBlob: {}, attempt: 1, upgradedInSession: false };
+        const { domainData } = await write.build({ ...context, currentDomainData: { existing: true } });
+        expect(domainData).toEqual({ existing: true, _private_agent_preferences: { display_name: "Sam" } });
+        expect((await write.build({ ...context, currentDomainData: domainData })).unchanged).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it.each([true, false])("retries the same reply with its original naming context (%s)", async (first) => {
+      if (first) openNameQuestion();
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () =>
+        new Response('data: {"type":"RUN_ERROR","code":"MODEL_FAILED","message":"Please try again."}\n\n',
+          { headers: { "Content-Type": "text/event-stream" } }));
+      workspace();
+      await screen.findByRole("textbox", { name: "Message One" });
+      send("Sam");
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(fetchStream).toHaveBeenCalledTimes(2));
+      for (const [, init] of fetchStream.mock.calls) {
+        const request = JSON.parse(String(init?.body));
+        expect(request.forwardedProps.screenContext.first_chat_question).toBe(
+          first ? "Hi, I'm One. What would you like to call me?" : undefined,
+        );
+        expect(request.messages.at(-1).content).toBe("Sam");
+      }
+      expect(PreVaultUserStateService.syncOneChatOnboarding).toHaveBeenCalledTimes(first ? 1 : 0);
+      expect(savedNames()).toHaveLength(0);
+      expect(screen.queryByRole("button", { name: "Custom" })).toBeNull();
+    });
+
     it.each(["check my mail", "sharuk jr", "call yourself Sam", "What can you do?"])(
       "dispatches %s once and settles without host interpretation", async (message) => {
         openNameQuestion();

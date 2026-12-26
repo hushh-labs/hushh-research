@@ -11727,7 +11727,9 @@ export function AgentChatWorkspace({
     }
 
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-    const firstChatReply = appendUserMessage && !options.replaceAssistantMessageId && chatOnboarding.acceptTask();
+    const firstChatReply = options.replaceAssistantMessageId
+      ? chatOnboarding.isFirstReplyRetry(options.reactionUserMessageId)
+      : appendUserMessage && chatOnboarding.acceptTask(userMessages.at(-1)?.id);
     const existingConversationId =
       conversationIdRef.current ||
       (isOneStreamDraftRef.current ? pinnedOneConversationIdRef.current : null);

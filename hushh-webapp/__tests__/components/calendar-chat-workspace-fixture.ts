@@ -21,7 +21,7 @@ const fixture = vi.hoisted(() => {
     auth: { user, loading: false, sessionVerificationRequired: false },
     vault: { isVaultUnlocked: true, vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token", tokenExpiresAt: Date.now() + 3600000, getVaultOwnerToken: (): string | null => tokenAccess.available ? "test-owner-token" : null },
     persona: { activePersona: "investor", primaryNavPersona: "investor", personaTransitionTarget: null, riaSetupAvailable: false, riaSwitchAvailable: false, riaOnboardingStatus: null, switchPersona: vi.fn() },
-    onboarding: { pending: false, acceptTask: vi.fn(), capabilities: [], dailyTip: null },
+    onboarding: { pending: false, acceptTask: vi.fn(), isFirstReplyRetry: () => false, capabilities: [], dailyTip: null },
     memory: { text: "", domains: [], totalAttributes: 0, updatedAt: null },
     router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() },
     search: new URLSearchParams(),

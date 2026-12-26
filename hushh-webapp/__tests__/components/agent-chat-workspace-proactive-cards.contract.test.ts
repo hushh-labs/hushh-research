@@ -94,7 +94,7 @@ describe("Agent One chat workspace wiring contract", () => {
 
   it("keeps first-chat naming separate from composer tasks", () => {
     expect(source).toContain("<FirstChatGreeting");
-    expect(source).toContain("chatOnboarding.acceptTask()");
+    expect(source).toContain("chatOnboarding.acceptTask(userMessages.at(-1)?.id)");
     expect(source).not.toContain("answerNameFromText");
     expect(source).not.toContain("postSetupStarterPrompts");
     // Returning people with an empty chat keep the welcome panel and starters.
