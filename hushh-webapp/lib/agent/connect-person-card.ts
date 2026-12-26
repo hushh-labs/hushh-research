@@ -51,6 +51,15 @@ function cardPerson(value: unknown): ConnectCardPerson | null {
   };
 }
 
+/** A standing grant cannot supply a missing recipient. Check names, never approval words. */
+export function namesConnectRecipients(text: string, slots: Record<string, unknown> | undefined): boolean {
+  const words = (value: string) => value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const named = new Set(words(text));
+  const card = connectPersonCard("connect.send_request", slots);
+  return Boolean(card?.people.every(person =>
+    person.relationship !== "none" || words(person.name).some(part => named.has(part))));
+}
+
 /** The card behind a `connect.send_request` review, or null for any other review. */
 export function connectPersonCard(
   actionId: string | null | undefined,
@@ -162,7 +171,7 @@ export function connectCardProgress(
   const requestsSettled = people.every((person) => {
     if (person.relationship === "none") return true;
     const { kind } = connectCardStatus(statuses, card, person);
-    return kind === "expired" || kind === "accepted" || kind === "rejected" || kind === "cancelled";
+    return kind === "declined" || kind === "expired" || kind === "accepted" || kind === "rejected" || kind === "cancelled";
   });
   return {
     unanswered, sending, sent: by("sent"), declined: by("declined"), sendsSettled,
@@ -185,11 +194,15 @@ export async function sendConnectCardRequest(
   if (!input.idToken || !input.conversationId) return { kind: "failed", message: unavailable, final: false };
   try {
     const { ConnectionsService } = await import("@/lib/services/connections-service");
-    await ConnectionsService.sendRequest({
+    const request = await ConnectionsService.sendRequest({
       idToken: input.idToken,
       personRef: person.personRef,
       conversationId: input.conversationId,
     });
+    if ((request?.status && request.status !== "pending") ||
+        typeof request?.id !== "string" || !request.id.trim()) {
+      return { kind: "failed", message: unavailable, final: false };
+    }
     return { kind: "sent" };
   } catch (error) {
     if (isFinalConnectCardError(error)) {
@@ -210,8 +223,13 @@ export function connectCardContinuation(
   };
 }
 
-export function connectCardSentText(sent: readonly ConnectCardPerson[]): string {
+export function connectCardSentText(sent: readonly Pick<ConnectCardPerson, "name">[]): string {
   const names = sent.map((person) => person.name);
   const last = names.pop();
   return `Connection request sent to ${names.length ? `${names.join(", ")} and ${last}` : last}.`;
+}
+
+/** Never turn historical decisions into live sends, even on a partially answered card. */
+export function retireRecipient(statuses: ConnectCardStatuses, card: ConnectCardId, person: ConnectCardPerson): ConnectCardStatuses {
+  return { ...statuses, [statusKey(card, person)]: { kind: "declined" } };
 }

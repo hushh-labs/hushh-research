@@ -123,7 +123,21 @@ def _app_card(directive: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     }
 
 
-def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]]:
+def _record(directive: dict[str, Any]) -> dict[str, Any]:
+    """Retain display order for outcomes without restoring execution slots."""
+    payload = directive["payload"]
+    slots = payload.get("slots") if payload.get("actionId") == _CONNECT_ACTION else None
+    people = slots.get("people") if isinstance(slots, dict) else None
+    names = [
+        row["name"] if isinstance(row, dict) and isinstance(row.get("name"), str) else ""
+        for row in (people[:10] if isinstance(people, list) else [])
+    ]
+    return {"id": directive["id"], "tool": "app_record", "payload": {"names": names}}
+
+
+def turn_action_cards(
+    events: list[Any], *, latest: bool, include_records: bool = False
+) -> list[dict[str, Any]]:
     """The cards one stored turn offered.
 
     A goal draft waits on its own reply for as long as the owner likes. Every other card
@@ -167,12 +181,12 @@ def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]
                 held.pop(kind, None)
             elif kind not in held or _replaces(held[kind], card):
                 held[kind] = card
-        if latest and getattr(event, "actions", None):
+        if (latest or include_records) and getattr(event, "actions", None):
             for directive in client_directives(event):
                 if app := _app_card(directive):
                     prepared.pop(app[0], None)
-                    prepared[app[0]] = app[1]
-            if not prepared and unshown_card(event) == APP_ACTION_CARD:
+                    prepared[app[0]] = app[1] if latest else _record(directive)
+            if latest and not prepared and unshown_card(event) == APP_ACTION_CARD:
                 unshown = {
                     "id": action_card_id(None, getattr(event, "id", None), APP_ACTION_CARD),
                     "tool": APP_ACTION_CARD,

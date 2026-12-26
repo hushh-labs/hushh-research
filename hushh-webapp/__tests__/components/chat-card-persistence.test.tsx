@@ -486,6 +486,7 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
     expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
     expect(requests()).toHaveLength(1);
+    expect(screen.getAllByText("Connection request sent to Menasri Vale.")).toHaveLength(1);
   });
 
   it("never sends from history, even with Always allow on", async () => {
@@ -537,7 +538,7 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     expect(requests()).toHaveLength(0);
   });
 
-  it("drops half-given answers with the card when the owner leaves the chat", async () => {
+  it("keeps half-given answers with the card when the owner leaves the chat", async () => {
     const pema = { ...PERSON, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
     const open = await twoChats(connectTurn({ slots: { person: "Menasri Vale and Pema Holt", people: [PERSON, pema],
       resume: false, otherQuestion: false } }));
@@ -545,7 +546,9 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Skip Pema Holt" })).toBeNull());
     await open(/^Errands/);
     await open(/^Goals/);
-    expect(await screen.findByRole("button", { name: "Skip Pema Holt" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Review again for Pema Holt" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Skip Pema Holt" })).toBeNull();
+    expect(screen.getByTestId("connect-person-send")).toBeVisible();
     expect(requests()).toHaveLength(0);
   });
 
@@ -913,6 +916,38 @@ describe("a card the owner declined", { timeout: 20000 }, () => {
     }
   };
 
+  it.each(["new", "older", "unverified", "cancelled"])("fresh review on a %s pod requires a new tap", async mode => {
+    const fresh = `cp1.${"f".repeat(80)}`;
+    const api = vi.spyOn(ApiService, "apiFetch").mockImplementation(async path => {
+      if (String(path).includes("/connections/directory?")) {
+        return Response.json(mode === "older" ? { items: [PERSON] } : { review: { ...PERSON, personRef: fresh } });
+      }
+      return Response.json({ request: mode === "unverified" ? {} : {
+        id: "r1", status: mode === "cancelled" ? "cancelled" : "pending",
+      } });
+    });
+    const sends = () => api.mock.calls.filter(([path]) => String(path).endsWith("/connections/requests"));
+    pod([connectTurn()]);
+    render(ui());
+    await ask("connect with Menasri", "Menasri Vale is on Hussh.");
+    fireEvent.click(await screen.findByTestId("connect-person-decline"));
+    setAlwaysAllow("owner", "connect_requests", true);
+    fireEvent.click(await screen.findByRole("button", { name: "Review again for Menasri Vale" }));
+    if (mode === "older") {
+      await screen.findByText(/Couldn’t verify/);
+      expect(screen.queryByTestId("connect-person-send")).toBeNull();
+      expect(sends()).toHaveLength(0);
+      return;
+    }
+    const send = await screen.findByTestId("connect-person-send");
+    expect(sends()).toHaveLength(0);
+    fireEvent.click(send);
+    await screen.findByText(mode === "new" ? /Connection request sent to Menasri/ : /Couldn’t verify/);
+    expect(sends()).toHaveLength(1);
+    expect(JSON.parse(String(sends()[0]![1]!.body)).person_ref).toBe(fresh);
+    expect(screen.queryAllByText(/Connection request sent/)).toHaveLength(mode === "new" ? 1 : 0);
+  });
+
   it("stays declined when the device cannot store anything, here and after a reload", async () => {
     blockStorage();
     pod([connectTurn()]);
@@ -921,11 +956,12 @@ describe("a card the owner declined", { timeout: 20000 }, () => {
     await act(async () => { fireEvent.click(await screen.findByTestId("connect-person-decline")); });
     await quiet();
     const gone = () => {
+      expect(screen.getByRole("button", { name: "Review again for Menasri Vale" })).toBeVisible();
       expect(screen.queryByTestId("connect-person-card")).toBeNull();
       expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
     };
     gone();
-    expect(answered).toEqual(["people-1"]);
+    expect(answered).toContain("people-1");
     view = await reload(view);
     await screen.findByText("Menasri Vale is on Hussh.");
     gone();
@@ -1085,15 +1121,14 @@ describe("next steps under a reply", { timeout: 20000 }, () => {
     expect(labels()).not.toContain("Yes");
   });
 
-  it("shows no steps while a card that typed words can answer is waiting", async () => {
+  it("keeps older cards tap-only after another reply", async () => {
     const asked = pod([connectTurn(), { say: "Which one?", steps: [step("seri, pannunga"), step("Look again")] }, { say: "Done." }]);
     render(ui());
     await ask("find menasri", "Menasri Vale is on Hussh.");
     await ask("tell me about her", "Which one?");
     expect(group()).toBeNull();
-    // Only the owner's typed words are read against the card.
     await ask("seri, pannunga", "Done.");
-    expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeTruthy();
+    expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeUndefined();
   });
 });
 

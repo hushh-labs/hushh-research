@@ -170,6 +170,32 @@ def _directory_daily_limit(key: str) -> str:
     return RateLimits.ONE_CONNECT_DIRECTORY_READ_DAILY
 
 
+def _fresh_review(
+    owner: str, chat: str, query: str, result: dict[str, Any]
+) -> dict[str, str] | None:
+    """Only a new unambiguous directory read may create another review."""
+    from hushh_mcp.services.connect_person_ref import seal_connect_person
+
+    items = result.get("items")
+    if not isinstance(items, list) or len(items) != 1 or result.get("hasMore") is not False:
+        return None
+    person = items[0]
+    name = person.get("displayName")
+    target = person.get("userId")
+    if (
+        not name
+        or name != query
+        or not target
+        or target == owner
+        or person.get("relationship") != "none"
+    ):
+        return None
+    ref = seal_connect_person(
+        owner=owner, chat=chat, target=target, query=query, relationship="none"
+    )
+    return {"name": name, "relationship": "none", "personRef": ref}
+
+
 @router.get("/connections/directory")
 @limiter.limit(
     _directory_daily_limit,
@@ -194,10 +220,21 @@ def connections_directory(
     firebase_uid: str = Depends(require_firebase_auth),
     chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
-    del request
+    review = request is not None and request.query_params.get("review") == "1"
+    if review and not (
+        chat
+        and query.strip()
+        and name_only
+        and page == 1
+        and limit == 2
+        and audience == "all"
+        and not exclude_connected
+        and not typed_search
+    ):
+        raise HTTPException(status_code=400, detail="Start a new review.")
     try:
         kwargs: dict[str, Any] = {"exclude_connected": True} if exclude_connected else {}
-        return _admitted(firebase_uid, chat, write=False).search_directory(
+        result = _admitted(firebase_uid, chat, write=False).search_directory(
             firebase_uid,
             query=query,
             page=page,
@@ -207,6 +244,14 @@ def connections_directory(
             typed_search=typed_search,
             **kwargs,
         )
+        if review:
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(
+                {"review": _fresh_review(firebase_uid, chat, query, result)},
+                headers={"Cache-Control": "private, no-store"},
+            )
+        return result
     except Exception as exc:  # noqa: BLE001
         raise _handle(exc) from exc
 

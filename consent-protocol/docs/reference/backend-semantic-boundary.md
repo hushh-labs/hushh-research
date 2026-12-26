@@ -1800,7 +1800,10 @@ agent is added.
   One's turn, and only when the app reports one waiting `smart_approval` card.
 - Structured output: strict `CardAnswer` (`approve`, `decline`, `general_no`,
   `more`, `sure`). It holds option numbers and flags, never a tool, a name or text.
-  It leaves the server as the `chat.answer_card` directive.
+  It leaves the server as the `chat.answer_card` directive. Both transports
+  carry the approved action type in `slots.activity`. Only the executor
+  reports completion. An answer-only turn writes no progress text. A mixed
+  turn keeps the answer to the rest of the message.
 - The gene sees the owner's message, the card's action and option names, and One's
   last reply. If that reply came after a tool result, it is left out, so mail,
   file and web text never reaches the gene.
@@ -1813,6 +1816,17 @@ agent is added.
 - The app checks again before acting: same card, person, chat and vault session,
   staged before the message, one use, and the action's own tier. The model never
   runs an action. The app runs the same function as the tap.
+- Both admission and execution require `fresh: true`. An older, hidden,
+  ambiguous or restored card cannot accept a bare confirmation. Standing
+  connection approval requires a name in the current message.
+- The encrypted answered-card log holds opaque per-recipient outcomes scoped
+  to a conversation, directive and position. A plain answered id conveys no
+  outcome. Unknown versions are inert. Earlier turns return `app_record`
+  display names without executable slots or person references.
+- Review again starts a bounded authenticated directory lookup with
+  `review=1` and a chat digest. Only a unique exact match with no pending
+  relationship gets a new sealed reference. A separate tap sends the request.
+  A missing review on an older hub cannot authorize a send.
 - No word list decides approval. `mcp-review-typed-reply.ts` is a small fixed list
   that can only cancel, point at a button, or confirm an action that needs no
   approval. It must not grow.

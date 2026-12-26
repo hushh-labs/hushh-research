@@ -524,3 +524,23 @@ async def test_bounded_connection_route_uses_anyio_and_propagates_the_deadline()
         value, expires = await read(value="ok")
     assert value == "ok" and expires is not None and deadline.get() is None
     assert worker.call_args.kwargs["abandon_on_cancel"] is True
+
+
+def test_chat_review_uses_only_a_bounded_new_name_lookup():
+    url = "/api/one/connections/directory"
+    params = {"review": "1", "query": "Menasri Vale", "name_only": True, "limit": 2}
+    client = _client()
+    with (
+        patch("api.routes.one.connections._admitted") as admitted,
+        patch("hushh_mcp.services.connect_person_ref.seal_connect_person", return_value="new"),
+    ):
+        assert client.get(url, params=params).status_code == 400
+        admitted.assert_not_called()
+        person = {"displayName": "Menasri Vale", "userId": "synthetic", "relationship": "none"}
+        admitted.return_value.search_directory.return_value = {"items": [person], "hasMore": False}
+        response = client.get(url, params={**params, "chat": chat_digest("sample")})
+        admitted.assert_called_once_with("user-a", chat_digest("sample"), write=False)
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.json() == {
+            "review": {"name": "Menasri Vale", "relationship": "none", "personRef": "new"}
+        }

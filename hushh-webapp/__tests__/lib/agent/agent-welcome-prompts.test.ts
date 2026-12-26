@@ -2,13 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   ALL_WELCOME_PROMPTS,
+  starterPrompts,
   getPostSetupCuratedPrompts,
-  getWelcomePromptSetIndex,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
 
 describe("agent welcome prompts", () => {
-  it("leads Set 0 with the four core first-run prompts and rotates without immediate repeats", () => {
+  it("stays balanced on cold start and follows readable snapshots", () => {
+    expect(starterPrompts(null)).toEqual(starterPrompts(null));
+    expect(starterPrompts(null)).toHaveLength(4);
+    const ready = starterPrompts({ statuses: { gmail: "connected", calendar: "connected" },
+      readable: { gmail: true, calendar: true } });
+    expect(ready).toEqual(["Which emails need a reply?", "What's on my calendar this week?",
+      "Who has access to my information right now?", "Set a goal"]);
+  });
+
+  it("leads Set 0 with the four core first-run prompts", () => {
     expect(getWelcomePrompts(0)).toEqual([
       "Where can you help me?",
       "Connect my mail",
@@ -16,32 +25,7 @@ describe("agent welcome prompts", () => {
       "Share my location with family",
     ]);
 
-    const first = getWelcomePromptSetIndex(null, 0.5);
-    const next = getWelcomePromptSetIndex(first, 0.5);
-
-    expect(getWelcomePrompts(first).length).toBeGreaterThanOrEqual(3);
-    expect(next).not.toBe(first);
-  });
-
-  it("offers grounded curiosity and everyday prompts across the deck", () => {
-    expect(ALL_WELCOME_PROMPTS).toEqual([
-      "Where can you help me?",
-      "Connect my mail",
-      "Set a goal",
-      "Share my location with family",
-      "What's on my calendar this week?",
-      "Which emails need a reply?",
-      "Find 30 free minutes tomorrow afternoon",
-      "What do you remember about me?",
-      "Draft a thank-you email",
-      "Brief me on my mail",
-      "How are US markets moving today?",
-      "Check live quotes for AAPL, MSFT, and NVDA",
-      "What's the latest news moving NVDA?",
-      "Show my portfolio holdings and health score",
-      "Import my brokerage portfolio or link Plaid",
-      "Find and recommend a verified financial advisor",
-    ]);
+    expect(starterPrompts({ statuses: { gmail: "connected" }, readable: {} })).toEqual(starterPrompts(null));
   });
 
   it("never advertises an ungrounded capability or uses em/en dashes", () => {
