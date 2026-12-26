@@ -784,6 +784,7 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
                         response={
                             "status": "draft_opened",
                             "source_mail_ref": reply_ref,
+                            "source_id": "not an id Mail gives an email",
                             "to": "ravi@example.com",
                             "recipient_display": "Ravi",
                             "subject": "Re: Catchup",
@@ -799,6 +800,7 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
     reply_fr = parsed_reply["content"]["parts"][0]["functionResponse"]
     assert reply_fr["name"] == "open_gmail_reply_draft"
     assert reply_fr["response"]["source_mail_ref"] == reply_ref
+    assert "source_id" not in reply_fr["response"]
     assert reply_fr["response"]["body"] == "Tuesday 3pm works."
 
     # Forward draft emits envelope + draft body cleanly.
