@@ -56,7 +56,7 @@ export function ModelRuntimeCombobox({
     ? formatOwnerModelDisplayLabel(preference?.effective_provider, effective)
     : "One");
   const label = puppy ? "Puppy One" : cloudLabel;
-  const status = !puppyLive ? "Coming soon" : puppyState ? linkLabels[puppyState] : "Checking...";
+  const status = !puppyLive ? "Coming soon" : puppyState ? linkLabels[puppyState] : "Checking…";
 
   const unpaired = puppyLive && (puppyState === "unlinked" || puppyState === "revoked");
   const offered = usePuppyModelMenu(puppyLive ? puppyModels : undefined).offer;
@@ -152,7 +152,7 @@ export function ModelRuntimeCombobox({
           changeOpen(true);
         }
       }}
-      className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex min-w-11 w-fit max-w-[min(30vw,12rem)] items-center justify-center gap-[clamp(0.25rem,0.7vw,0.375rem)] px-[clamp(0.5rem,2vw,0.75rem)] max-[380px]:w-11 max-[380px]:px-0")}>
+      className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center w-[96px] max-sm:gap-1 max-sm:px-2 max-[380px]:w-11 sm:w-[120px] lg:w-[168px] xl:w-[192px]")}>
       {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
         effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
         <Cloud aria-hidden className="size-4 shrink-0" />}

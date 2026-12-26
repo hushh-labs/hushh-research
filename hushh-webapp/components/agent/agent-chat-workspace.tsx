@@ -17634,7 +17634,9 @@ export function AgentChatWorkspace({
   // Seen messages stay acknowledged when the reader returns to older history.
   const [messagesBelow, setMessagesBelow] = useState(0);
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
-  const [jumpIdleHidden, setJumpIdleHidden] = useState(false);
+  const [jumpIdle, setJumpIdleHidden] = useState(false);
+  // Unread messages keep the pill: it is the only sign that something arrived below.
+  const jumpIdleHidden = jumpIdle && messagesBelow === 0;
   const jumpIdleTimerRef = useRef<number | null>(null);
   const jumpEligible = messagesBelow > 0 || isAwayFromBottom;
   const clearJumpIdleTimer = useCallback(() => {
@@ -21376,7 +21378,7 @@ export function AgentChatWorkspace({
                 <div
                   aria-hidden={jumpIdleHidden || undefined}
                   className={cn(
-                    "transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                    "transition-[opacity,transform] duration-[var(--morphy-spring-default-duration)] ease-[var(--morphy-spring-default-ease)] motion-reduce:transition-none",
                     jumpIdleHidden ? "translate-y-1 opacity-0" : "translate-y-0 opacity-100",
                   )}
                 >
@@ -21443,7 +21445,7 @@ export function AgentChatWorkspace({
                     <div
                       aria-hidden={jumpIdleHidden || undefined}
                       className={cn(
-                        "transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                        "transition-[opacity,transform] duration-[var(--morphy-spring-default-duration)] ease-[var(--morphy-spring-default-ease)] motion-reduce:transition-none",
                         jumpIdleHidden ? "translate-y-1 opacity-0" : "translate-y-0 opacity-100",
                       )}
                     >

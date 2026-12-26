@@ -284,7 +284,7 @@ export function MuseBlockActionMenu({
                   className="mt-1 flex min-h-11 w-full items-center gap-2.5 rounded-[0.5rem] border-t border-border/70 px-3 py-2 text-left text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
                 >
                   <Trash2 className="h-[17px] w-[17px]" aria-hidden="true" />
-                  <span>Delete</span>
+                  <span>{role === "user" ? "Delete" : "Delete reply"}</span>
                 </button>
               ) : null}
             </div>,
@@ -299,8 +299,6 @@ type MuseBlockRowProps = {
   block: MuseReplyBlock;
   messageId: string;
   conversationId?: string | null;
-  isStreaming?: boolean;
-  showCursor?: boolean;
   showMenu: boolean;
   rating?: "up" | "down" | null;
   onRate?: (rating: "up" | "down" | null) => void;
@@ -310,6 +308,9 @@ type MuseBlockRowProps = {
   onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
   onDeleteMessage?: (messageId: string) => void;
   onTouchHold?: (text: string) => void;
+  /** The last block of a reply that is still being written. */
+  writing?: boolean;
+  showCursor?: boolean;
   footer?: ReactNode;
 };
 
@@ -317,8 +318,6 @@ function MuseBlockRow({
   block,
   messageId,
   conversationId,
-  isStreaming = false,
-  showCursor = false,
   showMenu,
   rating,
   onRate,
@@ -328,22 +327,24 @@ function MuseBlockRow({
   onReplyMessage,
   onDeleteMessage,
   onTouchHold,
+  writing = false,
+  showCursor = false,
   footer,
 }: MuseBlockRowProps) {
   const holdProps = useTouchLongPress(onTouchHold ? () => onTouchHold(block.plainText) : undefined);
 
   return (
     <div
-      data-one-muse-block={isStreaming ? undefined : block.id}
+      data-one-muse-block={block.id}
       className={cn(
         "one-muse-message-row flex items-center gap-1 min-w-0 max-w-full",
         block.wide ? "w-full" : "w-fit",
       )}
     >
       <div
-        data-one-muse-streaming={isStreaming ? "true" : undefined}
-        data-agent-streaming-settle={isStreaming ? "true" : undefined}
-        data-agent-streaming-cursor={showCursor ? "true" : undefined}
+        data-one-muse-streaming={writing ? "true" : undefined}
+        data-agent-streaming-settle={writing ? "true" : undefined}
+        data-agent-streaming-cursor={writing && showCursor ? "true" : undefined}
         className={cn(
           "flex-1 min-w-0 max-w-full",
           block.wide
@@ -354,12 +355,12 @@ function MuseBlockRow({
       >
         <AgentMarkdown
           text={block.markdown}
-          isStreaming={isStreaming}
-          onChatAction={isStreaming ? undefined : onChatAction}
+          isStreaming={writing}
+          onChatAction={onChatAction}
         />
         {footer}
       </div>
-      {showMenu && !isStreaming ? (
+      {showMenu ? (
         <MuseBlockActionMenu
           id={block.id}
           label={block.label}
@@ -375,7 +376,10 @@ function MuseBlockRow({
           onReplyMessage={onReplyMessage}
           onDeleteMessage={onDeleteMessage}
         />
-      ) : null}
+      ) : (
+        // Hold the space of the two controls so the text does not rewrap when they arrive.
+        <span aria-hidden="true" className="one-muse-block-actions h-9 w-[4.625rem] flex-none" />
+      )}
     </div>
   );
 }
@@ -413,46 +417,24 @@ export function MuseReplyBlocks({
   onTouchHold?: (text: string) => void;
   footer?: ReactNode;
 }) {
-  const blocks: MuseReplyBlock[] = isStreaming
-    ? text.length > 0
-      ? [
-          {
-            id: "block-1",
-            label: "section 1",
-            markdown: text,
-            plainText: text,
-            wide: false,
-          },
-        ]
-      : []
-    : splitAssistantReplyBlocks(text);
-
+  const blocks = splitAssistantReplyBlocks(text);
   if (blocks.length === 0) {
     return footer ? (
-      <div
-        data-one-muse-streaming={isStreaming ? "true" : undefined}
-        data-agent-streaming-settle={isStreaming ? "true" : undefined}
-        data-agent-streaming-cursor={showCursor ? "true" : undefined}
-        className={cn("one-muse-bubble w-fit max-w-full min-w-0", ONE_CHAT_MUSE_BUBBLE_CLASSNAME)}
-      >
+      <div className={cn("one-muse-bubble w-fit max-w-full min-w-0", ONE_CHAT_MUSE_BUBBLE_CLASSNAME)}>
         {footer}
       </div>
     ) : null;
   }
 
+  // The reply is written in the same blocks it settles into, so nothing moves at the end.
   return (
-    <div
-      data-one-muse-reply={isStreaming ? undefined : "true"}
-      className="grid w-full min-w-0 gap-1.5"
-    >
+    <div data-one-muse-reply="true" className="grid w-full min-w-0 gap-1.5">
       {blocks.map((block, index) => (
         <MuseBlockRow
           key={block.id}
           block={block}
           messageId={messageId}
           conversationId={conversationId}
-          isStreaming={isStreaming}
-          showCursor={showCursor}
           showMenu={showBlockMenus}
           rating={rating}
           onRate={onRate}
@@ -462,6 +444,8 @@ export function MuseReplyBlocks({
           onReplyMessage={onReplyMessage}
           onDeleteMessage={onDeleteMessage}
           onTouchHold={onTouchHold}
+          writing={isStreaming && index === blocks.length - 1}
+          showCursor={showCursor}
           footer={index === blocks.length - 1 ? footer : undefined}
         />
       ))}
@@ -801,7 +785,7 @@ export function MessageLongPressSheet({
                   className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
                 >
                   <Trash2 className="h-5 w-5" aria-hidden="true" />
-                  <span>Delete</span>
+                  <span>{target.role === "user" ? "Delete" : "Delete reply"}</span>
                 </button>
               ) : null}
               <button

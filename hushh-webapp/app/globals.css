@@ -9047,13 +9047,11 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     0 0 0 3px color-mix(in oklab, var(--app-accent) 18%, transparent) !important;
 }
 
-/* Muse reply interactions replace the below-bubble action rows on settled
-   messages: desktop fine-pointer screens reveal the beside-bubble Reply +
-   three-dot controls on hover/focus; mobile/touch hides hover controls and
-   uses long-press on the message bubble. Error rows keep their Try again row. */
+/* Fine-pointer screens reveal Reply and the three-dot menu beside each block on
+   hover or focus, in place of the row under the message. Touch keeps that row:
+   a long press adds a sheet, but a screen reader needs a visible control, and
+   Report on Android lives only in the row. */
 [data-one-chat-surface] .one-chat-hover-actions,
-[data-one-chat-surface] [data-agent-user-actions="inline"],
-[data-one-chat-surface] [data-message-status]:not([data-message-status="error"]) [data-agent-response-actions="inline"],
 .one-muse-block-actions {
   display: none;
 }
@@ -9066,6 +9064,10 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  }
+
+  [data-one-chat-surface] [data-muse-block-actions="true"] {
+    display: none;
   }
 
   .one-muse-message-row:hover > .one-muse-block-actions,
