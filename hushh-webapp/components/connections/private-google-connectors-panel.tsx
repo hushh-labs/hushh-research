@@ -14,7 +14,7 @@ import {
   type PrivateGoogleConnectorStatusValue,
 } from '@/lib/cache/connector-status-cache';
 import { GOOGLE_CONNECTORS, type GoogleConnector } from '@/lib/one/connector-credential-seal';
-import { connectGoogleConnector, connectRefusalMessage, type PhoneHandoff } from '@/lib/one/google-native-connect';
+import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled, type PhoneHandoff } from '@/lib/one/google-native-connect';
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
@@ -268,7 +268,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: false }); }
+        else if (!signInWasCancelled(outcome.code)) { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: false }); }
         return;
       }
       if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
@@ -291,7 +291,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: true }); }
+        else if (!signInWasCancelled(outcome.code)) { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: true }); }
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
@@ -320,7 +320,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
+        else if (!signInWasCancelled(outcome.code)) setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });

@@ -8,6 +8,7 @@ import {
   addAccountResult,
   connectGoogleConnector,
   connectRefusalMessage,
+  signInWasCancelled,
   type GoogleConnectorConnectOptions,
 } from "@/lib/one/google-native-connect";
 
@@ -52,7 +53,7 @@ export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
         confirmLegacyTransition: confirmTransition,
         isCurrent: () => isOwnerCurrent(owner),
       });
-      if (!isOwnerCurrent(owner)) return;
+      if (!isOwnerCurrent(owner) || ("code" in outcome && signInWasCancelled(outcome.code))) return;
       if (intent.mode === "add") {
         const added = addAccountResult(outcome, "Mail");
         if (added.status === "added") {

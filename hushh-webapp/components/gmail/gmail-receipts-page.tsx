@@ -8,7 +8,7 @@ import { disconnectPrivateMailAccount } from "@/lib/services/private-google-conn
 import { MailHero } from "./mail-hero";
 import { PrivateMailOverview } from "./private-mail-overview";
 import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
-import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -405,12 +405,9 @@ function MailPageContent({
       if (callbackSettlement && callbackSettlement.outcome !== "succeeded") {
         settledGmailPopupAttemptRef.current = attempt.attemptId;
         clearOnboardingConnectorIntent();
-        toast.error(
-          callbackSettlement.message ||
-            (callbackSettlement.outcome === "cancelled"
-              ? "Gmail connection was cancelled."
-              : "Gmail connection could not be completed."),
-        );
+        if (callbackSettlement.outcome === "failed") {
+          toast.error(callbackSettlement.message || "Gmail connection could not be completed.");
+        }
         return;
       }
       const status = await refreshGmailStatus({
@@ -516,12 +513,9 @@ function MailPageContent({
         return;
       }
       clearOnboardingConnectorIntent();
-      toast.error(
-        settlement.message ||
-          (settlement.outcome === "cancelled"
-            ? "Gmail connection was cancelled."
-            : "Gmail connection could not be completed."),
-      );
+      if (settlement.outcome === "failed") {
+        toast.error(settlement.message || "Gmail connection could not be completed.");
+      }
     };
 
     const handlePopupSettlement = (event: MessageEvent<unknown>) => {
@@ -592,7 +586,7 @@ function MailPageContent({
       if (gmailOwnerIdRef.current !== operationOwner) return false;
       if (!outcome.ok && !(outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED' && outcome.accountId)) {
         if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('gmail');
-        else toast.error(connectRefusalMessage(outcome.code, 'Gmail'));
+        else if (!signInWasCancelled(outcome.code)) toast.error(connectRefusalMessage(outcome.code, 'Gmail'));
         return false;
       }
       if (outcome.accountId) mailSession?.include(outcome.accountId);

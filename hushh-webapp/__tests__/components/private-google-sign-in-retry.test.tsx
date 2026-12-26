@@ -43,6 +43,15 @@ test("a refused second account offers Try again that adds an account again", asy
   await waitFor(() => expect(result.current.retrySignIn).toBeNull());
 });
 
+test("closing Google's window reports nothing", async () => {
+  google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+  const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
+  await act(async () => { await result.current.addConnectorAccount("gmail"); });
+  expect(google.connect).toHaveBeenCalledOnce();
+  expect(result.current.message).toBe("");
+  expect(result.current.retrySignIn).toBeNull();
+});
+
 test("a phone handoff is not a failure and offers no retry", async () => {
   google.connect.mockResolvedValueOnce({ ok: false, handoff: { url: "https://example.com", code: "x" } });
   const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
@@ -107,10 +116,11 @@ describe("Mail add account", () => {
     expect(google.connect).toHaveBeenCalledTimes(1);
     expect(google.connect.mock.calls[0]?.[1]).toMatchObject({ upgradeCustody: true });
     expect(google.connect.mock.calls[0]?.[1]?.mailAccount).toBeUndefined();
-    expect(hook.result.current.refusal).toBe("Mail was not connected. You can try again any time.");
+    // Closing Google's window is not a failure, so nothing is said.
+    expect(hook.result.current.refusal).toBeNull();
     expect(session.refresh).not.toHaveBeenCalled();
 
-    await act(async () => { hook.result.current.retry?.(); });
+    await act(async () => { await hook.result.current.connect({ mode: "upgrade" }); });
     await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
     expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ upgradeCustody: true });
     expect(google.connect.mock.calls[1]?.[1]?.mailAccount).toBeUndefined();
