@@ -165,6 +165,67 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   expect(errors).toEqual([]);
 });
 
+async function assertInsetFollowUpCard(
+  page: Page,
+  viewportWidth: number,
+  bubble: { x: number },
+) {
+  // Follow-ups render inside the Muse "Suggested actions" inset card aligned to
+  // the assistant column, with fixed 10px padding, 1px dashed borders, and
+  // concentric 8px inner button radius (R_inner = max(6px, 18px - 10px)).
+  const card = page.getByTestId("agent-follow-up-suggestions");
+  await expect(card.getByText("Suggested actions", { exact: true })).toBeVisible();
+  const cardGeometry = await card.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return {
+      x: box.x,
+      right: box.right,
+      paddingLeft: style.paddingLeft,
+      outerRadius: style.borderBottomRightRadius,
+    };
+  });
+  expect(Math.abs(cardGeometry.x - bubble.x)).toBeLessThanOrEqual(6);
+  expect(cardGeometry.right).toBeLessThanOrEqual(viewportWidth);
+  expect(cardGeometry.paddingLeft).toBe("10px");
+  expect(cardGeometry.outerRadius).toBe("18px");
+
+  const prompts = card.getByRole("button");
+  await expect(prompts).toHaveCount(2);
+  const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return {
+      x: box.x,
+      right: box.right,
+      height: box.height,
+      minHeight: parseFloat(style.minHeight),
+      textAlign: style.textAlign,
+      borderWidth: style.borderTopWidth,
+      borderStyle: style.borderTopStyle,
+      radius: style.borderTopLeftRadius,
+      fill: style.backgroundColor,
+    };
+  }));
+  for (const geometry of geometries) {
+    expect(Math.abs(geometry.x - cardGeometry.x - 10)).toBeLessThanOrEqual(1);
+    expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
+    expect(geometry.minHeight).toBeGreaterThanOrEqual(44);
+    expect(geometry.height).toBeGreaterThanOrEqual(43.99);
+    expect(geometry.textAlign).toBe("left");
+    expect(geometry.borderWidth).toBe("1px");
+    expect(geometry.borderStyle).toBe("dashed");
+    expect(geometry.radius).toBe("8px");
+    expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
+  }
+  if (viewportWidth < 600) {
+    expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
+  }
+  await prompts.first().focus();
+  await expect(prompts.first()).toBeFocused();
+  expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
+}
+
 async function assertSuggestionGroups(
   page: Page,
   viewportWidth: number,
@@ -179,11 +240,12 @@ async function assertSuggestionGroups(
       const box = node.getBoundingClientRect();
       const style = getComputedStyle(node);
       return { x: box.x, y: box.y, width: box.width, right: box.right, height: box.height,
-        textAlign: style.textAlign, border: style.borderTopWidth, fill: style.backgroundColor };
+        minHeight: parseFloat(style.minHeight), textAlign: style.textAlign, border: style.borderTopWidth, fill: style.backgroundColor };
     }));
     for (const geometry of geometries) {
       if (viewportWidth < 640) expect(Math.abs(geometry.x - bubble.x)).toBeLessThanOrEqual(6);
       expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
+      expect(geometry.minHeight).toBeGreaterThanOrEqual(44);
       expect(geometry.height).toBeGreaterThanOrEqual(43.99);
       expect(geometry.textAlign).toBe("left");
       expect(geometry.border).toBe("0px");
@@ -208,60 +270,7 @@ async function assertSuggestionGroups(
     expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
   }
 
-  // Follow-ups render inside the Muse "Suggested actions" inset card aligned to
-  // the assistant column, with 10px padding, 1px dashed borders, and concentric
-  // 8px inner button radius (R_inner = max(6px, 18px - 10px)).
-  {
-    const card = page.getByTestId("agent-follow-up-suggestions");
-    await expect(card.getByText("Suggested actions", { exact: true })).toBeVisible();
-    const cardGeometry = await card.evaluate((node) => {
-      const box = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      return {
-        x: box.x,
-        right: box.right,
-        paddingLeft: style.paddingLeft,
-        outerRadius: style.borderBottomRightRadius,
-      };
-    });
-    expect(Math.abs(cardGeometry.x - bubble.x)).toBeLessThanOrEqual(6);
-    expect(cardGeometry.right).toBeLessThanOrEqual(viewportWidth);
-    expect(cardGeometry.paddingLeft).toBe("10px");
-    expect(cardGeometry.outerRadius).toBe("18px");
-
-    const prompts = card.getByRole("button");
-    await expect(prompts).toHaveCount(2);
-    const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
-      const box = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      return {
-        x: box.x,
-        right: box.right,
-        height: box.height,
-        textAlign: style.textAlign,
-        borderWidth: style.borderTopWidth,
-        borderStyle: style.borderTopStyle,
-        radius: style.borderTopLeftRadius,
-        fill: style.backgroundColor,
-      };
-    }));
-    for (const geometry of geometries) {
-      expect(Math.abs(geometry.x - cardGeometry.x - 10)).toBeLessThanOrEqual(1);
-      expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
-      expect(geometry.height).toBeGreaterThanOrEqual(44);
-      expect(geometry.textAlign).toBe("left");
-      expect(geometry.borderWidth).toBe("1px");
-      expect(geometry.borderStyle).toBe("dashed");
-      expect(geometry.radius).toBe("8px");
-      expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
-    }
-    if (viewportWidth < 600) {
-      expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
-    }
-    await prompts.first().focus();
-    await expect(prompts.first()).toBeFocused();
-    expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
-  }
+  await assertInsetFollowUpCard(page, viewportWidth, bubble);
 }
 
 async function assertContract(page: Page, viewportWidth: number) {
@@ -277,7 +286,7 @@ async function assertContract(page: Page, viewportWidth: number) {
   const chips = page.getByTestId("chat-onboarding-chips").getByRole("button");
   await expect(chips).toHaveCount(10);
   await expect(chips).toHaveText([
-    "Location", "Mail", "Calendar", "Finance", "Advisor", "Wallet", "Consent", "Memory", "Messages", "Skip this question",
+    "Location", "Mail", "Calendar", "Finance", "Advisor", "Wallet", "Access", "Memory", "Messages", "Skip",
   ]);
   const boxes = await chips.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
   expect(boxes[9].y).toBeGreaterThanOrEqual(Math.max(...boxes.slice(0, 9).map((box) => box.bottom)));
@@ -318,7 +327,7 @@ async function assertContract(page: Page, viewportWidth: number) {
     tip.locator('[data-profile-role="group-label"]').evaluate((node) => getComputedStyle(node).fontSize),
     tip.locator('[data-profile-role="description"]').evaluate((node) => getComputedStyle(node).fontSize),
   ]);
-  expect([labelStyle, bodyStyle]).toEqual(["10px", "12px"]);
+  expect([labelStyle, bodyStyle]).toEqual(["11px", "12px"]);
 }
 
 type Rgba = [number, number, number, number];
@@ -389,6 +398,10 @@ for (const theme of ["light", "dark"] as const) {
       const errors = await mount(page, theme);
       const bubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
       await assertSuggestionGroups(page, width, bubble);
+      // Verify concentric geometry remains intact at larger root font sizes (20px).
+      await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
+      const scaledBubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
+      await assertInsetFollowUpCard(page, width, scaledBubble);
       expect(errors).toEqual([]);
     }
   });
@@ -448,7 +461,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("ArrowRight");
       await expect(chips.nth(1)).toBeFocused();
       await page.keyboard.press("End");
-      await expect(page.getByRole("button", { name: "Skip this question" })).toBeFocused();
+      await expect(page.getByRole("button", { name: "Skip", exact: true })).toBeFocused();
 
       await page.getByRole("button", { name: "Dismiss tip" }).click();
       await expect(page.getByTestId("chat-onboarding-daily-tip")).toHaveCount(0);
