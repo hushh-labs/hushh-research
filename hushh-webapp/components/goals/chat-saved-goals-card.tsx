@@ -1,9 +1,10 @@
 "use client";
 
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@hushh/morphy/ui/button";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { approvalTier } from "@/lib/agent/approval-policy";
 import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
@@ -418,7 +419,7 @@ export function ChatSavedGoalsCard({
       ))}
       <AlertDialog open={confirmGoalId !== null && selected?.id === confirmGoalId}
         onOpenChange={open => { if (!open) setConfirmGoalId(null); }}>
-        <AlertDialogContent size="sm" data-one-type-scale="16-14-12">
+        <TaskAlertDialogContent taskSize="confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>Mark this goal complete?</AlertDialogTitle>
             <AlertDialogDescription>Unfinished steps will stay in Tasks. You can reopen the goal later.</AlertDialogDescription>
@@ -430,7 +431,7 @@ export function ChatSavedGoalsCard({
               Mark complete
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </section>
   );

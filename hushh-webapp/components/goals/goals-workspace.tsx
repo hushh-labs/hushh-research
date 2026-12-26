@@ -22,7 +22,7 @@ import { Button } from "@hushh/morphy/ui/button";
 import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { Button as ActionButton } from "@/components/ui/button";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
@@ -39,7 +39,7 @@ import { GoalUnlockAction } from "./goal-unlock-action";
 import { Input } from "@/components/ui/input";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { GoalScheduledRuns, useGoalScheduledRuns } from "./goal-scheduled-runs";
 
@@ -968,7 +968,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         />
       ) : null}
       <AlertDialog open={confirm !== null && !!selected} onOpenChange={open => { if (!open && !saving) { if (pendingReadback.current) closeReadback(); else setConfirm(null); } }}>
-        <AlertDialogContent size="sm" data-one-type-scale="16-14-12">
+        <TaskAlertDialogContent taskSize="confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm === "delete" ? "Delete this goal?" : "Mark this goal complete?"}</AlertDialogTitle>
             <AlertDialogDescription>{confirm === "delete" ? "The goal will be removed. Its tasks stay in Tasks." : "Unfinished steps will stay in Tasks. You can reopen this goal later."}</AlertDialogDescription>
@@ -984,7 +984,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               if (selected) setStatus(selected, confirm === "delete" ? "deleted" : "completed");
             }}>{confirm === "delete" ? "Delete" : "Mark complete"}</AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </GoalsShell>
   );
