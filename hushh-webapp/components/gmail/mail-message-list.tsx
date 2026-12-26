@@ -70,15 +70,15 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
       {...openIntent(selected === null && kind !== "draft" ? () => MailFollowupsService.conversationAhead(item.box, item.source) : undefined)}
     >
       <span aria-hidden="true" className={styles.lead}>
-        {selected === null ? (item.unread ? <i className={styles.unreadDot} /> : null) : locked ? null : <i className={styles.check} data-on={selected || undefined} />}
+        {selected === null ? (item.unread ? <i className={styles.unreadDot} title="Unread" /> : null) : locked ? null : <i className={styles.check} data-on={selected || undefined} />}
       </span>
       <span className={styles.sender}>
         {kind === "draft" ? <span className={styles.draft}>Draft</span> : null}
         <span className={cn(styles.clip, !item.sender.trim() && styles.missing)}>{sender}</span>
-        {item.message_count > 1 ? <span className={styles.count}>{item.message_count}</span> : null}
+        {item.message_count > 1 ? <span className={styles.count} title={`${item.message_count} messages`}>{item.message_count}</span> : null}
+        {item.has_attachment ? <span className={styles.file} title="Has attachment"><Paperclip aria-hidden="true" /></span> : null}
       </span>
       <span className={styles.marks}>
-        {item.has_attachment ? <Paperclip aria-hidden="true" /> : null}
         {time ? <time dateTime={item.received_at!} title={formatMailMoment(item.received_at) ?? undefined}>{time}</time> : null}
       </span>
       <span className={styles.words}>
