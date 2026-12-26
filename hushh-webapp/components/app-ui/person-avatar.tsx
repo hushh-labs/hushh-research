@@ -4,6 +4,7 @@ import { useMemo, type ComponentProps } from "react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { avatarInitials, avatarSeed, cartoonTraits, type CartoonTraits } from "@/lib/avatar/cartoon-avatar";
+import { cn } from "@/lib/utils";
 
 /** Hair that sits behind the head (long and bob styles). */
 function HairBack({ style, colour }: { style: CartoonTraits["hairStyle"]; colour: string }) {
@@ -71,21 +72,20 @@ export function CartoonAvatarArt({ traits }: { traits: CartoonTraits }) {
 }
 
 /**
- * One person avatar for Calendar and Mail: their real photo when one is already available. Without one, Mail
- * draws a cartoon generated from their address (else their name), and only if that cannot be made, initials.
- * Calendar asks for `fallback="initials"`, so a person looks as their HUSSH profile does and never gets an
- * invented face. Geometry comes from the caller's `className`, exactly as before.
+ * Renders a real photo when available. The caller chooses initials or a seeded illustration
+ * as the fallback and supplies the avatar geometry through `className`.
  */
-export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fallback = "cartoon", decorative = false, className, ...rest }: {
+export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fallback = "cartoon", fallbackClassName, decorative = false, className, ...rest }: {
   name: string;
   email?: string | null;
-  /** The stable seed when the caller already has one (Mail does), so both surfaces draw one face. */
+  /** The stable illustration seed when the caller already has one. */
   seed?: string | null;
   /** The initials to show if no face can be drawn; defaults to the name's. */
   initials?: string;
   photoUrl?: string | null;
   /** What stands in when there is no photo. */
   fallback?: "cartoon" | "initials";
+  fallbackClassName?: string;
   /** True where a labelled control already names the person. */
   decorative?: boolean;
 } & Omit<ComponentProps<typeof Avatar>, "children">) {
@@ -103,7 +103,10 @@ export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fal
   return (
     <Avatar className={className} role={hidden ? undefined : "img"} aria-label={hidden ? undefined : label} aria-hidden={hidden ? true : undefined} {...rest}>
       {photoUrl ? <AvatarImage src={photoUrl} alt="" referrerPolicy="no-referrer" draggable={false} /> : null}
-      <AvatarFallback data-person-avatar={traits ? "cartoon" : "initials"} className={fallback === "initials" ? "font-semibold" : "bg-transparent text-inherit"}>
+      <AvatarFallback
+        data-person-avatar={traits ? "cartoon" : "initials"}
+        className={cn(fallback === "initials" ? "font-semibold" : "bg-transparent text-inherit", fallbackClassName)}
+      >
         {traits ? <CartoonAvatarArt traits={traits} /> : <span aria-hidden="true">{initials ?? avatarInitials(name, email)}</span>}
       </AvatarFallback>
     </Avatar>

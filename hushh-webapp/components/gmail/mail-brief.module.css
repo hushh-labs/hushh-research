@@ -351,7 +351,8 @@
   font-weight: 700;
   letter-spacing: 0;
 }
-.rowFace { width: 36px; height: 36px; flex: none; border: 0; }
+.person > [data-slot="avatar-fallback"] { font: inherit; }
+.rowFace { width: 36px; height: 36px; flex: none; border: 0; font-size: 16px; }
 :global(.dark) .person { background: hsl(var(--mail-avatar-hue) 32% 24%); color: hsl(var(--mail-avatar-hue) 65% 88%); }
 .facts { display: flex; min-width: 0; min-height: 20px; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
 .fact {
