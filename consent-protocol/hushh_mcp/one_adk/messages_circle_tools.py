@@ -363,6 +363,11 @@ async def read_message_thread(
     }
 
 
+def _is_chat_circle(circle: dict[str, Any]) -> bool:
+    """Match Messages UI Circles visibility: exclude Trusted/SMS system circles."""
+    return not bool(circle.get("isSystem") or circle.get("systemKind"))
+
+
 async def list_circle_messages(
     tool_context: ToolContext,
     circle_name: str = "",
@@ -384,7 +389,9 @@ async def list_circle_messages(
             "code": "CIRCLE_CHAT_UNAVAILABLE",
             "message": "Circle chat is temporarily unavailable right now. Please try again in a moment.",
         }
-    all_circles = [c for c in (state.get("circles") or []) if isinstance(c, dict)]
+    all_circles = [
+        c for c in (state.get("circles") or []) if isinstance(c, dict) and _is_chat_circle(c)
+    ]
     clean_name = _clean_text(circle_name, limit=80)
     if clean_name:
         matched, candidates = _match_circle(all_circles, clean_name)
@@ -436,6 +443,7 @@ async def list_circle_messages(
     return {
         "status": "ok",
         "channel": "one_circle_chat",
+        "unread_count": sum(int(item["unread_count"]) for item in overview),
         "count": len(overview),
         "circles": _in_owner_time(overview, tool_context),
     }
@@ -788,7 +796,11 @@ async def propose_send_circle_message(
         }
 
     try:
-        all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
+        all_circles = [
+            c
+            for c in verified_circle_rosters(await _load_circle_chat_state(owner))
+            if _is_chat_circle(c)
+        ]
         matched, candidates = _match_circle(all_circles, clean_circle)
         if matched is None:
             if len(candidates) > 1:

@@ -66,6 +66,42 @@ async def test_circle_reader_distinguishes_roster_loss_from_optional_chat_metada
     assert door.project_circle_chat_state(projected) == projected
 
 
+@pytest.mark.asyncio
+async def test_circle_reader_skips_chat_state_queries_for_system_circles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services import circle_chat_service, one_location_circle_service
+
+    queried_chat_ids: list[str] = []
+
+    class Circles:
+        def list_circles(self, *, user_id):
+            return [
+                {"id": "c-chat", "name": "Friends", "isSystem": False, "systemKind": None},
+                {"id": "c-trusted", "name": "Trusted Circle", "isSystem": True, "systemKind": "trusted"},
+                {"id": "c-sms", "name": "SMS Circle", "isSystem": False, "systemKind": "sms"},
+            ]
+
+        def get_circle(self, *, user_id, circle_id):
+            return {"memberCount": 1, "members": [{"userId": user_id, "displayName": "Owner"}]}
+
+    class Chat:
+        def state(self, owner_id, circle_id, include_messages=True):
+            queried_chat_ids.append(circle_id)
+            return {"unreadCount": 1, "latestSequence": 3, "muted": False, "latest": {"items": []}}
+
+    monkeypatch.setattr(one_location_circle_service, "OneLocationCircleService", Circles)
+    monkeypatch.setattr(circle_chat_service, "CircleChatService", Chat)
+    projected = door.project_circle_chat_state(await door._read_circle_chat("owner-1"))
+    assert queried_chat_ids == ["c-chat"]
+    by_id = {c["circleId"]: c for c in projected["circles"]}
+    assert by_id["c-chat"]["isSystem"] is False
+    assert by_id["c-trusted"]["isSystem"] is True
+    assert by_id["c-trusted"]["systemKind"] == "trusted"
+    assert by_id["c-sms"]["systemKind"] == "sms"
+    assert door.project_circle_chat_state(projected) == projected
+
+
 def _full_list_state() -> dict:
     """A list_state payload with every sensitive field the real service emits,
     so the projection is tested against what it must actually drop."""
