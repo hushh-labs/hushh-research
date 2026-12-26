@@ -1977,22 +1977,12 @@ article[data-message-role] .messageActions .messageActionButton {
 .messageAttachment a, .messageAttachment button { font-size: var(--one-type-action-size); color: inherit; text-decoration: underline; text-align: left; }
 .messageAttachment .fileMessageCard button, .messageAttachment .voiceSpeedButton { color: var(--chat-accent); text-decoration: none; text-align: center; }
 .messageAttachment .voicePlayButton { color: #fff; text-decoration: none; }
-/* Outgoing bubbles fill with var(--app-accent); invert voice and file controls for contrast. */
-article[data-message-role="user"] .messageAttachment .voicePlayButton {
-  background: color-mix(in srgb, var(--app-accent-fg, #fff) 22%, transparent);
-  color: var(--app-accent-fg, #fff);
-}
-article[data-message-role="user"] .messageAttachment .voiceWaveform {
-  --voice-progress-stroke: var(--app-accent-fg, #fff);
-  color: color-mix(in srgb, var(--app-accent-fg, #fff) 72%, transparent);
-}
-article[data-message-role="user"] .messageAttachment .voiceSpeedButton,
-article[data-message-role="user"] .messageAttachment .fileMessageCard > svg,
-article[data-message-role="user"] .messageAttachment .fileMessageCard button {
-  color: var(--app-accent-fg, #fff);
-}
+/* Sent bubbles are pale blue in light mode and deep blue in dark, never solid accent.
+   Small text uses the bubble's own text color; the accent icons already stand out. */
+article[data-message-role="user"] .voiceSpeedButton { color: var(--chat-outgoing-text); }
+article[data-message-role="user"] .voiceWaveform,
 article[data-message-role="user"] .messageAttachment .fileMessageCard span {
-  color: color-mix(in srgb, var(--app-accent-fg, #fff) 78%, transparent);
+  color: color-mix(in srgb, var(--chat-outgoing-text) 78%, transparent);
 }
 .newChatAction { margin-top: 8px; }
 .newChatDialog { --chat-line: var(--border); --chat-surface: var(--app-card-surface-default-solid); --chat-text: var(--foreground); --chat-muted: var(--muted-foreground); --chat-ios-accent: var(--app-accent); border: 1px solid var(--chat-line, var(--border)); background: var(--chat-surface, var(--background)); color: var(--chat-text); box-shadow: none; }
