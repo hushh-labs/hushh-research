@@ -1329,7 +1329,12 @@ def propose_location_action(
             sharing_off=sharing_state == "off",
             has_people=bool(people),
             keeps_history=never_share_history is not True,
-        ) or (action == "ask" and always_allowed(tool_context, "location.send_request")):
+        ) or (
+            action == "ask"
+            and len(intent.people) == 1
+            and not intent.circles
+            and always_allowed(tool_context, "location.send_request")
+        ):
             proposal.auto_execute = True
         if action in _REVIEWED_TERMS and (
             terms_check == "explicit_replacement"

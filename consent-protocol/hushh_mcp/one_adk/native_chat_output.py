@@ -110,10 +110,12 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "calendar.booking_requests",
         "drive.connect",
         "contacts.connect",
+        "people.profile.connect",
         "consent.cancel_request",
         "consent.deny",
         "consent.revoke",
         "connect.send_request",
+        "connect.review_address",
         *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
@@ -125,9 +127,11 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
 }
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
+        "people.profile.connect",
         "consent.deny",
         "consent.revoke",
         "connect.send_request",
+        "connect.review_address",
         # Only the reading of the owner's own message answers a card, never a tool result.
         CARD_ANSWER_ACTION,
         *CHAT_CONNECTION_ACTIONS,
@@ -275,6 +279,15 @@ def _validate_client_directive(
         if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
             expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
             if state_key != expected_state_key or kind != "action":
+                return None
+        if action_key == "connect.review_address":
+            from hushh_mcp.one_adk.address_review import valid
+
+            if (
+                set(payload) != {"actionId", "slots", "needsConfirmation"}
+                or payload["needsConfirmation"] is not True
+                or not valid(payload["slots"])
+            ):
                 return None
         if action_key == "connect.send_request":
             from hushh_mcp.one_adk.people_offers import is_card  # noqa: PLC0415

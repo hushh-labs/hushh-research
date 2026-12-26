@@ -302,7 +302,14 @@ def offer_cards(
         for view in views
         if view.get("directory_matches")
     )
-    sends_now = asked and not resume and not other_question and always_allowed(context, ACTION_ID)
+    sends_now = (
+        asked
+        and not resume
+        and not other_question
+        and not missing
+        and any(card["relationship"] == "none" for card in cards)
+        and always_allowed(context, ACTION_ID)
+    )
     context.state[CONNECT_DIRECTIVE] = {
         "kind": "action",
         "payload": {
@@ -322,14 +329,10 @@ def offer_cards(
         **result,
         "profile_card": {
             "shown_for": [card["name"] for card in cards],
-            "note": "The owner always allows connection requests, so the app sends this when your "
-            "reply finishes. Say in one line that you are sending it, by name. Do not say it was "
-            "sent."
+            "note": "The app will send after your reply. Say only: Sending a request to NAME."
             if sends_now
-            else "Their card is under your reply. If no request is waiting, it has Send "
-            "request and No thanks. The owner can tap Send request or say so in their own words. Say in one line "
-            "that they are on Hussh and not connected yet, by name, never he or she. Do not "
-            "claim a request was sent."
+            else "Use one short line, under 12 words. For a new match say: NAME is on Hussh. "
+            "Tap Send request to connect. For an existing request state its direction only."
             + (
                 " The owner can also type an email address or leave this person out, and the "
                 "rest of the plan stays as it is."

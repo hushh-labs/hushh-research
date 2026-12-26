@@ -241,6 +241,7 @@ async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
     assert result["details"]["one_location_circle_member_invites"] is True
     assert result["details"]["connection_origins"] is True
     assert result["details"]["contact_sync_lookup_budgets"] is True
+    assert result["details"]["connection_request_budgets"] is True
     assert result["details"]["kai_analyze_runs"] is True
     assert result["details"]["one_location_map_preferences"] is True
     assert result["details"]["one_location_network_connections"] is True
@@ -299,6 +300,7 @@ async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
         "DELETE FROM email_auth_challenges",
         "DELETE FROM email_auth_enrollments",
         "DELETE FROM contact_sync_lookup_budgets",
+        "DELETE FROM connection_request_budgets WHERE user_id = :user_id",
         "DELETE FROM account_legal_acceptances",
         "DELETE FROM kai_gmail_receipts",
         "DELETE FROM kai_gmail_sync_runs",

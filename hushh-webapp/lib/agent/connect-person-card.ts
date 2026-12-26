@@ -76,7 +76,12 @@ export type ConnectCardOutcome =
  * Where one person on a card stands. The workspace holds the only copy, so a tap, a typed
  * "no" and the card itself always read the same answer.
  */
+export type PendingRequestAction = "accept" | "reject" | "cancel" | "connectOnly" | "dismiss";
+
 export type ConnectCardStatus =
+  | { kind: "accepting" | "rejecting" | "cancelling" | "chooseSharing" }
+  | { kind: "expired"; message: string }
+  | { kind: "accepted" | "rejected" | "cancelled" }
   | { kind: "idle" | "sending" | "sent" | "declined" }
   | Extract<ConnectCardOutcome, { kind: "failed" }>;
 
@@ -122,9 +127,23 @@ export function moveConnectCard(
 ): ConnectCardStatuses {
   const moved = people.filter((person) => {
     const now = connectCardStatus(statuses, card, person);
-    return next.kind === "sent" || next.kind === "failed"
-      ? now.kind === "sending"
-      : person.relationship === "none" && awaitsConnectAnswer(now);
+    if (person.relationship === "none") {
+      if (next.kind === "sent" || next.kind === "failed") return now.kind === "sending";
+      return (next.kind === "sending" || next.kind === "declined") && awaitsConnectAnswer(now);
+    }
+    // Claim the row before any token or network wait. Only its own result can settle it.
+    if (next.kind === "expired") {
+      return now.kind === "accepting" || now.kind === "rejecting" || now.kind === "cancelling";
+    }
+    switch (now.kind) {
+      case "idle": return person.relationship === "pending_outgoing"
+        ? next.kind === "cancelling" : next.kind === "accepting" || next.kind === "rejecting";
+      case "chooseSharing": return next.kind === "idle" || next.kind === "accepting";
+      case "accepting": return next.kind === "idle" || next.kind === "accepted" || next.kind === "chooseSharing";
+      case "rejecting": return next.kind === "idle" || next.kind === "rejected";
+      case "cancelling": return next.kind === "idle" || next.kind === "cancelled";
+      default: return false;
+    }
   });
   if (!moved.length) return statuses;
   return { ...statuses, ...Object.fromEntries(moved.map((person) => [statusKey(card, person), next])) };
@@ -139,13 +158,24 @@ export function connectCardProgress(
     open.filter((person) => connectCardStatus(statuses, card, person).kind === kind);
   const unanswered = open.filter((person) => awaitsConnectAnswer(connectCardStatus(statuses, card, person)));
   const sending = by("sending");
+  const sendsSettled = !unanswered.length && !sending.length;
+  const requestsSettled = people.every((person) => {
+    if (person.relationship === "none") return true;
+    const { kind } = connectCardStatus(statuses, card, person);
+    return kind === "expired" || kind === "accepted" || kind === "rejected" || kind === "cancelled";
+  });
   return {
-    unanswered, sending, sent: by("sent"), declined: by("declined"),
-    settled: open.length > 0 && !unanswered.length && !sending.length,
+    unanswered, sending, sent: by("sent"), declined: by("declined"), sendsSettled,
+    settled: people.length > 0 && sendsSettled && requestsSettled,
   };
 }
 
 const FINAL_STATUSES = new Set([404, 409, 410, 422]);
+
+export function isFinalConnectCardError(error: unknown): error is Error {
+  const status = (error as { status?: unknown } | null)?.status;
+  return error instanceof Error && typeof status === "number" && FINAL_STATUSES.has(status);
+}
 
 export async function sendConnectCardRequest(
   person: ConnectCardPerson,
@@ -162,8 +192,7 @@ export async function sendConnectCardRequest(
     });
     return { kind: "sent" };
   } catch (error) {
-    const status = (error as { status?: unknown } | null)?.status;
-    if (typeof status === "number" && FINAL_STATUSES.has(status) && error instanceof Error) {
+    if (isFinalConnectCardError(error)) {
       return { kind: "failed", message: error.message, final: true };
     }
     return { kind: "failed", message: unavailable, final: false };

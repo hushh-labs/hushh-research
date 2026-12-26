@@ -59,6 +59,7 @@ from hushh_mcp.one_adk.action_retrieval import (
 )
 from hushh_mcp.one_adk.approval_policy import (
     CHAT_CONNECTION_ACTIONS,
+    CHAT_REQUEST_ACTIONS,
     always_allowed,
     approval_note,
     approval_tier,
@@ -1585,7 +1586,11 @@ async def _execute_backend_direct_mutation(
             # request id resolves, so matching against connections here would
             # silently answer the wrong question (only settled connections,
             # never pending outgoing asks). List outgoing requests instead.
-            outgoing = connections_service.list_requests(user_id=user_id, direction="outgoing")
+            outgoing = connections_service.list_requests(
+                user_id=user_id, direction="outgoing", limit=101
+            )
+            if len(outgoing) > 100:
+                raise ConnectionsError("INCOMPLETE_REQUEST_LIST", "Please narrow the search.")
             name_of = lambda r: str(r.get("counterpartDisplayName") or "")  # noqa: E731
             resolution = resolve_spoken_names(outgoing, raw_people, name_of)
             if not resolution.resolved:
@@ -1635,7 +1640,11 @@ async def _execute_backend_direct_mutation(
         # here too, matching against settled connections would silently
         # answer the wrong question for a request that has not been
         # accepted yet.
-        incoming = connections_service.list_requests(user_id=user_id, direction="incoming")
+        incoming = connections_service.list_requests(
+            user_id=user_id, direction="incoming", limit=101
+        )
+        if len(incoming) > 100:
+            raise ConnectionsError("INCOMPLETE_REQUEST_LIST", "Please narrow the search.")
         name_of = lambda r: str(r.get("counterpartDisplayName") or "")  # noqa: E731
         resolution = resolve_spoken_names(incoming, raw_people, name_of)
         if not resolution.resolved:
@@ -2926,7 +2935,10 @@ async def _connection_query_people(
     people = await lookup_people(
         user_id, names, rows=connections, **reach(tool_context, user_id, names)
     )
+    from hushh_mcp.one_adk.address_review import offer
+
     note_people(tool_context, user_id, people)
+    await offer(tool_context, user_id, people)
     # A past address is shown as a hint until the owner takes it for an email or a meeting.
     return [without_addresses(p) if p.history else p.public() for p in people]
 
@@ -2934,14 +2946,13 @@ async def _connection_query_people(
 async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
+    request_connection: bool = False,
 ) -> dict[str, Any]:
-    """Look up existing connections and contact details. A request to connect with
-    someone new also starts here, never with ask_consent_agent: with the name in query,
-    their card with Send request appears. To change a relationship that already exists use
-    ask_consent_agent target="connections" first when offered. This read changes
-    nothing. For each name use people to distinguish exact, ambiguous, unconnected,
-    similar, absent or unchecked matches. Never guess. State sources searched
-    before offering another.
+    """Look up connections by name in query. A request to connect with someone new
+    also starts here, never with ask_consent_agent. For explicit "Connect with X first"
+    or send requests set request_connection=true. Their card with Send request appears
+    or the app sends if allowed. Never set for lookups, meetings or unclear choices.
+    Cancel, accept or decline a pending connection via run_app_action. Never guess.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2982,9 +2993,18 @@ async def list_my_connections(
             from hushh_mcp.one_adk.people_offers import offer_cards
             from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
 
-            result = offer_cards(tool_context, user_id, result)
+            result = offer_cards(tool_context, user_id, result, asked=request_connection is True)
             if any(person.get("status") != "matched_unique" for person in result["people"]):
                 result["next_step"] = PLAIN_REPLY
+            from hushh_mcp.one_adk.address_review import DIRECTIVE
+
+            if tool_context.state.get(DIRECTIVE) and any(
+                p.get("status") == "address_from_history" for p in result["people"]
+            ):
+                result["next_step"] = (
+                    "Use one short line: I found NAME in SOURCE. Tap Review address. "
+                    "Review only reveals the address. Never offer or imply sending."
+                )
             if any(
                 len(matches) > 1 and matches[0].get("number")
                 for person in result["people"]
@@ -5461,7 +5481,9 @@ async def list_pending_connection_requests(
         result = await _read_tool_result(
             "your pending connection requests",
             "requests",
-            lambda: ConnectionsService().list_requests(user_id=user_id, direction=direction),
+            lambda: ConnectionsService().list_requests(
+                user_id=user_id, direction=direction, limit=101
+            ),
         )
     if result.get("status") == "ok":
         # No photo/masked-contact field on a connection-request row (see
@@ -6363,7 +6385,10 @@ async def run_app_action(
         "trustedActivationRequired": trusted_activation,
         **(
             {"alwaysAllowed": True}
-            if needs_confirmation and always_allowed(tool_context, clean_id)
+            if needs_confirmation
+            and not trusted_activation
+            and (entry.get("execution_target") or {}).get("status") != "unwired"
+            and always_allowed(tool_context, clean_id)
             else {}
         ),
     }
@@ -6376,6 +6401,23 @@ async def run_app_action(
         clean_id,
         "confirm_pending" if needs_confirmation else "ready_to_run",
     )
+    if (
+        needs_confirmation
+        and clean_id
+        in {"connect.accept_request", "connect.cancel_request", "connect.reject_request"}
+        and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    ):
+        return {
+            "status": "confirm_pending",
+            "directive": directive_payload,
+            "action_id": clean_id,
+            "message": "Waiting for confirmation.",
+            "next_step": (
+                f"{approval_note(clean_id, label, tap_only=trusted_activation or not typed_yes)} "
+                "Reply with just one short question under 10 words, naming the action and person. "
+                "Do not describe the card, call again or claim completion."
+            ),
+        }
     return {
         "status": "confirm_pending" if needs_confirmation else "ready_to_run",
         # The AG-UI text chat has no session-state directive relay (that is the
@@ -7486,6 +7528,11 @@ async def list_app_actions(query: str, tool_context: ToolContext) -> dict[str, A
         )
         availability = ra.availability if isinstance(ra.availability, str) else "on_screen"
 
+        if (
+            ra.action_id in CHAT_REQUEST_ACTIONS
+            and tool_context.state.get("temp:one_execution_surface") == "typed_chat"
+        ):
+            use_tool, availability = "run_app_action", "in_chat"
         result_dict: dict[str, Any] = {
             "action_id": ra.action_id,
             "label": str(action_entry.get("label") or ""),
@@ -7497,7 +7544,7 @@ async def list_app_actions(query: str, tool_context: ToolContext) -> dict[str, A
         if ra.semantic_boundaries:
             result_dict["semantic_boundaries"] = ra.semantic_boundaries
         nav = ra.navigation
-        if isinstance(nav, dict) and nav.get("open_first_action_id"):
+        if availability != "in_chat" and isinstance(nav, dict) and nav.get("open_first_action_id"):
             result_dict["open_first_action_id"] = nav["open_first_action_id"]
         results.append(result_dict)
 
