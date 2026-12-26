@@ -10,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from runpy import run_path
 from typing import Any, Iterable
-from urllib.parse import urlsplit
 
 BACKEND_REQUIRED = (
     "APP_SIGNING_KEY",
@@ -42,20 +41,10 @@ BACKEND_CALENDAR_REQUIRED = (
     "GOOGLE_OAUTH_TOKEN_KEY",
 )
 
-BACKEND_ONE_EMAIL_SECRET_REQUIRED = ("ONE_EMAIL_WATCH_RENEW_TOKEN",)
+# Mailbox intake was retired. Only the public sender address is still read.
+BACKEND_ONE_EMAIL_SECRET_REQUIRED: tuple[str, ...] = ()
 
-BACKEND_ONE_EMAIL_RUNTIME_REQUIRED = (
-    "ONE_EMAIL_ADDRESS",
-    "ONE_EMAIL_DELEGATED_USER",
-    "ONE_EMAIL_PUBSUB_TOPIC",
-    "ONE_EMAIL_WEBHOOK_AUDIENCE",
-    "ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL",
-    "ONE_EMAIL_WEBHOOK_AUTH_ENABLED",
-    "ONE_EMAIL_WATCH_RENEW_TOKEN",
-    "ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED",
-    "ONE_EMAIL_KYC_DEFAULT_SCOPE",
-    "ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED",
-)
+BACKEND_ONE_EMAIL_RUNTIME_REQUIRED = ("ONE_EMAIL_ADDRESS",)
 
 BACKEND_CONNECTED_SYSTEMS_REQUIRED = (
     "OMNIGATEWAY_CLIENT_ID",
@@ -706,44 +695,10 @@ def _literal_runtime_value(env_map: dict[str, dict[str, Any]], key: str) -> str:
 def _one_email_runtime_semantics(
     env_map: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Validate public One mailbox routing values without rendering secrets."""
+    """Validate the public One sender address without rendering secrets."""
 
     mailbox = _literal_runtime_value(env_map, "ONE_EMAIL_ADDRESS").lower()
-    delegated_user = _literal_runtime_value(env_map, "ONE_EMAIL_DELEGATED_USER").lower()
-    topic = _literal_runtime_value(env_map, "ONE_EMAIL_PUBSUB_TOPIC")
-    audience = urlsplit(_literal_runtime_value(env_map, "ONE_EMAIL_WEBHOOK_AUDIENCE"))
-    webhook_service_account = _literal_runtime_value(
-        env_map, "ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL"
-    ).lower()
-    checks = {
-        "mailbox": mailbox == "one@hushh.ai",
-        "delegated_user": delegated_user == "one@hushh.ai",
-        "pubsub_topic": (topic.startswith("projects/") and "/topics/" in topic),
-        "webhook_audience": (
-            audience.scheme == "https"
-            and bool(audience.netloc)
-            and audience.path == "/api/one/email/webhook"
-            and not audience.query
-            and not audience.fragment
-        ),
-        "webhook_service_account": webhook_service_account.endswith(
-            ".iam.gserviceaccount.com"
-        ),
-        "webhook_auth": _literal_runtime_value(
-            env_map, "ONE_EMAIL_WEBHOOK_AUTH_ENABLED"
-        ).lower()
-        == "true",
-        "watch_renew_auth": _literal_runtime_value(
-            env_map, "ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED"
-        ).lower()
-        == "true",
-        "default_scope": _literal_runtime_value(env_map, "ONE_EMAIL_KYC_DEFAULT_SCOPE")
-        == "attr.identity.*",
-        "strict_client_zk": _literal_runtime_value(
-            env_map, "ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED"
-        ).lower()
-        == "true",
-    }
+    checks = {"mailbox": mailbox == "one@hushh.ai"}
     return {
         "status": "valid" if all(checks.values()) else "mismatch",
         "checks": {
