@@ -65,3 +65,26 @@ export function useOneHeaderPillGeometry(sectionRef: RefObject<HTMLElement | nul
     return () => observer.disconnect();
   }, [sectionRef]);
 }
+
+/**
+ * Ignores a tap on chat content that is hidden behind the One header. The solid
+ * backdrop lets touches through so the chat still scrolls from there, which
+ * also let a tap press a card button nobody could see.
+ */
+export function ignoreTapBehindOneHeader(event: {
+  currentTarget: HTMLElement;
+  target: EventTarget;
+  clientY: number;
+  detail: number;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}): void {
+  // Keyboard presses report no click count. Dialogs opened from the chat sit above it.
+  if (event.detail === 0 || !event.currentTarget.contains(event.target as Node)) return;
+  const pill = event.currentTarget
+    .closest('[data-one-chat-split-section="true"]')
+    ?.querySelector(".agent-chat-header[data-one-centered-header] [data-agent-chat-identity-pill]");
+  if (!pill || event.clientY >= pill.getBoundingClientRect().bottom) return;
+  event.preventDefault();
+  event.stopPropagation();
+}

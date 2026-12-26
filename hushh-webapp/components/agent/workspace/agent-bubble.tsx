@@ -69,6 +69,7 @@ import {
   type FilesMediaPreviewTarget,
 } from "@/components/files/files-media-preview-sheet";
 import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
+import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import {
@@ -649,7 +650,8 @@ export const AgentBubble = memo(function AgentBubble({
     !message.ephemeral &&
     !isStreaming &&
     visibleAssistantText.trim().length > 0;
-  const userMessageText = isUser ? message.text : "";
+  // One receives the full guarded request; the owner reads the short form.
+  const userMessageText = isUser ? incomingRequestCheckLabel(message.text) ?? message.text : "";
   const showUserActions =
     isUser &&
     !message.ephemeral &&
@@ -1134,7 +1136,7 @@ export const AgentBubble = memo(function AgentBubble({
             >
               <div {...userTouchHoldProps}>
                 {message.text ? (
-                  <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={message.text} /></span>
+                  <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={userMessageText} /></span>
                 ) : null}
                 {(message.attachments?.length || message.mediaAttachments?.length) ? (
                   <div className={cn(message.text && "mt-2")}>

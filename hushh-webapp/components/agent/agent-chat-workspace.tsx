@@ -30,7 +30,7 @@ import {
   type MemoryRemovalNote,
   type MemoryRemovalSpot,
 } from "@/lib/agent/memory-removal-receipt";
-import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
+import { ignoreTapBehindOneHeader, useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
@@ -140,6 +140,7 @@ import {
 } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
+import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
@@ -16993,25 +16994,29 @@ export function AgentChatWorkspace({
       handleRetryAssistantResponseRef.current(pending.messageId);
     }
   }, [applicationOwnerId, hasChatAccess]);
-  const submitSuggestedPrompt = (prompt: string) => {
-    if (!prompt.trim()) return;
-    if (submittingResponseScope.current === responseScope) return;
+  const submitSuggestedPrompt = (prompt: string): boolean => {
+    if (!prompt.trim()) return false;
+    if (submittingResponseScope.current === responseScope) return false;
     const current = () =>
       latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
     if (
       !current() ||
       pendingSuggestionScope === responseScope
     ) {
-      return;
+      return false;
     }
+    // A request check carries fixed guidance for One. Its card keeps the button,
+    // so a refused check is retried there and never fills the message box.
+    const keepsOwnRetry = incomingRequestCheckLabel(prompt) !== null;
     const restoreDraft = () => {
-      if (current()) setInput((draft) => draft || prompt);
+      if (!keepsOwnRetry && current()) setInput((draft) => draft || prompt);
     };
     if (suggestionBlocked || latestSuggestionBlocked.current) {
       // A handoff such as Check with One may already be consumed. Leave it
       // editable without clearing attachments or starting another turn.
       const canRestoreToComposer = Boolean(
-        isVaultUnlocked &&
+        !keepsOwnRetry &&
+          isVaultUnlocked &&
           applicationOwnerId &&
           workspaceOwnerIdRef.current === applicationOwnerId &&
           snapshotValidatedAuthSessionOwner()?.userId === applicationOwnerId,
@@ -17026,7 +17031,7 @@ export function AgentChatWorkspace({
         savedToComposer: canRestoreToComposer,
       });
       toast.info(feedback);
-      return;
+      return false;
     }
     submittingResponseScope.current = responseScope;
     setPendingSuggestionScope(responseScope);
@@ -17051,7 +17056,7 @@ export function AgentChatWorkspace({
     setComposerExpanded(false);
     const restorePrompt = (reason?: GuardedTurnRefusalReason) => {
       clearSelectedFollowUp();
-      const canRestoreToComposer = current();
+      const canRestoreToComposer = !keepsOwnRetry && current();
       restoreDraft();
       if (reason === "suggestion_blocked") {
         const feedback = resolveSuggestionRefusalFeedback({
@@ -17084,6 +17089,7 @@ export function AgentChatWorkspace({
       submittingResponseScope.current = null;
       setPendingSuggestionScope(null);
     });
+    return true;
   };
   const submitSuggestedPromptRef = useRef(submitSuggestedPrompt);
   submitSuggestedPromptRef.current = submitSuggestedPrompt;
@@ -17113,7 +17119,7 @@ export function AgentChatWorkspace({
               onCompleted={markOpenEndedCompleted}
               onLaunchBrowserPrompt={(prompt) => {
                 markOpenEndedEngaged(req.requestId);
-                handleWelcomePromptSelect(prompt);
+                return handleWelcomePromptSelect(prompt);
               }}
               onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
             />
@@ -18772,8 +18778,9 @@ export function AgentChatWorkspace({
     }
     // An older card needs the request it answered, or One cannot tell which card this is.
     const at = visibleMessages.findIndex(row => row.id === message.id);
-    const asked = message.id === latestVisibleMessage?.id ? undefined
-      : visibleMessages.slice(0, at).findLast(row => row.role === "user")?.text.trim().slice(0, 240);
+    const askedText = message.id === latestVisibleMessage?.id ? undefined
+      : visibleMessages.slice(0, at).findLast(row => row.role === "user")?.text;
+    const asked = askedText && (incomingRequestCheckLabel(askedText) ?? askedText).trim().slice(0, 240);
     setCardAsk({ thread, prompt: asked
       ? `Show me the card again for this request: ${asked}` : "Show me that card again." });
   };
@@ -19348,6 +19355,7 @@ export function AgentChatWorkspace({
 
             <div
               data-one-transcript-viewport="true"
+              onClickCapture={ignoreTapBehindOneHeader}
               aria-hidden={isPuppySurface || undefined}
               className={cn(
                 "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
