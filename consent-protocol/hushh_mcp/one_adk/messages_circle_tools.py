@@ -440,10 +440,11 @@ async def list_circle_messages(
         }
         for c in all_circles
     ]
+    total_unread = sum(int(c.get("unreadCount") or 0) for c in all_circles)
     return {
         "status": "ok",
         "channel": "one_circle_chat",
-        "unread_count": sum(int(item["unread_count"]) for item in overview),
+        "unread_count": total_unread,
         "count": len(overview),
         "circles": _in_owner_time(overview, tool_context),
     }
