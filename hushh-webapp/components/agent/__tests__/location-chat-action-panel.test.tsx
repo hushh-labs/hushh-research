@@ -2037,3 +2037,35 @@ test("mixed compound Share & Request receipt reports unmatched person note once 
     expect(vyomeshNoteCount).toBe(1);
   });
 });
+
+test("a review restored before the tap still requests from the person it was prepared for", async () => {
+  vi.clearAllMocks();
+  const ownerId = "owner-restored-pair";
+  forgetOneLocationControlPreference(ownerId);
+  const share = {
+    planId: "plan-share", attemptId: "attempt-1", action: "share_live" as const, status: "pending" as const,
+    personUserId: "ankit-shah", personDisplayLabel: "Ankit Shah", durationHours: 1, durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  };
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({ sharing_state: "on" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([share]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValue([{ label: "Ankit", requiresSelection: true,
+    targets: [{ label: "Ankit Rao", personUserId: "ankit-rao" }, { label: "Ankit Shah", personUserId: "ankit-shah" }] }]);
+  const text = vi.fn();
+  const view = render(<LocationChatActionPanel proposal={{ id: "restored-share", action: "share_live", people: ["Ankit"], durationHours: 1 }}
+    companionProposals={[{ id: "restored-ask", action: "ask", people: ["Ankit"], durationHours: 1 }]}
+    ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  await screen.findByRole("button", { name: "Share & request" });
+  expect(text.mock.lastCall?.[1]).toContain("We’ll also request their location for 1 hour right away.");
+  expect(executeMainLocationPlan).not.toHaveBeenCalled();
+
+  // Someone else with a shared name is never folded into this tap.
+  view.unmount();
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([{ ...share, personUserId: "priya", personDisplayLabel: "Priya" }]);
+  render(<LocationChatActionPanel proposal={{ id: "restored-other", action: "share_live", people: ["Priya"], durationHours: 1 }}
+    companionProposals={[{ id: "restored-other-ask", action: "ask", people: ["Ankit"], durationHours: 1 }]}
+    ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  await screen.findByRole("button", { name: "Share live location" });
+  expect(text.mock.lastCall?.[1]).not.toContain("also request");
+  expect(text.mock.lastCall?.[1]).toContain("Next up: Ask for location.");
+});
