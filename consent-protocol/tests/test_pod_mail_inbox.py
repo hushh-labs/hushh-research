@@ -108,7 +108,7 @@ class Gmail:
         asked = h.query(request)
         if path == "/profile":
             return {"emailAddress": "b@example.test", "historyId": "1"}, 200
-        if path == "/labels/INBOX":
+        if re.fullmatch(r"/labels/(INBOX|SENT|DRAFT|STARRED|SPAM|TRASH)", path):
             return {"threadsTotal": self.total, "threadsUnread": self.unread}, 200
         if path == "/messages/send":
             self.sent.append(h.body(request))
@@ -402,6 +402,33 @@ def test_sent_and_drafts_are_told_by_what_the_owner_wrote(gmail, client):
     assert (draft["source"], draft["to"], draft["draft"]) == (_source("replym2"), "Bo", True)
 
 
+@pytest.mark.parametrize(
+    ("folder", "query", "label"),
+    [
+        ("sent", "", "SENT"),
+        ("all", "in:drafts", "DRAFT"),
+        ("all", "is:starred", "STARRED"),
+        ("all", "in:spam", "SPAM"),
+        ("all", "in:trash", "TRASH"),
+    ],
+)
+def test_a_whole_label_has_a_total_asked_for_once(gmail, client, folder, query, label):
+    for index in range(3):
+        # The newest message is not in the label, so the row is told by the one that is.
+        gmail.add(f"t{index}", _at(10 + index, label), _at(40, "INBOX"))
+
+    def asked():
+        return [r for r in gmail.requests if r.url.path.endswith(f"/labels/{label}")]
+
+    first = _page(client, folder, query=query, limit=2).json()
+    assert (first["total"], first["unread"]) == (2341, None)
+    assert first["items"][0]["source"] == _source("t1m1")
+    after = _page(client, folder, query=query, limit=2, cursor=first["next_cursor"]).json()
+    assert after["total"] is None and len(asked()) == 1
+    narrowed = _page(client, folder, query=query, filters={"unread": True}).json()
+    assert narrowed["total"] is None and len(asked()) == 1
+
+
 def test_a_search_is_told_by_the_newest_message_and_ordered_by_the_time_shown(gmail, client):
     gmail.add("older", _at(20, "INBOX"))
     gmail.add("answered", _at(10, "INBOX"), _at(60, "SENT"))
@@ -501,7 +528,7 @@ def test_filters_are_put_into_gmails_words_here(gmail, client, folder, query, fi
     (listed,) = gmail.lists()
     assert listed.get("q", [None]) == [asked]
     assert listed["includeSpamTrash"] == ["false"]
-    assert page.json()["total"] is None
+    assert (page.json()["total"] is None) is bool(asked)
 
 
 @pytest.mark.parametrize(
@@ -869,7 +896,7 @@ def test_read_only_mail_uses_only_selected_cached_grant(gmail, client, monkeypat
         authority = _Session()
         monkeypatch.setattr(authority, "_store", SimpleNamespace(_log=log), raising=False)
         monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: authority)
-        gmail.broken["GET", "/labels/DRAFT"] = lambda _: gmail._json({"messagesTotal": 2})
+        gmail.broken["GET", "/labels/DRAFT"] = lambda _: gmail._json({"threadsTotal": 2})
         result = client.post(path, headers=SESSION, json=counts)
         assert result.status_code == 200, result.text
         assert result.json()["counts"]["drafts"] == 2

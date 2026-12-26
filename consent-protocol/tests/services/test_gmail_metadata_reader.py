@@ -1751,14 +1751,14 @@ async def test_missing_read_permission_refuses_before_token_refresh(scope):
         await _reader(gmail, lambda _: pytest.fail("provider called")).read("list_recent", {})
 
 
-async def test_toolbar_counts_scope_unread_ids_only_and_keep_all_drafts():
+async def test_toolbar_counts_scope_unread_ids_only_and_count_drafts_by_conversation():
     pages = []
 
     def respond(request):
         params = request.url.params
         if request.url.path.endswith("/labels/DRAFT"):
-            assert params["fields"] == "messagesTotal"
-            return _response({"messagesTotal": 3})
+            assert params["fields"] == "threadsTotal"
+            return _response({"messagesTotal": 5, "threadsTotal": 3})
         assert request.url.path.endswith("/messages")
         assert params.get_list("labelIds") == ["INBOX", "UNREAD"]
         assert params["q"] == "after:1700000000"
@@ -1789,7 +1789,7 @@ async def test_toolbar_counts_omit_uncertain_totals(scenario, expected, pages):
 
     def respond(request):
         if request.url.path.endswith("/labels/DRAFT"):
-            return _response({"messagesTotal": 5})
+            return _response({"threadsTotal": 5})
         calls.append(request.url.params.get("pageToken"))
         if scenario == "empty":
             return _response({})
@@ -1806,7 +1806,7 @@ async def test_toolbar_counts_omit_uncertain_totals(scenario, expected, pages):
 @pytest.mark.parametrize("invalid", [None, False, -1, "9"])
 async def test_toolbar_counts_missing_or_invalid_are_not_zero(invalid):
     with pytest.raises(GmailMetadataError, match="retryable"):
-        await _reader(_Gmail(), lambda _: _response({"messagesTotal": invalid})).folder_counts(
+        await _reader(_Gmail(), lambda _: _response({"threadsTotal": invalid})).folder_counts(
             inbox_after=1700000000
         )
 
