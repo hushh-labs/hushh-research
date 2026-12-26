@@ -24,6 +24,7 @@ import {
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession, type LaneError } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { ownerActs } from "@/lib/mail/mail-followup-model";
 import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
 import { keepDraftOnCard, recordSentOnCard, removeDraftFromCard, trackedFor } from "@/lib/mail/mail-card-record";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
@@ -522,6 +523,7 @@ export function PrivateMailOverview({
   }, [lanes]);
 
   if (!session || !brief) return null;
+  const pending = lanes.flatMap(lane => lane.brief?.pending ?? []);
   const sections = (followups?: FollowupsBoard) => (
     <MailBriefPanel
       followups={followups}
@@ -630,7 +632,11 @@ export function PrivateMailOverview({
         />
       ) : sections()}
       <MailUnreadNotice
-        pending={lanes.flatMap(lane => lane.brief?.pending ?? [])}
+        key={scope}
+        pending={pending}
+        needs={(cards ?? []).filter(ownerActs).map(card => `${card.origin?.account ?? ""}/${card.id}`)}
+        failed={lanes.some(lane => lane.error)}
+        listing={lanes.some(lane => lane.brief?.coverage?.extendingSince)}
         busy={lanes.some(lane => lane.updating)}
         onReadNow={session.readNow}
       />
