@@ -461,8 +461,8 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         description: lockedDown
           ? 'Paused while Session-only lockdown is on in Hosting.'
           : bgEnabled
-            ? 'Prepares drafts and saves useful information while you’re away.'
-            : 'Used only when you ask in chat.',
+            ? `Lets One look when there is something new in ${LABELS[connector]} while you’re away, up to ${backgroundConfig.dailyWakeCap} times a day, to prepare drafts and save useful details. It can’t send or delete anything.`
+            : `One does not prepare anything from ${LABELS[connector]} while you’re away.`,
         change: (next: boolean) => { void changeBackgroundPrep(connector, next); },
       } };
   });
