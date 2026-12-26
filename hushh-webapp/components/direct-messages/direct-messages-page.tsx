@@ -55,6 +55,7 @@ import { OpenProfileAction } from "@/components/app-ui/open-profile-action";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { navigateDirectMessage, resolveDirectMessageHref } from "@/lib/direct-messages/navigate-direct-message";
+import { formatAnswerRequestInboxPreview } from "@/lib/direct-messages/shared-content-contract";
 import { MessagesBackButton } from "./messages-back-button";
 import { OneChatBubble } from "@/components/agent/chat-message-styles";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -415,18 +416,13 @@ function conversationPreview(conversation: InboxConversation): string {
   const latest = conversation.latestMessage;
   if (!latest) return "Start a conversation";
   if (latest.deletedForEveryoneAt) return "Message deleted";
-  const requestStatus = latest.requestPresentation?.requestStatus;
-  if (requestStatus === "cancelled") {
-    return latest.senderIsViewer ? "You cancelled the request" : "Request cancelled";
-  }
-  if (requestStatus === "expired") {
-    return "Request expired";
-  }
-  if (requestStatus === "declined") {
-    return latest.senderIsViewer ? "Request declined" : "You declined the request";
-  }
-  if (requestStatus === "answered") {
-    return "Answered request";
+  const requestPresentation = latest.requestPresentation;
+  if (requestPresentation) {
+    return formatAnswerRequestInboxPreview({
+      formatPreference: requestPresentation.formatPreference,
+      requestStatus: requestPresentation.requestStatus,
+      senderIsViewer: latest.senderIsViewer,
+    });
   }
   const prefix = latest.senderIsViewer ? "You: " : "";
   const bodyPreview =
@@ -3652,12 +3648,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
-                                    <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
-                                      requestPresentation={message.requestPresentation}
-                                      onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
-                                      onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
-                                      onSearchTextChange={registerSharedCardSearchText}
-                                      searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                     {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
                                       return user.getIdToken();
@@ -3666,6 +3656,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       if (node && atBottomRef.current) node.scrollTop = node.scrollHeight;
                                       if (node) scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
                                     }} /> : null}
+                                    <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                      requestPresentation={message.requestPresentation}
+                                      onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
+                                      onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
+                                      onSearchTextChange={registerSharedCardSearchText}
+                                      searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                   </>
                                 )}
                                   <div className={styles.messageBubbleMeta}>
