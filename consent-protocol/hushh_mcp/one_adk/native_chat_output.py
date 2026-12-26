@@ -63,6 +63,7 @@ from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_
 from hushh_mcp.services.calendar_event_facts import clashes
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
+from hushh_mcp.services.mail_source_identity import SOURCE_ID_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -2060,6 +2061,10 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
             "subject": _bounded_draft_str(payload.get("subject"), 512),
             "body": body,
         }
+        # Which email it answers. Without it the app opens a second card and overwrites nothing.
+        source_id = _bounded_draft_str(payload.get("source_id"), 2048)
+        if re.fullmatch(SOURCE_ID_PATTERN, source_id):
+            out["source_id"] = source_id
         recipient_display = _bounded_draft_str(payload.get("recipient_display"), 320)
         if recipient_display:
             out["recipient_display"] = recipient_display

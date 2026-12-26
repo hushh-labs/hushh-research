@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { dropKeptEmailDraft, isKeptEmailSending, isKeptEmailSlotFree, keepEmailDraft, keptEmailSlotId, lockKeptEmailDrafts, markKeptEmailPrepared, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
+import { changeKeptEmails, dropKeptEmailDraft, isKeptEmailSending, isKeptEmailSlotFree, keepEmailDraft, keptEmailSlotId, lockKeptEmailDrafts, markKeptEmailPrepared, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
 import * as storage from "@/lib/storage/encrypted-owner-ui-cache";
 
 const chat = { ownerId: "owner", vaultKey: "a".repeat(64), conversationId: "chat-1" };
@@ -133,4 +133,60 @@ it("still sends from a browser that can store nothing", async () => {
   startKeptEmailSend("attempt", other, kept("Words"));
   expect(await markKeptEmailPrepared("attempt", "action-1")).toBe(true);
   settleKeptEmailSend("attempt", "sent");
+});
+
+const store = (value: unknown) => storage.writeEncryptedOwnerUiRecord({ ownerId: chat.ownerId, vaultKey: chat.vaultKey,
+  namespace: `chat-email-draft:v1:${chat.conversationId}`, value });
+
+it("fills in what a kept email is missing, and drops what is not an email", async () => {
+  vi.useRealTimers();
+  await store({ draft: { to: "maya@example.test", subject: 7, body: "Friday?" }, openedAt: "soon", from: ["a1", 2], replyTo: {} });
+  expect(await readKeptEmailDraft(chat)).toEqual({ instruction: "", options: {}, from: ["a1"],
+    draft: { to: "maya@example.test", cc: "", bcc: "", subject: "", body: "Friday?" } });
+  // It is never sent from a guessed account.
+  for (const value of [null, "words", { draft: null }, { draft: { to: "maya@example.test" } },
+    { ...kept("Hi"), draft: { ...kept("Hi").draft, senderMailbox: "work" } }]) {
+    await store(value);
+    expect(await readKeptEmailDraft(chat)).toBeNull();
+    await vi.waitFor(async () => expect(await storage.readEncryptedOwnerUiRecord({ ownerId: chat.ownerId,
+      vaultKey: chat.vaultKey, namespace: `chat-email-draft:v1:${chat.conversationId}` })).toBeNull());
+  }
+});
+
+it("changes only the emails that match, on screen or not, with the newest words", async () => {
+  vi.useRealTimers();
+  const second = { ...chat, conversationId: keptEmailSlotId(chat.conversationId, 1) };
+  keepEmailDraft(chat, { ...kept("First"), from: ["a1"] }, { now: true });
+  keepEmailDraft(second, { ...kept("Second"), from: ["a2"] }, { now: true });
+  // Typed a moment ago and not stored yet.
+  keepEmailDraft(chat, { ...kept("First, longer"), from: ["a1"] });
+  const isFirst = ({ from }: { from?: string[] }) => from?.includes("a1") === true;
+
+  await changeKeptEmails(chat, isFirst, () => null, () => false);
+  await vi.waitFor(async () => expect((await readKeptEmailDraft(chat))?.draft.body).toBe("First"));
+  // The vault locks while it reads.
+  const untilRead = [true];
+  await changeKeptEmails(second, () => true, () => null, () => untilRead.pop() ?? false);
+  expect(await readKeptEmailDraft(second)).not.toBeNull();
+  await changeKeptEmails(chat, isFirst, (email) => ({ ...email, leaving: true }), () => true);
+  expect(await readKeptEmailDraft(chat)).toMatchObject({ leaving: true, draft: { body: "First, longer" } });
+  expect(await readKeptEmailDraft(second)).toEqual({ ...kept("Second"), from: ["a2"] });
+  await changeKeptEmails(chat, isFirst, () => null, () => true);
+  expect(await readKeptEmailDraft(chat)).toBeNull();
+  expect(await readKeptEmailDraft(second)).not.toBeNull();
+  dropKeptEmailDraft(second.ownerId, second.conversationId);
+});
+
+it("leaves the note of an email on its way out alone, unless it is deleted", async () => {
+  vi.useRealTimers();
+  startKeptEmailSend("leaving", chat, kept("On its way"));
+  const all = () => true;
+  await changeKeptEmails(chat, all, (email) => ({ ...email, leaving: true }), all);
+  expect((await readKeptEmailDraft(chat))?.leaving).toBeUndefined();
+  expect(isKeptEmailSending(chat.ownerId, chat.conversationId)).toBe(true);
+  await changeKeptEmails(chat, all, () => null, all);
+  // Its words are gone even if the send now fails.
+  settleKeptEmailSend("leaving", "failed");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(await readKeptEmailDraft(chat)).toBeNull();
 });

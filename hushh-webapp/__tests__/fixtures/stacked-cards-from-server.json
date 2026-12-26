@@ -169,8 +169,51 @@
       }
     ]
   },
+  "twoForMaya": {
+    "live": "data: {\"id\":\"event-call-maya-call-again\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\"},\"gmail_send\":\"ready\"}}},{\"functionResponse\":{\"id\":\"call-again\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"And dinner on Sunday?\",\"another_email\":true},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "say": "Two for Maya are open.",
+    "cards": [
+      {
+        "id": "call-maya",
+        "tool": "mail_draft",
+        "payload": null
+      },
+      {
+        "id": "call-again",
+        "tool": "mail_draft",
+        "payload": null
+      }
+    ]
+  },
+  "twoReplies": {
+    "live": "data: {\"id\":\"event-call-first-call-second\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-first\",\"name\":\"open_gmail_reply_draft\",\"response\":{\"status\":\"draft_opened\",\"source_mail_ref\":\"rs1.CgoKCgoKCgoKCgoKiJ7fCVQLz3YJPBUbQF7s4HPA6kBPcTqWVXRm5rTsuh9LCGNXHFidzQbpc3UH3ZNIoeHf68sxu_BSy1-gPR9WdyfhyM6aphpsEqHKGYTb-Fm1bFWcSprSy3H9L-r70o0pOoRUnAU-0CB124zBE6d3u3MRO3kTJrutCo8nUxHNecYNjegAHsuPIwncXfhqeLPjaWXs0n2kDxeyRAaOmJ1rP8_oCB0MxIVz1qfT1M2Dk0MnPeN1ECcxQy5OamB1STQNss3r6YnTGx1mgj_9bkXOilMy1gi9RN732nh0g-rVGF5SOdE6cUCYrbADfYbPYMizhOL0pNQ\",\"to\":\"maya@example.test\",\"subject\":\"Re: Lunch\",\"body\":\"Friday works.\",\"source_id\":\"ms1.lpC8tRAKGooh4bWaWoh5Ztnx3ND_7n_LwNFUCMJGuF2ezFxYj8le2aY2P5GU5pJMBCTgj1bIRakRn0bEVTwekJqROQphth6pUARgCw\",\"recipient_display\":\"Maya\"}}},{\"functionResponse\":{\"id\":\"call-second\",\"name\":\"open_gmail_reply_draft\",\"response\":{\"status\":\"draft_opened\",\"source_mail_ref\":\"rs1.CwsLCwsLCwsLCwsL3YyKZd0Fpd6TBHSt-YLSQ_JlzNVz74yRGMNNeuL-MeL5IY2pimDaXB4qP5ibtSzG_W-OgPHOTfsZuEJgtT5Qsw3u7s5pR4D1Jv85fqU78Flg8OLfrt3jvn6PmlCthx2wzEJ9PZGa3Z5X_zrJLztWCyobEt9IjWE-202Ncs_cHdP5EM5jxc6HkzIpnvBBXXAycz2L--DNJ2NKTj3Hhsx831R5S6RmclMqaeyccccHLQy7HvmWAjS0FX31mGYrF4LDPXu7eO4Fp82P-IE_AXZKJqtFJPuvt-jKmfSpsKozyFTsVOa0VKDBRWkWYdfXLQ9NB-rW-gc\",\"to\":\"maya@example.test\",\"subject\":\"Re: Lunch\",\"body\":\"Sunday works too.\",\"source_id\":\"ms1.sdfSFtMAlUXtIzGpBVE0d9ec7X2MdhtqtxX4WLOwLm9wmatZo0x5Rx4As6ZidjrDdccJV6UZeCEAdESOqM4oiQNgTdvtpS56AG5dKQ\",\"recipient_display\":\"Maya\"}}}]}}\n\n",
+    "say": "Both replies are open.",
+    "cards": [
+      {
+        "id": "call-first",
+        "tool": "mail_draft",
+        "payload": null
+      },
+      {
+        "id": "call-second",
+        "tool": "mail_draft",
+        "payload": null
+      }
+    ]
+  },
+  "shorterReply": {
+    "live": "data: {\"id\":\"event-call-shorter\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-shorter\",\"name\":\"open_gmail_reply_draft\",\"response\":{\"status\":\"draft_opened\",\"source_mail_ref\":\"rs1.DAwMDAwMDAwMDAwMS8ILpW1lGNQmu8nZFJvhmPiXazyFzL4oUBtejJmem1rMW84qJzOO5V4UYxhF_q_R6hZojaR6eKt1Wqw2Ix8FV9MS4RevJlIpACt3Ob7leY8RoQ2Hw-j0yX7t36O0dzSh08TVQ9zvyDmnfsRVwioDgcafQookd3kSctFRbu5LHSvnP-oCIBmM0EPqbHuBMBPrJnJfGbHCrxfSOHMYZx_JOntJFfXF0wuZgAOfUvfTclnPx8H-KbDnDoVJx1pBU6-2HRyUj9cfZl_L4H9_Vwb2KgRSjf_wyubA5tFVh3GDel7M6gt-z1srIY7e_aI-vBYtAFP198s\",\"to\":\"maya@example.test\",\"subject\":\"Re: Lunch\",\"body\":\"Friday.\",\"source_id\":\"ms1.lpC8tRAKGooh4bWaWoh5Ztnx3ND_7n_LwNFUCMJGuF2ezFxYj8le2aY2P5GU5pJMBCTgj1bIRakRn0bEVTwekJqROQphth6pUARgCw\",\"recipient_display\":\"Maya\"}}}]}}\n\n",
+    "say": "It is shorter now.",
+    "cards": [
+      {
+        "id": "call-shorter",
+        "tool": "mail_draft",
+        "payload": null
+      }
+    ]
+  },
   "emailAndMessage": {
-    "live": "data: {\"id\":\"event-call-maya-call-asha\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\"},\"gmail_send\":\"ready\"}}}]}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-maya-call-asha:a2c0b4c0c679d9eb\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_0000000000000000000a\",\"clientMessageId\":\"00000000-0000-4000-8000-00000000000b\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
+    "live": "data: {\"id\":\"event-call-maya-call-asha\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\"},\"gmail_send\":\"ready\"}}}]}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-maya-call-asha:fc4e89e7a5af764d\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_0000000000000000000d\",\"clientMessageId\":\"00000000-0000-4000-8000-00000000000e\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
     "say": "The email and the message are ready to review.",
     "cards": [
       {
@@ -179,16 +222,16 @@
         "payload": null
       },
       {
-        "id": "event-call-maya-call-asha:a2c0b4c0c679d9eb",
+        "id": "event-call-maya-call-asha:fc4e89e7a5af764d",
         "tool": "app_action",
         "payload": {
-          "id": "event-call-maya-call-asha:a2c0b4c0c679d9eb",
+          "id": "event-call-maya-call-asha:fc4e89e7a5af764d",
           "kind": "action",
           "payload": {
             "actionId": "messages.send_direct",
             "type": "messages.send_confirm",
-            "proposalId": "dm_send_0000000000000000000a",
-            "clientMessageId": "00000000-0000-4000-8000-00000000000b",
+            "proposalId": "dm_send_0000000000000000000d",
+            "clientMessageId": "00000000-0000-4000-8000-00000000000e",
             "channel": "one_direct_message",
             "conversationId": null,
             "recipientPersonRef": "pref-asha",

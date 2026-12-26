@@ -343,6 +343,8 @@ export type EmailDeliveryTimelineItem = EmailDeliveryHistoryItem & {
   anchorMessageId: string | null;
   /** Where this chat kept its words, so trying again puts them back there. */
   slot?: number;
+  /** The answer its words came from, so deleting that answer deletes them here too. */
+  from?: readonly string[];
 };
 
 export type AgentDebugEvent = {

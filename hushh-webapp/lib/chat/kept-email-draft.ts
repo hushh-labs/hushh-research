@@ -1,4 +1,5 @@
 import type { EmailDraftPrimaryAction } from "@/lib/agent/email-draft-tool-result";
+import { EMAIL_DRAFT_SLOTS } from "@/lib/chat/open-email-drafts";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import type { EmailDraft } from "@/lib/services/email-delivery-service";
 import {
@@ -50,6 +51,12 @@ export type KeptEmailDraft = {
   cardId?: string;
   /** Several drafts come back in the order they were opened. */
   openedAt?: number;
+  /** What the answer that opened it is called. */
+  from?: string[];
+  /** The owner was deleting that answer. It comes back only if the answer does. */
+  leaving?: true;
+  /** The email a reply answers, so a new version of that reply finds it. */
+  replySource?: string;
 };
 export type KeptEmailDraftChat = { ownerId: string; vaultKey: string | null; conversationId: string };
 
@@ -175,10 +182,73 @@ export function keptEmailDraftVersion(ownerId: string, conversationId: string) {
   return versions.get(`${ownerId}:${conversationId}`) ?? 0;
 }
 
+/** The parts of a kept record that can be shown, or null when it holds no email. */
+function readable(value: unknown): KeptEmailDraft | null {
+  const record = (part: unknown) => part && typeof part === "object" && !Array.isArray(part)
+    ? part as Record<string, unknown> : null;
+  const kept = record(value);
+  const draft = record(kept?.draft);
+  if (!kept || !draft || typeof draft.body !== "string" || typeof draft.to !== "string") return null;
+  const text = (part: unknown) => typeof part === "string" ? part : undefined;
+  // The account it goes out from is never guessed.
+  if (draft.senderMailbox !== undefined && !record(draft.senderMailbox)) return null;
+  // Every other part of an email is text.
+  const words = Object.fromEntries(Object.entries(draft).filter(([name, part]) =>
+    typeof part === "string" || name === "senderMailbox"));
+  const replyTo = record(kept.replyTo);
+  const kind = text(record(kept.options)?.primaryAction);
+  return {
+    ...kept,
+    draft: { cc: "", bcc: "", subject: "", ...words, to: draft.to, body: draft.body },
+    instruction: text(kept.instruction) ?? "",
+    options: { ...record(kept.options), primaryAction: kind === "send" || kind === "save_draft" || kind === "schedule" ? kind : undefined },
+    replyTo: text(replyTo?.sourceId) ? { sourceId: text(replyTo?.sourceId)!, expectedAccount: text(replyTo?.expectedAccount) ?? null } : undefined,
+    openedAt: Number.isFinite(kept.openedAt) ? Number(kept.openedAt) : undefined,
+    from: Array.isArray(kept.from) ? kept.from.filter((id): id is string => typeof id === "string") : undefined,
+  };
+}
+
 export async function readKeptEmailDraft({ ownerId, vaultKey, conversationId }: KeptEmailDraftChat) {
-  const kept = await readEncryptedOwnerUiRecord<KeptEmailDraft>({ ownerId, vaultKey, namespace: namespace(conversationId) });
-  if (kept) onDisk.add(`${ownerId}:${conversationId}`);
-  return kept?.value ?? null;
+  const version = keptEmailDraftVersion(ownerId, conversationId);
+  const kept = await readEncryptedOwnerUiRecord<unknown>({ ownerId, vaultKey, namespace: namespace(conversationId) });
+  if (!kept) return null;
+  onDisk.add(`${ownerId}:${conversationId}`);
+  const value = readable(kept.value);
+  // Nothing can ever show it, so it gives its place back.
+  if (!value) dropKeptEmailDraft(ownerId, conversationId, version);
+  return value;
+}
+
+/**
+ * Changes every email this chat keeps that `matches`, or with null forgets it. Reads what is stored,
+ * so an email that is not on screen is found as well. Nothing is written once `mayWrite` says no.
+ */
+export async function changeKeptEmails(
+  { ownerId, vaultKey, conversationId }: KeptEmailDraftChat,
+  matches: (kept: KeptEmailDraft) => boolean,
+  change: (kept: KeptEmailDraft) => KeptEmailDraft | null,
+  mayWrite: () => boolean,
+): Promise<void> {
+  await Promise.all(EMAIL_DRAFT_SLOTS.map(async (slot) => {
+    const id = keptEmailSlotId(conversationId, slot);
+    const key = `${ownerId}:${id}`;
+    let version: number;
+    let kept: KeptEmailDraft | null;
+    do {
+      if (!mayWrite()) return;
+      pending.get(key)?.write();
+      await stored.get(key);
+      version = keptEmailDraftVersion(ownerId, id);
+      kept = await readKeptEmailDraft({ ownerId, vaultKey, conversationId: id }).catch(() => null);
+    } while (version !== keptEmailDraftVersion(ownerId, id));
+    if (!kept || !mayWrite() || !matches(kept)) return;
+    const next = change(kept);
+    if (!next) dropKeptEmailDraft(ownerId, id);
+    // One on its way out keeps the record its send wrote, or it could be offered again after it left.
+    else if (!isKeptEmailSending(ownerId, id)) keepEmailDraft({ ownerId, vaultKey, conversationId: id }, next, { now: true });
+    // Done only when it is on this device, so the next read finds it.
+    await stored.get(key);
+  }));
 }
 
 /** Called once the email is sent or dismissed, so it can never come back. With a version, only if

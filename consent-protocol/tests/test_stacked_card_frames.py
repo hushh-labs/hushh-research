@@ -15,8 +15,11 @@ from google.adk.events import Event, EventActions
 from google.adk.flows.llm_flows.functions import merge_parallel_function_response_events
 from google.genai import types
 
+from hushh_mcp.agents.email import chat_tools
 from hushh_mcp.one_adk import agent_tree, email_draft_tool, messages_circle_tools
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+from hushh_mcp.services import gmail_reply_source_service as reply_source
+from hushh_mcp.services import mail_overview
 from tests.test_action_card_history import _answer, _connect, _live, _opened, _saved, _user
 
 # The chat screen test replays exactly these bytes, so it can never invent its own cards.
@@ -55,6 +58,40 @@ def _prepared_the_same_way_every_time(monkeypatch):
         tools, "secrets", SimpleNamespace(token_hex=lambda _: f"{next(numbers):020x}")
     )
     monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+    monkeypatch.setattr(chat_tools, "_admitted_owner", AsyncMock(return_value=("owner", "chat")))
+    monkeypatch.setattr(
+        chat_tools, "_resolve_offer_gmail_service", AsyncMock(return_value=(None, "account"))
+    )
+    monkeypatch.setattr(
+        chat_tools,
+        "current_mail_read_offer",
+        lambda *_, **__: SimpleNamespace(
+            message_ids=("mail1", "mail2"), message_id_at=lambda ordinal: f"mail{ordinal}"
+        ),
+    )
+    monkeypatch.setattr(reply_source, "read_reply_source", _received)
+    monkeypatch.setattr(
+        reply_source,
+        "secrets",
+        SimpleNamespace(token_bytes=lambda size: bytes([next(numbers)] * size)),
+    )
+    monkeypatch.setattr(reply_source, "time", SimpleNamespace(time=lambda: 1_790_000_000))
+
+
+async def _received(
+    *, message_id: str, expected_account: str, **_
+) -> reply_source.GmailReplySource:
+    """Two emails from one person under one subject, each in its own thread."""
+    return reply_source.GmailReplySource(
+        account=expected_account,
+        message_id=message_id,
+        thread_id=f"thread-{message_id}",
+        recipient_email="maya@example.test",
+        recipient_display="Maya",
+        subject="Re: Lunch",
+        reply_context=SimpleNamespace(),
+        fingerprint="f" * 64,
+    )
 
 
 def _ran(call: str, name: str, result: dict, state: dict) -> Event:
@@ -107,6 +144,12 @@ async def _email(call: str, to: str, subject: str, body: str, **said: bool) -> E
     assert result["status"] == "draft_opened"
     state = {key: value for key, value in context.state.items() if key not in before}
     return _ran(call, "open_gmail_email_draft", result, state)
+
+
+async def _reply_draft(call: str, ordinal: int, body: str) -> Event:
+    result = await chat_tools.open_gmail_reply_draft(ordinal, body, SimpleNamespace(state={}))
+    assert result["status"] == "draft_opened"
+    return _ran(call, "open_gmail_reply_draft", result, {})
 
 
 def _reply(prepared: list[Event], words: str) -> dict:
@@ -174,6 +217,29 @@ async def _replies() -> dict[str, dict]:
             ],
             "One more for Maya is open.",
         ),
+        "twoForMaya": _reply(
+            [
+                await _email("call-maya", "maya@example.test", "Lunch", "Friday at one?"),
+                await _email(
+                    "call-again",
+                    "maya@example.test",
+                    "Lunch",
+                    "And dinner on Sunday?",
+                    another_email=True,
+                ),
+            ],
+            "Two for Maya are open.",
+        ),
+        "twoReplies": _reply(
+            [
+                await _reply_draft("call-first", 1, "Friday works."),
+                await _reply_draft("call-second", 2, "Sunday works too."),
+            ],
+            "Both replies are open.",
+        ),
+        "shorterReply": _reply(
+            [await _reply_draft("call-shorter", 1, "Friday.")], "It is shorter now."
+        ),
         "emailAndMessage": _reply(
             [
                 await _email("call-maya", "maya@example.test", "Lunch", "Friday at one?"),
@@ -235,3 +301,22 @@ async def test_only_a_message_with_its_own_id_comes_back_ready_to_send():
     ):
         held["payload"].pop("clientMessageId", None)
     assert restored() == [None]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_names_the_email_it_answers_the_same_way_every_time():
+    """The app overwrites an open reply only when this says it is the same email."""
+
+    async def named(ordinal: int) -> tuple[str, str]:
+        event = await _reply_draft("call", ordinal, "Friday works.")
+        frame = json.loads(encode_native_chat_output(event).decode().removeprefix("data: "))
+        [part] = frame["content"]["parts"]
+        sent = part["functionResponse"]["response"]
+        return sent["source_mail_ref"], sent["source_id"]
+
+    first, again, other = [await named(ordinal) for ordinal in (1, 1, 2)]
+    assert first[0] != again[0]
+    assert first[1] == again[1] != other[1]
+    assert first[1] == mail_overview.seal_source_id(
+        owner_user_id="owner", account="account", message_id="mail1"
+    )

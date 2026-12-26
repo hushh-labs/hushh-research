@@ -508,7 +508,8 @@ describe("Agent Chat email draft layout contract", () => {
     expect(block("const canToggleVoice =", ";")).toContain("!emailDraftOpen");
     // Ordinary follow-ups carry the current draft; meeting turns must not borrow Mail context.
     expect(source).toContain("onChange={handleEmailDraftChange}");
-    expect(source).toContain("pendingEmailDraft: options.calendarMeeting ? null : pendingEmailDraftContext(");
+    expect(source).toContain("const toldEmailDraft = options.calendarMeeting ? null : pendingEmailDraftContext(");
+    expect(source).toContain("pendingEmailDraft: toldEmailDraft,");
     expect(source).toContain("buildPendingEmailDraftContext(open.live.value,");
     // A revision is not a confirmed KYC save.
     expect(source).toContain(

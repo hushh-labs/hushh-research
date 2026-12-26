@@ -18,6 +18,12 @@ export type OpenEmailDraft = {
   openedAt: number;
   /** The offer in the answer that opened it. */
   cardId: string | null;
+  /** What the answer that opened it is called, so deleting that answer finds it after a reload too. */
+  from: readonly string[];
+  /** Its answer was being deleted when this was last kept, so it is shown only beside that answer. */
+  leaving: boolean;
+  /** The email a reply answers. Two references to one email never look alike. This always does. */
+  replySource: string | null;
   anchorMessageId: string | null;
   instruction: string;
   initialValue: EmailDraft | null;
@@ -50,13 +56,20 @@ export function newEmailDraft(
     Pick<OpenEmailDraft, "slot" | "openedAt" | "instruction" | "initialValue">,
 ): OpenEmailDraft {
   return {
-    cardId: null, anchorMessageId: null, autoDraft: false, gmailSend: null, options: {}, workflowId: null,
+    cardId: null, from: [], leaving: false, replySource: null, anchorMessageId: null, autoDraft: false, gmailSend: null, options: {}, workflowId: null,
     envelope: null, fromMail: false, drafting: false, saveState: "idle",
     ...opened,
     key: crypto.randomUUID(),
     live: { value: opened.initialValue, saveState: "idle", saveAttempt: null, schedule: null },
   };
 }
+
+/** The order they were opened in, whichever was read first. Older ones can share a time, never a place. */
+export const byOpened = (a: OpenEmailDraft, b: OpenEmailDraft) => a.openedAt - b.openedAt || a.slot - b.slot;
+
+/** Later than every email already open, even when two open in the same millisecond. */
+export const openedNow = (open: readonly OpenEmailDraft[]) =>
+  Math.max(Date.now(), ...open.map(({ openedAt }) => openedAt + 1));
 
 /** An email that One wrote for no fixed thread, so its recipient and subject can still change. */
 export const isPersonalDraft = ({ workflowId, live }: OpenEmailDraft) =>
@@ -81,6 +94,7 @@ export function draftToRewrite(
   incoming: { to: string; subject: string; body: string },
   { messageId, another }: { messageId: string; another?: boolean },
 ): OpenEmailDraft | null {
+  if (another) return null;
   const drafts = open.filter(isPersonalDraft);
   const to = incoming.to.trim();
   // One answer that writes two emails means two emails. Only the same one again corrects itself.
@@ -89,7 +103,6 @@ export function draftToRewrite(
     return sameAnswer.find((draft) => sameSubject(draft, incoming.subject) &&
       (to ? sharesRecipient(draft, to) : !draft.live.value?.to.trim())) ?? null;
   }
-  if (another) return null;
   const forThem = to ? drafts.filter((draft) => sharesRecipient(draft, to)) : [];
   if (forThem.length) return forThem.findLast((draft) => sameSubject(draft, incoming.subject)) ?? forThem.at(-1)!;
   const newest = drafts.at(-1) ?? null;
@@ -97,9 +110,16 @@ export function draftToRewrite(
   return isWholeEmailToSomeoneElse && another !== false ? null : newest;
 }
 
-/** The open reply that a newly prepared reply rewrites: same thread, as the owner sees it. */
-export function replyToRewrite(open: readonly OpenEmailDraft[], reply: { to: string; subject: string }) {
-  return open.findLast(({ initialValue }) => Boolean(initialValue?.sourceMailRef) &&
-    initialValue!.to.trim().toLowerCase() === reply.to.trim().toLowerCase() &&
-    initialValue!.subject === reply.subject) ?? null;
+/**
+ * The open reply that a newly prepared reply rewrites, or null when it answers another email. Two
+ * emails can share a sender and a subject, so only the server's word for which email it answers
+ * counts. `revises` is the one open reply the agent was told about: it can only prepare that again.
+ */
+export function replyToRewrite(
+  open: readonly OpenEmailDraft[],
+  reply: { sourceMailRef?: string; sourceId?: string | null; revises?: string | null },
+): OpenEmailDraft | null {
+  return open.findLast(({ key, initialValue, replySource }) => Boolean(initialValue?.sourceMailRef) &&
+    (key === reply.revises || initialValue!.sourceMailRef === reply.sourceMailRef ||
+      Boolean(reply.sourceId && replySource === reply.sourceId))) ?? null;
 }

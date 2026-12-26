@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { buildPendingEmailDraftContext, emailDraftForAgent, soleEmailDraft } from "@/lib/chat/email-agent-contract";
-import { draftToRewrite, newEmailDraft, replyToRewrite } from "@/lib/chat/open-email-drafts";
+import { byOpened, draftToRewrite, newEmailDraft, openedNow, replyToRewrite } from "@/lib/chat/open-email-drafts";
 
 const email = (to: string, subject: string, body = "Words") => ({ to, cc: "", bcc: "", subject, body });
 const open = (to: string, subject: string, anchorMessageId = "first") => newEmailDraft({
@@ -18,6 +18,8 @@ it("never lets one answer's second email take the place of its first", () => {
   expect(draftToRewrite([maya], email("maya@example.test", "Invoice"), here)).toBeNull();
   // The same one again corrects itself.
   expect(draftToRewrite([maya], email("Maya <MAYA@example.test>", "lunch", "Shorter"), here)).toBe(maya);
+  // Unless One says it is another email, even with the same subject to the same person.
+  expect(draftToRewrite([maya], email("maya@example.test", "Lunch"), { ...here, another: true })).toBeNull();
 });
 
 it.each([
@@ -31,12 +33,31 @@ it.each([
   expect(draftToRewrite(both, incoming, options)).toBe(expected);
 });
 
-it("never rewrites a reply that Mail tied to its own thread", () => {
-  const reply = newEmailDraft({ slot: 1, openedAt: 1, instruction: "",
-    initialValue: { ...email("maya@example.test", "Re: Lunch"), sourceMailRef: "rs1.nX4-qL9_c2VhbGVkLXJlcGx5" } });
-  expect(draftToRewrite([reply], email("maya@example.test", "Lunch"), later)).toBeNull();
-  expect(replyToRewrite([maya, reply], { to: "maya@example.test", subject: "Re: Lunch" })).toBe(reply);
-  expect(replyToRewrite([maya, reply], { to: "sam@example.test", subject: "Re: Lunch" })).toBeNull();
+it("rewrites a reply only when it answers the same email", () => {
+  const answers = (slot: number, sourceMailRef: string, replySource: string | null) => newEmailDraft({
+    slot, openedAt: slot, instruction: "", replySource, initialValue: { ...email("maya@example.test", "Re: Lunch"), sourceMailRef } });
+  const friday = answers(1, "rs1.friday", "ms1.friday");
+  const sunday = answers(2, "rs1.sunday", "ms1.sunday");
+  const open = [maya, friday, sunday];
+  expect(draftToRewrite(open, email("maya@example.test", "Re: Lunch"), later)).toBe(maya);
+  // The reference is sealed anew each time. The email it answers is not.
+  expect(replyToRewrite(open, { sourceMailRef: "rs1.new", sourceId: "ms1.friday" })).toBe(friday);
+  expect(replyToRewrite(open, { sourceMailRef: "rs1.sunday" })).toBe(sunday);
+  // The same person and subject, yet another email. An older agent does not say which.
+  expect(replyToRewrite(open, { sourceMailRef: "rs1.new", sourceId: "ms1.other" })).toBeNull();
+  expect(replyToRewrite([answers(1, "rs1.old", null)], { sourceMailRef: "rs1.new" })).toBeNull();
+  // One was told about this reply alone, so it can only have prepared that one again.
+  expect(replyToRewrite(open, { sourceMailRef: "rs1.new", revises: friday.key })).toBe(friday);
+  expect(replyToRewrite(open, { sourceMailRef: "rs1.new", revises: maya.key })).toBeNull();
+});
+
+it("keeps one order, however the drafts were read back", () => {
+  const at = (slot: number, openedAt: number) => newEmailDraft({ slot, openedAt, instruction: "", initialValue: null });
+  const [first, second, third] = [at(3, 5), at(0, 7), at(2, 7)];
+  expect([third, second, first].sort(byOpened)).toEqual([first, second, third]);
+  // Two that open in one millisecond still have an order.
+  const soon = Date.now() + 60_000;
+  expect(openedNow([at(0, soon), at(1, 3)])).toBe(soon + 1);
 });
 
 it("tells only an agent that knows several cards about a draft that is not the only one", () => {
