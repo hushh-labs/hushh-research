@@ -24,10 +24,11 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
   sectionCounts?: ReadonlyMap<string, number>;
   onOpenSection?: (segment: string) => void;
 }) {
-  const { userId: ownerId } = useAuth();
+  const { userId: ownerId, loading, sessionVerificationRequired } = useAuth();
   const { capture } = useCommerceSession(`domain-sharing:${userId}:${manifest.domain}:${manifest.manifest_version}`);
-  const { vaultOwnerToken, isVaultUnlocked } = useVault();
-  const valid = Boolean(ownerId === userId && isVaultUnlocked && vaultOwnerToken &&
+  const { vaultOwnerToken, isVaultUnlocked, tokenExpiresAt } = useVault();
+  const valid = Boolean(!loading && !sessionVerificationRequired && ownerId === userId && isVaultUnlocked && vaultOwnerToken &&
+    tokenExpiresAt !== null && tokenExpiresAt > Date.now() &&
     (!manifest.user_id || manifest.user_id === userId) && Number.isSafeInteger(manifest.manifest_version) && manifest.manifest_version > 0);
   const warmScopes = valid && typeof PersonalKnowledgeModelService.peekAvailableScopes === "function"
     ? PersonalKnowledgeModelService.peekAvailableScopes(userId)
@@ -43,6 +44,7 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
   const sections = bundles.filter(bundle => targets.some(target => target.scopeHandle === bundle.scopeHandle &&
     target.machineScope === `attr.${manifest.domain}.${bundle.topLevelScopePath}.*`));
   const handles = sections.map(section => section.scopeHandle!);
+  const canToggleBundle = sections.length > 1 && sections.length === bundles.length;
   const whole = targets.find(target => target.machineScope === `attr.${manifest.domain}.*`);
   const showWholeBundlePrice = Boolean(whole && !failed && (sections.length > 1 || Boolean(proposal)));
   const available = sections.length > 0 && sections.every(section => section.enabled);
@@ -74,9 +76,11 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
   if (!valid) return null;
   if (!sections.length) return <p role="status" className="text-sm text-muted-foreground">Sharing choices are unavailable for this area.</p>;
   return <section className="space-y-3" aria-label={`Sharing and price for ${title}`}>
-    <p data-pkm-body="true" className="text-sm text-muted-foreground">Choose what people can request. Every recipient still needs your approval.</p>
+    {!onOpenSection || sectionCounts ? (
+      <p data-pkm-body="true" className="text-sm text-muted-foreground">Choose what people can request. Every recipient still needs your approval.</p>
+    ) : null}
     <SettingsGroup title={heading} separatorInset>
-      {sections.length > 1 ? <SettingsRow title={`${title} bundle`} description={available ? "All sections available to request" : "Some sections are private"}
+      {canToggleBundle ? <SettingsRow title={`${title} bundle`} description={available ? "Available to request · Ask first" : sections.some(section => section.enabled) ? "Some sections are private" : "Private"}
         trailingInteractive stackTrailingOnMobile trailing={<Switch checked={available} disabled={Boolean(pendingKey)}
           aria-label={`Make ${title} bundle available to request`} onCheckedChange={enabled => void onChange({ domain: manifest.domain, manifest, scopeHandles: handles, enabled })} />} /> : null}
       {checking ? <SettingsRow title="Checking bundle price…" /> : showWholeBundlePrice && whole ? <SettingsRow title="Whole bundle price" description="Applies only when someone requests the whole bundle. Section prices stay separate."
@@ -84,13 +88,15 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
           machineScope={whole.machineScope} label={`${title} bundle`} showSavedPrice reviewRequest={proposal} onPaymentsNavigate={onPaymentsNavigate} />} /> : null}
       {sections.map(section => {
         const target = targets.find(item => item.scopeHandle === section.scopeHandle && item.machineScope === `attr.${manifest.domain}.${section.topLevelScopePath}.*`)!;
-        const count = sectionCounts?.get(section.topLevelScopePath) ?? 0;
+        const count = sectionCounts
+          ? sectionCounts.get(section.topLevelScopePath) ?? 0
+          : manifest.scope_registry?.find(entry => entry.scope_handle === target.scopeHandle)
+              ?.summary_projection?.materialized_leaf_count ?? 0;
         const canDrill = Boolean(onOpenSection && count > 0);
+        const posture = section.enabled ? "Available to request · Ask first" : "Private";
         const description = count > 0
-          ? `${count} ${count === 1 ? "item" : "items"} · ${section.enabled ? "Ask first" : "Private"}`
-          : section.enabled
-            ? "Available to request · Ask first"
-            : "Private · Allow requests before changing its price";
+          ? `${count} ${count === 1 ? "item" : "items"} · ${posture}`
+          : posture;
         return <SettingsRow
           key={target.machineScope}
           title={section.label}

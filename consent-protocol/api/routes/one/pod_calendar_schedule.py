@@ -21,10 +21,20 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_calendar_enabled
-from api.routes.one.pod_todo_sources import _HEADERS, _admit, _calendar_event, _door, _key, _refuse
+from api.routes.one.pod_todo_sources import (
+    _HEADERS,
+    _admit,
+    _calendar_event,
+    _door,
+    _key,
+    _refuse,
+    calendar_body,
+    register_calendar_read,
+)
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services.calendar_read_runtime import (
     lookup_event_digest,
@@ -60,6 +70,8 @@ _EVENT_KEYS = (
     "source_time_zone",
     "event_type",
     "transparency",
+    # Whether this owner was invited and may say no. A yes or no, never a guest's address.
+    "can_decline",
 )
 
 
@@ -100,7 +112,7 @@ class FreeTime(_Window):
     account_id: str = Field(default="default", pattern=_ACCOUNT)
     start_time: Literal["00:00"] = "00:00"
     end_time: Literal["24:00"] = "24:00"
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
     calendar_overrides: dict[str, StrictBool] | None = Field(default=None, max_length=100)
     # The Schedule lists every opening, not only the first three.
     all_windows: StrictBool = False
@@ -205,19 +217,21 @@ def _failure(exc: Exception) -> HTTPException:
     )
 
 
-def _schedule(account_id: str = "default") -> tuple[Any, Any]:
+def _schedule(account_id: str = "default", *, cached_only: bool = False) -> tuple[Any, Any]:
     from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
     from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-    calendar = pod_calendar_service(account_id)
+    calendar = pod_calendar_service(account_id, cached_only=cached_only)
     if calendar is None:
         raise _refuse(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     return calendar, CalendarScheduleService(calendar=calendar)
 
 
-async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
+async def run_schedule_today(
+    day: ScheduleDay, *, cached_only: bool = False, **door: Any
+) -> dict[str, Any]:
     owner = await _admit(door)
-    calendar, schedule = _schedule(day.account_id)
+    calendar, schedule = _schedule(day.account_id, cached_only=cached_only)
     try:
         held = await read_login(calendar.connections.require_current)
         result = await schedule.today(
@@ -266,9 +280,11 @@ async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
         raise _failure(exc) from None
 
 
-async def run_free_time(window: FreeTime, **door: Any) -> dict[str, Any]:
+async def run_free_time(
+    window: FreeTime, *, cached_only: bool = False, **door: Any
+) -> dict[str, Any]:
     owner = await _admit(door)
-    calendar, schedule = _schedule(window.account_id)
+    calendar, schedule = _schedule(window.account_id, cached_only=cached_only)
     try:
         await read_login(calendar.connections.require_current)
         result = await schedule.free_windows(
@@ -388,7 +404,9 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
                         for person in map(_person, (item.get("attendees") or [])[:_MAX_ATTENDEES])
                         if person
                     ],
-                    "attendees_omitted": item.get("attendees_omitted") is True,
+                    # A list cut short here is as incomplete as one Google cut short.
+                    "attendees_omitted": item.get("attendees_omitted") is True
+                    or len(item.get("attendees") or []) > _MAX_ATTENDEES,
                     "html_link": _https(item.get("html_link"), hosts=("google.com",)),
                     "conference_url": _https(item.get("conference_url")),
                     "conference_name": item["conference_name"][:120]
@@ -404,43 +422,16 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
         raise _failure(exc) from None
 
 
-async def _body(request: Request, model: type[BaseModel]) -> Any:
-    raw = bytearray()
-    async for chunk in request.stream():
-        raw.extend(chunk)
-        if len(raw) > _MAX_BODY:
-            raise _refuse(413, "CALENDAR_WINDOW_INVALID")
-    try:
-        return model.model_validate_json(raw)
-    except (ValidationError, ValueError):
-        raise _refuse(422, "CALENDAR_WINDOW_INVALID") from None
-
-
-@router.post("/calendar/schedule/today")
-async def calendar_schedule_today_route(
-    request: Request,
-    x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
-    authorization: str | None = Header(default=None),
-) -> JSONResponse:
-    door = await _door(x_consent_token, authorization)
-    await _admit(door)
-    day = await _body(request, ScheduleDay)
-    return JSONResponse(await run_schedule_today(day, **door), headers=_HEADERS)
-
-
-@router.post("/calendar/schedule/availability")
-async def calendar_schedule_availability_route(
-    request: Request,
-    x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
-    authorization: str | None = Header(default=None),
-) -> JSONResponse:
-    door = await _door(x_consent_token, authorization)
-    await _admit(door)
-    window = await _body(request, FreeTime)
-    return JSONResponse(await run_free_time(window, **door), headers=_HEADERS)
+register_calendar_read(
+    router, "/calendar/schedule/today", ScheduleDay, run_schedule_today, max_body=_MAX_BODY
+)
+register_calendar_read(
+    router, "/calendar/schedule/availability", FreeTime, run_free_time, max_body=_MAX_BODY
+)
 
 
 @router.post("/calendar/schedule/event")
+@limiter.limit("120/minute")
 async def calendar_schedule_event_route(
     request: Request,
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
@@ -448,5 +439,5 @@ async def calendar_schedule_event_route(
 ) -> JSONResponse:
     door = await _door(x_consent_token, authorization)
     await _admit(door)
-    ref = await _body(request, ScheduleEvent)
+    ref = await calendar_body(request, ScheduleEvent, max_body=_MAX_BODY)
     return JSONResponse(await run_schedule_event(ref, **door), headers=_HEADERS)

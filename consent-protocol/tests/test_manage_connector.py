@@ -144,7 +144,7 @@ async def test_manage_connector_delegates_workspace_and_custom(monkeypatch):
     custom_res = await connector_chat_tools.manage_connector("custom", ctx)
     assert custom_res["status"] == "setup_available"
     assert custom_res["provider"] == "custom"
-    custom_mock.assert_awaited_once_with(ctx)
+    custom_mock.assert_awaited_once_with("custom", ctx)
 
 
 def test_history_projection_restores_plaid_and_stripe_and_rejects_unknown():

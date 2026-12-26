@@ -246,6 +246,7 @@
    reachable when long text or a keyboard exceeds the available seat. */
 .frame[data-task-surface="confirmation"] { overflow-y: auto; }
 .frame[data-task-surface="confirmation"] :global([data-slot="alert-dialog-footer"]) { position: sticky; bottom: 0; z-index: 1; }
+.frame[data-task-surface="confirmation"]:not(:has([data-task-region="body"])) :global([data-slot="alert-dialog-footer"]) { border-top: 0; }
 
 .footer button,
 .frame :is(:global([data-slot="sheet-footer"]), :global([data-slot="dialog-footer"]), :global([data-slot="drawer-footer"]), :global([data-slot="alert-dialog-footer"])) > button {

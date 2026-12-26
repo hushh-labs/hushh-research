@@ -96,6 +96,12 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
     assert blocks_a.stable == blocks_b.stable == blocks_a.static_instruction
     assert 8_192 <= len(blocks_a.stable) <= 13_000
 
+    # The one exception to the core style: a short typed answer is never dressed as a report,
+    # and it still ends with its buttons.
+    assert "SHORT REPLIES: no note box, table or header." in blocks_a.volatile
+    assert "still ends with its next steps line" in blocks_a.volatile
+    assert "SHORT REPLIES" not in blocks_a.stable
+
     # Layer 1 contains all model-agnostic harness execution invariants.
     for phrase in (
         "Core Files:",

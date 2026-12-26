@@ -6,7 +6,7 @@ import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 import { PrivateMailCustodyUpgradeRequiredError } from "@/lib/services/private-google-connections";
 
-const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
+const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), overviewBanner: vi.fn().mockResolvedValue(null), brief: vi.fn(), tasks: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({userId: "owner", isAuthenticated: true}) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: mocks.vault }));
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
@@ -15,7 +15,7 @@ vi.mock("@/lib/services/private-google-connections", async (original) => ({
   PRIVATE_MAIL_GRANTS_CHANGED: "test:grants",
   privateMailAccounts: mocks.list,
 }));
-vi.mock("@/lib/services/mail-followups-service", () => ({MailFollowupsService: {brief: mocks.brief}}));
+vi.mock("@/lib/services/mail-followups-service", () => ({MailFollowupsService: {brief: mocks.brief, overviewBanner: mocks.overviewBanner}}));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: {load: mocks.tasks}}));
 afterEach(cleanup);
 function Probe() {
@@ -391,4 +391,60 @@ it("derives All Mail and single mailbox Follow-ups from one read, excluding repl
   expect(all.tasks.map(row => row.id)).toEqual(["A", "B", "decided-A", "decided-B"]);
   expect(selected.tasks.map(row => row.id)).toEqual(["A", "decided-A"]);
   expect(mocks.tasks).toHaveBeenCalledOnce();
+});
+
+it("starts no model scan by itself in a read-only review, and still runs the one the owner asks for", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.brief.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: null});
+    mocks.list.mockReset();
+    mocks.list.mockResolvedValue([{accountId: "R", credentialId: "grant-R", email: "R@example.test", status: "connected", capabilities: {read: true}}]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockResolvedValue({account: "summary-R", attention: []});
+    mocks.overviewBanner.mockClear();
+    function Review({ visible }: { visible: boolean }) {
+      const session = usePrivateMailSession()!;
+      useMailOnScreen(visible);
+      return <><p>{"updating:" + String(session.briefUpdating) + " error:" + String(session.briefError)}</p>
+        <p>{session.brief?.account}</p><button onClick={session.retryBrief}>Try again</button></>;
+    }
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true, reviewerMutationPolicy: "read_only" };
+    const tree = (visible: boolean) => <PrivateMailSessionProvider><Review visible={visible} /></PrivateMailSessionProvider>;
+    const review = render(tree(false));
+    await settle(1_000);
+    expect(mocks.overviewBanner).not.toHaveBeenCalled();
+    review.rerender(tree(true));
+    await settle(1_000);
+    expect(mocks.overviewBanner).toHaveBeenCalledTimes(1);
+    await settle(10 * 60_000);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await settle(1_000);
+    expect(mocks.brief).not.toHaveBeenCalled();
+    expect(mocks.overviewBanner).toHaveBeenCalledTimes(1);
+    // Nothing is saved on this device, so the screen offers Try again instead of loading forever.
+    expect(screen.getByText("updating:false error:true")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", {name: "Try again"}));
+    await settle(1_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("summary-R")).toBeDefined();
+    await settle(10 * 60_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("updating:false error:false")).toBeDefined();
+    review.unmount();
+
+    window.__HUSHH_NATIVE_TEST__ = undefined;
+    mocks.brief.mockClear();
+    mocks.overviewBanner.mockClear();
+    render(tree(false));
+    await settle(1_000);
+    expect(mocks.overviewBanner).toHaveBeenCalledTimes(1);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+  } finally {
+    window.__HUSHH_NATIVE_TEST__ = undefined;
+    vi.useRealTimers();
+  }
 });

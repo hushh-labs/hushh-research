@@ -732,3 +732,87 @@ async def test_consent_reads_are_fresh_nonce_bound_and_cannot_replay_an_approval
     with pytest.raises(PermissionError, match="requester_mismatch"):
         await port.get(requester_user_id="different-owner", bundle_id=bundle_id)
     assert hub.calls == 2
+
+
+@pytest.mark.parametrize(
+    "kind", ["circles", "members", "connections", "directory", "shares", "requests", "links"]
+)
+def test_signing_keeps_every_field_a_card_or_answer_reads(agent, monkeypatch, kind):
+    """What the hub prepared and what the agent opens are the same, for every command read."""
+    import asyncio
+
+    from hushh_mcp.services.connect_person_ref import card_read, chat_digest
+    from hushh_mcp.services.pod_command_reads import (
+        MetadataCommandReadOptions,
+        _MetadataCommandReads,
+    )
+
+    row = {
+        "id": "id-1",
+        "userId": "uid-1",
+        "name": "Trail group",
+        "displayName": "Asha Rao",
+        "personName": "Asha Rao",
+        "kind": "personal",
+        "memberCount": 3,
+        "relationship": "none",
+        "role": "member",
+        "roleLabel": "Designer",
+        "photoUrl": "https://img.example/a.png",
+        "mutualConnectionCount": 2,
+        "direction": "outgoing",
+        "status": "active",
+        "expiresAt": "2026-12-26T09:00:00Z",
+        "durationHours": 4,
+    }
+    page = {"items": [row], "hasMore": False, "totalCount": 1}
+    connections = SimpleNamespace(
+        search_directory=lambda *_a, **_k: page, list_connections_page=lambda *_a, **_k: page
+    )
+    circles = SimpleNamespace(
+        list_circles=lambda **_k: [row], list_circle_members_page=lambda **_k: page
+    )
+    location = SimpleNamespace(observe_command_status=lambda **_k: page)
+    reads = _MetadataCommandReads(
+        user_id=OWNER, connections=connections, circles=circles, location=location
+    )
+    reference = {"directory": card_read(chat_digest("chat")), "members": "id-1"}.get(kind, "")
+    options = MetadataCommandReadOptions(kind=kind, query="asha", reference=reference, limit=8)
+    prepared = asyncio.run(reads.read(**options.model_dump()))
+    assert prepared["status"] == "observed" and prepared["items"]
+
+    async def reader(*_a, **_k):
+        return {"projection": prepared, "observations": reads.observations()}
+
+    envelope = asyncio.run(_serve(agent, kind="command", reader=reader))
+    assert _open(agent, envelope, kind="command")["projection"]["projection"] == prepared
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        {"ref": "uid-1"},
+        {"ref": None},
+        {"role": "asha@example.com"},
+        {"role": "x" * 81},
+        {"photo_url": "http://img.example/a.png"},
+        {"photo_url": ["https://img.example/a.png"]},
+    ],
+)
+def test_signing_refuses_a_card_that_could_carry_more_than_public_facts(card):
+    from hushh_mcp.services.connect_person_ref import chat_digest, seal_connect_person
+
+    ref = seal_connect_person(
+        owner=OWNER, chat=chat_digest("chat"), target="uid-1", query="asha", relationship="none"
+    )
+
+    def signed(shown):
+        source = {"status": "observed", "items": [{"name": "Asha Rao", "connect": shown}]}
+        kept = envelope_mod.project_feed_projection("command", {"projection": source})
+        return kept["projection"]["items"][0]["connect"]
+
+    good = {"ref": ref, "role": "Designer", "photo_url": "https://img.example/a.png"}
+    # A field nobody approved is left behind. One that is not what it says stops the answer.
+    assert signed({**good, "email": "asha@example.com"}) == good
+    with pytest.raises(envelope_mod.OwnerFeedRefused, match="BAD_PROJECTION"):
+        signed({**good, **card})

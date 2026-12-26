@@ -61,24 +61,69 @@ describe("omnichannel 1-tap subagent deep-link targets", () => {
     ).toBe("/one/finance");
     expect(
       buildNotificationTapTarget({
+        type: "winback.24h",
+        subagent_key: "memory",
+      }),
+    ).toBe("/one/pkm");
+    expect(
+      buildNotificationTapTarget({
         type: "winback.72h",
         subagent_key: "unknown_evil",
       }),
     ).toBe("/");
+    expect(
+      buildNotificationTapTarget({
+        type: "habit.memory_world_model",
+        subagent_key: "constructor",
+      }),
+    ).toBe("/");
+    expect(
+      buildNotificationTapTarget({
+        type: "checkpoint.memory",
+        subagent_key: "__proto__",
+      }),
+    ).toBe("/");
   });
 
-  it("routes every newly covered active subagent push to its exact workspace", () => {
+  it("routes every newly covered active subagent push to its exact workspace and preserves item IDs", () => {
     expect(buildNotificationTapTarget({ type: "calendar.meeting_prep_15m" })).toBe("/one/calendar");
     expect(buildNotificationTapTarget({ type: "location.checkin_expired" })).toBe(
       "/one/location?action=ratings",
     );
     expect(buildNotificationTapTarget({ type: "wallet_card_request" })).toBe("/one/wallet");
+    expect(
+      buildNotificationTapTarget({ type: "wallet_card_request", request_id: "card-req-42" }),
+    ).toBe("/one/wallet?requestId=card-req-42");
+    expect(
+      buildNotificationTapTarget({ type: "wallet_card_request", request_id: "../evil&x=1" }),
+    ).toBe("/one/wallet");
     expect(buildNotificationTapTarget({ type: "kai_analysis_completed" })).toBe("/one/finance");
     expect(buildNotificationTapTarget({ type: "portfolio_import_ready" })).toBe("/one/finance");
     expect(buildNotificationTapTarget({ type: "world_model_ready" })).toBe(
       "/one/profile/world-model",
     );
+    expect(
+      buildNotificationTapTarget({ type: "world_model_ready", draft_id: "draft-99" }),
+    ).toBe("/one/profile/world-model?draft_id=draft-99");
     expect(buildNotificationTapTarget({ type: "advisor_review_updated" })).toBe("/one/connect");
+    expect(
+      buildNotificationTapTarget({
+        type: "advisor_review_updated",
+        advisor_review_id: "rev-123",
+      }),
+    ).toBe("/one/connect?advisorReviewId=rev-123");
+    expect(
+      buildNotificationTapTarget({
+        type: "answer_request_payment_ready",
+        request_id: VALID_UUID,
+      }),
+    ).toBe(`/one/feed?answerPaymentRequestId=${VALID_UUID}`);
+    expect(
+      buildNotificationTapTarget({
+        type: "answer_delivered",
+        request_id: VALID_UUID,
+      }),
+    ).toBe(`/one/feed?answerRequestId=${VALID_UUID}`);
     expect(buildNotificationTapTarget({ type: "career_resume_ready" })).toBe("/one/career");
     expect(buildNotificationTapTarget({ type: "referral_joined" })).toBe("/one/referrals");
     expect(buildNotificationTapTarget({ type: "personal_agent_ready" })).toBe("/");

@@ -236,7 +236,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
   });
 
   return <Dialog modal={Boolean(circle)} open onOpenChange={open => { if (!open) close(); }}>
-    <TaskDialogContent size={circle ? "detail" : "form"} data-messages-type-scale showCloseButton={!circle && !busy && !creation.mutationPending()}
+    <TaskDialogContent size={circle ? "detail" : "form"} data-one-type-scale="16-14-12" data-messages-type-scale showCloseButton={!circle && !busy && !creation.mutationPending()}
       className="!overflow-y-auto"
       // Keep this dialog and its scrim below the sheets opened by CircleDetailFlow.
       overlayStyle={circle ? { zIndex: "calc(var(--z-sheet-overlay) - 2)" } : undefined}

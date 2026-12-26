@@ -55,9 +55,16 @@ _SPOKEN_SOURCES = {
 
 MAX_NAMES = 5
 MAX_ADDRESSES = 4
+# Google lists events oldest first, so the recent weeks are read on their own, with the
+# invitations already sent for the next two. Older months are read only when those hold nobody.
+_ACTIVE = timedelta(days=45)
+_AHEAD = timedelta(days=14)
 _LOOK_BACK = timedelta(days=180)
-_EVENTS = 100
+_EVENTS = 250
 _MESSAGES = 10
+# Reads one source may have open at a time, over every name and mailbox.
+_AT_ONCE = 4
+_ANSWERED = frozenset({"accepted", "declined", "tentative"})
 _TIMEOUT_SECONDS = 4
 _SEALED = "sealed_address"
 # Lives as long as this process, like the addresses themselves, so a reference that outlives
@@ -116,11 +123,38 @@ def _shown_name(name: str, written: str) -> str:
     return label if label and plain and len(words) <= 4 and len(label) <= 60 else name
 
 
-def _row(name: str, shown: str, address: Any, source: str) -> dict[str, str] | None:
+def _row(
+    name: str,
+    shown: str,
+    address: Any,
+    source: str,
+    *,
+    on: datetime | None = None,
+    reply: str = "",
+    active: bool = False,
+) -> dict[str, Any] | None:
+    """One address, when it was last used, and whether its owner took part or was only listed."""
     usable = _usable_address(address)
     if usable is None or not _fits(name, shown.strip(), usable):
         return None
-    return {"name": _shown_name(name, shown), "email": usable, "source": source}
+    return {
+        "name": _shown_name(name, shown),
+        "email": usable,
+        "source": source,
+        **({"last_used": min(on, datetime.now(UTC)).date().isoformat()} if on else {}),
+        **({"last_reply": reply} if reply else {}),
+        **({"took_part": True} if active or reply in _ANSWERED else {}),
+    }
+
+
+def _moment(value: Any) -> datetime | None:
+    """The start of an event or the time of an email. An all-day event starts at midnight."""
+    raw = (value.get("dateTime") or value.get("date")) if isinstance(value, dict) else value
+    try:
+        parsed = datetime.fromisoformat(str(raw or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 async def _meetings(context: Any, owner: str, names: list[str]) -> dict[str, list[dict[str, str]]]:
@@ -133,31 +167,41 @@ async def _meetings(context: Any, owner: str, names: list[str]) -> dict[str, lis
     if calendar_reads_via_door() or await calendar_turn_refusal(context) is not None:
         return {}
     service, now = get_google_calendar_service(), datetime.now(UTC)
+    turn = asyncio.Semaphore(_AT_ONCE)
 
-    async def one(name: str) -> list[dict[str, str]]:
-        page = await service.list_events(
-            user_id=owner,
-            start_at=(now - _LOOK_BACK).isoformat(),
-            end_at=now.isoformat(),
-            max_results=_EVENTS,
-            query=name,
-        )
-        people = [
-            person
-            for event in reversed(page["events"])  # Newest first.
-            for person in [*(event.get("attendees") or ()), event.get("organizer")]
-            if isinstance(person, dict) and not (person.get("self") or person.get("resource"))
-        ]
+    async def between(name: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        async with turn:
+            page = await service.list_events(
+                user_id=owner,
+                start_at=start.isoformat(),
+                end_at=end.isoformat(),
+                max_results=_EVENTS,
+                query=name,
+            )
         rows = (
             _row(
                 name,
                 str(person.get("display_name") or person.get("displayName") or ""),
                 person.get("email"),
                 PAST_MEETING,
+                on=_moment(event.get("start")),
+                reply=str(person.get("response_status") or ""),
+                active=organizes,
             )
-            for person in people
+            for event in reversed(page["events"])  # Newest first.
+            if event.get("status") != "cancelled"
+            for person, organizes in [
+                *((guest, False) for guest in event.get("attendees") or ()),
+                (event.get("organizer"), True),
+            ]
+            if isinstance(person, dict) and not (person.get("self") or person.get("resource"))
         )
         return [row for row in rows if row]
+
+    async def one(name: str) -> list[dict[str, Any]]:
+        return await between(name, now - _ACTIVE, now + _AHEAD) or await between(
+            name, now - _LOOK_BACK, now - _ACTIVE
+        )
 
     return await _each(names, one)
 
@@ -169,12 +213,31 @@ async def _mail(context: Any, owner: str, names: list[str]) -> dict[str, list[di
     if admitted is None or admitted[0] != owner:
         return {}
     await chat_tools._ensure_pod_mail_credentials_loaded()
+    mailboxes = [
+        chat_tools.get_gmail_receipts_service(),
+        *(
+            chat_tools._make_additional_gmail_service(owner, account)
+            for account in await chat_tools._additional_gmail_accounts(owner)
+        ),
+    ]
+    turn = asyncio.Semaphore(_AT_ONCE)
 
-    async def one(name: str) -> list[dict[str, str]]:
+    async def one(name: str) -> list[dict[str, Any]]:
+        async def mailbox(gmail: Any) -> list[dict[str, Any]]:
+            async with turn:
+                return await within(name, gmail)
+
+        found = await asyncio.gather(*map(mailbox, mailboxes), return_exceptions=True)
+        if all(isinstance(rows, BaseException) for rows in found):
+            raise next(rows for rows in found if isinstance(rows, BaseException))
+        # One mailbox that needs a new sign-in must not hide what the others hold.
+        return [row for rows in found if not isinstance(rows, BaseException) for row in rows]
+
+    async def within(name: str, gmail: Any) -> list[dict[str, Any]]:
         # The name goes into a Gmail query, so only its words do.
         words = normalize_spoken_name(name)
         reader = chat_tools.GmailMetadataReader(
-            gmail=chat_tools.get_gmail_receipts_service(),
+            gmail=gmail,
             user_id=owner,
             require_access=chat_tools._make_require_access(context, owner),
         )
@@ -189,12 +252,12 @@ async def _mail(context: Any, owner: str, names: list[str]) -> dict[str, list[di
         )
         rows = []
         for item in found.get("untrusted_external_content") or ():
-            rows.append(
-                _row(name, str(item.get("sender") or ""), item.get("sender_email"), PAST_EMAIL)
-            )
+            on = _moment(item.get("received_at"))
+            sender = str(item.get("sender") or ""), item.get("sender_email")
+            rows.append(_row(name, *sender, PAST_EMAIL, on=on, active=True))
             # A sent message is labelled with its first recipient: a name, or a bare address.
             first = str(item.get("recipient") or "").split(" ")[0]
-            rows.append(_row(name, "", first, PAST_EMAIL))
+            rows.append(_row(name, "", first, PAST_EMAIL, on=on))
         return [row for row in rows if row]
 
     return await _each(names, one)
@@ -334,12 +397,53 @@ def shown_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _once(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
-    """One row per mailbox, from the first source that has it."""
-    kept: dict[str, dict[str, str]] = {}
+def _once(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per mailbox, the one its owner uses now first.
+
+    Someone who answers from an address uses it. One that is only ever invited may be old, so
+    it comes after, however recent the invitation.
+    """
+    kept: dict[str, dict[str, Any]] = {}
     for row in rows:
-        kept.setdefault(row["email"].casefold(), row)
-    return list(kept.values())[:MAX_ADDRESSES]
+        one = kept.setdefault(row["email"].casefold(), dict(row))
+        if row.get("last_used", "") > one.get("last_used", ""):
+            one.update({key: row[key] for key in ("last_used", "last_reply") if key in row})
+        if row.get("took_part"):
+            one["took_part"] = True
+    ranked = sorted(
+        kept.values(),
+        key=lambda one: (_in_use(one), bool(one.get("took_part")), one.get("last_used", "")),
+        reverse=True,
+    )
+    return ranked[:MAX_ADDRESSES]
+
+
+def _in_use(row: dict[str, Any]) -> bool:
+    return str(row.get("last_used", "")) >= (datetime.now(UTC) - _ACTIVE).date().isoformat()
+
+
+def _who(row: dict[str, Any]) -> set[str]:
+    """The words that name this person, from the mailbox when only a first name was written."""
+    words = set(normalize_spoken_name(str(row["name"])).split())
+    if len(words) < 2:
+        mailbox = str(row["email"]).rpartition("@")[0].casefold()
+        words |= {word for word in re.findall(r"[^\W\d_]+", mailbox) if len(word) > 1}
+    return words
+
+
+def likely_address(rows: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    """The address this person uses now, or None when these could be two different people.
+
+    It is good for looking, such as reading free and busy times. It is still a suggestion:
+    the owner confirms it before anything is sent to it.
+    """
+    in_use = [row for row in rows if _in_use(row)]
+    if not in_use:
+        return None
+    best = _who(in_use[0])
+    if any(not (best <= _who(other) or _who(other) <= best) for other in in_use[1:]):
+        return None
+    return in_use[0]
 
 
 async def past_addresses(
@@ -388,6 +492,7 @@ __all__ = [
     "address_ref",
     "contacts_grant",
     "from_named_source",
+    "likely_address",
     "mailbox_hints",
     "offered_words",
     "opened_rows",

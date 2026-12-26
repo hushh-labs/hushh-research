@@ -8,7 +8,7 @@ import {
   compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, organizerFirstName,
   type InvitationCheck, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
-import { clockLabel, todayIn } from "@/lib/calendar/calendar-schedule-model";
+import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { Availability } from "@/lib/calendar/calendar-invitation-availability";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
@@ -16,19 +16,21 @@ import styles from "./calendar-invitations-board.module.css";
 
 export type InvitationCardProps = {
   event: CalendarInvitation; zone: string; accountEmail?: string | null;
-  today?: string;
   /** `null` while the whole-interval check is still on its way. */
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
   /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
   canOffer: boolean; busy: boolean;
-  /** The organizer's profile photo when this screen already has one; otherwise their generated cartoon shows. */
+  /** The organizer's profile photo when this screen already has one; otherwise their initials show. */
   organizerPhoto?: string | null;
   /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
   dot?: string;
   /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
   availability?: Availability | "loading" | "failed" | null;
-  onSchedule: (date: string) => void; onDetail?: () => void; onOriginal: () => void; onOverlaps: () => void; onRetry: () => void;
-  onOffer: () => void; onOpenOfferDialog?: (opening: InvitationOpening) => void; onPropose: (opening: InvitationOpening) => void; onAccept: () => void; onOpenDecline?: () => void; onWithdraw: () => void;
+  /** Opening the card: a click anywhere on it that is not another control. */
+  onDetail: () => void;
+  onSchedule: (date: string) => void; onOverlaps: () => void; onRetry: () => void;
+  /** Offer another time, starting on the suggested one when the card has one. */
+  onOffer: (opening?: InvitationOpening) => void; onAccept: () => void; onOpenDecline?: () => void; onWithdraw: () => void;
   /** Declines on Calendar with the owner's own one-line reason; nothing is sent by email. */
   onDeclineSend: (reason: string) => void;
   /** The same decline, written as an email reply instead. */
@@ -37,20 +39,11 @@ export type InvitationCardProps = {
 
 const OUTCOME: Partial<Record<InvitationStatus, string>> = { accepted: "Accepted", tentative: "Maybe", declined: "Declined" };
 
-function dateTile(event: CalendarInvitation, zone: string, today: string) {
+/** The civil day the invitation falls on; an all-day one carries it as a plain date. */
+function eventDay(event: CalendarInvitation, zone: string): string | null {
   const instant = event.start?.dateTime ? Date.parse(event.start.dateTime) : event.start?.date ? Date.parse(`${event.start.date}T12:00:00Z`) : NaN;
   if (!Number.isFinite(instant)) return null;
-  const tz = event.start?.date && !event.start?.dateTime ? "UTC" : zone;
-  const options = { timeZone: tz };
-  const civil = new Intl.DateTimeFormat("en-CA", { ...options, year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
-  const shortDate = civil === today
-    ? null
-    : new Intl.DateTimeFormat("en-GB", { ...options, day: "numeric", month: "short" }).format(instant);
-  return {
-    shortDate,
-    label: new Intl.DateTimeFormat("en-GB", { ...options, weekday: "long", day: "numeric", month: "long" }).format(instant),
-    civil,
-  };
+  return new Intl.DateTimeFormat("en-CA", { timeZone: event.start?.dateTime ? zone : "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
 }
 
 function upperRange(text: string): string {
@@ -85,8 +78,7 @@ export function InvitationCard(props: InvitationCardProps) {
   const titleId = useId();
   const reasonId = useId();
   const interval = intervalOf(event.start, event.end);
-  const today = props.today || todayIn(Date.now(), zone);
-  const tile = dateTile(event, zone, today);
+  const day = eventDay(event, zone);
   const first = organizerFirstName(event.organizer);
   const name = friendlyName(event.organizer?.email, event.organizer?.displayName);
   const reply = status && !(status in OUTCOME) ? "needs" : status ? "done" : interval ? "checking" : "needs";
@@ -104,18 +96,9 @@ export function InvitationCard(props: InvitationCardProps) {
     : "";
   const offerMeta = tryOpening ? availabilitySummary(props.availability) : null;
   const clashTitle = check?.clashes[0]?.title;
-  const timeText = interval ? upperRange(compactRange(interval, zone)) : "";
   const note = status === "expired" || status === "unchecked" ? guidance : null;
-
-  const openOffer = () => {
-    if (tryOpening && props.onOpenOfferDialog) {
-      props.onOpenOfferDialog(tryOpening);
-    } else if (tryOpening) {
-      props.onPropose(tryOpening);
-    } else {
-      props.onOffer();
-    }
-  };
+  // The time alone: the date above the list names the day, and the face and the details name who asked.
+  const when = interval ? upperRange(compactRange(interval, zone)) : event.start?.date ? "All day" : "";
 
   const actionsZone = status === "waiting" && hold ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -126,9 +109,9 @@ export function InvitationCard(props: InvitationCardProps) {
   ) : reply === "done" ? (
     <div className={styles.outcome} data-response={status}>
       <span className={styles.replyState}><InvitationGlyph name="check" size={16} />{OUTCOME[status!]}</span>
-      {status === "accepted" && tile ? (
+      {status === "accepted" && day ? (
         <div className={styles.rsvp}>
-          <button type="button" className={styles.accept} onClick={() => props.onSchedule(tile.civil)}>View in Schedule</button>
+          <button type="button" className={styles.accept} onClick={() => props.onSchedule(day)}>View in Schedule</button>
         </div>
       ) : null}
     </div>
@@ -173,55 +156,40 @@ export function InvitationCard(props: InvitationCardProps) {
   );
 
   return (
-    <article className={styles.card} aria-labelledby={titleId} data-status={status ?? "checking"} data-calendar-invitation-row>
+    <article className={styles.card} aria-labelledby={titleId} data-status={status ?? "checking"} data-calendar-invitation-row
+      data-needs-reply={!hold && event.response_status === "needsAction" ? true : undefined}>
       <div className={styles.decision}>
-        <div className={styles.rowGrid} data-dated={Boolean(tile?.shortDate)}>
-          {/* Zone 1: Avatar + Title + Time & Organizer + Overlaps warning */}
+        <div className={styles.rowGrid} data-reply={reply}>
+          {/* Who and when. The title's button covers the whole card, so a click anywhere opens it. */}
           <header className={styles.zoneInfo}>
-            <PersonAvatar className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
+            <PersonAvatar fallback="initials" className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
-                {props.onDetail ? (
+                <h3 id={titleId}>
                   <button type="button" className={styles.titleBtn} aria-haspopup="dialog" onClick={props.onDetail}>
-                    <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
+                    {event.title?.trim() || "Untitled invitation"}
                   </button>
-                ) : (
-                  <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
-                )}
+                </h3>
               </div>
               <p className={styles.facts}>
-                <span className={styles.when}>
-                  <span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
-                  {tile ? (
-                    <button type="button" className={styles.timeLink} aria-label={`View ${tile.label} in Schedule`} onClick={() => props.onSchedule(tile.civil)}>
-                      {timeText}
-                    </button>
-                  ) : <span>{timeText}</span>}
-                  {name ? (
-                    <>
-                      {" "}<span>with</span>{" "}
-                      <button type="button" className={styles.source} aria-haspopup="dialog" aria-label={`Original invitation from ${name}`} onClick={props.onOriginal}>
-                        <span>{name}</span>
-                      </button>
-                    </>
-                  ) : null}
-                </span>
+                <span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
+                <span className={styles.when}>{when}</span>
               </p>
-              {status === "conflict" ? (
-                <button type="button" className={styles.clash} aria-haspopup="dialog" onClick={props.onOverlaps}>
-                  <InvitationGlyph name="clock" size={14} />
-                  <span>
-                    Overlaps {clashTitle ?? "another meeting"}
-                    {(check?.clashes.length ?? 0) > 1 ? ` and ${(check?.clashes.length ?? 1) - 1} more` : ""}
-                  </span>
-                </button>
-              ) : null}
             </div>
           </header>
 
-          {tile?.shortDate && <div className={styles.zoneDate}>{tile.shortDate}</div>}
+          {/* Its own line under the face, across the card, so the meeting's name is never cut. */}
+          {status === "conflict" ? (
+            <button type="button" className={styles.clash} aria-haspopup="dialog" onClick={props.onOverlaps}>
+              <InvitationGlyph name="clock" size={14} />
+              <span>
+                Overlaps {clashTitle ?? "another meeting"}
+                {(check?.clashes.length ?? 0) > 1 ? ` and ${(check?.clashes.length ?? 1) - 1} more` : ""}
+              </span>
+            </button>
+          ) : null}
 
-          {/* Zone 3: Official HushhMark + clickable `Offer 2:00–2:30 PM` + real availability status */}
+          {/* The offer column is at the same place on every card that can still be answered. */}
           <div className={styles.zoneOffer}>
             {tryOpening && canOffer ? (
               <>
@@ -233,7 +201,7 @@ export function InvitationCard(props: InvitationCardProps) {
                     disabled={busy}
                     aria-haspopup="dialog"
                     aria-label={`Offer ${tryRange}`}
-                    onClick={openOffer}
+                    onClick={() => props.onOffer(tryOpening)}
                   >
                     Offer {tryRange}
                   </button>
@@ -246,14 +214,14 @@ export function InvitationCard(props: InvitationCardProps) {
               </>
             ) : canOffer && canRespond && (reply === "needs" || reply === "checking") && status !== "waiting" ? (
               <div className={styles.utility}>
-                <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={props.onOffer}>
+                <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={() => props.onOffer()}>
                   Offer another time
                 </button>
               </div>
             ) : null}
           </div>
 
-          {/* Zone 4: Decline (left, soft rose) + Accept (right, solid blue) */}
+          {/* Decline (soft rose) and Accept (solid blue) */}
           <div className={styles.zoneActions}>{actionsZone}</div>
         </div>
 

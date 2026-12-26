@@ -1700,9 +1700,10 @@ async def test_overview_trash_claims_only_the_reviewed_message(monkeypatch, case
     modify = AsyncMock(return_value="fixture-token")
     connection = SimpleNamespace(get_modify_access_token=modify)
 
-    def select_connection(owner, *, local_grant):
+    def select_connection(owner, *, local_grant, cached_only: bool = False):
         assert owner == "owner"
         assert local_grant is held
+        assert cached_only is False
         return connection
 
     monkeypatch.setattr(pod_mail_followups, "PodGmailConnection", select_connection)
@@ -1995,3 +1996,145 @@ async def test_pod_sealed_mail_reply_stays_on_source_thread(agent, monkeypatch, 
         base64.urlsafe_b64decode(h.body(write)["raw"])
     )
     assert sent["In-Reply-To"] == "<original@example.test>"
+
+
+@pytest.mark.parametrize(
+    ("sent", "changed"),
+    [
+        # A move names only the new time, so nothing else is rewritten.
+        ({}, {}),
+        # An edit carries exactly the fields the owner changed, including emptying one.
+        (
+            {"title": "Planning, round two", "description": "", "attendees": ["lee@example.com"]},
+            {"title": "Planning, round two", "description": "", "attendees": ["lee@example.com"]},
+        ),
+    ],
+)
+async def test_an_edit_changes_only_the_fields_the_owner_sent(monkeypatch, sent, changed):
+    from api.routes.one import pod_actions, pod_calendar_schedule
+    from hushh_mcp.services import google_calendar_booking
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+
+    meeting = {
+        "id": "provider-event",
+        "calendar_id": "primary",
+        "organizer": {"self": True},
+    }
+    monkeypatch.setattr(
+        CalendarScheduleService, "today", AsyncMock(return_value={"events": [meeting]})
+    )
+    monkeypatch.setattr(
+        pod_calendar_schedule, "_event", lambda *_args: {"id": "a" * 64, "event_ref": "b" * 64}
+    )
+    monkeypatch.setattr(
+        google_calendar_booking, "checked_accounts", AsyncMock(return_value=["default"])
+    )
+    monkeypatch.setattr(
+        pod_actions,
+        "read_login",
+        AsyncMock(return_value=SimpleNamespace(account_subject="subject")),
+    )
+    payload = pod_actions.CalendarCreateProposal(
+        action="reschedule",
+        event_ref="a" * 64,
+        event_date="2026-10-07",
+        start_at="2026-10-07T12:00:00+00:00",
+        end_at="2026-10-07T14:00:00+00:00",
+        time_zone="UTC",
+        **sent,
+    )
+    calendar = SimpleNamespace(db=None, connections=SimpleNamespace(require_current=lambda: None))
+
+    terms = await pod_actions._calendar_terms(payload, calendar, "owner")
+
+    named = {
+        key: terms[key] for key in ("title", "description", "location", "attendees") if key in terms
+    }
+    assert named == changed
+    assert terms["event_id"] == "provider-event" and terms["end_at"].endswith("14:00:00+00:00")
+
+
+def test_the_private_send_and_change_doors_are_rate_limited():
+    from api.middlewares.rate_limit import limiter
+
+    for name in (
+        "pod_gmail_proposal_route",
+        "pod_calendar_proposal_route",
+        "pod_action_confirm_route",
+    ):
+        assert f"api.routes.one.pod_actions.{name}" in limiter._route_limits
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"start_at": "2026-10-07T12:00:00+00:00"},
+        {"title": "New", "end_at": "2026-10-07T12:00:00+00:00"},
+    ],
+)
+def test_a_change_names_both_times_or_neither_with_something_edited(bad):
+    from api.routes.one import pod_actions
+
+    with pytest.raises(ValueError):
+        pod_actions.CalendarCreateProposal(
+            action="reschedule",
+            event_ref="a" * 64,
+            event_date="2026-10-07",
+            time_zone="UTC",
+            **bad,
+        )
+
+
+async def test_editing_only_the_words_checks_no_times(monkeypatch):
+    from api.routes.one import pod_actions, pod_calendar_schedule
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+
+    monkeypatch.setattr(
+        CalendarScheduleService,
+        "today",
+        AsyncMock(
+            return_value={
+                "events": [
+                    {"id": "provider-event", "calendar_id": "primary", "organizer": {"self": True}}
+                ]
+            }
+        ),
+    )
+    monkeypatch.setattr(pod_calendar_schedule, "_event", lambda *_args: {"id": "a" * 64})
+    monkeypatch.setattr(
+        pod_actions,
+        "read_login",
+        AsyncMock(return_value=SimpleNamespace(account_subject="subject")),
+    )
+    payload = pod_actions.CalendarCreateProposal(
+        action="reschedule",
+        event_ref="a" * 64,
+        event_date="2026-10-07",
+        time_zone="UTC",
+        title="Planning, round two",
+    )
+    calendar = SimpleNamespace(db=None, connections=SimpleNamespace(require_current=lambda: None))
+
+    terms = await pod_actions._calendar_terms(payload, calendar, "owner")
+
+    assert terms["title"] == "Planning, round two" and terms["event_id"] == "provider-event"
+    assert not {"start_at", "end_at", "booking_source", "named_conflicts"} & set(terms)
+
+
+@pytest.mark.parametrize("field", ["add_attendees", "remove_attendees"])
+def test_a_guest_only_edit_is_complete_terms_on_both_doors(field):
+    from api.routes.one.calendar import CalendarProposal
+    from api.routes.one.pod_actions import CalendarCreateProposal
+
+    pod = CalendarCreateProposal(
+        action="reschedule",
+        event_ref="a" * 64,
+        event_date="2026-12-24",
+        time_zone="UTC",
+        **{field: ["guest@example.com"]},
+    )
+    # The shared door ignores unknown fields, so a field it lacks would be silently lost.
+    hub = CalendarProposal(user_id="owner", action="reschedule", **{field: ["guest@example.com"]})
+
+    assert getattr(pod, field) == getattr(hub, field) == ["guest@example.com"]

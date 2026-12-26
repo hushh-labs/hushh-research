@@ -1104,6 +1104,10 @@ def _send_fcm_for_user_sync(user_id: str, data: Dict[str, Any]):
             show_alert=show_alert,
         ):
             return
+        if show_alert and "badge_count" not in message_data:
+            from hushh_mcp.services.chat_notification_state import alert_badge_count
+
+            message_data["badge_count"] = str(alert_badge_count(user_id, db=db))
         request_url = message_data["request_url"]
         seen_tokens: set[str] = set()
         for row in result.data:

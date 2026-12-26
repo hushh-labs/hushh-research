@@ -191,7 +191,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
             ref={heading}
             tabIndex={-1}
             id="forward-title"
-            className="text-[var(--one-type-title-size,16px)] leading-[22px] font-semibold tracking-[-0.015em] text-foreground outline-none"
+            className="text-[length:var(--one-type-title-size,16px)] leading-[22px] font-semibold tracking-[-0.015em] text-foreground outline-none"
           >
             Forward message
           </h1>

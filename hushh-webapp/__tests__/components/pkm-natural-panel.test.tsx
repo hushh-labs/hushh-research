@@ -46,11 +46,17 @@ vi.mock("@/components/profile/memory-knowledge-hub", () => ({
   MemoryKnowledgeHub: () => <div>Memory knowledge hub</div>,
 }));
 vi.mock("@/components/profile/use-soul-memory-model", () => ({ useSoulMemoryModel: () => ({}) }));
-// The Files / Vault & Secrets home has its own suite; these tests cover the
-// Memory content it shows under More, so render that content directly.
+const openRuntime = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/agent/chat-memory-owner", () => ({ ownerChatMemory: openRuntime }));
+const projection = vi.hoisted(() => ({ status: "idle", revision: 0 }));
+vi.mock("@/lib/pkm/wiki-projection-status", () => ({
+  useWikiProjectionStatus: () => projection.status,
+  useWikiProjectionRevision: () => projection.revision,
+}));
+
+// Tab navigation has its own suite. Render the Sharing pane directly here.
 vi.mock("@/components/profile/memory-files-home", () => ({
-  MemoryFilesHome: ({ more }: { more: import("react").ReactNode }) => <>{more}</>,
-  rememberMemoryMoreView: () => undefined,
+  MemoryFilesHome: ({ sharing }: { sharing: import("react").ReactNode }) => <>{sharing}</>,
 }));
 
 const push = vi.fn();
@@ -61,6 +67,7 @@ const otherUser = { uid: "other-reviewer", getIdToken };
 const authState = { user, userId: undefined as string | null | undefined, loading: false, sessionVerificationRequired: false };
 const vaultState = {
   isVaultUnlocked: true, vaultKey: "memory-only-key",
+  getVaultOwnerToken: (): string | null => vaultState.vaultOwnerToken,
   vaultOwnerToken: "memory-only-owner-token", tokenExpiresAt: Date.now() + 60_000,
 };
 
@@ -225,6 +232,8 @@ const FULL_BLOB = {
 describe("PkmNaturalPanel — Memory redesign", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    projection.status = "idle";
+    projection.revision = 0;
     previewAgentPkmMemory.mockReset();
     addToPKM.mockReset();
     authState.user = user;
@@ -569,6 +578,117 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(await screen.findByRole("region", { name: "Sharing and price for Financial" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Set sharing price for Financial · Profile" })).toBeVisible();
     expect(screen.queryByText("Whole bundle price")).toBeNull();
+  });
+
+  it("starts the owner runtime on unlock and reads live tokens across page changes", async () => {
+    vaultState.isVaultUnlocked = false;
+    const view = render(<PkmNaturalPanel />);
+    expect(openRuntime).not.toHaveBeenCalled();
+    vaultState.isVaultUnlocked = true;
+    view.rerender(<PkmNaturalPanel />);
+    await waitFor(() => expect(openRuntime).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "reviewer", token: vaultState.vaultOwnerToken, vaultEpoch: expect.any(Number),
+    })));
+    view.unmount();
+    vaultState.vaultOwnerToken = "rotated-owner-token";
+    expect(openRuntime.mock.calls[0]![0].readToken()).toBe("rotated-owner-token");
+  });
+
+  it("keeps scopes without an affirmative exposure setting private", async () => {
+    const manifest = financialManifest("private");
+    const scope = { ...manifest.scope_registry[0], visibility_posture: undefined, exposure_enabled: undefined };
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      domain === "financial" ? { ...manifest, scope_registry: [scope] } as never : null);
+    await openMainScreen();
+    expect(await screen.findByRole("switch", { name: "Ask before sharing Profile" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("refreshes an empty owner's choices after compilation and opens the exact section", async () => {
+    projection.status = "compiling";
+    const metadata = vi.mocked(PersonalKnowledgeModelService.getMetadata)
+      .mockResolvedValue({ ...baseMetadata(), domains: [] } as never);
+    const view = render(<PkmNaturalPanel />);
+    expect(await screen.findByText(/Preparing sharing choices/)).toBeVisible();
+    await waitFor(() => expect(metadata).toHaveBeenCalled());
+    expect(screen.queryByText("No categories saved yet.")).toBeNull();
+
+    metadata.mockResolvedValue(baseMetadata() as never);
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      domain === "financial" ? financialManifest("private") as never : null);
+    projection.status = "idle";
+    projection.revision++;
+    view.rerender(<PkmNaturalPanel />);
+    const section = await screen.findByRole("button", { name: "Open Profile" });
+    expect(metadata).toHaveBeenCalledWith("reviewer", true, "memory-only-owner-token");
+    expect(screen.getByTestId("memory-group-profile")).toHaveTextContent("2 items · Private");
+    expect(screen.getByRole("button", { name: "Set sharing price for Financial · Profile" })).toBeVisible();
+    fireEvent.click(section);
+    expect(await screen.findByRole("button", { name: "Open memory: Risk Profile" })).toBeVisible();
+    expect(replace).toHaveBeenLastCalledWith("/one/pkm?tab=sharing&category=financial", { scroll: false });
+    expect(screen.queryByText(/Preparing sharing choices/)).toBeNull();
+  });
+
+  it("changes exact section and bundle handles from Sharing, never including internal data", async () => {
+    const manifest = financialManifest("private");
+    const profile = manifest.scope_registry[0]!;
+    manifest.scope_registry.push({
+      ...profile,
+      scope_handle: "financial.accounts",
+      scope_label: "Accounts",
+      summary_projection: { ...profile.summary_projection, top_level_scope_path: "accounts" },
+    }, {
+      ...profile,
+      scope_handle: "financial.internal",
+      scope_label: "Internal",
+      summary_projection: { ...profile.summary_projection, top_level_scope_path: "internal", internal_only: true },
+    });
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      domain === "financial" ? manifest as never : null);
+    const update = vi.spyOn(PersonalKnowledgeModelService, "updateScopeExposure").mockImplementation(async params => {
+      for (const change of params.changes) {
+        const scope = manifest.scope_registry.find(entry => entry.scope_handle === change.scopeHandle)!;
+        scope.visibility_posture = change.visibilityPosture!;
+        scope.exposure_enabled = change.visibilityPosture === "consent_required";
+      }
+      return { success: true, manifest: { ...manifest } } as never;
+    });
+    await openMainScreen();
+    // The write publishes a result and then revalidates all manifests.
+    const toggle = async (name: string) => {
+      const control = await screen.findByRole("switch", { name });
+      await act(async () => { fireEvent.click(control); });
+    };
+    await toggle("Ask before sharing Profile");
+    await screen.findByRole("switch", { name: "Make private Profile" });
+    expect(update).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      userId: "reviewer", domain: "financial", expectedManifestVersion: 7,
+      changes: [{ scopeHandle: "financial.profile", visibilityPosture: "consent_required" }],
+    }));
+    expect(screen.queryByText("Internal")).toBeNull();
+    expect(await screen.findByTestId("memory-group-profile")).toHaveTextContent("Available to request · Ask first");
+    await toggle("Make Financial bundle available to request");
+    await screen.findByRole("switch", { name: "Make private Accounts" });
+    expect(update).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      changes: [
+        { scopeHandle: "financial.accounts", visibilityPosture: "consent_required" },
+        { scopeHandle: "financial.profile", visibilityPosture: "consent_required" },
+      ],
+    }));
+    await toggle("Make private Profile");
+    await waitFor(() => expect(update).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      changes: [{ scopeHandle: "financial.profile", visibilityPosture: "private" }],
+    })));
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("rejects mismatched owner and category manifests without exposing their scope controls", async () => {
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      ({ ...financialManifest("private"), user_id: domain === "financial" ? "other-reviewer" : "reviewer" }) as never);
+    await openMainScreen();
+    await screen.findByRole("button", { name: "Retry sharing settings" });
+    expect(screen.queryByRole("switch", { name: "Ask before sharing Profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Profile" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download Memory" })).toBeEnabled();
   });
 
   it("lists only consumer-visible, non-empty categories with correct counts", async () => {

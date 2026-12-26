@@ -5,15 +5,14 @@ import { openFixture, qaNow, registerCalendarConnectedFixture, screenshotDirecto
 
 registerCalendarConnectedFixture();
 
-/** Free time is a card on the Schedule; a Book button is one opening to review a booking from. */
+/** Find free time opens the list; one opening is one booking to review. */
 async function chooseAccount(page: Page, email: string) {
   await page.getByRole("button", { name: /^Show schedule for/ }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
 async function openFirstSlot(page: Page) {
   const toggle = page.getByRole("button", { name: "Find free time" });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first().click();
 }
 
@@ -36,7 +35,8 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   for (const width of [320, 393, 480, 481, 620, 621, 767, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await page.screenshot({ animations: "disabled" });
-    for (const label of ["Calendar account and destination", "Duration", "Where"]) {
+    // Inputs keep 16px up to the app's phone breakpoint, so iOS never zooms on focus.
+    for (const label of ["Calendar account and destination", "Where"]) {
       const select = dialog.getByRole("combobox", { name: label, exact: true });
       await select.scrollIntoViewIfNeeded();
       await expect(select).toHaveCSS("font-family", /Google Sans Flex/);
@@ -63,10 +63,8 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }
   await chooseBookingOption(page, dialog, "Calendar account and destination", /qa-work@example\.com/);
-  await chooseBookingOption(page, dialog, "Duration", "30 min");
   await chooseBookingOption(page, dialog, "Where", "In person");
   await expect(dialog.getByLabel("Location", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
   await expect(dialog.locator("p").filter({ hasText: "qa-work@example.com" })).toBeVisible();
   for (const width of [393, 1440]) {
     await page.setViewportSize({ width, height: 950 });
@@ -134,7 +132,8 @@ test("Schedule books account B in one click and refreshes its event and free tim
   await expect(dialog.getByLabel("Calendar account and destination")).toHaveCount(0);
   await expect(dialog.getByRole("combobox", { name: "Time zone" })).toHaveCount(0);
   await expect.poll(() => dialog.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
+  // Date, Start and End: End takes the place Duration had.
+  await expect(dialog.getByLabel("End", { exact: true })).toBeVisible();
   // The full-width date sits above Start on mobile, and both remain inside the dialog.
   const dialogBox = (await dialog.boundingBox())!;
   const dateBox = (await dialog.getByLabel("Date", { exact: true }).boundingBox())!;
@@ -142,8 +141,8 @@ test("Schedule books account B in one click and refreshes its event and free tim
   expect(dateBox.y + dateBox.height).toBeLessThanOrEqual(startBox.y);
   expect(startBox.x + startBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width);
   await dialog.getByLabel("Title").fill("Bug Bash");
-  await dialog.getByLabel("Guests", { exact: true }).fill("guest@example.com");
-  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("combobox", { name: "Guests" }).fill("guest@example.com");
+  await dialog.getByRole("combobox", { name: "Guests" }).press("Enter");
   const schedule = dialog.getByRole("button", { name: "Schedule meeting", exact: true });
   const mobileBounds = (await dialog.boundingBox())!;
   expect(mobileBounds.x).toBeGreaterThanOrEqual(0);
@@ -171,8 +170,10 @@ for (const width of [320, 393]) {
     const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
     await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
     const guest = `${"calendar-guest-".repeat(4)}@a-long-guest-domain.example.test`;
-    await dialog.getByLabel("Guests", { exact: true }).fill(guest);
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("combobox", { name: "Guests" }).fill(guest);
+    await dialog.getByRole("combobox", { name: "Guests" }).press("Enter");
+    await dialog.getByRole("combobox", { name: "Guests" }).press("Escape");
+    await expect(dialog.getByRole("listbox", { name: "People" })).toHaveCount(0);
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     const body = dialog.locator("[data-calendar-booking-body]");
     const actions = dialog.locator("[data-calendar-booking-actions]");
@@ -209,7 +210,7 @@ for (const width of [320, 393]) {
       await body.evaluate(element => { element.scrollTop = 0; });
       expect((await header.boundingBox())!.y).toBe(headerBeforeScroll.y);
       expect((await actions.boundingBox())!.y).toBe(actionsBeforeScroll.y);
-      for (const field of [dialog.getByLabel("Date", { exact: true }), dialog.getByLabel("Start", { exact: true }), dialog.getByLabel("Duration")]) {
+      for (const field of [dialog.getByLabel("Date", { exact: true }), dialog.getByLabel("Start", { exact: true }), dialog.getByLabel("End", { exact: true })]) {
         await assertHitTarget(field);
         const box = (await field.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(frame.x);

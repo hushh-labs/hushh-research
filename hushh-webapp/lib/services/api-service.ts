@@ -72,7 +72,7 @@ import { resolveRouteId } from "@/lib/observability/route-map";
 import { resolveAppEnvironment } from "@/lib/app-env";
 import { EnterpriseSsoRequestError } from "@/lib/auth/enterprise-sso";
 import { resolveRuntimeBackendUrl } from "@/lib/runtime/settings";
-import { shouldSkipFirstWelcomeForAutomation } from "@/lib/testing/native-test";
+import { shouldSkipFirstWelcomeForAutomation, shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { sanitizeErrorMessage } from "@/lib/services/error-sanitizer";
 import {
   AUTH_ACCOUNT_NOT_FOUND_BACKEND_CODE,
@@ -4785,7 +4785,7 @@ export class ApiService {
       if (!isCurrentOwner()) return { enabled, revocationPending: true };
       try {
         // Admit the app before withdrawing from a new browser.
-        if (!await ownerPod.loadPinnedEndpoint(uid)) await ownerPod.refreshEndpointFromHub(uid, transport);
+        if (!await ownerPod.loadPinnedEndpoint(uid)) await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
         if (!isCurrentOwner()) return { enabled, revocationPending: true };
         const connection = await ownerPod.currentPodConnection(uid, transport);
         if (!isCurrentOwner() || connection.endpoint.hushhId !== status.hushhId) {
@@ -5009,7 +5009,7 @@ export class ApiService {
     current();
     let connection: Awaited<ReturnType<typeof ownerPod.currentPodConnection>>;
     if (!pin) {
-      await ownerPod.refreshEndpointFromHub(uid, transport);
+      await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
       current();
       connection = await ownerPod.currentPodConnection(uid, transport);
     } else {
@@ -5082,6 +5082,8 @@ export class ApiService {
     onAgentAnswered?.(); // awake: any further wait is the machine sharing its list
     const catalog = await first.json() as Awaited<ReturnType<typeof ApiService.getPuppyDirectModels>>;
     if (catalog.status === "available") return catalog;
+    // Asking the device to wake is saved with the owner's agent, so a read-only review shows what is known.
+    if (shouldSkipReviewerBackgroundWritesForAutomation()) return catalog;
     await this.activatePuppyWhenIdle(deviceId, vaultOwnerToken, signal, hushhId);
     const deadline = Date.now() + 20_000;
     let last = catalog;
@@ -5175,7 +5177,7 @@ export class ApiService {
       if (hosting.hushhId !== hushhId) throw new Error("POD_DIRECT_UNAVAILABLE:OWNER_MISMATCH");
       const transport = await ApiService.ownerPodTransport();
       try {
-        pin = await ownerPod.refreshEndpointFromHub(uid, transport);
+        pin = await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
       } catch (error) {
         const unavailable = error instanceof ownerPod.OwnerPodError &&
           ["ENDPOINT_UNAVAILABLE:404", "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY"].includes(error.code);

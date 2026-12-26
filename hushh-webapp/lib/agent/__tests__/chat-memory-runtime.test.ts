@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ load: vi.fn(), replace: vi.fn(), read: vi.fn(), write: vi.fn(), version: vi.fn(), rewrite: vi.fn() }));
-vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, replaceChatMarkdownMemory: mocks.replace }));
+vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, replaceChatMarkdownMemory: mocks.replace,
+  subscribeMarkdownMemory: () => () => undefined, peekMarkdownMemory: () => null }));
 vi.mock("@/lib/services/secure-durable-resource-service", () => ({
   SecureDurableResourceService: { read: mocks.read, write: mocks.write, version: mocks.version },
   subscribeDurableOwnerReset: () => () => undefined,
@@ -474,6 +475,23 @@ describe("paged memory (Confidential Sandbox)", () => {
     for (const fact of facts) expect(memory.markdown).toContain(`${fact}\n`);
   });
 
+  it("preserves v2 work on a legacy Pod without replaying it every minute", async () => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async () => { throw new Error("POD_MEMORY_FORMAT_UNSUPPORTED"); });
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    expect(memory.chatMemoryCheckpoint.conversations).toEqual({});
+    rewrite.mockImplementation(async input => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Owner detail a"),
+    }));
+    expect(await runtime.trigger("remember")).toBe(true);
+    expect(rewrite.mock.calls[1]![0].format).toBe("v2");
+    expect(memory.markdown).toContain("- Owner detail a");
+  });
+
   it("keeps the messages and waits longer after each failed save, unless the owner says remember", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();
@@ -527,6 +545,34 @@ describe("paged memory (Confidential Sandbox)", () => {
       expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: true }));
     });
 
+    it("does not grant an implicit fact explicit projection authority on the fast path", async () => {
+      const { runtime, onV2Saved, say } = asking(adding(), false);
+      await say("a", "I prefer jasmine tea");
+      await runtime.trigger("remember");
+      await runtime.waitForCommit();
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ explicitChatSave: false }));
+    });
+
+    it("keeps a pending preference out of an explicit save in the same batch", async () => {
+      const { runtime, held, onV2Saved } = asking();
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [
+        source("a", "I prefer jasmine tea"),
+        source("b", "Remember that I play chess"),
+      ] });
+      await runtime.waitForCommit();
+      expect(memory.markdown).toContain("I play chess");
+      expect(memory.markdown).not.toContain("jasmine tea");
+      expect(held).toHaveLength(1);
+      expect(onV2Saved).toHaveBeenCalledOnce();
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({
+        explicitChatSave: true, markdown: memory.markdown,
+      }));
+      expect(held[0]!.markdown).toContain("jasmine tea");
+      held[0]!.answer(false);
+      await runtime.waitForCommit();
+      expect(memory.markdown).not.toContain("jasmine tea");
+    });
+
     it("saves nothing until the owner says so, then saves exactly what was shown", async () => {
       vi.useFakeTimers();
       const { runtime, rewrite, held, onV2Saved, say } = asking();
@@ -541,7 +587,7 @@ describe("paged memory (Confidential Sandbox)", () => {
       await vi.waitFor(() => expect(memory.markdown).toBe(held[0]!.markdown));
       expect(memory.markdown).toContain("Owner detail a");
       expect(rewrite).toHaveBeenCalledOnce();
-      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: false }));
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: false, explicitChatSave: true }));
     });
 
     it("lets a declined change go for good", async () => {

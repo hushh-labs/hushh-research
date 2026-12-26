@@ -4,11 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarLoading } from "./calendar-loading";
 import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
-import { AcceptSheet, DraftReplySheet, EmailMeetingSheet, OriginalSheet, OverlapSheet, WithdrawSheet } from "./calendar-invitation-sheets";
+import { AcceptSheet, DraftReplySheet, EmailMeetingSheet, OverlapSheet, WithdrawSheet } from "./calendar-invitation-sheets";
 import { DeclineInvitationDialog, InvitationDetailDialog } from "./calendar-invitation-detail-dialog";
 import { CalendarConnectorRequiredDialog } from "./calendar-connector-required-dialog";
 import { ProposeTimeSheet, type Proposed } from "./calendar-proposal-sheet";
-import { CalendarOfferTimeFlow } from "./calendar-offer-time-dialogs";
 import { proposalMessage } from "@/lib/calendar/calendar-invitation-day";
 import { invitationDateParts } from "./calendar-invitation-detail";
 import { CalendarDateField } from "./calendar-date-dialog";
@@ -19,18 +18,18 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
-import { calendarEventPeople } from "@/lib/calendar/calendar-hussh-people";
+import { calendarEventPeople, invitationGuestAddress, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { INVITATION_SNAPSHOT_TTL, invitationBoardKey, invitationWindow, pendingInvitationRead, type InvitationOffers, type InvitationSnapshot, type LoadedInvitations } from "@/lib/calendar/calendar-warm-reads";
 import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
 import {
-  GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarEventSummary, type CalendarInvitation,
+  GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarInvitation,
 } from "@/lib/services/google-calendar-service";
 import {
   invitationKey, readInvitationCheck, readInvitationDayView, readInvitationHolds, readInvitationOpenings, readInvitations, type InvitationWindow,
 } from "@/lib/calendar/calendar-invitation-reads";
 import {
-  answerPrivately, answerTentative, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, MAIL_UNAVAILABLE_FOR_PROPOSAL, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, withdrawOffer,
+  answerPrivately, answerTentative, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, MAIL_UNAVAILABLE_FOR_PROPOSAL, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, signedBody, withdrawOffer,
   type EmailPlan, type ReplyContext,
 } from "@/lib/calendar/calendar-invitation-replies";
 import {
@@ -47,8 +46,6 @@ export type InvitationSummary = { accountId: string; date: string; needs: number
 type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
   busy?: boolean; connectionRevision?: number; sharedDate?: string;
-  /** Owner's loaded schedule events for showing real titles ONLY on the owner's own column in Change time. */
-  ownerEvents?: readonly CalendarEventSummary[];
   /** The colour this account carries across Calendar (its dot in the switcher and on the timeline). */
   accountDot?: string;
   /** The page already shows "Needs your reply" with its Booking control, so the first list is not titled again. */
@@ -58,18 +55,22 @@ type Props = {
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
   /** Sign one of the owner's accounts in again, by its account id. Without it only this account can be offered. */
   onReconnectAccount?: (accountId: string) => void;
+  /** Connect one more Google account, offered when a colleague's calendar needs their work account. */
+  onAddAccount?: () => void;
+  /** The signed-in owner's profile name, which signs the emails One drafts for them. */
+  ownerName?: string | null;
   /** Open the Schedule on a day. */
   onSchedule: (date: string) => void; onBusyChange?: (busy: boolean) => void;
   /** Open the reviewed booking for a meeting an email suggested. Without it, suggestions are not shown. */
   onReviewFollowupMeeting?: (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) => void;
+  /** The owner's own addresses and their Connections' verified ones, already on this device. */
+  knownPeople?: CalendarHusshPeople;
 };
 
 type Loaded = LoadedInvitations;
 type Sheet =
-  | { kind: "detail" | "original" | "overlaps" | "withdraw"; event: CalendarInvitation }
-  /** Screenshot 10 (`Offer another time`) -> Screenshot 11 (`Change time`) centered modal flow. */
-  | { kind: "offer"; event: CalendarInvitation; opening: InvitationOpening; initialMode?: "offer" | "change" }
-  /** Proposing a new time. `again` is what the owner had chosen when they came back from reviewing the email. */
+  | { kind: "detail" | "overlaps" | "withdraw"; event: CalendarInvitation }
+  /** Offering another time. `again` is the time it opens on: the card's suggestion, or what the owner had chosen. */
   | { kind: "suggest"; event: CalendarInvitation; again?: Proposed }
   | { kind: "accept"; event: CalendarInvitation; clashes: InvitationClash[]; unchecked: boolean; review?: CalendarAttendanceReview }
   | { kind: "decline"; event: CalendarInvitation; reason: string }
@@ -85,7 +86,7 @@ const FINAL = ["accepted", "declined", "tentative"];
 const invitationCheckFlights = new Map<string, Promise<InvitationCheck>>();
 
 export function CalendarInvitationsBoard(props: Props) {
-  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
+  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting, knownPeople } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
@@ -186,8 +187,12 @@ export function CalendarInvitationsBoard(props: Props) {
   }, [resourceKey, data, offers, checks, email, dayViews, window_.startAt, window_.endAt]);
 
   const emailOf = data?.account_email || accountEmail;
-  // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
-  const people = useMemo(() => calendarEventPeople(new Map(), data?.people, userId), [data?.people, userId]);
+  // Only real HUSSH profile photos; anyone without one gets their initials, never an invented face.
+  // The hub matches guests to HUSSH profiles for a shared account. A private agent's guest list is
+  // never sent to the hub, so its faces come from the owner's own Connections, matched on this device.
+  const people = useMemo(() => calendarEventPeople(knownPeople ?? new Map(), data?.people, userId,
+    { privateAgent: data?.custody === "private" }), [data?.custody, data?.people, knownPeople, userId]);
+  const photoOf = (address: string | null | undefined) => (address && people.get(address.trim().toLowerCase())?.photoUrl) || null;
   // Check visible invitations that still need a reply, a few at a time, against every connected calendar.
   // Deduplicates concurrent decision checks per invitation+window and aborts cleanly on unmount/window change.
   useEffect(() => {
@@ -303,8 +308,8 @@ export function CalendarInvitationsBoard(props: Props) {
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,
-    accountId, expectedAccountEmail: emailOf, getIdToken: () => tokenGetter.current(),
-  }), [data, zone, window_, accountId, emailOf]);
+    accountId, expectedAccountEmail: emailOf, getIdToken: () => tokenGetter.current(), ownerName: props.ownerName,
+  }), [data, zone, window_, accountId, emailOf, props.ownerName]);
 
   const run = async (work: () => Promise<void>) => {
     if (flight.current) return;
@@ -366,13 +371,13 @@ export function CalendarInvitationsBoard(props: Props) {
       if (mailCannotSend(failure)) {
         if (opening) {
           const span = intervalOf(event.start, event.end);
-          const body = proposalMessage({
+          const body = signedBody(proposalMessage({
             first: organizerFirstName(event.organizer),
             title: event.title,
             requested: span ? `${dayLabel(span.start, zone)}, ${compactRange(span, zone)}` : "",
             proposed: `${dayLabel(Date.parse(opening.start_at), zone)}, ${compactRange({ start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) }, zone)}`,
             note: reason === offerReason(event.title) ? "" : reason,
-          });
+          }), props.ownerName);
           setNotice(MAIL_UNAVAILABLE_FOR_PROPOSAL);
           setSheet({
             kind: "draft",
@@ -435,11 +440,9 @@ export function CalendarInvitationsBoard(props: Props) {
     if (view === "failed") return "failed";
     return availabilityFor(view, { start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) });
   };
-  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} today={today} organizerPhoto={people.get(row.event.organizer?.email?.trim().toLowerCase() || "")?.photoUrl} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
-    onSchedule={onSchedule} onDetail={() => setSheet({ kind: "detail", event: row.event })} onOriginal={() => setSheet({ kind: "original", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
-    onOffer={() => setSheet({ kind: "suggest", event: row.event })}
-    onOpenOfferDialog={opening => setSheet({ kind: "offer", event: row.event, opening, initialMode: "offer" })}
-    onPropose={opening => void draft(row.event, offerReason(row.event.title), opening)}
+  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} organizerPhoto={photoOf(row.event.organizer?.email)} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
+    onSchedule={onSchedule} onDetail={() => setSheet({ kind: "detail", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
+    onOffer={opening => setSheet({ kind: "suggest", event: row.event, ...(opening ? { again: { opening } } : {}) })}
     onOpenDecline={() => setSheet({ kind: "decline", event: row.event, reason: "" })}
     onDeclineSend={reason => void decline(row.event, reason)} onDeclineByEmail={reason => setSheet({ kind: "decline", event: row.event, reason })} onAccept={() => void accept(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;
   const group = (title: string, items: typeof rows, extra?: React.ReactNode) => items.length ? <section className={styles.group} aria-label={title}>
@@ -460,6 +463,7 @@ export function CalendarInvitationsBoard(props: Props) {
           : event.conflicts.map(clash => ({ title: clash.title, start: clash.start, end: clash.end }));
         const suggestedOpening = active?.check?.openings?.[0];
         return <InvitationDetailDialog
+          photoFor={photoOf}
           event={event}
           zone={zone}
           accountEmail={emailOf}
@@ -469,11 +473,10 @@ export function CalendarInvitationsBoard(props: Props) {
           onAccept={() => void accept(event)}
           onDeclineNo={() => setSheet({ kind: "decline", event, reason: "" })}
           onMaybe={() => void maybe(event)}
-          onOfferTime={canOffer ? () => setSheet(suggestedOpening ? { kind: "offer", event, opening: suggestedOpening, initialMode: "offer" } : { kind: "suggest", event }) : undefined}
+          onOfferTime={canOffer ? () => setSheet({ kind: "suggest", event, ...(suggestedOpening ? { again: { opening: suggestedOpening } } : {}) }) : undefined}
           onClose={close}
         />;
       }
-      case "original": return <OriginalSheet event={event} zone={zone} accountEmail={emailOf} clashes={event.response_status === "needsAction" ? event.conflicts.map(clash => ({ title: clash.title, start: clash.start, end: clash.end })) : []} onClose={close} />;
       case "overlaps": return <OverlapSheet title={event.title} when={when} clashes={active?.check?.clashes ?? []} zone={zone} onClose={close} />;
       case "accept": return <AcceptSheet clashes={sheet.clashes} unchecked={sheet.unchecked} zone={zone} busy={working} onConfirm={() => void accept(event, { review: sheet.review })} onClose={close} />;
       case "decline": return <DeclineInvitationDialog title={event.title} organizer={name} accountEmail={emailOf} initial={sheet.reason} busy={working} notice={notice}
@@ -481,35 +484,17 @@ export function CalendarInvitationsBoard(props: Props) {
       case "mail_connector": return <CalendarConnectorRequiredDialog open connector="mail" secondaryLabel="Decline on Calendar only" secondaryBusy={working}
         onSecondaryAction={() => void decline(event, sheet.reason)} onClose={close} />;
       case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={sheet.mailFallback ? MAIL_UNAVAILABLE_FOR_PROPOSAL : notice} mailBlocked={Boolean(sheet.mailFallback) || notice === MAIL_UNAVAILABLE_FOR_PROPOSAL} onSend={body => { if (!sheet.mailFallback && notice !== MAIL_UNAVAILABLE_FOR_PROPOSAL) void send(event, sheet.plan, body); }}
-        onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "offer", event, opening: sheet.plan.opening, initialMode: "change" } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
-      case "offer": {
-        const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
-        const openingDay = civilDate(Date.parse(sheet.opening.start_at), zone);
-        const cachedView = dayViews[`${invitationKey(event.calendar_id, event.id!)}:${openingDay}`];
-        return <CalendarOfferTimeFlow
-          event={event}
-          initialOpening={sheet.opening}
-          initialMode={sheet.initialMode ?? "offer"}
-          initialDayView={cachedView && cachedView !== "failed" ? cachedView : null}
-          ownerEvents={props.ownerEvents}
-          zone={zone}
-          now={now}
-          busy={working}
-          notice={notice}
-          loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })}
-          onReviewDraft={chosen => void draft(event, offerReason(event.title), chosen)}
-          onClose={close}
-        />;
-      }
+        onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event, again: { opening: sheet.plan.opening } } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
       case "suggest": {
         // The day is read for the date the owner picks: suggested times and the owner's accounts across every
         // connected calendar, and the other people on the invitation as free/busy only. The original request
         // being free (or busy) does not decide whether there is anything to propose.
         const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
         return <ProposeTimeSheet event={event} organizer={name} zone={zone} today={today} now={now} initial={sheet.again}
+          photoFor={(key, label) => photoOf(key === "you" ? emailOf : invitationGuestAddress(event, label))}
           loadOpenings={async day => readInvitationOpenings({ ...(await read()), date: day })} loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })}
-          onReconnect={reconnect} busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL}
-          onSend={({ opening, message }) => void draft(event, message || offerReason(event.title), opening)} onClose={close} />;
+          onReconnect={reconnect} onAddAccount={props.onAddAccount} revision={props.connectionRevision} busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL}
+          onSend={({ opening }) => void draft(event, offerReason(event.title), opening)} onClose={close} />;
       }
       case "withdraw": return active?.hold ? <WithdrawSheet organizerFirst={first} label={`${event.title} · ${dayLabel(Date.parse(active.hold.startAt), zone)} · ${compactRange({ start: Date.parse(active.hold.startAt), end: Date.parse(active.hold.endAt) }, zone)}`} busy={working} onWithdraw={() => void withdraw(event, active.hold!)} onClose={close} /> : null;
     }
@@ -548,7 +533,7 @@ export function CalendarInvitationsBoard(props: Props) {
       const parts = invitationDateParts(row.event, zone), name = organizerName(row.event.organizer), span = intervalOf(row.event.start, row.event.end);
       const label = row.event.response_status === "needsAction" ? (row.status === "waiting" ? "Waiting" : undefined) : row.event.response_status === "accepted" ? "Accepted" : row.event.response_status === "declined" ? "Declined" : "Maybe";
       return { key: `invitation:${row.key}`, label: row.event.title, detail: [span ? `${dayLabel(span.start, zone)} · ${compactRange(span, zone)}` : null, `From ${name}`].filter(Boolean).join("\n"),
-        ...(label ? { trailing: label } : {}), calendarEvent: { ...parts, organizer: name, muted: row.event.response_status === "declined" }, enabled: !working, web: true, run: () => setSheet({ kind: "original", event: row.event }) };
+        ...(label ? { trailing: label } : {}), calendarEvent: { ...parts, organizer: name, muted: row.event.response_status === "declined" }, enabled: !working, web: true, run: () => setSheet({ kind: "detail", event: row.event }) };
     });
     if (data.unreadable_calendars.length) sections.push({ key: "invitation-coverage", rows: [{ key: "coverage", label: "Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked." }] });
     const add = (key: string, title: string, items: typeof rows) => { if (items.length) sections.push({ key, title, layout: "cards", rows: nativeRows(items) }); };

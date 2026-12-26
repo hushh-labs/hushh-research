@@ -1,3 +1,4 @@
+import type { NextAction } from "./follow-up-suggestions";
 import type { MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
 import { isBareAffirmativeReviewReply, isBareNegativeReviewReply } from "./mcp-review-typed-reply";
 import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from "./main-chat-location";
@@ -256,6 +257,40 @@ export function sanitizeHistoricalLocationText(text: string): string {
   return cleaned;
 }
 
+const NON_RESUMABLE_HISTORY_LOCATION_ACTIONS = new Set([
+  "stop",
+  "pause_updates",
+  "sos_stop",
+  "sos_test",
+  "emergency_share",
+  "check_in",
+  "nearby_check_in",
+  "checkout_nearby",
+  "view_self",
+  "sharing_history",
+  "forget_location_history",
+  "set_geofence",
+  "manage_geofences",
+  "block_location_peer",
+  "refer_location_share",
+  "stop_viewing",
+]);
+
+/**
+ * Whether a restored historical Location proposal may re-open as an active
+ * review card after reload. An action that ran by itself never comes back, or
+ * it would run again. A review still waiting for a tap does. A new end time
+ * (`set_duration`) carries `autoExecute` either way: the card asks unless
+ * every share ends sooner.
+ */
+export function isResumableWaitingLocationProposal(
+  proposal: { action?: string; autoExecute?: boolean } | null | undefined,
+): boolean {
+  if (!proposal?.action) return false;
+  if (proposal.autoExecute === true && proposal.action !== "set_duration") return false;
+  return !NON_RESUMABLE_HISTORY_LOCATION_ACTIONS.has(proposal.action);
+}
+
 export type LiveLocationMessageLike = {
   id: string;
   role?: string;
@@ -269,7 +304,7 @@ export type LiveLocationMessageLike = {
   locationComposerProposal?: boolean;
   locationReplyFor?: string;
   nativeSurfaces?: ReadonlyMap<string, unknown>;
-  followUps?: readonly string[];
+  followUps?: readonly NextAction[];
   structuredExperiences?: readonly unknown[];
   structuredExperience?: unknown;
   receiptPrivate?: unknown;
@@ -684,7 +719,7 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   if (first.action === "view") return `${audience} already ${names.length === 1 ? "shares" : "share"} their location with you.`;
   const action = managementVerbs[first.action];
   if (action) {
-    const end = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+    const end = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
     const terms = first.action === "stop" || first.action === "decline" ? "" :
       first.durationMode === "until_stopped" ? " until you stop" : end ? ` until ${end}` : term;
     return `${action[completed ? 1 : 0]} ${audience}${terms}${completed || !includeDecision ? "." : decisionPrompt}`;
@@ -707,8 +742,8 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
     first.shareMode === "task_bound" && first.taskLabel
       ? ` for ${first.taskLabel}`
       : "";
-  const scheduledStart = first.startsAt ? new Date(first.startsAt).toLocaleString() : "";
-  const fixedEnd = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+  const scheduledStart = first.startsAt ? formatLocationClockTime(first.startsAt) : "";
+  const fixedEnd = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
   const clockEnd = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
   const effectiveTerm =
     scheduledStart && fixedEnd
@@ -742,4 +777,64 @@ export function locationReviewText(plans: readonly MainLocationPlan[], targets: 
     ? `Tap ${confirmButton} to confirm, or Cancel.`
     : "Confirm below, or Cancel.";
   return terms.every(Boolean) ? [...terms, decisionLine].join("\n") : "";
+}
+
+export type LocationAudienceName = { name: string; circle: boolean };
+
+export const locationAudienceNames = (proposal: MainLocationProposal): LocationAudienceName[] => [
+  ...(proposal.people ?? []).map(name => ({ name, circle: false })),
+  ...(proposal.circles ?? []).map(name => ({ name, circle: true })),
+];
+
+export const sameLocationAudienceName = (left: LocationAudienceName, right: LocationAudienceName) =>
+  left.circle === right.circle && (left.circle
+    ? circleName(canonicalName(left.name)) === circleName(canonicalName(right.name))
+    : canonicalName(left.name) === canonicalName(right.name));
+
+export const namesLocationAudience = (proposal: MainLocationProposal, name: LocationAudienceName) =>
+  locationAudienceNames(proposal).some((item) => sameLocationAudienceName(item, name));
+
+/**
+ * Normalize compound Location proposal queues containing both a share
+ * (`share_live`/`share_private`) and a reciprocal `ask` regardless of order
+ * (for example `[ask, nearby_check_in, share_live]`). Places share primary,
+ * pairs `ask` directly behind it, and preserves any remaining clauses in order.
+ * A time said once covers both halves: `ask` takes the share's, and the share
+ * takes the request's only when both are for the same people. The share still
+ * shows that time for review and starts only from the owner's tap.
+ */
+export function normalizeCompoundLocationProposals(
+  queue: readonly MainLocationProposal[],
+): MainLocationProposal[] {
+  if (queue.length < 2) return [...queue];
+  const shareIdx = queue.findIndex(
+    (item) => item.action === "share_live" || item.action === "share_private",
+  );
+  const askIdx = queue.findIndex((item) => item.action === "ask");
+  if (shareIdx === -1 || askIdx === -1) return [...queue];
+  const share = queue[shareIdx]!;
+  const rawAsk = queue[askIdx]!;
+  const shouldInheritDuration =
+    rawAsk.durationHours == null &&
+    !rawAsk.durationMode &&
+    !rawAsk.endsAt &&
+    typeof share.durationHours === "number" &&
+    Number.isFinite(share.durationHours) &&
+    share.durationHours > 0;
+  const normalizedAsk: MainLocationProposal = shouldInheritDuration
+    ? { ...rawAsk, durationHours: share.durationHours }
+    : rawAsk;
+  const shareHasNoTime = share.durationHours == null && !share.durationMode && !share.shareMode &&
+    !share.startsAt && !share.endsAt;
+  const requested = locationAudienceNames(rawAsk);
+  const shared = locationAudienceNames(share);
+  const samePeople = !requested.length || (requested.length === shared.length &&
+    requested.every((name) => namesLocationAudience(share, name)) &&
+    shared.every((name) => namesLocationAudience(rawAsk, name)));
+  const normalizedShare: MainLocationProposal =
+    shareHasNoTime && samePeople && typeof rawAsk.durationHours === "number" && rawAsk.durationHours > 0
+      ? { ...share, durationHours: rawAsk.durationHours }
+      : share;
+  const rest = queue.filter((_, idx) => idx !== shareIdx && idx !== askIdx);
+  return [normalizedShare, normalizedAsk, ...rest];
 }

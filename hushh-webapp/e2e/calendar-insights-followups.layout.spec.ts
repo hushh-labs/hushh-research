@@ -41,33 +41,39 @@ for (const scheme of ["light", "dark"] as const) {
       await shot("followups");
       await sheet.getByRole("button", { name: "Close", exact: true }).click();
 
-      // The meeting a request came from: Decision, Next step and the three actions.
+      // View request opens that one request: where it came from, when it is due and what to do.
       await view.click();
+      const request = page.getByRole("dialog", { name: "Send Manish the final test results" });
+      await expect(request.getByText("From Weekly review · 13 Oct")).toBeVisible();
+      await expect(request.getByText("Send by 14 Oct")).toBeVisible();
+      await expect(request.getByRole("button", { name: "Draft mail" })).toBeVisible();
+      await expect(request.getByRole("button", { name: "Mark done" })).toBeVisible();
+      await expect(request.getByRole("button", { name: "Create task" })).toHaveCount(0);
+      expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
+      await shot("request");
+
+      // The meeting it came from: who was there and what is on file, with nothing to edit.
+      await request.getByRole("button", { name: "View meeting notes" }).click();
       const detail = page.getByRole("dialog", { name: "Weekly review" });
-      await expect(detail.getByText("Decision", { exact: true })).toBeVisible();
-      await expect(detail.getByText("Launch moves to Friday after the test results.")).toBeVisible();
-      await expect(detail.getByText("Next step").first()).toBeVisible();
-      await expect(detail.getByRole("button", { name: "Draft mail" }).first()).toBeVisible();
-      await expect(detail.getByRole("button", { name: "Create task" })).toBeVisible();
-      await expect(detail.getByText("Summary", { exact: true })).toBeVisible();
-      const label = (await detail.getByText("Decision", { exact: true }).evaluate(node => getComputedStyle(node).color));
-      expect(label).toMatch(scheme === "light" ? /^rgb\(91, 33, 182\)$/ : /^rgb\(196, 181, 253\)$/);
+      await expect(detail.getByRole("heading", { name: "2 guests" })).toBeVisible();
+      await expect(detail.getByText("Manish Rao")).toBeVisible();
+      await expect(detail.getByRole("heading", { name: "Notes and recording" })).toBeVisible();
+      for (const gone of ["Decision", "Next step", "Summary"]) await expect(detail.getByText(gone, { exact: true })).toHaveCount(0);
+      await expect(detail.getByRole("button", { name: /Create task|Add outcome/ })).toHaveCount(0);
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
       await shot("meeting");
-      await detail.getByRole("button", { name: "Create task" }).click();
-      await expect(page.getByTestId("calendar-action")).toHaveText("track:calendar_followup_customer-update");
       await detail.getByRole("button", { name: "Close", exact: true }).click();
 
       // The meeting card carries the open count. Notes lists each occurrence.
       await expect(page.getByRole("button", { name: /^Weekly review, / }).getByText("2 actions open")).toBeVisible();
       await page.getByRole("button", { name: /^Notes, / }).click();
       const notes = page.getByRole("dialog", { name: "Notes" });
-      await expect(notes.getByRole("button", { name: /^Weekly review · 13 Oct 2026/ })).toBeVisible();
+      await expect(notes.getByRole("listitem").filter({ hasText: "Weekly review" })).toContainText("13 Oct");
       await shot("notes");
       await notes.getByRole("button", { name: "Close", exact: true }).click();
 
       // This week counts the step closed this week.
-      await page.getByRole("button", { name: "This week", exact: true }).click();
+      await page.getByRole("button", { name: /min saved$/ }).click();
       const week = page.getByRole("dialog", { name: "This week" });
       await expect(week.getByText("Book the launch review room")).toBeVisible();
       await shot("week");

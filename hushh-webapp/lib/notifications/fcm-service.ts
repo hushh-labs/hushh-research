@@ -243,6 +243,15 @@ export function directMessageNotificationTapTarget(
 }
 
 const VALID_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_OPAQUE_ITEM_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function safeOpaqueItemId(value: unknown): string | null {
+  const cleaned = String(value || "").trim();
+  if (!cleaned || cleaned.includes("..") || !SAFE_OPAQUE_ITEM_ID_RE.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
 
 const PROACTIVE_SUBAGENT_ROUTES: Record<string, string> = {
   one: ROUTES.HOME,
@@ -252,7 +261,7 @@ const PROACTIVE_SUBAGENT_ROUTES: Record<string, string> = {
   finance: "/one/finance",
   location: "/one/location",
   files: "/one/files",
-  memory: "/one/profile/world-model",
+  memory: "/one/pkm",
   wallet: "/one/wallet",
   consent: "/one/consent",
   career: "/one/career",
@@ -271,13 +280,36 @@ export function omnichannelSubagentTapTarget(
   if (type === "calendar.meeting_prep_15m") return "/one/calendar";
   if (type === "location.checkin_expired") return "/one/location?action=ratings";
   if (type === "wallet_card_request" || type === "wallet_card_shared" || type === "wallet_card_revoked") {
-    return "/one/wallet";
+    const reqId = safeOpaqueItemId(data?.request_id);
+    return reqId ? `/one/wallet?requestId=${encodeURIComponent(reqId)}` : "/one/wallet";
   }
   if (type === "kai_analysis_completed" || type === "portfolio_import_ready") {
     return "/one/finance";
   }
-  if (type === "world_model_ready") return "/one/profile/world-model";
-  if (type === "advisor_review_updated") return "/one/connect";
+  if (type === "world_model_ready") {
+    const draftId = safeOpaqueItemId(data?.draft_id);
+    return draftId
+      ? `/one/profile/world-model?draft_id=${encodeURIComponent(draftId)}`
+      : "/one/profile/world-model";
+  }
+  if (type === "advisor_review_updated") {
+    const reviewId = safeOpaqueItemId(data?.advisor_review_id);
+    return reviewId
+      ? `/one/connect?advisorReviewId=${encodeURIComponent(reviewId)}`
+      : "/one/connect";
+  }
+  if (type === "answer_request_payment_ready") {
+    const reqId = safeOpaqueItemId(data?.request_id);
+    return reqId
+      ? `${ROUTES.ONE_FEED}?answerPaymentRequestId=${encodeURIComponent(reqId)}`
+      : ROUTES.ONE_FEED;
+  }
+  if (type === "answer_delivered") {
+    const reqId = safeOpaqueItemId(data?.request_id);
+    return reqId
+      ? `${ROUTES.ONE_FEED}?answerRequestId=${encodeURIComponent(reqId)}`
+      : ROUTES.ONE_FEED;
+  }
   if (type === "career_resume_ready") return "/one/career";
   if (type === "referral_joined" || type === "referral_milestone_reached") return "/one/referrals";
   if (
@@ -305,7 +337,9 @@ export function omnichannelSubagentTapTarget(
   }
   if (type.startsWith("habit.") || type.startsWith("winback.") || type.startsWith("checkpoint.")) {
     const subagent = String(data?.subagent_key || "").trim().toLowerCase();
-    return PROACTIVE_SUBAGENT_ROUTES[subagent] ?? ROUTES.HOME;
+    return Object.prototype.hasOwnProperty.call(PROACTIVE_SUBAGENT_ROUTES, subagent)
+      ? (PROACTIVE_SUBAGENT_ROUTES[subagent] ?? ROUTES.HOME)
+      : ROUTES.HOME;
   }
   return null;
 }

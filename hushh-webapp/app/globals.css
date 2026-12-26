@@ -9047,59 +9047,43 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     0 0 0 3px color-mix(in oklab, var(--app-accent) 18%, transparent) !important;
 }
 
-/* Copy / like / dislike on a settled answer. With a fine pointer on a wide
-   screen they sit beside the bubble, vertically centred, and appear on hover
-   or keyboard focus (as in the reference); touch screens keep the always-on
-   row under the answer. Exactly one of the two copies is ever displayed. */
-[data-one-chat-surface] .one-chat-hover-actions {
+/* Fine-pointer screens reveal Reply and the three-dot menu beside each block on
+   hover or focus, in place of the row under the message. Touch keeps that row:
+   a long press adds a sheet, but a screen reader needs a visible control, and
+   Report on Android lives only in the row. */
+[data-one-chat-surface] .one-chat-hover-actions,
+.one-muse-block-actions {
   display: none;
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-  [data-one-chat-surface] .one-chat-hover-actions {
+  .one-muse-block-actions {
     display: flex;
-    position: absolute;
-    top: calc(100% + 2px);
-    left: 0;
-    z-index: 10;
-    margin-left: 0;
-    width: max-content;
+    align-items: center;
+    gap: 0.125rem;
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
   }
 
-  [data-one-chat-surface] .one-chat-hover-actions-user {
-    left: auto;
-    right: 0;
-  }
-
-  [data-one-chat-surface] [data-message-role="assistant"]:hover .one-chat-hover-actions,
-  [data-one-chat-surface] [data-message-role="user"]:hover .one-chat-hover-actions,
-  [data-one-chat-surface] [data-message-role="user"]:focus-within .one-chat-hover-actions,
-  [data-one-chat-surface] .one-chat-hover-actions:focus-within {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"],
-  [data-one-chat-surface] [data-agent-user-actions="inline"][data-hover-twin="true"] {
+  [data-one-chat-surface] [data-muse-block-actions="true"] {
     display: none;
   }
 
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"] {
-    opacity: 0;
-    transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-  }
-
-  [data-one-chat-surface] [data-message-role="assistant"]:hover [data-agent-response-actions="inline"][data-below-cards="true"],
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"]:focus-within {
+  .one-muse-message-row:hover > .one-muse-block-actions,
+  .one-muse-message-row:focus-within > .one-muse-block-actions {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 
+.one-muse-bubble ul li::marker {
+  color: var(--app-accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  [data-one-chat-surface] .one-chat-hover-actions {
+  [data-one-chat-surface] .one-chat-hover-actions,
+  .one-muse-block-actions {
     transition: none;
   }
 }
@@ -13152,19 +13136,56 @@ html.native-android [data-agent-settled-row="true"] {
   --top-veil-surface: var(--one-chat-canvas, var(--app-layout-surface));
 }
 
-/* Centered One portrait: once scrolled, the identity pill lifts into the bar
- * row, so the chrome ends at the compacted pill's bottom. The pill's
- * transform-free layout box (--one-header-pill-top/-height) is measured by
- * publishOneHeaderPillGeometry; the lift and scale are the same tokens the
- * compaction transform uses. Unmeasured, it falls back to the bar row. */
+/* During an idle snap the identity animates its transform. Interpolate the
+ * veil's progress on the same spring, keeping scroll frames instantaneous. */
+@property --one-header-compact {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.agent-chat-header[data-one-centered-header="true"]:has(> [data-one-header-settling="true"]) {
+  transition: --one-header-compact var(--morphy-spring-route-pop-duration) var(--morphy-spring-route-pop-ease);
+}
+
+/* publishOneHeaderPillGeometry measures the untransformed box. Mirror the
+ * top-origin translation and scale, falling back to the safe bar before measurement. */
 [data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"]::before {
   --top-veil-chrome-bottom: max(
     calc(var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)),
     calc(
-      var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) +
-        var(--one-header-pill-height, 0px) * var(--one-header-pill-compact-scale, 1)
+      var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) * var(--one-header-compact, 0) +
+        var(--one-header-pill-height, 0px) * (1 - (1 - var(--one-header-pill-compact-scale, 1)) * var(--one-header-compact, 0))
     )
   );
+  /* The pill floats over the reading column, so a line passing behind it would show on
+   * both sides with its middle covered. The canvas holds to the pill's bottom, then
+   * dissolves over a shorter feather. The neutral dim is the shared one. */
+  --top-veil-feather: 44px;
+  --top-veil-matte-color: var(--top-veil-surface);
+  background:
+    linear-gradient(
+      to bottom,
+      var(--top-veil-matte-color) 0% var(--top-veil-chrome-bottom),
+      color-mix(in srgb, var(--top-veil-matte-color) 72%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.2),
+      color-mix(in srgb, var(--top-veil-matte-color) 44%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.42),
+      color-mix(in srgb, var(--top-veil-matte-color) 18%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.66),
+      color-mix(in srgb, var(--top-veil-matte-color) 5%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.86),
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.77)) 14%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.5)) 28%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.27)) 44%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.11)) 60%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.03)) 76%,
+      rgb(0 0 0 / 0) 100%
+    );
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {

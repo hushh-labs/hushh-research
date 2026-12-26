@@ -3,7 +3,7 @@
  * column per person on the right. It lives inside the invitation sheet frame, so it uses that frame's
  * --iv-* tokens (light and dark) and adds none of its own colours. The left panel is short enough to need
  * no scrolling above 768px: the event in one line, the suggestions, the date and times, one line about
- * availability, one optional note. One column on a phone, in reading order: that, then the day.
+ * availability and who is free. One column on a phone, in reading order: that, then the day.
  */
 .proposal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem 1.5rem; min-width: 0; }
 .top, .dayArea { display: grid; gap: .75rem; min-width: 0; align-content: start; }
@@ -18,10 +18,21 @@
 .suggested { display: grid; gap: .4rem; min-width: 0; }
 .suggested > span { color: var(--iv-muted); font-size: var(--one-type-caption-size); font-weight: 600; letter-spacing: .01em; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
-.chip { min-height: 40px; padding: 0 .7rem; border: 1px solid var(--iv-line); border-radius: 999px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: var(--one-type-heading-size); font-variant-numeric: tabular-nums; cursor: pointer; }
+.chip { display: grid; justify-items: start; align-content: center; gap: 1px; min-height: 44px; padding: .3rem .8rem; border: 1px solid var(--iv-line); border-radius: 12px; text-align: start; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: var(--one-type-heading-size); font-variant-numeric: tabular-nums; cursor: pointer; }
 .chip[aria-pressed="true"] { border-color: var(--iv-action); background: var(--iv-tint); color: var(--iv-link); font-weight: 600; }
 .chip:disabled { opacity: .5; cursor: default; }
-@media (max-width: 767px), (pointer: coarse) { .chip { min-height: 44px; } }
+.chip small { color: var(--iv-muted); font-size: var(--one-type-caption-size); line-height: 16px; font-weight: 500; }
+.chip small[data-fit] { color: var(--iv-free-ink); }
+
+/* Who is free at the chosen time. */
+.who { display: grid; gap: .1rem; margin: 0; padding: 0; list-style: none; }
+.who li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .6rem; min-height: 36px; }
+.whoAvatar { width: 28px; height: 28px; }
+.whoName { overflow: hidden; font-size: var(--one-type-label-size); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.whoState { color: var(--iv-muted); font-size: var(--one-type-caption-size); font-weight: 600; }
+.whoState[data-state="free"] { color: var(--iv-free-ink); }
+.whoState[data-state="busy"] { color: var(--iv-request-ink); }
+.review { width: 100%; }
 
 /* The date, then the start and end: one block, so the length of the invitation reads as one thing. */
 .when { display: grid; gap: .4rem; min-width: 0; }
@@ -41,7 +52,6 @@
 .problems button { min-height: 44px; padding: 0 .85rem; border: 1px solid var(--iv-request-rule); border-radius: 9px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-weight: 600; cursor: pointer; }
 .problems button:disabled { opacity: .5; cursor: default; }
 
-.note { width: 100%; }
 .copy { display: grid; gap: .5rem; justify-items: start; min-width: 0; }
 .copy textarea { width: 100%; resize: vertical; }
 
@@ -80,13 +90,5 @@
 
 .loading { padding: .8rem 1rem; color: var(--iv-muted); font-size: var(--one-type-body-size); }
 
-/* Calendars that could not be drawn are one pill, not a column each. */
-.hiddenPill { min-height: 32px; padding: 0 .65rem; border: 1px solid var(--iv-line); border-radius: 999px; background: var(--iv-wash); color: var(--iv-muted); font: inherit; font-size: var(--one-type-action-size); font-weight: 600; cursor: pointer; }
-.hiddenPill[aria-expanded="true"] { border-color: var(--iv-link); color: var(--iv-link); }
-@media (pointer: coarse) { .hiddenPill { min-height: 44px; } }
-.hiddenPill:focus-visible { outline: 2px solid var(--iv-link); outline-offset: 2px; }
-.workspaceHint { margin: 0; padding: .45rem .8rem; border-bottom: 1px solid var(--iv-line); color: var(--iv-muted); font-size: var(--one-type-caption-size); line-height: 1.4; }
-.hiddenList { display: grid; gap: .35rem; margin: 0; padding: .55rem .8rem; list-style: none; border-bottom: 1px solid var(--iv-line); background: var(--iv-wash); font-size: var(--one-type-caption-size); line-height: 1.35; }
-.hiddenList li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem .75rem; min-width: 0; }
-.hiddenList strong { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-.hiddenList span { color: var(--iv-muted); }
+.workspaceHint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; padding: .55rem .8rem; border: 1px solid var(--iv-line); border-radius: 10px; background: var(--iv-wash); color: var(--iv-muted); font-size: var(--one-type-caption-size); line-height: 1.4; }
+.workspaceHint button { min-height: 44px; padding: 0 .85rem; border: 1px solid var(--iv-line); border-radius: 9px; background: var(--iv-paper); color: var(--iv-link); font: inherit; font-weight: 600; cursor: pointer; }

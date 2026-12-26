@@ -255,11 +255,17 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          # Check out the trusted UAT policy after fetching the PR merge and both
+          # parents. Keep evaluating the exact submitted head, including fork PRs.
+          if [[ "$PR_BASE_REF" == uat ]]; then
+            git switch --detach "$PR_BASE_SHA"
+          fi
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
             --head-ref "$PR_HEAD_REF" \
@@ -1233,6 +1239,7 @@ jobs:
         if: *compute_planning
         continue-on-error: true
         env:
+          CI_COMPUTE_TELEMETRY_FILE: ${{ runner.temp }}/cloudbuild-telemetry.json
           CI_COMPUTE_BACKEND: ${{ vars.CI_COMPUTE_BACKEND }}
           CI_COMPUTE_AUTH_OUTCOME: ${{ steps.compute-sdk.outcome }}
           CI_COMPUTE_EXACT_SOURCE: ${{ inputs.uat_candidate_sha }}${{ inputs.production_recovery_sha }}
@@ -1246,6 +1253,15 @@ jobs:
             exit 0
           fi
           python3 scripts/ci/ci_compute_backend.py plan
+      - name: Upload Cloud Build admission fallback
+        if: steps.compute-plan.outputs.admission_report == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: cloudbuild-admission-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cloudbuild-telemetry.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   web-core-check:
     name: "Web Core (Next.js)"
@@ -2445,12 +2461,22 @@ jobs:
       - name: Run Linux lanes on Cloud Build
         id: lanes
         env:
+          CI_COMPUTE_TELEMETRY_FILE: ${{ runner.temp }}/cloudbuild-telemetry.json
           CI_COMPUTE_MODE: ${{ needs['preflight-gate'].outputs.compute }}
           CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci/ci_compute_backend.py run --mode "$CI_COMPUTE_MODE"
       - name: Cancel this run's Cloud Build lanes
         if: cancelled()
         run: python3 scripts/ci/ci_compute_backend.py cancel
+      - name: Upload Cloud Build resource telemetry
+        if: ${{ always() && !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: cloudbuild-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cloudbuild-telemetry.json
+          if-no-files-found: warn
+          retention-days: 14
 
   ci-status:
     name: ${{ github.event_name == 'merge_group' && 'Combined Result Gate' || github.event_name == 'workflow_dispatch' && 'Branch Validation Gate' || (github.event.pull_request.draft && 'Draft Safety Gate' || 'CI Status Gate') }}

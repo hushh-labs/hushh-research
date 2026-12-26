@@ -63,8 +63,8 @@
 :global([data-circle-chat-lane]) .badge { height: var(--messages-reaction-badge-size); gap: var(--messages-small-gap); font-size: var(--messages-reaction-size); line-height: 18px; }
 :global([data-circle-chat-lane]) .mine .badge { background: var(--chat-blue-tint); }
 :global([data-circle-chat-lane]) .row { gap: var(--messages-gap); }
-:global([data-circle-chat-lane]) .row:not(.own) { display: grid; grid-template-columns: var(--messages-transcript-avatar-size) minmax(0, 1fr); align-items: end; row-gap: 0; }
-:global([data-circle-chat-lane]) .avatar { display: flex; grid-column: 1; grid-row: 1; width: var(--messages-transcript-avatar-size); align-self: end; }
+:global([data-circle-chat-lane]) .row:not(.own) { display: grid; grid-template-columns: var(--messages-transcript-avatar-size) minmax(0, 1fr); align-items: start; row-gap: 0; }
+:global([data-circle-chat-lane]) .avatar { display: flex; grid-column: 1; grid-row: 1; width: var(--messages-transcript-avatar-size); align-self: start; padding-top: var(--messages-bubble-inset-block); }
 :global([data-circle-chat-lane]) .row:not(.own) .stack { display: contents; }
 :global([data-circle-chat-lane]) .row:not(.own) :is(.bubbleWrap, .pills, .reactionError) { grid-column: 2; min-width: 0; max-width: var(--messages-peer-bubble-max-width); justify-self: start; }
 :global([data-circle-chat-lane]) .row:not(.own) .bubbleWrap { grid-row: 1; }

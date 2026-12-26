@@ -31,19 +31,37 @@ steps:
       - "-c"
       - |
         set -euo pipefail
-        git clone --quiet --no-single-branch https://github.com/hushh-labs/hushh-research.git /workspace/repo
+        # The download normally takes about a minute, but a stalled one can hold this step
+        # until the whole build times out. Each try gets 4 minutes and its own empty
+        # folder, so a try can be killed outright and nothing half written reaches the
+        # next one. Three tries fit inside bootstrap_slack_minutes.
+        download() {
+          set -euo pipefail
+          git clone --quiet --no-single-branch https://github.com/hushh-labs/hushh-research.git "$$1"
+          cd "$$1"
+          if [ -n "${_PR}" ]; then
+            git fetch --quiet origin "+refs/pull/${_PR}/merge:refs/remotes/pull/${_PR}/merge" \
+              "+refs/pull/${_PR}/head:refs/remotes/pull/${_PR}/head"
+          fi
+          git cat-file -e "${_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_SHA}"
+          git cat-file -e "${_BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_BASE_SHA}"
+        }
+        export -f download
+        for attempt in 1 2 3; do
+          if timeout -s KILL 240 bash -c 'download "$$1"' download "/workspace/download-$$attempt"; then
+            mv "/workspace/download-$$attempt" /workspace/repo
+            break
+          fi
+          echo "Download attempt $$attempt of 3 did not finish" >&2
+          if [ "$$attempt" = 3 ]; then exit 1; fi
+          sleep 5
+        done
         cd /workspace/repo
-        if [ -n "${_PR}" ]; then
-          git fetch --quiet origin "+refs/pull/${_PR}/merge:refs/remotes/pull/${_PR}/merge" \
-            "+refs/pull/${_PR}/head:refs/remotes/pull/${_PR}/head"
-        fi
-        git cat-file -e "${_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_SHA}"
         git checkout --quiet --detach "${_SHA}"
         test "$$(git rev-parse HEAD)" = "${_SHA}"
-        git cat-file -e "${_BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_BASE_SHA}"
         mkdir -p /workspace/trusted
         git archive "${_BASE_SHA}" scripts/ci/cloudbuild_lane_runner.py scripts/ci/gha_workflow.py \
-          scripts/ci/cloudbuild-lane-bootstrap.sh config/ci-governance.json | tar -x -C /workspace/trusted
+          scripts/ci/cloudbuild_cache.py scripts/ci/cloudbuild-lane-bootstrap.sh config/ci-governance.json | tar -x -C /workspace/trusted
         echo "Checked out ${_SHA} with full history; lane runner from base ${_BASE_SHA}"
 
   - name: "${_LANE_IMAGE}"

@@ -56,6 +56,7 @@ import {
 import { clearGeminiRuntimeConnectionCache } from "@/lib/connections/gemini-runtime-configuration";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
+import { lockKeptEmailDrafts } from "@/lib/chat/kept-email-draft";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { HushhConsent } from "@/lib/capacitor";
@@ -270,6 +271,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
     // the latest values — never stale closure captures.
     const lockedUserId = vaultUserIdRef.current;
     if (lockedUserId) MessagesDraftService.lock(lockedUserId);
+    lockKeptEmailDrafts();
     const lockedOwnerToken = storedVaultOwnerTokenRef.current;
     sessionEpochRef.current += 1;
     advanceVaultSessionEpoch();

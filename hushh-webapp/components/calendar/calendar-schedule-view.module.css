@@ -226,8 +226,10 @@
 .durations { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-bottom: .85rem; border-bottom: 1px solid var(--s-line); color: var(--s-muted); font-size: var(--one-type-body-size); }
 .durations > span { display: inline-flex; align-items: center; gap: .4rem; }
 .durations svg { width: 1rem; height: 1rem; }
-.durationSwitch { display: inline-flex; gap: .35rem; }
-.durationSwitch button { min-height: 44px; min-width: 4.2rem; padding: 0 .7rem; border: 1px solid var(--s-line); border-radius: 9px; background: var(--s-paper); color: var(--s-ink); font-size: var(--one-type-action-size); font-weight: 600; }
+/* All six lengths stay on screen: one row when there is room, two rows of three on a phone. */
+.durationSwitch { display: grid; grid-template-columns: repeat(6, minmax(0, 4.2rem)); gap: .35rem; }
+@media (max-width: 620px) { .durationSwitch { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.durationSwitch button { min-height: 44px; min-width: 0; padding: 0 .5rem; border: 1px solid var(--s-line); border-radius: 9px; background: var(--s-paper); color: var(--s-ink); font-size: var(--one-type-action-size); font-weight: 600; }
 .durationSwitch button[aria-pressed="true"] { border-color: var(--s-selected); background: var(--s-selected); color: var(--s-on-selected); }
 .slotGroup h3 { --foundation-title2-size: var(--one-type-heading-size); --foundation-title2-line: 20px; --foundation-title2-weight: 650; --foundation-title2-tracking: 0; --foundation-title3-size: var(--one-type-heading-size); --foundation-title3-line: 20px; --foundation-title3-weight: 650; --foundation-title3-tracking: 0; --foundation-headline-size: var(--one-type-heading-size); --foundation-headline-line: 20px; --foundation-headline-weight: 650; --foundation-headline-tracking: 0; margin: 1rem 0 .5rem; color: var(--s-ink); font-family: var(--font-app-body), Inter, sans-serif; }
 .slotGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; }
@@ -238,7 +240,7 @@
 .busy summary { min-height: 44px; display: flex; align-items: center; color: var(--s-link); font-size: var(--one-type-heading-size); font-weight: 650; cursor: pointer; }
 .busy ul { margin: 0; padding: 0; list-style: none; }
 .busy li button { display: flex; justify-content: space-between; gap: .75rem; width: 100%; min-height: 44px; padding: .4rem 0; border: 0; border-bottom: 1px solid var(--s-line); background: transparent; color: var(--s-ink); text-align: start; font-size: var(--one-type-label-size); }
-.busy li small { display: block; color: var(--s-muted); }
+.busy li small { display: block; color: var(--s-muted); font-size: var(--one-type-caption-size); }
 
 /* Loading, empty and error states */
 .state { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .85rem; padding: 1rem 1.15rem; border: 1px solid var(--s-line); border-radius: 15px; background: var(--s-paper); color: var(--s-muted); font-size: var(--one-type-body-size); }
@@ -274,9 +276,6 @@
 .addMeeting:disabled { opacity: .5; }
 :global(.dark) .addMeeting { background: #2f8ff0; }
 .rowAction { color: var(--s-ink); background: var(--s-wash); border: 1px solid var(--s-line); }
-.clashNotice { display: flex; align-items: center; justify-content: space-between; gap: .85rem; margin: .35rem 0; padding: .75rem; background: var(--s-brief-surface); border: 1px solid var(--s-brief-line); border-radius: 16px; }
-.clashNotice strong { color: var(--s-link); }
-.clashNotice p { margin: .12rem 0 0; }
 .card .cardMain { display: grid; grid-template-columns: minmax(4.75rem, 6rem) minmax(0, 1fr); padding: .85rem .9rem .4rem; }
 .meetingTime { display: flex; flex-direction: column; gap: .2rem; border-inline-end: 3px solid var(--s-selected); }
 .meetingTime small, .guestCount { color: var(--s-muted); }
@@ -329,3 +328,7 @@
 .request > span:last-child { flex: none; padding: 6px 16px; border-radius: 9px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
 .request:first-of-type > span:last-child { background: #0964c3; color: white; }
 .request:hover { background: var(--ins-soft); }
+
+.clashCount { font-size: 12px; line-height: 18px; font-weight: 600; opacity: .72; }
+.clashCards { display: grid; gap: 10px; padding: 12px; }
+.freeBelow { scroll-margin-bottom: calc(var(--app-bottom-inset, 0px) + 96px); }

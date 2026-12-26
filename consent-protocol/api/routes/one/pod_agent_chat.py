@@ -60,6 +60,7 @@ from hushh_mcp.one_adk.conversation_search import (
     InvalidSearchCursor,
     search_conversations,
 )
+from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES, admit_mail_choices
 from hushh_mcp.one_adk.encrypted_session_service import ConversationTitleConflict, title_revision
 from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
 from hushh_mcp.one_adk.finance_chat_cards import STATE_PORTFOLIO_SWITCH_ENABLED
@@ -311,6 +312,8 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         # This pod accepts `pendingEmailDraft` in forwardedProps so open mail
         # draft cards can be revised across native and AG-UI follow-up turns.
         "pendingEmailDraftVersion": 1,
+        # This pod accepts `mailChoices`, so a brief leaves out what the owner put away.
+        "mailChoicesVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
         # already-shipped Production App Store / TestFlight binaries (v1) so pod
         # upgrades never break existing clients. Newer additive versions live in
@@ -487,6 +490,7 @@ def _trusted_turn_state(
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
         STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
+        STATE_MAIL_CHOICES: admit_mail_choices(forwarded),
         STATE_WAITING_CARD: admit_waiting_card(forwarded),
     }
     return state, options

@@ -375,7 +375,8 @@ async def test_explicit_calendar_read_preserves_window_operation_and_projection(
     if operation == "events":
         kwargs.update(query="board review", limit=7)
     if operation == "openings":
-        kwargs.update(duration_minutes=45, limit=2)
+        # Only "as soon as possible" asks the hub for its first openings as they come.
+        kwargs.update(duration_minutes=45, limit=2, as_soon_as_possible=True)
     result = await call(ctx, **kwargs)
     assert result["status"] == "ok" and result["operation"] == operation
     assert result["range_start"] == kwargs["start_at"] and result["range_end"] == kwargs["end_at"]
@@ -401,6 +402,41 @@ async def test_explicit_calendar_read_preserves_window_operation_and_projection(
         assert chosen.await_args.kwargs["max_results"] == 7
 
 
+@pytest.mark.asyncio
+async def test_a_hosted_pod_makes_the_same_choice_of_times_from_what_is_busy(monkeypatch):
+    """An older hub only knows the first openings, so the pod asks what is busy instead."""
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.agents.calendar import tools
+
+    asked = AsyncMock(
+        return_value={
+            "status": "ok",
+            "state": {
+                "operation": "availability",
+                "busy": [{"start": "2030-10-01T17:00:00Z", "end": "2030-10-01T17:30:00Z"}],
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.calendar_reads_via_door", lambda: True
+    )
+    monkeypatch.setattr(pod_side, "serve_specialist_via_data_door", asked)
+    result = await tools.calendar_free_slots(
+        _Ctx({tools._STATE_USER_ID: "synthetic-owner", tools._STATE_TIMEZONE: "UTC"}),
+        start_at="2030-10-01T17:00:00Z",
+        end_at="2030-10-01T21:00:00Z",
+    )
+
+    assert asked.await_args.kwargs["calendar_read"]["operation"] == "availability"
+    assert [one["local_window"] for one in result["openings"]] == [
+        "5:30 PM - 6:00 PM UTC",
+        "6:30 PM - 7:00 PM UTC",
+        "7:30 PM - 8:00 PM UTC",
+    ]
+    assert "busy" not in result and "requested_start_free" not in result
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -420,4 +456,106 @@ def test_calendar_options_reject_unbounded_or_ambient_authority(change):
     with pytest.raises(ValidationError):
         door.CalendarReadOptions.model_validate(
             {"start_at": "2026-10-01T09:00:00Z", "end_at": "2026-10-02T09:00:00Z", **change}
+        )
+
+
+@pytest.mark.asyncio
+async def test_day_brief_door_filters_private_facts_before_egress_and_preserves_offer(monkeypatch):
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.agents.calendar import tools
+    from hushh_mcp.services import google_calendar_service, pod_hub_client
+
+    def event(uid, **more):
+        return {
+            "id": "private-id",
+            "ical_uid": uid,
+            "title": "Interview",
+            "start": {"dateTime": "2026-12-25T16:00:00Z"},
+            "end": {"dateTime": "2026-12-25T17:00:00Z"},
+            "description": "private-description",
+            "attendees": [{"email": "private@example.test"}],
+            **more,
+        }
+
+    def service(events, truncated):
+        return SimpleNamespace(
+            list_events=AsyncMock(return_value={"events": events, "truncated": truncated})
+        )
+
+    primary = service(
+        [event("private-shared"), event("private-free", transparency="transparent")], False
+    )
+    secondary = service(
+        [
+            event("private-shared"),
+            event("private-other"),
+            event("private-lost", self_response_status="declined"),
+        ],
+        True,
+    )
+    inventory = [
+        {"account_id": k, "status": "connected", "account_email": "private@example.test"}
+        for k in ("default", "private-other")
+    ]
+    monkeypatch.setattr(tools, "_read_accounts", AsyncMock(return_value=inventory))
+    monkeypatch.setattr(tools, "_calendar_service", lambda *a, **kw: secondary)
+    monkeypatch.setattr(google_calendar_service, "get_google_calendar_service", lambda: primary)
+    emitted = []
+
+    class Client:
+        def read_specialist(self, name, scope_token, *, calendar_read):
+            assert scope_token == "synthetic-scope"
+            assert calendar_read["all_accounts"] is True
+            state = asyncio.run(
+                door.run_pod_data_door_read(
+                    name,
+                    owner_id="synthetic-owner",
+                    calendar_read=door.CalendarReadOptions.model_validate(calendar_read),
+                )
+            )
+            emitted.append(state)
+            return state
+
+    monkeypatch.setattr(pod_hub_client, "PodHubClient", Client)
+    monkeypatch.setattr("hushh_mcp.runtime_settings.pod_mode", lambda: True)
+    offers = {tools.STATE_EVENT_OFFER: {"previous": 1}, tools.STATE_EVENTS_PAGE: "preserve"}
+    ctx = _Ctx(
+        {
+            tools._STATE_USER_ID: "synthetic-owner",
+            pod_side.STATE_DATA_DOOR_GRANTS: {"calendar": "synthetic-scope"},
+            **offers,
+        }
+    )
+    result = await tools.day_events(ctx, "2026-12-25T08:00:00Z", "2026-12-27T00:00:00Z")
+    assert result["status"] == "ok" and result["source"] == "data_door"
+    assert len(result["events"]) == 2 and result["complete"] is False
+    assert result["accounts"] == [{"status": "checked"}, {"status": "partial"}]
+    assert "private" not in json.dumps(emitted)
+    assert all(ctx.state[key] == value for key, value in offers.items())
+    for provider in (primary, secondary):
+        assert provider.list_events.await_args.kwargs["user_id"] == "synthetic-owner"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"query": "private"},
+        {"event_limit": 101},
+        {"operation": "availability"},
+        {"end_at": "2026-12-29T00:00:00Z"},
+        {"account_id": "outside"},
+    ],
+)
+def test_all_accounts_door_is_bounded_to_the_owner_day_brief(overrides):
+    with pytest.raises(ValueError):
+        door.CalendarReadOptions.model_validate(
+            {
+                "all_accounts": True,
+                "start_at": "2026-12-25T00:00:00Z",
+                "end_at": "2026-12-27T00:00:00Z",
+                **overrides,
+            }
         )

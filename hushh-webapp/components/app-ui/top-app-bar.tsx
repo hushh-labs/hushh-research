@@ -366,6 +366,7 @@ function TopShellBreadcrumbTrail({
   items: TopShellBreadcrumbItem[];
 }) {
   if (!items.length) return null;
+  const hasParent = items.length > 1;
   return (
     <nav
       aria-label="Breadcrumb"
@@ -374,15 +375,14 @@ function TopShellBreadcrumbTrail({
     >
       {items.map((item, index) => {
         const isLast = index === items.length - 1;
-        const isLocationRoot = item.label === "Location";
         return (
           <span
             key={`${item.label}-${index}`}
             className={cn(
               "flex items-center gap-1",
-              isLast || isLocationRoot
-                ? "shrink-0 whitespace-nowrap"
-                : "min-w-0 shrink",
+              isLast && hasParent
+                ? "min-w-0 flex-1"
+                : "shrink-0 whitespace-nowrap",
             )}
           >
             {index > 0 ? (
@@ -394,12 +394,7 @@ function TopShellBreadcrumbTrail({
             {item.href && !isLast ? (
               <button
                 type="button"
-                className={cn(
-                  "text-[color:var(--app-secondary-label)] transition-colors hover:text-current",
-                  isLocationRoot
-                    ? "shrink-0 whitespace-nowrap"
-                    : "min-w-0 max-w-[9rem] shrink truncate",
-                )}
+                className="max-w-[9rem] shrink-0 truncate whitespace-nowrap text-[color:var(--app-secondary-label)] transition-colors hover:text-current"
                 onClick={() =>
                   requestInternalAppNavigation({
                     href: item.href!,
@@ -415,10 +410,10 @@ function TopShellBreadcrumbTrail({
               <span
                 className={cn(
                   isLast
-                    ? "min-w-0 shrink-0 font-semibold text-current"
-                    : isLocationRoot
-                      ? "shrink-0 whitespace-nowrap text-[color:var(--app-secondary-label)]"
-                      : "min-w-0 shrink truncate text-[color:var(--app-secondary-label)]",
+                    ? hasParent
+                      ? "min-w-0 truncate font-semibold text-current"
+                      : "min-w-0 shrink-0 font-semibold text-current"
+                    : "max-w-[9rem] shrink-0 truncate whitespace-nowrap text-[color:var(--app-secondary-label)]",
                 )}
                 aria-current={isLast ? "page" : undefined}
               >

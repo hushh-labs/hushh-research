@@ -5,7 +5,8 @@ address, cookie, referrer or device detail of the owner goes with it. The sender
 a picture was fetched, because its address can be unique to one email.
 
 The addresses come from an untrusted email, so only the public internet can be reached, each redirect
-is checked again, and only real pictures come back. Nothing is kept or logged.
+is checked again, and only real pictures come back. No picture or full address is kept or logged. A
+hosted agent goes out through its egress proxy, whose audit records the site's name.
 """
 
 from __future__ import annotations

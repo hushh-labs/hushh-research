@@ -132,6 +132,8 @@ const ACCEPTED_DEVICE_FILES = [
   ".html",
 ].join(",");
 
+const untrackedOperation = (operation: Promise<void>) => operation;
+
 export function AgentAttachmentLeadingControls({
   disabled,
   vaultUnlocked,
@@ -145,6 +147,7 @@ export function AgentAttachmentLeadingControls({
   wikiOnly = false,
   popoverAlign = "end",
   onOpenChatTasks,
+  trackOperation = untrackedOperation,
   onSelectLocalFiles,
   onSelectOneFile,
   onRequireVault,
@@ -161,6 +164,8 @@ export function AgentAttachmentLeadingControls({
   wikiOnly?: boolean;
   popoverAlign?: "start" | "center" | "end";
   onOpenChatTasks?: () => void;
+  // Native pickers can close the menu before the selected file is staged.
+  trackOperation?: (operation: Promise<void>) => Promise<void>;
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
   onRequireVault?: () => void;
@@ -642,13 +647,13 @@ export function AgentAttachmentLeadingControls({
     }
     switch (nativeAttachRequest.kind) {
       case "camera":
-        void triggerCamera();
+        void trackOperation(triggerCamera());
         break;
       case "photos":
-        void triggerPhotos();
+        void trackOperation(triggerPhotos());
         break;
       case "files":
-        void triggerDeviceFiles();
+        void trackOperation(triggerDeviceFiles());
         break;
       case "one-files":
         if (!ensureUnlocked()) return;
@@ -667,6 +672,7 @@ export function AgentAttachmentLeadingControls({
     ensureUnlocked,
     loadOneFilesEntries,
     nativeAttachRequest,
+    trackOperation,
     triggerCamera,
     triggerDeviceFiles,
     triggerPhotos,
@@ -824,7 +830,7 @@ export function AgentAttachmentLeadingControls({
               type="button"
               data-testid={`attach-wiki-core-${docId}`}
               disabled={atLimit || wikiAttachingId !== null}
-              onClick={() => void attachCoreWikiFile(docId)}
+              onClick={() => void trackOperation(attachCoreWikiFile(docId))}
               className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
@@ -872,7 +878,7 @@ export function AgentAttachmentLeadingControls({
                 type="button"
                 data-testid={`attach-wiki-page-${page.pageId}`}
                 disabled={atLimit || wikiAttachingId !== null}
-                onClick={() => void attachWikiPage(page)}
+                onClick={() => void trackOperation(attachWikiPage(page))}
                 className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-foreground/[0.055] text-foreground dark:bg-white/[0.08]">
@@ -1004,7 +1010,7 @@ export function AgentAttachmentLeadingControls({
           title="Camera"
           subtitle="Capture a document, whiteboard, or photo"
           disabled={atLimit}
-          onClick={() => void triggerCamera()}
+          onClick={() => void trackOperation(triggerCamera())}
         />
       ) : null}
       {showNativePhotosSource ? (
@@ -1014,7 +1020,7 @@ export function AgentAttachmentLeadingControls({
           title="Photos"
           subtitle="Choose images from your library"
           disabled={atLimit}
-          onClick={() => void triggerPhotos()}
+          onClick={() => void trackOperation(triggerPhotos())}
         />
       ) : null}
       <AttachSourceRow
@@ -1027,7 +1033,7 @@ export function AgentAttachmentLeadingControls({
             : "Images, PDF, audio, CSV, Excel, Markdown, code, or ZIP"
         }
         disabled={atLimit}
-        onClick={() => void triggerDeviceFiles()}
+        onClick={() => void trackOperation(triggerDeviceFiles())}
       />
       <AttachSourceRow
         testId="attach-source-one-files"

@@ -48,7 +48,7 @@ import {
   StatusPill,
   TaskFlowHeader,
 } from "@hushh/morphy/ui/surface-primitives";
-import { stopSosShares } from "@/lib/one-location/command-sos";
+import { stopSosOnServer } from "@/lib/one-location/command-sos";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
@@ -56,10 +56,13 @@ import { OneLocationStateResource } from "@/lib/one-location/one-location-state-
 import { OneLocationService } from "@/lib/one-location/service";
 import {
   clearSosIncident,
+  extractStoppedSosGrantIds,
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
+  removeSosIncidentGrants,
   saveSosIncident,
+  settleSosStop,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 import {
@@ -225,19 +228,41 @@ export function SaveMySoul() {
   const [tapDelivery, setTapDelivery] = useState<TapDelivery | null>(null);
   const [voiceSos, setVoiceSos] = useState<VoiceSos | null>(null);
   const mountedRef = useRef(true);
+  const ownerRef = useRef(userId);
+  const loadSeqRef = useRef(0);
+  const accountGenerationRef = useRef(0);
+  if (ownerRef.current !== userId) {
+    ownerRef.current = userId;
+    loadSeqRef.current += 1;
+    accountGenerationRef.current += 1;
+  }
   const armedGrantIdsRef = useRef<string[]>([]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      loadSeqRef.current += 1;
+      accountGenerationRef.current += 1;
     };
   }, []);
 
-  // The device record is owner-scoped: re-read it when the signed-in user
-  // becomes known (or changes) so another account's alert is never shown.
+  const accountMountedRef = useRef(false);
   useEffect(() => {
     setIncident(loadSosIncident(userId));
+    if (!accountMountedRef.current) {
+      accountMountedRef.current = true;
+      return;
+    }
+    const cached = userId ? OneLocationStateResource.readPresentation(userId) : null;
+    setState(cached);
+    setStateLoadedAt(null);
+    setStatus(cached ? "ready" : "idle");
+    setError(null);
+    setNote("");
+    setBusy(null);
+    setTapDelivery(null);
+    setVoiceSos(null);
   }, [userId]);
 
   const pendingTrigger = useVoiceSessionSelector((session) =>
@@ -265,21 +290,27 @@ export function SaveMySoul() {
 
   const load = useCallback(
     async (options?: { invalidate?: boolean }) => {
-      if (!userId || !vaultOwnerToken) return null;
-      if (options?.invalidate) OneLocationStateResource.invalidate(userId);
+      const owner = userId;
+      if (!owner || !vaultOwnerToken) return null;
+      const loadSeq = ++loadSeqRef.current;
+      if (options?.invalidate) OneLocationStateResource.invalidate(owner);
       setStatus((current) => (current === "ready" ? "ready" : "loading"));
+      const isCurrentLoad = () =>
+        mountedRef.current &&
+        ownerRef.current === owner &&
+        loadSeqRef.current === loadSeq;
       try {
-        const next = await OneLocationStateResource.load(userId, () =>
+        const next = await OneLocationStateResource.load(owner, () =>
           OneLocationService.getState(vaultOwnerToken),
         );
-        if (!mountedRef.current) return next;
+        if (!isCurrentLoad()) return null;
         setState(next);
         setStateLoadedAt(Date.now());
         setError(null);
         setStatus("ready");
         return next;
       } catch (caught) {
-        if (!mountedRef.current) return null;
+        if (!isCurrentLoad()) return null;
         setError(
           caught instanceof Error && caught.message
             ? caught.message
@@ -355,21 +386,11 @@ export function SaveMySoul() {
         if (sameArming) return;
         armedGrantIdsRef.current = grantIds;
         if (grantIds.length) {
-          // The app-wide publisher bridge persists the same record on any
-          // route; the ids decide whether this is the same arming, so the
-          // first `startedAt` is kept.
-          const stored = userId ? loadSosIncident(userId) : null;
-          const next: SosIncident =
-            stored &&
-            stored.grantIds.length === grantIds.length &&
-            grantIds.every((id) => stored.grantIds.includes(id))
-              ? stored
-              : {
-                  grantIds,
-                  startedAt: new Date().toISOString(),
-                  ...(userId ? { ownerUserId: userId } : {}),
-                };
-          saveSosIncident(next);
+          const next = saveSosIncident({
+            grantIds,
+            startedAt: new Date().toISOString(),
+            ...(userId ? { ownerUserId: userId } : {}),
+          });
           setIncident(next);
         }
         setVoiceSos({
@@ -397,11 +418,21 @@ export function SaveMySoul() {
         void load({ invalidate: true });
         return;
       }
-      if (result.status === "sos_stopped") {
-        armedGrantIdsRef.current = [];
-        clearSosIncident();
-        setIncident(null);
-        setVoiceSos(null);
+      if (result.status === "sos_stopped" || result.status === "sos_partially_stopped") {
+        const stoppedIds = extractStoppedSosGrantIds(result);
+        if (stoppedIds.length) {
+          const next = removeSosIncidentGrants(userId, stoppedIds);
+          setIncident(next);
+          if (!next) {
+            armedGrantIdsRef.current = [];
+            setVoiceSos(null);
+          }
+        } else if (result.status === "sos_stopped") {
+          armedGrantIdsRef.current = [];
+          clearSosIncident();
+          setIncident(null);
+          setVoiceSos(null);
+        }
         void load({ invalidate: true });
         return;
       }
@@ -442,7 +473,8 @@ export function SaveMySoul() {
     sharing.os === "unavailable";
 
   const send = useCallback(async () => {
-    if (!vaultOwnerToken || !userId || busy || sosActive) return;
+    const owner = userId;
+    if (!vaultOwnerToken || !owner || busy || sosActive) return;
     if (!readyContacts.length) {
       morphyToast.error(
         contacts.length
@@ -453,14 +485,21 @@ export function SaveMySoul() {
     }
     const message =
       note.trim().slice(0, ONE_LOCATION_SHARE_NOTE_MAX_LENGTH) || null;
+    const sendGeneration = accountGenerationRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      ownerRef.current !== owner ||
+      accountGenerationRef.current !== sendGeneration;
     setBusy("send");
     setTapDelivery(null);
     const sendIntent = createSosSendIntent();
+    const isEffectCurrent = () => !isStale() && sendIntent.isCurrent();
     try {
       const point = await OneLocationService.captureCurrentPosition({
         fresh: true,
         fastNetworkFallback: true,
       }).catch(() => null);
+      if (isStale()) return;
       if (!point) {
         morphyToast.error(
           "Couldn't get your location — alert not sent. Check location permission.",
@@ -469,8 +508,9 @@ export function SaveMySoul() {
       }
       const result = await runSosPanic({
         vaultOwnerToken,
-        ownerUserId: userId,
+        ownerUserId: owner,
         sendIntent,
+        isStale,
         recipients: readyContacts,
         point,
         note: message,
@@ -484,7 +524,7 @@ export function SaveMySoul() {
             sos: true,
             vaultOwnerToken,
             encrypt: encryptLocationForRecipient,
-            store: (params) => OneLocationService.storeEnvelope({ ...params, isEffectCurrent: sendIntent.isCurrent }),
+            store: (params) => OneLocationService.storeEnvelope({ ...params, isEffectCurrent }),
           });
           const row = published.published[0];
           if (!row) {
@@ -498,18 +538,23 @@ export function SaveMySoul() {
           return row.recipientAlerted;
         },
       });
-      setIncident({ grantIds: result.grantIds, startedAt: result.startedAt });
+      if (isStale()) return;
+      setIncident({
+        grantIds: result.grantIds,
+        startedAt: result.startedAt,
+        ...(result.ownerUserId ? { ownerUserId: result.ownerUserId } : {}),
+      });
       const mail = await OneLocationService.sendSosEmails({
         vaultOwnerToken,
-        grantIds: result.grantIds,
-        isEffectCurrent: sendIntent.isCurrent,
+        grantIds: result.createdGrantIds,
+        isEffectCurrent,
         latitude: point.latitude,
         longitude: point.longitude,
         accuracyM: point.accuracyM ?? null,
         capturedAt: point.capturedAt,
         note: message,
       });
-      if (!mountedRef.current) return;
+      if (isStale()) return;
       setTapDelivery({
         outcomes: result.delivery,
         emailed: mail.emailed,
@@ -534,6 +579,7 @@ export function SaveMySoul() {
       setNote("");
       await load({ invalidate: true });
     } catch (caught) {
+      if (isStale()) return;
       if (caught instanceof SosPanicError && caught.partialIncident) {
         setIncident(caught.partialIncident);
       }
@@ -543,7 +589,7 @@ export function SaveMySoul() {
           : "Could not send the alert.",
       );
     } finally {
-      if (mountedRef.current) setBusy(null);
+      if (!isStale()) setBusy(null);
     }
   }, [
     busy,
@@ -557,50 +603,59 @@ export function SaveMySoul() {
   ]);
 
   const stop = useCallback(async () => {
-    if (!vaultOwnerToken || busy) return;
-    const grantIds = mergeSosGrantIds(
+    const owner = userId;
+    if (!vaultOwnerToken || !owner || busy) return;
+    const requestedIds = mergeSosGrantIds(
       incident,
       activeSosGrants.map((grant) => grant.id),
     );
-    if (!grantIds.length) {
-      clearSosIncident();
-      setIncident(null);
-      return;
-    }
+    const stopGeneration = accountGenerationRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      ownerRef.current !== owner ||
+      accountGenerationRef.current !== stopGeneration;
     setBusy("stop");
     try {
-      const outcome = await stopSosShares({
-        grantIds,
-        revoke: (grantId) =>
-          OneLocationService.revokeGrant({ vaultOwnerToken, grantId }),
-      });
-      if (outcome.unresolved.length === 0) {
-        clearSosIncident();
-        setIncident(null);
+      // Reads state directly: load() returns null whenever a concurrent
+      // refresh supersedes it, which would mark stopped grants unresolved.
+      const { revoked, ended, unresolved, refreshed } = await stopSosOnServer(vaultOwnerToken, requestedIds);
+      if (isStale()) return;
+
+      const next = settleSosStop(owner, ended, unresolved, incident?.startedAt);
+      setIncident(next);
+      if (unresolved.length) {
+        morphyToast.warning(
+          `${unresolved.length} ${unresolved.length === 1 ? "Save My Soul share could" : "Save My Soul shares could"} not be confirmed stopped. Try again.`,
+        );
+      } else if (next) {
+        morphyToast.success(
+          "Stopped selected Save My Soul shares. Another emergency alert is still active.",
+        );
+      } else {
         setVoiceSos(null);
         setTapDelivery(null);
-        morphyToast.success("SMS alert stopped");
-      } else {
-        const remaining: SosIncident = {
-          grantIds: outcome.unresolved,
-          startedAt: incident?.startedAt ?? new Date().toISOString(),
-          ...(userId ? { ownerUserId: userId } : {}),
-        };
-        saveSosIncident(remaining);
-        setIncident(remaining);
-        morphyToast.warning(
-          `${outcome.unresolved.length} ${outcome.unresolved.length === 1 ? "share is" : "shares are"} still live. Try again.`,
-        );
+        morphyToast.success(revoked.length ? "SMS alert stopped" : "No active SMS shares were found.");
       }
-      await load({ invalidate: true });
+      if (refreshed) {
+        loadSeqRef.current += 1;
+        OneLocationStateResource.invalidate(owner);
+        OneLocationStateResource.write(owner, refreshed);
+        setState(refreshed);
+        setStateLoadedAt(Date.now());
+        setError(null);
+        setStatus("ready");
+      } else if (!unresolved.length) {
+        await load({ invalidate: true });
+      }
     } catch (caught) {
+      if (isStale()) return;
       morphyToast.error(
         caught instanceof Error && caught.message
           ? caught.message
           : "Couldn't stop the alert.",
       );
     } finally {
-      if (mountedRef.current) setBusy(null);
+      if (!isStale()) setBusy(null);
     }
   }, [activeSosGrants, busy, incident, load, userId, vaultOwnerToken]);
 
