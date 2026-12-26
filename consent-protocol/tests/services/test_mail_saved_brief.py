@@ -195,6 +195,18 @@ def test_an_unfinished_check_never_says_nothing_needs_you():
     assert not late.complete
 
 
+def test_mail_waiting_for_the_next_read_is_said_once():
+    waiting = box(current=False)
+    waiting.picture["coverage"]["unverified"] = True
+    answer = brief([waiting])
+    assert "I haven't read mail that came in after" in answer.text
+    assert "still being checked" not in answer.text and not answer.complete
+    waiting = box()
+    waiting.picture["coverage"]["unverified"] = True
+    answer = brief([waiting])
+    assert "still being checked" in answer.text and not answer.complete
+
+
 def test_an_email_of_another_mailbox_or_owner_is_never_offered():
     answer = brief([box([card("m1", "Sign it", account="someone-else")])])
     assert answer.message_ids == [] and "#one-mail" not in answer.text

@@ -260,6 +260,8 @@ class MailboxLedger:
     # -- the first scan's window ---------------------------------------------------------------
 
     def coverage(self, *, complete: bool, unverified: bool) -> dict[str, Any]:
+        # Mail that is listed but not read yet cannot support "nothing needs you".
+        unverified = unverified or bool(self.waiting)
         return {
             "messages": len(self.threads),
             "window_days": self.window.get("history_days", self.window_days()),
