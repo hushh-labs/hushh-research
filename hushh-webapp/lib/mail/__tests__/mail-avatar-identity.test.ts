@@ -3,15 +3,25 @@ import { mailAvatarIdentity, mailReceiverIdentity } from "../mail-avatar-identit
 
 describe("Mail avatar identity", () => {
   it.each([
-    ["'[Dana Shaw]'", "dana@example.test", "DS"],
-    ['"«Dee»"', "dee@example.test", "DE"],
-    ["(!!!)", "d'angelo.smith@example.test", "DS"],
-    ["neha.personal@example.test", null, "NP"],
-    ["<dana@example.test>", null, "DA"],
+    ["'[Dana Shaw]'", "dana@example.test", "D"],
+    ['"«Dee»"', "dee@example.test", "D"],
+    ["(!!!)", "d'angelo.smith@example.test", "D"],
+    ["neha.personal@example.test", null, "N"],
+    ["<dana@example.test>", null, "D"],
+    ["Élodie <sender@example.test>", null, "É"],
+    ["शारदा", null, "शा"],
+    ["ß", null, "S"],
     ["李", "li@example.test", "李"],
     ["", null, "?"],
-  ])("cleans initials for %s", (name, email, expected) => {
+  ])("uses one initial for %s", (name, email, expected) => {
     expect(mailAvatarIdentity(name, email).initials).toBe(expected);
+  });
+
+  it("uses the local part when the display value repeats the address in another case", () => {
+    expect(mailAvatarIdentity("DANA@EXAMPLE.TEST", "dana@example.test")).toMatchObject({
+      initials: "D",
+      label: "dana · dana@example.test",
+    });
   });
 
   it("binds the colour to the normalized address across sender and mailbox identities", () => {
@@ -29,7 +39,7 @@ describe("Mail avatar identity", () => {
     const origin = { account: "two", connection: "two-grant", address: second.address };
     expect(mailReceiverIdentity(undefined, first.address, first).photoUrl).toBe(first.photoUrl);
     expect(mailReceiverIdentity(origin, first.address, second).photoUrl).toBe(second.photoUrl);
-    expect(mailReceiverIdentity(origin, first.address, first)).toMatchObject({ initials: "NP", photoUrl: null });
+    expect(mailReceiverIdentity(origin, first.address, first)).toMatchObject({ initials: "N", photoUrl: null });
     expect(mailReceiverIdentity({ ...origin, address: first.address }, first.address, first).photoUrl).toBeNull();
     expect(mailReceiverIdentity({ ...origin, address: "" }, first.address, first).photoUrl).toBeNull();
   });

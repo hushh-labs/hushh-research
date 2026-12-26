@@ -883,8 +883,11 @@ test("Shared Mail gives a sender one face on the row and in the details, beside 
   await card.getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
   const detail = page.getByTestId("attention-detail");
   const receiver = detail.getByTestId("attention-mailbox-avatar");
-  await expect(sender.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
-  await expect(receiver.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
+  const senderInitial = sender.locator('[data-person-avatar="initials"]');
+  await expect(senderInitial).toHaveText("D");
+  await expect(senderInitial).toHaveCSS("font-size", "16px");
+  await expect(senderInitial).toHaveCSS("color", await sender.evaluate(node => getComputedStyle(node).color));
+  await expect(receiver.locator('[data-person-avatar="initials"]')).toHaveText("N");
   const senderFace = await sender.innerHTML();
   const box = await receiver.boundingBox();
   const senderColour = await sender.evaluate(node => getComputedStyle(node).backgroundColor);

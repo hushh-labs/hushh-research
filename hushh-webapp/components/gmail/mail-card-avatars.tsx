@@ -5,7 +5,7 @@ import { PersonAvatar as FaceAvatar } from "@/components/app-ui/person-avatar";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import styles from "./mail-brief.module.css";
 
-type Identity = { label: string; initials: string; hue: number; seed?: string | null; photoUrl?: string | null };
+type Identity = { label: string; initials: string; hue: number; photoUrl?: string | null };
 
 function Face({ identity, testId, className = "" }: { identity: Identity; testId?: string; className?: string }) {
   return (
@@ -14,9 +14,10 @@ function Face({ identity, testId, className = "" }: { identity: Identity; testId
       data-testid={testId}
       style={{ "--mail-avatar-hue": identity.hue } as CSSProperties}
       name={identity.label}
-      seed={identity.seed}
       initials={identity.initials}
       photoUrl={identity.photoUrl}
+      fallback="initials"
+      fallbackClassName="bg-transparent text-inherit"
       decorative
     />
   );
