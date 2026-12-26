@@ -65,6 +65,15 @@ from hushh_mcp.services.calendar_directory_portraits import (
     invitation_response_with_portraits,
 )
 from hushh_mcp.services.calendar_read_runtime import read_cache_scope
+from hushh_mcp.services.calendar_rsvp_batch import (
+    InvitationBatch,
+    ReviewRefused,
+    SqlReplyLedger,
+    restore_receipts,
+)
+from hushh_mcp.services.calendar_rsvp_batch import (
+    execute as execute_batch,
+)
 from hushh_mcp.services.calendar_schedule_brief import BriefFacts
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import (
@@ -296,9 +305,14 @@ async def invitations(
 ):
     try:
         response.headers["Cache-Control"] = "private, no-store"
-        return await invitation_response_with_portraits(
-            firebase_uid, _selected_schedule(payload.account_id), payload
-        )
+        schedule = _selected_schedule(payload.account_id)
+        data = await invitation_response_with_portraits(firebase_uid, schedule, payload)
+        if payload.review_card and payload.review_chat:
+            data["receipts"] = await restore_receipts(
+                SqlReplyLedger(schedule, firebase_uid), firebase_uid, payload, data["events"]
+            )
+            await admit_hub_content(firebase_uid, "one_calendar_invitations")
+        return data
     except Exception as exc:
         raise _http(exc) from exc
 
@@ -408,6 +422,32 @@ async def attendance_review(
         ) from exc
     except Exception as exc:
         raise _http(exc) from exc
+
+
+@router.post("/attendance/rsvp/batch", dependencies=_WRITE_SIGNED_IN)
+async def attendance_rsvp_batch(
+    payload: InvitationBatch, response: Response, firebase_uid: str = Depends(hub_content_firebase)
+):
+    """Calendar replies only. The signed-in owner sees an exact choice on each row."""
+    response.headers["Cache-Control"] = "private, no-store"
+    schedule = _selected_schedule(payload.account_id)
+
+    async def current():
+        await admit_hub_content(firebase_uid, "one_calendar_rsvp_batch")
+
+    try:
+        async with asyncio.timeout(42):
+            result = await execute_batch(
+                SqlReplyLedger(schedule, firebase_uid), firebase_uid, payload, schedule, current
+            )
+            await current()
+            return result
+    except HTTPException:
+        raise
+    except ReviewRefused as exc:
+        raise HTTPException(status_code=exc.status, detail="Calendar review unavailable") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Calendar response unconfirmed") from None
 
 
 @router.post("/attendance/rsvp/review", dependencies=_WRITE_SIGNED_IN)

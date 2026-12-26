@@ -7,11 +7,13 @@ import {
   ChevronRight,
   Database,
   FileUp,
+  Lock,
+  ShieldCheck,
 } from "@/components/icons";
 import { usePathname } from "next/navigation";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { FinanceDemoPhone } from "./finance-demo-phone";
 import styles from "./finance-onboarding.module.css";
 
@@ -242,75 +244,166 @@ export function FinanceSourcePicker({
     onBack();
     return true;
   });
-  // Every source is its own button: tapping a card starts that path at once.
-  const options = [
-    {
-      id: "plaid" as const,
-      title: "Connect your Plaid account",
-      description: plaidAvailable
-        ? ""
-        : "Bank connection unavailable",
-      Icon: null,
-      disabled: !plaidAvailable,
-      start: onConnect,
-    },
+  const secondaryOptions = [
     {
       id: "statement" as const,
       title: "Upload a statement",
-      description: "PDF or CSV",
+      description: "PDF, CSV, or XLSX · No login needed",
       Icon: FileUp,
-      disabled: false,
       start: onStatement,
     },
-    {
-      id: "sample" as const,
-      title: "Try a sample",
-      description: sampleAvailable ? "Sample holdings" : "Sample unavailable",
-      Icon: Database,
-      disabled: !sampleAvailable,
-      start: onSample,
-    },
+    ...(sampleAvailable
+      ? [
+          {
+            id: "sample" as const,
+            title: "Try a sample",
+            description: "Demo holdings · Replace anytime",
+            Icon: Database,
+            start: onSample,
+          },
+        ]
+      : []),
   ];
   const Heading = embedded ? "h2" : "h1";
   return (
-    <section className={`app-type-compact ${styles.surface} ${styles.sourcePicker} ${embedded ? styles.embeddedSourcePicker : ""}`} aria-label="Add your portfolio">
+    <section
+      className={`app-type-compact ${styles.surface} ${styles.sourcePicker} ${embedded ? styles.embeddedSourcePicker : ""}`}
+      aria-label="Add your portfolio"
+    >
       <div className={styles.sourceContent}>
-        <div className={styles.importHeading}>
-          {!embedded && <p className={styles.sourceEyebrow}>Optional</p>}
-          <Heading className={styles.sourceTitle}>Add your portfolio</Heading>
-        </div>
-        <div
-          className={styles.sourceGrid}
-          role="group"
-          aria-label="Portfolio source"
-          data-testid="finance-setup-source-options"
-        >
-          {options.map(({ id, title, description, Icon, disabled, start }) => (
-            <button
-              key={id}
-              type="button"
-              className={styles.sourceCard}
-              data-source={id}
-              data-testid={`finance-source-${id}`}
-              disabled={disabled || busy}
-              onClick={() => {
-                if (!busy) start();
-              }}
-            >
-              {id === "plaid" ? <span className={styles.recommended}>Recommended</span> :
-                <span className={styles.sourceIcon} aria-hidden="true">{Icon && <Icon size={22} />}</span>}
-              <span className={styles.cardText}>
-                <span className={styles.cardTitle}>{title}</span>
-                {description ? <span className={styles.description}>{description}</span> : null}
+        <div className={styles.sourceStack}>
+          <div className={styles.importHeading}>
+            {!embedded && (
+              <span className={styles.stepPill}>
+                <span className={styles.stepDot} aria-hidden="true" />
+                Optional
               </span>
-              <ChevronRight size={18} className={styles.chevron} aria-hidden="true" />
-              {id === "plaid" ? <span className={styles.connectionArt} aria-hidden="true">
-                <span className={styles.sourceIcon}><Image src="/icons/connectors/plaid.svg" alt="" width={24} height={24} className={styles.plaidIcon} /></span>
-                <span className={styles.connectionLine} />
-                <span className={styles.oneIcon}><HushhMark className={styles.oneMark} /></span>
-              </span> : null}
-            </button>
-          ))}
+            )}
+            <Heading className={styles.sourceTitle}>Add your portfolio</Heading>
+            <p className={styles.sourceSubtitle}>
+              Track your holdings, allocation, and stock verdicts tailored to
+              your investing style.
+            </p>
+          </div>
+          <div
+            className={styles.sourceOptions}
+            role="group"
+            aria-label="Portfolio source"
+            data-testid="finance-setup-source-options"
+          >
+            {plaidAvailable ? (
+              <div
+                className={styles.primaryCard}
+                data-testid="finance-source-plaid-card"
+              >
+                <div className={styles.primaryMeta}>
+                  <span className={styles.recommended}>Recommended</span>
+                  <span className={styles.trustBadge}>
+                    <Lock size={12} aria-hidden="true" />
+                    Read-only
+                  </span>
+                </div>
+                <div className={styles.primaryLead}>
+                  <span className={styles.plaidTile} aria-hidden="true">
+                    <Image
+                      src="/icons/connectors/plaid.svg"
+                      alt=""
+                      width={22}
+                      height={22}
+                      className={styles.plaidIcon}
+                    />
+                  </span>
+                  <div className={styles.primaryCopy}>
+                    <p className={styles.primaryCardTitle}>
+                      Connect your brokerage
+                    </p>
+                    <p className={styles.description}>
+                      Connect with Plaid to import and refresh your holdings.
+                      hussh can never place trades or move funds.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="flow"
+                  className={styles.primaryCta}
+                  data-source="plaid"
+                  data-testid="finance-source-plaid"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!busy) onConnect();
+                  }}
+                >
+                  <span>Connect brokerage with Plaid</span>
+                  <ChevronRight size={17} aria-hidden="true" />
+                </Button>
+                <div className={styles.primaryTrustRow}>
+                  <span className={styles.trustItem}>
+                    <ShieldCheck size={14} aria-hidden="true" />
+                    Encrypted in your vault
+                  </span>
+                  <span className={styles.trustItem}>
+                    <Check size={14} aria-hidden="true" />
+                    Credentials never shared with hussh
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
+            {plaidAvailable ? (
+              <div className={styles.sourceDivider} aria-hidden="true">
+                <span className={styles.dividerLine} />
+                <span className={styles.dividerLabel}>
+                  Or start another way
+                </span>
+                <span className={styles.dividerLine} />
+              </div>
+            ) : null}
+
+            <div
+              className={
+                secondaryOptions.length === 1
+                  ? `${styles.secondaryGrid} ${styles.secondaryGridSingle}`
+                  : styles.secondaryGrid
+              }
+            >
+              {secondaryOptions.map(({ id, title, description, Icon, start }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={styles.secondaryCard}
+                  data-source={id}
+                  data-testid={`finance-source-${id}`}
+                  disabled={busy}
+                  onClick={() => {
+                    if (!busy) start();
+                  }}
+                >
+                  <span className={styles.sourceIcon} aria-hidden="true">
+                    <Icon size={20} />
+                  </span>
+                  <span className={styles.cardText}>
+                    <span className={styles.secondaryTitleRow}>
+                      <span className={styles.cardTitle}>{title}</span>
+                      <ChevronRight
+                        size={16}
+                        className={styles.secondaryChevron}
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span className={styles.description}>{description}</span>
+                  </span>
+                  <MaterialRipple
+                    variant="none"
+                    effect="glass"
+                    disableHover
+                    disabled={busy}
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
       {(error || busy || onSkip) && (
@@ -322,14 +415,22 @@ export function FinanceSourcePicker({
             </p>
           )}
           {onSkip && (
-            <button
-              type="button"
-              className="ui-text-row-description min-h-11 px-4 text-muted-foreground"
-              onClick={onSkip}
-              disabled={busy}
-            >
-              Skip for now
-            </button>
+            <>
+              <Button
+                type="button"
+                variant="plain"
+                size="action"
+                className={styles.skipButton}
+                onClick={onSkip}
+                disabled={busy}
+              >
+                Skip for now
+              </Button>
+              <p className={styles.skipHint}>
+                You can still browse markets and stocks, and add a portfolio any
+                time.
+              </p>
+            </>
           )}
         </div>
       )}

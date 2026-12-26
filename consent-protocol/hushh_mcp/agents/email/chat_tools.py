@@ -3288,6 +3288,7 @@ async def open_gmail_reply_draft(
             owner_user_id=user_id,
             surface="typed_chat",
         )
+        source_id = reply_source_service.reply_source_id(source, owner_user_id=user_id)
     except GmailDeliveryError as exc:
         return {
             "status": "unavailable",
@@ -3334,6 +3335,7 @@ async def open_gmail_reply_draft(
     result_out: dict[str, Any] = {
         "status": "draft_opened",
         "source_mail_ref": sealed_ref,
+        "source_id": source_id,
         "to": source.recipient_email,
         "recipient_display": source.recipient_display,
         "subject": source.subject,

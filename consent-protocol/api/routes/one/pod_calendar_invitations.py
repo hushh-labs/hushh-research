@@ -11,7 +11,7 @@ its provider id: a caller can only act on an invitation a list read already show
 event is found again by re-reading its window and matching the digest. An invitation carries its
 title, times, the organizer's address and name, the organizer's own words (description, up to 4,000
 characters), the place, the owner's reply and the titles and times of the owner's meetings that
-overlap it. It carries no guest list, no guest address and no provider identifier.
+overlap it. It carries guest display names and reply states, never guest addresses or provider IDs.
 
 The day-view door reads one local day for proposing a new time: the owner's own busy time across every
 connected account, and the busy time of the other people on the invitation (chosen from the invitation
@@ -26,6 +26,7 @@ own answer (and its one-line reason as the response comment); it sends no email 
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -55,6 +56,15 @@ from hushh_mcp.services.calendar_read_runtime import (
     lookup_event_digest,
     remember_event_digest,
 )
+from hushh_mcp.services.calendar_rsvp_batch import (
+    InvitationBatch,
+    InvitationList,
+    InvitationWindow,
+    ReviewRefused,
+    _instant,
+    execute,
+    restore_receipts,
+)
 from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
@@ -69,38 +79,37 @@ _MAX_BODY = 4096
 # A person answering meetings, not a loop: enough for a full day of replies.
 _ACTION_LIMIT = "30/minute"
 _READ_LIMIT = "120/minute"
-_MAX_WINDOW = timedelta(days=93)
 _DEFAULT_WINDOW = timedelta(days=60)
 _MAX_CONFLICTS = 20
 
 
-def _instant(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("offset required")
-    return parsed
+async def run_invitation_batch(batch: InvitationBatch, **door: Any) -> dict[str, Any]:
+    from hushh_mcp.services.pod_memory_service import _resolve_log
 
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule(batch.account_id)
+    try:
+        async with asyncio.timeout(42):
+            held = await read_login(calendar.connections.require_current)
 
-class InvitationWindow(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+            async def current():
+                if (
+                    await _admit_act(door) != owner
+                    or (await read_login(calendar.connections.require_current)).account_subject
+                    != held.account_subject
+                ):
+                    raise _refuse(403, "POD_OWNER_CHANGED")
 
-    account_id: str = Field(default="default", pattern=_ACCOUNT)
-    time_zone: str = Field(min_length=1, max_length=128)
-    start_at: str | None = Field(default=None, max_length=64)
-    end_at: str | None = Field(default=None, max_length=64)
-
-    @model_validator(mode="after")
-    def bounded(self) -> InvitationWindow:
-        try:
-            ZoneInfo(self.time_zone)
-        except (ValueError, KeyError, OSError):
-            raise ValueError("Choose a valid time zone") from None
-        if (self.start_at is None) != (self.end_at is None):
-            raise ValueError("Give both ends of the window or neither")
-        if self.start_at and self.end_at:
-            if not timedelta(0) < _instant(self.end_at) - _instant(self.start_at) <= _MAX_WINDOW:
-                raise ValueError("Invitation window must be up to 93 days")
-        return self
+            log = await asyncio.to_thread(_resolve_log)
+            result = await execute(log, owner, batch, schedule, current)
+            await current()
+            return {"results": result["results"]}
+    except HTTPException:
+        raise
+    except ReviewRefused as exc:
+        raise _refuse(exc.status, "CALENDAR_REVIEW_UNAVAILABLE") from None
+    except Exception:
+        raise _refuse(503, "CALENDAR_RESPONSE_UNCONFIRMED") from None
 
 
 class InvitationRef(InvitationWindow):
@@ -202,24 +211,50 @@ def _bounds(window: InvitationWindow) -> tuple[str, str]:
 
 
 def _invitation(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_invitation_review import display, people, person_name
+
     shaped = _event(item, owner, account)
+    shaped["title"] = display(item.get("title")) or "Invitation"
+    guests = people(item)
+    shaped["attendees"] = guests[:250]
+    shaped["attendee_count"] = len(guests)
+    shaped["attendees_omitted"] = len(guests) > 250 or bool(item.get("attendees_omitted"))
+    for field in (
+        "next_time",
+        "review_ref",
+        "review_revision",
+        "series_available",
+        "instance_count",
+        "recurrence_summary",
+        "conflict_summary",
+        "daily_block",
+    ):
+        if field in item:
+            shaped[field] = item[field]
     raw_organizer = item.get("organizer")
     organizer: dict[str, Any] = raw_organizer if isinstance(raw_organizer, dict) else {}
     person = _person({**organizer, "response_status": None})
     shaped["organizer"] = (
         {key: person[key] for key in ("email", "display_name") if key in person} if person else None
     )
+    if organizer:
+        shaped["organizer"] = {
+            **(shaped["organizer"] or {}),
+            "display_name": person_name(organizer),
+        }
     status = item.get("response_status")
     shaped["response_status"] = status if status in _RESPONSES else "needsAction"
     shaped["can_respond"] = item.get("can_respond") is True
     description, location = item.get("description"), item.get("location")
-    shaped["description"] = description[:4000] if isinstance(description, str) else None
-    shaped["location"] = location[:500] if isinstance(location, str) else None
+    shaped["description"] = (
+        display(description, 4000, markup=True) if isinstance(description, str) else None
+    )
+    shaped["location"] = display(location, 500) if isinstance(location, str) else None
     name = item.get("conference_name")
     shaped["conference_name"] = name[:120] if isinstance(name, str) else None
     shaped["conflicts"] = [
         {
-            "title": str(conflict.get("title") or "Busy")[:200],
+            "title": display(conflict.get("title")) or "Busy",
             "start": conflict.get("start"),
             "end": conflict.get("end"),
         }
@@ -311,9 +346,19 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
         events = snapshot.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
+        receipts = []
+        if isinstance(window, InvitationList) and window.review_card and window.review_chat:
+            from hushh_mcp.services.pod_memory_service import _resolve_log
+
+            log = await asyncio.to_thread(_resolve_log)
+            if log is not None:
+                receipts = await restore_receipts(log, owner, window, events)
+            await _admit(door)
         shaped = [_invitation(item, owner, held.account_subject) for item in events]
         return {
             "events": shaped,
+            "receipts": receipts,
+            "complete": snapshot.get("complete", True),
             "account_email": snapshot.get("account_email"),
             "pending_count": sum(item["response_status"] == "needsAction" for item in shaped),
             "time_zone": window.time_zone,
@@ -896,7 +941,7 @@ async def _body(request: Request, model: type[BaseModel]) -> Any:
     raw = bytearray()
     async for chunk in request.stream():
         raw.extend(chunk)
-        if len(raw) > _MAX_BODY:
+        if len(raw) > (65536 if model is InvitationBatch else _MAX_BODY):
             raise _refuse(413, "CALENDAR_WINDOW_INVALID")
     try:
         return model.model_validate_json(raw)
@@ -938,10 +983,11 @@ def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
     router.post(path)(limiter.limit(_ACTION_LIMIT)(handler))
 
 
-_read_route("/calendar/invitations", InvitationWindow, run_invitations)
+_read_route("/calendar/invitations", InvitationList, run_invitations)
 _read_route("/calendar/invitations/decision", InvitationDecision, run_invitation_decision)
 _read_route("/calendar/invitations/day-view", InvitationDayView, run_invitation_day_view)
 _read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
+_act_route("/actions/calendar/invitation-batch", InvitationBatch, run_invitation_batch)
 _act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
 _act_route("/actions/calendar/meeting-response", MeetingReply, run_meeting_reply)
 _act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)

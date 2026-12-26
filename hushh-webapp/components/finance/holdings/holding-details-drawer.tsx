@@ -178,7 +178,12 @@ export function HoldingDetailsDrawer({
   }, [holding]);
 
   const liveHeadlineHolding = useMemo(() => {
-    if (!holding || !plainVerdict?.usingLivePrice || plainVerdict.liveMarketValue === null) {
+    if (
+      !holding ||
+      !plainVerdict?.usingLivePrice ||
+      plainVerdict.action === "UNAVAILABLE" ||
+      plainVerdict.liveMarketValue === null
+    ) {
       return null;
     }
     return {

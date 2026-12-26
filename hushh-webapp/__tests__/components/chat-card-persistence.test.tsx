@@ -1,7 +1,8 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import connectorCard from "../fixtures/connector-card-from-server.json";
+import stackedCards from "../fixtures/stacked-cards-from-server.json";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -13,6 +14,7 @@ import {
 import { clearAgentChatHistoryCache, peekAgentChatConversationMessages } from "@/lib/agent/agent-chat-history-cache";
 import { forgetChatCardLedger, isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import * as keptDraft from "@/lib/chat/kept-email-draft";
+import * as approvals from "@/lib/agent/approval-policy";
 import { setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
@@ -22,6 +24,7 @@ import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import { notifyPrivateGoogleConnectorChanged } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import * as storage from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const google = vi.hoisted(() => ({ accounts: vi.fn(), connect: vi.fn() }));
@@ -39,7 +42,7 @@ vi.mock("@/lib/services/private-google-connections", async original => ({
  */
 type Card = { id: string; tool: string; payload: unknown };
 type Step = { label: string; prompt: string; kind: string };
-type Turn = { say: string; frames?: string[]; card?: Card; steps?: Step[]; drops?: true; renews?: true; locks?: true; file?: true;
+type Turn = { say: string; frames?: string[]; card?: Card; cards?: Card[]; steps?: Step[]; drops?: true; renews?: true; locks?: true; file?: true;
   metadata?: unknown;
   /** The reply stays open after its cards until this settles, then ends as usual. */
   until?: Promise<void>;
@@ -86,6 +89,11 @@ function renewToken() {
 /** Which cards the Pod was told are answered. An older Pod refuses to be told. */
 let answered: string[] = [];
 let podKeepsAnswers = true;
+let podCapabilities: Record<string, number> = {};
+/** How the Pod answers a delete. By default it is an older one, which names nothing. */
+let deletes: (id: string) => Response | Promise<Response>;
+/** Exchanges the Pod no longer has, by their place in the script. */
+let removedTurns = new Set<number>();
 
 /** The private Pod: it answers each message with the next turn, and keeps what it answered. */
 function pod(script: Turn[]) {
@@ -95,11 +103,11 @@ function pod(script: Turn[]) {
       last_message_at: new Date().toISOString(), created_at: new Date().toISOString() }] : [],
   }));
   vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
-    if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, ...podCapabilities });
     if (/^agent-chat\/runs\/[^/]+\/stop$/.test(path)) {
       return Response.json({ stopped: true, returned: [], reason: "cancelled" });
     }
-    if (init?.method === "DELETE" && path.includes("/messages/")) return Response.json({ deleted: true });
+    if (init?.method === "DELETE" && path.includes("/messages/")) return deletes(path.split("/").at(-1)!);
     // The dropped turn is over on the server too, so there is nothing to rejoin.
     if (path.startsWith("agent-chat/runs/")) return Response.json({}, { status: 404 });
     const card = /^agent-chat\/conversations\/[^/]+\/answered-cards\/(.+)$/.exec(path)?.[1];
@@ -113,7 +121,7 @@ function pod(script: Turn[]) {
     if (turn.locks) advanceVaultSessionEpoch();
     const opening = [frame("start", { sessionId: body.threadId, turnId: crypto.randomUUID() }), ...(turn.frames ?? [])];
     const ending = turn.drops ? [] : turn.fails ? [frame("error", { code: "MODEL_UNAVAILABLE" })] : [
-      frame("message", { id: `a${asked.length}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
+      frame("message", { id: `a${asked.length - 1}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
       ...(turn.steps ? [toolFrame({ id: `steps-${asked.length}`, tool: "suggest_follow_ups",
         payload: { status: "shown", suggestions: turn.steps.map(({ label }) => label), nextActions: turn.steps } })] : []),
       ...(turn.closesEarly ? [] : [frame("done", {})]),
@@ -135,12 +143,14 @@ function pod(script: Turn[]) {
     conversation_id: conversationId,
     ...(podKeepsAnswers ? { answeredCards: answered } : {}),
     messages: asked.flatMap((_, index) => {
+      if (removedTurns.has(index)) return [];
       const turn = script[index] ?? { say: `Reply ${index + 1}` };
       const row = { conversation_id: conversationId, status: "complete" };
       return [{ ...row, id: `u${index}`, role: "user", content: `Question ${index + 1}` },
         { ...row, id: `a${index}`, role: "assistant", content: turn.say,
           // The server returns every goal draft, and any other card for the newest reply only.
-          metadata: turn.card && (turn.card.tool === "propose_goal_plan" || index === asked.length - 1)
+          metadata: turn.cards && index === asked.length - 1 ? { actionCards: turn.cards }
+            : turn.card && (turn.card.tool === "propose_goal_plan" || index === asked.length - 1)
             ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true }
               : turn.steps && index === asked.length - 1 ? { nextActions: turn.steps } : turn.metadata ?? null }];
     }),
@@ -171,13 +181,24 @@ function olderPod(turn: { say: string; card: Card; closesEarly?: true }) {
 }
 
 const quiet = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 60)));
-async function ask(text: string, reply: string | RegExp) {
+/** Types in the composer and sends it. A message card has a "Send message" button of its own. */
+async function type(text: string) {
   fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
-  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Send message" })
+    .find(button => button.dataset.testid !== "specialist-directive-confirm")!);
+}
+async function ask(text: string, reply: string | RegExp) {
+  await type(text);
   await screen.findByText(reply);
   await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
   await quiet();
 }
+const tap = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
+const deleteMessage = (say: string) => {
+  let row: HTMLElement | null = screen.getByText(say);
+  while (row && !within(row).queryAllByRole("button", { name: "Delete message" }).length) row = row.parentElement;
+  return tap(within(row!).getAllByRole("button", { name: "Delete message" })[0]!);
+};
 /** Closes the app: nothing this page kept in memory survives. */
 async function reload(view: ReturnType<typeof render>) {
   view.unmount();
@@ -196,6 +217,9 @@ beforeEach(() => {
   forgetChatCardLedger("owner");
   answered = [];
   podKeepsAnswers = true;
+  podCapabilities = {};
+  deletes = () => Response.json({ deleted: true });
+  removedTurns = new Set();
   google.accounts.mockReset().mockResolvedValue([]);
   google.connect.mockReset();
   fixture.milestone.mockClear();
@@ -378,10 +402,14 @@ describe("a card One mentions but cannot show", { timeout: 20000 }, () => {
 });
 
 describe("an email draft that a reload reopens", { timeout: 20000 }, () => {
+  /** A chat keeps each open email in its own place. Only the first holds one here. */
+  const firstPlace = (kept: () => object | null) =>
+    async ({ conversationId }: { conversationId: string }) => (conversationId.includes("/") ? null : kept()) as never;
+
   it("is the card itself, and does not come back once it is dismissed", async () => {
     let kept: object | null = { draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
       instruction: "Email Maya", options: {} };
-    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async () => kept as never);
+    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(firstPlace(() => kept));
     pod([{ say: "Review the draft on the card.", card: { id: "mail-1", tool: "mail_draft", payload: null } }]);
     const view = render(ui());
     await ask("email maya", "Review the draft on the card.");
@@ -397,10 +425,10 @@ describe("an email draft that a reload reopens", { timeout: 20000 }, () => {
     expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
   });
 
-  it("leaves a newer draft on offer when it is scheduled", async () => {
-    const read = vi.spyOn(keptDraft, "readKeptEmailDraft").mockResolvedValue({ instruction: "Email Maya",
+  it("leaves a newer draft open when it is scheduled", async () => {
+    const read = vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(firstPlace(() => ({ instruction: "Email Maya", cardId: "mail-1",
       draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
-      options: { primaryAction: "schedule", scheduledSendAt: "2099-12-05T03:30:00Z" } } as never);
+      options: { primaryAction: "schedule", scheduledSendAt: "2099-12-05T03:30:00Z" } })));
     vi.spyOn(EmailDeliveryService, "scheduleSend").mockRejectedValue(new TypeError("network"));
     const status = vi.spyOn(EmailDeliveryService, "sendStatus").mockRejectedValue(new TypeError("network"));
     const opened = { id: "mail-2", tool: "mail_draft", payload: { status: "draft_opened", gmail_send: "ready",
@@ -413,16 +441,24 @@ describe("an email draft that a reload reopens", { timeout: 20000 }, () => {
     await reload(view);
     fireEvent.click(await screen.findByTestId("one-email-draft-schedule-confirm"));
     const check = await screen.findByRole("button", { name: "Check again" });
+    // It may be scheduled already, so its exchange cannot be deleted until somebody knows.
+    await deleteMessage("Review the draft on the card.");
+    await quiet();
+    expect(screen.getByText("Review the draft on the card.")).toBeVisible();
+    expect(screen.getByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
     await ask("email sam", "Another draft is ready.");
     read.mockResolvedValue(null);
     status.mockResolvedValue({ state: "scheduled" } as never);
     fireEvent.click(check);
-    await screen.findByTestId("one-email-draft-scheduled-card");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss draft" }));
-    await waitFor(() => expect(screen.queryByTestId("one-email-draft-message")).toBeNull());
+    const scheduled = await screen.findByTestId("one-email-draft-scheduled-card");
+    expect(screen.getAllByTestId("one-email-draft-card")).toHaveLength(2);
+    fireEvent.click(within(scheduled.closest<HTMLElement>("[data-testid=one-email-draft-card]")!)
+      .getByRole("button", { name: "Dismiss draft" }));
+    await waitFor(() => expect(screen.getAllByTestId("one-email-draft-card")).toHaveLength(1));
+    expect(screen.getByTestId("one-email-draft-message")).toHaveTextContent("Newer words");
     expect(isChatCardAnswered("owner", "mail-1")).toBe(true);
     expect(isChatCardAnswered("owner", "mail-2")).toBe(false);
-    expect(screen.getByTestId("chat-card-recovery")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
   });
 });
 
@@ -1058,5 +1094,562 @@ describe("next steps under a reply", { timeout: 20000 }, () => {
     // Only the owner's typed words are read against the card.
     await ask("seri, pannunga", "Done.");
     expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeTruthy();
+  });
+});
+
+/**
+ * One reply that prepared several cards. The frames and the history rows are the server's own
+ * bytes: consent-protocol/tests/test_stacked_card_frames.py fails when they drift.
+ */
+describe("several cards in one reply", { timeout: 20000 }, () => {
+  const reply = (name: keyof typeof stackedCards): Turn => {
+    const { live, say, cards } = stackedCards[name];
+    return { say, cards: cards as Card[], frames: [live.startsWith("data:") ? `event: message\n${live}` : live] };
+  };
+  const sent = () => vi.spyOn(DirectMessagesService, "sendMessage").mockResolvedValue({} as never);
+  const cards = () => screen.queryAllByTestId("specialist-directive-card");
+  const cardFor = (name: string) => {
+    const card = cards().find(item => item.textContent?.includes(name));
+    if (!card) throw new Error(`No card for ${name}`);
+    return within(card);
+  };
+  const emails = () => screen.queryAllByTestId<HTMLInputElement>("one-email-draft-to").map(field => field.value);
+  const email = (to: string) => within(screen.getAllByTestId("one-email-draft-card").find(card =>
+    within(card).getByTestId<HTMLInputElement>("one-email-draft-to").value === to)!);
+
+  it("keeps both messages, and each button sends only its own", async () => {
+    const send = sent();
+    pod([reply("twoMessages")]);
+    render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    expect(screen.queryByText(/review one action at a time/i)).toBeNull();
+    expect(cards()).toHaveLength(2);
+    expect(cards()[0]).toHaveTextContent("Priya Nair");
+    expect(cards()[1]).toHaveTextContent("Asha Rao");
+
+    await tap(cardFor("Asha Rao").getByTestId("specialist-directive-confirm"));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientPersonRef: "pref-asha", content: "Running late" }));
+    expect(cards()[0]).toHaveTextContent("See you at 5");
+
+    await tap(cardFor("Priya Nair").getByTestId("specialist-directive-confirm"));
+    await waitFor(() => expect(cards()).toHaveLength(0));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ recipientPersonRef: "pref-priya", content: "See you at 5" }));
+    expect([...answered].sort()).toEqual(stackedCards.twoMessages.cards.map(({ id }) => id).sort());
+  });
+
+  it("keeps a connection request and a message side by side", async () => {
+    const send = sent();
+    pod([reply("connectAndMessage")]);
+    render(ui());
+    await ask("connect with Neelesh and tell Asha", stackedCards.connectAndMessage.say);
+    await screen.findByTestId("connect-person-card");
+    expect(cardFor("Asha Rao").getByTestId("specialist-directive-confirm")).toBeEnabled();
+
+    await tap(screen.getByTestId("connect-person-decline"));
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    await tap(cardFor("Asha Rao").getByTestId("specialist-directive-confirm"));
+    await waitFor(() => expect(cards()).toHaveLength(0));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("keeps both email drafts, and closing one leaves the words in the other", async () => {
+    pod([reply("twoEmails")]);
+    render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    expect(emails()).toEqual(["maya@example.test", "sam@example.test"]);
+    fireEvent.change(email("maya@example.test").getByTestId("one-email-draft-subject"), { target: { value: "Late lunch" } });
+
+    await tap(email("sam@example.test").getByRole("button", { name: "Dismiss draft" }));
+    expect(emails()).toEqual(["maya@example.test"]);
+    expect(email("maya@example.test").getByTestId("one-email-draft-subject")).toHaveValue("Late lunch");
+    expect(answered).toEqual(["call-sam"]);
+  });
+
+  it("keeps an email draft and a message in one reply", async () => {
+    podCapabilities = { pendingEmailDraftVersion: 1, severalEmailDraftsVersion: 1 };
+    const asked = pod([reply("emailAndMessage"), { say: "Tap Send on the one you mean." }]);
+    render(ui());
+    await ask("email Maya and tell Asha", stackedCards.emailAndMessage.say);
+    expect(emails()).toEqual(["maya@example.test"]);
+    expect(cardFor("Asha Rao").getByTestId("specialist-directive-confirm")).toBeVisible();
+    // "Send it" could mean either, so One hears that this email is not the only card.
+    await ask("send it", "Tap Send on the one you mean.");
+    expect(draftTold(asked[1]!)).toMatchObject({ to: "maya@example.test", besideOtherCard: true });
+  });
+
+  const ANSWER = "More than one card is waiting. Tap the button on the one you mean.";
+  const draftTold = (body: string) => JSON.parse(body).forwardedProps.pendingEmailDraft;
+
+  it("brings both messages back after a reload, waiting for their own tap", async () => {
+    const send = sent();
+    // Always allow lets a live reply send. A card from history never may.
+    pod([reply("twoMessages")]);
+    let view = render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    setAlwaysAllow("owner", "direct_messages", true);
+    view = await reload(view);
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    expect(send).not.toHaveBeenCalled();
+
+    await tap(cardFor("Priya Nair").getByTestId("specialist-directive-cancel"));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    view = await reload(view);
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    await tap(cardFor("Asha Rao").getByTestId("specialist-directive-confirm"));
+    await waitFor(() => expect(cards()).toHaveLength(0));
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      content: "Running late", clientMessageId: "00000000-0000-4000-8000-000000000004" }));
+
+    await reload(view);
+    await screen.findByText(stackedCards.twoMessages.say);
+    await quiet();
+    expect(cards()).toHaveLength(0);
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each(["yes", "cancel"])("does nothing on a typed %s that fits two cards", async (word) => {
+    const send = sent();
+    const asked = pod([reply("twoMessages")]);
+    render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    await type(word);
+    await screen.findByText(ANSWER);
+    expect(cards()).toHaveLength(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(asked).toHaveLength(1);
+    expect(answered).toEqual([]);
+  });
+
+  it("cancels only the card it is on, and never brings a circle message back ready to send", async () => {
+    const send = sent();
+    pod([reply("messageAndCircle")]);
+    const view = render(ui());
+    await ask("tell Asha and my family", stackedCards.messageAndCircle.say);
+    expect(cards()).toHaveLength(2);
+    await tap(cardFor("Asha Rao").getByTestId("specialist-directive-cancel"));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    // Sent twice it would be two posts, so it stays exactly as it was until it is tapped.
+    expect(cardFor("Family").getByTestId("specialist-directive-confirm")).toBeEnabled();
+    await screen.findByText(/Cancelled the message to Asha Rao/);
+
+    await reload(view);
+    await screen.findByRole("button", { name: "Show it again" });
+    expect(cards()).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("gives a corrected message its card's place, and leaves the other one waiting", async () => {
+    const asha = structuredClone(stackedCards.twoMessages.cards[1]!);
+    asha.id = asha.payload.id = "event-corrected";
+    Object.assign(asha.payload.payload, { body: "Ten minutes late", clientMessageId: uuid(41) });
+    pod([reply("twoMessages"), { say: "Changed it.", card: asha, frames: [frame("client_directive", asha.payload)] }]);
+    render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    await ask("make it ten minutes for Asha", "Changed it.");
+    expect(cards()).toHaveLength(2);
+    expect(cardFor("Priya Nair").getByTestId("specialist-directive-confirm")).toBeEnabled();
+    expect(screen.queryByText("Running late")).toBeNull();
+    expect(cards().some(card => card.textContent?.includes("Ten minutes late"))).toBe(true);
+  });
+
+  it("skips a tap still in line when the vault locks", async () => {
+    let finish!: () => void;
+    const send = vi.spyOn(DirectMessagesService, "sendMessage").mockImplementation(() =>
+      new Promise(resolve => { finish = () => resolve({} as never); }));
+    pod([reply("twoMessages")]);
+    render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    await tap(cardFor("Priya Nair").getByTestId("specialist-directive-confirm"));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await tap(cardFor("Asha Rao").getByTestId("specialist-directive-confirm"));
+    await act(async () => { advanceVaultSessionEpoch(); });
+    await act(async () => { finish(); });
+    await quiet();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("puts an email One moved to someone else in place of the open one, and one more beside it", async () => {
+    pod([reply("twoEmails"), reply("movedEmail"), reply("oneMoreEmail")]);
+    render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await ask("send that one to Priya instead", stackedCards.movedEmail.say);
+    expect(emails()).toEqual(["maya@example.test", "priya@example.test"]);
+    await ask("write Maya another one about dinner", stackedCards.oneMoreEmail.say);
+    expect(emails()).toEqual(["maya@example.test", "priya@example.test", "maya@example.test"]);
+  });
+
+  it("holds eight open emails, and turns the ninth away without losing one", async () => {
+    const people = Array.from({ length: 9 }, (_, index) => `person${index}@example.test`);
+    const drafts = people.map((to, index) => ({ functionResponse: { id: `call-${index}`, name: "open_gmail_email_draft",
+      response: { status: "draft_opened", gmail_send: "ready", envelope: { to, cc: "", bcc: "" },
+        draft: { to, cc: "", bcc: "", subject: "Hi", body: `Hello ${index}`, instruction: "Email everyone" } } } }));
+    pod([{ say: "Nine drafts.", frames: [frame("message", { id: "nine", author: "one", content: { role: "user", parts: drafts } })] }]);
+    render(ui());
+    await ask("email everyone", "Nine drafts.");
+    expect(emails()).toEqual(people.slice(0, 8));
+  });
+
+  it("brings both emails back after a reload with what was typed", async () => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    fireEvent.change(email("maya@example.test").getByTestId("one-email-draft-subject"), { target: { value: "Late lunch" } });
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 600)));
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test"]));
+    expect(email("maya@example.test").getByTestId("one-email-draft-subject")).toHaveValue("Late lunch");
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+  });
+
+  it.each([[1, true], [undefined, false]])("offers no email to a typed send when two are open (%s)", async (version, told) => {
+    podCapabilities = { pendingEmailDraftVersion: 1, ...(version ? { severalEmailDraftsVersion: version } : {}) };
+    const asked = pod([reply("twoEmails"), { say: "Tap Send on the one you mean." }]);
+    render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await type("yes");
+    await screen.findByText(ANSWER);
+    expect(asked).toHaveLength(1);
+    await ask("send it", "Tap Send on the one you mean.");
+    const draft = draftTold(asked[1]!);
+    if (told) expect(draft).toMatchObject({ to: "sam@example.test", others: [{ to: "maya@example.test" }] });
+    // An older agent would send the one it hears of.
+    else expect(draft).toBeUndefined();
+    expect(emails()).toHaveLength(2);
+  });
+
+  const REPLY = "u0 a0";
+  /** The Pod's receipt: every message it removed, and the turn they belonged to. */
+  const removes = (index: number) => () => {
+    removedTurns.add(index);
+    return Response.json({ deleted: true, deleted_message_ids: REPLY.split(" ").map(id => id.replace("0", String(index))),
+      deleted_invocation_ids: [`turn-${index}`] });
+  };
+  const kept = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 600)));
+  const held = () => {
+    let answer!: (response: Response) => void;
+    deletes = () => new Promise<Response>(resolve => { answer = resolve; });
+    return (response: Response) => act(async () => { answer(response); });
+  };
+  /** What this device still holds of the first email of a chat. */
+  const storedFirst = (asked: string[]) => keptDraft.readKeptEmailDraft({ ownerId: "owner", vaultKey: "a".repeat(64),
+    conversationId: JSON.parse(asked[0]!).threadId });
+  const typeIn = (to: string, subject: string) =>
+    fireEvent.change(email(to).getByTestId("one-email-draft-subject"), { target: { value: subject } });
+  const twoAndOne = async () => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    podCapabilities = { pendingEmailDraftVersion: 1, severalEmailDraftsVersion: 1 };
+    const asked = pod([reply("twoEmails"), reply("oneMoreEmail"), { say: "Nothing else is open." }]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await ask("another one for Maya", stackedCards.oneMoreEmail.say);
+    expect(emails()).toEqual(["maya@example.test", "sam@example.test", "maya@example.test"]);
+    await kept();
+    return { asked, view };
+  };
+
+  it("deletes the emails of a deleted exchange at the tap, here and in what One hears, and no others", async () => {
+    const { asked, view } = await twoAndOne();
+    const answer = held();
+    await deleteMessage(stackedCards.twoEmails.say);
+    expect(emails()).toEqual(["maya@example.test"]);
+    // The agent has not answered yet. One still hears nothing of them.
+    await ask("what is open?", "Nothing else is open.");
+    expect(asked[2]).not.toContain("sam@example.test");
+    expect(draftTold(asked[2]!)).toMatchObject({ to: "maya@example.test", body: "And dinner on Sunday?" });
+    expect(draftTold(asked[2]!).others).toBeUndefined();
+
+    expect((await storedFirst(asked))?.draft.body).toBe("Friday at one?");
+    await answer(removes(0)());
+    await kept();
+    expect(emails()).toEqual(["maya@example.test"]);
+    // Its words are off this device as well.
+    expect(await storedFirst(asked)).toBeNull();
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test"]));
+    await quiet();
+    expect(emails()).toEqual(["maya@example.test"]);
+    expect(screen.getByTestId("one-email-draft-card")).toHaveTextContent("And dinner on Sunday?");
+  });
+
+  it("puts every email back as it was typed when the agent cannot delete", async () => {
+    const { asked, view } = await twoAndOne();
+    typeIn("sam@example.test", "Typed just now");
+    const answer = held();
+    await deleteMessage(stackedCards.twoEmails.say);
+    expect(emails()).toEqual(["maya@example.test"]);
+    await answer(Response.json({ detail: "Busy" }, { status: 503 }));
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test", "maya@example.test"]));
+    expect(email("sam@example.test").getByTestId("one-email-draft-subject")).toHaveValue("Typed just now");
+    await kept();
+    // Nothing says it is being deleted any more.
+    const stored = await storedFirst(asked);
+    expect(stored?.draft.to).toBe("maya@example.test");
+    expect(stored?.leaving).toBeUndefined();
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test", "maya@example.test"]));
+    expect(email("sam@example.test").getByTestId("one-email-draft-subject")).toHaveValue("Typed just now");
+  });
+
+  it.each([[true, 0], [false, 2]])("follows the exchange when the app closes before the agent answers (%s)", async (removed, left) => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    // With a newer reply below it, only its own id says whose emails these are.
+    await ask("hello", "Reply 2");
+    await kept();
+    held();
+    await deleteMessage(stackedCards.twoEmails.say);
+    await quiet();
+    if (removed) removedTurns.add(0);
+    await reload(view);
+    await waitFor(() => expect(emails()).toHaveLength(left));
+    await quiet();
+    expect(emails()).toHaveLength(left);
+  });
+
+  it.each([
+    ["names the reply", () => removes(0)(), 0],
+    ["only noted it", () => Response.json({ deleted: true, deleted_message_ids: ["u0"], deleted_invocation_ids: [] }), 0],
+    ["says it was not theirs", () => Response.json({ deleted: true, deleted_message_ids: ["u0"], deleted_invocation_ids: ["turn-9"] }), 2],
+    ["refuses", () => Response.json({}, { status: 503 }), 2],
+  ])("deleting a saved question takes the emails of its answer with it, and the agent %s", async (_name, receipt, left) => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await kept();
+    await reload(view);
+    await waitFor(() => expect(emails()).toHaveLength(2));
+    const answer = held();
+    await deleteMessage("Question 1");
+    // Only the agent knows whose answer it is, so the emails wait off screen.
+    expect(emails()).toHaveLength(0);
+    await answer(receipt());
+    await kept();
+    expect(emails()).toHaveLength(left);
+  });
+
+  it.each([[true, 0], [false, 2]])("lets a read under way bring an email back only if its exchange stays (%s)", async (removed, left) => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    const asked = pod([reply("twoEmails")]);
+    let view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await kept();
+    const read = keptDraft.readKeptEmailDraft;
+    const late: (() => void)[] = [];
+    const reads = vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async (chat) => {
+      const found = await read(chat);
+      await new Promise<void>(resolve => { late.push(resolve); });
+      return found;
+    });
+    view = await reload(view);
+    await screen.findByText(stackedCards.twoEmails.say);
+    await waitFor(() => expect(late.length).toBeGreaterThanOrEqual(8));
+    expect(emails()).toEqual([]);
+    const answer = held();
+    await deleteMessage(stackedCards.twoEmails.say);
+    await act(async () => { late.forEach(finish => finish()); });
+    await quiet();
+    expect(emails()).toEqual([]);
+    reads.mockRestore();
+    await answer(removed ? removes(0)() : Response.json({}, { status: 503 }));
+    await waitFor(() => expect(emails()).toHaveLength(left));
+    await kept();
+    expect((await storedFirst(asked))?.leaving).toBeUndefined();
+    await reload(view);
+    await quiet();
+    expect(emails()).toHaveLength(left);
+  });
+
+  it.each([[true, 0], [false, 2]])("takes both message cards off a deleted exchange, and gives them back only if it stays (%s)", async (removed, left) => {
+    const send = sent();
+    pod([reply("twoMessages")]);
+    render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    const answer = held();
+    await deleteMessage(stackedCards.twoMessages.say);
+    expect(cards()).toHaveLength(0);
+    await answer(removed ? removes(0)() : Response.json({}, { status: 503 }));
+    await waitFor(() => expect(cards()).toHaveLength(left));
+    await quiet();
+    expect(cards()).toHaveLength(left);
+    expect(answered).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps a second email One calls another one, even to one person under one subject", async () => {
+    pod([reply("twoForMaya")]);
+    render(ui());
+    await ask("write Maya two emails", stackedCards.twoForMaya.say);
+    const [first, second] = screen.getAllByTestId("one-email-draft-card");
+    expect(first).toHaveTextContent("Friday at one?");
+    expect(second).toHaveTextContent("And dinner on Sunday?");
+  });
+
+  it("keeps two replies to one person under one subject apart, and rewrites only the email it answers", async () => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    pod([reply("twoReplies"), reply("shorterReply")]);
+    const view = render(ui());
+    await ask("answer both of Maya's emails", stackedCards.twoReplies.say);
+    const bodies = () => screen.queryAllByTestId("one-email-draft-card").map(card =>
+      ["Friday works.", "Sunday works too.", "Friday."].find(words => card.textContent?.includes(words)));
+    expect(bodies()).toEqual(["Friday works.", "Sunday works too."]);
+    await ask("make the first one shorter", stackedCards.shorterReply.say);
+    expect(bodies()).toEqual(["Sunday works too.", "Friday."]);
+    // The one it just wrote stays last, also after a reload.
+    await kept();
+    await reload(view);
+    await waitFor(() => expect(bodies()).toEqual(["Sunday works too.", "Friday."]));
+  });
+
+  it("never sends a message still in line once its exchange is deleted, and does not offer a sent one again", async () => {
+    let finish!: () => void;
+    const send = vi.spyOn(DirectMessagesService, "sendMessage").mockImplementation(() =>
+      new Promise(resolve => { finish = () => resolve({} as never); }));
+    pod([reply("twoMessages")]);
+    render(ui());
+    await ask("tell Priya and Asha", stackedCards.twoMessages.say);
+    await tap(cardFor("Priya Nair").getByTestId("specialist-directive-confirm"));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await tap(cardFor("Asha Rao").getByTestId("specialist-directive-confirm"));
+    const answer = held();
+    await deleteMessage(stackedCards.twoMessages.say);
+    await act(async () => { finish(); });
+    await quiet();
+    expect(send).toHaveBeenCalledOnce();
+    // It stays after all. Only the message that never went comes back, waiting for a new tap.
+    await answer(Response.json({}, { status: 503 }));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    await quiet();
+    expect(cards()[0]).toHaveTextContent("Asha Rao");
+    expect(cards()).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("holds the place of an email whose exchange is being deleted", async () => {
+    // On a device that cannot store them, nothing else holds their places.
+    vi.spyOn(storage, "writeEncryptedOwnerUiRecord").mockResolvedValue(false);
+    pod([reply("twoEmails"), reply("oneMoreEmail")]);
+    render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await kept();
+    const answer = held();
+    await deleteMessage(stackedCards.twoEmails.say);
+    await ask("another one for Maya", stackedCards.oneMoreEmail.say);
+    expect(emails()).toEqual(["maya@example.test"]);
+    await answer(Response.json({}, { status: 503 }));
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test", "maya@example.test"]));
+  });
+
+  it.each([[() => removes(0)(), 0], [() => Response.json({}, { status: 503 }), 1]])(
+    "takes the restored cards of a saved question's answer off, and gives them back only if it stays", async (receipt, left) => {
+      pod([reply("messageAndCircle")]);
+      const view = render(ui());
+      await ask("tell Asha and my family", stackedCards.messageAndCircle.say);
+      await reload(view);
+      // The message comes back ready. The post to a circle has to be asked for again.
+      const again = () => screen.queryAllByRole("button", { name: "Show it again" });
+      await waitFor(() => expect([cards(), again()].map(({ length }) => length)).toEqual([1, 1]));
+      const answer = held();
+      await deleteMessage("Question 1");
+      await quiet();
+      expect([cards(), again()].map(({ length }) => length)).toEqual([0, 0]);
+      await answer(receipt());
+      await waitFor(() => expect([cards(), again()].map(({ length }) => length)).toEqual([left, left]));
+      await quiet();
+      expect([cards(), again()].map(({ length }) => length)).toEqual([left, left]);
+    });
+
+  it("takes an email that failed to send off with its deleted exchange", async () => {
+    vi.spyOn(EmailDeliveryService, "prepare").mockRejectedValue(new Error("offline"));
+    pod([reply("twoEmails")]);
+    render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await tap(email("maya@example.test").getByTestId("one-email-draft-send"));
+    await screen.findByRole("button", { name: /try again|edit/i });
+    expect(emails()).toEqual(["sam@example.test"]);
+    deletes = removes(0);
+    await deleteMessage(stackedCards.twoEmails.say);
+    await quiet();
+    expect(emails()).toEqual([]);
+    expect(screen.queryByRole("button", { name: /try again|edit/i })).toBeNull();
+  });
+
+  it("shows the other card when one message card cannot be drawn", async () => {
+    pod([reply("connectAndMessage")]);
+    render(ui());
+    await ask("connect with Neelesh and tell Asha", stackedCards.connectAndMessage.say);
+    const kind = approvals.alwaysAllowCategory;
+    vi.spyOn(approvals, "alwaysAllowCategory").mockImplementation((action) => {
+      if (action === "messages.send_direct") throw new Error("unreadable");
+      return kind(action);
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // Anything that draws the chat again.
+    await ask("hello", "Reply 2");
+    expect(screen.getByTestId("structured-experience-error-fallback")).toBeVisible();
+    expect(screen.getByTestId("connect-person-card")).toBeVisible();
+    expect(screen.getByText(stackedCards.connectAndMessage.say)).toBeVisible();
+  });
+
+  it.each([7, "call-maya"])("deletes a kept email whose saved card id is %s", async (cardId) => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    const asked = pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await kept();
+    const record = { ownerId: "owner", vaultKey: "a".repeat(64), namespace: `chat-email-draft:v1:${JSON.parse(asked[0]!).threadId}` };
+    const saved = await storage.readEncryptedOwnerUiRecord<object>(record);
+    expect(await storage.writeEncryptedOwnerUiRecord({ ...record, value: { ...saved!.value, cardId } })).toBe(true);
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test"]));
+    deletes = removes(0);
+    await deleteMessage(stackedCards.twoEmails.say);
+    expect(emails()).toEqual([]);
+    await kept();
+    expect(emails()).toEqual([]);
+    expect(await storedFirst(asked)).toBeNull();
+  });
+
+  it("shows the other emails when one kept email cannot be drawn", async () => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await kept();
+    const read = keptDraft.readKeptEmailDraft;
+    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async (chat) => {
+      const found = await read(chat);
+      return found?.draft.to === "maya@example.test" ? { ...found, options: undefined as never } : found;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["sam@example.test"]));
+    expect(screen.getByTestId("structured-experience-error-fallback")).toBeVisible();
+    expect(screen.getByText(stackedCards.twoEmails.say)).toBeVisible();
+  });
+
+  it("brings emails opened in the same moment back in one order, whichever is read first", async () => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    now.mockRestore();
+    await kept();
+    const read = keptDraft.readKeptEmailDraft;
+    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async (chat) => {
+      const found = await read(chat);
+      // The first one is read last.
+      if (found?.draft.to === "maya@example.test") await new Promise(resolve => setTimeout(resolve, 80));
+      return found;
+    });
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test"]));
   });
 });

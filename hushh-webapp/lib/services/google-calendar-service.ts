@@ -132,8 +132,12 @@ export type CalendarConflictOutcome = {
   calendar_error?: string | null; email_error?: string | null; error?: string;
 };
 export type CalendarConflictResult = { results: CalendarConflictOutcome[]; complete: boolean };
-export type CalendarInvitation = CalendarEventSummary & { id: string; calendar_id: string; response_status: "needsAction" | "accepted" | "declined" | "tentative"; can_respond: boolean; conflicts: CalendarEventSummary[] };
-export type CalendarInvitationsResponse = { account_email?: string; events: CalendarInvitation[]; people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>; pending_count: number; time_zone: string; start_at: string; end_at: string; complete: boolean; unreadable_calendars: CalendarSource[] };
+export type CalendarInvitation = CalendarEventSummary & {
+  next_time?: string; recurrence_summary?: string; instance_count?: number; conflict_summary?: string;
+  review_ref?: string; review_revision?: string; series_available?: boolean; daily_block?: boolean;
+  attendees_omitted?: boolean;
+ id: string; calendar_id: string; response_status: "needsAction" | "accepted" | "declined" | "tentative"; can_respond: boolean; conflicts: CalendarEventSummary[] };
+export type CalendarInvitationsResponse = { receipts?:import("@/lib/calendar/invitation-review").Result[]; account_email?: string; events: CalendarInvitation[]; people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>; pending_count: number; time_zone: string; start_at: string; end_at: string; complete: boolean; unreadable_calendars: CalendarSource[] };
 export type CalendarInvitationAvailability = {
   /** `free` only when every connected account and calendar was read; otherwise `unknown`, never free. */
   state: "free" | "busy" | "unknown"; complete: boolean; checked_at: string;
@@ -587,9 +591,9 @@ export class GoogleCalendarService {
     return result;
   }
 
-  static async invitations(params: { firebaseIdToken: string; timeZone: string; accountId?: string; selectedCalendarId?: string; selectedEventId?: string; startAt?: string; endAt?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarInvitationsResponse> {
+  static async invitations(params: { review?: { card:string;chat:string }; firebaseIdToken: string; timeZone: string; accountId?: string; selectedCalendarId?: string; selectedEventId?: string; startAt?: string; endAt?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarInvitationsResponse> {
     if (await sessionUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError("Calendar invitation review");
-    const result = await scheduleRead<CalendarInvitationsResponse>("invitations", { time_zone: params.timeZone, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), ...(params.selectedCalendarId ? { selected_calendar_id: params.selectedCalendarId } : {}), ...(params.selectedEventId ? { selected_event_id: params.selectedEventId } : {}), ...(params.startAt ? { start_at: params.startAt } : {}), ...(params.endAt ? { end_at: params.endAt } : {}) }, params);
+    const result = await scheduleRead<CalendarInvitationsResponse>("invitations", { time_zone: params.timeZone, ...(params.review ? {review_card:params.review.card,review_chat:params.review.chat} : {}), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), ...(params.selectedCalendarId ? { selected_calendar_id: params.selectedCalendarId } : {}), ...(params.selectedEventId ? { selected_event_id: params.selectedEventId } : {}), ...(params.startAt ? { start_at: params.startAt } : {}), ...(params.endAt ? { end_at: params.endAt } : {}) }, params);
     if (!result || !Array.isArray(result.events) || !Number.isInteger(result.pending_count) || !Array.isArray(result.unreadable_calendars) || result.events.some(event => !event.id || !event.calendar_id || !["needsAction", "accepted", "declined", "tentative"].includes(event.response_status))) throw new GoogleCalendarError("Invitations could not be checked.", "calendar_invalid_response", 502);
     return result;
   }

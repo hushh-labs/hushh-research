@@ -2,7 +2,7 @@ import { useState } from "react";
 import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import { AdvisorReviewHub } from "@/components/finance/advisor/advisor-review-hub";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
-import { sharingModel } from "./finance-sharing-boundaries";
+import { readFixtureAnalysisModel } from "./finance-sharing-boundaries";
 import { AdvisorWorkspace } from "@/components/finance/advisor/advisor-workspace";
 import { AdvisorRequestFlow } from "@/components/finance/advisor/advisor-request-flow";
 import { reviewFixtureContext, reviewId } from "./advisor-review-boundaries";
@@ -33,7 +33,7 @@ export function PortfolioAnalysisFixture() {
       }}>Update sample portfolio</button>
       {open ? (
         <AdvisorReviewHub
-          model={sharingModel}
+          model={readFixtureAnalysisModel()}
           source={{ kind: "statement", snapshotId: null }}
         />
       ) : null}

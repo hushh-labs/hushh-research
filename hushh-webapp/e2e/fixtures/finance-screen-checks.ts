@@ -185,10 +185,10 @@ export function registerFinanceScreenChecks(
           expect(geometry.centerGap).toBeLessThanOrEqual(1);
           expect(Math.abs(geometry.rightInset - 20)).toBeLessThanOrEqual(1);
           if (width >= 1024) {
-            expect(geometry.sheetWidth).toBeLessThanOrEqual(1120);
+            expect(geometry.sheetWidth).toBeLessThanOrEqual(720);
             expect(Math.abs(geometry.sheetX - (width - geometry.sheetWidth) / 2)).toBeLessThanOrEqual(2);
             expect(geometry.chartRight).toBeLessThanOrEqual(geometry.factsX);
-            expect(geometry.chartWidth).toBeGreaterThan(400);
+            expect(geometry.chartWidth).toBeGreaterThanOrEqual(380);
           } else {
             expect(geometry.factsY).toBeGreaterThanOrEqual(geometry.chartBottom);
           }
@@ -217,8 +217,11 @@ export function registerFinanceScreenChecks(
         const subpages = page.getByTestId("finance-subpages-fixture");
         await expect(subpages.getByText(/Full investment thesis remains readable/)).toBeVisible();
         await expect(subpages.locator('time[datetime="2026-10-20T20:00:00Z"]')).toBeVisible();
-        await expect(subpages.getByText("Tier KING", { exact: true })).toBeVisible();
-        await expect(subpages.getByRole("button", { name: "Start analysis debate" })).toBeVisible();
+        await expect(subpages.getByText("Included on the active list", { exact: true })).toBeVisible();
+        await expect(subpages.getByText("$4.0B FCF", { exact: true })).toBeVisible();
+        await expect(subpages.getByTestId("stock-preview-list-sector")).toHaveText("Technology");
+        await expect(subpages.getByText("Tier KING", { exact: true })).toHaveCount(0);
+        await expect(subpages.getByRole("button", { name: "Start full analysis" })).toBeVisible();
         expect(await subpages.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
         await subpages.screenshot({ path: test.info().outputPath(`subpages-${width}-${theme}.png`) });
       });
@@ -233,10 +236,15 @@ export function registerHoldingEntryChecks(mount: (page: Page, width?: number) =
       await page.getByRole("button", { name: "Open unpriced holding" }).click();
       const holding = page.getByRole("dialog", { name: "TEST", exact: true });
       await expect(holding.getByTestId("holding-verdict-badge")).toHaveText("Incomplete");
-      await expect(holding.getByText("The saved holding has no price.")).toBeVisible();
+      await expect(
+        holding.getByText(/Sample Company(?:'s total value or share of your portfolio is unavailable| has no current or saved price available)\./),
+      ).toBeVisible();
       await expect(holding.getByTestId("holding-advisor-prompt")).toHaveCount(0);
+      await expect(holding.getByTestId("holding-live-headline")).toHaveCount(0);
       await expect(holding.getByText("$21,000.00", { exact: true })).toBeVisible();
-      await expect(holding.getByText("Market value", { exact: true }).locator("xpath=following-sibling::p[1]")).toHaveText("—");
+      await expect(
+        holding.getByText(/^(?:Market value|Statement value \(.+\))$/).locator("xpath=following-sibling::p[1]"),
+      ).toHaveText("—");
       expect(await holding.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
 

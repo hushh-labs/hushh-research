@@ -9,6 +9,8 @@ import { titleRevision } from "@/lib/agent/chat-navigation";
 import type { ComponentProps } from "react";
 import type { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
+import { keptEmailSlotId } from "@/lib/chat/kept-email-draft";
+import { EMAIL_DRAFT_SLOTS, newEmailDraft } from "@/lib/chat/open-email-drafts";
 import { EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
 import { AgentChatDeleteError, chatDeleteFailureCause } from "@/lib/services/agent-chat-client";
 
@@ -31,29 +33,28 @@ const workspaceUnitSource = `${source}\n${transformsSource}\n${bubbleSource}`;
 function renderedEmailDraft(input: {
   draft: EmailDraft; workflowId?: string; kycEnvelope?: { to: string; subject: string };
 }): ComponentProps<typeof EmailDraftCard> {
-  const start = source.indexOf("  const renderEmailDraftCard = () => {");
+  const start = source.indexOf("  const renderEmailDraftCard = (open: OpenEmailDraft) => {");
   const end = source.indexOf("\n  };", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
-  const compiled = ts.transpileModule(source.slice(start, end + "\n  };".length) + "\nreturn renderEmailDraftCard();", {
+  const compiled = ts.transpileModule(source.slice(start, end + "\n  };".length) + "\nreturn renderEmailDraftCard(open);", {
     fileName: "email-draft-render.tsx",
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None, jsx: ts.JsxEmit.React, jsxFactory: "element" },
   }).outputText;
   const deps = {
     element: (_type: unknown, props: unknown, ...children: unknown[]) => ({ props, children }),
-    EmailDraftCard: "EmailDraftCard", emailDraftOpen: true,
-    gmailKycEmailDraftWorkflowId: input.workflowId ?? null,
-    emailDraftInitialValue: input.draft, gmailKycEmailDraftEnvelope: input.kycEnvelope ?? null,
+    OpenEmailDraftCard: "OpenEmailDraftCard",
+    open: { ...newEmailDraft({ slot: 0, openedAt: 0, instruction: "Review the reply", initialValue: input.draft,
+      workflowId: input.workflowId ?? null, envelope: input.kycEnvelope ?? null }) },
     workspaceOwnerIdRef: { current: "draft-owner" },
     emailScopeRef: { current: { ownerId: "draft-owner", epoch: snapshotVaultSessionEpoch() } },
-    isVaultSessionEpochCurrent, emailDraftAnchorMessageId: "draft-message", emailDraftRevision: 0,
-    emailDraftInstruction: "Review the reply", emailDraftAutoDraft: false,
+    isVaultSessionEpochCurrent, mailReplyBindings: {}, applicationOwnerId: "draft-owner", vaultOwnerToken: null,
     closeEmailDraft: vi.fn(), handleEmailSendStarted: vi.fn(), handleEmailDraftChange: vi.fn(),
-    setIsEmailDrafting: vi.fn(), openConnectorSurface: vi.fn(), emailDraftGmailSend: null,
-    emailDraftOptions: {}, runDirectiveConnect: vi.fn(),
+    handleEmailDrafting: vi.fn(), refreshMailReply: vi.fn(), openConnectorSurface: vi.fn(),
+    runDirectiveConnect: vi.fn(),
     gmailSendConnect: { pending: null }, createSourceBoundEmailReply,
     // What the workspace resolves before rendering: unrenewed, the draft as opened.
-    emailDraftReply: { sourceMailRef: input.draft.sourceMailRef, envelope: input.draft, renewal: undefined },
+    emailDraftReply: () => ({ sourceMailRef: input.draft.sourceMailRef, envelope: input.draft, renewal: undefined }),
   };
   const tree = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as {
     children: { props: ComponentProps<typeof EmailDraftCard> }[];
@@ -101,7 +102,7 @@ function historyCallbacks() {
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
     titleRevision, updateAgentChatConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
-    clearAgentChatHistoryCache: vi.fn(), dropKeptEmailDraft: vi.fn(),
+    clearAgentChatHistoryCache: vi.fn(), dropKeptEmailDraft: vi.fn(), EMAIL_DRAFT_SLOTS, keptEmailSlotId,
     setRefreshingHistoryList: vi.fn(),
     setConversations: vi.fn(), setTotalFocusedConversationsCount: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), promise: vi.fn() },
@@ -251,7 +252,10 @@ describe("History caller authority", () => {
     await callbacks.handleDeleteConversation("selected-chat");
     expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledExactlyOnceWith("selected-chat");
     expect(session.forgetComposerDraft).toHaveBeenCalledExactlyOnceWith("history-owner", "selected-chat");
-    expect(deps.dropKeptEmailDraft).toHaveBeenCalledExactlyOnceWith("history-owner", "selected-chat");
+    // Every email the chat kept goes with it, not only the first.
+    expect(deps.dropKeptEmailDraft.mock.calls).toEqual(
+      EMAIL_DRAFT_SLOTS.map((slot) => ["history-owner", keptEmailSlotId("selected-chat", slot)]));
+    expect(deps.dropKeptEmailDraft).toHaveBeenCalledWith("history-owner", "selected-chat");
     expect(session.forgetComposerDraft.mock.invocationCallOrder[0]).toBeLessThan(deps.handleCreateNewChat.mock.invocationCallOrder[0]);
     expect(deps.handleCreateNewChat).toHaveBeenCalledWith({
       triggerMemory: false,
@@ -410,15 +414,14 @@ describe("Initial history warm return", () => {
 describe("Agent Chat email draft layout contract", () => {
   it("keeps a draft in the conversation scroller, then hands send work to a collapsible history item", () => {
     expect(workspaceUnitSource).toContain("emailDraftOpen");
-    expect(workspaceUnitSource).toContain("initialInstruction={emailDraftInstruction}");
+    expect(workspaceUnitSource).toContain("initialInstruction={open.instruction}");
     expect(workspaceUnitSource).toContain(
       "emailDraftInstruction = handoff.emailDraftInstruction?.trim()",
     );
     expect(workspaceUnitSource).toContain("openGmailEmailDraftFromDirective");
     expect(workspaceUnitSource).toContain('event.raw.toolName !== "open_gmail_email_draft"');
     expect(workspaceUnitSource).toContain("mergeOpenEmailDraft(");
-    expect(workspaceUnitSource).toContain("emailDraftRevision");
-    expect(workspaceUnitSource).toContain("setEmailDraftAutoDraft(!mergedDraft?.body?.trim());");
+    expect(workspaceUnitSource).toContain("autoDraft: !mergedDraft?.body?.trim()");
     expect(workspaceUnitSource).toContain("getGmailInformationRequestReplyPayload");
     expect(workspaceUnitSource).toContain('event.raw.toolName !== "open_gmail_information_request_reply"');
     expect(workspaceUnitSource).toContain(
@@ -427,14 +430,13 @@ describe("Agent Chat email draft layout contract", () => {
     expect(workspaceUnitSource).not.toContain("appropriate details from my PKM");
     expect(workspaceUnitSource).toContain("gmailInformationRequestWorkflowId: gmailInformationRequest.workflow_id");
     expect(workspaceUnitSource).not.toContain("prepareScopedGmailInformationRequestDraft");
-    expect(workspaceUnitSource).toContain("autoDraft={emailDraftAutoDraft}");
-    expect(workspaceUnitSource).toContain("onSendStarted={handleEmailSendStarted}");
+    expect(workspaceUnitSource).toContain("autoDraft={open.autoDraft}");
+    expect(workspaceUnitSource).toContain("onSendStarted={(draft) => handleEmailSendStarted(open, draft)}");
     expect(workspaceUnitSource).toContain("EmailDeliveryHistoryCard");
     expect(workspaceUnitSource).toContain("bucketEmailDeliveryTimelineItems");
-    expect(workspaceUnitSource).toContain("emailDraftAnchorMessageId");
-    expect(workspaceUnitSource).toContain("setEmailDraftAnchorMessageId(assistantMessageId);");
-    expect(workspaceUnitSource).toContain("message.id === emailDraftAnchorMessageId");
-    expect(workspaceUnitSource).toContain("renderEmailDraftCard()");
+    expect(workspaceUnitSource).toContain("anchorMessageId: assistantMessageId");
+    expect(workspaceUnitSource).toContain("renderEmailDrafts((draft) => draft.anchorMessageId === message.id)");
+    expect(workspaceUnitSource).toContain("renderEmailDrafts((draft) => !emailDraftIsAnchored(draft))");
     expect(workspaceUnitSource).toContain("sourceBoundReply=");
     expect(workspaceUnitSource).toContain("sourceBoundReply={createSourceBoundEmailReply(");
     expect(workspaceUnitSource).toContain("source.reply_to?.trim() || source.from.trim()");
@@ -505,9 +507,10 @@ describe("Agent Chat email draft layout contract", () => {
     // Voice turns do not carry the draft, so voice still waits on the card.
     expect(block("const canToggleVoice =", ";")).toContain("!emailDraftOpen");
     // Ordinary follow-ups carry the current draft; meeting turns must not borrow Mail context.
-    expect(source).toContain("onDraftChange={handleEmailDraftChange}");
-    expect(source).toContain("pendingEmailDraft: !options.calendarMeeting && pendingEmailDraftFrameRef.current");
-    expect(source).toContain("emailDraftCardValueRef.current,");
+    expect(source).toContain("onChange={handleEmailDraftChange}");
+    expect(source).toContain("const toldEmailDraft = options.calendarMeeting ? null : pendingEmailDraftContext(");
+    expect(source).toContain("pendingEmailDraft: toldEmailDraft,");
+    expect(source).toContain("buildPendingEmailDraftContext(open.live.value,");
     // A revision is not a confirmed KYC save.
     expect(source).toContain(
       "Boolean(gmailKycReplyRequest?.workflow_id) && !emailDraftOpen",

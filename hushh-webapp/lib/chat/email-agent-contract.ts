@@ -45,7 +45,27 @@ export type PendingEmailDraftContext = {
   sourceMailRef?: string;
   /** A reply to the selected Gmail request; its envelope stays server-derived. */
   sourceBound: boolean;
+  /** The other emails open on screen, newest first. With any here, words alone cannot send one. */
+  others?: PendingEmailDraftContext[];
+  /** A card of another kind waits beside it, so "send it" does not say which of them is meant. */
+  besideOtherCard?: true;
 };
+
+/**
+ * The draft an agent may be told about. One that knows only a single open email would send that
+ * one on a typed "send it", so with several cards open it hears of none and each waits for its tap.
+ */
+export function emailDraftForAgent(
+  draft: PendingEmailDraftContext | null | undefined, takesSeveral: boolean,
+): PendingEmailDraftContext | null {
+  return draft && (takesSeveral || !(draft.others?.length || draft.besideOtherCard)) ? draft : null;
+}
+
+/** The same, for the transports that only ever know one open email. */
+export function soleEmailDraft(draft: PendingEmailDraftContext | null | undefined) {
+  const pendingEmailDraft = emailDraftForAgent(draft, false);
+  return pendingEmailDraft ? { pendingEmailDraft } : {};
+}
 
 export function buildPendingEmailDraftContext(
   draft: EmailDraft | null,
