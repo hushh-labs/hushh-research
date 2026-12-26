@@ -140,8 +140,11 @@ _CONNECTION_ERROR_CODES = frozenset(
 )
 # Only 25 messages are looked at, so automated senders are left out here: a busy morning of
 # notifications could fill every place before anybody who wrote.
+# Gmail's search can return Updates mail for Primary, so the other tabs are named too.
+_ORDINARY_MAIL = "-category:promotions -category:social"
+_NOT_IN_OTHER_TABS = f"{_ORDINARY_MAIL} -category:updates -category:forums"
 _NUDGE_QUERY = (
-    "in:inbox category:primary newer_than:30d -in:spam -in:trash "
+    f"in:inbox category:primary {_NOT_IN_OTHER_TABS} newer_than:30d -in:spam -in:trash "
     "-{from:noreply from:no-reply from:donotreply from:do-not-reply from:mailer-daemon "
     "from:notification from:notifications}"
 )
@@ -180,9 +183,6 @@ def _shared_http_client() -> httpx.AsyncClient:
 _PLAIN_WORDS = re.compile(r"[\w'()\s]+")
 # "from:target.com" or "after:123", and the OR between them: what is left are words to look for.
 _OPERATOR = re.compile(r"""-?\b(?!subject:)\w+:(?:"[^"]*"|\([^)]*\)|\S+)|\b(?:OR|AND)\b""")
-_ORDINARY_MAIL = "-category:promotions -category:social"
-# What Primary leaves out, for a mailbox that Gmail does not sort into tabs.
-_NOT_IN_OTHER_TABS = f"{_ORDINARY_MAIL} -category:updates -category:forums"
 _BODY_OPERATIONS = frozenset({"read_message", "read_thread", "read_message_by_id", "analyze_mail"})
 MAX_BODY_MESSAGES = 5
 MAX_ALSO_FIND = 3
@@ -2175,7 +2175,7 @@ class GmailMetadataReader:
             and not listing.get("nextPageToken")
         ):
             # Gmail may not sort a mailbox into tabs, so an empty Primary is not an empty inbox.
-            params["q"] = params["q"].replace("category:primary", _NOT_IN_OTHER_TABS)
+            params["q"] = params["q"].replace("category:primary ", "")
             listing = await self._get(client, token, "/messages", params, recheck=recheck)
         entries = listing.get("messages", [])
         if not isinstance(entries, list) or len(entries) > maximum:

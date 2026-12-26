@@ -2039,6 +2039,7 @@ async def test_an_unsent_draft_is_not_an_answer_and_a_request_names_who_was_aske
     (row,) = result["untrusted_external_content"]
     assert (row["sender"], row["to"], row["cc"]) == ("Alice", "Priya", "the mailbox owner")
     assert len(searches) == (1 if sorted_into_tabs else 2)
-    # Newsletters stay out, as they do in Primary.
+    # Primary can match Updates mail too, so the other tabs are left out by name every time.
     others = {"promotions", "social", "updates", "forums"}
-    assert sorted_into_tabs or all(f"-category:{tab}" in searches[-1] for tab in others)
+    assert all(f"-category:{tab}" in search for search in searches for tab in others)
+    assert "category:primary" not in searches[-1] or sorted_into_tabs
