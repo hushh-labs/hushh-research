@@ -38,9 +38,13 @@ const onboarding = { turns: [], shownTurns: new Map(), shownTurnTimes: new Map()
 export const useChatOnboarding = () => onboarding;
 export const useGmailConnectorStatus = () => ({ status: null, loadingStatus: false, presentation: {} });
 export const useRootChatDeferredReady = () => true;
-export const useOneVoiceLiveEnabled = () => false;
+const voiceReady = location.search.includes("bar=1");
+export const useOneVoiceLiveEnabled = () => voiceReady;
 export const useOneVoiceCommandsEnabled = () => false;
-export const useOneVoiceReadiness = () => ({ status: "unknown", liveEnabled: false, model: null, location: null, wsPath: null, microphoneOwner: "none" } as const);
+const readiness = voiceReady
+  ? { status: "resolved", serverStatus: "ready", liveEnabled: true, model: "test", location: null, wsPath: "", microphoneOwner: "none" } as const
+  : { status: "unknown", liveEnabled: false, model: null, location: null, wsPath: null, microphoneOwner: "none" } as const;
+export const useOneVoiceReadiness = () => readiness;
 export const useEffectiveAvatarUrl = () => null;
 export const useOneDisplayName = () => "One";
 export const useEntryWelcome = () => null;

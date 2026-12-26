@@ -290,6 +290,17 @@ for (const [device, width, height] of [["iphone", 390, 844], ["desktop", 1280, 8
         await expectInsideViewport(page, page.getByRole("button", { name, exact: true }));
       await page.screenshot({ path: testInfo.outputPath(`6-pages-${device}-${theme}.png`) });
 
+      // A core file nobody has written opens with starter text, not bare headings.
+      const soul = page.getByTestId("wiki-core-doc-soul.md");
+      await expect(soul).toContainText("Starter");
+      await soul.click();
+      const starter = page.getByRole("dialog");
+      await expect(starter.getByRole("heading", { name: "Purpose" })).toBeVisible();
+      await expect(starter.getByText("Stay on their side.", { exact: false })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`6b-starter-${device}-${theme}.png`) });
+      await starter.getByRole("button", { name: "Close document" }).click();
+      await expect(starter).toBeHidden();
+
       // One writes the file up as a page. The file itself never appears.
       const chooser = page.waitForEvent("filechooser");
       await upload.click();

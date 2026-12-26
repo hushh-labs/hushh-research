@@ -740,8 +740,8 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
   return { turns, writes, titles };
 }
 
-for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
-  test(`One keeps the right rail anchored while composing at ${width}px ${theme}`, async ({ page }, info) => {
+for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`One keeps the microphone on the left while composing at ${width}px ${theme}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ colorScheme: theme });
     const errors: string[] = [];
@@ -764,7 +764,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       } });
       return route.fulfill({ json: {} });
     });
-    await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1&switch=1");
+    await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1&switch=1&bar=1");
     await expect(page.getByText("What would you like to work on next?", { exact: true })).toBeVisible();
     const field = page.getByPlaceholder("Ask One anything...", { exact: true });
     const card = page.locator("[data-one-editor]");
@@ -775,8 +775,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const picker = page.getByTestId("agent-chat-model-picker");
     const settle = async () => {
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-      await card.evaluate(node => Promise.all((node.parentElement?.closest('[data-agent-dock-surface="text"]') ?? node)
-        .getAnimations().map(animation => animation.finished.catch(() => {}))).then(() => undefined));
+      // One resize can replace another, so wait until none is left.
+      await card.evaluate(async node => {
+        const frame = node.parentElement?.closest('[data-agent-dock-surface="text"]') ?? node;
+        for (let running = frame.getAnimations(); running.length; running = frame.getAnimations())
+          await Promise.all(running.map(animation => animation.finished.catch(() => {})));
+      });
     };
     await expect(field).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
@@ -787,20 +791,106 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     else await expect(send).toBeVisible();
     const idle = (await card.boundingBox())!;
     expect(idle.height).toBeLessThan(width < 640 ? 65 : 120);
-    const primary = (await (width < 640 ? mic : send).boundingBox())!;
+    const seat = (await mic.boundingBox())!;
+    const box = (await field.boundingBox())!;
+    const addBox = (await add.boundingBox())!;
+    expect(seat.x).toBeLessThan(addBox.x);
+    if (width < 640) expect(seat.x + seat.width).toBeLessThanOrEqual(box.x);
+    else expect(seat.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
     await page.screenshot({ path: info.outputPath("idle.png"), animations: "disabled" });
+    // The bar on the other screens holds the microphone in the same seat.
+    const route = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-route")));
+    const orb = page.getByTestId("one-voice-agent-bar-start-icon").locator("> span").first();
+    await route();
+    await expect(orb).toBeVisible();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const bar = (await orb.boundingBox())!;
+    await page.screenshot({ path: info.outputPath("dashboard.png"), animations: "disabled" });
+    expect(Math.abs(bar.x - seat.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(bar.y - seat.y)).toBeLessThanOrEqual(2);
+    expect([bar.width, bar.height]).toEqual([seat.width, seat.height]);
+    const barColour = await orb.locator("> span").evaluate(node => getComputedStyle(node).backgroundColor);
+    await route();
+    await expect(field).toBeVisible();
+    await settle();
+    expect(await mic.boundingBox()).toEqual(seat);
+    const micColour = () => mic.evaluate(node => getComputedStyle(node, "::before").backgroundColor);
+    expect(await micColour()).toBe(barColour);
+    // One text box for every size: the same node must survive each change.
+    await field.evaluate(node => { (node as HTMLElement).dataset.kept = "yes"; });
     await field.focus();
     await settle();
+    if (width < 640) {
+      // Focus alone moves nothing. One line of text stays beside the actions.
+      expect(await card.boundingBox()).toEqual(idle);
+      await expect(send).toBeHidden();
+      await field.fill("Plan my day");
+      await settle();
+      await expect(send).toBeEnabled();
+      await expect(card).toHaveAttribute("data-one-editor", "draft");
+      expect(await mic.boundingBox()).toEqual(seat);
+      expect((await add.boundingBox())!.x).toBeLessThan((await send.boundingBox())!.x);
+      // Send has the accent now, so the microphone gives it up.
+      expect(await micColour()).not.toBe(barColour);
+      expect((await card.boundingBox())!.height).toBeCloseTo(idle.height, 0);
+      await page.screenshot({ path: info.outputPath("one-line.png"), animations: "disabled" });
+      // A long line opens the second row while the caret stays mid-text.
+      await field.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(4, 4));
+      // Watch every frame: growing must not move or squash the microphone.
+      await mic.evaluate(node => {
+        const seen: number[][] = [];
+        (window as unknown as { micFrames: number[][] }).micFrames = seen;
+        const watch = () => {
+          const { x, y, height } = node.getBoundingClientRect();
+          seen.push([x, y, height]);
+          if (seen.length < 240) requestAnimationFrame(watch);
+        };
+        watch();
+      });
+      await page.keyboard.type("the rest of ");
+      await page.keyboard.type("a very long and busy ");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      await expect(field).toBeFocused();
+      const frames = await page.evaluate(() => (window as unknown as { micFrames: number[][] }).micFrames);
+      expect(frames.length).toBeGreaterThan(5);
+      const drift = Math.max(...frames.map(([x, y, height]) =>
+        Math.max(Math.abs(x - seat.x), Math.abs(y - seat.y), Math.abs(height - seat.height))));
+      await info.attach("mic-drift", { body: String(drift) });
+      expect(drift).toBeLessThanOrEqual(2);
+      await expect(field).toHaveValue("Planthe rest of a very long and busy  my day");
+      expect(await field.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(37);
+      // Shorter text stays open. Only an empty box closes it.
+      await field.fill("Hi");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      expect((await mic.boundingBox())!.x).toBe(seat.x);
+      await page.screenshot({ path: info.outputPath("latched.png"), animations: "disabled" });
+      await field.fill(" ");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      await field.fill("");
+      await settle();
+      expect(await mic.boundingBox()).toEqual(seat);
+      await expect(send).toBeHidden();
+      expect((await card.boundingBox())!.height).toBeCloseTo(idle.height, 0);
+      await field.fill("a\n");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      await field.fill("Hi");
+      await settle();
+    } else await expect(send).toBeDisabled();
     await expect(send).toBeVisible();
-    await expect(send).toBeDisabled();
     const blank = (await field.boundingBox())!;
     expect(blank.width).toBeGreaterThan(idle.width - 32);
     expect(blank.height).toBeGreaterThanOrEqual(44);
-    const rail = async () => Promise.all([add, mic, send].map(async control => (await control.boundingBox())!));
+    const rail = async () => Promise.all([mic, add, send].map(async control => (await control.boundingBox())!));
     const positions = await rail();
-    expect(positions[0].x).toBeGreaterThan(idle.x + idle.width / 2);
+    expect(positions[0].x).toBe(seat.x);
+    expect(positions[0].y).toBeCloseTo(positions[2].y, 0);
+    expect(positions[1].x).toBeGreaterThan(idle.x + idle.width / 2);
+    expect(idle.x + idle.width - (positions[2].x + positions[2].width)).toBeLessThanOrEqual(8);
     expect(positions[1].x).toBeGreaterThan(positions[0].x);
-    expect(positions[2].x).toBeCloseTo(primary.x, 0);
     expect(positions[2].y).toBeGreaterThanOrEqual(blank.y + blank.height - 1);
     await page.screenshot({ path: info.outputPath("focused.png"), animations: "disabled" });
     await field.fill("Organize my notes.\nStart with today’s priorities.");
@@ -811,6 +901,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       expect(rect.x).toBeCloseTo(positions[index].x, 0);
       expect(rect.y).toBeCloseTo(positions[index].y, 0);
     }
+    await page.screenshot({ path: info.outputPath("multiline.png"), animations: "disabled" });
+    await expect(field).toHaveAttribute("data-kept", "yes");
     await field.blur();
     await expect(send).toBeVisible();
     await picker.click();
@@ -827,6 +919,13 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await expect(notice).toHaveCSS("font-size", "12px");
     await expect(field).toHaveValue("Organize my notes.\nStart with today’s priorities.");
     await page.screenshot({ path: info.outputPath("switched.png"), animations: "disabled" });
+    // Keys can queue behind a busy frame and arrive together. None may be lost.
+    await field.fill("");
+    await field.focus();
+    const burst = "please find the notes from my last meeting and tell me what I promised ".repeat(3);
+    await page.keyboard.type(burst);
+    await expect(field).toHaveValue(burst);
+    expect(errors).toEqual([]);
     await field.fill("line\n".repeat(20));
     await settle();
     expect((await field.boundingBox())!.height).toBeLessThanOrEqual(220);

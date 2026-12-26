@@ -45,6 +45,11 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).not.toContain("animate-in fade-in slide-in-from-bottom-1");
     expect(workspace).toContain('"agent-chat-composer"');
     expect(workspace).toContain("data-one-editor=");
+    // The microphone leads the row, as it does in the bar on other screens.
+    const mic = workspace.indexOf("{composerMic}");
+    expect(mic).toBeGreaterThan(-1);
+    expect(mic).toBeLessThan(workspace.indexOf('data-profile-composer="true"', mic));
+    expect(workspace.indexOf("{composerActionRail}")).toBeGreaterThan(mic);
     // Persistent desktop column (2026-09-29): one solid chat-scoped surface
     // beside the conversation, separated by a hairline, never glass.
     expect(history).toContain('"border-r border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-sidebar)]"');

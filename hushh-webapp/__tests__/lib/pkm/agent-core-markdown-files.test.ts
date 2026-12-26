@@ -63,6 +63,18 @@ afterEach(() => {
 });
 
 describe("agent-core-markdown-files", () => {
+  it.each(["soul.md", "identity.md", "style.md", "memory.md"] as const)("fills every section of a new %s in plain words", (id) => {
+    const text = defaultCoreAgentMarkdown(id, { timezone: "UTC" });
+    const sections = text.split(/^## /m).slice(1);
+    expect(sections.length).toBeGreaterThanOrEqual(3);
+    for (const section of sections) {
+      const lines = section.split("\n").slice(1).filter((line) => line.trim());
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(line.trim()).not.toMatch(/^-$|:$/);
+    }
+    expect(text).not.toMatch(/[\u2014\u2013]|\[!NOTE\]/);
+  });
+
   it("builds clean Hermes-aligned defaults without inventing facts", () => {
     const memory = defaultCoreAgentMarkdown("memory.md");
     const identity = defaultCoreAgentMarkdown("identity.md", {

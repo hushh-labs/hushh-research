@@ -10,7 +10,7 @@ import {
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { NativeAgentDock } from "@/components/agent/native-agent-dock";
-import { useNativeDockPorts } from "@/components/agent/native-dock-port";
+import { useNativeDockFrame } from "@/components/agent/native-dock-port";
 import {
   BOTTOM_CHROME_COLUMN_CLASSNAME,
   BOTTOM_CHROME_INSET_CLASSNAME,
@@ -76,7 +76,7 @@ function reservesComposerSeparately(model: BottomShellModel) {
 export const AppBottomShell = memo(function AppBottomShell({ model }: { model: BottomShellModel }) {
   const command = useOptionalLocationCommand();
   const nativeBottomInset = useNativeNavigationBottomInset();
-  const nativeDock = useNativeDockPorts();
+  const nativeDock = useNativeDockFrame();
   const voiceActive = useAgentVoiceState((state) => state.active);
   const sessionSuppressed = useSessionChromeSuppressed();
   const hidden = sessionSuppressed || (model.hidden && !command?.active && !voiceActive);

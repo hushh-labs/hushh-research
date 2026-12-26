@@ -8629,12 +8629,18 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   padding: 0.625rem 0.25rem;
   line-height: 1.5rem;
 }
-/* The breakpoint belongs to layout, not a restored draft. A wide editor
-   paints both rows even before hydration. Keep one field and one action rail. */
+/* The breakpoint belongs to layout, not a restored draft. A wide editor paints
+   both rows even before hydration. The microphone comes first in both layouts,
+   in the seat AGENT_DOCK_ROW_CLASSNAME gives it on every other screen. */
 [data-one-editor] {
-  flex-direction: column;
-  align-items: stretch;
-  padding: 4px 6px 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  /* The bottom inset matches one line, so a second row grows upwards only. */
+  padding: 4px var(--agent-dock-inline-padding, 0.25rem) 1px;
+}
+[data-one-editor] .one-editor-text {
+  order: -1;
+  flex-basis: 100%;
 }
 [data-one-editor] .agent-chat-composer-field {
   field-sizing: content;
@@ -8646,25 +8652,33 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
 [data-one-editor] .agent-chat-composer-actions {
   min-height: 44px;
 }
+[data-one-editor] .agent-chat-composer-actions:last-child {
+  margin-left: auto;
+}
 [data-one-editor] [data-agent-composer-action="send-immediately"] {
   order: -1;
-  margin-right: auto;
 }
 @media (width < 640px) {
-  [data-one-editor="idle"]:not(:has(textarea:focus)) {
-    flex-direction: row;
-    align-items: center;
+  /* One line between the actions until the text needs more room. Send now is a
+     fourth action, so it takes the second row with it. */
+  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) {
+    flex-wrap: nowrap;
     padding-block: 1px;
   }
-  [data-one-editor="idle"]:not(:has(textarea:focus)) .agent-chat-composer-actions:has(.one-editor-mic) .one-editor-send,
-  [data-one-editor="idle"]:not(:has(textarea:focus)) .agent-chat-composer-actions:has([data-agent-composer-action="stop"]) .one-editor-mic {
+  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-text {
+    order: 0;
+    flex-basis: 0%;
+  }
+  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-mic + .one-editor-text .agent-chat-composer-field {
+    padding-left: 8px;
+  }
+  /* A narrow phone clips the hint. It must not wrap into a second line. */
+  [data-one-editor] .agent-chat-composer-field:placeholder-shown {
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  [data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send {
     display: none;
-  }
-  [data-one-editor="idle"]:not(:has(textarea:focus)) [data-agent-composer-action="mic"]:not([data-voice-unavailable]) {
-    color: var(--app-accent-fg);
-  }
-  [data-one-editor="idle"]:not(:has(textarea:focus)) [data-agent-composer-action="mic"]:not([data-voice-unavailable])::before {
-    background: var(--app-accent);
   }
 }
 .agent-chat-composer-actions .shell-action-surface {

@@ -137,7 +137,6 @@
     "raw-cubic-bezier": {
       "app/globals.css": 41,
       "app/marketplace/page.tsx": 1,
-      "components/agent/agent-chat-workspace.tsx": 1,
       "components/agent/one-agent-profile-sheet.module.css": 1,
       "components/app-ui/profile-pane-drag.tsx": 6,
       "components/app-ui/swipe-keep-remove-row.module.css": 1,

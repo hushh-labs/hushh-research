@@ -646,25 +646,26 @@ function OwnerBrowserTasks({
 
   useEffect(() => {
     if (!timelineKey || !timelineLatestMessageId) return;
-    setLatchedAnchorsState((prev) => {
-      const baseMap = prev.key === timelineKey ? prev.map : {};
-      let nextMap: Record<string, string> | null = prev.key === timelineKey ? null : {};
-      for (const task of timelineLiveTasks) {
-        const taskId = task.binding.taskId;
-        if (timelineExplicitAnchors?.[taskId] || baseMap[taskId]) continue;
-        const serverConvKey = task.conversationId ?? undefined;
-        const recordedConvKey = taskConversationMapRef.current.get(taskId);
-        if (serverConvKey && serverConvKey !== timelineKey) continue;
-        if (recordedConvKey && recordedConvKey !== timelineKey) continue;
-        // Only auto-latch when the task is proven to belong to this conversation
-        // (matching server conversationId or recorded conversationKey).
-        if (serverConvKey !== timelineKey && recordedConvKey !== timelineKey) continue;
-        nextMap ??= { ...baseMap };
-        nextMap[taskId] = timelineLatestMessageId;
-      }
-      return nextMap ? { key: timelineKey, map: nextMap } : prev;
-    });
-  }, [timelineExplicitAnchors, timelineKey, timelineLatestMessageId, timelineLiveTasks]);
+    // This runs on every chat render. Asking for an update that changes nothing
+    // still costs a render, and a burst of typing can exhaust React's limit.
+    const prev = latchedAnchorsState;
+    const baseMap = prev.key === timelineKey ? prev.map : {};
+    let nextMap: Record<string, string> | null = prev.key === timelineKey ? null : {};
+    for (const task of timelineLiveTasks) {
+      const taskId = task.binding.taskId;
+      if (timelineExplicitAnchors?.[taskId] || baseMap[taskId]) continue;
+      const serverConvKey = task.conversationId ?? undefined;
+      const recordedConvKey = taskConversationMapRef.current.get(taskId);
+      if (serverConvKey && serverConvKey !== timelineKey) continue;
+      if (recordedConvKey && recordedConvKey !== timelineKey) continue;
+      // Only auto-latch when the task is proven to belong to this conversation
+      // (matching server conversationId or recorded conversationKey).
+      if (serverConvKey !== timelineKey && recordedConvKey !== timelineKey) continue;
+      nextMap ??= { ...baseMap };
+      nextMap[taskId] = timelineLatestMessageId;
+    }
+    if (nextMap) setLatchedAnchorsState({ key: timelineKey, map: nextMap });
+  }, [latchedAnchorsState, timelineExplicitAnchors, timelineKey, timelineLatestMessageId, timelineLiveTasks]);
 
   if (timeline) {
     const visibleIdSet = new Set(timeline.visibleMessageIds);

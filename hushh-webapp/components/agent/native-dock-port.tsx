@@ -46,6 +46,7 @@ class DockPorts {
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   getSnapshot = () => this.snapshot;
+  getFrame = () => `${this.owned}:${this.height}`;
   get(family: Family) { return this.ports.get(family)?.port; }
   publish(family: Family, id: symbol, port: NativeDockPort) {
     const previous = this.ports.get(family);
@@ -78,6 +79,13 @@ export function NativeDockPortProvider({ children }: { children: ReactNode }) {
 export function useNativeDockPorts() {
   const ports = useContext(Context);
   useSyncExternalStore(ports?.subscribe ?? (() => () => {}), ports?.getSnapshot ?? (() => 0), () => 0);
+  return ports;
+}
+/** For surfaces that only make room for the native bar. They re-render when it
+ * takes over or changes height, not when the draft inside it changes. */
+export function useNativeDockFrame() {
+  const ports = useContext(Context);
+  useSyncExternalStore(ports?.subscribe ?? (() => () => {}), ports?.getFrame ?? (() => ""), () => "");
   return ports;
 }
 /** Publishes current feature callbacks, not a second draft or operation store. */

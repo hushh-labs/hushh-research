@@ -66,6 +66,11 @@ function readLabelledLines(markdown: string | null | undefined): Map<string, Sou
     const label = match[1]!.trim();
     const value = match[2]!.trim();
     if (!label || !value) continue;
+    // The starter files mark an empty answer this way. It is not a fact.
+    if (value.toLowerCase() === "not set") {
+      facts.delete(soulFactKey(label));
+      continue;
+    }
     facts.set(soulFactKey(label), { label, value });
   }
   return facts;
