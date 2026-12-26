@@ -398,6 +398,8 @@ export type AgentChatStreamHandlers = {
    * be joined to the turn, or matched after a reload (history uses event ids).
    */
   onServerMessageId?: (serverMessageId: string) => void;
+  /** The request id sent with this turn. The agent saves it, so the turn can be named before it has a saved id. */
+  onRunId?: (runId: string) => void;
   /** Where messages queued during this turn landed, by client id only. */
   onQueuedInput?: (notice: QueuedInputNotice) => void;
   /**
@@ -2815,6 +2817,7 @@ async function streamAgentChatAttempt(input: {
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
       const runId = crypto.randomUUID();
+      if (!recovered) handlers.onRunId?.(runId);
       const portfolio = (Boolean(visualMode) || Boolean(handlers.onNativeOutput)) &&
         !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }

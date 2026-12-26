@@ -744,11 +744,13 @@ test.describe("chat header pill width", () => {
 
   for (const layout of ["portrait", "compact"] as const) {
     for (const width of [390, 1280]) {
-      test(`holds one width and centers its words through a reply (${layout}, ${width}px)`, async ({ page }) => {
+      test(`holds one width and centers the visible status through a reply (${layout}, ${width}px)`, async ({ page }) => {
         const headers = STATUSES.map(
           ({ text, working }) => `<div class="agent-chat-header relative flex items-center justify-between gap-3 px-4" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
               <div data-agent-chat-header-region="identity" class="flex min-w-0 flex-1 items-center gap-3 overflow-x-clip">
-                <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0"></div>
+                <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0">
+                  ${working ? '<span data-one-presence-artwork="working" class="block size-full"></span>' : ""}
+                </div>
                 <div data-agent-chat-identity-pill="true" class="min-w-0">
                   <div class="truncate text-base font-semibold leading-5">One</div>
                   <p class="${STATUS}"><span class="${LINE}">${working ? `<span class="${MARK}"><svg class="size-3 shrink-0"></svg></span>` : ""}<span data-words class="${WORDS}">${text}</span></span></p>
@@ -763,14 +765,28 @@ test.describe("chat header pill width", () => {
         const pills = await page.locator("[data-agent-chat-identity-pill]").evaluateAll((all) => all.map((pill) => {
           const box = pill.getBoundingClientRect();
           const words = pill.querySelector("[data-words]")!.getBoundingClientRect();
-          return { width: box.width, offset: Math.abs(words.left + words.width / 2 - (box.left + box.width / 2)) };
+          const mark = pill.querySelector("svg")?.getBoundingClientRect();
+          const portrait = pill.previousElementSibling!.getBoundingClientRect();
+          const artwork = pill.previousElementSibling!.firstElementChild?.getBoundingClientRect();
+          const center = box.left + box.width / 2;
+          return {
+            width: box.width,
+            statusOffset: Math.abs(((mark?.left ?? words.left) + words.right) / 2 - center),
+            portraitOffset: Math.abs(portrait.left + portrait.width / 2 - center),
+            // Alpha-weighted center of the compact working poster.
+            artworkOffset: artwork ? Math.abs(artwork.left + artwork.width * (139 / 256) - center) : 0,
+          };
         }));
         expect(pills).toHaveLength(STATUSES.length);
         const widths = pills.map((pill) => pill.width);
         expect(Math.max(...widths) - Math.min(...widths), widths.join(", ")).toBeLessThan(0.5);
-        // The words sit under the middle of the pill, spinner or not.
-        const offsets = pills.map((pill) => pill.offset);
-        expect(Math.max(...offsets), offsets.join(", ")).toBeLessThan(1);
+        for (const pill of pills) {
+          expect(pill.statusOffset).toBeLessThan(1);
+          if (layout === "portrait") {
+            expect(pill.portraitOffset).toBeLessThan(1);
+            expect(pill.artworkOffset).toBeLessThan(1);
+          }
+        }
       });
     }
   }

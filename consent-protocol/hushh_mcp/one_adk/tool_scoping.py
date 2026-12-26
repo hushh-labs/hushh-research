@@ -11,7 +11,7 @@ use. A family joins when, and only when:
    model step already declares it); or
 3. the person just finished connecting that connector in Chat (the typed
    ``connectorContinuation`` provider marker); or
-4. One loaded the matching domain skill with ``load_skill`` (read families).
+4. One opened the matching domain skill, or one of its reference files (read families).
 
 Large connectors are split into read, write and management families, so using
 a read tool never declares the write tools.
@@ -515,7 +515,8 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "location-and-safety": ("location",),
     "vault-memory-and-secrets": ("memory", "settings"),
 }
-_LOAD_SKILL_TOOL_NAME = "load_skill"
+# Opening a skill or one of its reference files declares that skill's tools.
+_LOAD_SKILL_TOOL_NAMES = frozenset({"load_skill", "load_skill_resource"})
 
 _FAMILY_BY_TOOL: dict[str, str] = {
     name: family_id for family_id, (_summary, names) in TOOL_FAMILIES.items() for name in names
@@ -567,7 +568,7 @@ def _history_families(contents: Iterable[Any]) -> list[str]:
                 if isinstance(args, Mapping):
                     used.extend(_clean_families(args.get("families")))
                 continue
-            if call_name == _LOAD_SKILL_TOOL_NAME:
+            if call_name in _LOAD_SKILL_TOOL_NAMES:
                 if isinstance(args, Mapping):
                     skill = str(args.get("skill_name") or "").strip()
                     used.extend(SKILL_TOOL_FAMILIES.get(skill, ()))
@@ -625,6 +626,20 @@ def blocked_tool_families() -> frozenset[str]:
     return frozenset() if not pod_mode() or owner_cloud_agent() else frozenset({"contacts"})
 
 
+def _planning_guide(state: Any, loaded: list[str]) -> dict[str, str]:
+    """Goal tools arrive with their guide, so planning never starts without its rules."""
+    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_enabled
+    from hushh_mcp.one_adk.skill_toolset import load_goal_planning_playbook
+
+    if (
+        "planning_goals" not in loaded
+        or not callable(getattr(state, "get", None))
+        or not goal_conversation_enabled(state.get)
+    ):
+        return {}
+    return {"planning_guide": load_goal_planning_playbook()}
+
+
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
     state = getattr(tool_context, "state", None)
@@ -640,6 +655,7 @@ def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
         "loaded": loaded,
         "unknown": unknown,
         **({"unavailable_here": unavailable} if unavailable else {}),
+        **_planning_guide(state, loaded),
         "available": sorted(set(TOOL_FAMILIES) - blocked),
         "tools": tools,
         "note": (

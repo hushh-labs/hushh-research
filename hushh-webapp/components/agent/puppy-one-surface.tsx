@@ -227,6 +227,7 @@ function PuppyChatSurface({
   useEffect(() => setLocalhost(isLocalHost()), []);
   // A sandbox approval grants inference through the pod, never local desktop chat.
   const localBridge = sandbox || history?.owner ? false : localhost;
+  const relayOffline = localBridge === false && link?.state === "quiet";
   const [running, setRunning] = useState<string[]>([]);
   const onBusy = useCallback((id: string, busy: boolean) => {
     setRunning(ids => ids.includes(id) === busy ? ids : busy ? [...ids, id] : ids.filter(value => value !== id));
@@ -267,7 +268,6 @@ function PuppyChatSurface({
         sharedDock={sharedDock}
         className={panelClassName}
         pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud}
-        accessory={sheet}
         composerDisabled={composerDisabled || !activePanel}
         referenceAttachments={readyReferenceAttachments}
         onClearReferenceAttachments={onClearReferenceAttachments}
@@ -334,7 +334,7 @@ function PuppyChatSurface({
           >{null}</AgentDockPortal>
           {history?.error ? <div data-puppy-chat-notice={sharedDock || undefined} role="status" className="p-4 text-sm">{history.error}
             <Button variant="ghost" onClick={history.refresh}>Try again</Button></div> : null}
-          {active && pendingReferenceAttachments.length > 0 && onRemoveReferenceAttachment ? (
+          {active && !relayOffline && pendingReferenceAttachments.length > 0 && onRemoveReferenceAttachment ? (
             <AgentDockExtrasPortal enabled={sharedDock} active={active}>
               <AgentAttachmentDraftTray
                 attachments={pendingReferenceAttachments}
@@ -350,12 +350,12 @@ function PuppyChatSurface({
               referenceAttachments={readyReferenceAttachments}
               onClearReferenceAttachments={onClearReferenceAttachments}
               leadingControls={wikiAttachControls}
-              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
+              pickerHost={pickerHost} modelMenu={modelMenu} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
           }) : conversations === undefined ? panel(active) : (
             <>
               {conversations.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center p-4">
-                  <Button disabled={composerDisabled || !active} onClick={onCreateConversation}>Start a Puppy chat</Button>
+                  <Button disabled={composerDisabled || !active || relayOffline} onClick={onCreateConversation}>Start a Puppy chat</Button>
                 </div>
               ) : null}
               {conversations.map((conversation) => localBridge === null ? null : localBridge ? (
@@ -381,7 +381,6 @@ function PuppyChatSurface({
                   referenceAttachments={readyReferenceAttachments}
                   onClearReferenceAttachments={onClearReferenceAttachments}
                   leadingControls={wikiAttachControls}
-                  accessory={activeConversationId === conversation.id ? sheet : undefined}
                   className={cn(activeConversationId !== conversation.id && "hidden")}
                 />
               ))}

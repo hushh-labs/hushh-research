@@ -299,9 +299,32 @@ const linkStore: {
   inFlight: Promise<PuppyLink> | null;
 } = { owner: null, link: null, listeners: new Set(), timer: null, inFlight: null };
 
-/** The last link read, or null before the first read lands. */
+// Expire a live heartbeat even between reads or while every menu is closed.
+// Identity stays stable for useSyncExternalStore until a real transition.
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function expireAt(link: PuppyLink): number {
+  const beat = link.device?.lastHeartbeatAt;
+  return beat == null ? 0 : beat + HEARTBEAT_FRESH_MS + 1;
+}
+
 export function getPuppyLinkSnapshot(): PuppyLink | null {
-  return linkStore.owner && isValidatedAuthSessionOwnerCurrent(linkStore.owner) ? linkStore.link : null;
+  if (!linkStore.owner || !isValidatedAuthSessionOwnerCurrent(linkStore.owner)) return null;
+  const link = linkStore.link;
+  if (link?.state === "live" && Date.now() >= expireAt(link)) {
+    linkStore.link = { ...link, state: "quiet" };
+  }
+  return linkStore.link;
+}
+
+function scheduleExpiry() {
+  clearTimeout(expiryTimer);
+  const link = getPuppyLinkSnapshot();
+  if (!linkStore.listeners.size || link?.state !== "live") return;
+  expiryTimer = setTimeout(() => {
+    const snapshot = getPuppyLinkSnapshot();
+    for (const listener of linkStore.listeners) listener(snapshot);
+  }, expireAt(link) - Date.now());
 }
 
 /**
@@ -332,8 +355,10 @@ export function refreshPuppyLink(): Promise<PuppyLink> {
     }
     linkStore.inFlight = null;
     linkStore.link = next;
-    for (const listener of linkStore.listeners) listener(next);
-    return next;
+    scheduleExpiry();
+    const snapshot = getPuppyLinkSnapshot();
+    for (const listener of linkStore.listeners) listener(snapshot);
+    return snapshot ?? derivePuppyLink(null, Date.now());
   });
   linkStore.inFlight = read;
   return read;
@@ -346,7 +371,10 @@ export function refreshPuppyLink(): Promise<PuppyLink> {
  */
 export function subscribePuppyLink(listener: LinkListener): () => void {
   linkStore.listeners.add(listener);
-  if (!getPuppyLinkSnapshot()) void refreshPuppyLink();
+  const cached = getPuppyLinkSnapshot();
+  if (!cached || (cached.state !== "unlinked" && cached.state !== "revoked" &&
+      Date.now() - cached.checkedAt >= PUPPY_LINK_POLL_MS)) void refreshPuppyLink();
+  if (linkStore.listeners.size === 1) scheduleExpiry();
   if (linkStore.timer === null) {
     // On the shared idle clock (one wake with the other polls, after a
     // frame, never while hidden); the handle is the unregister function.
@@ -363,6 +391,7 @@ export function subscribePuppyLink(listener: LinkListener): () => void {
   return () => {
     linkStore.listeners.delete(listener);
     if (linkStore.listeners.size === 0 && linkStore.timer !== null) {
+      clearTimeout(expiryTimer);
       linkStore.timer();
       linkStore.timer = null;
     }
@@ -371,6 +400,7 @@ export function subscribePuppyLink(listener: LinkListener): () => void {
 
 /** Test seam: forget the last read and stop any poll. */
 export function resetPuppyLinkStoreForTests(): void {
+  clearTimeout(expiryTimer);
   if (linkStore.timer !== null) linkStore.timer();
   linkStore.timer = null;
   linkStore.owner = null;

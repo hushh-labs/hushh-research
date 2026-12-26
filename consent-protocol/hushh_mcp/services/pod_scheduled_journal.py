@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -78,8 +77,7 @@ class ScheduledTaskJournal:
         self._sealed_history: bytes | None = None
         # Proposal reads share the same verified tail without exposing the payloads
         # to the schedule list. Only ciphertext is retained between calls.
-        dev = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-        self._proposal_blobs: list[bytes] | None = [] if dev else None
+        self._proposal_blobs: list[bytes] | None = []
         self._proposal_bytes = 0
         self._checkpoint = pod_fold_checkpoint.FoldCheckpoint(
             log,
@@ -94,7 +92,7 @@ class ScheduledTaskJournal:
             log_resolver=lambda: self.log,
             clock=clock,
             hushh_id=access.pod_id,
-            verified_history=self._proposal_history if dev else None,
+            verified_history=self._proposal_history,
         )
 
     async def check(self) -> None:

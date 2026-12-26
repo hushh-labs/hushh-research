@@ -687,7 +687,8 @@ export async function ownerPodRequest(
   }
   if (
     route === "memory/document" &&
-    (method !== "PUT" || session.role !== "app" || !session.scopes.includes("pod.config"))
+    (method !== "PUT" || session.role !== "app" || !session.scopes.includes("pod.config") ||
+      (path !== route && (!/^\?pending_facts=[01]$/.test(path.slice(route.length)) || !session.scopes.includes("pkm.read"))))
   ) {
     throw new Error("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
   }

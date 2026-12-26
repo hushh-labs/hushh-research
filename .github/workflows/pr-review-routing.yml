@@ -1,7 +1,9 @@
 name: PR Review Routing
 
 on:
-  pull_request_target:
+  # Public repositories refuse pull_request_target by default. Same-repository
+  # branches get a write token here; forks never do, so they are routed by hand.
+  pull_request:
     branches: [dev, uat, main]
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -15,7 +17,7 @@ concurrency:
 
 jobs:
   route:
-    if: github.repository == 'hushh-labs/hushh-research' && !github.event.pull_request.draft
+    if: github.repository == 'hushh-labs/hushh-research' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -40,4 +42,8 @@ jobs:
           failed=0
           for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
           (( failed == 0 ))
-          python3 -I "$router" --pull-request-target --apply
+          if ! grep -q -- --pull-request-event "$router"; then
+            echo "::notice::The base branch still has the earlier router. Route this PR with ./bin/hushh agents review-route."
+            exit 0
+          fi
+          python3 -I "$router" --pull-request-event --apply

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
@@ -783,6 +784,11 @@ PodChatRequest = Annotated[
 
 @router.post("")
 async def chat(input: PodChatRequest, owner: PodChatContext = Depends(context)):
+    from hushh_mcp.services.pod_chat_message_delete import finish_deletes
+
+    # A message deleted while One was replying leaves before the model reads this chat again.
+    if not _turn_running(owner, input.thread_id):
+        await finish_deletes(owner, app_name=ONE_APP_NAME, conversation_id=input.thread_id)
     if isinstance(input, NativePodChatRequest):
         return await _native_chat(input, owner)
     return await _legacy_chat(input, owner)
@@ -872,6 +878,9 @@ async def search_chat_history(
             owner.owner, session.state, lookup=PodConsentReadPort(owner).lookup
         )
 
+    async def without_deleted(session):
+        return (await _without_deleted_messages(owner, session.id, session, settled=False))[:2]
+
     try:
         result = await search_conversations(
             input,
@@ -880,6 +889,7 @@ async def search_chat_history(
             consent=consent,
             check_access=owner.require_access,
             disconnected=request.is_disconnected,
+            without_deleted=without_deleted,
         )
     except InvalidSearchCursor:
         raise HTTPException(400, detail="Invalid search continuation") from None
@@ -899,7 +909,11 @@ async def conversations(
     except TypeError:
         response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
     owner.prepare_first_reply()
-    sessions = recent_chats(response.sessions, limit)
+    from hushh_mcp.services.pod_chat_message_delete import readable_sessions
+
+    sessions = await readable_sessions(
+        getattr(owner, "log", None), owner.owner, recent_chats(response.sessions, limit)
+    )
     # Old clients could stamp multiple rows as Main. Deterministically expose the
     # newest Main as canonical and keep older conflicting legacy Mains readable as
     # secondary chats so Main always resolves and zero history is lost.
@@ -950,6 +964,9 @@ async def history(
                 "turn": {"pending": True},
             }
         raise HTTPException(404, detail="Conversation not found.")
+    session, deleted_ids, answered_cards = await _without_deleted_messages(
+        owner, conversation_id, session, settled=not pending_before_read
+    )
     submitted = {source for event in session.events if (source := _submitted_source_id(event))}
     providers = _call_providers(session.events)
     from hushh_mcp.one_adk.consent_chat_admission import consent_history_access
@@ -979,11 +996,6 @@ async def history(
             _event_text(event) or receipt_text(event, conversation_id),
             _safe_agent_history_metadata(event, submitted, providers),
         ),
-    )
-    from hushh_mcp.services.pod_chat_message_delete import chat_marks_for_conversation
-
-    deleted_ids, answered_cards = await chat_marks_for_conversation(
-        getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
     )
     result["answeredCards"] = sorted(answered_cards)
     if deleted_ids and isinstance(result.get("messages"), list):
@@ -1026,6 +1038,36 @@ async def history(
         if value["reference"]["pendingHandle"] not in legacy_handles
     ]
     return result
+
+
+async def _without_deleted_messages(
+    owner: PodChatContext, conversation_id: str, session: Any, *, settled: bool
+) -> tuple[Any, frozenset[str], set[str]]:
+    """The conversation as the owner left it, finishing any delete that was only marked."""
+    from hushh_mcp.one_adk.chat_exchange_removal import without_deleted
+    from hushh_mcp.services.pod_chat_message_delete import (
+        finish_deletes,
+        history_marks_for_conversation,
+    )
+
+    log = getattr(owner, "log", None)
+    deleted, answered = await history_marks_for_conversation(
+        log, owner_id=owner.owner, conversation_id=conversation_id
+    )
+    changed = (
+        without_deleted(session, exchanges=deleted.exchanges, single_messages=deleted.one_side)
+        if deleted.message_ids and session.events
+        else None
+    )
+    if changed is None:
+        return session, deleted.message_ids, answered
+    if settled:
+        # When a turn is saving instead, this read already leaves the messages out.
+        with contextlib.suppress(RuntimeError):
+            await finish_deletes(
+                owner, app_name=ONE_APP_NAME, conversation_id=conversation_id, deleted=deleted
+            )
+    return changed[0], deleted.message_ids, answered
 
 
 class BrowserActivityHistoryRequest(BaseModel):
@@ -1159,23 +1201,30 @@ async def delete_message(
     message_id: str,
     owner: PodChatContext = Depends(owner_context),
 ):
-    """Record an encrypted per-message tombstone for one owner conversation."""
-    from hushh_mcp.services.pod_chat_message_delete import tombstone_chat_message
+    """Remove one whole exchange: this message, its paired side, and One's work between them."""
+    from hushh_mcp.services.chat_key import request_has_chat_key
+    from hushh_mcp.services.pod_chat_message_delete import delete_exchange
+
+    # An app that sends no chat key cannot open the chat here; the next one that does finishes it.
+    rewrite = request_has_chat_key(owner.owner) and not _turn_running(owner, conversation_id)
 
     receipt = await _seal_chat_mark(
         owner,
         conversation_id,
-        lambda: tombstone_chat_message(
-            owner.log,
-            owner_id=owner.owner,
+        lambda: delete_exchange(
+            owner,
+            app_name=ONE_APP_NAME,
             conversation_id=conversation_id,
             message_id=message_id,
+            rewrite=rewrite,
         ),
         invalid_code="POD_CHAT_MESSAGE_ID_INVALID",
     )
     return {
         "conversation_id": receipt["conversation_id"],
         "message_id": receipt["message_id"],
+        "deleted_message_ids": receipt["deleted_message_ids"],
+        "deleted_invocation_ids": receipt["deleted_invocation_ids"],
         "deleted": True,
     }
 

@@ -49,24 +49,24 @@ describe("Chat task release boundaries", () => {
     expect(chatTasksAvailable()).toBe(false);
   });
 
-  it.each([
+  it.each((["ios", "android"] as const).flatMap(device => ([
     ["uat", "https://api.uat.hushh.ai", true],
     ["uat", "https://consent-protocol-f2gsa4kfsq-uc.a.run.app", true],
     ["uat", "https://api.hussh.ai", false],
     ["production", "https://stage.api.hussh.ai", true],
     ["production", "https://api.hussh.ai", false],
     ["production", "https://stage.api.hussh.ai.invalid", false],
-  ] as const)("requires matching iOS packaging for %s on %s", (environment, backend, enabled) => {
-    vi.stubGlobal("window", { location: new URL("capacitor://localhost") });
+  ] as const).map(row => [device, ...row] as const)))("requires matching %s packaging for %s on %s", (device, environment, backend, enabled) => {
+    vi.stubGlobal("window", { location: new URL(device === "ios" ? "capacitor://localhost" : "https://localhost") });
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", environment);
     vi.stubEnv("BACKEND_URL", undefined);
     vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", backend);
-    platform.mockReturnValue("ios");
+    platform.mockReturnValue(device);
     vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", undefined);
     expect(chatTasksAvailable()).toBe(false);
     vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", "1");
     expect(chatTasksAvailable()).toBe(enabled);
-    platform.mockReturnValue("android");
+    vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", "0");
     expect(chatTasksAvailable()).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { Loader2 } from "@/components/icons";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
@@ -22,6 +23,7 @@ const { header, welcome, puppy, oneComposer, plans, variant } = JSON.parse(root.
       welcomeName?: string;
       workingSubtitle?: string;
       unlinked?: boolean;
+      offline?: boolean;
     };
   };
 const models = [
@@ -61,13 +63,17 @@ function HeaderFixture() {
             >
               <div className={artwork.containerClass}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- test fixture needs the plain element it measures. */}
-                <img data-testid="one-artwork" alt="" width="64" height="64" className={artwork.className} />
+                <img data-testid="one-artwork" data-one-presence-artwork={variant.workingSubtitle ? "working" : undefined}
+                  src={variant.workingSubtitle ? "/one-presence/poster/compact/working.png" : undefined} alt="" width="64" height="64" className={artwork.className} />
               </div>
             </button>
           </div>
           <div data-agent-chat-identity-pill="true" className="min-w-0">
             <div data-testid="agent-name" data-profile-role={header.nameRole} className={header.nameClass}>{plan.name}</div>
-            {subtitle && <p data-testid="agent-subtitle" className={header.subtitleClass}><span className="block truncate">{subtitle}</span></p>}
+            {subtitle && <p data-testid="agent-subtitle" className={header.subtitleClass}><span className="flex min-w-0 items-center gap-1">
+              {variant.workingSubtitle && <span className="flex shrink-0"><Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /></span>}
+              <span className="truncate">{subtitle}</span>
+            </span></p>}
           </div>
         </div>
         <div data-agent-chat-header-region="actions" data-testid="agent-header-cluster" className={header.clusterClass}>
@@ -85,7 +91,7 @@ function HeaderFixture() {
             }}
             saving={false}
             puppyLive
-            puppyState={variant.unlinked ? "unlinked" : "live"}
+            puppyState={variant.unlinked ? "unlinked" : variant.offline ? "quiet" : "live"}
             onSurfaceChange={next => {
               if (next === "puppy") setVisited(true);
               setSurface(next);

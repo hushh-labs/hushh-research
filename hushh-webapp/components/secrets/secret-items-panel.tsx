@@ -52,6 +52,8 @@ export type SecretItemsPanelProps = {
     onEdit: (id: string) => void;
     onUpdate: (id: string, patch: Partial<VaultItemGovernance>) => void;
     testId?: string;
+    /** Shown when no row is listed. The host knows whether that is a search, a load or an empty vault. */
+    emptyLabel: string;
   };
   items: readonly SecretPanelItem[];
   /** Values the host decrypted after unlock, by item id. Memory only. */
@@ -342,7 +344,7 @@ export function SecretItemsPanel({
               {rows}
             </ul>
           ) : (
-            <SettingsRow title="No matching keys, IDs, or notes" />
+            <SettingsRow title={vault.emptyLabel} />
           )}
         </SettingsGroup>
         {offerButtons}

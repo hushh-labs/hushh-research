@@ -105,7 +105,8 @@ async def test_memory_preparation_refuses_wrong_owner_and_device_before_generati
     monkeypatch.setattr(
         pod_commands, "ADMISSION", SimpleNamespace(acquire_turn=AsyncMock(return_value=permit))
     )
-    model = SimpleNamespace(provider="gemini", model="synthetic", runtime_mode="byok")
+    caplog.set_level(logging.INFO, logger="hushh_mcp.one_adk.memory_telemetry")
+    model = SimpleNamespace(provider="gemini", model="gemini-helium", runtime_mode="byok")
     model_builder = Mock(return_value=model)
     monkeypatch.setattr(preparation, "_owner_model", model_builder)
     payload = {
@@ -166,6 +167,7 @@ async def test_memory_preparation_refuses_wrong_owner_and_device_before_generati
             assert response.json()["detail"]["code"] == code
         model_builder.assert_not_called()
         generator.assert_not_awaited()
+        assert "one.memory_autowriter" not in caplog.text
         response = client.post(
             f"/api/one/pod/memory/{operation}",
             json=body(USER),
@@ -175,6 +177,11 @@ async def test_memory_preparation_refuses_wrong_owner_and_device_before_generati
         generator.assert_awaited_once()
         if operation == "rewrite":
             assert generator.call_args.kwargs["model"] is model
+            assert (
+                "one.memory_autowriter model=gemini-helium provider=gemini "
+                "outcome=prepared ops_count=1 elapsed_ms=" in caplog.text
+            )
+            assert "notebook preference" not in caplog.text.lower()
             assert response.headers["cache-control"] == "private, no-store"
         else:
             assert generator.call_args.kwargs["user_id"] == USER
@@ -203,6 +210,8 @@ async def test_memory_preparation_refuses_wrong_owner_and_device_before_generati
             assert response.json() == {"detail": {"code": "MEMORY_REWRITE_UNAVAILABLE"}}
             assert "pod_memory.rewrite_failed error=RuntimeError" in caplog.text
             assert "Private model details" not in caplog.text
+            assert caplog.text.count("outcome=prepared") == 1
+            assert "outcome=error ops_count=1 elapsed_ms=" in caplog.text
             refusal = {"code": "OWNER_AI_QUOTA_EXCEEDED", "provider": "gemini"}
             monkeypatch.setattr(preparation, "owner_ai_refusal", lambda *_: refusal)
             response = client.post(

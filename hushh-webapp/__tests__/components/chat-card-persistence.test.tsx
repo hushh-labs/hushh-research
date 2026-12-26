@@ -745,10 +745,11 @@ describe("a task One may finish by itself", { timeout: 20000 }, () => {
     await ask("I finished the agenda", SAY);
     await ask("what is the weather", "It is sunny.");
     load.mockResolvedValue(oneMatch);
-    for (const newest of ["It is sunny.", "what is the weather"]) {
-      fireEvent.click(screen.getAllByRole("button", { name: "Delete message" }).at(-1)!);
-      await waitFor(() => expect(screen.queryByText(newest)).toBeNull());
-    }
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete message" }).at(-1)!);
+    await waitFor(() => {
+      expect(screen.queryByText("It is sunny.")).toBeNull();
+      expect(screen.queryByText("what is the weather")).toBeNull();
+    });
     expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
     await quiet();
     expect(setStatus).not.toHaveBeenCalled();

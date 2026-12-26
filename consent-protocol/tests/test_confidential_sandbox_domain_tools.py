@@ -504,7 +504,47 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
                 "circleId": "circle-trusted",
                 "name": "Trusted",
                 "kind": "other",
+                "isSystem": True,
                 "systemKind": "trusted",
+                "role": "owner",
+                "memberCount": 3,
+                "unreadCount": 0,
+                "latestSequence": 0,
+                "muted": False,
+                "members": [
+                    {
+                        "displayName": "Jhumma",
+                        "personRef": "pref-self",
+                        "role": "owner",
+                        "relationship": "self",
+                        "isOwner": True,
+                        "isSelf": True,
+                    },
+                    {
+                        "displayName": "Priya Nair",
+                        "personRef": "pref-priya",
+                        "role": "member",
+                        "relationship": "connected",
+                        "isOwner": False,
+                        "isSelf": False,
+                    },
+                    {
+                        "displayName": "Sharu Khan",
+                        "personRef": "pref-sharu",
+                        "role": "member",
+                        "relationship": "connected",
+                        "isOwner": False,
+                        "isSelf": False,
+                    },
+                ],
+                "recentMessages": [],
+            },
+            {
+                "circleId": "circle-family",
+                "name": "Family",
+                "kind": "family",
+                "isSystem": False,
+                "systemKind": None,
                 "role": "owner",
                 "memberCount": 3,
                 "unreadCount": 1,
@@ -548,7 +588,7 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
                         "ciphertext": "E2EE-BLOB-MUST-DROP",
                     }
                 ],
-            }
+            },
         ]
     }
 
@@ -580,7 +620,11 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
     assert members["member_names"] == ["Jhumma", "Priya Nair", "Sharu Khan"]
     assert members["other_member_names"] == ["Priya Nair", "Sharu Khan"]
 
-    circle_msgs = await messages_circle_tools.list_circle_messages(ctx, circle_name="Trusted")
+    # System Trusted circle is excluded from group-chat listings; ordinary circles remain visible
+    trusted_chat = await messages_circle_tools.list_circle_messages(ctx, circle_name="Trusted")
+    assert trusted_chat["status"] == "not_found"
+
+    circle_msgs = await messages_circle_tools.list_circle_messages(ctx, circle_name="Family")
     assert circle_msgs["status"] == "ok"
     assert circle_msgs["count"] == 1
     assert circle_msgs["messages"][0]["senderName"] == "Priya Nair"
@@ -604,11 +648,11 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
 
     # Outbound Circle Chat proposal is strictly confirmation-gated
     circle_prop = await messages_circle_tools.propose_send_circle_message(
-        "Trusted", "Landed safely at the airport!", ctx
+        "Family", "Landed safely at the airport!", ctx
     )
     assert circle_prop["status"] == "confirmation_required"
     assert circle_prop["channel"] == "one_circle_chat"
-    assert circle_prop["circle_id"] == "circle-trusted"
+    assert circle_prop["circle_id"] == "circle-family"
     assert circle_prop["recipient_names"] == ["Priya Nair", "Sharu Khan"]
     assert circle_prop["sent"] is False
     assert f"{STATE_PENDING_DIRECTIVE}:circle_chat_send" in ctx.state

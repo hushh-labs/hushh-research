@@ -32,7 +32,7 @@ export function runModelRuntimeAction(
 
   const model = typeof slots.model === "string" ? slots.model.trim() : "";
   if (!model) return { status: "blocked", summary: "Which cloud model should I use?" };
-  if (!preference || preference.verification === "unverified") {
+  if (!preference) {
     return { status: "blocked", summary: "Check your cloud connection before choosing a model." };
   }
   if (saving) return { status: "blocked", summary: "A model change is already in progress." };

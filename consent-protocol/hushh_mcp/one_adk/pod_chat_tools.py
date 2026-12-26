@@ -53,6 +53,12 @@ class PodChatSessionAccess:
     require_access: Callable[[], Awaitable[None]]
     main_conversation_id: str = ""
     propose_task: Callable[..., Awaitable[dict]] | None = None
+    log: Any = None
+
+    async def readable(self, sessions: list[Any]) -> list[Any]:
+        from hushh_mcp.services.pod_chat_message_delete import readable_sessions
+
+        return list(await readable_sessions(self.log, self.owner_id, sessions))
 
 
 _pod_chat_access: ContextVar[PodChatSessionAccess | None] = ContextVar(
@@ -268,6 +274,7 @@ async def list_chats(
     sessions = recent_chats(
         _owned_sessions(response.sessions, access), bounded_limit, access.main_conversation_id
     )
+    sessions = await access.readable(sessions)
     await access.require_access()
     return {
         "status": "ok",
@@ -335,7 +342,7 @@ async def search_chats(
         reverse=True,
     )
     matches: list[dict[str, Any]] = []
-    for session in sessions:
+    for session in await access.readable(sessions):
         if len(matches) >= bounded_limit:
             break
         rows = _visible_chat_rows(session, session.events, deletion_fence)
@@ -424,6 +431,7 @@ async def rename_chat(
     )
 
     deletion_fence = await current_deletion_fence(access.owner_id)
+    [existing] = await access.readable([existing])
     previous_title = _chat_tool_title(existing, deletion_fence)
     try:
         updated = await access.sessions.set_title(
@@ -441,6 +449,7 @@ async def rename_chat(
             "message": "That conversation could not be found.",
         }
     await access.require_access()
+    [updated] = await access.readable([updated])
     new_title = _chat_tool_title(updated, None)  # The owner's own words, typed just now.
     revision = title_revision(updated)
     if revision is not None:
@@ -506,6 +515,7 @@ async def switch_chat(
         }
     is_main = main_chat_role(session, access.main_conversation_id)
     deletion_fence = await current_deletion_fence(access.owner_id)
+    [session] = await access.readable([session])
     title = "One" if is_main else _chat_tool_title(session, deletion_fence)
 
     route = "/one" if is_main else f"/one?conversation={clean_id}"
@@ -621,6 +631,7 @@ async def propose_clear_or_delete_chat(
     if is_main is None:
         return _unresolved_role()
     deletion_fence = await current_deletion_fence(access.owner_id)
+    [session] = await access.readable([session])
     title = "One" if is_main else _chat_tool_title(session, deletion_fence)
     await access.require_access()
 

@@ -520,11 +520,29 @@ An explicitly paused series still skips elapsed slots on resume.
 Dev and UAT Private Sandbox environments advertise `recurrence_controls_available`
 when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
 defaults on in Dev and UAT and off in Production until native cross-device sign-off).
+Conversational goal planning in typed Chat follows the same switch, so setting it to `0` turns
+both off. After a connector read, Chat may offer to complete a saved step. Only the owner's tap
+completes it. The planning guide is the `planning-in-chat.md` reference of the
+`goals-and-schedules` skill, loaded only when the owner plans a goal.
 Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
 hot digest, Pod Memory digest, Pod-local PKM grounding, and Agent-Custody active Goals
 and Tasks projection ephemerally in memory after verifying `session_only_lockdown` is off.
 When the sandbox holds the owner's `memory.md` copy, that copy replaces the Personal Wiki
 and Pod Memory digests.
+
+The owner app updates this copy through `PUT /api/one/pod/memory/document` with
+`pod.config` on a held Pod session. Omitting `pending_facts` preserves legacy behavior.
+The optional values `1` (allow and collect reviewed additions) and `0` (pause) also
+require `pkm.read` for the same owner. Only a successful opted-in exchange can return
+`pendingFacts`. Fetching additions does not acknowledge them. The Pod retains them
+until a later synced document includes them or the owner deletes them. A stale copy
+can pause capture but cannot replace newer text or enable capture.
+
+After a scheduled task completes without pending approvals, the Pod may review a
+matching, current owner-indexed fact. It can select at most one fact at confidence
+0.72 or higher. The model cannot author a new fact in this step. The Pod checks the
+owner's capture setting, review policy, lockdown and deletion fences before storage.
+Ask before saving pauses this exchange when the preference reaches the Pod.
 
 `GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
 `DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod

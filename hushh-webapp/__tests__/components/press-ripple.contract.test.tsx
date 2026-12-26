@@ -24,7 +24,7 @@ import path from "node:path";
 
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AgentFollowUpSuggestions } from "@/components/agent/agent-follow-up-suggestions";
@@ -32,6 +32,12 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AppStreamSection } from "@/components/app-ui/stream-progress-panel";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
 import { IntroStep } from "@/components/onboarding/IntroStep";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button as StockButton } from "@/components/ui/button";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 
@@ -117,10 +123,8 @@ function listSourceFiles(dir: string): string[] {
   return out;
 }
 
-const RIPPLE_HOST = ":scope > .morphy-ripple-host";
-
 function rippleHosts(element: Element) {
-  return element.querySelectorAll(RIPPLE_HOST);
+  return Array.from(element.children).filter((child) => child.classList.contains("morphy-ripple-host"));
 }
 
 function stubMatchMedia(reduced: boolean) {
@@ -161,7 +165,7 @@ beforeAll(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  document.body.innerHTML = "";
+  cleanup();
 });
 
 describe("scanners (negative controls)", () => {
@@ -238,6 +242,65 @@ describe("no bounce", () => {
 });
 
 describe("ripple on by default", () => {
+  function expectAttachedRipple(control: HTMLElement) {
+    expect(control).toHaveClass("relative", "overflow-hidden");
+    expect(rippleHosts(control)).toHaveLength(1);
+    const ripple = control.querySelector<HTMLElement & { attachedTo: HTMLElement }>("md-ripple");
+    expect(ripple?.attachedTo).toBe(control);
+  }
+
+  it("keeps a single Button ripple on each confirmation action", () => {
+    render(
+      <AlertDialog defaultOpen>
+        <AlertDialogContent>
+          <AlertDialogTitle>Remove card?</AlertDialogTitle>
+          <AlertDialogDescription>This removes the saved card.</AlertDialogDescription>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled>Remove</AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>,
+    );
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expectAttachedRipple(remove);
+    expectAttachedRipple(screen.getByRole("button", { name: "Cancel" }));
+    expect(remove).toBeDisabled();
+    expect(remove.querySelector("md-ripple")).toHaveProperty("disabled", true);
+  });
+
+  it("attaches one ripple to plain menu rows, links and slotted Buttons", () => {
+    render(
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>More</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Copy</DropdownMenuItem>
+          <DropdownMenuItem asChild><a href="/one">Open One</a></DropdownMenuItem>
+          <DropdownMenuItem asChild><StockButton>Share</StockButton></DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    for (const name of ["Copy", "Open One", "Share"]) {
+      expectAttachedRipple(screen.getByRole("menuitem", { name }));
+    }
+    expect(screen.getByRole("menuitem", { name: "Open One" })).toHaveAttribute("href", "/one");
+  });
+
+  it("attaches feedback to the select row outside the projected value", async () => {
+    render(
+      <Select defaultOpen defaultValue="private" preferMorphyPopover>
+        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="private">Private</SelectItem>
+          <SelectItem value="shared">Shared</SelectItem>
+        </SelectContent>
+      </Select>,
+    );
+    expectAttachedRipple(await screen.findByRole("option", { name: "Private" }));
+    expectAttachedRipple(screen.getByRole("option", { name: "Shared" }));
+    const value = document.querySelector('[data-slot="select-value"]');
+    expect(value).toHaveTextContent("Private");
+    expect(value?.querySelector(".morphy-ripple-host")).toBeNull();
+  });
+
   it("gives the stock Button one ripple, attached to the button itself", async () => {
     render(<StockButton>Continue</StockButton>);
     const button = screen.getByRole("button", { name: "Continue" });
@@ -429,9 +492,11 @@ describe("agent chat", () => {
     expect(send.className).not.toMatch(/scale-/);
 
     const workspace = read("components/agent/agent-chat-workspace.tsx");
-    expect(workspace).toMatch(
-      /type="submit"\s+data-agent-composer-action="send"[^>]{0,160}rippleEffect="fill"[^>]{0,500}aria-label="Send message"/,
-    );
+    // Inspect one opening tag. Wrapper styling may sit between attributes.
+    const submit = workspace.match(/<ShellActionSurface\b[^>]*data-agent-composer-action="send"[^>]*>/)?.[0];
+    expect(submit).toContain('type="submit"');
+    expect(submit).toContain('rippleEffect="fill"');
+    expect(submit).toContain('aria-label="Send message"');
   });
 
   it("wires the ripple into the chat's message actions and Activity trigger", async () => {

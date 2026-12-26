@@ -773,7 +773,10 @@ def test_export_reflects_tombstones_and_carries_no_plaintext() -> None:
     store = PodMemoryStore(hushh_id=OWNER, pod_key=KEY)
     allergy = "canary-almond-allergy-live"
     account = "canary-meridian-account-revoked"
-    pin = "canary-tombstone-pin-4269-secret"
+    assert (
+        store.add(text="the account ends in canary-tombstone-pin-4269-secret", kind="fact") is None
+    )
+    pin = "canary-tombstone-ref-4269-opaque"
     keep = store.add(text=f"{allergy} but other nuts are fine", kind="fact")
     drop = store.add(text=f"the {account} ends in {pin}", kind="fact")
     assert keep is not None and drop is not None

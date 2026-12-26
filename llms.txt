@@ -69,6 +69,7 @@
 - [docs/operations/README.md](docs/operations/README.md): Operations hub and runbook index
 - [docs/operations/environments.md](docs/operations/environments.md): Local, Dev, UAT, and Production environment profiles
 - [docs/operations/releases/ci.md](docs/operations/releases/ci.md): CI gates, Merge Queue, and deployment contracts
+- [docs/operations/ci/gke-spot-arc-nvme-runners.md](docs/operations/ci/gke-spot-arc-nvme-runners.md): Disabled Linux CI burst pool, isolation, cache contract and rollback
 - [docs/operations/ci/cloud-build-compute-mirror.md](docs/operations/ci/cloud-build-compute-mirror.md): Backup Linux CI compute on Cloud Build, parallel queues, developer access, and full outage mode
 - [docs/operations/releases/branch-governance.md](docs/operations/releases/branch-governance.md): Protected branch and release authority model
 - [docs/operations/releases/release-control-and-versioning.md](docs/operations/releases/release-control-and-versioning.md): Worktree and release map, dark staging isolation, source and traffic verification, uniform YY.M.N versioning and UTC release clock
