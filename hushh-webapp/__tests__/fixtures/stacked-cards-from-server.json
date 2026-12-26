@@ -1,0 +1,204 @@
+{
+  "twoMessages": {
+    "live": "event: client_directive\ndata: {\"id\":\"event-call-priya-call-asha:0b3c6b3e9f898d7c\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_00000000000000000001\",\"clientMessageId\":\"00000000-0000-4000-8000-000000000002\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-priya\",\"recipientName\":\"Priya Nair\",\"body\":\"See you at 5\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-priya-call-asha:77ed0b529288e088\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_00000000000000000003\",\"clientMessageId\":\"00000000-0000-4000-8000-000000000004\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
+    "say": "Both messages are ready to review.",
+    "cards": [
+      {
+        "id": "event-call-priya-call-asha:0b3c6b3e9f898d7c",
+        "tool": "app_action",
+        "payload": {
+          "id": "event-call-priya-call-asha:0b3c6b3e9f898d7c",
+          "kind": "action",
+          "payload": {
+            "actionId": "messages.send_direct",
+            "type": "messages.send_confirm",
+            "proposalId": "dm_send_00000000000000000001",
+            "clientMessageId": "00000000-0000-4000-8000-000000000002",
+            "channel": "one_direct_message",
+            "conversationId": null,
+            "recipientPersonRef": "pref-priya",
+            "recipientName": "Priya Nair",
+            "body": "See you at 5",
+            "needsConfirmation": true,
+            "confirmLabel": "Send message"
+          }
+        }
+      },
+      {
+        "id": "event-call-priya-call-asha:77ed0b529288e088",
+        "tool": "app_action",
+        "payload": {
+          "id": "event-call-priya-call-asha:77ed0b529288e088",
+          "kind": "action",
+          "payload": {
+            "actionId": "messages.send_direct",
+            "type": "messages.send_confirm",
+            "proposalId": "dm_send_00000000000000000003",
+            "clientMessageId": "00000000-0000-4000-8000-000000000004",
+            "channel": "one_direct_message",
+            "conversationId": null,
+            "recipientPersonRef": "pref-asha",
+            "recipientName": "Asha Rao",
+            "body": "Running late",
+            "needsConfirmation": true,
+            "confirmLabel": "Send message"
+          }
+        }
+      }
+    ]
+  },
+  "messageAndCircle": {
+    "live": "event: client_directive\ndata: {\"id\":\"event-call-asha-call-family:755b8c7d9752d005\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_00000000000000000005\",\"clientMessageId\":\"00000000-0000-4000-8000-000000000006\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-asha-call-family:049ba16867b6384a\",\"kind\":\"action\",\"payload\":{\"actionId\":\"circle_chat.send\",\"type\":\"circle_chat.send_confirm\",\"proposalId\":\"circle_send_00000000000000000007\",\"channel\":\"one_circle_chat\",\"circleId\":\"00000000-0000-4000-8000-0000000000c1\",\"circleName\":\"Family\",\"memberCount\":2,\"body\":\"Dinner at 8\",\"needsConfirmation\":true,\"confirmLabel\":\"Send to Family\"}}\n\n",
+    "say": "Both are ready to review.",
+    "cards": [
+      {
+        "id": "event-call-asha-call-family:755b8c7d9752d005",
+        "tool": "app_action",
+        "payload": {
+          "id": "event-call-asha-call-family:755b8c7d9752d005",
+          "kind": "action",
+          "payload": {
+            "actionId": "messages.send_direct",
+            "type": "messages.send_confirm",
+            "proposalId": "dm_send_00000000000000000005",
+            "clientMessageId": "00000000-0000-4000-8000-000000000006",
+            "channel": "one_direct_message",
+            "conversationId": null,
+            "recipientPersonRef": "pref-asha",
+            "recipientName": "Asha Rao",
+            "body": "Running late",
+            "needsConfirmation": true,
+            "confirmLabel": "Send message"
+          }
+        }
+      },
+      {
+        "id": "event-call-asha-call-family:049ba16867b6384a",
+        "tool": "app_action",
+        "payload": null
+      }
+    ]
+  },
+  "connectAndMessage": {
+    "live": "event: client_directive\ndata: {\"id\":\"event-call-one-call-asha:83baeaa76282a105\",\"kind\":\"action\",\"payload\":{\"actionId\":\"connect.send_request\",\"slots\":{\"person\":\"Neelesh Rao\",\"people\":[{\"personRef\":\"cp1.nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"name\":\"Neelesh Rao\",\"relationship\":\"none\"}],\"resume\":false,\"otherQuestion\":false},\"needsConfirmation\":true,\"trustedActivationRequired\":false}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-one-call-asha:19e48d8e15e0c656\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_00000000000000000008\",\"clientMessageId\":\"00000000-0000-4000-8000-000000000009\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
+    "say": "Neelesh is on Hussh, and the message to Asha is ready.",
+    "cards": [
+      {
+        "id": "event-call-one-call-asha:83baeaa76282a105",
+        "tool": "app_action",
+        "payload": {
+          "id": "event-call-one-call-asha:83baeaa76282a105",
+          "kind": "action",
+          "payload": {
+            "actionId": "connect.send_request",
+            "slots": {
+              "person": "Neelesh Rao",
+              "people": [
+                {
+                  "personRef": "cp1.nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+                  "name": "Neelesh Rao",
+                  "relationship": "none"
+                }
+              ],
+              "resume": false,
+              "otherQuestion": false
+            },
+            "needsConfirmation": true,
+            "trustedActivationRequired": false
+          }
+        }
+      },
+      {
+        "id": "event-call-one-call-asha:19e48d8e15e0c656",
+        "tool": "app_action",
+        "payload": {
+          "id": "event-call-one-call-asha:19e48d8e15e0c656",
+          "kind": "action",
+          "payload": {
+            "actionId": "messages.send_direct",
+            "type": "messages.send_confirm",
+            "proposalId": "dm_send_00000000000000000008",
+            "clientMessageId": "00000000-0000-4000-8000-000000000009",
+            "channel": "one_direct_message",
+            "conversationId": null,
+            "recipientPersonRef": "pref-asha",
+            "recipientName": "Asha Rao",
+            "body": "Running late",
+            "needsConfirmation": true,
+            "confirmLabel": "Send message"
+          }
+        }
+      }
+    ]
+  },
+  "twoEmails": {
+    "live": "data: {\"id\":\"event-call-maya-call-sam\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\"},\"gmail_send\":\"ready\"}}},{\"functionResponse\":{\"id\":\"call-sam\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"sam@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email sam@example.test\",\"to\":\"sam@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Invoice\",\"body\":\"The invoice is ready.\"},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "say": "Both drafts are open.",
+    "cards": [
+      {
+        "id": "call-maya",
+        "tool": "mail_draft",
+        "payload": null
+      },
+      {
+        "id": "call-sam",
+        "tool": "mail_draft",
+        "payload": null
+      }
+    ]
+  },
+  "movedEmail": {
+    "live": "data: {\"id\":\"event-call-priya\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-priya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"priya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email priya@example.test\",\"to\":\"priya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Invoice\",\"body\":\"The invoice is ready.\",\"another_email\":false},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "say": "It goes to Priya now.",
+    "cards": [
+      {
+        "id": "call-priya",
+        "tool": "mail_draft",
+        "payload": null
+      }
+    ]
+  },
+  "oneMoreEmail": {
+    "live": "data: {\"id\":\"event-call-maya-2\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya-2\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"And dinner on Sunday?\",\"another_email\":true},\"gmail_send\":\"ready\"}}}]}}\n\n",
+    "say": "One more for Maya is open.",
+    "cards": [
+      {
+        "id": "call-maya-2",
+        "tool": "mail_draft",
+        "payload": null
+      }
+    ]
+  },
+  "emailAndMessage": {
+    "live": "data: {\"id\":\"event-call-maya-call-asha\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call-maya\",\"name\":\"open_gmail_email_draft\",\"response\":{\"status\":\"draft_opened\",\"envelope\":{\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\"},\"draft\":{\"instruction\":\"Email maya@example.test\",\"to\":\"maya@example.test\",\"cc\":\"\",\"bcc\":\"\",\"subject\":\"Lunch\",\"body\":\"Friday at one?\"},\"gmail_send\":\"ready\"}}}]}}\n\nevent: client_directive\ndata: {\"id\":\"event-call-maya-call-asha:a2c0b4c0c679d9eb\",\"kind\":\"action\",\"payload\":{\"actionId\":\"messages.send_direct\",\"type\":\"messages.send_confirm\",\"proposalId\":\"dm_send_0000000000000000000a\",\"clientMessageId\":\"00000000-0000-4000-8000-00000000000b\",\"channel\":\"one_direct_message\",\"conversationId\":null,\"recipientPersonRef\":\"pref-asha\",\"recipientName\":\"Asha Rao\",\"body\":\"Running late\",\"needsConfirmation\":true,\"confirmLabel\":\"Send message\"}}\n\n",
+    "say": "The email and the message are ready to review.",
+    "cards": [
+      {
+        "id": "call-maya",
+        "tool": "mail_draft",
+        "payload": null
+      },
+      {
+        "id": "event-call-maya-call-asha:a2c0b4c0c679d9eb",
+        "tool": "app_action",
+        "payload": {
+          "id": "event-call-maya-call-asha:a2c0b4c0c679d9eb",
+          "kind": "action",
+          "payload": {
+            "actionId": "messages.send_direct",
+            "type": "messages.send_confirm",
+            "proposalId": "dm_send_0000000000000000000a",
+            "clientMessageId": "00000000-0000-4000-8000-00000000000b",
+            "channel": "one_direct_message",
+            "conversationId": null,
+            "recipientPersonRef": "pref-asha",
+            "recipientName": "Asha Rao",
+            "body": "Running late",
+            "needsConfirmation": true,
+            "confirmLabel": "Send message"
+          }
+        }
+      }
+    ]
+  }
+}
