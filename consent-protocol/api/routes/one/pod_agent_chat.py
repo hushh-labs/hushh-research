@@ -314,6 +314,9 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         # This pod accepts `pendingEmailDraft` in forwardedProps so open mail
         # draft cards can be revised across native and AG-UI follow-up turns.
         "pendingEmailDraftVersion": 1,
+        # `pendingEmailDraft.others` too. A pod without this could send one of several open
+        # drafts on a typed "send it", so the app tells such a pod about none of them.
+        "severalEmailDraftsVersion": 1,
         # This pod accepts `mailChoices`, so a brief leaves out what the owner put away.
         "mailChoicesVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
