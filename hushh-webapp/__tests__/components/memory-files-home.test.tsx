@@ -135,6 +135,9 @@ describe("MemoryFilesHome", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
     expect(screen.getByTestId("mock-secrets-list")).toBeTruthy();
     expect(secretsProps.singleList).toBe(true);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.getAllByTestId("mock-secrets-list")).toHaveLength(1);
+    expect(screen.queryByRole("tab", { name: "Logins" })).toBeNull();
     expect(screen.queryByTestId("memory-files-tab")).toBeNull();
     expect(screen.getByRole("tabpanel", { name: "Vault & Secrets" })).toContainElement(
       screen.getByTestId("mock-secrets-list"),

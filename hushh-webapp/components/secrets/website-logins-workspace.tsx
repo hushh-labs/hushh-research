@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, type ForwardedRef } from "react";
 import { usePathname } from "next/navigation";
 import { MoreHorizontal, Plus } from "@/components/icons";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
@@ -34,7 +34,7 @@ import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { normalizeVaultGovernance, type VaultItemGovernance } from "@/lib/pkm/vault-governance";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
-import { useWebsiteLogins } from "./use-website-logins";
+import { useWebsiteLogins, type WebsiteLoginsModel } from "./use-website-logins";
 import { WebsiteLoginEditor } from "./website-login-editor";
 import { WebsiteLoginSharing } from "./website-login-sharing";
 
@@ -47,14 +47,22 @@ function summarizeOrigins(origins: string[]): string {
   return `${primary} +${origins.length - 1} more`;
 }
 
-export function WebsiteLoginsWorkspace({
-  searchQuery = "",
-  secondaryAddAction = false,
-}: {
+export type WebsiteLoginsHandle = {
+  add(): void;
+  importCsv(): void;
+};
+
+type WebsiteLoginsProps = {
   searchQuery?: string;
   secondaryAddAction?: boolean;
-} = {}) {
-  const model = useWebsiteLogins();
+  compact?: boolean;
+  onAvailabilityChange?: (available: boolean) => void;
+};
+
+function WebsiteLoginsWorkspaceView(
+  { model, searchQuery = "", secondaryAddAction = false, compact = false, onAvailabilityChange }: WebsiteLoginsProps & { model: WebsiteLoginsModel },
+  ref: ForwardedRef<WebsiteLoginsHandle>,
+) {
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
   const route = normalizeStaticExportPathname(usePathname() ?? ROUTES.PKM);
@@ -65,6 +73,23 @@ export function WebsiteLoginsWorkspace({
   const [shareBusy, setShareBusy] = useOwnerPresentationState(model.owner, false);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const lastToastRef = useRef<string | null>(null);
+  const actionsDisabled = model.busy || model.uncertain;
+  const available = !model.locked && !actionsDisabled && !editor && !removing && !sharing;
+
+  useEffect(() => {
+    onAvailabilityChange?.(available);
+  }, [available, onAvailabilityChange]);
+
+  // Keep the file picker in the menu selection's user gesture. Only this
+  // workspace owns the file input, editor, and unlocked owner checks.
+  useImperativeHandle(ref, () => ({
+    add() {
+      if (available && model.current()) setEditor({ item: null, input: null });
+    },
+    importCsv() {
+      if (available && model.current()) csvInputRef.current?.click();
+    },
+  }));
 
   useEffect(() => {
     if (model.message && model.message !== lastToastRef.current) {
@@ -131,7 +156,14 @@ export function WebsiteLoginsWorkspace({
     );
   }
 
-  const actionsDisabled = model.busy || model.uncertain;
+  const query = searchQuery.trim().toLowerCase();
+  const logins = query
+    ? model.items.filter((item) =>
+        item.label.toLowerCase().includes(query) ||
+        (item.username ?? "").toLowerCase().includes(query) ||
+        item.boundOrigins.some((origin) => origin.toLowerCase().includes(query)),
+      )
+    : model.items;
 
   return (
     <section className="space-y-3" aria-label="Saved website logins">
@@ -191,21 +223,24 @@ export function WebsiteLoginsWorkspace({
 
       <SettingsGroup
         title="Website logins"
+        density={compact ? "compact" : undefined}
         separatorInset
         titleAction={
           <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant={secondaryAddAction ? "secondary" : "default"}
-              size={secondaryAddAction ? "action" : "flow"}
-              disabled={actionsDisabled}
-              onClick={() => setEditor({ item: null, input: null })}
-              data-voice-control-id="website-login-add"
-              aria-label="Add website login"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              Add
-            </Button>
+            {!compact ? (
+              <Button
+                type="button"
+                variant={secondaryAddAction ? "secondary" : "default"}
+                size={secondaryAddAction ? "action" : "flow"}
+                disabled={actionsDisabled}
+                onClick={() => setEditor({ item: null, input: null })}
+                data-voice-control-id="website-login-add"
+                aria-label="Add website login"
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                Add
+              </Button>
+            ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -220,13 +255,15 @@ export function WebsiteLoginsWorkspace({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  disabled={actionsDisabled}
-                  data-testid="website-login-import-csv"
-                  onSelect={() => csvInputRef.current?.click()}
-                >
-                  Import CSV
-                </DropdownMenuItem>
+                {!compact ? (
+                  <DropdownMenuItem
+                    disabled={actionsDisabled}
+                    data-testid="website-login-import-csv"
+                    onSelect={() => csvInputRef.current?.click()}
+                  >
+                    Import CSV
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem
                   disabled={model.busy || model.loading}
                   data-voice-control-id="website-login-refresh"
@@ -257,26 +294,28 @@ export function WebsiteLoginsWorkspace({
         ) : !model.loading && !model.failed && !model.items.length ? (
           <div className="px-4 py-5 text-sm text-muted-foreground">
             <p className="font-semibold text-foreground">No website logins yet</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              Save logins here or when signing in inside the Sandbox Browser. Your Allow tap is required for every sign-in, and One never sees your passwords.
-            </p>
+            {!compact ? (
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                Save logins here or when signing in inside the Sandbox Browser. Your Allow tap is required for every sign-in, and One never sees your passwords.
+              </p>
+            ) : null}
           </div>
+        ) : compact && query && !logins.length && !model.loading && !model.failed ? (
+          <div className="px-4 py-4 text-sm text-muted-foreground">No matching logins</div>
         ) : (
-          model.items
-            .filter((item) => {
-              const q = searchQuery.trim().toLowerCase();
-              if (!q) return true;
-              return (
-                item.label.toLowerCase().includes(q) ||
-                (item.username ?? "").toLowerCase().includes(q) ||
-                item.boundOrigins.some((origin) => origin.toLowerCase().includes(q))
-              );
-            })
+          logins
             .map((item) => {
               const gov = normalizeVaultGovernance(item.governance, "login");
-              const accessTag =
-                gov.agentAccess === "never" ? "Vault-only" : "Protected sign-in";
-              const sharingTag = gov.shareable ? "Sharing opt-in" : null;
+              const accessTag = gov.agentAccess === "never"
+                ? "Vault-only"
+                : compact ? "Protected fill" : "Protected sign-in";
+              const sharingTag = compact ? "Consent opt-in" : "Sharing opt-in";
+              const openLogin = () => {
+                if (actionsDisabled) return;
+                void model.reveal(item).then((input) => {
+                  if (input && model.current()) setEditor({ item, input });
+                });
+              };
               const updateLoginGovernance = async (patch: Partial<VaultItemGovernance>) => {
                 if (!userId || !vaultKey || !vaultOwnerToken) return;
                 const ok = await SecretsVaultService.updateSecretGovernance(
@@ -295,17 +334,14 @@ export function WebsiteLoginsWorkspace({
                 <SettingsRow
                   key={item.id}
                   title={item.label}
+                  textOverflow={compact ? "truncate" : "wrap"}
+                  trailingInteractive
                   description={[
                     summarizeOrigins(item.boundOrigins),
                     accessTag,
-                    ...(sharingTag ? [sharingTag] : []),
+                    ...(gov.shareable ? [sharingTag] : []),
                   ].join(" · ")}
-                  onClick={() => {
-                    if (actionsDisabled) return;
-                    void model.reveal(item).then((input) => {
-                      if (input && model.current()) setEditor({ item, input });
-                    });
-                  }}
+                  onClick={openLogin}
                   trailing={
                     <div
                       className="flex items-center gap-1"
@@ -316,10 +352,11 @@ export function WebsiteLoginsWorkspace({
                         variant="ghost"
                         size="compact"
                         disabled={actionsDisabled}
-                        onClick={() => setSharing(item)}
-                        data-voice-control-id="website-login-share"
+                        onClick={compact ? openLogin : () => setSharing(item)}
+                        aria-label={compact ? `View ${item.label}` : undefined}
+                        data-voice-control-id={compact ? undefined : "website-login-share"}
                       >
-                        Share
+                        {compact ? "View" : "Share"}
                       </Button>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -338,14 +375,19 @@ export function WebsiteLoginsWorkspace({
                           <DropdownMenuItem
                             disabled={actionsDisabled}
                             data-voice-control-id="website-login-edit"
-                            onSelect={() => {
-                              void model.reveal(item).then((input) => {
-                                if (input && model.current()) setEditor({ item, input });
-                              });
-                            }}
+                            onSelect={openLogin}
                           >
                             Edit privately
                           </DropdownMenuItem>
+                          {compact ? (
+                            <DropdownMenuItem
+                              disabled={actionsDisabled}
+                              data-voice-control-id="website-login-share"
+                              onSelect={() => setSharing(item)}
+                            >
+                              Share
+                            </DropdownMenuItem>
+                          ) : null}
                           <DropdownMenuItem
                             disabled={actionsDisabled}
                             onSelect={() => {
@@ -397,9 +439,11 @@ export function WebsiteLoginsWorkspace({
         )}
       </SettingsGroup>
 
-      <HelperText className="px-1">
-        Only you can use or share saved logins. Your Allow tap is required for every sign-in; One never sees passwords or verification codes. Forgetting a browser sign-in clears only saved cookies for those origins without deleting the login.
-      </HelperText>
+      {!compact ? (
+        <HelperText className="px-1">
+          Only you can use or share saved logins. Your Allow tap is required for every sign-in; One never sees passwords or verification codes. Forgetting a browser sign-in clears only saved cookies for those origins without deleting the login.
+        </HelperText>
+      ) : null}
 
       <AlertDialog
         open={Boolean(removing)}
@@ -439,4 +483,11 @@ export function WebsiteLoginsWorkspace({
       </AlertDialog>
     </section>
   );
+}
+
+export const WebsiteLoginsList = forwardRef(WebsiteLoginsWorkspaceView);
+
+export function WebsiteLoginsWorkspace(props: WebsiteLoginsProps) {
+  const model = useWebsiteLogins();
+  return <WebsiteLoginsList {...props} model={model} />;
 }

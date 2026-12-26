@@ -206,12 +206,17 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await mountBrowserFixtureModule(page, script);
       await page.getByRole("tab", { name: "Vault & Secrets" }).click();
       const vaultList = page.getByTestId("unified-pkm-vault");
-      for (const text of ["example.test", "Synthetic card ····0000", "Synthetic API key"]) {
-        await expect(vaultList.getByText(text, { exact: true }).first()).toBeVisible();
+      for (const text of ["example.test", "Synthetic card", "Synthetic API key"]) {
+        const row = vaultList.getByText(text, { exact: true });
+        await expect(row).toHaveCount(1);
+        await expect(row).toBeVisible();
       }
       await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
       await expect(page.locator('[role="tablist"], [role="radiogroup"]')).toHaveCount(1);
       await expect(page.getByRole("tab")).toHaveCount(3);
+      await expect(vaultList.getByText(/•••• 0000 ·/)).toBeVisible();
+      const filters = vaultList.getByRole("group", { name: "Filter Vault" });
+      await expect(filters.getByRole("button")).toHaveCount(4);
       const search = page.getByTestId("vault-search-input");
       const [stripBox, searchBox, addBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
@@ -224,6 +229,18 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`5-vault-${device}-${theme}.png`), fullPage: true });
 
+      await filters.getByRole("button", { name: "Keys & IDs" }).click();
+      await expect(vaultList.getByText("Synthetic card")).toHaveCount(0);
+      await page.getByTestId("vault-add-secret-button").click();
+      await expect(page.getByRole("menuitem")).toHaveCount(4);
+      const picker = page.waitForEvent("filechooser");
+      await page.getByTestId("website-login-import-csv").click();
+      await (await picker).setFiles([]);
+      await expect(filters.getByRole("button", { name: "Logins" })).toHaveAttribute("aria-pressed", "true");
+      await filters.getByRole("button", { name: "Cards" }).click();
+      await page.getByTestId("vault-add-secret-button").click();
+      await page.getByRole("menuitem", { name: "Add website login" }).click();
+      await expect(page.getByLabel("Login name")).toBeVisible();
       expect(errors).toEqual([]);
     });
   }
