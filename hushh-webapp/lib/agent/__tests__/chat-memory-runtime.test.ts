@@ -475,6 +475,23 @@ describe("paged memory (Confidential Sandbox)", () => {
     for (const fact of facts) expect(memory.markdown).toContain(`${fact}\n`);
   });
 
+  it("preserves v2 work on a legacy Pod without replaying it every minute", async () => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async () => { throw new Error("POD_MEMORY_FORMAT_UNSUPPORTED"); });
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    expect(memory.chatMemoryCheckpoint.conversations).toEqual({});
+    rewrite.mockImplementation(async input => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Owner detail a"),
+    }));
+    expect(await runtime.trigger("remember")).toBe(true);
+    expect(rewrite.mock.calls[1]![0].format).toBe("v2");
+    expect(memory.markdown).toContain("- Owner detail a");
+  });
+
   it("keeps the messages and waits longer after each failed save, unless the owner says remember", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();

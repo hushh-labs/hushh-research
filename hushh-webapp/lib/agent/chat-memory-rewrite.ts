@@ -44,7 +44,18 @@ export async function rewriteChatMemory(
         isEffectCurrent: session.isCurrent,
       });
   if (!response.ok) {
-    const code: unknown = (await response.json().catch(() => null))?.detail?.code;
+    const detail = (await response.json().catch(() => null))?.detail;
+    // An older Pod rejects the v2 envelope before model execution. Never retry
+    // a paged document as v1 or include the server's echoed input in errors.
+    if (privateOwner && input.format === "v2" && response.status === 422 &&
+      Array.isArray(detail) && detail.length > 0 && detail.every(issue =>
+        issue?.type === "extra_forbidden" && Array.isArray(issue.loc) &&
+        issue.loc.length === 2 && issue.loc[0] === "body" &&
+        (issue.loc[1] === "format" || issue.loc[1] === "mode")
+      )) {
+      throw new Error("POD_MEMORY_FORMAT_UNSUPPORTED");
+    }
+    const code: unknown = detail?.code;
     if (typeof code === "string") throw new Error(code);
     // The private agent gives a code for its own failures. A bare 502 to 504 came from in front of it.
     throw new Error(privateOwner && response.status >= 502 && response.status <= 504 ? "POD_NOT_REACHED" : `MEMORY_REWRITE_FAILED_${response.status}`);

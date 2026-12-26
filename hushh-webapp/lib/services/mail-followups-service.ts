@@ -272,6 +272,14 @@ function mailFollowupsClient() {
         if (!signal.aborted) notifyMailGrantsChanged("recheck");
         throw new MailAccessChanged("Mailbox access changed. Check your connection.");
       }
+      // Earlier agents reject these options before reading Gmail. Never remove a
+      // restriction to retry: even a summary-only request could become a full scan.
+      if (path === "brief" && response.status === 422 && code === "INVALID_MAIL_REQUEST" &&
+          ["summary_only", "background", "read_now", "history_days", "history_since", "extend_since"]
+            .some(field => Object.hasOwn(body, field))) {
+        signal.throwIfAborted();
+        throw new OlderPodRefusedRequest("Your agent couldn’t use these mail options. Check for an update.");
+      }
       if (["draft", "track", "check"].includes(path) && response.status === 422 && code === "INVALID_MAIL_REQUEST")
         throw new OlderPodRefusedRequest("older pod");
       if (path === "thread" && [404, 405, 422].includes(response.status))
@@ -643,8 +651,11 @@ function mailFollowupsClient() {
         overviewBanner: z.object({ needsInput: z.number().int().nonnegative() }).nullable(),
         last_synced_at: seconds,
         coverage: z.object({ initial_bootstrap_completed: z.boolean(), covered_since: seconds }),
-      }), signal);
-      if (!saved.overviewBanner) return null;
+      }), signal).catch(error => {
+        if (error instanceof OlderPodRefusedRequest) return null;
+        throw error;
+      });
+      if (!saved?.overviewBanner) return null;
       return {
         needsInput: saved.overviewBanner.needsInput,
         initialBootstrapCompleted: saved.coverage.initial_bootstrap_completed,
@@ -734,6 +745,8 @@ function mailFollowupsClient() {
       const first = await fetchBrief(fields);
       if (first) return first;
       if (history !== undefined) throw new Error("Mail history could not be changed.");
+      if (options?.readNow || options?.background)
+        throw new Error("Mail scan could not start with these options.");
       // A predecessor asks for one choice and closes before reading Gmail. Keep the retry
       // scoped to this mailbox until all supported owner pod images auto-start the scan.
       const retried = await fetchBrief({ ...fields, ...LEGACY_BRIEF_WINDOW });
