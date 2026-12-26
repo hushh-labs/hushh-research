@@ -1345,7 +1345,7 @@ describe("ProfileReceiptsPage", () => {
 
   it("opens a link to Receipts under the Inbox, and starts no scan", () => {
     render(<ProfileReceiptsPage forceWorkspace="receipts" />);
-    expect(mailTab("Inbox")).toHaveAttribute("aria-selected", "true");
+    expect(mailTab("Receipts")).toHaveAttribute("aria-selected", "true");
     expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
   });
 

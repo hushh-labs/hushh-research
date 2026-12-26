@@ -19,10 +19,10 @@ describe("Gmail workspace navigation", () => {
     expect(renderToStaticMarkup(<GmailWorkspaceSkeleton />)).not.toContain("data-mail-hero");
   });
 
-  it("has three tabs, and a menu for the lists under Inbox", () => {
+  it("has three tabs, the middle one naming the open list, and a menu for the lists", () => {
     const onChange = vi.fn(), onSnoozed = vi.fn();
     render(<><MailTabs value="sent" onChange={onChange} /><MailControls value="sent" onChange={onChange} counts={{ inbox: 1204, drafts: 2 }} snoozed={{ count: 3, onOpen: onSnoozed }} compose={<button type="button">Compose</button>} /></>);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Inbox", "Follow-ups"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Sent", "Follow-ups"]);
     expectMailPlace("Sent");
     expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Receipts", "Sent", "Drafts, 2"]);
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Receipts" }));
