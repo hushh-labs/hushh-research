@@ -415,18 +415,27 @@ function conversationPreview(conversation: InboxConversation): string {
   const latest = conversation.latestMessage;
   if (!latest) return "Start a conversation";
   if (latest.deletedForEveryoneAt) return "Message deleted";
-  const requestStatus = latest.requestPresentation?.requestStatus;
-  if (requestStatus === "cancelled") {
-    return latest.senderIsViewer ? "You cancelled the request" : "Request cancelled";
-  }
-  if (requestStatus === "expired") {
-    return "Request expired";
-  }
-  if (requestStatus === "declined") {
-    return latest.senderIsViewer ? "Request declined" : "You declined the request";
-  }
-  if (requestStatus === "answered") {
-    return "Answered request";
+  const requestPresentation = latest.requestPresentation;
+  if (requestPresentation) {
+    const requestLabel =
+      requestPresentation.formatPreference === "pdf"
+        ? "Document request"
+        : "Question request";
+    const prefix = latest.senderIsViewer ? "You: " : "";
+    const requestStatus = requestPresentation.requestStatus;
+    if (requestStatus === "cancelled") {
+      return `${prefix}${requestLabel} · Cancelled`;
+    }
+    if (requestStatus === "expired") {
+      return `${prefix}${requestLabel} · Expired`;
+    }
+    if (requestStatus === "declined") {
+      return `${prefix}${requestLabel} · Declined`;
+    }
+    if (requestStatus === "answered") {
+      return `${prefix}${requestLabel} · Answered`;
+    }
+    return `${prefix}${requestLabel} · Pending`;
   }
   const prefix = latest.senderIsViewer ? "You: " : "";
   const bodyPreview =
