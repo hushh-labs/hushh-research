@@ -53,6 +53,12 @@ const type = (name: string, value: string) => fireEvent.change(field(name), { ta
 const ready = () => waitFor(() => expect(button("Confirm and send")).toBeEnabled());
 /** The people in To, as chips. */
 const goesTo = () => within(screen.getByRole("list", { name: "To recipients" })).getAllByRole("listitem").map((chip) => chip.querySelector("span:not([data-slot])")!.textContent);
+/** Opens the times and takes a ready one. */
+const sendLater = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Tomorrow/ }));
+  await waitFor(() => expect(button("Schedule send")).toBeVisible());
+};
 const close = () => fireEvent.click(button("Close detail panel"));
 /** The 30 seconds before an email goes out are over at once, unless a test is about them. */
 const hold: { waits: boolean; over?: () => void } = { waits: false };
@@ -396,11 +402,26 @@ describe("what is asked before an email goes out", () => {
     expect(button("Send later")).toBeEnabled();
   });
 
-  it("says why a time that has passed cannot be used", async () => {
+  it("offers ready times, and names the time zone they are in", async () => {
     pod.later = true;
     show(fresh);
     type("To", "ada@example.test");
     fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    const times = await screen.findByRole("dialog", { name: "Send later" });
+    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "long" }).formatToParts(new Date()).find(({ type: part }) => part === "timeZoneName")!.value;
+    expect(times).toHaveTextContent(`Times are in ${zone}.`);
+    expect(within(times).getByRole("button", { name: "Choose date and time" })).toBeVisible();
+    fireEvent.click(within(times).getByRole("button", { name: /^Tomorrow/ }));
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect(new Date((await screen.findByLabelText<HTMLInputElement>("Send at")).value).toDateString()).toBe(tomorrow.toDateString());
+  });
+
+  it("says why a time that has passed cannot be used", async () => {
+    pod.later = true;
+    show(fresh);
+    type("To", "ada@example.test");
+    await sendLater();
     type("Send at", "2020-01-05T09:30");
     expect(screen.getByText("That time has passed. Choose a later time.")).toBeVisible();
   });
@@ -412,7 +433,7 @@ describe("what is asked before an email goes out", () => {
     type("To", "ada@example.test");
     type("Subject", "Venue");
     type("Message", "Shall we meet?");
-    fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    await sendLater();
     fireEvent.click(button("Schedule send"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Your sign-in was refreshed, so this was not scheduled. Try again.");
     await waitFor(() => expect(button("Schedule send")).toBeEnabled());
@@ -598,7 +619,7 @@ describe("a new email", () => {
     type("To", "ada@example.test");
     type("Subject", "Venue");
     type("Message", "  ");
-    if (press === "Schedule send") fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    if (press === "Schedule send") await sendLater();
     for (let again = 0; again < 2; again += 1) fireEvent.click(button(press));
     expect(screen.getByRole("alert")).toHaveTextContent("Write a message first. An empty email cannot be sent.");
     expect(drafts.saveMailDraft).not.toHaveBeenCalled();
@@ -627,7 +648,7 @@ describe("a new email", () => {
     type("To", "ada@example.test");
     type("Subject", "Venue");
     type("Message", "Shall we meet?");
-    fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    await sendLater();
     type("Send at", "2099-01-05T09:30");
     fireEvent.click(button("Schedule send"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Scheduled for /)));

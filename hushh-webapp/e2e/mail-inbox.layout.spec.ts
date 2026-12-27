@@ -762,10 +762,14 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
     for (const target of await dialog.getByRole("button").all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     await page.screenshot({ path: testInfo.outputPath(`reply-send-${width}-${theme}.png`) });
     await page.getByRole("button", { name: "Send later", exact: true }).click();
-    await expect(page.getByLabel("Send at")).toHaveValue("2026-12-22T08:57");
+    const times = page.getByRole("dialog", { name: "Send later" });
+    await expect(times.getByText(/^Times are in /)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`reply-times-${width}-${theme}.png`) });
+    await times.getByRole("button", { name: /^Tomorrow/ }).click();
+    await expect(page.getByLabel("Send at")).toHaveValue("2026-12-23T09:00");
     await page.screenshot({ path: testInfo.outputPath(`reply-schedule-${width}-${theme}.png`) });
     await page.getByRole("button", { name: "Schedule send" }).click();
-    await expect(page.getByText(/^Scheduled for Dec 22, 8:57/)).toBeVisible();
+    await expect(page.getByText(/^Scheduled for Dec 23, 9:00/)).toBeVisible();
     expect(errors).toEqual([]);
   });
 }

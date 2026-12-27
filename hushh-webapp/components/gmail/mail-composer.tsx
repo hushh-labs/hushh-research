@@ -24,7 +24,7 @@ import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/servi
 import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 import { MailAddressField, parseAddresses, useKnownPeople } from "./mail-address-field";
-import { localInput, whenLabel } from "./mail-brief-menu";
+import { BriefDialog, localInput, snoozeOptions, WhenChoices, whenLabel } from "./mail-brief-menu";
 import styles from "./mail-composer.module.css";
 import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailDraftRecipients } from "./mail-draft-recipients";
@@ -174,6 +174,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [refused, setRefused] = useState("");
   const [canSendLater, setCanSendLater] = useState(false);
   const [sendAt, setSendAt] = useState((schedule && schedule.at) || "");
+  /** Choosing a time to send at. The ready times are counted from the moment it opened. */
+  const [timing, setTiming] = useState<Date | null>(null);
   const [keepOpen, setKeepOpen] = useState(false);
   const [busy, setBusy] = useState<Doing | null>(null);
   const [asked, setAsked] = useState("");
@@ -192,6 +194,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const firstField = useRef<HTMLInputElement>(null);
   const bodyField = useRef<HTMLTextAreaElement>(null);
   const wishField = useRef<HTMLTextAreaElement>(null);
+  const atField = useRef<HTMLInputElement>(null);
+  const laterButton = useRef<HTMLButtonElement>(null);
   const lock = useRef(false);
   const askedAt = useRef(0);
   const work = useRef<AbortController | null>(null);
@@ -681,6 +685,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   );
 
   return (
+    <>
     <AdaptiveDetailSurface
       open={open}
       title={inThread ? "Reply" : saved ? "Draft" : prefill ? "Mail draft" : "New email"}
@@ -751,11 +756,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 </label>
               ) : null}
               {sendAt ? (
-                <label className={styles.when}>
-                  <span>Send at</span>
-                  <input type="datetime-local" value={sendAt} min={localInput(new Date())} disabled={still}
+                <div className={styles.when}>
+                  <label htmlFor={`${id}-at`}>Send at</label>
+                  <input ref={atField} id={`${id}-at`} type="datetime-local" aria-describedby={`${id}-zone`} value={sendAt} min={localInput(new Date())} disabled={still}
                     onChange={(event) => { if (event.target.value) { setSendAt(event.target.value); setError(""); } }} />
-                </label>
+                  <span id={`${id}-zone`}>{zoneName(Number.isFinite(when) ? new Date(when!) : new Date())}</span>
+                </div>
               ) : null}
               {past ? <p role="status" className={styles.note}>That time has passed. Choose a later time.</p> : null}
               <div className={styles.actions}>
@@ -770,7 +776,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 {sendAt ? (
                   <button type="button" className={styles.link} disabled={still} onClick={() => { setSendAt(""); setError(""); }}>Send now instead</button>
                 ) : (schedule || canSendLater) && !files.length && !(card && !bound) ? (
-                  <button type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setSendAt(localInput(new Date(Date.now() + 3_600_000)))}>Send later</button>
+                  <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
               </div>
@@ -863,8 +869,17 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill ? bodyField : firstField} />}
     </AdaptiveDetailSurface>
+    <BriefDialog open={open && timing !== null} onOpenChange={(next) => { if (!next) setTiming(null); }} title="Send later"
+      description={`Times are in ${zoneName(timing ?? new Date())}.`}
+      onCloseAutoFocus={(event) => { event.preventDefault(); (atField.current ?? laterButton.current)?.focus(); }}>
+      {timing ? <WhenChoices options={snoozeOptions(timing)} now={timing} onPick={(when) => { setSendAt(localInput(when)); setError(""); setTiming(null); }} /> : null}
+    </BriefDialog>
+    </>
   );
 }
+
+/** "India Standard Time": the time zone this device is in on that day. */
+const zoneName = (when: Date) => new Intl.DateTimeFormat(undefined, { timeZoneName: "long" }).formatToParts(when).find(({ type }) => type === "timeZoneName")?.value ?? "your local time";
 
 function Mailbox({ address }: { address: string }) {
   const { label, seed, initials } = mailAvatarIdentity(null, address);
