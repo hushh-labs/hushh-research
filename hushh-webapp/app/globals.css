@@ -7697,17 +7697,17 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
-/* Nothing in Chat shows behind, beside or below the message bar: its canvas is
+/* Nothing in Chat or Mail shows behind, beside or below the message bar: its canvas is
  * solid from the bar's top edge down and dissolves just above it. The floor sits
  * in the bar's own box, so it follows every bar height, keyboard and scroll move. */
 [data-message-bar-floor] {
   display: none;
 }
-[data-app-bottom-shell][data-agent-dock-chat] {
+[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) {
   /* Beside an open side panel the shell is narrower than the window. */
   overflow-x: clip;
 }
-[data-app-bottom-shell][data-agent-dock-chat] [data-message-bar-floor],
+[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor],
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
   --message-bar-floor-feather: 1.75rem;
   --message-bar-floor-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
@@ -7723,11 +7723,15 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     var(--message-bar-floor-surface) var(--message-bar-floor-feather)
   );
 }
-[data-app-bottom-shell][data-agent-dock-chat] [data-message-bar-floor] {
+[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor] {
   /* Reaches past the navigation and the home indicator below the bar. */
   inset: calc(-1 * var(--message-bar-floor-feather)) auto -12rem 50%;
   width: 100vw;
   transform: translateX(-50%);
+}
+[data-app-bottom-shell][data-solid-floor] [data-message-bar-floor] {
+  /* Compose floats 12px above the bar, so the floor starts closer to it. */
+  --message-bar-floor-feather: 0.625rem;
 }
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
   content: "";

@@ -18,6 +18,15 @@ _APP_ONLY = frozenset(
 )
 
 
+# Said only with emails the app can open, so it costs nothing on any other turn.
+_HOW_TO_LIST = (
+    "To list these emails, write one bullet for each: - **Sender** · "
+    "[Subject](#one-mail-read-N), date, where N is the number in its source_ref. Never use a "
+    "table. The app turns each bullet into a row with Open, Reply and its files, so do not add "
+    "those or a Gmail link."
+)
+
+
 def _plain_coverage(coverage: dict[str, Any]) -> dict[str, Any]:
     plain = {key: value for key, value in coverage.items() if key not in _APP_ONLY}
     if coverage.get("items_omitted") and coverage.get("operation") == "read_thread":
@@ -51,6 +60,14 @@ def _plain(response: Any) -> dict[str, Any] | None:
     for name in ("untrusted_external_content", "items"):
         if isinstance(rows := response.get(name), list):
             plain[name] = [_plain_row(row) for row in rows]
+    if response.get("mail_rows"):
+        plain["how_to_list"] = _HOW_TO_LIST
+        if isinstance(sources := response.get("live_sources"), list):
+            plain["live_sources"] = [
+                {key: value for key, value in source.items() if key != "gmail_web_link"}
+                for source in sources
+                if isinstance(source, dict)
+            ]
     if response.get("truncated") is True:
         plain["there_is_more_to_read"] = True
     if isinstance(response.get("coverage"), dict):

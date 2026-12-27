@@ -751,6 +751,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         (pathname === ROUTES.HOME || routeLayout.route === ROUTES.ONE_MESSAGES),
       retainedChatHeightScoped: retainedDeckEnabled && activeRetainedSlot !== null,
       includeComposerHeight: routeLayout.route === ROUTES.ONE_MESSAGES,
+      solidFloor: routeLayout.route === ROUTES.GMAIL,
       voiceSlotSuppressed: productionVoiceSlotSuppressed,
       hidden: bottomChromeHidden,
     }),

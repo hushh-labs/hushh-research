@@ -83,6 +83,16 @@ def test_what_was_left_out_is_still_told_in_plain_words(coverage, says):
     assert [key for key, value in plain.items() if value is True] == ([says] if says else [])
 
 
+def test_one_lists_emails_the_app_can_open_without_leaving_for_gmail():
+    sources = [{"source_ref": "mail:1", "gmail_web_link": "https://mail.google.com/x"}]
+    opens = _read(_result(live_sources=sources, mail_rows=[{"number": 1}])).response
+    assert opens["live_sources"] == [{"source_ref": "mail:1"}]
+    assert "#one-mail-read-N" in opens["how_to_list"]
+    # An app that cannot open them still gets the way to each email.
+    older = _read(_result(live_sources=sources)).response
+    assert older["live_sources"] == sources and "how_to_list" not in older
+
+
 @pytest.mark.parametrize("connector", ["drive", None])
 def test_results_that_are_not_mail_are_left_alone(connector):
     response = {"status": "ok", "truncated": True, "structured": {"connector": connector}}

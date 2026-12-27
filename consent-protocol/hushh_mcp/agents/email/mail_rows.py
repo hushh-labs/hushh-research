@@ -8,13 +8,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-HOW_TO_LIST = (
-    "To list these emails, put each on a line of its own as **Sender** · "
-    "[Subject](#one-mail-read-N), date, where N is the number in its source_ref. Never use a "
-    "table. The app turns that line into a row with Open, Reply and its files, so do not add "
-    "those or a Gmail link."
-)
-
 
 async def with_mail_rows(
     payload: dict[str, Any],
@@ -63,7 +56,6 @@ async def with_mail_rows(
     result = {
         **payload,
         "untrusted_external_content": shown,
-        "how_to_list": HOW_TO_LIST,
         "mail_rows": [
             {"number": number, **place} for number, place in enumerate(places, 1) if place
         ],

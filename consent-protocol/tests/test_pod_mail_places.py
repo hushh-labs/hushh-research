@@ -145,7 +145,6 @@ async def test_emails_one_lists_itself_open_here_too(agent, monkeypatch):
     assert [row["number"] for row in result["mail_rows"]] == [1, 2]
     first = result["untrusted_external_content"][0]
     assert first["attachments"] == ["Invoice 42.pdf"] and "gmail_web_link" not in first
-    assert "table" in result["how_to_list"]
     # Numbers that are not the ones on screen could open another email, so there are no rows.
     assert "mail_rows" not in await rows(items[:1])
     assert "mail_rows" not in await rows(items[::-1])

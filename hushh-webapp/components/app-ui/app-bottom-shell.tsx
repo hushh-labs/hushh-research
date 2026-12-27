@@ -36,6 +36,8 @@ export type BottomShellModel = {
   retainedChatHeightScoped?: boolean;
   /** Messages reserves the complete centered dock above its lists and transcript. */
   includeComposerHeight?: boolean;
+  /** Rows end at the bar instead of showing behind, beside or below it. */
+  solidFloor?: boolean;
   /** Hides the idle voice launcher while keeping bottom navigation visible. */
   voiceSlotSuppressed?: boolean;
   /** An immersive route owns the full viewport and has no persistent chrome. */
@@ -323,6 +325,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         data-agent-dock-chat={(model.agentBarHidden && !model.includeComposerHeight) || undefined}
         data-native-agent-dock={nativeDock?.owned || undefined}
         data-messages-dock={model.includeComposerHeight || undefined}
+        data-solid-floor={model.solidFloor || undefined}
         data-command-active={command?.active || (command && command.view.phase !== "idle") || undefined}
         data-ui-role="bottom-shell"
         data-bottom-shell-navigation-hidden={
