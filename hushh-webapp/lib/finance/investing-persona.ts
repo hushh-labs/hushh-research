@@ -168,9 +168,17 @@ export function inferPortfolioBehaviorPersona(
     suggestedVolatility = "moderate";
   }
 
+  const cashPct = Math.min(100, Math.max(0, (cashValue / totalValue) * 100));
+  const fixedIncomePct = Math.min(100, Math.max(0, (fixedIncomeValue / totalValue) * 100));
+  const defensiveLabel =
+    fixedIncomeValue > 0 && cashValue > 0
+      ? `${Math.round(cashAndFixedIncomePct)}% cash & bonds`
+      : fixedIncomeValue > 0
+        ? `${Math.round(fixedIncomePct)}% bonds`
+        : `${Math.round(cashPct)}% cash`;
   const parts = [
     `${Math.round(equityPct)}% equities`,
-    `${Math.round(cashAndFixedIncomePct)}% cash & bonds`,
+    defensiveLabel,
     `${holdingsCount} ${holdingsCount === 1 ? "position" : "positions"}`,
   ];
   if (largestPositionPct >= 25) {

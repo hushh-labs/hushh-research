@@ -49,6 +49,7 @@ import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-pla
 import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
 import { useMailListView } from "./mail-view-toggle";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import styles from "./mail-inbox.module.css";
 import workspace from "./mail-workspace.module.css";
 
@@ -139,6 +140,7 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
 }
 
 function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+  const { fullOf } = useMailboxNames();
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
@@ -504,7 +506,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
 
   const allow = blocked ? (
     <div role="alert" className={styles.notice}>
-      <p>One can read {boxes.length > 1 ? blocked.address : "your mail"}, but not change it.</p>
+      <p>One can read {boxes.length > 1 ? fullOf(blocked.address) : "your mail"}, but not change it.</p>
       <button type="button" className={styles.link} onClick={() => { setBlocked(null); onAllowChanges(blocked); }}>Allow changes</button>
     </div>
   ) : null;
@@ -560,7 +562,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         {allow}
         {state.unread.length ? (
           <div role="alert" className={styles.notice}>
-            <p>Couldn’t load {state.unread.map((box) => box.address).join(" or ")}.</p>
+            <p>Couldn’t load {state.unread.map((box) => fullOf(box.address)).join(" or ")}.</p>
             <button type="button" className={styles.link} onClick={() => void list.load()}>Try again</button>
           </div>
         ) : null}
@@ -633,7 +635,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.length} emails?</AlertDialogTitle>
             <AlertDialogDescription>
-              They move to Trash in {[...new Set(deleting?.map((item) => item.box.address))].join(" and ")}. You can restore them from there.
+              They move to Trash in {[...new Set(deleting?.map((item) => fullOf(item.box.address)))].join(" and ")}. You can restore them from there.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

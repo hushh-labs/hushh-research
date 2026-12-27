@@ -37,6 +37,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
 )
 from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
+from hushh_mcp.services.mail_rules import machine_kind
 from hushh_mcp.services.mail_source_identity import (
     SOURCE_ID_PATTERN,
     open_page_cursor,
@@ -83,8 +84,17 @@ class AccountSelection(Selection):
     folder_counts: bool = False
 
 
+class RecentSelection(Selection):
+    # Conversations One named as not checked yet. Without them: what can be tracked.
+    conversations: list[Annotated[str, Field(pattern=SOURCE_ID_PATTERN)]] | None = Field(
+        default=None, min_length=1, max_length=25
+    )
+
+
 class BriefSelection(Selection):
-    history_days: Literal[7, 30, 90, 180, 365] | None = None
+    history_days: Literal[1, 3, 7, 30, 90, 180, 365] | None = None
+    # Goes with one day, which is "Today": since midnight in this time zone.
+    history_zone: str | None = Field(default=None, min_length=1, max_length=64)
     history_since: int | None = Field(default=None, gt=0, le=253402300799)
     extend_since: int | None = Field(default=None, gt=0, le=253402300799)
     summary_only: bool = False
@@ -807,6 +817,8 @@ async def run_mail(
         return cached[1].settlement_of(key)
 
     if operation == "brief" and isinstance(selection, BriefSelection):
+        if (selection.history_days == 1) != (selection.history_zone is not None):
+            raise _refuse(422, "INVALID_MAIL_RANGE")
         if selection.history_days is not None or selection.history_since is not None:
             if (
                 not progressive
@@ -892,6 +904,7 @@ async def run_mail(
             extend_since=getattr(selection, "extend_since", None),
             history_days=getattr(selection, "history_days", None),
             history_since=getattr(selection, "history_since", None),
+            history_zone=getattr(selection, "history_zone", None),
             notification_slot=(held.account_id, held.credential_id),
             read_now=selection.read_now,
             background=selection.background,
@@ -1502,11 +1515,36 @@ async def assess_mail(
             "updates": verified["updates"],
         }
 
-    if operation == "recent":
-        # What can be tracked: mail from people, as "needs a reply" reads it. A search finds the rest.
-        page = await reader.read(
-            "search_inbox", {"query": _FROM_PEOPLE, "mailbox": "inbox", "limit": 12}
+    if operation == "recent" and getattr(selection, "conversations", None):
+        # Who wrote and about what, for the mail One has not checked, or just did.
+        try:
+            opened = [
+                open_source_id(source, key=key, owner_user_id=owner)
+                for source in selection.conversations
+            ]
+        except ValueError:
+            raise _refuse(422, "MAIL_SOURCE_INVALID") from None
+        if any(source.account != mailbox_id for source in opened):
+            raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
+        asked = dict(
+            zip((source.message_id for source in opened), selection.conversations, strict=True)
         )
+        return {
+            "items": [
+                {
+                    "source": source_ref(row["message_id"]),
+                    "conversation": asked[row["thread_id"]],
+                    "subject": row["subject"],
+                    "sender": row["sender"],
+                    "received_at": row["received_at"],
+                }
+                for row in await reader.conversation_rows(list(asked))
+            ]
+        }
+    if operation == "recent":
+        # What can be tracked: mail from people, as "needs a reply" reads it, without what a machine
+        # sent from an ordinary address. A search finds the rest.
+        page = await reader.recent_from_people(_FROM_PEOPLE, automated=machine_kind)
     elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}

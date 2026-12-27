@@ -3331,7 +3331,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     <div className={styles.threadTitle}>
                       <h2 title={selectedLabel}>{selectedLabel}</h2>
-                      <p className={styles.threadStatus}>{isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}</p>
+                      <p
+                        className={styles.threadStatus}
+                        title={isCurrentRead && thread.canSend ? "Connected on One. You can message each other directly." : undefined}
+                      >
+                        {isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}
+                      </p>
                     </div>
                   </PeerProfileLink>
                   <div className={styles.threadHeaderActions}>
@@ -3911,6 +3916,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     </DropdownMenuItem> : null}
                                     {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
                                       ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
+                                    {!message.deletedForEveryoneAt ? <DropdownMenuSeparator /> : null}
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {
@@ -3945,6 +3951,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     type="button"
                                     className={styles.reactionChip}
                                     data-reacted-by-viewer={reaction.reactedByViewer || undefined}
+                                    aria-pressed={Boolean(reaction.reactedByViewer)}
+                                    title={reaction.reactedByViewer ? "Click to remove your reaction" : "Click to react"}
                                     aria-label={`${reaction.emoji} reaction, ${reaction.count}`}
                                     onClick={() => saveReaction(message, reaction.emoji)}
                                   >

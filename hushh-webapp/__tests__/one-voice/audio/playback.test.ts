@@ -236,14 +236,11 @@ describe("LivePlaybackScheduler", () => {
     context.currentTime = 2;
     s.enqueue(chunk(2400), "turn-a");
     s.enqueue(chunk(2400), "turn-b");
-    s.fenceTurn("turn-a");
     const a = context.sources[0]!;
     const b = context.sources[1]!;
-    expect(a.stoppedAt).toBeCloseTo(2.015, 6);
-    expect(a.gain!.gain.calls.at(-1)).toEqual({
-      method: "linearRampToValueAtTime",
-      args: [0, 2.015],
-    });
+    context.currentTime = a.startedAt! + 0.01;
+    s.fenceTurn("turn-a");
+    expect(a.stoppedAt).toBeCloseTo(context.currentTime + 0.004, 9);
     expect(b.stoppedAt).toBeNull();
     expect(s.activeChunks).toBe(1);
     // Late audio for the fenced turn (or one seen earlier) is dropped.
@@ -257,6 +254,52 @@ describe("LivePlaybackScheduler", () => {
     expect(s.activeChunks).toBe(0);
     expect(s.speaking).toBe(false);
     expect(s.enqueue(chunk(240), "turn-c")).toBe(true);
+  });
+
+  it("fades only the chunk being heard and never starts the queued ones", () => {
+    const { context, scheduler: s } = scheduler();
+    context.currentTime = 2;
+    for (let i = 0; i < 3; i += 1) s.enqueue(chunk(2400), "turn-a");
+    const [heard, ...queued] = context.sources;
+    const now = heard!.startedAt! + 0.02;
+    context.currentTime = now;
+    heard!.gain!.gain.value = 0.6;
+    s.flush();
+
+    // Holding the current level first is what keeps the fade from clicking.
+    expect(heard!.gain!.gain.calls.slice(-3)).toEqual([
+      { method: "cancelScheduledValues", args: [now] },
+      { method: "setValueAtTime", args: [0.6, now] },
+      { method: "linearRampToValueAtTime", args: [0, now + 0.004] },
+    ]);
+    expect(heard!.stoppedAt).toBe(now + 0.004);
+    expect(queued).toHaveLength(2);
+    for (const source of queued) {
+      expect(source.stoppedAt).toBe(now);
+      expect(source.gain!.gain.calls.slice(-2)).toEqual([
+        { method: "cancelScheduledValues", args: [now] },
+        { method: "setValueAtTime", args: [0, now] },
+      ]);
+    }
+    expect(s.activeChunks).toBe(0);
+  });
+
+  it("holds the level with cancelAndHoldAtTime where the browser has it", () => {
+    const { context, scheduler: s } = scheduler();
+    s.enqueue(chunk(2400), "turn-a");
+    const source = context.sources[0]!;
+    const param = source.gain!.gain as FakeGainParam & {
+      cancelAndHoldAtTime?: (at: number) => void;
+    };
+    param.cancelAndHoldAtTime = (at) =>
+      param.calls.push({ method: "cancelAndHoldAtTime", args: [at] });
+    context.currentTime = source.startedAt! + 0.02;
+    s.flush();
+    expect(param.calls.slice(-3).map((call) => call.method)).toEqual([
+      "cancelAndHoldAtTime",
+      "setValueAtTime",
+      "linearRampToValueAtTime",
+    ]);
   });
 
   it("orders turns by first sight, not by id text", () => {

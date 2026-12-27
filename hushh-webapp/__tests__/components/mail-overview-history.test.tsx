@@ -80,6 +80,32 @@ describe("Mailbox coverage", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  it("offers Today and 3 days only when every mailbox's agent can keep them, and says when Today starts", () => {
+    const choose = vi.fn();
+    const able = mailbox("able", 1_800_000_000, { historyChoices: [1, 3, 7, 30], windowDays: 1, historyZone: "Asia/Kolkata" });
+    const view = render(<MailOverviewBanner {...props} brief={mergeBriefs([able, a], [], [])} extendHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
+    view.unmount();
+    render(<MailOverviewBanner {...props} brief={mergeBriefs([able], [], [])} extendHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Today synced/ }));
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/^Today starts at midnight, India Standard Time\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "3 days" }));
+    expect(choose).toHaveBeenCalledWith({ days: 3 });
+  });
+
+  it("offers Resume when going through older mail stopped, instead of saying that it goes on", () => {
+    const retry = vi.fn();
+    const going = mailbox("first", 1_800_000_000, { extendingSince: 1_790_000_000 });
+    render(<MailOverviewBanner {...props} mailboxFailed historyStopped retry={retry} brief={going.brief} extendHistory={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.queryByText(/You can close this/)).toBeNull();
+    expect(screen.getByText(/stopped early\. What it has done is saved\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("offers only supported windows for shared hosting", () => {
     const choose = vi.fn();
     render(<MailOverviewBanner {...props} mailboxCount={1} brief={a.brief} changeHistory={choose} />);

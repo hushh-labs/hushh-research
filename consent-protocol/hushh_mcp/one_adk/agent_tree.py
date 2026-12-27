@@ -3255,6 +3255,7 @@ def build_one_text_agent(
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
+    from hushh_mcp.one_adk.live_tool_behavior import LiveToolBehaviorToolset
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
@@ -3289,16 +3290,24 @@ def build_one_text_agent(
             google_search_model if google_search_model is not None else text_model,
             _one_live_runtime_instruction if is_live_audio else _one_runtime_instruction,
         ),
-        tools=_one_roster_tools(
-            specialist_model=text_model,
-            google_search_model=google_search_model,
-            allow_workspace_tools=allow_workspace_tools,
-            allow_private_mcp=allow_private_mcp,
-            allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
-            memory_available=memory_available,
-            allow_planning_review=execution_mode == "chat",
-            single_memory=single_memory,
-        ),
+        tools=[
+            *_one_roster_tools(
+                specialist_model=text_model,
+                google_search_model=google_search_model,
+                allow_workspace_tools=allow_workspace_tools,
+                allow_private_mcp=allow_private_mcp,
+                allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
+                memory_available=memory_available,
+                allow_planning_review=execution_mode == "chat",
+                single_memory=single_memory,
+            ),
+            # Last, so it sees every declaration the tools above added.
+            *(
+                [LiveToolBehaviorToolset(model_id=resolve_active_live_model())]
+                if is_live_audio
+                else []
+            ),
+        ],
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,

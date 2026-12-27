@@ -33,8 +33,19 @@ export function ReviewEntriesSheet({
   onAddEntry: () => void;
 }) {
   useMarketCurrency();
+  const activeEntries = entries.filter((entry) => !entry.pendingDelete);
+  const pendingRemovalCount = entries.length - activeEntries.length;
   const shares = position?.shares.toLocaleString("en-US", { maximumFractionDigits: 4 }) ?? "0";
-  const summary = `${shares} ${position?.shares === 1 ? "share" : "shares"} across ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
+  const summary =
+    position?.isCash
+      ? pendingRemovalCount > 0 && activeEntries.length === 0
+        ? `${pendingRemovalCount} cash ${pendingRemovalCount === 1 ? "entry" : "entries"} marked for removal`
+        : `${entries.length} cash ${entries.length === 1 ? "entry" : "entries"}`
+      : pendingRemovalCount > 0 && activeEntries.length === 0
+        ? `${pendingRemovalCount} ${pendingRemovalCount === 1 ? "entry" : "entries"} marked for removal · Restore to keep`
+        : pendingRemovalCount > 0
+          ? `${shares} ${position?.shares === 1 ? "share" : "shares"} across ${activeEntries.length} active (${pendingRemovalCount} marked for removal)`
+          : `${shares} ${position?.shares === 1 ? "share" : "shares"} across ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
   return (
     <AdaptiveDetailSurface open={open} onOpenChange={onOpenChange}
       title="Manage entries" description={position ? `${position.name} · ${position.symbol}` : "Holding"}

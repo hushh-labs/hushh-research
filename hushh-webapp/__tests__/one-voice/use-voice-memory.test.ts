@@ -33,6 +33,20 @@ it("saves what the owner says once it is finished, and never One's answers", asy
   expect(saved()).toEqual([["user", "I moved to Pune"], ["user", "I like tea"]]);
 });
 
+it("waits for the finished line even when One has already started to answer", async () => {
+  const heard = { ...line("a", "you", "I moved to"), final: false };
+  const hook = mount([heard, line("b", "one", "Noted")]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(saved()).toEqual([]);
+  hook.rerender({ transcript: [line("a", "you", "I moved to Pune"), line("b", "one", "Noted")] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saved()).toEqual([["user", "I moved to Pune"]]);
+  // A line the provider never finishes is still kept once it stops changing.
+  hook.rerender({ transcript: [{ ...line("c", "you", "I like tea"), final: false }, line("d", "one", "Same")] });
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(saved()).toEqual([["user", "I moved to Pune"], ["user", "I like tea"]]);
+});
+
 it("does nothing for own-cloud owners or a locked vault", async () => {
   mocks.format = "v1";
   mount([line("a", "you", "I moved to Pune")]);

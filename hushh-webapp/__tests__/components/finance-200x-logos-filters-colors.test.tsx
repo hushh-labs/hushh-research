@@ -90,7 +90,8 @@ describe("Finance 200x QA polish: sectors, logos, quote colors, copy, and histor
       />,
     );
     const summary = screen.getByTestId("stock-detail-sowhat-line").textContent || "";
-    expect(summary).toContain("down 7.50% today");
+    expect(summary).toContain("down 7.50% in the latest session");
+    expect(summary).not.toContain("today");
     expect(summary).not.toContain("down -7.50%");
     expect(summary).not.toContain("P/E");
   });

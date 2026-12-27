@@ -49,7 +49,7 @@ export function holdingTableColumns(
       header: () => <span className={numeric}>Shares</span>,
       cell: ({ row }) => {
         const vm = toHoldingViewModel(row.original, total);
-        return <span className={numeric}>{vm.isCash && vm.shares === 0 ? "—" : vm.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</span>;
+        return <span className={numeric}>{vm.isCash ? "—" : vm.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</span>;
       },
     },
     { accessorKey: "price", header: () => <span className={numeric}>Price</span>, cell: ({ row }) => {
@@ -58,7 +58,7 @@ export function holdingTableColumns(
       return (
         <span className={numeric}>
           <span className="block">
-            {vm.isCash && (vm.currentPrice === null || vm.currentPrice === 0) ? "—" : money(vm.currentPrice, row.original.currency || row.original.iso_currency_code)}
+            {vm.isCash ? "—" : money(vm.currentPrice, row.original.currency || row.original.iso_currency_code)}
           </span>
           {basisLabel ? (
             <span

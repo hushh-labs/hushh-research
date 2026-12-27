@@ -14,6 +14,7 @@ from google.adk.events import Event
 from google.adk.runners import Runner
 from google.genai import types
 
+from hushh_mcp.hushh_adk.telemetry import private_telemetry
 from hushh_mcp.one_adk import queued_input
 from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, native_turn_timing
 from hushh_mcp.one_adk.encrypted_session_service import (
@@ -68,7 +69,13 @@ class AdmittedNativePodTurn:
     receipt_read: NativeReceiptContext | None = None
 
 
-def native_turn_run_config(turn: AdmittedNativePodTurn) -> RunConfig:
+NATIVE_CHAT_MAX_LLM_CALLS = 32
+PUPPY_CHAT_MAX_LLM_CALLS = 16
+
+
+def native_turn_run_config(
+    turn: AdmittedNativePodTurn, *, provider: str | None = None
+) -> RunConfig:
     """Stamp a message turn's events with the request ``runId``.
 
     The app resends a turn with the same request after a pod restart, and the
@@ -76,7 +83,22 @@ def native_turn_run_config(turn: AdmittedNativePodTurn) -> RunConfig:
     ``CLIENT_RUN_ID_KEY``). A connector decision is never matched this way.
     """
     metadata = {CLIENT_RUN_ID_KEY: turn.run_id} if turn.decision is None else None
-    return RunConfig(streaming_mode=StreamingMode.SSE, custom_metadata=metadata)
+    resolved_provider = provider
+    if not resolved_provider:
+        state = getattr(turn, "state", None)
+        if isinstance(state, dict):
+            resolved_provider = state.get("temp:hussh:runtime_provider")
+    max_llm_calls = (
+        PUPPY_CHAT_MAX_LLM_CALLS
+        if str(resolved_provider or "").strip().lower() == "puppy"
+        else NATIVE_CHAT_MAX_LLM_CALLS
+    )
+    return RunConfig(
+        streaming_mode=StreamingMode.SSE,
+        custom_metadata=metadata,
+        max_llm_calls=max_llm_calls,
+        telemetry=private_telemetry(),
+    )
 
 
 def native_turn_reads(
@@ -243,6 +265,8 @@ async def run_native_pod_chat(
                             raise ActionDirectiveAuthorityError("Connector review changed.")
                         from hushh_mcp.one_adk.finance_market_tools import turn_quote_snapshot_scope
 
+                        root_model = getattr(getattr(app, "root_agent", None), "model", None)
+                        run_provider = getattr(root_model, "provider", None)
                         with bind_mcp_turn(resources), turn_quote_snapshot_scope():
                             async with aclosing(
                                 runner.run_async(
@@ -251,7 +275,7 @@ async def run_native_pod_chat(
                                     invocation_id=invocation_id,
                                     new_message=message,
                                     state_delta=turn.state,
-                                    run_config=native_turn_run_config(turn),
+                                    run_config=native_turn_run_config(turn, provider=run_provider),
                                 )
                             ) as events:
                                 async for event in events:

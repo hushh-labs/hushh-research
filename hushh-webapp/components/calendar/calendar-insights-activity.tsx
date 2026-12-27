@@ -279,6 +279,7 @@ export function CalendarInsightsActivity({
 
   const selected = useMemo(() => accountList.filter(account => scope === "all" || account.account_id === scope), [accountList, scope]);
   const connectedIds = useMemo(() => selected.filter(account => account.connected).map(account => account.account_id), [selected]);
+  const weekChecking = selected.some(account => account.connected && !data[account.account_id]?.activity);
   const historyLoading = selected.some(account => account.connected && !data[account.account_id]?.history);
   const failed = selected.flatMap(account => {
     const slices = data[account.account_id];
@@ -328,7 +329,7 @@ export function CalendarInsightsActivity({
     if (!entries.length && !historyLoading && missingDrive.length && missingDrive.length === connectedIds.length) setConnectorDialog("drive");
     else setSheet({ kind });
   };
-  const week = useMemo(() => weekSummary(activityEvents, actions, today, zone, now), [activityEvents, actions, today, zone, now]);
+  const week = useMemo(() => weekSummary(activityEvents, actions, today, zone), [activityEvents, actions, today, zone]);
   const weekDays = useMemo(() => insightsWeek(activityEvents, today, zone).week.map(day => ({ date: day.date, meetings: day.meetings, minutes: day.meetingMinutes })), [activityEvents, today, zone]);
 
   // Check Mail follow-ups across ALL selected connected accounts (including secondary accounts & All calendars).
@@ -557,7 +558,7 @@ export function CalendarInsightsActivity({
       waitingCount={waiting.length} onOpenWaiting={() => openFollowups("waiting")}
       period={period} onPeriod={setPeriod} onOpenTasks={() => openFollowups("all")}
       notesCount={notesEntries.length} recordingsCount={recordingEntries.length} filesChecking={fileIndex.state === "loading"}
-      week={week} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
+      week={week} weekMinutes={weekDays.reduce((sum, day) => sum + day.minutes, 0)} weekChecking={weekChecking} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
       emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query ? "No meetings match that search." : "No past meetings in this window."}
       onQuery={setQuery} onToggleAll={() => setExpanded(value => !value)} onLoadEarlier={() => void loadEarlier()}
@@ -568,7 +569,7 @@ export function CalendarInsightsActivity({
       rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
       missingDrive={missingDrive} onConnect={() => setConnectorDialog("drive")} checking={fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}
-    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} onClose={close} /> : null}
+    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} today={today} checking={weekChecking} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} onClose={close} /> : null}
     {sheet?.kind === "followups" ? <FollowupsDialog key={sheet.tab} initialTab={sheet.tab} entries={entries} checking={checking} busy={busy} failed={message}
       onMarkDone={id => void markDone(id)} emailLink={mailConnected && files ? () => { close(); setShowFiles("followups"); } : undefined} onClose={close} /> : null}
     {requested ? <InsightsFrame title={requested.title} onClose={close} plain canvas="card">

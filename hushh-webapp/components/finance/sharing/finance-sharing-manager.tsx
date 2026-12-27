@@ -31,6 +31,7 @@ import {
   subscribeFinancePublication,
 } from "@/lib/finance-sharing/publication-state";
 import { FinanceSharedDetail } from "./finance-shared-detail";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import finance from "@/components/finance/shared/finance-workspace.module.css";
 import styles from "./finance-sharing.module.css";
 
@@ -55,14 +56,7 @@ export function FinanceSharingManager({
   const [chosenDirection, setDirection] = useState<"outgoing" | "received">(
     hasPortfolio ? "outgoing" : "received",
   );
-  const [existingOutgoing, setExistingOutgoing] = useState<{
-    session: string;
-    available: boolean;
-  } | null>(null);
-  const canManageOutgoing =
-    hasPortfolio ||
-    (existingOutgoing?.session === session && existingOutgoing.available);
-  const direction = canManageOutgoing ? chosenDirection : "received";
+  const direction = chosenDirection;
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,26 +88,6 @@ export function FinanceSharingManager({
   useEffect(() => {
     setDirection(hasPortfolio ? "outgoing" : "received");
   }, [hasPortfolio, session]);
-  useEffect(() => {
-    if (!open || hasPortfolio || !ready) return;
-    const context = capture();
-    if (!context) return;
-    let disposed = false;
-    // Source removal keeps the last approved view. Preserve its revocation route.
-    void FinanceSharingService.history(context, "outgoing")
-      .then((result) => {
-        if (!disposed && context.isCurrent())
-          setExistingOutgoing({ session, available: result.items.length > 0 });
-      })
-      .catch(() => {
-        // An unread history must not hide potentially active outgoing access.
-        if (!disposed && context.isCurrent())
-          setExistingOutgoing({ session, available: true });
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [capture, open, hasPortfolio, ready, session, reload]);
   useEffect(() => {
     setItems([]);
     setUpdateData(null);
@@ -300,16 +274,16 @@ export function FinanceSharingManager({
         onOpenChange={onOpenChange}
         title="Finance sharing"
         presentation="sheet"
-        surfaceClassName={`${finance.detail} ${styles.managerSheet}`}
+        surfaceClassName={`${finance.detail} ${items.length > 0 ? styles.managerSheet : styles.managerSheetCompact}`}
       >
         <SegmentedTabs
           variant="compact"
           value={direction}
-          options={canManageOutgoing ? directionTabs : directionTabs.slice(1)}
+          options={directionTabs}
           ariaLabel="Sharing direction"
           onValueChange={(value) => setDirection(value === "received" ? "received" : "outgoing")}
         />
-        {!hasPortfolio && canManageOutgoing && direction === "outgoing" ? (
+        {!hasPortfolio && direction === "outgoing" && items.length > 0 ? (
           <p className={`${styles.caption} mt-2`}>Add a portfolio to update access.</p>
         ) : null}
         {error ? (
@@ -324,16 +298,33 @@ export function FinanceSharingManager({
           </div>
         ) : null}
         {busy && !items.length ? (
-          <p role="status" className="py-8 text-sm">
+          <p role="status" className="py-6 text-sm text-muted-foreground">
             Checking access…
           </p>
         ) : null}
         {!busy && !items.length && !error ? (
-          <p className="py-8 text-sm text-muted-foreground">
-            {ready
-              ? "No Finance shares yet."
-              : "Unlock your vault to manage sharing."}
-          </p>
+          <div className="space-y-3 py-5">
+            <p className="text-sm text-muted-foreground">
+              {!ready
+                ? "Unlock your vault to manage sharing."
+                : direction === "outgoing"
+                  ? hasPortfolio
+                    ? "You haven't shared your portfolio with anyone yet."
+                    : "No outgoing Finance shares yet. Add a portfolio first to share it with an advisor or contact."
+                  : "No one has shared a Finance portfolio with you yet."}
+            </p>
+            {ready && direction === "outgoing" && !hasPortfolio ? (
+              <ShellActionSurface
+                variant="pill"
+                onClick={() => {
+                  onOpenChange(false);
+                  requestInternalAppNavigation({ href: "/one/finance/import" });
+                }}
+              >
+                Add a portfolio
+              </ShellActionSurface>
+            ) : null}
+          </div>
         ) : null}
         {groupedItems.map((shares) => {
           const item = shares[0]!;

@@ -5,13 +5,29 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
 from hushh_mcp.services.pod_subject_work import CURRENT_SUBJECT
+
+logger = logging.getLogger(__name__)
+_RESIDENT_STATES = frozenset(
+    {
+        "pending_delivery",
+        "scheduled",
+        "running",
+        "needs_review",
+        "completed",
+        "paused",
+        "cancelling",
+        "cancelled",
+    }
+)
 
 
 class GcpScheduledDelivery:
@@ -158,12 +174,24 @@ class ResidentScheduledDelivery:
                 from hushh_mcp.services.pod_scheduled_runtime import active_scheduled_tasks
 
                 runner = active_scheduled_tasks().run
-            await runner(schedule_id, revision, occurrence_id)
+            result = await runner(schedule_id, revision, occurrence_id)
+            state = result.get("state") if isinstance(result, dict) else None
+            with suppress(Exception):
+                logger.info(
+                    "pod.schedule_run state=%s delivery=resident notice=False",
+                    state if state in _RESIDENT_STATES else "other",
+                )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except ScheduleRefused as exc:
+            with suppress(Exception):
+                logger.warning("pod.schedule_resident_refused code=%s", exc.code)
+            return
+        except Exception as exc:
             # Transient or refused execution leaves state in the sealed journal for
             # inspection/recovery; never surface private details on background tasks.
+            with suppress(Exception):
+                logger.warning("pod.schedule_resident_failed reason=%s", type(exc).__name__)
             return
 
     def ensure_rehydrated(self, runtime) -> None:
@@ -191,5 +219,9 @@ class ResidentScheduledDelivery:
                     occ = make_occurrence_id(row["id"], revision, due_at)
                     self._arm(row["id"], revision, occ, due_at)
             self._rehydrated = True
-        except Exception:
+        except Exception as exc:
+            with suppress(Exception):
+                logger.warning(
+                    "pod.schedule_resident_rehydrate_failed reason=%s", type(exc).__name__
+                )
             return

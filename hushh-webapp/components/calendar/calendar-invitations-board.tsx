@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarLoading } from "./calendar-loading";
 import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
@@ -19,6 +19,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarEventPeople, invitationGuestAddress, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { useInvitationGuests } from "@/lib/calendar/use-invitation-guests";
 import { INVITATION_SNAPSHOT_TTL, invitationBoardKey, invitationWindow, pendingInvitationRead, type InvitationOffers, type InvitationSnapshot, type LoadedInvitations } from "@/lib/calendar/calendar-warm-reads";
 import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
@@ -308,7 +309,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const summaryReady = Boolean(error) || !reading;
   const needsCount = needs.length;
   const listedCount = dayRows.length + dayEmail.length;
-  useEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: Boolean(error), total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, error, listedCount]);
+  // Before paint: a count already on hand goes straight into the banner instead of after a "Checking" frame.
+  useLayoutEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: Boolean(error), total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, error, listedCount]);
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,
@@ -477,6 +479,8 @@ export function CalendarInvitationsBoard(props: Props) {
     <ul className={styles.list}>{items.map(card)}</ul>{extra}</section> : null;
 
   const sheetEvent = sheet && "event" in sheet ? sheet.event : null;
+  const guestEvent = useInvitationGuests({ event: sheet?.kind === "detail" || sheet?.kind === "suggest" ? sheet.event : null,
+    enabled: data?.custody === "private", zone, accountId, getIdToken });
   const active = sheetEvent ? rows.find(row => row.event === sheetEvent) ?? rows.find(row => invitationKey(row.event.calendar_id, row.event.id!) === invitationKey(sheetEvent.calendar_id, sheetEvent.id!)) : undefined;
   const sheetView = !sheet ? null : sheet.kind === "email" ? <EmailMeetingSheet meeting={sheet.meeting} zone={zone} busy={working} notice={null}
     onAdd={minutes => addEmailMeeting(sheet.meeting, minutes)} onDismiss={() => void dismissEmail(sheet.meeting)} onClose={() => { if (!working) setSheet(null); }} /> : (() => {
@@ -491,7 +495,7 @@ export function CalendarInvitationsBoard(props: Props) {
         const suggestedOpening = active?.check?.openings?.[0];
         return <InvitationDetailDialog
           photoFor={photoOf}
-          event={event}
+          event={guestEvent ?? event}
           zone={zone}
           accountEmail={emailOf}
           clashes={clashes}
@@ -517,14 +521,14 @@ export function CalendarInvitationsBoard(props: Props) {
         onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event, again: { opening: sheet.plan.opening } } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
       case "suggest": {
         // The day is read for the date the owner picks: suggested times and the owner's accounts across every
-        // connected calendar, and the other people on the invitation as free/busy only. The original request
+        // connected calendar, and the other people on the invitation as those accounts may see them. The original request
         // being free (or busy) does not decide whether there is anything to propose.
         const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
         if (offerMode(event) === "day") return <ProposeDaySheet event={event} organizer={name} zone={zone} today={today} initial={sheet.again}
           loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })} revision={props.connectionRevision} onReconnect={reconnect}
           busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL} onSend={({ opening }) => void draft(event, offerReason(event.title), opening)} onClose={close} />;
         return <ProposeTimeSheet event={event} organizer={name} zone={zone} today={today} now={now} initial={sheet.again}
-          photoFor={(key, label) => photoOf(key === "you" ? emailOf : invitationGuestAddress(event, label))}
+          photoFor={(key, label) => photoOf(key === "you" ? emailOf : invitationGuestAddress(guestEvent ?? event, label))}
           loadOpenings={async day => readInvitationOpenings({ ...(await read()), date: day })} loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })}
           onReconnect={reconnect} onAddAccount={props.onAddAccount} revision={props.connectionRevision} busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL}
           onSend={({ opening }) => void draft(event, offerReason(event.title), opening)} onClose={close} />;

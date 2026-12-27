@@ -140,6 +140,26 @@ export function repriceHoldingWithLiveQuote<T extends Holding>(
   }
 
   let liveMarketValue: number | null = null;
+  // Stock-split / unadjusted cost-basis sanity guard: if a live quote is <28% (e.g., an
+  // unadjusted 4:1, 10:1, or 20:1 forward stock split like pre-split AMZN) or >800% (extreme
+  // reverse split) of the statement unit price, keep the statement basis rather than fabricating
+  // a catastrophic fake crash while still allowing genuine multi-bagger rallies like TSLA (+250%).
+  const priceRatio =
+    stmtPrice !== null && stmtPrice > 0 && quote.price > 0
+      ? quote.price / stmtPrice
+      : null;
+  const splitDivergenceDetected =
+    priceRatio !== null && (priceRatio < 0.28 || priceRatio > 8.0);
+  if (splitDivergenceDetected) {
+    return {
+      ...holding,
+      price_basis: existingBasis ?? "statement",
+      statement_price: stmtPrice,
+      statement_market_value: stmtMarketValue,
+      statement_unrealized_gain_loss: stmtGainLoss,
+      statement_unrealized_gain_loss_pct: stmtGainLossPct,
+    };
+  }
   if (quantity !== null) {
     liveMarketValue = Number((quantity * quote.price).toFixed(2));
   } else if (stmtMarketValue !== null && stmtMarketValue > 0 && stmtPrice !== null) {
@@ -184,8 +204,10 @@ export function repriceHoldingWithLiveQuote<T extends Holding>(
 export interface LivePortfolioValuationResult {
   portfolio: PortfolioData;
   livePricedCount: number;
+  quotableCount: number;
   statementPricedCount: number;
   hasLivePricing: boolean;
+  isFullyLive: boolean;
 }
 
 /**
@@ -201,16 +223,21 @@ export function repricePortfolioWithLiveQuotes(
     return {
       portfolio,
       livePricedCount: 0,
+      quotableCount: 0,
       statementPricedCount: 0,
       hasLivePricing: false,
+      isFullyLive: false,
     };
   }
 
   let livePricedCount = 0;
+  let quotableCount = 0;
   let statementPricedCount = 0;
   let valueDelta = 0;
 
   const updatedHoldings = holdings.map((row) => {
+    const quotable = isLiveQuotableHolding(row);
+    if (quotable) quotableCount += 1;
     const sym = normalizeSymbol(row.symbol);
     const quote = sym ? quotesBySymbol[sym] : undefined;
     const repriced = repriceHoldingWithLiveQuote(row, quote);
@@ -225,6 +252,8 @@ export function repricePortfolioWithLiveQuotes(
     return repriced;
   });
 
+  const isFullyLive = quotableCount > 0 && livePricedCount >= quotableCount;
+
   if (livePricedCount === 0) {
     return {
       portfolio: {
@@ -232,8 +261,10 @@ export function repricePortfolioWithLiveQuotes(
         holdings: updatedHoldings,
       },
       livePricedCount: 0,
+      quotableCount,
       statementPricedCount,
       hasLivePricing: false,
+      isFullyLive: false,
     };
   }
 
@@ -267,8 +298,10 @@ export function repricePortfolioWithLiveQuotes(
         : undefined,
     },
     livePricedCount,
+    quotableCount,
     statementPricedCount,
     hasLivePricing: true,
+    isFullyLive,
   };
 }
 

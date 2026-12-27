@@ -183,21 +183,22 @@ export const openAsks = ({ obligations = [] }: Pick<AttentionItem, "obligations"
  * What the owner has to do, and what someone else does, each listed once. One tracks single requests by itself
  * while their card stays on the Overview. The card is then the one that is shown, except for a file to check or a
  * draft that was kept, which only the follow-up holds.
- * A card whose requests are all tracked goes where its follow-ups are. An email keeps its id when its mailbox is
+ * A card whose requests are all tracked goes where its follow-ups are. One with a request that is not tracked stays,
+ * because nothing else lists that request; so does one the owner tracked by hand and then took off again. An email keeps its id when its mailbox is
  * connected again, but the board does not list what was tracked before, so that must not hide the card either.
  */
 export function splitAttention<T extends AttentionItem>(cards: readonly T[], tasks: readonly TodoItem[], board: readonly BoardTask[],
   mailboxes: readonly Pick<FollowupMailbox, "account" | "connection">[]) {
-  const tracked = new Set(tasks.flatMap(({ mailFollowup: item }) =>
-    item && mailboxes.some((box) => box.account === item.account && box.connection === item.connection) ? taskAsks(item) : []));
+  const tracked = new Set(tasks.flatMap(({ status, mailFollowup: item }) =>
+    item && (item.automatic || status !== "deleted") && mailboxes.some((box) => box.account === item.account && box.connection === item.connection) ? taskAsks(item) : []));
   // ponytail: a scheduled send counts as on its way. Only Follow-ups reads whether it failed.
   const owed = board.filter(({ column, item }) => column === "To Do" && (item.arrived || !item.scheduleId));
   const asksOf = (rows: readonly BoardTask[]) => new Set(rows.flatMap(({ task }) => taskAsks(task.mailFollowup!)));
   const holds = ({ item }: BoardTask) => Boolean(item.arrived || item.draft);
   const held = asksOf(owed.filter(holds)), replies = asksOf(owed);
   const followed = (card: T) => { const asks = openAsks(card); return asks.length > 0 && asks.every((ask) => tracked.has(ask)); };
-  const mine = cards.filter((card) => ownerActs(card) && !openAsks(card).some((ask) => held.has(ask)) &&
-    (!followed(card) || openAsks(card).some((ask) => replies.has(ask))));
+  const mine = cards.filter((card) => ownerActs(card) &&
+    (!followed(card) || (openAsks(card).some((ask) => replies.has(ask)) && !openAsks(card).some((ask) => held.has(ask)))));
   const shown = new Set(mine.flatMap(openAsks));
   return {
     mine,

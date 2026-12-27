@@ -10,7 +10,10 @@ let css: string;
 let disposeFixture: (() => void) | undefined;
 
 test.beforeAll(async () => {
-  const fixture = await buildMailWorkspaceFixture(false, { entry: "e2e/fixtures/mail-mailbox-menu.tsx" });
+  const fixture = await buildMailWorkspaceFixture(false, {
+    entry: "e2e/fixtures/mail-mailbox-menu.tsx",
+    aliases: { "@/lib/mail/private-mail-session": "e2e/fixtures/mail-mailbox-menu-session.ts" },
+  });
   script = fixture.script;
   css = fixture.css;
   disposeFixture = fixture.dispose;
@@ -49,6 +52,13 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByTestId("mail-account-chip").click();
       const menu = page.getByRole("menu");
       await expect(menu).toBeVisible();
+
+      // Name first, then the whole address. A name at full length is cut inside its row, and every row is a full touch target.
+      await expect(menu.getByRole("menuitemcheckbox")).toHaveText([/^Personal.*neha.sample@gmail\.com$/, /^Work.*neha@northwind\.example$/, /^W{24}33 need you.*neha.a.very.long.name@studio\.example\.com$/]);
+      for (const row of await menu.getByRole("menuitemcheckbox").all()) {
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      }
 
       // Solid: it opens over a list of mail, and no row of that list may show through its words.
       const image = await menu.evaluate((element) => getComputedStyle(element).backgroundImage);

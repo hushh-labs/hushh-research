@@ -15,6 +15,7 @@ vi.mock("@/lib/agent/memory-autowriter-telemetry", async importOriginal => ({
 import { awaitOwnerChatMemorySettled, ownerChatMemory } from "../chat-memory-owner";
 import {
   createChatMemoryRuntime,
+  COMPLETED_CHAT_MEMORY_IDLE_MS,
   DEFAULT_CHAT_MEMORY_IDLE_MS,
   hasImmediateMemoryMutationCue,
   type ChatMemoryMessage,
@@ -192,8 +193,8 @@ describe("incremental owner chat memory", () => {
       return replace(params);
     });
     await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")], turnComplete: true });
-    await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledOnce());
     const running = runtime.trigger("idle");
+    await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledOnce());
     if (kind === "message") await runtime.withdrawSources("chat", ["a"]);
     else await runtime.withdrawConversation("chat");
     release();
@@ -939,7 +940,7 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).not.toContain("marigold");
   });
 
-  it("dispatches completed ordinary turns before idle while skipping pure acks", async () => {
+  it("coalesces completed ordinary turns after four quiet seconds while skipping pure acks", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();
     const rewrite: Rewrite = vi.fn(async (input) => ({
@@ -954,8 +955,17 @@ describe("paged memory (Confidential Sandbox)", () => {
       conversationId: "chat",
       turnComplete: true, messages: [source("fact-1", "Morning flights work much better for team offsites")],
     });
+    await vi.advanceTimersByTimeAsync(COMPLETED_CHAT_MEMORY_IDLE_MS - 1);
+    expect(rewrite).not.toHaveBeenCalled();
+    await runtime.registerSnapshot({ conversationId: "chat", turnComplete: true,
+      messages: [source("fact-2", "How does a jet engine work?")] });
+    await vi.advanceTimersByTimeAsync(COMPLETED_CHAT_MEMORY_IDLE_MS - 1);
+    expect(rewrite).not.toHaveBeenCalled();
+    runtime.activity();
+    await vi.advanceTimersByTimeAsync(COMPLETED_CHAT_MEMORY_IDLE_MS);
     await runtime.waitForCommit();
     expect(rewrite).toHaveBeenCalledOnce();
+    expect(rewrite.mock.calls[0]![0].messages.map(m => m.id)).toEqual(["fact-1", "fact-2"]);
     expect(memory.markdown).toContain("Prefers morning flights");
   });
 
@@ -968,14 +978,14 @@ describe("paged memory (Confidential Sandbox)", () => {
       await writing;
       return { markdown: input.currentMarkdown + input.messages.map(m => m.content).join("\n") + "\n" };
     }));
-    const first = source("fact-a", "Morning flights work best for travel.");
-    const second = source("fact-b", "Aisle seats are much easier.");
+    const first = source("fact-a", "Remember my preference for morning flights.");
+    const second = source("fact-b", "Remember my preference for aisle seats.");
     const register = (...messages: ChatMemoryMessage[]) =>
       runtime.registerSnapshot({ conversationId: "chat", messages, turnComplete: true });
     const registration = hashing.then(() => register(first));
     runtime.trackRegistration(registration);
     expect(await runtime.awaitSettled(10)).toBe(false);
-    const reader = runtime.awaitSettled(3000);
+    const reader = runtime.awaitSettled(3000, "mutations");
     releaseHash();
     await registration;
     await vi.waitFor(() => expect(rewrite).toHaveBeenCalledOnce());
@@ -1003,6 +1013,91 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(await runtime.awaitSettled()).toBe(false);
     expect(rewrite).toHaveBeenCalledOnce();
     expect(runtime.peekPendingMessages().map(m => m.id)).toEqual(["failed", "later"]);
+  });
+
+  it.each(["Remember my address is in Pune", "Forget my address"])(
+    "starts and joins %s without advancing the clock", async content => {
+      vi.useFakeTimers();
+      let release!: (value: ChatMemoryRewrite) => void;
+      mocks.rewrite.mockImplementationOnce(() => new Promise<ChatMemoryRewrite>(resolve => { release = resolve; }));
+      const runtime = ownerChatMemory({ ...session, token: session.vaultOwnerToken,
+        vaultEpoch: snapshotVaultSessionEpoch(), readToken: () => session.vaultOwnerToken });
+      await runtime.registerSnapshot({ conversationId: "chat", turnComplete: true, messages: [source("explicit", content)] });
+      let ready = false;
+      const reader = awaitOwnerChatMemorySettled(session.userId).then(() => { ready = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.rewrite).toHaveBeenCalledOnce();
+      expect(ready).toBe(false);
+      release({ markdown: "- A different fact\n" });
+      await reader;
+      expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("explicit");
+    },
+  );
+
+  it("lets a chat pass an ambient rewrite but joins a mutation queued behind it", async () => {
+    vi.useFakeTimers();
+    let release!: (value: ChatMemoryRewrite) => void;
+    mocks.rewrite.mockImplementationOnce(() => new Promise<ChatMemoryRewrite>(resolve => { release = resolve; }))
+      .mockResolvedValueOnce({ markdown: "- Favourite colour is blue\n" });
+    const runtime = ownerChatMemory({ ...session, token: session.vaultOwnerToken,
+      vaultEpoch: snapshotVaultSessionEpoch(), readToken: () => session.vaultOwnerToken });
+    await runtime.registerSnapshot({ conversationId: "chat", turnComplete: true,
+      messages: [source("ambient", "Why is the sky blue?")] });
+    expect(mocks.rewrite).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(mocks.rewrite).toHaveBeenCalledOnce();
+    const fullReader = runtime.awaitSettled(10);
+    let reads = 0;
+    const read = () => awaitOwnerChatMemorySettled(session.userId).then(() => { reads += 1; });
+    const first = read();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await fullReader).toBe(false);
+    await runtime.registerSnapshot({ conversationId: "chat", turnComplete: true,
+      messages: [source("explicit", "Remember my favourite colour is blue.")] });
+    const second = read();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    release({ markdown: memory.markdown });
+    await Promise.all([first, second]);
+    expect(reads).toBe(2);
+    expect(memory.markdown).toContain("Favourite colour is blue");
+  });
+
+  it.each(["edit", "import"] as const)("joins an owner %s that is still compiling", async mode => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    let release!: () => void;
+    const writing = new Promise<void>(resolve => { release = resolve; });
+    const { runtime } = paged(vi.fn(async () => {
+      await writing;
+      return { markdown: emptyMemoryV2().replace("## Facts", "## Facts\n\n- Plays chess") };
+    }));
+    const write = runtime.applyOwnerInstruction({ mode, text: "Plays chess" });
+    let ready = false;
+    const reader = runtime.awaitSettled(5000, "mutations").then(result => { ready = result; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready).toBe(false);
+    release();
+    await reader;
+    expect(ready).toBe(true);
+    expect(memory.markdown).toContain("Plays chess");
+    expect(await write).toMatchObject({ ok: true });
+  });
+
+  it.each(["lock", "switch", "delete"])("discards deferred work on %s before the timer fires", async change => {
+    vi.useFakeTimers();
+    const { runtime, rewrite } = create();
+    await runtime.registerSnapshot({ conversationId: "chat", turnComplete: true,
+      messages: [source("a", "Why is the sky blue?")] });
+    if (change === "lock") advanceVaultSessionEpoch();
+    else if (change === "switch") publishValidatedAuthSessionOwner("someone-else");
+    else await runtime.withdrawSources("chat", ["a"]);
+    await vi.advanceTimersByTimeAsync(COMPLETED_CHAT_MEMORY_IDLE_MS);
+    expect(rewrite).not.toHaveBeenCalled();
+    expect(mocks.replace).not.toHaveBeenCalled();
   });
 
   it("enforces RYOW via awaitSettled and awaitOwnerChatMemorySettled with bounded timeout safety", async () => {
@@ -1054,5 +1149,65 @@ describe("paged memory (Confidential Sandbox)", () => {
     await vi.advanceTimersByTimeAsync(30_100);
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).toContain("Prefers aisle seats");
+  });
+
+  it("preserves the stricter whole-write refusal for mixed innocent and sensitive edits, imports, and proposals", async () => {
+    const token = ["gh", "p_", "fakefake0000fakefake0000fakefake4f2a"].join("");
+    const mixedToken = `I prefer jasmine tea. token: ${token}`;
+    const mixedCard = "I prefer jasmine tea. Card: 4111 1111 1111 1111";
+
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Prefers jasmine tea"),
+    }));
+    const { runtime } = paged(rewrite);
+
+    // 1. Direct owner edit and import reject the entire mixed payload before invoking rewrite.
+    await expect(runtime.applyOwnerInstruction({ mode: "edit", text: mixedToken }))
+      .resolves.toEqual({ ok: false, reason: "MEMORY_SECRET_REFUSED" });
+    await expect(runtime.applyOwnerInstruction({ mode: "import", text: mixedCard, fileName: "notes.txt" }))
+      .resolves.toEqual({ ok: false, reason: "MEMORY_SECRET_REFUSED" });
+    expect(rewrite).not.toHaveBeenCalled();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+    expect(mocks.check.mock.calls).toEqual([["edit", 1, "rejected"], ["import", 1, "rejected"]]);
+    expect(JSON.stringify(mocks.check.mock.calls)).not.toContain(token);
+    expect(JSON.stringify(mocks.check.mock.calls)).not.toContain("4111");
+
+    // 2. A model proposal containing mixed innocent + sensitive content refuses the entire write.
+    rewrite.mockResolvedValueOnce({
+      markdown: emptyMemoryV2().replace("## Facts", `## Facts\n\n- Prefers jasmine tea\n- Token: ${token}`),
+    });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("safe-1", "I prefer jasmine tea.")] });
+    await expect(runtime.trigger("remember")).rejects.toThrow("MEMORY_SECRET_REFUSED");
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+
+    // 3. Hydrated credential-bearing pending work is rejected whole at compileMemory before rewrite.
+    durable = {
+      version: 1,
+      editGeneration: 0,
+      messages: [source("hydrated-mixed", mixedCard)],
+      requests: [],
+      withdrawn: [],
+    };
+    const hydratedRewrite: Rewrite = vi.fn(async () => ({ markdown: emptyMemoryV2() }));
+    const { runtime: hydratedRuntime } = paged(hydratedRewrite);
+    await expect(hydratedRuntime.trigger("remember")).rejects.toThrow("MEMORY_SECRET_REFUSED");
+    expect(hydratedRewrite).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+
+    // 4. Contrast: registerSnapshot strips credential spans via wikiChatSource so the innocent chat fact survives.
+    const cleanRewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", `## Facts\n\n- ${input.messages[0]!.content}`),
+    }));
+    durable = null;
+    const { runtime: chatRuntime } = paged(cleanRewrite);
+    await chatRuntime.registerSnapshot({ conversationId: "chat", messages: [source("mixed-chat", mixedToken)] });
+    expect(await chatRuntime.trigger("remember")).toBe(true);
+    expect(cleanRewrite).toHaveBeenCalledOnce();
+    expect(JSON.stringify(cleanRewrite.mock.calls)).not.toContain(token);
+    expect(memory.markdown).toContain("I prefer jasmine tea.");
+    expect(memory.markdown).not.toContain(token);
   });
 });

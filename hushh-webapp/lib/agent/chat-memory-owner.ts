@@ -18,7 +18,7 @@ import {
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
 import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
-import { askToSaveMemory, showMemorySaved } from "./memory-save-receipt";
+import { askToSaveMemory, SAVED_TOAST, showMemorySaved } from "./memory-save-receipt";
 import { createWikiProjectionQueue } from "@/lib/pkm/wiki-projection-queue";
 import { INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
 import { asksBeforeSavingMemory, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
@@ -43,15 +43,15 @@ let active: OwnerRuntime | null = null;
 
 /**
  * Read-Your-Own-Writes (RYOW) barrier for the active unlocked owner runtime.
- * Awaits any pending or in-flight memory.md consolidation up to `maxWaitMs`,
- * failing open so a slow background rewrite can never stall a chat turn forever.
+ * Join owner mutations, including queued edits, before the next prompt.
+ * Ambient consolidation continues independently of the reply.
  */
 export async function awaitOwnerChatMemorySettled(
   userId: string,
   maxWaitMs = 12_000,
 ): Promise<void> {
   if (!userId || active?.userId !== userId) return;
-  await active.runtime.awaitSettled(maxWaitMs).catch(() => undefined);
+  await active.runtime.awaitSettled(maxWaitMs, "mutations").catch(() => undefined);
 }
 
 /** One unlocked owner writer survives Chat → Memory navigation and token rotation. Lock retires it. */
@@ -634,7 +634,7 @@ export function ownerChatMemory(input: {
     onV2Dropped: (reason) => {
       void import("sonner").then(({ toast }) => current() && toast.error(reason === "invalid_date" ? INVALID_MEMORY_DATE : reason === "too_large"
         ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
-        : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
+        : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again.", SAVED_TOAST));
     },
     onV2RemovalStarted: startMemoryRemoval,
     onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current, getSession),
@@ -663,7 +663,7 @@ export function ownerChatMemory(input: {
             latest.dataVersion !== saved.dataVersion || latest.syncStatus !== "synced") return;
         if (!confirmed) {
           const { toast } = await import("sonner");
-          if (current()) toast("Memory updated in your vault. One hasn't confirmed sync yet.");
+          if (current()) toast("Memory updated in your vault. One hasn't confirmed sync yet.", SAVED_TOAST);
           return;
         }
         clearCoreAgentMarkdownCache(session.userId);

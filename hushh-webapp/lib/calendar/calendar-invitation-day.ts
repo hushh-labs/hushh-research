@@ -5,20 +5,25 @@ import type { InvitationAccountRead } from "./calendar-invitation-model";
 /**
  * One local day for proposing a new time, as plain facts. The server names who was read and who
  * could not be; this file only decides how to place it on a day and what to tell the owner. A
- * calendar that was not read is never drawn as free, and nothing here asks for more than times.
+ * calendar that was not read is never drawn as free, and a meeting's name only labels time already
+ * known to be busy.
  */
+
+/** A meeting behind busy time, named where one of the owner's own accounts may see it. */
+export type NamedMeeting = ScheduleInterval & { title: string };
 
 export type InvitationDayColumn = {
   key: string; label: string; organizer: boolean;
   /** `unknown` is a calendar that could not be read: never free, and the reason is only a hint. */
   state: "known" | "unknown"; reason: "not_shared" | "unavailable" | null;
   busy: ScheduleInterval[];
+  events?: NamedMeeting[];
 };
 
 export type InvitationDayView = {
   date: string;
   /** The owner's own day across every connected account. */
-  you: { complete: boolean; accounts: InvitationAccountRead[]; busy: ScheduleInterval[] };
+  you: { complete: boolean; accounts: InvitationAccountRead[]; busy: ScheduleInterval[]; events?: NamedMeeting[] };
   people: InvitationDayColumn[];
   original: ScheduleInterval | null;
   /**
@@ -97,6 +102,43 @@ export function wholeDayProblem(date: string, input: { today: string; requested?
 
 export function overlaps(proposal: Proposal, busy: ScheduleInterval[]): boolean {
   return busy.some(block => proposal.start < block.end && proposal.end > block.start);
+}
+
+/** One block on a person's day. Blocks that share time sit side by side in `lanes`. */
+export type DayBlock = NamedMeeting & { lane: number; lanes: number };
+
+/** A block is at least this tall in minutes when placed, so short meetings one after another never cover each other's names. */
+const BLOCK_MINUTES = 22;
+
+/**
+ * Everything that takes up a person's day: each named meeting, and "Busy" for busy time no name covers,
+ * so naming a meeting never hides time that is taken.
+ */
+export function dayBlocks(busy: ScheduleInterval[], events: NamedMeeting[] = []): DayBlock[] {
+  const named = events.filter(event => busy.some(block => event.start < block.end && event.end > block.start)).sort((a, b) => a.start - b.start);
+  const rest: NamedMeeting[] = busy.flatMap(block => {
+    const left: NamedMeeting[] = [];
+    let from = block.start;
+    for (const event of named) {
+      if (event.end <= from || event.start >= block.end) continue;
+      if (event.start > from) left.push({ title: "Busy", start: from, end: event.start });
+      from = Math.max(from, event.end);
+    }
+    if (from < block.end) left.push({ title: "Busy", start: from, end: block.end });
+    return left.filter(item => item.end - item.start >= MINUTE);
+  });
+  const blocks = [...named, ...rest].sort((a, b) => a.start - b.start || b.end - a.end).map(item => ({ ...item, lane: 0, lanes: 1 }));
+  let cluster: DayBlock[] = [], ends: number[] = [];
+  const close = () => { for (const block of cluster) block.lanes = ends.length; cluster = []; ends = []; };
+  for (const block of blocks) {
+    if (cluster.length && block.start >= Math.max(...ends)) close();
+    const free = ends.findIndex(end => end <= block.start);
+    block.lane = free < 0 ? ends.length : free;
+    ends[block.lane] = Math.max(block.end, block.start + BLOCK_MINUTES * MINUTE);
+    cluster.push(block);
+  }
+  close();
+  return blocks;
 }
 
 /** What the owner is told when an account of theirs could not be read for the day, and whether signing in again fixes it. */

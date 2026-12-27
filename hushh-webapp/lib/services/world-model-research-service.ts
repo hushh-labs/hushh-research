@@ -395,6 +395,8 @@ type Observation = PwmAuthority & {
   onPartial?: (facts: PwmValidatedFact[]) => void;
   /** A read or stream failed; the service keeps retrying on its own. */
   onInterrupted?: () => void;
+  /** The hub refused Personal World Model routes because this owner uses a private runtime (e.g. BYOC). */
+  onPlacementUnavailable?: () => void;
   ownerDecisions?: PwmOwnerDecisions;
   researchContext?: { confirmed: readonly string[]; permitted_public_research: true };
   publicProfileUrls?: readonly string[];
@@ -436,6 +438,59 @@ function retryAfterMs(error: ApiError, fallback: number) {
   return Number.isFinite(seconds) && seconds > 0
     ? Math.max(fallback, Math.min(seconds * 1000, 3_600_000))
     : fallback;
+}
+
+function nestedErrorCode(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return null;
+  }
+  const record = payload as Record<string, unknown>;
+  if (typeof record.code === "string" && record.code.trim()) {
+    return record.code.trim();
+  }
+  return nestedErrorCode(record.detail) ?? nestedErrorCode(record.error);
+}
+
+/**
+ * True when the hub refused Personal World Model routes with HTTP 409 because
+ * the owner runs on a private runtime (for example `mode=byoc`).
+ */
+export function isWorldModelPrivateRuntimeRequiredError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = error instanceof ApiError
+    ? error.status
+    : typeof (error as { status?: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : null;
+  if (status !== 409) return false;
+  const payload = error instanceof ApiError
+    ? error.payload
+    : (error as { payload?: unknown }).payload;
+  const code = nestedErrorCode(payload);
+  if (
+    code === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
+    code?.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
+  ) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message.trim() : "";
+  return (
+    message === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
+    message.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
+  );
+}
+
+function settlePlacementUnavailable(
+  input: Observation,
+  session: Session,
+): "done" {
+  session.failures = 0;
+  session.startFailureAt = null;
+  if (input.onPlacementUnavailable) {
+    input.onPlacementUnavailable();
+    return "done";
+  }
+  return settle(input, session, { status: "disabled", pkm_written: false }) as "done";
 }
 
 const canStream = (session: Session) =>
@@ -501,6 +556,9 @@ async function streamStep(
     });
   } catch (error) {
     if (input.signal.aborted) throw error;
+    if (isWorldModelPrivateRuntimeRequiredError(error)) {
+      return settlePlacementUnavailable(input, session);
+    }
     if (!local.signal.aborted) {
       session.streamFailures += 1;
       input.onInterrupted?.();
@@ -585,6 +643,9 @@ async function step(
     return settle(input, session, result);
   } catch (error) {
     if (input.signal.aborted) throw error;
+    if (isWorldModelPrivateRuntimeRequiredError(error)) {
+      return settlePlacementUnavailable(input, session);
+    }
     input.onInterrupted?.();
     if (error instanceof ApiError && error.status === 429) {
       // Rate limits are not failures: keep reading, never give up on them.

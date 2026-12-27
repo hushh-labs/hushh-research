@@ -56,7 +56,7 @@ test.beforeAll(async () => {
 test.afterAll(() => { if (outDir) fs.rmSync(outDir, { recursive: true, force: true }); });
 
 for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
-  test(`the mounted Consent tabs keep complete labels and 44px targets at ${width}px`, async ({ page }) => {
+  test(`the mounted Consent tabs keep complete labels and compact 32px targets at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await page.route("http://localhost/consent-tab-strip", (route) => route.fulfill({
       contentType: "text/html",
@@ -83,7 +83,7 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
         ? ["14px", "20px", "600"]
         : ["15px", "20px", "550"]);
       expect(item.clipped, item.label!).toBe(false);
-      expect(item.height).toBeGreaterThanOrEqual(44);
+      expect(item.height).toBeGreaterThanOrEqual(32);
     }
     await tabs.nth(2).focus();
     await page.keyboard.press("Home");

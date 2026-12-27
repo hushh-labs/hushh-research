@@ -234,17 +234,16 @@ export function weekRangeLabel(first: string, last: string): string {
   return month(first) === month(last) ? `${day(first)}–${day(last)} ${month(last)}` : `${day(first)} ${month(first)}–${day(last)} ${month(last)}`;
 }
 
-export type AttendanceBucket = "confirmed" | "unknown" | "missed";
-export type AttendanceRow = { key: string; title: string; day: string; start: number; end: number; bucket: AttendanceBucket; accountEmail: string | undefined };
-
-/** Minutes of back-and-forth scheduling one closed follow-up is counted as saving. */
-export const MINUTES_PER_CLOSED = 5;
+/** A meeting on the owner's calendar this week, and whether they have said they are going. */
+export type WeekMeeting = { key: string; title: string; day: string; start: number; end: number; answered: boolean; accountEmail: string | undefined };
 
 export type WeekSummary = {
   first: string; last: string; range: string;
-  confirmed: number; unknown: number; missed: number;
-  attendance: AttendanceRow[];
-  closed: MeetingAction[]; minutesSaved: number;
+  meetings: WeekMeeting[];
+  /** Invitations this week the owner never replied to, past or still to come. */
+  unanswered: WeekMeeting[];
+  /** Follow-ups the owner finished this week. */
+  closed: MeetingAction[];
 };
 
 function response(event: InsightEvent): string | undefined {
@@ -253,16 +252,15 @@ function response(event: InsightEvent): string | undefined {
 }
 
 /**
- * This week from the owner's own Calendar: meetings they are attending, those they never answered
- * or cannot be confirmed, and the follow-ups they closed. Calendar cannot say who attended, so a
- * meeting that ended unanswered is called missed and one still unanswered or tentative is unknown.
+ * This week from the owner's own Calendar: every meeting they have not declined, the ones still waiting for their
+ * reply, and the follow-ups they finished. Calendar cannot say who attended, so nothing here claims it.
  */
-export function weekSummary(events: readonly InsightEvent[], actions: readonly MeetingAction[], today: string, zone: string, now: number): WeekSummary {
+export function weekSummary(events: readonly InsightEvent[], actions: readonly MeetingAction[], today: string, zone: string): WeekSummary {
   const days = weekDays(today);
   const first = days[0]!, last = days[6]!;
   const bounds: ScheduleInterval = { start: dayBounds(first, zone).start, end: dayBounds(last, zone).end };
   const seen = new Set<string>();
-  const attendance: AttendanceRow[] = [];
+  const meetings: WeekMeeting[] = [];
   for (const event of events) {
     if (event.is_focus_block || event.status === "cancelled" || !isBusyMeeting(event)) continue;
     const interval = eventInterval(event);
@@ -270,26 +268,19 @@ export function weekSummary(events: readonly InsightEvent[], actions: readonly M
     const identity = event.occurrence_ref || (event.ical_uid ? JSON.stringify([event.ical_uid, event.original_start_time ?? event.start]) : insightKey(event));
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const answer = response(event);
-    const ended = interval.end <= now;
-    const bucket: AttendanceBucket = answer === undefined || answer === "accepted" ? "confirmed"
-      : answer === "needsAction" && ended ? "missed" : "unknown";
-    attendance.push({ key: insightKey(event), title: event.title, day: todayIn(interval.start, zone), start: interval.start, end: interval.end, bucket, accountEmail: event.account_email });
+    meetings.push({ key: insightKey(event), title: event.title, day: todayIn(interval.start, zone), start: interval.start, end: interval.end, answered: response(event) !== "needsAction", accountEmail: event.account_email });
   }
-  attendance.sort((a, b) => a.start - b.start);
+  meetings.sort((a, b) => a.start - b.start);
   const closed = actions.filter(action => action.done && action.completedAt && Number.isFinite(Date.parse(action.completedAt))
     && days.includes(todayIn(Date.parse(action.completedAt), zone)));
   return {
     first, last, range: weekRangeLabel(first, last),
-    confirmed: attendance.filter(row => row.bucket === "confirmed").length,
-    unknown: attendance.filter(row => row.bucket === "unknown").length,
-    missed: attendance.filter(row => row.bucket === "missed").length,
-    attendance, closed, minutesSaved: closed.length * MINUTES_PER_CLOSED,
+    meetings, unanswered: meetings.filter(meeting => !meeting.answered), closed,
   };
 }
 
-/** `0 min`, `25 min`, `1 hour`, `1.5 hours`: time saved in the units a person would say. */
-export function savedLabel(minutes: number): string {
+/** `0 min`, `25 min`, `1 hour`, `1.5 hours`: a length in the units a person would say. */
+export function hoursLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.round(minutes / 6) / 10;
   return `${hours} ${hours === 1 ? "hour" : "hours"}`;

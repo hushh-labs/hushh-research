@@ -579,8 +579,6 @@ async def search_verified_advisors(
                 inferred_persona = "careful"
             else:
                 inferred_persona = "balanced"
-        elif inferred_persona == "balanced" and tech_pct >= 35.0:
-            inferred_persona = "growth"
     aggressive_kws = ("equity", "concentration", "rsu", "stock", "tax", "growth", "direct indexing")
     cross_border_kws = ("cross-border", "international", "nri", "global", "india", "lrs", "tax")
 

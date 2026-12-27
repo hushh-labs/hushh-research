@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole, ShieldCheck } from "@/components/icons";
+import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole } from "@/components/icons";
 import { KycAgentIcon } from "@/components/icons/agents";
 import { CameraIcon } from "@/components/icons/ui";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
@@ -25,6 +25,7 @@ import {
   hasSeenKycIntro,
   markKycIntroSeen,
 } from "./kyc-intro-screen";
+import { KycWorkspaceView } from "./kyc-workspace-view";
 
 const RETRY_MESSAGES: Record<string, string> = {
   document_expired: "Use a current, unexpired U.S. ID.",
@@ -185,6 +186,10 @@ function VerificationPanel({
     return <KycIntroScreen onSkip={dismissIntro} onContinue={dismissIntro} />;
   }
 
+  if (enabled && verified) {
+    return <KycWorkspaceView verifiedAt={status?.verifiedAt} />;
+  }
+
   if (showChecklist || loading) {
     const retry = status?.status === "canceled" || Boolean(status?.errorCode);
     const resume = !retry && status?.status === "requires_input";
@@ -254,12 +259,7 @@ function VerificationPanel({
   let description = enabled ? "Check again to see your current verification status." : "Try again later.";
   let tone: "accent" | "caution" | "success" = "caution";
   let icon = <AlertCircle aria-hidden />;
-  if (verified) {
-    title = "Identity verified";
-    description = "Your profile now shows a verified check.";
-    tone = "success";
-    icon = <ShieldCheck aria-hidden />;
-  } else if (pending || awaitingReturn) {
+  if (pending || awaitingReturn) {
     title = "Checking your identity";
     description = pending
       ? "Stripe is reviewing your information. You can leave and check back later."
