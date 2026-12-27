@@ -24,6 +24,7 @@ import { MailFollowupFacts } from "./mail-followup-facts";
 import { MailThread } from "./mail-thread";
 import styles from "./mail-track-dialog.module.css";
 import { failedNotice, undoNotice } from "./mail-undo";
+import { MailboxFullName } from "./mailbox-name";
 import mailStyles from "./mail-workspace.module.css";
 
 type Rows = z.infer<typeof sourceListSchema>["items"];
@@ -279,7 +280,7 @@ export function MailTrackDialog({
         <>
           <div className={styles.mailbox} data-testid="track-mailbox">
             <Mail aria-hidden="true" className="size-4 shrink-0" />
-            <span className={styles.mailboxAddress}>{box.address}</span>
+            <MailboxFullName className={styles.mailboxAddress} address={box.address} />
           </div>
           <label className={styles.search}>
             <SearchIcon aria-hidden="true" className="size-5 shrink-0" />

@@ -23,6 +23,7 @@ import {
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import styles from "./mail-followups-board.module.css";
 import { readerWording } from "@/lib/mail/mail-card-text";
@@ -167,6 +168,7 @@ export function MailFollowupsBoard({
   draw: (board: FollowupsBoard) => ReactNode;
 }) {
   const doneId = useId();
+  const { nameOf, fullOf } = useMailboxNames();
   const [showDone, setShowDone] = useState(false);
   const [dragged, setDragged] = useState<TodoItem | null>(null);
   const [snoozing, setSnoozing] = useState<TodoItem | null>(null);
@@ -175,7 +177,7 @@ export function MailFollowupsBoard({
   const origin = (item: MailFollowup) => {
     if (mailboxes.length < 2) return "";
     const mailbox = mailboxes.find(box => box.account === item.account && box.connection === item.connection);
-    return mailbox?.address ? ` · ${mailbox.address}` : "";
+    return mailbox?.address ? ` · ${nameOf(mailbox.address)}` : "";
   };
   const drawn = (cards: Card[]): TrackedRow[] => cards.map((card) => ({
     id: card.task.id, source: card.item.source, due: card.item.next?.due_date ?? card.item.due_date, arrived: Boolean(card.item.arrived),
@@ -266,7 +268,7 @@ export function MailFollowupsBoard({
             leadingIcon={<Plus aria-hidden="true" className="size-5" />}
             searchPlaceholder="Find a mailbox"
             options={mailboxes.map((mailbox, index) => ({
-              label: mailbox.address || `Mailbox ${index + 1}`, value: String(index),
+              label: fullOf(mailbox.address) || `Mailbox ${index + 1}`, value: String(index),
             }))}
             onValueChange={value => {
               const mailbox = mailboxes[Number(value)];

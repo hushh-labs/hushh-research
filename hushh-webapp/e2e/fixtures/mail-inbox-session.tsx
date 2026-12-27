@@ -1,6 +1,7 @@
 /** The private mailbox session behind the Inbox specs: one made-up mailbox, or two together with data-boxes="2". */
 import { useSyncExternalStore } from "react";
 
+import { mailboxNames } from "@/lib/mail/mailbox-names";
 import { needsOwner } from "@/lib/mail/mail-followup-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { setItems, usePrivateMailSession as useOverviewSession } from "./mail-overview-next-session";
@@ -11,6 +12,7 @@ const account = (id: string, email: string) => ({
   accessLevel: "manage", capabilities: { read: true, manage: true }, connectorId: "gmail", custody: "pod",
 });
 const accounts = [account("work", "neha@northwind.example"), ...(options.boxes === "2" ? [account("home", "neha.home@example.com")] : [])];
+const names = mailboxNames(accounts.map(({ email }) => email), []);
 
 function followup(index: number, title: string, participant: string, waiting: "owner" | "participant"): TodoItem {
   const createdAt = new Date(Date.now() - index * 26 * 3_600_000 - 3_600_000).toISOString();
@@ -48,7 +50,7 @@ export function usePrivateMailSession() {
   const lanes = accounts.map((mailbox) => ({ mailbox, brief: overview.brief, updating: false, error: false }));
   return {
     ...overview, private: true, resolving: false, revalidating: false, inventoryFailed: false, custodyUpgradeRequired: false, custodyUpgradeEmail: null,
-    accounts, expired: [], reconnectMailbox: null, unavailable: [], include: () => undefined, selected: on[0]!, shown: on.map((row) => row.accountId),
+    accounts, mailboxNames: names, renameMailbox: async () => undefined, expired: [], reconnectMailbox: null, unavailable: [], include: () => undefined, selected: on[0]!, shown: on.map((row) => row.accountId),
     viewAll, lanes: viewAll ? lanes.filter((lane) => on.includes(lane.mailbox)) : [], readableLanes: lanes, owner: "synthetic-owner", decisionsReady: true, decisionsFailed: false,
     attentionCounts: Object.fromEntries(accounts.map(({ accountId, credentialId }) =>
       [accountId, needsOwner(overview.brief?.attention ?? [], overview.mailItems, { account: accountId, connection: credentialId }, new Date())])), savedTasks: saved, allMailTasks: saved, choose, refresh: () => undefined,

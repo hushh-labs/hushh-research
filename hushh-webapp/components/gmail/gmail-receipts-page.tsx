@@ -1,5 +1,6 @@
 "use client";
 
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { MAX_MAIL_ACCOUNTS, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { PrivateMailConnectRefusal, PrivateMailState } from "./private-mail-state";
@@ -187,6 +188,7 @@ function MailPageContent({
 }: GmailReceiptsPageProps) {
   const standaloneKyc = surface === "kyc";
   const mailSession = usePrivateMailSession();
+  const { fullOf } = useMailboxNames();
   const privateMail = !standaloneKyc && journeyVariant === "workspace" && mailSession?.private;
   const privateMailbox = privateMail ? mailSession.selected : null;
   useMailOnScreen(Boolean(privateMail));
@@ -1323,6 +1325,7 @@ function MailPageContent({
     maxAccounts: MAX_MAIL_ACCOUNTS,
     counts: mailSession.attentionCounts,
   } : null;
+  const unreadable = mailSession?.custodyUpgradeEmail ?? mailSession?.reconnectMailbox?.email;
   const privateMailState = privateMail && mailSession ? (
     <PrivateMailState
       onShowAll={mailSession.accounts.some(row => row.capabilities.read) ? () => mailSession.choose("all") : undefined}
@@ -1331,7 +1334,7 @@ function MailPageContent({
         : mailSession.resolving ? "checking"
         : mailSession.reconnectMailbox ? "expired"
         : mailSession.accounts.some(row => row.capabilities.read) ? "choose" : "none"}
-      email={mailSession.custodyUpgradeEmail ?? mailSession.reconnectMailbox?.email}
+      email={unreadable && fullOf(unreadable)}
       busy={gmailActionBusy !== null}
       onReconnect={() =>
         mailSession.custodyUpgradeRequired
@@ -1578,6 +1581,10 @@ function MailPageContent({
             <MailManageMailboxes open={managingMailboxes} onOpenChange={setManagingMailboxes} inMenu={mailboxChoice !== null} bannerHere={workspace === "overview"}
               mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
               onSignIn={(id) => reconnectPrivateMailbox(mailSession?.accounts.find(row => row.accountId === id))}
+              onRename={mailSession && privateMail ? async (id, name) => {
+                const address = mailSession.accounts.find(row => row.accountId === id)?.email;
+                if (address) await mailSession.renameMailbox(address, name);
+              } : undefined}
               onAdd={privateMail && manageableMailboxes.length < MAX_MAIL_ACCOUNTS ? addPrivateMailbox : undefined} />
           ) : null}
         </SurfaceStack>

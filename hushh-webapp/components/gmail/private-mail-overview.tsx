@@ -48,6 +48,7 @@ import { MailBriefPanel } from "./mail-brief-panel";
 import type { UpdateActions } from "./mail-updates";
 import { MailWhySheet, threadTarget, type WhyTarget } from "./mail-brief-why";
 import { MailMailboxStatus } from "./mail-mailbox-status";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import type { CardActions } from "./mail-card-menu";
 import type { ReminderActions } from "./mail-reminders";
 
@@ -106,6 +107,7 @@ export function PrivateMailOverview({
   onUnlock: () => void;
 }) {
   const session = usePrivateMailSession();
+  const { fullOf } = useMailboxNames();
   const box = useMemo<Mailbox>(
     () => ({ account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email ?? "" }),
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
@@ -672,7 +674,7 @@ export function PrivateMailOverview({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete email?</AlertDialogTitle>
             <AlertDialogDescription>
-              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address || "this mailbox"}.
+              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address ? fullOf(deleteTarget.box.address) : "this mailbox"}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError ? <p role="alert">{deleteError}</p> : null}

@@ -54,6 +54,7 @@ import { draftIntent } from "./mail-draft-intent";
 import { dismissWithUndo } from "./mail-undo";
 import { MailUpdates, type UpdateActions } from "./mail-updates";
 import { threadTarget, type WhyTarget } from "./mail-brief-why";
+import { MailboxName } from "./mailbox-name";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
 export type DraftRequest = {
@@ -231,7 +232,7 @@ export function AttentionCard({
         <MailRowFace identity={senderIdentity} />
         <p className={styles.cardSender} data-testid="attention-sender">
           <span>{label}</span>
-          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span>{mailbox}</span></> : null}
+          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span><MailboxName address={mailbox} /></span></> : null}
         </p>
         <h3 id={titleId} className={styles.cardTitle} data-testid="attention-title">
           <button type="button" title="View conversation" aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} {...openIntent(onOpenIntent && (() => onOpenIntent(item.action.sourceId)))} data-testid="attention-thread"><span>{item.title}</span></button>

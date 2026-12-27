@@ -30,6 +30,7 @@ import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailDraftRecipients } from "./mail-draft-recipients";
 import { draftStageLine } from "./mail-draft-wait";
 import { MailSmartReplies } from "./mail-smart-replies";
+import { MailboxFullName } from "./mailbox-name";
 import mailStyles from "./mail-workspace.module.css";
 
 /** Where a reply that was asked for on a card is kept, and what its card does once it went out. */
@@ -945,7 +946,7 @@ function Mailbox({ address }: { address: string }) {
   return (
     <span className={styles.mailbox}>
       <MailSmallFace identity={mailAvatarIdentity(null, address)} />
-      <span>{address}</span>
+      <MailboxFullName address={address} />
     </span>
   );
 }
