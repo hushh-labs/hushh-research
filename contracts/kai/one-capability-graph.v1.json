@@ -65297,9 +65297,13 @@
       "actions:setup.open_location",
       "actions:setup.open_ria",
       "screens:screen:/",
-      "screens:screen:/one/setup"
+      "screens:screen:/one/setup",
+      "services:service.connections",
+      "workflows:workflow.setup.connections"
     ],
-    "compatible": [],
+    "compatible": [
+      "workflows:workflow.setup.connections"
+    ],
     "deprecated": [
       "actions:setup.hub_continue",
       "actions:setup.hub_master_ack",
@@ -65313,7 +65317,7 @@
       "actions:setup.open_location",
       "actions:setup.open_ria"
     ],
-    "from_revision": "23970d775a0d5b4c",
+    "from_revision": "4077b1ed3ea5e376",
     "migrated": [],
     "removed": [
       "actions:setup.hub_continue",
