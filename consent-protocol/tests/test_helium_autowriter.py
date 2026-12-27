@@ -364,3 +364,67 @@ async def test_wiki_projection_connector_and_goal_counters_are_content_free_and_
     record_wiki_projection_event(outcome="saved", materialized_count=1)
     record_connector_memory_saved(connector="plaid", outcome="saved", ops_count=2)
     record_goal_task_progressed(outcome="saved", completed_tasks=1, progressed_goals=1)
+
+
+@pytest.mark.asyncio
+async def test_review_capture_deduplicates_without_rewriting_provenance(log, caplog):
+    caplog.set_level(logging.INFO, logger="hushh_mcp.one_adk.memory_telemetry")
+    assert await store.append_reviewed_memory_fact(log, **OWNER, fact=FACT) is None
+    assert "outcome=absent ops_count=0" in caplog.text
+    source = {
+        "name": "private-menu.txt",
+        "compiled_at": "2026-01-01T00:00:00Z",
+        "fact_ids": [CLAIM],
+    }
+    assert await store.write_memory_document(
+        log,
+        **OWNER,
+        markdown=DOC,
+        updated_at=source["compiled_at"],
+        accept_pending=True,
+        provenance={"uploads": [source], "first_saved": {CLAIM: "2026-01-01"}},
+    )
+    await record_pod_config(
+        log, hushh_id=OWNER["hushh_id"], changes={"background_prep_enabled": True}
+    )
+    caplog.clear()
+    original = await log.object_store.get_with_generation(store.MEMORY_DOCUMENT_KEY)
+    assert await store.append_reviewed_memory_fact(log, **OWNER, fact=FACT) == CLAIM
+    assert await log.object_store.get_with_generation(store.MEMORY_DOCUMENT_KEY) == original
+
+    fact = "calendar: Prefers meetings before noon."
+    claim = await store.append_reviewed_memory_fact(log, **OWNER, fact=fact)
+    assert claim == wiki.memory_claim_id(fact)
+    captured = await log.object_store.get_with_generation(store.MEMORY_DOCUMENT_KEY)
+    assert await store.append_reviewed_memory_fact(log, **OWNER, fact=fact.upper()) == claim
+    assert await log.object_store.get_with_generation(store.MEMORY_DOCUMENT_KEY) == captured
+    doc = await store.read_memory_document(log, **OWNER)
+    assert doc is not None and doc.pending_facts == (fact,)
+    assert doc.uploads == (source,) and doc.first_saved == {CLAIM: "2026-01-01"}
+
+    await record_pod_config(
+        log, hushh_id=OWNER["hushh_id"], changes={"session_only_lockdown": True}
+    )
+    with pytest.raises(store.MemoryDocumentRefused, match="MEMORY_BACKGROUND_DISABLED"):
+        await store.append_reviewed_memory_fact(log, **OWNER, fact=fact)
+    assert await log.object_store.get_with_generation(store.MEMORY_DOCUMENT_KEY) == captured
+    events = [line for line in caplog.messages if line.startswith("one.memory_autowriter ")]
+    assert len(events) == 4
+    assert sum("outcome=unchanged ops_count=0" in line for line in events) == 2
+    assert sum("outcome=accepted ops_count=1" in line for line in events) == 1
+    assert sum("outcome=refused ops_count=0" in line for line in events) == 1
+    assert not any(value in line for line in events for value in (CLAIM, fact, "private", "noon"))
+
+
+@pytest.mark.asyncio
+async def test_review_capture_failure_propagates_without_telemetry_content(
+    log, monkeypatch, caplog
+):
+    from unittest.mock import AsyncMock
+
+    caplog.set_level(logging.INFO, logger="hushh_mcp.one_adk.memory_telemetry")
+    monkeypatch.setattr(log, "require_open", AsyncMock(side_effect=RuntimeError("private reason")))
+    with pytest.raises(RuntimeError, match="private reason"):
+        await store.append_reviewed_memory_fact(log, **OWNER, fact=FACT)
+    assert "outcome=failed ops_count=0" in caplog.text
+    assert "private" not in caplog.text and FACT not in caplog.text
