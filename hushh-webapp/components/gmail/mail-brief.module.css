@@ -84,6 +84,12 @@
 .accountRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .accountEmail { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .mailboxName { display: grid; flex: 1; min-width: 0; }
+/* What needs the owner goes under a name that fills the line. */
+.mailboxLine { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-weight: 500; line-height: 20px; }
+.mailboxLine > span { overflow: hidden; min-width: 0; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.mailboxLine > small { flex: none; }
+.mailboxName > .address { color: var(--app-secondary-label); font-size: 12px; font-weight: 400; line-height: 16px; }
+.accountMenu .menuLabel { padding: 6px 12px 2px; color: var(--app-secondary-label); font-size: 12px; line-height: 16px; }
 .address { display: flex; min-width: 0; font-weight: 500; line-height: 18px; }
 .address > span { overflow: hidden; min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; white-space: nowrap; }
 /* A long name gives way first, down to its start. A short one is never cut. */
@@ -145,6 +151,7 @@
 .section { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; }
 .head .link { white-space: nowrap; }
+.order { margin: 0; min-height: 18px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 /* Whose mail this is, in the top bar. On a phone it leaves room for the back button and the name of the screen. */
 .mailbox.mailbox { font-size: var(--one-type-label-size, 14px); line-height: 20px; }
 .mailbox > .address { font-weight: inherit; line-height: inherit; }

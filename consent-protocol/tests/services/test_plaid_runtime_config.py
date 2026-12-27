@@ -32,7 +32,8 @@ def _clear_plaid_env(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "client_name", [None, "Hushh Kai", "Hussh Kai", "  HUSHH KAI  ", "Custom app"]
+    "client_name",
+    [None, "Hushh Kai", "Hussh Kai", "  HUSHH KAI  ", "AgentOne", "Agent One", "Custom app"],
 )
 def test_from_env_ignores_placeholder_webhook_and_derives_from_https_frontend(
     monkeypatch, client_name
@@ -45,7 +46,7 @@ def test_from_env_ignores_placeholder_webhook_and_derives_from_https_frontend(
         monkeypatch.setenv("PLAID_CLIENT_NAME", client_name)
     config = PlaidRuntimeConfig.from_env()
 
-    assert config.client_name == ("Custom app" if client_name == "Custom app" else "AgentOne")
+    assert config.client_name == ("Custom app" if client_name == "Custom app" else "Hussh One")
     assert config.webhook_url == "https://one.hushh.ai/api/kai/plaid/webhook"
 
 

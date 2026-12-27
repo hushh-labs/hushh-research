@@ -63,8 +63,7 @@ describe("Converged Dev Finance 100% QA polish regressions (#10926)", () => {
     );
 
     expect(screen.getByTestId("stock-detail-decision-line").textContent).toBe("Hold");
-    const chartBadge = await screen.findByTestId("price-chart-decision-badge");
-    expect(chartBadge.textContent).toBe("Hold");
+    expect(screen.queryByTestId("price-chart-decision-badge")).toBeNull();
 
     cleanup();
 
@@ -77,8 +76,7 @@ describe("Converged Dev Finance 100% QA polish regressions (#10926)", () => {
 
     render(<StockDetailContent row={spyRow} loadHistory={loader} />);
     expect(screen.getByTestId("stock-detail-decision-line").textContent).toBe("Hold");
-    const spyChartBadge = await screen.findByTestId("price-chart-decision-badge");
-    expect(spyChartBadge.textContent).toBe("Hold");
+    expect(screen.queryByTestId("price-chart-decision-badge")).toBeNull();
   });
 
   it("skips remote logo URLs for 529 plan IDs, CUSIPs, and OCC options while keeping public tickers", () => {

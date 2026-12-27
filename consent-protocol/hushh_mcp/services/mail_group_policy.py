@@ -37,6 +37,10 @@ def _day(now: float) -> str:
     return datetime.fromtimestamp(now, timezone.utc).date().isoformat()
 
 
+def reading_order(waiting: dict[str, list]) -> tuple[str, ...]:
+    return tuple(sorted(waiting, key=lambda t: (-waiting[t][0], waiting[t][1])))
+
+
 def may_read_group(
     *,
     waiting: dict[str, list],
@@ -52,7 +56,7 @@ def may_read_group(
         return GroupDecision(False, reason="nothing_waiting")
     if record.get("busy", 0) > now:
         return GroupDecision(False, reason="already_reading")
-    threads = tuple(sorted(waiting, key=lambda t: (-waiting[t][0], waiting[t][1])))
+    threads = reading_order(waiting)
     if read_now:
         return GroupDecision(True, threads)
     if not mail_open:

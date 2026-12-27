@@ -899,7 +899,10 @@ export function PlaidConnectorChatCard({
       title={title}
       detail={detail}
       action={allowAction ? (
-        <div className={connected ? "grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto" : "flex flex-wrap items-center gap-2"}>
+        <div
+          data-chat-latest-controls="true"
+          className={connected ? "grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto" : "flex flex-wrap items-center gap-2"}
+        >
           {connected ? (
             <Button
               type="button"

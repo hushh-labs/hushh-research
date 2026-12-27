@@ -238,9 +238,11 @@ export function resolveRegisteredTopShellTabValue(
   definition: TopShellTabDefinition,
   value: string | null | undefined,
 ): string {
+  const normalized =
+    definition.id === "finance" && value === "stocks" ? "analysis" : (value ?? null);
   return resolveSelection(
     definition.tabs,
-    value ?? null,
+    normalized,
     definition.defaultValue,
   );
 }

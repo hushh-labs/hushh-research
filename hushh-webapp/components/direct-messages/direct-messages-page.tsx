@@ -427,7 +427,7 @@ function conversationPreview(conversation: InboxConversation): string {
             : latest.attachment.name || "Document"
       : "Attachment");
   const preview = `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
-  const maxLength = 88;
+  const maxLength = 160;
   return preview.length > maxLength
     ? `${preview.slice(0, maxLength - 1).trimEnd()}…`
     : preview;
@@ -1866,11 +1866,20 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const connectedSearch = useConnectedPeopleSearch({ user, userId, query: normalizedInboxSearch, enabled: lane === "people" && !newChatOpen && inboxFilter === "all" });
   const nextInboxCursor = storedInbox?.ownerId === userId ? storedInbox.nextCursor : null;
   const listNextCursor = isFilteredInbox ? filterNextCursor : nextInboxCursor;
+  const needsFullInboxForNewChat = newChatOpen && newChatQuery.trim().length === 0;
   useEffect(() => {
-    if (lane === "people" && inboxFilter === "all" && normalizedInboxSearch && nextInboxCursor && !loadingInbox && !refreshingInbox && !loadingInboxPage && !inboxPageError) {
+    if (
+      lane === "people" &&
+      ((inboxFilter === "all" && normalizedInboxSearch) || needsFullInboxForNewChat) &&
+      nextInboxCursor &&
+      !loadingInbox &&
+      !refreshingInbox &&
+      !loadingInboxPage &&
+      !inboxPageError
+    ) {
       void loadInboxPage();
     }
-  }, [lane, inboxFilter, normalizedInboxSearch, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
+  }, [lane, inboxFilter, normalizedInboxSearch, needsFullInboxForNewChat, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
   useEffect(() => {
     if (isFilteredInbox && normalizedInboxSearch && filterNextCursor && !filterPending && !filterError) void loadMoreFilteredInbox();
   }, [isFilteredInbox, normalizedInboxSearch, filterNextCursor, filterPending, filterError, loadMoreFilteredInbox]);
@@ -2042,14 +2051,40 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     },
     [isFilteredInbox, refreshFilteredInbox, user, userId],
   );
-  const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
+  const chatPeople = useMemo(
+    () =>
+      new Set(
+        inboxItems
+          .map((chat) => chat.peerPersonRef)
+          .filter((ref): ref is string => Boolean(ref)),
+      ),
+    [inboxItems],
+  );
   const connectedPeople = isFilteredInbox ? [] : connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
   const inboxChoiceDetails = connectionChoiceDetails([
     ...visibleConversations.map(chat => ({ id: `chat:${chat.id}`, name: conversationLabel(chat), email: connectionEmails.get(chat.peerPersonRef ?? "") })),
     ...connectedPeople.map(person => ({ id: `person:${person.userId}`, name: person.displayName || "Connection", email: person.email })),
   ]);
-  const newChatChoiceDetails = connectionChoiceDetails(newChatPeople.map(person => ({
+  const hasNewChatQuery = newChatQuery.trim().length > 0;
+  const newChatMembershipLoading =
+    !hasNewChatQuery &&
+    (loadingInbox || loadingInboxPage || (Boolean(nextInboxCursor) && !inboxPageError));
+  const newChatMembershipError =
+    !hasNewChatQuery && Boolean(nextInboxCursor) && inboxPageError;
+  const visibleNewChatPeople = useMemo(
+    () =>
+      hasNewChatQuery
+        ? newChatPeople
+        : newChatMembershipLoading || newChatMembershipError
+          ? []
+          : newChatPeople.filter(
+              (person) =>
+                !person.publicPersonRef || !chatPeople.has(person.publicPersonRef),
+            ),
+    [chatPeople, hasNewChatQuery, newChatMembershipError, newChatMembershipLoading, newChatPeople],
+  );
+  const newChatChoiceDetails = connectionChoiceDetails(visibleNewChatPeople.map(person => ({
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   })));
 
@@ -2918,6 +2953,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       type="button"
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
+      title={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
       onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
     >
       {normalizedThemeMode === "light" ? (
@@ -2982,11 +3018,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               {themeToggle}
-              <button type="button" className={styles.refreshButton} aria-label="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <button type="button" className={styles.refreshButton}
-                aria-label="Refresh conversations" aria-busy={listRefreshing}
+                aria-label="Refresh conversations" title="Refresh conversations" aria-busy={listRefreshing}
                 onClick={() => { if (isFilteredInbox) void refreshFilteredInbox(); else void loadInbox({ preserveItems: true }); }} disabled={listLoading || listRefreshing}>
-                <RefreshCw className={cn("h-4 w-4", listRefreshing && "animate-spin motion-reduce:animate-none")}
+                <RefreshCw className={cn("h-5 w-5", listRefreshing && "animate-spin motion-reduce:animate-none")}
                   aria-hidden="true" />
               </button>
               <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations…" : ""}</span>
@@ -3279,9 +3315,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <ShellActionSurface
                     className={cn(styles.backButton, "!size-11")}
                     aria-label="Back to messages"
+                    title="Back to messages"
                     onClick={backToConnections}
                   >
-                    <ArrowLeft className="h-6 w-6" aria-hidden="true" />
+                    <ArrowLeft className="h-5 w-5" aria-hidden="true" />
                   </ShellActionSurface>
                   <PeerProfileLink href={pendingSelection ? null : peerProfileHref} label={selectedLabel} className={styles.threadIdentity}>
                     <span className={styles.peerProfileLink}>
@@ -3294,7 +3331,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     <div className={styles.threadTitle}>
                       <h2 title={selectedLabel}>{selectedLabel}</h2>
-                      <p className={styles.threadStatus}>{isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}</p>
+                      <p
+                        className={styles.threadStatus}
+                        title={isCurrentRead && thread.canSend ? "Connected on One. You can message each other directly." : undefined}
+                      >
+                        {isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}
+                      </p>
                     </div>
                   </PeerProfileLink>
                   <div className={styles.threadHeaderActions}>
@@ -3324,6 +3366,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           type="button"
                           className={styles.threadSearchClear}
                           aria-label="Close message search"
+                          title="Close message search"
                           onClick={() => {
                             setMessageSearchOpen(false);
                             setMessageSearchQuery("");
@@ -3356,6 +3399,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         type="button"
                         className={styles.headerAction}
                         aria-label="Search messages"
+                        title="Search messages"
                         disabled={pendingSelection}
                         onClick={() => setMessageSearchOpen(true)}
                       >
@@ -3872,6 +3916,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     </DropdownMenuItem> : null}
                                     {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
                                       ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
+                                    {!message.deletedForEveryoneAt ? <DropdownMenuSeparator /> : null}
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {
@@ -3906,6 +3951,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     type="button"
                                     className={styles.reactionChip}
                                     data-reacted-by-viewer={reaction.reactedByViewer || undefined}
+                                    aria-pressed={Boolean(reaction.reactedByViewer)}
+                                    title={reaction.reactedByViewer ? "Click to remove your reaction" : "Click to react"}
                                     aria-label={`${reaction.emoji} reaction, ${reaction.count}`}
                                     onClick={() => saveReaction(message, reaction.emoji)}
                                   >
@@ -4332,11 +4379,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
               }} />
             <div className={styles.newChatResults}>
-              {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
+              {(newChatLoading || newChatMembershipLoading) && !visibleNewChatPeople.length ? <p role="status">Loading connections…</p> : null}
               {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
-              {!newChatLoading && !newChatError && !newChatPeople.length ? (
+              {!newChatError && newChatMembershipError ? (
                 <div className={styles.newChatEmpty}>
-                  <p>No connections found.</p>
+                  <p role="alert">Couldn’t finish checking existing chats.</p>
+                  <button
+                    type="button"
+                    className={quietStyles.action}
+                    onClick={() => void loadInboxPage()}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : null}
+              {!newChatLoading && !newChatMembershipLoading && !newChatError && !newChatMembershipError && !visibleNewChatPeople.length && !newChatHasMore ? (
+                <div className={styles.newChatEmpty}>
+                  <p>
+                    {!hasNewChatQuery && newChatPeople.length > 0
+                      ? "You already have chats with all your connections."
+                      : "No connections found."}
+                  </p>
                   <Link
                     href={ROUTES.CONNECT}
                     className={quietStyles.action}
@@ -4346,7 +4409,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </Link>
                 </div>
               ) : null}
-              {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
+              {!newChatLoading && !newChatMembershipLoading && !newChatError && !newChatMembershipError && !visibleNewChatPeople.length && newChatHasMore ? (
+                <p role="status">All loaded connections already have a chat.</p>
+              ) : null}
+              {visibleNewChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
                 aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
                 disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
                 <ConnectionPersonAvatar

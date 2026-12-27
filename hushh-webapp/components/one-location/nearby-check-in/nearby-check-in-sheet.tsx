@@ -502,12 +502,30 @@ export function nearestCheckInDurationMinutes(
   return numeric === 30 || numeric === 60 || numeric === 120 ? numeric : null;
 }
 
-function formatClockTime(timestampMs: number): string {
+function formatClockTime(timestampMs: number, nowMs = Date.now()): string {
   const date = new Date(timestampMs);
   if (!Number.isFinite(date.getTime())) return "";
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  const reference = new Date(nowMs);
+  const differentDay =
+    Number.isFinite(reference.getTime()) &&
+    (date.getFullYear() !== reference.getFullYear() ||
+      date.getMonth() !== reference.getMonth() ||
+      date.getDate() !== reference.getDate());
+  try {
+    return date.toLocaleTimeString([], {
+      ...(differentDay ? { month: "short", day: "numeric" } : {}),
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZoneName: "short",
+    });
+  } catch {
+    return date.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+  }
 }
 
 function timeLeftLabel(expiresAt: string): string {
@@ -3597,10 +3615,13 @@ export function NearbyCheckInSheet({
                   >
                     {durationMinutes !== null ? (
                       <>
-                        Visible for{" "}
                         {DURATIONS.find((d) => d.value === durationMinutes)?.label ?? "1 hour"}
-                        , until{" "}
-                        {formatClockTime((clockNowMs || Date.parse("2026-01-01T00:00:00Z")) + durationMinutes * 60_000)}.
+                        {" · Ends "}
+                        {formatClockTime(
+                          (clockNowMs || Date.parse("2026-01-01T00:00:00Z")) + durationMinutes * 60_000,
+                          clockNowMs || Date.parse("2026-01-01T00:00:00Z"),
+                        )}
+                        .
                       </>
                     ) : unsupportedRequestedDurationMinutes !== null ? (
                       `Nearby check-ins support 30 minutes, 1 hour, or 2 hours (${unsupportedRequestedDurationMinutes} minutes isn’t available). Choose a duration above.`

@@ -6,6 +6,7 @@ import { Check, ChevronRight, ChevronDown } from "@/components/icons";
 import { mailSyncComplete } from "@/lib/mail/mail-all-mail";
 import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
 import type { MailBrief, MailHistoryChoice, SharedMailHistoryDays } from "@/lib/mail/mail-brief-client";
+import { zoneName } from "./mail-brief-menu";
 import { MailHero } from "./mail-hero";
 import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-hero.module.css";
@@ -23,11 +24,15 @@ export type OverviewBannerProps = {
   mailboxCount?: number;
   checkingMailbox?: boolean;
   mailboxFailed?: boolean;
+  /** Going through older mail ended before it was done. */
+  historyStopped?: boolean;
   /** Emails that are listed and not checked yet, in every mailbox shown. */
   unchecked?: number;
 };
 
 const windows = [
+  ["Today", 1],
+  ["3 days", 3],
   ["7 days", 7],
   ["1 month", 30],
   ["3 months", 90],
@@ -48,6 +53,7 @@ export function MailOverviewBanner({
   mailboxCount = 1,
   checkingMailbox,
   mailboxFailed,
+  historyStopped,
   unchecked = brief?.pending?.count ?? 0,
   needsInput,
   reviewable,
@@ -82,7 +88,8 @@ export function MailOverviewBanner({
   const doubtful = brief?.verification?.threads ?? 0;
   const selectedDate = coverage?.historySince;
   const days = coverage?.windowDays ?? 7;
-  const range = coverage?.mixedWindows ? "Mailboxes" : selectedDate
+  const today = coverage?.historyZone;
+  const range = coverage?.mixedWindows ? "Mailboxes" : today ? "Today" : selectedDate
     ? "Since " + dateLabel(selectedDate) : "Last " + days + (days === 1 ? " day" : " days");
   const state = unavailable ? "Sync incomplete"
     : coverage?.extendingSince ? "Syncing older mail"
@@ -146,7 +153,9 @@ export function MailOverviewBanner({
                 <div className={styles.historyChoices}>
                   {windows.map(([label, value]) => {
                     if (!extendHistory && (value === 180 || value === 365)) return null;
-                    const selected = !coverage?.mixedWindows && !selectedDate && days === value;
+                    // Only an agent that can keep these offers them.
+                    if ((value === 1 || value === 3) && !(extendHistory && coverage?.historyChoices?.includes(value))) return null;
+                    const selected = !coverage?.mixedWindows && !selectedDate && days === value && (value !== 1 || !!today);
                     return (
                       <button
                         key={label}
@@ -164,6 +173,9 @@ export function MailOverviewBanner({
                     );
                   })}
                 </div>
+                {coverage?.historyChoices?.includes(1) && extendHistory ? (
+                  <p>Today starts at midnight, {zoneName(new Date(), today ?? undefined)}. What One already found stays, whichever you choose.</p>
+                ) : null}
                 {extendHistory && (
                   <div className="flex items-end gap-2">
                     <label className="min-w-0 flex-1">
@@ -193,13 +205,18 @@ export function MailOverviewBanner({
             )}
             {future && <p role="alert">Choose a date that has already passed.</p>}
             {synced ? <p>Last checked {formatMailMoment(new Date(synced * 1000).toISOString())}</p> : null}
-            {unavailable && (
+            {historyStopped ? (
+              <p role="status">
+                {coverage?.extendingSince ? `Going back to ${dateLabel(coverage.extendingSince)} stopped early.` : "Going through older mail stopped early."} What it has done is saved.
+                {retry && <> <button type="button" className="min-h-11 font-semibold text-[var(--app-accent)]" onClick={() => { retry(); setOpen(false); }}>Resume</button></>}
+              </p>
+            ) : unavailable && (
               <p role="status">
                 Mail could not finish syncing.
                 {retry && <> <button type="button" className="min-h-11 font-semibold text-[var(--app-accent)]" onClick={() => { retry(); setOpen(false); }}>Try again</button></>}
               </p>
             )}
-            {coverage?.extendingSince && (
+            {coverage?.extendingSince && !historyStopped && (
               <p role="status">
                 Going back to {dateLabel(coverage.extendingSince)}.{seen > 0 ? ` ${seen.toLocaleString("en-US")} conversations gone through so far.` : ""} You can close this. Counts can rise until it is done.
               </p>

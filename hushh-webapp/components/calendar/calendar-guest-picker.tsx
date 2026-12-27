@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "@/components/icons";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { personTone } from "@/lib/calendar/calendar-person-tone";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import styles from "./calendar-fields.module.css";
 
@@ -15,13 +16,6 @@ export function guestEmail(value: string): string | null {
 function initialsOf(name: string): string {
   const letters = name.replace(/@.*$/, "").split(/[\s._-]+/).map(word => word.match(/\p{L}/u)?.[0]).filter(Boolean);
   return (letters.slice(0, 2).join("") || name.slice(0, 1)).toUpperCase();
-}
-
-/** The same person always gets the same colour. */
-function toneOf(email: string): number {
-  let sum = 0;
-  for (const letter of email) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0;
-  return sum % 5;
 }
 
 /**
@@ -78,7 +72,7 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
     const person = calendarHusshPerson(people, email);
     const name = person?.displayName || email;
     return <CalendarPersonAvatar name={name} photoUrl={person?.photoUrl ?? null} size={size} source="hussh"
-      fallbackText={initialsOf(name)} tone={toneOf(email)} className={styles.face} />;
+      fallbackText={initialsOf(name)} tone={personTone(email)} className={styles.face} />;
   };
   const nameOf = (email: string) => calendarHusshPerson(people, email)?.displayName || email;
 

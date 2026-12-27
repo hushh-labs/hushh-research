@@ -156,6 +156,14 @@ class _Schedule:
                         "title": "Dentist",
                     }
                 ],
+                "events": [
+                    {
+                        "title": "Team standup",
+                        "start_at": f"{DAY}T09:00:00Z",
+                        "end_at": f"{DAY}T10:00:00Z",
+                        "id": "provider-secret",
+                    }
+                ],
                 "window": {"start_at": f"{DAY}T00:00:00Z", "end_at": f"{DAY}T23:59:00Z"},
                 "original": {"start_at": START, "end_at": END},
             },
@@ -174,6 +182,15 @@ class _Schedule:
                             "location": "Room 9",
                         }
                     ],
+                    "events": [
+                        {
+                            "title": "Hiring sync with maya@example.com",
+                            "start_at": f"{DAY}T10:00:00Z",
+                            "end_at": f"{DAY}T10:30:00Z",
+                            "location": "Room 9",
+                            "description": "provider-secret",
+                        }
+                    ],
                     "email": "maya@example.com",
                 },
                 {
@@ -183,6 +200,13 @@ class _Schedule:
                     "status": "unknown",
                     "reason": "not_shared",
                     "busy": [{"start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T12:00:00Z"}],
+                    "events": [
+                        {
+                            "title": "Hidden plan",
+                            "start_at": f"{DAY}T11:00:00Z",
+                            "end_at": f"{DAY}T12:00:00Z",
+                        }
+                    ],
                 },
             ],
         }
@@ -446,9 +470,26 @@ def test_the_day_view_is_read_for_the_invitation_the_list_named_and_carries_only
     assert maya["busy"] == [{"start_at": f"{DAY}T10:00:00Z", "end_at": f"{DAY}T10:30:00Z"}]
     # A person who cannot be read is unknown and shows no busy time, whatever was attached.
     assert (guest["status"], guest["reason"], guest["busy"]) == ("unknown", "not_shared", [])
-    # No title, place, address or provider id of anyone's calendar leaves the pod.
+    # A meeting the owner may see is named, with nothing else about it and no address in the name.
+    assert maya["events"] == [
+        {
+            "title": "Hiring sync with",
+            "start_at": f"{DAY}T10:00:00Z",
+            "end_at": f"{DAY}T10:30:00Z",
+        }
+    ]
+    assert [item["title"] for item in body["you"]["events"]] == ["Team standup"]
+    assert guest["events"] == []
+    # No place, address or provider id of anyone's calendar leaves the pod, and no name on busy time.
     text = answered.text
-    for secret in ("Dentist", "Interview", "Room 9", "maya@example.com", "provider-secret"):
+    for secret in (
+        "Dentist",
+        "Interview",
+        "Hidden plan",
+        "Room 9",
+        "maya@example.com",
+        "provider-secret",
+    ):
         assert secret not in text
     assert body["you"]["busy"] == [{"start_at": f"{DAY}T09:00:00Z", "end_at": f"{DAY}T10:00:00Z"}]
     assert body["you"]["complete"] is False

@@ -10,6 +10,7 @@ import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { holdsWords } from "@/lib/mail/mail-search-model";
 import { openIntent } from "@/lib/mail/open-intent";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import { cn } from "@/lib/utils";
 import { Marked } from "./mail-marked";
@@ -106,7 +107,7 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
           </span>
         ) : null}
       </span>
-      {mailbox ? <span className={styles.mailbox}>{mailbox}</span> : null}
+      {mailbox ? <span className={styles.mailbox} title={item.box.address}>{mailbox}</span> : null}
     </button>
   );
   const star = (
@@ -191,7 +192,7 @@ function DraftGroup({ items, view, now, mailbox, previews, children }: { items: 
             <span className={cn(styles.subject, !newest.subject.trim() && styles.missing)}>{subjectOf(newest)}</span>
             {previews ? <span className={styles.preview}>{newest.preview}</span> : null}
           </span>
-          {mailbox ? <span className={styles.mailbox}>{mailbox}</span> : null}
+          {mailbox ? <span className={styles.mailbox} title={newest.box.address}>{mailbox}</span> : null}
         </button>
       </li>
       {open ? <li className={styles.group}><ul className={styles.list} aria-label={`${items.length} drafts, ${subjectOf(newest)}`}>{children}</ul></li> : null}
@@ -214,14 +215,15 @@ export function MailMessageList({ items, label, view, now, multiple, kind = "mai
   /** The same object while its handlers are the same, so only a changed row draws again. */
   on: MailRowHandlers;
 }) {
+  const { nameOf } = useMailboxNames();
   const row = (item: InboxItem) => (
     <MailRow key={item.source} item={item} kind={kind} view={view} now={now} on={on} foundBy={foundBy} previews={previews}
-      mailbox={multiple ? item.box.address : null} selected={selected ? selected.has(item.source) : null} />
+      mailbox={multiple ? nameOf(item.box.address) : null} selected={selected ? selected.has(item.source) : null} />
   );
   return (
     <ul className={styles.list} aria-label={label} onKeyDown={moveFocus}>
       {kind !== "draft" ? items.map(row) : draftGroups(items).map(({ key, items: alike }) => (alike.length === 1 ? row(alike[0]!) : (
-        <DraftGroup key={key} items={alike} view={view} now={now} mailbox={multiple ? alike[0]!.box.address : null} previews={previews}>{alike.map(row)}</DraftGroup>
+        <DraftGroup key={key} items={alike} view={view} now={now} mailbox={multiple ? nameOf(alike[0]!.box.address) : null} previews={previews}>{alike.map(row)}</DraftGroup>
       )))}
     </ul>
   );

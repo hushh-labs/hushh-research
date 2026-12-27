@@ -1961,6 +1961,7 @@ tests/test_gmail_private_custody_routes.py
 
 # #10386 Phase 1: Native ADK Live voice operons, capability gating, and Floci authority-bound pod resumption.
 tests/test_one_live_operons_phase1.py
+tests/test_one_live_full_duplex.py
 tests/test_pod_live_resumption_floci.py
 
 # One Email Collection (alternating Welcome A/B + 1-minute default-ON Subagent Discovery guides + Lifecycle Reminders).
@@ -2063,3 +2064,26 @@ tests/services/test_pkm_preparation_batch_contract.py
 tests/test_information_subscriptions.py
 tests/test_information_subscriptions_postgres.py
 tests/test_mixed_writer_erasure_postgres.py
+
+# Added or changed since the 26.12.13 cut and missing here, so CI never ran them.
+tests/services/test_chat_agent_telemetry.py
+tests/services/test_plaid_runtime_config.py
+tests/test_approval_policy.py
+tests/test_confidential_sandbox_domain_tools.py
+tests/test_cross_ring_isolation.py
+tests/test_helium_autowriter.py
+tests/test_one_adk_agent_parity_toolsets.py
+tests/test_one_location_list_state_resilience.py
+tests/test_scheduled_memory_review.py
+tests/test_shared_chat_summary.py
+
+# Consent tokens, vault, trusted devices and identity checks that CI never ran.
+tests/test_consent_export_envelope_v2.py
+tests/test_consent_scope_upgrade.py
+tests/test_db_proxy_vault_owner_token.py
+tests/test_scope_matches_contract.py
+tests/test_stripe_identity_verification.py
+tests/test_token.py
+tests/test_token_testing_bypass_removed.py
+tests/test_trusted_device_service.py
+tests/test_vault.py

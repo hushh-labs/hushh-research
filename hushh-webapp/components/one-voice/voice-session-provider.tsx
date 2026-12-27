@@ -45,7 +45,10 @@ import {
   type AgentConversationRequest,
 } from "@/lib/agent/agent-voice-settings";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
-import { readSpeakerphoneSafePreference } from "@/lib/one-voice/speakerphone-preferences";
+import {
+  readSpeakerphoneSafePreference,
+  supportsNativeVoiceChatHardwareAec,
+} from "@/lib/one-voice/speakerphone-preferences";
 import {
   appInteractionCoordinator,
   type VoiceSessionLease,
@@ -475,12 +478,14 @@ type LiveSession = {
   measuredAudioTurns: Set<string>;
   audioContext: AudioContext | null;
   lease: VoiceSessionLease | null;
-  gate: HalfDuplexGate | null;
+  gate: HalfDuplexGate;
+  halfDuplex: boolean;
+  releaseNativeAudio: (() => void) | null;
   /**
    * A server-synthesized narration is playing, so the microphone is closed.
    *
-   * Independent of `gate`, which is null on every device that reports echo
-   * cancellation -- i.e. on the devices most people use. Leaving the mic open
+   * Independent of duplex mode, even on devices with echo cancellation.
+   * Leaving the mic open
    * through a narration would feed the digest back through
    * `input_audio_transcription` into the operational session's compressed context
    * and its persisted resumption handle, which is the one boundary this whole
@@ -514,6 +519,66 @@ type LiveSession = {
   /** Typed name edits awaiting their `name_edit.result`, by operation id. */
   nameEdits: Map<string, NameEditWaiter>;
 };
+
+// The native plugin emits state before resolving start(). Keep one listener
+// per attempt and never stop the plugin without the exact ID we requested.
+async function acquireNativeAudio(
+  session: LiveSession,
+  current: () => boolean,
+  onLoss: () => void,
+): Promise<void> {
+  // Avoid registering a native plugin on the web or blocking web mic startup.
+  const liveAudio = await import("@/lib/capacitor/one-voice-invocation")
+    .then((module) => module.OneVoiceLiveAudioSessionBridge)
+    .catch(() => null);
+  if (!current() || !liveAudio?.isSupported()) return;
+  const sessionId = crypto.randomUUID();
+  let listener: Awaited<ReturnType<typeof liveAudio.addStateListener>> | undefined;
+  let acquired = false;
+  const stop = () => { void liveAudio.stop({ sessionId }).catch(() => undefined); };
+  const release = () => {
+    if (session.releaseNativeAudio !== release) return;
+    session.releaseNativeAudio = null;
+    void listener?.remove().catch(() => undefined);
+    if (acquired) stop();
+  };
+  session.releaseNativeAudio = release;
+  try {
+    listener = await liveAudio.addStateListener((event) => {
+      if (!current() || session.releaseNativeAudio !== release) return;
+      if (event.sessionId && event.sessionId !== sessionId) return;
+      if (event.reason === "started" && event.active && event.hardwareAec) return;
+      release();
+      onLoss();
+    });
+    if (!current() || session.releaseNativeAudio !== release) {
+      void listener.remove().catch(() => undefined);
+      return;
+    }
+    const result = await liveAudio.start({ sessionId, preferSpeaker: true });
+    acquired = result.active && result.sessionId === sessionId;
+    if (session.releaseNativeAudio !== release) {
+      // A pause, interruption or owner change won while start was in flight.
+      if (acquired) stop();
+      return;
+    }
+    if (!current() || !acquired || !result.hardwareAec || !result.supported) release();
+  } catch {
+    release();
+  }
+}
+
+function stopCapture(session: LiveSession): void {
+  const capture = session.capture;
+  session.capture = null;
+  session.captureReady = false;
+  session.releaseNativeAudio?.();
+  try {
+    capture?.stop();
+  } catch {
+    // A stopped track may already have been disposed by the platform.
+  }
+}
 
 type NameEditWaiter = {
   resolve: (outcome: NameEditOutcome) => void;
@@ -789,12 +854,7 @@ export function VoiceSessionProvider({
         // ignore
       }
     }
-    try {
-      session.capture?.stop();
-    } catch {
-      // ignore
-    }
-    session.capture = null;
+    stopCapture(session);
     session.speechEndProbe.reset();
     session.firstAudioReceivedAt.clear();
     session.measuredAudioTurns.clear();
@@ -1238,8 +1298,13 @@ export function VoiceSessionProvider({
           return;
         }
         case "turn":
-          if (frame.state === "interrupted")
+          if (frame.state === "interrupted") {
+            // The fence alone leaves chunks that carry another turn's id, such
+            // as a narration, still queued behind the person's voice.
+            session.narrating = false;
+            session.playback.flush();
             session.playback.fenceTurn(frame.turn_id);
+          }
           return;
         case "error":
           if (frame.code === "turn_busy") {
@@ -1316,50 +1381,49 @@ export function VoiceSessionProvider({
       )();
       session.capture = capture;
       session.captureReady = false;
-      // Begin conservatively before socket/playback can race microphone setup.
-      // Keep this same gate when selecting half duplex so no speaking edge or
-      // acoustic tail is lost during asynchronous capture startup.
-      session.gate ??= new HalfDuplexGate({ now: () => now() });
+      const current = () =>
+        sessionRef.current === session && !session.tornDown &&
+        session.capture === capture && session.captureGeneration === generation;
+      // Track playback even in full duplex so loss of AEC immediately gates
+      // an in-progress utterance and its acoustic tail.
+      session.halfDuplex = true;
       session.speechEndProbe.reset();
-      capture.setMuted(mutedRef.current);
+      const native = supportsNativeVoiceChatHardwareAec();
       let result: CaptureStartResult;
       try {
+        if (native) {
+          await acquireNativeAudio(session, current, () => {
+            session.halfDuplex = true;
+            session.speechEndProbe.reset();
+            dispatch({ type: "half_duplex", enabled: true });
+          });
+          if (!current()) return;
+        }
+        capture.setMuted(mutedRef.current);
         result = await capture.start({
           ...(session.audioContext
             ? { audioContext: session.audioContext }
             : {}),
           onFrame: (pcm16) => {
-            if (
-              sessionRef.current !== session ||
-              session.tornDown ||
-              session.paused
-            )
-              return;
+            if (!current() || session.paused) return;
             // Dropped, not buffered: a queued frame would replay the narration
             // into the model the moment the gate lifted.
             if (session.narrating) return;
-            if (session.gate && !session.gate.allows()) return;
+            if (session.halfDuplex && !session.gate.allows()) return;
             session.client.sendAudio(pcm16);
           },
           onLevel: (level) => {
+            if (!current() || session.paused) return;
             if (
-              sessionRef.current === session &&
-              !session.tornDown &&
-              !session.paused &&
               !mutedRef.current &&
               !session.narrating &&
-              (!session.gate || session.gate.allows())
+              (!session.halfDuplex || session.gate.allows())
             ) session.speechEndProbe.observe(level, perfNow());
             else session.speechEndProbe.reset();
             dispatchLevel(level);
           },
           onEnded: () => {
-            if (
-              sessionRef.current !== session ||
-              session.capture !== capture ||
-              session.captureGeneration !== generation
-            )
-              return;
+            if (!current()) return;
             pauseRef.current("microphone_ended");
             dispatch({
               type: "local_error",
@@ -1372,32 +1436,23 @@ export function VoiceSessionProvider({
           },
         });
       } catch (error) {
-        if (
-          sessionRef.current !== session ||
-          session.tornDown ||
-          session.capture !== capture ||
-          session.captureGeneration !== generation
-        ) {
+        if (!current()) {
           capture.stop();
           return;
         }
-        session.capture = null;
-        session.captureReady = false;
+        stopCapture(session);
         throw error;
       }
-      if (
-        sessionRef.current !== session ||
-        session.tornDown ||
-        session.capture !== capture ||
-        session.captureGeneration !== generation ||
-        appInteractionCoordinator.getLifecycleSnapshot().state !== "active"
-      ) {
+      if (!current()) {
         capture.stop();
         return;
       }
+      if (appInteractionCoordinator.getLifecycleSnapshot().state !== "active") {
+        stopCapture(session);
+        return;
+      }
       if (capture.isTrackLive?.() === false) {
-        capture.stop();
-        session.capture = null;
+        stopCapture(session);
         throw new MicCaptureError({
           code: "not_readable",
           message: "Microphone stopped before One could listen.",
@@ -1409,12 +1464,13 @@ export function VoiceSessionProvider({
           ? "speakerphone-safe" : "auto");
       const halfDuplex = decideHalfDuplex({
         echoCancellation: result.echoCancellation,
+        nativeHardwareAec: native ? session.releaseNativeAudio !== null : undefined,
         forced: preference === "speakerphone-safe",
       });
-      if (!halfDuplex) session.gate = null;
+      session.halfDuplex = halfDuplex;
       dispatch({ type: "half_duplex", enabled: halfDuplex });
     },
-    [dispatch, dispatchLevel, now, perfNow],
+    [dispatch, dispatchLevel, perfNow],
   );
 
   // -- open ---------------------------------------------------------------------
@@ -1460,6 +1516,8 @@ export function VoiceSessionProvider({
         audioContext,
         lease: null,
         gate: new HalfDuplexGate({ now: () => now() }),
+        halfDuplex: true,
+        releaseNativeAudio: null,
         narrating: false,
         paused: false,
         pauseReason: null,
@@ -1621,7 +1679,7 @@ export function VoiceSessionProvider({
           // The player reports silence after its queue drains. In half duplex,
           // the retained gate adds the acoustic tail before reopening the mic.
           if (!speaking) session.narrating = false;
-          session.gate?.onSpeaking(speaking);
+          session.gate.onSpeaking(speaking);
           dispatch({ type: "speaking", speaking });
         }),
       );
@@ -1852,17 +1910,11 @@ export function VoiceSessionProvider({
       // A foreground capture may still be inside getUserMedia or worklet load.
       // Retire that attempt so another foreground event can start a fresh one.
       session.resumePromise = null;
-      try {
-        session.capture?.stop();
-      } catch {
-        // ignore
-      }
-      session.capture = null;
-      session.captureReady = false;
+      stopCapture(session);
       if (wasPaused) return;
       session.narrating = false;
       session.playback.flush();
-      session.gate?.reset();
+      session.gate.reset();
       session.client.cancel({ scope: "turn" });
       dispatch({ type: "paused" });
     },

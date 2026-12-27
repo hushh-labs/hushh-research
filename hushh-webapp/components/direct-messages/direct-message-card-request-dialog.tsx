@@ -110,6 +110,9 @@ export function DirectMessageCardRequestDialog({ open, onOpenChange, peerPersonR
       onInteractOutside={event => { if (busy) event.preventDefault(); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}>
       <IllustratedRequestBody>
+        <p className="text-xs text-muted-foreground">
+          They choose which Wallet card and access duration to share, or can decline anytime.
+        </p>
         {!unlocked ? <p role="status" className="text-sm text-muted-foreground">Unlock your vault to request a card.</p> : null}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </IllustratedRequestBody>

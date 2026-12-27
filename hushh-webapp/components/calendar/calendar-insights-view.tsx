@@ -8,10 +8,10 @@ import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { insightAttendees } from "@/lib/calendar/calendar-insights-model";
-import { firstName, noun, savedLabel, upperMeridiem, type PastRow, type TaskPeriod, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
+import { firstName, hoursLabel, noun, upperMeridiem, type PastRow, type TaskPeriod, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
-import { CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
+import { CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarNotesIllustration, CalendarRecordingsIllustration } from "./calendar-insights-illustrations";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
@@ -59,7 +59,7 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
  * page renders with Calendar alone and gains files and email context only where they already exist.
  */
 export function CalendarInsightsView({
-  zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week,
+  zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week, weekMinutes, weekChecking,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
   period, onPeriod, onOpenTasks,
@@ -70,6 +70,8 @@ export function CalendarInsightsView({
   dueToday: number;
   notesCount: number; recordingsCount: number; filesChecking: boolean;
   week: WeekSummary;
+  /** Time in meetings this week, and whether this week's Calendar read is still on its way. */
+  weekMinutes: number; weekChecking: boolean;
   groups: { label: string; rows: PastRow[] }[]; shown: number; total: number; query: string; expanded: boolean;
   historyChecking: boolean; canLoadEarlier: boolean; earlierBusy: boolean; emptyText: string;
   /** Set while the full list is open and holds more than one page. */
@@ -91,10 +93,10 @@ export function CalendarInsightsView({
       onValueChange={value => onPeriod(value as TaskPeriod)} />}>
       <CalendarBannerSummary busy={followupsChecking}
         headline={<button type="button" className={styles.bannerTasks} aria-haspopup="dialog" onClick={onOpenTasks}>
-          {followupsChecking ? <><CalendarBannerFigure value={null} /> tasks for you</> : `${noun(openCount, "task")} for you`}
+          {followupsChecking && !openCount ? "Tasks for you" : `${noun(openCount, "task")} for you`}
           <ChevronRight aria-hidden size={16} strokeWidth={2.25} />
         </button>}
-        detail={followupsChecking ? <><CalendarBannerFigure value={null} /> due today</> : `${dueToday} due today`} />
+        detail={!followupsChecking ? `${dueToday} due today` : openCount ? `${dueToday} due today · Checking for more…` : "Checking…"} />
     </CalendarHeroBanner>
     {banner}
     <section className={styles.fromOne} aria-labelledby="insights-from-one-label">
@@ -126,9 +128,14 @@ export function CalendarInsightsView({
           <span className={styles.tileCount}>{meetings(recordingsCount)}</span>
         </button>
       </div>
-    <button type="button" className={styles.week} onClick={onOpenWeek}>
-      <TrendingUp aria-hidden size={16} strokeWidth={2} />
-      {week.missed} missed · {noun(week.closed.length, "request")} resolved · {savedLabel(week.minutesSaved)} saved
+    <button type="button" className={styles.week} aria-haspopup="dialog" onClick={onOpenWeek}>
+      <TrendingUp aria-hidden size={18} strokeWidth={2} />
+      <span className={styles.weekCopy}>
+        <span className={styles.tileTitle}>This week</span>
+        <span className={styles.weekLine}>{weekChecking && !week.meetings.length ? "Checking…" : !week.meetings.length ? "No meetings"
+          : [noun(week.meetings.length, "meeting"), hoursLabel(weekMinutes), week.unanswered.length ? `${week.unanswered.length} with no reply` : ""].filter(Boolean).join(" · ")}</span>
+      </span>
+      <ChevronRight aria-hidden size={16} strokeWidth={2.25} />
     </button>
 
     <section className={styles.past} aria-labelledby="insights-past-meetings" ref={pastTop}>

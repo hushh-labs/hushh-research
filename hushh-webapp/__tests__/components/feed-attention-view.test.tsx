@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -463,8 +464,13 @@ it("only marks explicitly settled actions Done, surfaces OwnerFacingConsentError
   // Single-child review_connections renders requester identity, not "1 request needs you".
   expect(await screen.findByText("Priya Sharma")).toBeInTheDocument();
   expect(screen.queryByText("1 request needs you")).not.toBeInTheDocument();
+
+  // Expand both categories in the waterfall card to inspect inline action buttons.
+  fireEvent.click(within(screen.getByTestId("feed-attention-category-group-drive")).getByRole("button", { name: /Drive/i }));
   // Resolved card (needs_you === false) renders ZERO inline mutation buttons.
   expect(screen.queryByRole("button", { name: /Approve/i })).not.toBeInTheDocument();
+
+  fireEvent.click(within(screen.getByTestId("feed-attention-category-group-connections")).getByRole("button", { name: /Connect/i }));
 
   // Void, navigated, and cancelled actions never show inline "Done" status or trigger refresh.
   fireEvent.click(screen.getByRole("button", { name: "Check" }));
@@ -944,5 +950,193 @@ it("preserves expanded server cards past 50 across 15s polling while capping eac
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("pins urgent actions above a collapsed-by-default waterfall Today card, expands categories with per-category Show more past 5 items, and supports minimized-by-default tap-to-expand rows", async () => {
+  const urgentDoc = {
+    id: "u".repeat(64), material_version: "1".repeat(64), intent: "information_request",
+    agent: "drive", state: "pending", why: "Urgent price approval due in 2h", child_count: 1,
+    needs_you: true, is_urgent: true, at: "2026-12-27T09:00:00Z",
+    children: [{ source_id: "d1", operation_key: "document:d1", state: "pending" }],
+    proof: { people_count: 1, scope: "drive", term_expires_at: "2026-12-28T09:00:00Z", history: [] },
+  };
+  const locationCard = {
+    id: "l".repeat(64), material_version: "2".repeat(64), intent: "location_share",
+    agent: "location", state: "pending", why: "Location request from Neelesh", child_count: 1,
+    needs_you: true, is_urgent: false, at: "2026-12-27T08:00:00Z",
+    children: [{ source_id: "l1", operation_key: "location:l1", state: "pending" }],
+  };
+  const connectCards = Array.from({ length: 6 }, (_, idx) => ({
+    id: String(idx + 1).padStart(64, "c"), material_version: "3".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: `Connection request #${idx + 1}`, child_count: 1,
+    needs_you: true, is_urgent: false, at: "2026-12-27T07:00:00Z",
+    children: [{ source_id: `c${idx + 1}`, operation_key: `connection:c${idx + 1}`, state: "pending" }],
+  }));
+  mocks.attentionPage.mockResolvedValue({
+    items: [urgentDoc, locationCard, ...connectCards], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: ["document:d1", "location:l1", ...connectCards.map(c => c.children[0]!.operation_key)],
+    view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  // Urgent section pinned on top without dropdown.
+  expect(await screen.findByTestId("feed-attention-urgent-section")).toBeInTheDocument();
+  expect(screen.getByText("Urgent price approval due in 2h")).toBeInTheDocument();
+
+  // Today waterfall card has Location and Connect collapsed by default.
+  expect(screen.getByText("Today")).toBeInTheDocument();
+  const locGroup = screen.getByTestId("feed-attention-category-group-location");
+  const connectGroup = screen.getByTestId("feed-attention-category-group-connections");
+  expect(locGroup).toHaveAttribute("data-open", "false");
+  expect(connectGroup).toHaveAttribute("data-open", "false");
+  expect(screen.queryByTestId("feed-attention-category-body-location")).not.toBeInTheDocument();
+
+  // Tapping Connect opens the waterfall showing first 5 items + "Show more · 1 more".
+  fireEvent.click(within(connectGroup).getByRole("button", { name: /Connect/i }));
+  expect(connectGroup).toHaveAttribute("data-open", "true");
+  expect(screen.getByTestId("feed-attention-category-body-connections")).toBeInTheDocument();
+  expect(screen.getByText("Connection request #5")).toBeInTheDocument();
+  expect(screen.queryByText("Connection request #6")).not.toBeInTheDocument();
+
+  const showMoreBtn = screen.getByTestId("feed-attention-category-show-more-connections");
+  expect(showMoreBtn).toHaveTextContent("Show more · 1 more");
+  fireEvent.click(showMoreBtn);
+  expect(screen.getByText("Connection request #6")).toBeInTheDocument();
+  expect(showMoreBtn).toHaveTextContent("Show less");
+
+  // Rows start minimized; tapping Expand details opens the inline details panel without firing detail fetch.
+  const rows = screen.getAllByTestId("feed-attention-row");
+  expect(rows[0]).toHaveAttribute("data-expanded", "false");
+  expect(screen.queryByTestId("feed-attention-expanded-panel")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getAllByTestId("feed-attention-expand-toggle")[0]!);
+  expect(rows[0]).toHaveAttribute("data-expanded", "true");
+  expect(screen.getByTestId("feed-attention-expanded-panel")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "See full proof" })).toBeInTheDocument();
+
+  // Tapping again collapses cleanly.
+  fireEvent.click(screen.getAllByTestId("feed-attention-expand-toggle")[0]!);
+  expect(rows[0]).toHaveAttribute("data-expanded", "false");
+  expect(screen.queryByTestId("feed-attention-expanded-panel")).not.toBeInTheDocument();
+  view.unmount();
+});
+
+it("auto-removes a seen informational notification from the visible list while keeping unresolved action items", async () => {
+  const infoCard = {
+    id: "i".repeat(64), material_version: "a".repeat(64), intent: "connect",
+    agent: "connections", state: "accepted", why: "Jhumma accepted your request", child_count: 1,
+    needs_you: false, protected: false, at: "2026-12-27T09:00:00Z", children: [],
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: [infoCard], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+  mocks.attentionDetail.mockResolvedValue(infoCard);
+  mocks.attentionFeedback.mockClear().mockResolvedValue(undefined);
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  expect(await screen.findByText("Jhumma accepted your request")).toBeInTheDocument();
+
+  // Opening an informational card marks it seen and immediately removes it from the list.
+  fireEvent.click(screen.getByText("Jhumma accepted your request"));
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledWith(expect.anything(), "feed-user", infoCard, "seen"));
+  await waitFor(() => expect(screen.queryByTestId("feed-attention-row")).not.toBeInTheDocument());
+  view.unmount();
+});
+
+it("resets category expansion on owner switch, keeps summary aligned with Needs you, guards tab-switch seen races, and ignores malformed expires_at", async () => {
+  let resolveSeen!: () => void;
+  const sosCard = {
+    id: "s".repeat(64), material_version: "1".repeat(64), intent: "location_emergency",
+    agent: "location", state: "active", why: "Live emergency active", child_count: 1,
+    needs_you: false, protected: true, at: "2026-12-27T09:00:00Z", children: [],
+  };
+  const infoCard = {
+    id: "m".repeat(64), material_version: "2".repeat(64), intent: "connect",
+    agent: "connections", state: "accepted", why: "Accepted update", child_count: 1,
+    needs_you: false, protected: false, expires_at: "not-a-valid-date",
+    at: "2026-12-27T08:00:00Z", children: [],
+  };
+  const mailCard = {
+    id: "e".repeat(64), material_version: "3".repeat(64), intent: "information_request",
+    agent: "mail", state: "pending", why: "Invoice needs approval", child_count: 1,
+    needs_you: true, protected: false, at: "2026-12-27T07:00:00Z", children: [],
+  };
+  mocks.attentionPage.mockImplementation(async (_scope: unknown, requestedView: string) => {
+    if (requestedView === "following") {
+      return {
+        items: [infoCard], live: [], next_cursor: null, remaining_count: 0,
+        needs_you_count: 0, covered_operation_keys: [], view: "following", config: { snooze_days: 30, act_today_cap: 5 },
+      };
+    }
+    return {
+      items: [infoCard, mailCard], live: [sosCard], next_cursor: null, remaining_count: 0,
+      needs_you_count: 1, covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    };
+  });
+  mocks.attentionDetail.mockResolvedValue(infoCard);
+  mocks.attentionFeedback.mockClear().mockImplementationOnce(
+    () => new Promise<void>(resolve => { resolveSeen = resolve; }),
+  );
+
+  const view = render(
+    <FeedAttentionView owner="owner-a" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  // Summary matches Needs you (1 need you · 1 emergency) rather than inflating to 2 need you.
+  const summary = await screen.findByTestId("feed-attention-summary");
+  expect(summary).toHaveTextContent("1 need you · 1 emergency");
+
+  // Mail group renders "Mail" (never falling back to "One").
+  const mailGroup = screen.getByTestId("feed-attention-category-group-mail");
+  expect(within(mailGroup).getByText("Mail")).toBeInTheDocument();
+  expect(within(mailGroup).queryByText("One")).not.toBeInTheDocument();
+
+  // Open Connect group, expand malformed-date item, and verify "Invalid Date" never renders.
+  const connectGroup = screen.getByTestId("feed-attention-category-group-connections");
+  fireEvent.click(within(connectGroup).getByRole("button", { name: /Connect/i }));
+  expect(connectGroup).toHaveAttribute("data-open", "true");
+  const expandButtons = within(connectGroup).getAllByTestId("feed-attention-expand-toggle");
+  fireEvent.click(expandButtons[0]!);
+  expect(screen.queryByText(/Invalid Date/i)).not.toBeInTheDocument();
+
+  // Start opening informational card (triggers in-flight seen feedback), close detail, then switch to Following before seen resolves.
+  fireEvent.click(within(connectGroup).getAllByText("Accepted update")[0]!);
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Following", hidden: true }));
+  await waitFor(() => {
+    expect(within(screen.getByTestId("feed-attention-row")).getByText("Accepted update")).toBeInTheDocument();
+  });
+  // Summary line is hidden on Following so it never contradicts visible updates with "All caught up".
+  expect(screen.queryByTestId("feed-attention-summary")).not.toBeInTheDocument();
+
+  await act(async () => {
+    resolveSeen();
+  });
+  // Late seen completion from For you must NOT strip Following's visible row.
+  expect(within(screen.getByTestId("feed-attention-row")).getByText("Accepted update")).toBeInTheDocument();
+
+  // Switch back to For you, expand Connect, then switch owner -> category state resets to collapsed.
+  fireEvent.click(screen.getByRole("button", { name: "For you", hidden: true }));
+  const connectForOwnerA = await screen.findByTestId("feed-attention-category-group-connections");
+  fireEvent.click(within(connectForOwnerA).getByRole("button", { name: /Connect/i, hidden: true }));
+  expect(connectForOwnerA).toHaveAttribute("data-open", "true");
+
+  view.rerender(
+    <FeedAttentionView owner="owner-b" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId("feed-attention-category-group-connections")).toHaveAttribute("data-open", "false");
+  });
+  view.unmount();
 });
 

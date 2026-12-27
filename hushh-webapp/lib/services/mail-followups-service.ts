@@ -116,9 +116,16 @@ function sameFiles(prepared: unknown, reviewed: readonly MailAttachment[]): bool
 }
 
 /** The pod answered that it does not know a field this build sent: it is an older revision. */
-class OlderPodRefusedRequest extends Error {}
+class OlderPodRefusedRequest extends Error {
+  override name = "OlderPodRefusedRequest";
+}
 /** While a pod is known to be older, drafts are asked for in the shape it knows. */
 let olderPodUntil = 0;
+/**
+ * A check that says nothing for this long has lost its connection. The agent speaks every few seconds while
+ * it reads; the longest it can be silent is one AI answer, four minutes. What it did is saved on its side.
+ */
+const CHECK_SILENCE_MS = 5 * 60_000;
 
 /** What an Overview card already established and quoted, so recording it never needs a model. */
 export type KnownPromise = {
@@ -287,7 +294,7 @@ function mailFollowupsClient() {
       }
       // Earlier agents reject these options before reading Gmail. Never remove a
       // restriction to retry: even a summary-only request could become a full scan.
-      if (path === "brief" && response.status === 422 && code === "INVALID_MAIL_REQUEST" &&
+      if (path === "brief" && response.status === 422 && ["INVALID_MAIL_REQUEST", "INVALID_MAIL_RANGE"].includes(code) &&
           ["summary_only", "background", "read_now", "history_days", "history_since", "extend_since"]
             .some(field => Object.hasOwn(body, field))) {
         signal.throwIfAborted();
@@ -722,10 +729,14 @@ function mailFollowupsClient() {
         signal.addEventListener("abort", cancelRead, {once: true});
         const decoder = new TextDecoder();
         let tail = "";
+        let silence: ReturnType<typeof setTimeout> | undefined;
         try {
           signal.throwIfAborted();
           for (;;) {
-            const part = await reader.read();
+            const part = await Promise.race([reader.read(), new Promise<never>((_, lost) => {
+              silence = setTimeout(() => lost(new MailOverviewError("retryable")), CHECK_SILENCE_MS);
+            })]);
+            clearTimeout(silence);
             signal.throwIfAborted();
             if (part.done) throw new Error("Mail scan stopped before it finished.");
             const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
@@ -749,8 +760,10 @@ function mailFollowupsClient() {
             }
           }
         } finally {
+          clearTimeout(silence);
           signal.removeEventListener("abort", cancelRead);
-          await reader.cancel().catch(() => undefined);
+          // Not waited for: a connection that is gone may never answer this either.
+          void reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
       };
@@ -761,7 +774,10 @@ function mailFollowupsClient() {
       const fields = {
         ...selection(box),
         ...(typeof history === "number" ? { extend_since: history }
-          : history && "days" in history ? { history_days: history.days }
+          : history && "days" in history ? {
+              history_days: history.days,
+              ...(history.days === 1 && { history_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+            }
           : history ? { history_since: history.since } : {}),
         // Sent only when the owner asks: read the mail that is waiting.
         ...(options?.readNow ? { read_now: true } : {}),
@@ -781,6 +797,13 @@ function mailFollowupsClient() {
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    /** Who wrote and about what, for conversations the agent itself named. Asks nothing of the AI. */
+    conversationRows: (box: FollowupMailbox, conversations: readonly string[], signal: AbortSignal) =>
+      read("recent", { ...selection(box), conversations }, z.object({
+        items: z.array(z.object({
+          source: sealedSource, conversation: sealedSource, subject: z.string(), sender: z.string(), received_at: z.string().nullish(),
+        })),
+      }), signal),
     folderCounts: async (box: FollowupMailbox, signal: AbortSignal) => {
       const count = z.number().int().nonnegative().safe();
       const result = await read("account", { ...selection(box), folder_counts: true }, z.object({

@@ -64,6 +64,57 @@ export function storeRememberedPortfolioMarketRegion(
   }
 }
 
+export function clearRememberedPortfolioMarketRegion(
+  userId: string | null | undefined,
+): void {
+  if (!userId || typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(portfolioRegionKey(userId));
+  } catch {
+    /* Ignore blocked storage cleanup. */
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+export function isSampleOrDemoPortfolio(portfolio: unknown): boolean {
+  const root = asRecord(portfolio);
+  if (!root) return false;
+  const accountInfo = asRecord(root.account_info);
+  const sourceMetadata = asRecord(root.source_metadata);
+  const domainIntent = asRecord(root.domain_intent);
+  if (accountInfo?.is_demo === true || sourceMetadata?.is_demo === true) return true;
+  const sources = [
+    accountInfo?.source,
+    sourceMetadata?.source,
+    sourceMetadata?.source_type,
+    sourceMetadata?.source_label,
+    domainIntent?.source,
+  ]
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim().toLowerCase());
+  if (
+    sources.some(
+      (source) =>
+        source.includes("demo") ||
+        source.includes("sample") ||
+        source === "demo_mode_template_snapshot",
+    )
+  ) {
+    return true;
+  }
+  const brokerages = [
+    accountInfo?.brokerage,
+    accountInfo?.brokerage_name,
+    accountInfo?.institution_name,
+  ]
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim().toLowerCase());
+  return brokerages.some((name) => name.includes("sample brokerage") || name.includes("demo"));
+}
+
 function holdingIsIndian(holding: HoldingLike): boolean {
   const currency = String(holding.iso_currency_code || holding.currency || "").toUpperCase();
   if (currency === "INR") return true;

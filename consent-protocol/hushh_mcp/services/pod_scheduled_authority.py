@@ -32,6 +32,14 @@ def scheduled_tool_context(context) -> bool:
     return current is not None and current.owns_tool_context(context)
 
 
+def scheduled_context_owner(context) -> str | None:
+    """Return the verified scheduled owner ID bound to ``context``, if any."""
+    current = _CURRENT.get()
+    if current is None or not current.owns_tool_context(context):
+        return None
+    return str(current.owner_id)
+
+
 async def scheduled_tool_owner(context) -> str | None:
     from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 

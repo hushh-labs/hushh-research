@@ -11,6 +11,7 @@ import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { addressesOf, isFiltered, ME, type MailFilters } from "@/lib/mail/mail-filters";
 import { isPlainSearch, mailSearchQuery, matchesFirst, searchLabel, searchWords, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { cn } from "@/lib/utils";
 import { Marked } from "./mail-marked";
@@ -75,6 +76,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   onTyped?: (search: MailSearch | null) => void;
 }) {
   const phone = useIsMobile();
+  const { nameOf } = useMailboxNames();
   const [text, setText] = useState(() => (search ? searchLabel(search) : ""));
   const [filters, setFilters] = useState<MailFilters>(search?.filters ?? {});
   /** The highlighted option by its id, so one that arrives above it never takes its place. */
@@ -188,7 +190,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   };
   const status = !asking ? "" : found?.failed ? "Couldn’t load suggestions." : !found ? "Searching…"
     : [
-      found.missed.length ? `Couldn’t search ${found.missed.join(" or ")}.` : "",
+      found.missed.length ? `Couldn’t search ${found.missed.map(nameOf).join(" or ")}.` : "",
       nothing ? `No emails found.${isPlainSearch(typed) ? " Search looks for whole words." : ""}` : "",
     ].filter(Boolean).join(" ");
   const box = (

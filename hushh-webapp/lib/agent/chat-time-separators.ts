@@ -119,7 +119,11 @@ function createChatTimeSeparatorFormatter(nowMs: number, locale?: string) {
 
   return (ms: number): ChatTimeSeparator => {
     const date = new Date(ms);
-    const time = (clock ??= new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })).format(date);
+    const time = (clock ??= new Intl.DateTimeFormat(locale, {
+      hour: "numeric",
+      minute: "2-digit",
+      ...(locale ? {} : { hour12: true }),
+    })).format(date);
     const delta = calendarDayDelta(ms, nowMs);
     let day: string;
     if (delta === 0 || delta === 1) {

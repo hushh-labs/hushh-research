@@ -1,5 +1,6 @@
 package com.hussh.app
 
+import com.hussh.app.plugins.HushhLiveAudio.HushhLiveAudioPlugin
 import com.hussh.app.plugins.HushhVoiceInvocation.HushhVoiceInvocationPlugin
 import android.net.Uri
 import android.content.pm.ApplicationInfo
@@ -293,13 +294,14 @@ class MainActivity : BridgeActivity() {
         registerPlugin(HushhCardCapturePlugin::class.java)
         registerPlugin(HushhContactsPlugin::class.java) // Contact matching
         registerPlugin(HushhVoiceInvocationPlugin::class.java)
+        registerPlugin(HushhLiveAudioPlugin::class.java)
         registerPlugin(HushhInvitationsPlugin::class.java) // User-confirmed invitations
         registerPlugin(HushhSessionPrivacyPlugin::class.java) // Resume-time session privacy shield
         registerPlugin(HushhStreamPlugin::class.java)
         registerPlugin(HushhOAuthReturnPlugin::class.java) // Provider OAuth returns stay in the app
         registerPlugin(HushhPlaidLinkPlugin::class.java) // Native Plaid Link owns the bank OAuth leg
         
-        Log.d("MainActivity", "All 13 plugins registered successfully")
+        Log.d("MainActivity", "Native plugins registered")
 
         AndroidRuntimeEnvironmentGuard.reconcileOnLaunch(this)
         applyPerfProbeLaunchExtras(intent?.extras)

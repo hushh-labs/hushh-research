@@ -55,6 +55,8 @@ export type MonthReceipt = Omit<ReceiptMonth["rows"][number], "amount" | "curren
   box: FollowupMailbox;
   /** Settled by the owner, not by the rules. */
   answer?: "paid" | "left_out";
+  /** The same purchase as other mailboxes told it. An answer the owner gave there counts here. */
+  twins?: readonly MonthReceipt[];
 };
 
 /** The owner's whole month, in whole cents. */
@@ -80,7 +82,7 @@ function mergeRows(rows: readonly MonthReceipt[], again: MonthReceipt[]) {
     const same = kept.find((each) => !each.boxes.has(row.box.connection) && each.row.not_counted === row.not_counted && samePurchase(each.row, row));
     if (!same) { kept.push({ row, boxes: new Set([row.box.connection]) }); continue; }
     same.boxes.add(row.box.connection);
-    same.row = { ...same.row, emails: same.row.emails + row.emails, numbers: [...same.row.numbers ?? [], ...row.numbers ?? []] };
+    same.row = { ...same.row, emails: same.row.emails + row.emails, numbers: [...same.row.numbers ?? [], ...row.numbers ?? []], twins: [...same.row.twins ?? [], row] };
     again.push(row);
   }
   return kept.map(({ row }) => row);

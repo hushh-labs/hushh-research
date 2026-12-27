@@ -12,6 +12,11 @@ import {
   type AgentConversationOutcome,
 } from "@/lib/agent/agent-voice-settings";
 import { updateVoicePreferences } from "@/lib/agent/voice-preferences";
+import {
+  OneVoiceLiveAudioSessionBridge,
+  type NativeLiveAudioSessionEvent,
+  type NativeLiveAudioSessionResult,
+} from "@/lib/capacitor/one-voice-invocation";
 import { forgetSpeakerphoneSafePreference, writeSpeakerphoneSafePreference } from "@/lib/one-voice/speakerphone-preferences";
 import type {
   CaptureStartOptions,
@@ -39,6 +44,7 @@ const harness = vi.hoisted(() => ({
   }>,
   pathname: "/one/location",
   platform: "web",
+  native: false,
   lifecycle: "active" as "active" | "background",
   lifecycleListeners: new Set<() => void>(),
 }));
@@ -55,7 +61,9 @@ vi.mock("@/lib/agent/agent-runtime-context", () => ({
   useAgentRuntimeStateOptional: () => null,
 }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => false, getPlatform: () => harness.platform },
+  Capacitor: { isNativePlatform: () => harness.native, getPlatform: () => harness.platform },
+  WebPlugin: class {},
+  registerPlugin: () => ({}),
 }));
 vi.mock("@capacitor/app", () => ({ App: {} }));
 vi.mock("@/lib/services/api-service", () => ({
@@ -211,6 +219,7 @@ class FakeClient {
 }
 
 class FakeCapture {
+  echoCancellation: boolean | null = true;
   started = 0;
   stopped = 0;
   options: CaptureStartOptions | null = null;
@@ -218,7 +227,7 @@ class FakeCapture {
   async start(options: CaptureStartOptions): Promise<CaptureStartResult> {
     this.started += 1;
     this.options = options;
-    return { sampleRate: 48_000, echoCancellation: true };
+    return { sampleRate: 48_000, echoCancellation: this.echoCancellation };
   }
   setMuted() {}
   stop() {
@@ -301,7 +310,7 @@ function mount(enabled = true, children?: ReactNode, overrides: Partial<VoiceSes
       {children}
     </VoiceSessionProvider>,
   );
-  return { capture, deps, rerender: view.rerender };
+  return { capture, deps, rerender: view.rerender, unmount: view.unmount };
 }
 
 function outcomes(): AgentConversationOutcome[] {
@@ -322,6 +331,7 @@ beforeEach(() => {
   harness.leases = [];
   harness.pathname = "/one/location";
   harness.platform = "web";
+  harness.native = false;
   forgetSpeakerphoneSafePreference("owner-1");
   harness.lifecycle = "active";
   harness.lifecycleListeners.clear();
@@ -340,6 +350,195 @@ afterEach(() => {
   cleanup();
   controller = null;
   vi.restoreAllMocks();
+});
+
+describe("VoiceSessionProvider native iOS audio", () => {
+  function activeLease(sessionId: string): NativeLiveAudioSessionResult {
+    return { sessionId, supported: true, active: true, hardwareAec: true, mode: "voice_chat", route: "speaker" };
+  }
+
+  function setup(native = true) {
+    harness.platform = "ios";
+    harness.native = native;
+    // Exercise the real platform guard. Only replace operations that cross into iOS.
+    const bridge = OneVoiceLiveAudioSessionBridge;
+    const remove = vi.fn(async () => {});
+    const listen = vi.spyOn(bridge, "addStateListener").mockResolvedValue({ remove });
+    const start = vi.spyOn(bridge, "start").mockImplementation(async ({ sessionId }) => activeLease(sessionId));
+    const stop = vi.spyOn(bridge, "stop").mockResolvedValue({ released: true });
+    const id = (index = 0) => start.mock.calls[index]![0].sessionId;
+    const lose = (reason: NativeLiveAudioSessionEvent["reason"], sessionId = id(), index = 0) =>
+      listen.mock.calls[index]![0]({ sessionId, active: false, hardwareAec: false, reason, route: "default" });
+    return { ...mount(), start, stop, listen, remove, id, lose };
+  }
+
+  it("acquires speaker AEC before capture and permits barge-in when WebKit omits echo cancellation", async () => {
+    const { capture, listen, start, stop, remove, id } = setup();
+    capture.echoCancellation = null;
+    const microphone = vi.spyOn(capture, "start");
+    await act(async () => controller!.start());
+    expect(listen).toHaveBeenCalledBefore(start);
+    expect(start).toHaveBeenCalledBefore(microphone);
+    expect(start).toHaveBeenCalledWith({ sessionId: expect.stringMatching(/\S/), preferSpeaker: true });
+    expect(controller!.state.halfDuplex).toBe(false);
+    act(() => setPlaybackSpeaking(true));
+    const frame = new Uint8Array(640);
+    capture.options!.onFrame(frame);
+    expect(FakeClient.instances[0]!.audioFrames).toEqual([frame]);
+    await act(async () => controller!.stop());
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ sessionId: id() });
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it.each(["Safari", "speakerphone-safe", "track disabled", "busy", "rejected", "no AEC", "foreign lease", "listener failed"])(
+    "protects playback from microphone echo with %s",
+    async (scenario) => {
+      const { capture, listen, start, stop } = setup(scenario !== "Safari");
+      if (scenario === "speakerphone-safe") writeSpeakerphoneSafePreference("owner-1", true);
+      if (scenario === "track disabled") capture.echoCancellation = false;
+      if (scenario === "busy") start.mockImplementationOnce(async ({ sessionId }) => ({
+        ...activeLease(sessionId), active: false, hardwareAec: false, reason: "busy",
+      }));
+      if (scenario === "rejected") start.mockRejectedValueOnce(new Error("activation failed"));
+      if (scenario === "no AEC") start.mockImplementationOnce(async ({ sessionId }) => ({
+        ...activeLease(sessionId), hardwareAec: false,
+      }));
+      if (scenario === "foreign lease") start.mockResolvedValueOnce(activeLease("other-session"));
+      if (scenario === "listener failed") listen.mockRejectedValueOnce(new Error("listener unavailable"));
+      await act(async () => controller!.start());
+      expect(controller!.state.phase).toBe("listening");
+      expect(controller!.state.halfDuplex).toBe(true);
+      act(() => setPlaybackSpeaking(true));
+      capture.options!.onFrame(new Uint8Array(640));
+      expect(FakeClient.instances[0]!.audioFrames).toHaveLength(0);
+      await act(async () => controller!.stop());
+      if (scenario === "Safari" || scenario === "listener failed") {
+        expect(start).not.toHaveBeenCalled();
+        expect(listen).toHaveBeenCalledTimes(scenario === "Safari" ? 0 : 1);
+      } else {
+        expect(start).toHaveBeenCalledOnce();
+      }
+      if (scenario === "Safari") expect(stop).not.toHaveBeenCalled();
+      if (scenario === "foreign lease") expect(stop).not.toHaveBeenCalledWith({ sessionId: "other-session" });
+    },
+  );
+
+  it.each(["interrupted", "app_resigned_active", "media_services_reset", "stopped"] as const)(
+    "immediately gates ongoing playback and releases only the matching lease on %s",
+    async (reason) => {
+      const { capture, id, lose, stop, remove } = setup();
+      await act(async () => controller!.start());
+      act(() => setPlaybackSpeaking(true));
+      act(() => lose(reason, "another-session"));
+      expect(controller!.state.halfDuplex).toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      await act(async () => lose(reason));
+      expect(controller!.state.halfDuplex).toBe(true);
+      capture.options!.onFrame(new Uint8Array(640));
+      expect(FakeClient.instances[0]!.audioFrames).toHaveLength(0);
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ sessionId: id() });
+      expect(remove).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["capture failure", "owner change", "unmount"])("retires iOS audio on %s", async (reason) => {
+    const { capture, deps, rerender, unmount, id, stop, remove } = setup();
+    if (reason === "capture failure") vi.spyOn(capture, "start").mockRejectedValueOnce(new Error("mic failed"));
+    await act(async () => controller!.start());
+    if (reason === "owner change") {
+      harness.user = { uid: "owner-2" };
+      rerender(<VoiceSessionProvider enabled deps={deps}><Probe /></VoiceSessionProvider>);
+    }
+    if (reason === "unmount") unmount();
+    await waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith({ sessionId: id() }));
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("releases on pause and ignores the previous callback after resuming with a new ID", async () => {
+    const { id, lose, stop, remove } = setup();
+    await act(async () => controller!.start());
+    await act(async () => publishLifecycle("background"));
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ sessionId: id() });
+    expect(remove).toHaveBeenCalledOnce();
+    await act(async () => publishLifecycle("active"));
+    await waitFor(() => expect(controller!.state.phase).toBe("listening"));
+    expect(id(1)).not.toBe(id());
+    act(() => lose("interrupted"));
+    expect(controller!.state.halfDuplex).toBe(false);
+    expect(stop).toHaveBeenCalledOnce();
+    await act(async () => controller!.stop());
+    expect(stop).toHaveBeenLastCalledWith({ sessionId: id(1) });
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases the previous generation on pause even while microphone startup is unresolved", async () => {
+    const { capture, id, stop, remove } = setup();
+    let finish!: () => void;
+    const microphone = vi.spyOn(capture, "start").mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { sampleRate: 48_000, echoCancellation: null };
+    });
+    let opening!: Promise<void>;
+    await act(async () => { opening = controller!.start(); });
+    await waitFor(() => expect(microphone).toHaveBeenCalledOnce());
+    await act(async () => publishLifecycle("background"));
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ sessionId: id() });
+    expect(remove).toHaveBeenCalledOnce();
+    await act(async () => { finish(); await opening; });
+    expect(controller!.state.phase).toBe("paused");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("releases a superseded native start without opening the mic or disturbing its replacement", async () => {
+    const { start, stop, capture, id } = setup();
+    let grant!: (lease: NativeLiveAudioSessionResult) => void;
+    start.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    let opening!: Promise<void>;
+    await act(async () => { opening = controller!.start(); });
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(capture.started).toBe(0);
+    await act(async () => controller!.stop());
+    await act(async () => controller!.start());
+    expect(id(1)).not.toBe(id());
+    await act(async () => { grant(activeLease(id())); await opening; });
+    expect(stop).toHaveBeenCalledWith({ sessionId: id() });
+    expect(stop).not.toHaveBeenCalledWith({ sessionId: id(1) });
+    expect(capture.started).toBe(1);
+    expect(controller!.state.phase).toBe("listening");
+    expect(controller!.state.halfDuplex).toBe(false);
+  });
+
+  it("does not revive AEC when activation resolves after an interruption", async () => {
+    const { start, stop, id, lose } = setup();
+    let grant!: (lease: NativeLiveAudioSessionResult) => void;
+    start.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    let opening!: Promise<void>;
+    await act(async () => { opening = controller!.start(); });
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    await act(async () => {
+      lose("interrupted");
+      grant(activeLease(id()));
+      await opening;
+    });
+    expect(stop).toHaveBeenCalledWith({ sessionId: id() });
+    expect(controller!.state.halfDuplex).toBe(true);
+  });
+
+  it("removes a listener registered after unmount without acquiring native audio", async () => {
+    const { listen, start, unmount, remove, capture } = setup();
+    let registered!: () => void;
+    listen.mockImplementationOnce(() => new Promise(resolve => {
+      registered = () => resolve({ remove });
+    }));
+    let opening!: Promise<void>;
+    await act(async () => { opening = controller!.start(); });
+    await waitFor(() => expect(listen).toHaveBeenCalledOnce());
+    unmount();
+    await act(async () => { registered(); await opening; });
+    expect(remove).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    expect(capture.started).toBe(0);
+  });
 });
 
 describe("VoiceSessionProvider ownership", () => {
@@ -663,6 +862,34 @@ describe("VoiceSessionProvider ownership", () => {
       client.options.onFrame({ type: "audio", turn_id: "b", origin_turn_id: "b", data: "AAAA", mime_type: "audio/pcm;rate=24000" });
     });
     expect(enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("empties the speaker queue and reopens the microphone when interrupted", async () => {
+    const flush = vi.spyOn(playback, "flush");
+    const fence = vi.spyOn(playback, "fenceTurn");
+    const { capture } = mount();
+    await act(async () => controller!.start());
+    const client = FakeClient.instances[0]!;
+    const micFrame = new Uint8Array([7, 8]);
+    await act(async () => client.options.onFrame({
+      type: "audio", turn_id: "narration-1", narration: true,
+      data: "AAAA", mime_type: "audio/pcm;rate=24000",
+    }));
+    capture.options!.onFrame(micFrame);
+    expect(client.audioFrames).toHaveLength(0);
+    flush.mockClear();
+    fence.mockClear();
+
+    await act(async () => client.options.onFrame({
+      type: "turn", state: "interrupted", turn_id: "a",
+    }));
+    expect(flush).toHaveBeenCalledOnce();
+    expect(fence).toHaveBeenCalledWith("a");
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(
+      fence.mock.invocationCallOrder[0]!,
+    );
+    capture.options!.onFrame(micFrame);
+    expect(client.audioFrames).toEqual([micFrame]);
   });
 
   it("does not acknowledge a pending action when its card is absent", async () => {

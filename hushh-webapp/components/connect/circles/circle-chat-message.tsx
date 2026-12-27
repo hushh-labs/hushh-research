@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, Pencil, Pin, PinOff, Smile, Star, Trash2 } from "@/components/icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
@@ -243,13 +243,16 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
                 <Info aria-hidden="true" />Message info
               </DropdownMenuItem> : null}
               {!own && !deleted && visible && !layoutBlocked ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
+              {!deleted ? <DropdownMenuSeparator /> : null}
               <DropdownMenuItem className="min-h-11 text-one-label" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
               {own && !deleted ? <DropdownMenuItem className="min-h-11 text-one-label" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
             </DropdownMenuContent>
           </DropdownMenu> : null}
         </div>
         {confirmed && !deleted && reactions.length > 0 ? <div className={styles.pills}>{reactions.map((reaction) => <button key={reaction.emoji} type="button"
-          className={`${styles.pill} ${reaction.reactedByViewer ? styles.mine : ""}`} aria-label={`${reaction.emoji}, ${reaction.count} reactions${reaction.reactedByViewer ? ", you reacted" : ""}`}
+          className={`${styles.pill} ${reaction.reactedByViewer ? styles.mine : ""}`}
+          title={reaction.reactedByViewer ? "Click to remove your reaction" : "Click to react"}
+          aria-label={`${reaction.emoji}, ${reaction.count} reactions${reaction.reactedByViewer ? ", you reacted" : ""}`}
           disabled={busy || !visible || layoutBlocked} onClick={() => void react(reaction.emoji)}><span className={styles.badge}><span aria-hidden="true">{reaction.emoji}</span><span>{reaction.count}</span></span></button>)}
         </div> : null}
         {messagesLane ? <MessageInfoDialog

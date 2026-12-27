@@ -1,6 +1,7 @@
 """Live authority replies must progress independently of browser-frame handling."""
 
 import asyncio
+import base64
 import json
 
 import pytest
@@ -33,7 +34,21 @@ class Socket:
 async def test_authority_reply_does_not_wait_for_browser_consumer():
     socket = Socket()
     async with PodLiveTransport(socket) as transport:
-        await socket.inbound.put(json.dumps({"type": "action_confirm", "actionConfirmation": {}}))
+        frames = [
+            json.dumps(
+                {
+                    "realtimeInput": {
+                        "audio": {
+                            "data": base64.b64encode(bytes([i]) * 640).decode("ascii"),
+                            "mimeType": "audio/pcm;rate=16000",
+                        }
+                    }
+                }
+            )
+            for i in range(64)
+        ]
+        for frame in frames:
+            await socket.inbound.put(frame)
         request = asyncio.create_task(transport.request("confirm", {"directive_id": "dir-test"}))
         outbound = await asyncio.wait_for(socket.outbound.get(), 1)
         await socket.inbound.put(
@@ -47,7 +62,26 @@ async def test_authority_reply_does_not_wait_for_browser_consumer():
             )
         )
         assert await asyncio.wait_for(request, 1) == {"receipt": "synthetic-receipt"}
-        assert json.loads(await transport.receive_text())["type"] == "action_confirm"
+        for frame in frames:
+            assert await asyncio.wait_for(transport.receive_text(), 1) == frame
+
+
+@pytest.mark.asyncio
+async def test_browser_byte_budget_is_reusable_and_counts_utf8_bytes():
+    socket = Socket()
+    frame = '{"text":"' + "é" * ((MAX_FRAME_BYTES - 12) // 2) + '"} '
+    assert len(frame.encode("utf-8")) == MAX_FRAME_BYTES
+    async with PodLiveTransport(socket) as transport:
+        for _ in range(8):
+            await socket.inbound.put(frame)
+        assert await asyncio.wait_for(transport.receive_text(), 1) == frame
+        await socket.inbound.put(frame)
+        assert await asyncio.wait_for(transport.receive_text(), 1) == frame
+        await socket.inbound.put(frame)
+        await socket.inbound.put("{}")
+        await asyncio.wait_for(socket.closed.wait(), 1)
+        with pytest.raises(WebSocketDisconnect):
+            await transport.receive_text()
 
 
 @pytest.mark.asyncio
@@ -108,12 +142,13 @@ async def test_malformed_or_unmatched_frames_close_the_connection(bad_frame):
 
 
 @pytest.mark.asyncio
-async def test_full_browser_queue_cannot_deadlock_pending_authority():
+@pytest.mark.parametrize(("options", "depth"), [({}, 64), ({"browser_queue_size": 1}, 1)])
+async def test_full_browser_queue_cannot_deadlock_pending_authority(options, depth):
     socket = Socket()
-    async with PodLiveTransport(socket, browser_queue_size=1) as transport:
+    async with PodLiveTransport(socket, **options) as transport:
         request = asyncio.create_task(transport.request("issue", {}))
         await asyncio.wait_for(socket.outbound.get(), 1)
-        for _ in range(2):
+        for _ in range(depth + 1):
             await socket.inbound.put('{"realtimeInput": {}}')
         with pytest.raises(ActionDirectiveAuthorityError):
             await asyncio.wait_for(request, 1)

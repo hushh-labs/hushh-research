@@ -22,7 +22,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Loader2, MapPin, Star, Trash2 } from "@/components/icons";
+import { ROUTES } from "@/lib/navigation/routes";
 
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
@@ -38,10 +40,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import {
-  EmptyState,
-  TaskFlowHeader,
-} from "@/components/one-location/redesign/primitives";
+import { EmptyState } from "@/components/one-location/redesign/primitives";
 import { STAR_RATING_ADJECTIVES } from "@/components/one-location/nearby-check-in/star-rating-input";
 import { OneLocationService } from "@/lib/one-location/service";
 import { googleWriteReviewUrl } from "@/lib/one-location/maps-urls";
@@ -201,12 +200,16 @@ export function PlacesVisitedFlow() {
   };
 
   return (
-    <div className="space-y-4" data-testid="one-location-places-visited">
-      <TaskFlowHeader
-        eyebrow="Settings"
-        title="Place ratings"
-        description="Everywhere you rated after checking out. Only you can see this."
-      />
+    <div
+      className="space-y-4 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]"
+      data-testid="one-location-places-visited"
+    >
+      <header className="space-y-1">
+        <h1 className="sr-only">Place ratings</h1>
+        <p className="ui-text-page-subtitle text-[color:var(--app-secondary-label)]">
+          Everywhere you rated after checking out. Only you can see this.
+        </p>
+      </header>
 
       {loading ? (
         <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -233,6 +236,15 @@ export function PlacesVisitedFlow() {
         <EmptyState
           title="Nothing rated yet"
           description="Check in somewhere, then check out — we'll ask how it went."
+          action={
+            <Button
+              asChild
+              size="standard"
+              className="mt-1 min-h-11 rounded-full px-5"
+            >
+              <Link href={ROUTES.ONE_LOCATION_CHECK_IN}>Check in</Link>
+            </Button>
+          }
         />
       ) : (
         <SettingsGroup testId="one-location-visited-places">

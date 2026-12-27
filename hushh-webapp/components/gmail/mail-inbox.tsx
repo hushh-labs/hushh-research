@@ -50,6 +50,7 @@ import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
 import { useHiddenPreviews, useMailListView } from "./mail-view-toggle";
 import { useSpellingHelp } from "./use-spelling-help";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import styles from "./mail-inbox.module.css";
 
 /** How long a list may sit on screen before it is checked for newer mail. */
@@ -162,6 +163,7 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
 }
 
 function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+  const { fullOf } = useMailboxNames();
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
@@ -614,7 +616,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
 
   const allow = blocked ? (
     <div role="alert" className={styles.notice}>
-      <p>One can read {boxes.length > 1 ? blocked.address : "your mail"}, but not change it.</p>
+      <p>One can read {boxes.length > 1 ? fullOf(blocked.address) : "your mail"}, but not change it.</p>
       <button type="button" className={styles.link} onClick={() => { setBlocked(null); onAllowChanges(blocked); }}>Allow changes</button>
     </div>
   ) : null;
@@ -690,7 +692,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         ) : null}
         {state.unread.length ? (
           <div role="alert" className={styles.notice}>
-            <p>Couldn’t load {state.unread.map((box) => box.address).join(" or ")}.</p>
+            <p>Couldn’t load {state.unread.map((box) => fullOf(box.address)).join(" or ")}.</p>
             <button type="button" className={styles.link} onClick={() => void list.load()}>Try again</button>
           </div>
         ) : null}

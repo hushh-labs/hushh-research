@@ -7,6 +7,7 @@ import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { bulkMinutes, changeMany, type BulkOutcome } from "@/lib/mail/mail-bulk-change";
 import type { ChangeTarget, MailInboxChanges } from "@/lib/mail/mail-inbox-changes";
 import { undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { failedNotice } from "./mail-undo";
 import styles from "./mail-inbox.module.css";
 import workspace from "./mail-workspace.module.css";
@@ -90,13 +91,14 @@ export type BulkAsked = { action: MailInboxAction; items: readonly ChangeTarget[
 
 /** Asks before many conversations change, with exactly how many. */
 export function MailBulkQuestion({ asked, onClose, onYes }: { asked: BulkAsked | null; onClose: () => void; onYes: (asked: BulkAsked) => void }) {
+  const { fullOf } = useMailboxNames();
   // Its words stay while it closes.
   const [shown, setShown] = useState(asked);
   if (asked && asked !== shown) setShown(asked);
   if (!shown) return null;
   const { action, items, many } = shown;
   const words = WORDS[action]!;
-  const where = [...new Set(items.map((item) => item.box.address))].join(" and ");
+  const where = [...new Set(items.map((item) => fullOf(item.box.address)))].join(" and ");
   const minutes = many ? bulkMinutes(action, items) : 0;
   return (
     <AlertDialog open={asked !== null} onOpenChange={(next) => { if (!next) onClose(); }}>

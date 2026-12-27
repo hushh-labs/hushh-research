@@ -8,6 +8,7 @@ import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import type { MailRowKind } from "./mail-message-list";
 import { MailThread } from "./mail-thread";
+import { MailboxName } from "./mailbox-name";
 import styles from "./mail-inbox.module.css";
 import own from "./mail-inbox-reader.module.css";
 
@@ -60,7 +61,7 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
         </div>
       </div>
       <div className={`${styles.card} ${styles.readerCard}`}>
-        {showMailbox ? <p className={styles.readerMailbox}>{box.address}</p> : null}
+        {showMailbox ? <p className={styles.readerMailbox}><MailboxName address={box.address} /></p> : null}
         {tools}
         <MailThread box={box} source={source} subject={item.subject} sender={item.sender} receivedAt={item.received_at} count={item.message_count} marked={null}
           onReply={answerable ? (from) => onReply({ ...item, source: from }) : undefined} onReplyAll={answerable ? (from) => onReply({ ...item, source: from }, true) : undefined}

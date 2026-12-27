@@ -77,16 +77,16 @@ it("allows a recipient without a portfolio to manage received access but not cre
   mocks.history.mockImplementation(async (_context, direction) => ({ items: direction === "received" ? [grant] : [], nextCursor: null }));
   render(<FinancePortfolioSharing />);
   expect(screen.queryByRole("button", { name: "Ask an advisor" })).toBeNull();
-  // The hint appears only once the person asks to share, not before.
-  expect(screen.queryByText("Add a portfolio to share.")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Share portfolio" }));
+  // Without a portfolio, Share portfolio is disabled and explains why immediately.
+  expect(screen.getByRole("button", { name: "Share portfolio" })).toBeDisabled();
   expect(screen.getByText("Add a portfolio to share.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Manage sharing" }));
   expect(await screen.findByText("Owner")).toBeVisible();
   // The manager is terse: no subtitle, no share-count chip, no Agent One review line.
   expect(screen.queryByText(/person by person|Agent One review|^\d+ shares?$/)).toBeNull();
   expect(screen.getByText(/Real time|Snapshot/)).toBeVisible();
-  expect(screen.queryByRole("tab", { name: "Shared by you" })).toBeNull();
+  // Shared by you stays discoverable with an empty-state CTA instead of disappearing.
+  expect(screen.getByRole("tab", { name: "Shared by you" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "View", exact: true }));
   expect(await screen.findByText(/decrypted-sentinel/)).toBeVisible();
   expect(mocks.recipients).not.toHaveBeenCalled();

@@ -226,6 +226,76 @@ async def test_a_connected_work_account_shows_the_colleagues_a_personal_invite_c
     assert view["workspace_domain"] is None
 
 
+async def test_busy_time_is_named_as_the_owners_own_account_sees_it(monkeypatch):
+    connections = _Connections(("default", PERSONAL, True), ("work", WORK, True))
+    service, _ = _world(
+        monkeypatch,
+        _event(TEAM),
+        connections,
+        invited={"outside@partner.example": _known((13, 14))},
+        work={"jhumma@hushh.ai": _known((7, 9), (11, 12)), "ankit@hushh.ai": _known((8, 9))},
+    )
+
+    def meeting(title, left, right, **over):
+        return {
+            "title": title,
+            "start": {"dateTime": f"{DAY}T{left:02d}:00:00Z"},
+            "end": {"dateTime": f"{DAY}T{right:02d}:00:00Z"},
+            "status": "confirmed",
+            **over,
+        }
+
+    calendars = {
+        ("work", "jhumma@hushh.ai"): [
+            meeting("Investor call", 7, 9),
+            # Google sends no name for a meeting this account may not see.
+            meeting("Untitled event", 11, 12, location="Room 9"),
+            meeting("Declined", 7, 8, self_response_status="declined"),
+            meeting("Office", 7, 9, transparency="transparent"),
+            meeting("Not busy then", 15, 16),
+        ],
+    }
+    listed = []
+
+    def lists(account_id):
+        async def list_events(**kwargs):
+            listed.append((account_id, kwargs["calendar_id"]))
+            events = calendars.get((account_id, kwargs["calendar_id"]))
+            if events is None:
+                raise GoogleConnectionError("not shared", status_code=404)
+            return {"events": events, "time_zone": "UTC"}
+
+        return list_events
+
+    service.calendar.list_events = lists("default")
+    plain = board_module.account_schedule
+
+    def account_schedule(account_id, owner):
+        schedule = plain(account_id, owner)
+        schedule.calendar.list_events = lists(account_id)
+        return schedule
+
+    monkeypatch.setattr(board_module, "account_schedule", account_schedule)
+    people = {person["label"]: person for person in (await _view(service))["people"]}
+    # Each colleague is read through the owner's account in their organisation, anyone else through the invited one.
+    assert sorted(listed) == [
+        ("default", "outside@partner.example"),
+        ("work", "ankit@hushh.ai"),
+        ("work", "jhumma@hushh.ai"),
+    ]
+    assert people["jhumma@hushh.ai"]["events"] == [
+        {
+            "title": "Investor call",
+            "start_at": f"{DAY}T07:00:00Z",
+            "end_at": f"{DAY}T09:00:00Z",
+        },
+        {"title": "Busy", "start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T12:00:00Z"},
+    ]
+    # A calendar that cannot be listed keeps its busy time, only unnamed.
+    assert people["Ankit"]["status"] == "known" and len(people["Ankit"]["busy"]) == 1
+    assert "events" not in people["Ankit"] and "events" not in people["Outside Guest"]
+
+
 async def test_colleagues_stay_unknown_and_the_screen_is_told_which_account_to_sign_in_with(
     monkeypatch,
 ):

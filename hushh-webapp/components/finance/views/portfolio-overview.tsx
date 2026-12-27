@@ -39,7 +39,7 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
   onOpenSection: (section: KaiPortfolioSection) => void;
 }) {
   const desktop = useMediaQuery("(min-width: 900px)");
-  const { invested, investedLabel, cash, unitemizedBalance, change, changePct, changeLabel } = overviewFacts(model, portfolio);
+  const { invested, investedLabel, costBasis, cash, unitemizedBalance, change, changePct, changeLabel } = overviewFacts(model, portfolio);
   const portfolioCurrency = resolvePortfolioCurrency(portfolio);
   return (
     <div className={styles.portfolioHome} data-testid="portfolio-overview">
@@ -50,6 +50,7 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
           value={model.hero.totalValue}
           invested={invested}
           investedLabel={investedLabel}
+          costBasis={costBasis}
           cash={cash}
           unitemizedBalance={unitemizedBalance}
           change={change}

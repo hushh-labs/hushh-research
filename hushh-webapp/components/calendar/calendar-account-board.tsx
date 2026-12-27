@@ -36,7 +36,7 @@ import { safeMeetingUrl as meetingLink } from "@/lib/calendar/calendar-url";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarInvitationsBoard, type InvitationSummary } from "./calendar-invitations-board";
-import { CalendarBannerCount, CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
+import { CalendarBannerCount, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
@@ -144,13 +144,14 @@ export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string
 function InvitationsSummary({ accounts, date, today, summaries, onShow }: { today: string; accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary>; onShow: () => void }) {
   const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
   const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
-  const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
+  // The accounts already read count at once; the line under them says while the rest are still being checked.
+  const needs = entries.reduce((total, entry) => total + (entry.ready ? entry.needs : 0), 0);
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
   const day = date === today ? null : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
   return <CalendarBannerSummary busy={!ready}
     headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
-      : <><CalendarBannerFigure value={needs} /> invitations</>}
-    detail={entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
+      : ready ? "0 invitations" : "Invitations"}
+    detail={!ready ? "Checking…" : entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
 }
 
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, ownerName, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
@@ -254,7 +255,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const error = snapshot.key === key ? snapshot.error : null;
   const loading = snapshot.key !== key && !remembered;
   // Schedule has something to show: read Invitations and Insights quietly now, so switching to either is instant.
-  useCalendarWarmup({ enabled: Boolean(board) && !loading, userId, accounts: status.accounts || [], scope, zone, today, connectionRevision, getIdToken });
+  useCalendarWarmup({ enabled: Boolean(board) && !loading, userId, accounts: status.accounts || [], scope, zone, today, connectionRevision, getIdToken,
+    mailRevision: privateOwner ? undefined : insightsRefreshRevision + (connectionRevision || 0) });
   const [selected, setSelected] = useState<Selection | null>(null);
   const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId,
     { privateAgent: privateOwner }), [calendarPeople, board?.people, userId, privateOwner]);

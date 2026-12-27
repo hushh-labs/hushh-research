@@ -23,13 +23,14 @@ import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/servi
 import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 import { MailAddressField, parseAddresses, useKnownPeople } from "./mail-address-field";
-import { BriefDialog, localInput, snoozeOptions, WhenChoices, whenLabel } from "./mail-brief-menu";
+import { BriefDialog, localInput, snoozeOptions, WhenChoices, whenLabel, zoneName } from "./mail-brief-menu";
 import { MailSmallFace } from "./mail-card-avatars";
 import styles from "./mail-composer.module.css";
 import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailDraftRecipients } from "./mail-draft-recipients";
 import { draftStageLine } from "./mail-draft-wait";
 import { MailSmartReplies } from "./mail-smart-replies";
+import { MailboxFullName } from "./mailbox-name";
 import mailStyles from "./mail-workspace.module.css";
 
 /** Where a reply that was asked for on a card is kept, and what its card does once it went out. */
@@ -928,7 +929,6 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill?.to ? bodyField : firstField} />}
     </AdaptiveDetailSurface>
     <BriefDialog open={open && timing !== null} onOpenChange={(next) => { if (!next) setTiming(null); }} title="Send later"
-      description={`Times are in ${zoneName(timing ?? new Date())}.`}
       onCloseAutoFocus={(event) => { event.preventDefault(); (atField.current ?? laterButton.current)?.focus(); }}>
       {timing ? <WhenChoices options={snoozeOptions(timing)} now={timing} onPick={(when) => { setSendAt(localInput(when)); setError(""); setTiming(null); }} /> : null}
     </BriefDialog>
@@ -936,16 +936,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   );
 }
 
-/** "India Standard Time": the time zone this device is in on that day. */
-const zoneName = (when: Date) => new Intl.DateTimeFormat(undefined, { timeZoneName: "long" }).formatToParts(when).find(({ type }) => type === "timeZoneName")?.value ?? "your local time";
-
 const withQuote = (body: string, quote?: string) => (quote ? `${body}\n\n${quote}` : body);
 
 function Mailbox({ address }: { address: string }) {
   return (
     <span className={styles.mailbox}>
       <MailSmallFace identity={mailAvatarIdentity(null, address)} />
-      <span>{address}</span>
+      <MailboxFullName address={address} />
     </span>
   );
 }

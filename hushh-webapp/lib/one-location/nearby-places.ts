@@ -79,7 +79,7 @@ export const PLACE_CATEGORIES: Array<{
   { value: "health", label: "Health" },
   { value: "shopping_services", label: "Shops" },
   { value: "hotels_stays", label: "Hotels" },
-  { value: "other_stays", label: "Stays" },
+  { value: "other_stays", label: "Rentals" },
   { value: "education", label: "Education" },
   // "Leisure", not "Outdoors": this chip owns cinemas, nightclubs, museums,
   // stadiums and event venues as well as parks, and half of those are indoors.

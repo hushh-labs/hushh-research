@@ -61,7 +61,7 @@ function InboxMenu({ value, onChange, counts = {}, labels, onMenu, unreadIn, sno
 } & MenuProps) {
   const all = useMailboxMenu(unreadIn);
   const mailboxes = all?.several ? all : null;
-  const only = mailboxes?.narrowed ? mailboxes.label : null;
+  const only = mailboxes?.narrowed ? mailboxes.label : null, onlyFull = only && mailboxes?.title;
   const Open = value ? ICONS[value] : Search;
   const label = inboxMenu.find((list) => list.value === value)?.label ?? (value === "label" ? labels?.open ?? "Label" : "Results");
   const trigger = useRef<HTMLButtonElement>(null);
@@ -89,8 +89,8 @@ function InboxMenu({ value, onChange, counts = {}, labels, onMenu, unreadIn, sno
   return (
     <DropdownMenu onOpenChange={(open) => { if (open) onMenu?.(); }}>
       <DropdownMenuTrigger asChild>
-        <button ref={trigger} type="button" className={styles.menu} data-on={only ? "" : undefined} title={only ? `${label}, ${only}` : label}
-          aria-label={`${only ? `${label}, ${only}` : label}. Choose a list`}><Open aria-hidden="true" />{only ? <MailAddress email={only} /> : null}<ChevronDown aria-hidden="true" /></button>
+        <button ref={trigger} type="button" className={styles.menu} data-on={only ? "" : undefined} title={only ? `${label}, ${onlyFull}` : label}
+          aria-label={`${only ? `${label}, ${onlyFull}` : label}. Choose a list`}><Open aria-hidden="true" />{only ? <MailAddress email={only} /> : null}<ChevronDown aria-hidden="true" /></button>
       </DropdownMenuTrigger>
       <DropdownMenuContent data-one-type-scale="16-14-12" align="start" sideOffset={6} collisionPadding={16}
         // The button is at the top of the page, so focusing it must not scroll the list away from where it was left.

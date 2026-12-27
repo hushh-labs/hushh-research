@@ -35,6 +35,13 @@ def _owner(context) -> str | None:
         uid = context.state.get("hussh:user_id")
         if isinstance(uid, str) and uid == context.user_id and sink.enabled_for(uid):
             return uid
+    # Approved Private Pod scheduled runs bind a claim-owned authority scope
+    # instead of HushhContext or interactive workspace chat admission.
+    from hushh_mcp.services import pod_scheduled_authority
+
+    scheduled_owner = pod_scheduled_authority.scheduled_context_owner(context)
+    if scheduled_owner and sink.enabled_for(scheduled_owner):
+        return scheduled_owner
     return None
 
 
@@ -123,7 +130,9 @@ class ProductActivityPlugin(BasePlugin):
         # Pin once before execution. Sibling callback tasks and late callbacks
         # must never discover a new epoch after an account reset.
         context = SimpleNamespace(
-            user_id=invocation_context.user_id, state=invocation_context.session.state
+            user_id=invocation_context.user_id,
+            invocation_id=invocation_context.invocation_id,
+            state=invocation_context.session.state,
         )
         try:
             uid = _owner(context)

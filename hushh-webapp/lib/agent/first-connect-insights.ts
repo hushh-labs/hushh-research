@@ -11,6 +11,7 @@
 
 import type { AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { connectorMemorySharingImpact, prepareConnectorMemoryReview, saveConnectorMemoryReview } from "@/lib/agent/connector-memory-review";
+import { recordMemoryCheck } from "@/lib/agent/memory-autowriter-telemetry";
 import { ApiService } from "@/lib/services/api-service";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 
@@ -125,8 +126,14 @@ export async function keepFirstConnectInsight(input: {
   assertCurrent: () => Promise<void>;
 }): Promise<KeepInsightResult> {
   const message = input.memoryText.trim();
-  if (!message) return { status: "nothing_to_save" };
-  if (input.sharingImpactAcknowledged && !input.reviewedCards?.length) return { status: "failed" };
+  if (!message) {
+    recordMemoryCheck("import", 0, "rejected");
+    return { status: "nothing_to_save" };
+  }
+  if (input.sharingImpactAcknowledged && !input.reviewedCards?.length) {
+    recordMemoryCheck("import", 0, "rejected");
+    return { status: "failed" };
+  }
   try {
     const { cards, incomplete, alreadySaved } = input.sharingImpactAcknowledged && input.reviewedCards
       ? { cards: input.reviewedCards, incomplete: false, alreadySaved: false }
@@ -142,6 +149,7 @@ export async function keepFirstConnectInsight(input: {
     }
     const recipientCount = connectorMemorySharingImpact(cards);
     if (recipientCount > 0 && !input.sharingImpactAcknowledged) {
+      recordMemoryCheck("import", cards.length, "held");
       return { status: "needs_sharing_ack", recipientCount, reviewedCards: cards };
     }
     const result = await saveConnectorMemoryReview({

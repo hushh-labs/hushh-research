@@ -23,12 +23,17 @@ runtime mode before the runner/session exists; it never becomes model context:
                     {"type": "action_settled", "actionSettlement": {...}}
                      {"type": "app_speech", "text": ...}            (say this)
                      {"type": "interrupt"}                          (stop talking)
+                     {"type": "client_capabilities", "interim_transcripts": true}
+                     {"type": "voice_activity_start"}               (local loudness, a hint)
+                     {"type": "perf", "metric": ..., "duration_ms": ...}
   server -> browser: {"setupComplete": {}}
                      {"serverContent": {"modelTurn": {"parts": [...]}}}
                      {"serverContent": {"interrupted": true}}
                      {"serverContent": {"turnComplete": true}}
-                     {"inputTranscription": {"text": ...}}
-                     {"outputTranscription": {"text": ...}}
+                     {"inputTranscription": {"text": ..., "final": bool}}
+                     {"outputTranscription": {"text": ..., "final": bool}}
+                     (``final: false`` carries the next few words, and only to a
+                     client that declared ``interim_transcripts``)
 
 Auth mirrors the legacy relay: a short-lived signed relay ticket minted over
 HTTPS (POST /api/one/adk/relay-session), consumed once by the WebSocket.
@@ -459,6 +464,55 @@ class _InitialGreetingGate:
         return True
 
 
+class _OwnerTurnGate:
+    """Decide when the person has really started a new spoken request.
+
+    The browser reports speech from loudness alone, which a television or One's
+    own voice can also trigger. Per-turn guards are therefore reset only once
+    the provider has transcribed words, and only when three things happened
+    after the last finished tool: the browser heard an onset, the provider
+    ended or interrupted the previous turn, and then the words arrived. Noise
+    alone, or a late transcript alone, is not enough, and a tool finishing in
+    between voids both marks, so an unclear order leaves the guards in place.
+    """
+
+    def __init__(self) -> None:
+        self._onset_at: int | None = None
+        self._boundary_at: int | None = 0
+
+    def speech_onset(self, finished_tools: int) -> None:
+        self._onset_at = finished_tools
+
+    def turn_boundary(self, finished_tools: int) -> None:
+        self._boundary_at = finished_tools
+
+    def words_heard(self, finished_tools: int) -> bool:
+        """True once per onset, when these words open a new request."""
+        if self._onset_at != finished_tools or self._boundary_at != finished_tools:
+            return False
+        self._onset_at = None
+        self._boundary_at = None
+        return True
+
+
+_CLIENT_PERF_METRICS = frozenset(
+    {"endpointing_client", "audio_receive_to_audible", "capture_callback_to_socket_enqueue"}
+)
+_CLIENT_PERF_MAX_MS = 120_000
+_CLIENT_PERF_MAX_PER_SESSION = 512
+
+
+def _client_perf(message: dict[str, Any]) -> tuple[str, int] | None:
+    """A known metric name and a bounded duration, or nothing at all."""
+    metric = message.get("metric")
+    duration = message.get("duration_ms")
+    if not isinstance(metric, str) or metric not in _CLIENT_PERF_METRICS:
+        return None
+    if type(duration) is not int or not 0 <= duration <= _CLIENT_PERF_MAX_MS:
+        return None
+    return metric, duration
+
+
 # Only public onboarding executes on this hub. Signed-in tickets are couriered
 # to a currently authorized pod; they never become shared personal sessions.
 VOICE_CELL_HUB_REASON = "Public onboarding voice runs on the shared hub."
@@ -791,6 +845,11 @@ async def run_one_live_session(
     # One's greeting in LiveRequestQueue. A redacted transport activity frame
     # now cancels the cue before it reaches the model.
     greeting_gate = _InitialGreetingGate()
+    owner_turn_gate = _OwnerTurnGate()
+    # Older clients render every transcription as a finished line, so interim
+    # text goes only to a client that says it can revise one.
+    interim_transcripts = False
+    client_perf_count = 0
     greeting_task: Optional[asyncio.Task[None]] = None
     # One deadline for the whole session, set when the cue is first armed. The
     # idle wait exists so visitor speech owns the first turn -- it is a hold
@@ -939,17 +998,16 @@ async def run_one_live_session(
     async def _disarm_open_directives() -> None:
         """Cancel loose proposals when fresh user intent supersedes the prior turn.
 
-        Journey steps are deliberately exempt. ``voice_activity_start`` carries
-        no transcript and no intent, so it cannot tell "analyse Tesla instead"
-        from "did that work?" -- and treating both as supersession silently
-        abandoned a multi-step task the person had already asked for, mid-flight.
-        A journey now ends only when it completes or when the person explicitly
-        stops it (the goal's authored ``cancellation_contract.cancel_action_id``).
+        Journey steps are deliberately exempt. Nothing here can tell "analyse
+        Tesla instead" from "did that work?", and treating both as supersession
+        silently abandoned a multi-step task the person had already asked for,
+        mid-flight. A journey now ends only when it completes or when the person
+        explicitly stops it (the goal's authored
+        ``cancellation_contract.cancel_action_id``).
 
         The directive payload carries the generated activation boundary. Only
         browser APIs that require a fresh user gesture retain
-        ``trusted_activation_required``; ordinary confirm-required actions can
-        be confirmed from the person's own voice transcript.
+        ``trusted_activation_required``.
         """
         for stale_directive_id, stale_action_id in list(issued_action_directives.items()):
             if stale_directive_id in issued_goal_directives:
@@ -1164,6 +1222,7 @@ async def run_one_live_session(
     async def pump_browser_to_queue() -> None:
         nonlocal last_injected_route_key, last_injected_entry_key
         nonlocal first_app_context_seen, latest_context
+        nonlocal interim_transcripts, client_perf_count
         while True:
             raw = await websocket.receive_text()
             if not _browser_frame_within_bounds(raw):
@@ -1179,9 +1238,9 @@ async def run_one_live_session(
                 # window", which was out of contract: activity signals belong
                 # to the client ONLY when automatic activity detection is
                 # disabled, and this relay never disables it -- `run_config`
-                # above leaves `realtime_input_config` unset, so the provider
-                # is doing its own endpointing on the audio it is already
-                # receiving.
+                # above enables it explicitly (see `build_live_run_config`), so
+                # the provider is doing its own endpointing on the audio it is
+                # already receiving.
                 #
                 # Sending activity_end into a session that is endpointing
                 # itself asks the provider to close a window it owns, on the
@@ -1420,45 +1479,33 @@ async def run_one_live_session(
                         )
                     )
                 continue
+            if message.get("type") == "client_capabilities":
+                interim_transcripts = message.get("interim_transcripts") is True
+                continue
+            if message.get("type") == "perf":
+                measured = _client_perf(message)
+                if measured is not None and client_perf_count < _CLIENT_PERF_MAX_PER_SESSION:
+                    client_perf_count += 1
+                    logger.info("one_adk_live_client_perf metric=%s duration_ms=%d", *measured)
+                continue
             if message.get("type") == "voice_activity_start":
-                # The browser emits this once after local speech activity, not
-                # on raw microphone frames. It is transport control only: no
-                # transcript, page information, or intent is trusted here.
-                # New speech can never double as confirmation. Disarm every
-                # unconsumed proposal from the prior turn before the model
-                # receives the replacement intent.
-                await _disarm_open_directives()
-                camel_taint_plugin.begin_user_turn()
-                # New speech is a new request. Saying "share with Sarah" twice
-                # on purpose must work the second time -- the already-done
-                # guard exists only to stop One repeating ITSELF inside one
-                # uninterrupted turn, never to stop a person repeating theirs.
-                clear_completed_actions(session_id)
-                clear_pending_specialist_directives(session_id)
+                # The browser emits this once per utterance from local loudness.
+                # It carries no words and no intent, and noise can cause it, so
+                # on its own it only stops the idle greeting from talking over
+                # someone. `_OwnerTurnGate` resets the per-turn guards once the
+                # provider has transcribed what was said.
+                #
+                # Speech and noise neither confirm nor dismiss a pending card.
+                # Tapping Confirm sends action_confirm for that exact directive.
+                # The card remains single-use and expires on its own schedule.
+                #
+                # There is no `queue.send_activity_start()` here. `run_config`
+                # enables automatic activity detection, and those signals are
+                # only for a client that has turned it off. The provider finds
+                # the boundary in the audio, which arrives with its onset.
+                owner_turn_gate.speech_onset(settlement_plugin.tool_calls)
                 greeting_gate.cancel_for_visitor_activity()
                 _cancel_pending_greeting()
-                # No `queue.send_activity_start()` here, and no activity_end on
-                # the interrupt path either. Both were activity signals sent
-                # into a session that endpoints itself: `run_config` never
-                # disables automatic activity detection, and the contract for
-                # those signals is "if disabled, the client must send activity
-                # signals" -- the client, when it owns the boundary. We do not.
-                #
-                # They also had to be removed together. activity_start fired on
-                # every single utterance, activity_end only on barge-in, so the
-                # common path opened a window that nothing closed. Removing the
-                # rarer half alone would have left that imbalance worse, not
-                # better.
-                #
-                # Nothing is lost by dropping them: the browser buffers the
-                # frames from before its own speech threshold and flushes them
-                # on this same message, so the provider receives the whole
-                # utterance including its onset and detects the boundary from
-                # the audio itself.
-                #
-                # This message is still load-bearing for everything above --
-                # disarming stale proposals, clearing the already-done guard,
-                # cancelling the idle greeting. Only the provider signal goes.
                 continue
             if message.get("type") == "action_propose":
                 await _issue_local_action_proposal(message.get("actionProposal"))
@@ -2041,16 +2088,35 @@ async def run_one_live_session(
                 )
             input_tx = getattr(event, "input_transcription", None)
             if input_tx is not None and getattr(input_tx, "text", None):
-                if not getattr(event, "partial", False):
+                if input_tx.text.strip() and owner_turn_gate.words_heard(
+                    settlement_plugin.tool_calls
+                ):
+                    camel_taint_plugin.begin_user_turn()
+                    # Saying "share with Sarah" twice on purpose must work the
+                    # second time: the already-done guard stops One repeating
+                    # itself inside one turn, never a person repeating theirs.
+                    clear_completed_actions(session_id)
+                    clear_pending_specialist_directives(session_id)
+                final = not getattr(event, "partial", False)
+                if final or interim_transcripts:
                     await websocket.send_text(
-                        _safe_json_dumps({"inputTranscription": {"text": input_tx.text}})
+                        _safe_json_dumps(
+                            {"inputTranscription": {"text": input_tx.text, "final": final}}
+                        )
                     )
             output_tx = getattr(event, "output_transcription", None)
             if output_tx is not None and getattr(output_tx, "text", None):
-                if not getattr(event, "partial", False):
+                final = not getattr(event, "partial", False)
+                if final or interim_transcripts:
                     await websocket.send_text(
-                        _safe_json_dumps({"outputTranscription": {"text": output_tx.text}})
+                        _safe_json_dumps(
+                            {"outputTranscription": {"text": output_tx.text, "final": final}}
+                        )
                     )
+            # After the transcription above: words in the same event belong to the
+            # turn that is ending, not to the next one.
+            if getattr(event, "interrupted", False) or getattr(event, "turn_complete", False):
+                owner_turn_gate.turn_boundary(settlement_plugin.tool_calls)
             parts = _event_audio_parts(event)
             if parts:
                 await websocket.send_text(

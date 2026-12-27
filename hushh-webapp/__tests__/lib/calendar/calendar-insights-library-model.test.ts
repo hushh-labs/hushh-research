@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
   buildPastRows, dayGroupLabel, dueWithin, fileKey, filterRows, groupByDay, libraryEntries, meetingActions, organisationName,
-  rowsWith, savedLabel, upperMeridiem, weekSummary, zoneAbbreviation, type FileKind, type MeetingAction,
+  hoursLabel, rowsWith, upperMeridiem, weekSummary, zoneAbbreviation, type FileKind, type MeetingAction,
 } from "@/lib/calendar/calendar-insights-library-model";
 import { meetingLinks } from "@/lib/calendar/calendar-meeting-links";
 
@@ -167,15 +167,15 @@ describe("helpers", () => {
     expect(links[1]!.download).toContain("https://drive.google.com/uc?export=download&id=vid456");
   });
 
-  it("names organisations and saved time in plain words", () => {
+  it("names organisations and lengths in plain words", () => {
     expect(organisationName("ibm.com")).toBe("IBM");
     expect(organisationName("mail.acme.co.uk")).toBe("Acme");
     expect(organisationName("iitkgp.ac.in")).toBe("Iitkgp");
-    expect(savedLabel(0)).toBe("0 min");
-    expect(savedLabel(25)).toBe("25 min");
-    expect(savedLabel(60)).toBe("1 hour");
-    expect(savedLabel(240)).toBe("4 hours");
-    expect(savedLabel(90)).toBe("1.5 hours");
+    expect(hoursLabel(0)).toBe("0 min");
+    expect(hoursLabel(25)).toBe("25 min");
+    expect(hoursLabel(60)).toBe("1 hour");
+    expect(hoursLabel(240)).toBe("4 hours");
+    expect(hoursLabel(90)).toBe("1.5 hours");
   });
 });
 
@@ -192,18 +192,17 @@ describe("This week", () => {
     meeting("w8", "Last week", "2026-12-10T09:00:00Z"),
   ];
 
-  it("sorts this week's meetings into confirmed, unknown and missed, leaving out declined, cancelled and other weeks", () => {
-    const week = weekSummary(events, [], today, zone, now);
+  it("lists this week's meetings and the ones not answered, leaving out declined, cancelled and other weeks", () => {
+    const week = weekSummary(events, [], today, zone);
     expect(week.range).toBe("14–20 Dec");
-    expect(week).toMatchObject({ confirmed: 2, missed: 1, unknown: 2 });
-    expect(week.attendance.map(row => row.title)).toEqual(["Planning", "Design", "Ignored invite", "Maybe", "Later invite"]);
+    expect(week.unanswered.map(row => row.title)).toEqual(["Ignored invite", "Later invite"]);
+    expect(week.meetings.map(row => row.title)).toEqual(["Planning", "Design", "Ignored invite", "Maybe", "Later invite"]);
   });
 
-  it("counts follow-ups closed this week and what they saved", () => {
+  it("counts follow-ups closed this week", () => {
     const closed = (id: string, completedAt: string | null): MeetingAction => ({ id, title: id, done: Boolean(completedAt), series: "s", occurrenceRef: "", meetingDate: "2026-12-15", due: null, completedAt });
-    const week = weekSummary([], [closed("a", "2026-12-16T10:00:00Z"), closed("b", "2026-12-09T10:00:00Z"), closed("c", null)], today, zone, now);
+    const week = weekSummary([], [closed("a", "2026-12-16T10:00:00Z"), closed("b", "2026-12-09T10:00:00Z"), closed("c", null)], today, zone);
     expect(week.closed.map(item => item.id)).toEqual(["a"]);
-    expect(week.minutesSaved).toBe(5);
   });
 
   it("turns kept follow-up tasks into actions and ignores tasks without a meeting", () => {
