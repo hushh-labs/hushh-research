@@ -2176,9 +2176,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       morphyToast.error("Unsupported file type.");
       return;
     }
+    const previous = attachmentDrafts.current.get(draftScope);
     attachmentDrafts.current.set(draftScope, file);
     setAttachment(file);
     setComposerError(null);
+    if (previous) {
+      morphyToast.info(`Replaced ${previous.name} with ${file.name}. Only one attachment can be sent per message.`);
+    }
   };
 
   const attachmentPickerBusy = openingAttachmentPicker !== null && openingAttachmentPicker === attachmentPickerLease.current;

@@ -38,6 +38,7 @@ import { chatReadIsBlocked, subscribeChatLayerChanges } from "@/lib/interaction/
 import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibility";
 import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 import laneStyles from "./circle-chat-lane.module.css";
 import inlineStyles from "./circle-chat-inline.module.css";
@@ -789,8 +790,12 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       const bytes = new Uint8Array(await next.arrayBuffer());
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       const kind = validateChatAttachmentBytes(bytes, next.type);
+      const previous = file;
       setFile(next);
       setValidFile(kind === "photo" ? null : next);
+      if (previous) {
+        morphyToast.info(`Replaced ${previous.name} with ${next.name}. Only one attachment can be sent per message.`);
+      }
     } catch (caught) {
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       setError(errorText(caught)); clearFileInputs();
