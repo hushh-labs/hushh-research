@@ -5155,14 +5155,17 @@ class OneLocationAgentService:
                   FROM actor_identity_cache owner_identity
                   WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
                     AND (
-                      (LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
-                       AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email)))
-                      OR
-                      (COALESCE(owner_identity.phone_verified, FALSE) = TRUE
-                       AND COALESCE(identity.phone_verified, FALSE) = TRUE
-                       AND REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g') <> ''
-                       AND REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
-                           = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'))
+                      (
+                        LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                        AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                      )
+                      OR (
+                        COALESCE(owner_identity.phone_verified, FALSE) = TRUE
+                        AND COALESCE(identity.phone_verified, FALSE) = TRUE
+                        AND LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
+                        AND REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                          = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')
+                      )
                     )
                 )
                 AND NOT EXISTS (

@@ -515,10 +515,10 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
             className={peopleStyles.refreshButton} aria-label="Create circle" title="Create circle">
             <Plus aria-hidden="true" className="size-5" />
           </button>
-          <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles"
+          <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles" title="Refresh circles"
             disabled={loading || !token || !ownerId || !vaultKey} aria-busy={loading}
             onClick={() => setRefreshRevision(current => current + 1)}>
-            <RefreshCw aria-hidden="true" className={`size-4${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
+            <RefreshCw aria-hidden="true" className={`size-5${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
           {profileAction}
         </div>
@@ -668,7 +668,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       {selected && session ? <>
         <header className={peopleStyles.threadHeader}>
           <div className={peopleStyles.threadHeaderContent}>
-          <ShellActionSurface className={`${peopleStyles.backButton} ${styles.back} !size-11`} aria-label="Back to circles" onClick={closeThread}><ArrowLeft aria-hidden="true" className="size-5" /></ShellActionSurface>
+          <ShellActionSurface className={`${peopleStyles.backButton} ${styles.back} !size-11`} aria-label="Back to circles" title="Back to circles" onClick={closeThread}><ArrowLeft aria-hidden="true" className="size-5" /></ShellActionSurface>
           <button type="button" onClick={() => openManagement(selected.id)} className={peopleStyles.threadIdentity} aria-label={`Open ${selected.name} circle details`}>
           <GroupAvatar photoUrl={selected.photoUrl} header />
           <div className={peopleStyles.threadTitle}><h2>{selected.name}</h2><p>{selected.memberCount} {selected.memberCount === 1 ? "member" : "members"}</p></div>

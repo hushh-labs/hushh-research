@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
+from contextlib import suppress
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -28,6 +31,56 @@ from hushh_mcp.services.pod_scheduled_recurrence import (
 
 if TYPE_CHECKING:
     from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+
+logger = logging.getLogger(__name__)
+_CAPABILITY_LABELS = frozenset(
+    {
+        "agent_one.execute_task.v1",
+        "agent_files.organize_file.v1",
+        "mail.send_followup.v1",
+    }
+)
+_PROVIDER_LABELS = frozenset({"gemini", "vertex", "openai", "azure_openai", "anthropic", "puppy"})
+_OUTCOME_LABELS = frozenset(
+    {"completed", "failed", "needs_review", "cancelled", "outcome_uncertain"}
+)
+
+
+def _safe_model_label(model: object) -> str:
+    raw = str(model or "").strip().lower()
+    if not raw:
+        return "unknown"
+    if raw in {"gemini-helium", "gemini-4-hydrogen"}:
+        return raw
+    return "other"
+
+
+def _log_segment_telemetry(
+    claimed: dict, lease: ScheduledExecutionLease, outcome: str, elapsed_ms: int
+) -> None:
+    raw_cap = str(claimed.get("capability") or "")
+    cap = raw_cap if raw_cap in _CAPABILITY_LABELS else "other"
+    meta = getattr(lease, "last_telemetry", None) or {}
+    terms_binding = (claimed.get("terms") or {}).get("model_binding") or {}
+    raw_provider = str(meta.get("provider") or terms_binding.get("provider") or "").strip().lower()
+    provider = (
+        raw_provider
+        if raw_provider in _PROVIDER_LABELS
+        else ("other" if raw_provider else "unknown")
+    )
+    model = _safe_model_label(meta.get("model") or terms_binding.get("model"))
+    llm_calls = meta.get("llm_calls_used", 0)
+    calls = llm_calls if isinstance(llm_calls, int) and llm_calls >= 0 else 0
+    with suppress(Exception):
+        logger.info(
+            "pod.schedule_segment capability=%s outcome=%s provider=%s model=%s llm_calls_used=%d elapsed_ms=%d",
+            cap,
+            outcome if outcome in _OUTCOME_LABELS else "outcome_uncertain",
+            provider,
+            model,
+            calls,
+            max(0, elapsed_ms),
+        )
 
 
 class ScheduledTaskRunner:
@@ -263,6 +316,7 @@ class ScheduledTaskRunner:
     ) -> dict:
         schedule_id, occurrence = claimed["id"], claimed["last_run"]["id"]
         outcome = "outcome_uncertain"
+        started = time.perf_counter()
         try:
             outcome = await lease.execute(capability, continuation)
             if outcome not in {"completed", "failed", "needs_review", "cancelled"}:
@@ -276,6 +330,9 @@ class ScheduledTaskRunner:
                 )
                 lease.settled = True
             raise
+        finally:
+            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            _log_segment_telemetry(claimed, lease, outcome, elapsed_ms)
         settled = await self._settle(
             schedule_id, occurrence, outcome, claim_id=claimed["last_run"]["claim_id"]
         )

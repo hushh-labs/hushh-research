@@ -39,7 +39,7 @@ def test_finance_link_requests_only_score_products(authed_client, monkeypatch, o
     assert payload["required_if_supported_products"] == ["investments", "liabilities"]
     assert "additional_consented_products" not in payload
     assert payload["transactions"] == {"days_requested": 730}
-    assert payload["client_name"] == "AgentOne"
+    assert payload["client_name"] == "Hussh One"
 
 
 def test_snapshot_continuation_returns_mutation_for_original_cursor_restart(

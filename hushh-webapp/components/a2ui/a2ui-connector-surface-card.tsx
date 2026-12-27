@@ -622,7 +622,10 @@ export function A2uiConnectorSurfaceCard({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+        <div
+          data-chat-latest-controls="true"
+          className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5"
+        >
           {isSigningIn ? (
             <p className="text-one-caption text-muted-foreground/85">
               Finish approving sign-in in the browser window.
@@ -631,7 +634,7 @@ export function A2uiConnectorSurfaceCard({
 
           {result?.checkedAt && !isSigningIn && !firstConnect ? (
             <time className="text-one-caption text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
-              Accounts checked {result.checkedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              Accounts checked {result.checkedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })}
             </time>
           ) : null}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">

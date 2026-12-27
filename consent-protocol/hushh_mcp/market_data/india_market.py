@@ -129,7 +129,10 @@ def build_india_overview(
     return out
 
 
-def build_india_sectors(quotes: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+def build_india_sectors(
+    quotes: dict[str, dict[str, Any]],
+    index_quotes: dict[str, dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
     """Sector rows in the US sector-rotation shape: last session and five-session returns."""
 
     def day(point: dict[str, float]) -> str:
@@ -141,19 +144,36 @@ def build_india_sectors(quotes: dict[str, dict[str, Any]]) -> tuple[list[dict[st
         if len(points) < 2:
             continue
         last = points[-1]
+        change_pct = (last["p"] / points[-2]["p"] - 1) * 100
+        period_end = day(last)
+        as_of = datetime.fromtimestamp(last["t"], tz=UTC).isoformat()
+        # Reconcile overlapping headline indices (^NSEBANK, ^CNXIT) with the primary index
+        # quotes so Sector Rotation never contradicts the NIFTY Bank / NIFTY IT cards above.
+        matching_index = (index_quotes or {}).get(symbol) or {}
+        index_change = _finite(matching_index.get("change_percent"))
+        index_quoted_at = matching_index.get("quoted_at")
+        if index_change is not None:
+            change_pct = index_change
+            if isinstance(index_quoted_at, str) and index_quoted_at.strip():
+                as_of = index_quoted_at.strip()
+                try:
+                    parsed_idx = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+                    period_end = parsed_idx.astimezone(UTC).date().isoformat()
+                except ValueError:
+                    pass
         rows.append(
             {
                 "sector": sector,
                 "symbol": symbol,
-                "change_pct": (last["p"] / points[-2]["p"] - 1) * 100,
+                "change_pct": change_pct,
                 "change_1w_pct": (last["p"] / points[-6]["p"] - 1) * 100
                 if len(points) >= 6
                 else None,
                 "period_start_1d": day(points[-2]),
                 "period_start_1w": day(points[-6]) if len(points) >= 6 else None,
-                "period_end": day(last),
+                "period_end": period_end,
                 "basis": "NIFTY sector index return",
-                "as_of": datetime.fromtimestamp(last["t"], tz=UTC).isoformat(),
+                "as_of": as_of,
                 "source_tags": ["Yahoo Finance", symbol],
                 "degraded": False,
             }
@@ -432,7 +452,7 @@ async def load_india_home(
     status_payload = fallback_status() if isinstance(status_out, BaseException) else status_out
     movers = None if isinstance(movers_out, BaseException) else movers_out
     sector_quotes = {} if isinstance(sector_out, BaseException) else sector_out
-    sectors, sector_state = build_india_sectors(sector_quotes)
+    sectors, sector_state = build_india_sectors(sector_quotes, index_quotes=quotes)
     provider_status = {
         "india_quotes": _provider_state(quotes_out) if quotes else "failed",
         "india_sectors": sector_state if sector_state != "unavailable" else "failed",

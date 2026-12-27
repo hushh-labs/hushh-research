@@ -108,7 +108,14 @@ export function extractionPreviewRows(state: ImportExtractionProgress): Portfoli
 export function formatImportNumber(value: number | null | undefined, currency?: string | null): string | null {
   if (!finite(value)) return null;
   if (currency && /^[A-Z]{3}$/.test(currency)) {
-    return value.toLocaleString("en-US", { style: "currency", currency, maximumFractionDigits: 2 });
+    return value.toLocaleString("en-US", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
   }
-  return value.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  return value.toLocaleString("en-US", {
+    maximumFractionDigits: 2,
+  });
 }

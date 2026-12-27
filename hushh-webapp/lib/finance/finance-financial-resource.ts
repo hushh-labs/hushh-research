@@ -14,6 +14,8 @@ import {
 import { resolveFinancePortfolio } from "@/lib/finance/brokerage/resolve-portfolio-source";
 import { setMarketCurrencyRegion } from "@/lib/finance/market-currency-store";
 import {
+  clearRememberedPortfolioMarketRegion,
+  isSampleOrDemoPortfolio,
   marketFromHoldings,
   readSelectedMarketRegion,
   storeRememberedPortfolioMarketRegion,
@@ -205,12 +207,17 @@ function primePortfolioCaches(resource: KaiFinancialResource): void {
       CACHE_TTL.SESSION
     );
   }
-  const detectedRegion = marketFromHoldings(resource.activePortfolio?.holdings);
+  const isDemoPortfolio = isSampleOrDemoPortfolio(resource.activePortfolio);
+  const detectedRegion = isDemoPortfolio
+    ? null
+    : marketFromHoldings(resource.activePortfolio?.holdings);
   if (detectedRegion) {
     storeRememberedPortfolioMarketRegion(resource.userId, detectedRegion);
     if (!readSelectedMarketRegion(resource.userId)) {
       setMarketCurrencyRegion(resource.userId, detectedRegion);
     }
+  } else if (isDemoPortfolio || !resource.activePortfolio?.holdings?.length) {
+    clearRememberedPortfolioMarketRegion(resource.userId);
   }
 }
 

@@ -785,8 +785,10 @@ export function DashboardMasterView({
         ? {
             portfolio: workingPortfolioData,
             livePricedCount: 0,
+            quotableCount: 0,
             statementPricedCount: workingPortfolioData.holdings?.length ?? 0,
             hasLivePricing: false,
+            isFullyLive: false,
           }
         : repricePortfolioWithLiveQuotes(workingPortfolioData, portfolioLiveQuotes),
     [isHoldingsEditing, portfolioLiveQuotes, workingPortfolioData],
@@ -803,11 +805,15 @@ export function DashboardMasterView({
     }).format(new Date(rawDate));
   }, [displayedPortfolio?.account_info?.statement_period_end]);
 
-  const pricingBasisLabel = livePortfolioValuation.hasLivePricing
-    ? "Live prices"
-    : statementDateShort
-      ? `Statement · ${statementDateShort}`
-      : "Saved statement";
+  const pricingBasisLabel = isPortfolioLiveQuotesSettling
+    ? "Updating live prices…"
+    : livePortfolioValuation.isFullyLive
+      ? "Live prices"
+      : livePortfolioValuation.hasLivePricing
+        ? `Live (${livePortfolioValuation.livePricedCount}/${livePortfolioValuation.quotableCount}) · ${statementDateShort ? `Statement ${statementDateShort}` : "Statement"}`
+        : statementDateShort
+          ? `Statement · ${statementDateShort}`
+          : "Saved statement";
 
   const model = useMemo(
     () => mapPortfolioToDashboardViewModel(livePortfolioData),
@@ -2269,24 +2275,29 @@ export function DashboardMasterView({
       displayedPortfolio.account_info?.statement_period_end,
     );
     const isLiveRepriced = livePortfolioValuation.hasLivePricing;
-    if (isPortfolioLiveQuotesSettling && !isLiveRepriced) {
-      return (
-        <div className={cn(financeStyles.detail, "w-full min-w-0 max-w-full")}>
-          <KaiWorkspaceHeader workspace="portfolio" title="Portfolio" />
-          <AppPageContentRegion className="min-w-0 max-w-full space-y-4">
-            <PortfolioDetailPlaceholder />
-          </AppPageContentRegion>
-        </div>
-      );
-    }
-    const overviewSourceLabel = isLiveRepriced ? "Live" : sourceDisplayLabel;
-    const balanceDate = activeSource === "plaid"
-      ? isLiveRepriced
-        ? <>Live market prices · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
-        : <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
-      : isLiveRepriced
-        ? `Live market prices · Holdings from ${statementBalanceDate}`
-        : statementBalanceDate;
+    const isFullyLive = livePortfolioValuation.isFullyLive && !isPortfolioLiveQuotesSettling;
+    const resolvedImportLabel = portfolioImportLabel(
+      activeSource,
+      statementSnapshots,
+      activeStatementSnapshotId,
+      livePortfolioData,
+    );
+    const overviewSourceLabel = isFullyLive ? "Live" : "Portfolio";
+    const mixedLiveNote =
+      isLiveRepriced && !livePortfolioValuation.isFullyLive && livePortfolioValuation.quotableCount > 0
+        ? `Live prices for ${livePortfolioValuation.livePricedCount} of ${livePortfolioValuation.quotableCount} holdings`
+        : "Live market prices";
+    const balanceDate = isPortfolioLiveQuotesSettling
+      ? activeSource === "plaid"
+        ? <>Updating live prices… · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
+        : `Updating live prices… · ${statementBalanceDate}`
+      : activeSource === "plaid"
+        ? isLiveRepriced
+          ? <>{mixedLiveNote} · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
+          : <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
+        : isLiveRepriced
+          ? `${mixedLiveNote} · ${statementBalanceDate}`
+          : statementBalanceDate;
     return (
       <div className={cn(financeStyles.detail, "w-full min-w-0 max-w-full")}>
         <KaiWorkspaceHeader
@@ -2298,7 +2309,7 @@ export function DashboardMasterView({
             model={model}
             portfolio={livePortfolioData}
             source={overviewSourceLabel}
-            importLabel={portfolioImportLabel(activeSource, statementSnapshots, activeStatementSnapshotId)}
+            importLabel={resolvedImportLabel}
             onImport={onReupload}
             briefing={<PortfolioBriefing
               review={portfolioReview.review}
@@ -2923,7 +2934,7 @@ export function DashboardMasterView({
       if (plaidConfigured !== false) rows.push({ key: "manage-banks", label: "Manage connections", enabled: !sourceBusy, pending: isLinkingPlaid, web: true, run: openPlaidLinkFlow });
       rows.push({ key: "import-statement", label: "Import statement", enabled: !sourceBusy, run: onReupload });
       if (canDeletePortfolio) rows.push({ key: "delete-portfolio", label: "Delete Portfolio", destructive: true, enabled: !sourceBusy, run: () => setDeleteImportedDialogOpen(true) });
-      if (activeSource === "statement" && activeStatement) rows.push({ key: "delete-active-statement", label: "Delete this statement", detail: activeStatement.label, destructive: true, enabled: !sourceBusy, run: () => setStatementSnapshotDeleteId(activeStatement.id) });
+      if (activeSource === "statement" && statementSnapshots.length > 1 && activeStatement) rows.push({ key: "delete-active-statement", label: "Delete this statement", detail: activeStatement.label, destructive: true, enabled: !sourceBusy, run: () => setStatementSnapshotDeleteId(activeStatement.id) });
       sections.push({ key: "sources", rows });
     }
     if (section === "holdings") {

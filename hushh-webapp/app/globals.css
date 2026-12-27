@@ -13372,7 +13372,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 }
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
-  padding-top: calc(188px + var(--agent-chat-header-safe-top));
+  padding-top: calc(208px + var(--agent-chat-header-safe-top));
 }
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-agent-header-layout="compact"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
@@ -13388,7 +13388,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     --one-header-pill-lift: 26px;
   }
   [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
-    padding-top: calc(148px + var(--agent-chat-header-safe-top, 0px));
+    padding-top: calc(164px + var(--agent-chat-header-safe-top, 0px));
   }
 }
 

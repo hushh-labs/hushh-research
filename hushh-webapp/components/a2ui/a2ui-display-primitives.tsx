@@ -347,7 +347,7 @@ function SurfaceTable({
   });
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
-      <SurfaceDataTableShell className="max-w-full overflow-x-auto rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
+      <SurfaceDataTableShell className="max-w-full overflow-x-auto overflow-y-visible rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
         <Table
           id={tableId}
           aria-label={label}
@@ -359,8 +359,8 @@ function SurfaceTable({
                 <TableHead
                   key={index}
                   className={cn(
-                    "whitespace-normal break-words text-one-caption font-semibold text-muted-foreground",
-                    numericCols[index] && "whitespace-nowrap text-right",
+                    "whitespace-normal sm:whitespace-normal break-words text-one-caption font-semibold text-muted-foreground",
+                    numericCols[index] && "whitespace-nowrap sm:whitespace-nowrap text-right",
                   )}
                 >
                   {column}
@@ -380,8 +380,8 @@ function SurfaceTable({
                     <TableCell
                       key={columnIndex}
                       className={cn(
-                        "align-top tabular-nums whitespace-normal break-words [overflow-wrap:anywhere]",
-                        numericCols[columnIndex] && "whitespace-nowrap text-right font-semibold",
+                        "align-top tabular-nums whitespace-normal sm:whitespace-normal break-words [overflow-wrap:anywhere]",
+                        numericCols[columnIndex] && "whitespace-nowrap sm:whitespace-nowrap text-right font-semibold",
                       )}
                     >
                       {safeUrl ? (

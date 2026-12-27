@@ -8,10 +8,15 @@ import { singleMemoryItem, undoMemoryItem } from "./memory-item-undo";
 import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 // Sonner's bottom offset tracks the live shell and safe-area inset.
 const MEMORY_POSITION = "bottom-center";
-const SAVED_TOAST = { id: "memory-saved", position: MEMORY_POSITION } as const;
+// Sonner merges updates by id. Clear any prior Undo and View change controls
+// when the next receipt only reports a status or failure.
+export const SAVED_TOAST = {
+  id: "memory-saved", position: MEMORY_POSITION, action: undefined, cancel: undefined,
+} as const;
 /** A new id each time: a closing toast would take a new one with the same id with it. */
 let questions = 0;
 const MAX_SHOWN = 3;
@@ -149,11 +154,29 @@ export function showMemorySaved(params: Receipt): void {
   void toaster().then((toast) => {
     if (!current()) return;
     const item = singleMemoryItem(params.previousMarkdown, params.markdown);
-    const view = item?.before && item.after ? { label: "View change", onClick: () => {
-      if (!current()) return;
-      toast(memoryChangeSummary(params.previousMarkdown, params.markdown), { position: MEMORY_POSITION, action });
-    } } : undefined;
-    toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), { ...SAVED_TOAST, action, cancel: view });
+    const view = item?.before && item.after
+      ? {
+          label: "View change",
+          onClick: () => {
+            if (!current()) return;
+            toast(memoryChangeSummary(params.previousMarkdown, params.markdown), {
+              position: MEMORY_POSITION,
+              action,
+            });
+          },
+        }
+      : {
+          label: "View Wiki",
+          onClick: () => {
+            if (!current()) return;
+            requestInternalAppNavigation({ href: "/one/memory?tab=files" });
+          },
+        };
+    toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), {
+      ...SAVED_TOAST,
+      action,
+      cancel: view,
+    });
   });
 }
 

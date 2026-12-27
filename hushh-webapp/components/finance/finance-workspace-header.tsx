@@ -30,6 +30,15 @@ export function KaiWorkspaceHeader({
   titleVisuallyHidden?: boolean;
   className?: string;
 }) {
+  if (titleVisuallyHidden && !description && !actions) {
+    // Inside the tabbed Finance hub, the route-level Finance PageHeader owns the single <h1>.
+    // Keep only an assistive <h2> landmark per panel so screen readers never see duplicate h1 headings.
+    return (
+      <div className="sr-only" data-kai-workspace-header={workspace}>
+        <h2>{title}</h2>
+      </div>
+    );
+  }
   return (
     <AppPageHeaderRegion
       className="mb-[var(--page-header-section-gap)]"
