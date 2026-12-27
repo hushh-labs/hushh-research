@@ -201,7 +201,16 @@ describe("Mail search", () => {
 
   it("finds the word in mail that was never loaded, asking for its spelling once", async () => {
     const has = (query = "", word: string) => query.toLowerCase().replace(/[{}]/g, "").split(" ").includes(word);
-    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => answer(has(query, "pinterest") ? [mailRow("found", { sender: "Pinterest" })] : []));
+    let running = 0;
+    let most = 0;
+    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => {
+      if (query?.startsWith("{")) {
+        most = Math.max(most, ++running);
+        await Promise.resolve();
+        running -= 1;
+      }
+      return answer(has(query, "pinterest") ? [mailRow("found", { sender: "Pinterest" })] : []);
+    });
     type("Pintrest");
     fireEvent.keyDown(field(), { key: "Enter" });
     await act(async () => undefined);
@@ -210,6 +219,7 @@ describe("Mail search", () => {
     expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
     const asked = queries();
     expect(asked.length).toBeLessThan(14);
+    expect(most).toBe(4);
     expect(asked.every((query) => query.length <= 512)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Search only for “Pintrest”" }));
     await act(async () => undefined);

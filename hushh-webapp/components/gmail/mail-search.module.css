@@ -102,7 +102,7 @@
 .main b { font-size: 14px; line-height: 20px; font-weight: 550; }
 .main small { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 /* A searched word in a row. Weight as well as colour, so it does not rest on colour alone. */
-.mark { border-radius: 3px; background: var(--app-accent-tint); color: inherit; font-weight: 650; }
+.mark { background: var(--app-accent-tint); color: inherit; font-weight: 650; }
 .when { display: flex; align-items: center; gap: 6px; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .when svg { width: 14px; height: 14px; }
 .status { margin: 0; padding: 8px 10px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }

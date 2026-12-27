@@ -93,7 +93,8 @@ const NO_FILTERS: MailFilters = {};
 /** One of the owner's labels, as the address names it. Its name is Gmail's, and known once the labels were read. */
 type LabelAt = { account: string; id: string; name?: string };
 const labelInAddress = (address: URLSearchParams): LabelAt | null => {
-  const [account, id] = address.get("label")?.split(".") ?? [];
+  // A label's own id never has a dot, so the last one ends the mailbox.
+  const [, account, id] = /^(.+)\.([^.]+)$/.exec(address.get("label") ?? "") ?? [];
   return account && id ? { account, id } : null;
 };
 /** A label whose mailboxes are still to be read, and one that none of them has. */
