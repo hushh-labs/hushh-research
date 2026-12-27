@@ -15206,5 +15206,4 @@ html:has([data-app-top-bar]) .toaster {
 @keyframes vault-password-autofilled { from { outline-color: transparent; } }
 @keyframes vault-password-autofill-cleared { from { outline-color: transparent; } }
 input[data-vault-password] { animation: vault-password-autofill-cleared 1ms; }
-input[data-vault-password]:autofill,
-input[data-vault-password]:-webkit-autofill { animation-name: vault-password-autofilled; }
+input[data-vault-password]:autofill { animation-name: vault-password-autofilled; }
