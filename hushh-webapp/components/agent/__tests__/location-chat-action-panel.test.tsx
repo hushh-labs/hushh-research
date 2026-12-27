@@ -2057,7 +2057,9 @@ test("a review restored before the tap still requests from the person it was pre
     companionProposals={[{ id: "restored-ask", action: "ask", people: ["Ankit"], durationHours: 1 }]}
     ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
   await screen.findByRole("button", { name: "Share & request" });
-  expect(text.mock.lastCall?.[1]).toContain("We’ll also request their location for 1 hour right away.");
+  await waitFor(() => {
+    expect(text.mock.lastCall?.[1] ?? "").toContain("We’ll also request their location for 1 hour right away.");
+  });
   expect(executeMainLocationPlan).not.toHaveBeenCalled();
 
   // Someone else with a shared name is never folded into this tap.
@@ -2067,8 +2069,10 @@ test("a review restored before the tap still requests from the person it was pre
     companionProposals={[{ id: "restored-other-ask", action: "ask", people: ["Ankit"], durationHours: 1 }]}
     ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
   await screen.findByRole("button", { name: "Share live location" });
-  expect(text.mock.lastCall?.[1]).not.toContain("also request");
-  expect(text.mock.lastCall?.[1]).toContain("Next up: Ask for location.");
+  await waitFor(() => {
+    expect(text.mock.lastCall?.[1] ?? "").not.toContain("also request");
+    expect(text.mock.lastCall?.[1] ?? "").toContain("Next up: Ask for location.");
+  });
 });
 
 test.each([true, false])("a Circle request uses its own members and reads a shared roster once (share Circle: %s)", async (shareCircle) => {

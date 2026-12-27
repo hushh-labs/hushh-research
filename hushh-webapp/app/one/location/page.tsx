@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
+} from "@/components/ui/alert-dialog";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
@@ -1973,6 +1977,7 @@ async function shareOneLocationLink(params: {
   text: string;
   url: string;
   dialogTitle: string;
+  allowCopyFallback?: boolean;
   isCurrent?: () => boolean;
 }): Promise<"native-share" | "web-share" | "copied"> {
   const url = publicInviteUrlLabel(params.url.trim());
@@ -1992,7 +1997,7 @@ async function shareOneLocationLink(params: {
       await navigator.share({title: params.title, text: params.text, url});
       return "web-share";
     }
-    if (await copyToClipboard(message)) return "copied";
+    if (params.allowCopyFallback && await copyToClipboard(message)) return "copied";
     throw new Error("Sharing is not supported on this device.");
   }
   const { Capacitor } = await import("@capacitor/core");
@@ -2835,6 +2840,12 @@ export function OneLocationAgentPageContent({
    * anyone browsed past it.
    */
   const [publicLinkDurationHours, setPublicLinkDurationHours] = useState("1");
+  const [linkReview, setLinkReview] = useState<{
+    owner: string;
+    duration: number;
+    generation: ReturnType<typeof getAuthSessionGeneration>;
+    epoch: ReturnType<typeof snapshotVaultSessionEpoch>;
+  } | null>(null);
   const [circleInviteUrl, setCircleInviteUrl] = useState("");
   const [incomingCircleMemberInvites, setIncomingCircleMemberInvites] =
     useState<OneLocationCircleMemberInvite[]>([]);
@@ -8910,10 +8921,20 @@ export function OneLocationAgentPageContent({
     ],
   );
 
-  const handleCreatePublicInvite = useCallback(async (context?: LocalOnboardingActionContext): Promise<LocalOnboardingActionResult> => {
+  const handleCreatePublicInvite = useCallback(async (context?: LocalOnboardingActionContext, reviewed?: typeof linkReview): Promise<LocalOnboardingActionResult> => {
     if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:vaultUnlockPrompt("to create a public link.")};
     const owner=auth.userId;
-    const current=()=>shareAudienceOwnerUserIdRef.current===owner && !context?.signal?.aborted;
+    // Command requests already carry an owner-reviewed, operation-bound duration.
+    // Direct web and native taps must finish the same review before any location read.
+    const duration = publicInviteDurationHours(publicLinkDurationHours);
+    if (!context && !reviewed) {
+      setLinkReview({ owner, duration, generation: getAuthSessionGeneration(), epoch: snapshotVaultSessionEpoch() });
+      return { status: "blocked", summary: "Review who can see your location first." };
+    }
+    const current = () => shareAudienceOwnerUserIdRef.current === owner && !context?.signal?.aborted &&
+      (!reviewed || (reviewed.owner === owner && reviewed.duration === duration &&
+        reviewed.generation === getAuthSessionGeneration() && isVaultSessionEpochCurrent(reviewed.epoch)));
+    if (!current()) return { status: "blocked", summary: "Review this public link again." };
     const binding=context?.preparedBinding as PublicLinkBinding | undefined;
     if (context && (!binding || binding.owner!==owner || !context.operationId || !current())) return {status:"blocked",summary:"Review this public link again."};
     const lease = publicLinkOperations.current.begin(owner);
@@ -8938,8 +8959,7 @@ export function OneLocationAgentPageContent({
       });
       if (!readiness.ready || !readiness.point || !current()) return {status:"blocked",summary:"Location is not ready. Review the Location controls, then retry."};
       const point = readiness.point;
-      const requestedDurationHours =
-        binding?.durationHours ?? publicInviteDurationHours(publicLinkDurationHours);
+      const requestedDurationHours = binding?.durationHours ?? duration;
       const response = await OneLocationService.createPublicInvite({
         vaultOwnerToken,
         durationHours: requestedDurationHours,
@@ -8991,12 +9011,11 @@ export function OneLocationAgentPageContent({
           : current,
       );
       markExplicitLocationActivationAndSync();
-      const copiedToClipboard = !context && url ? await copyToClipboard(url) : false;
       trackEvent("one_location_public_link_created", {
         route_id: "one_location",
         result: "success",
         duration_bucket: oneLocationDurationBucket(publicLinkDurationHours),
-        copied_to_clipboard: copiedToClipboard,
+        copied_to_clipboard: false,
         active_invite_count: activePublicInvites.length + 1,
       });
       // One live link per person, so pressing this while one is already out
@@ -9006,13 +9025,7 @@ export function OneLocationAgentPageContent({
       // sent it to is still watching through the same URL.
       const reusedExistingLink = response.reused === true;
       toast.success(
-        reusedExistingLink
-          ? copiedToClipboard
-            ? "Your live link now runs for another window, and is copied."
-            : "Your live link now runs for another window."
-          : copiedToClipboard
-            ? "Public location link created and copied."
-            : "Public location link created.",
+        reusedExistingLink ? "Your public link has been extended." : "Public location link created.",
       );
       scheduleOneLocationStateRefresh("location_public_invite_created");
       return {status:"succeeded",summary:response.reused ? "The existing public location link was extended for the reviewed duration." : "Public location link created for the reviewed duration."};
@@ -9081,122 +9094,20 @@ export function OneLocationAgentPageContent({
         url=findReviewedPublicLink(state.publicInvites,context.preparedBinding as PublicLinkBinding,owner).publicUrl || "";
       }
       if (!url) throw Error("Create a public location link before sharing.");
-      const delivery = await shareOneLocationLink({title:ONE_LOCATION_PUBLIC_SHARE_TITLE,text:ONE_LOCATION_PUBLIC_SHARE_COPY,url,dialogTitle:"Share to contacts",isCurrent:current});
+      await shareOneLocationLink({title:ONE_LOCATION_PUBLIC_SHARE_TITLE,text:ONE_LOCATION_PUBLIC_SHARE_COPY,url,dialogTitle:"Share to contacts",isCurrent:current});
       if (!current()) return {status:"failed",summary:"Sharing was interrupted. Review the link after unlocking."};
       trackOneLocationJourneyAction({ action: "public_link_shared", routeId: "one_location", targetType: "public" });
-      if (delivery === "copied") toast.success("Public location link copied.");
-      return {status:"succeeded",summary:delivery==="copied" ? "Public link copied. Paste it into WhatsApp or another app." : "The system share sheet finished. Delivery is handled by the app you chose."};
+      return {status:"succeeded",summary:"The system share sheet finished. Delivery is handled by the app you chose."};
     } catch (error) {
-      const summary=isShareCancellationError(error) ? "Sharing was canceled. Your public link is still available." : "The share sheet could not open. Use Share to contacts on this screen.";
+      const summary=isShareCancellationError(error) ? "Sharing was canceled. Your public link is still available." : "The share sheet could not open. Choose Copy link to share it yourself.";
       if (current() && !isShareCancellationError(error)) toast.error(summary);
       return {status:"failed",summary};
     }
   }, [auth.userId,publicInviteUrl,vaultOwnerToken]);
 
-  const handleShareContactInvite = useCallback(async () => {
-    if (!vaultOwnerToken) return;
-    setBusy("contactInvite");
-    try {
-      let url = publicInviteUrl;
-      if (!url) {
-        const readiness = await ensureForegroundLocationReady({
-          capturePoint: true,
-          autoOpenSettings: true,
-        });
-        if (!readiness.ready || !readiness.point) return;
-        const point = readiness.point;
-        const requestedDurationHours = publicInviteDurationHours(publicLinkDurationHours);
-        const response = await OneLocationService.createPublicInvite({
-          vaultOwnerToken,
-          durationHours: requestedDurationHours,
-          locationSnapshot: point,
-        });
-        url = publicInviteUrlLabel(response.publicUrl);
-        const fallbackExpiresAt = new Date(
-          Date.now() + Math.round(requestedDurationHours * 60) * 60_000,
-        ).toISOString();
-        const createdInvite: OneLocationPublicInvite | null = response.invite
-          ? {
-              ...response.invite,
-              status: response.invite.status || "active",
-              durationHours: response.invite.durationHours || requestedDurationHours,
-              expiresAt: response.invite.expiresAt || fallbackExpiresAt,
-              publicUrl: response.invite.publicUrl ?? (url || null),
-            }
-          : null;
-        setCreatedPublicInvite({
-          url,
-          inviteId: createdInvite?.id ?? null,
-          invite: createdInvite,
-        });
-        if (createdInvite && auth.userId) {
-          const ownerId = auth.userId;
-          setStateEntry((current) =>
-            current?.userId === ownerId
-              ? {
-                  ...current,
-                  state: {
-                    ...current.state,
-                    publicInvites: [
-                      createdInvite,
-                      ...(current.state.publicInvites ?? []).filter(
-                        (existing) => existing.id !== createdInvite.id,
-                      ),
-                    ],
-                  },
-                }
-              : current,
-          );
-        }
-        markExplicitLocationActivationAndSync();
-        trackEvent("one_location_public_link_created", {
-          route_id: "one_location",
-          result: "success",
-          duration_bucket: oneLocationDurationBucket(publicLinkDurationHours),
-          copied_to_clipboard: false,
-          active_invite_count: activePublicInvites.length + 1,
-        });
-        scheduleOneLocationStateRefresh("location_public_invite_created");
-      }
-
-      const delivery = await shareOneLocationLink({
-        title: ONE_LOCATION_PUBLIC_SHARE_TITLE,
-        text: ONE_LOCATION_PUBLIC_SHARE_COPY,
-        url,
-        dialogTitle: "Share to contacts",
-      });
-      trackOneLocationJourneyAction({
-        action: "contact_invitation_handoff",
-        routeId: "one_location",
-        targetType: "contacts",
-        countBucket: "1",
-      });
-      if (delivery === "copied") {
-        toast.success("Invite link copied.");
-      }
-    } catch (error) {
-      if (isShareCancellationError(error)) return;
-      trackEvent("one_location_public_link_created", {
-        route_id: "one_location",
-        result: "error",
-        duration_bucket: oneLocationDurationBucket(publicLinkDurationHours),
-        copied_to_clipboard: false,
-        active_invite_count: activePublicInvites.length,
-      });
-      toast.error(oneLocationErrorMessage(error, "Could not prepare invite."));
-    } finally {
-      setBusy(null);
-    }
-  }, [
-    activePublicInvites.length,
-    auth.userId,
-    ensureForegroundLocationReady,
-    markExplicitLocationActivationAndSync,
-    publicInviteUrl,
-    publicLinkDurationHours,
-    scheduleOneLocationStateRefresh,
-    vaultOwnerToken,
-  ]);
+  // Never mint a second, unreviewed public URL from a contact handoff.
+  const handleShareContactInvite = () =>
+    publicInviteUrl ? handleSharePublicInvite() : handleCreatePublicInvite();
 
   const handleCreateCircleInvite = useCallback(async () => {
     if (!vaultOwnerToken) return;
@@ -9271,6 +9182,7 @@ export function OneLocationAgentPageContent({
         text: ONE_LOCATION_CIRCLE_SHARE_COPY,
         url: circleInviteUrl,
         dialogTitle: "Share Invite to One",
+        allowCopyFallback: true,
       });
       trackOneLocationJourneyAction({
         action: "contact_invitation_handoff",
@@ -15506,6 +15418,34 @@ export function OneLocationAgentPageContent({
     onDiscardPrivateCheckInOperation: discardPrivateCheckInOperation,
   };
 
+  const publicLinkReview = linkReview && vaultOwnerToken && linkReview.owner === auth.userId &&
+    linkReview.generation === getAuthSessionGeneration() && isVaultSessionEpochCurrent(linkReview.epoch) ? (
+    <AlertDialog open onOpenChange={(open) => { if (!open) setLinkReview(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Share your live location?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {locationControl.paused || !locationControl.selfPreviewEnabled ? "This turns on location sharing. " : ""}
+            Anyone with the link can see your live location for {Math.round(linkReview.duration * 60)} minutes
+            {" "}unless you stop it sooner. If a link already exists, this extends access for everyone who has it.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={busy === "publicInvite" || linkReview.duration !== publicInviteDurationHours(publicLinkDurationHours)}
+            onClick={() => {
+              setLinkReview(null);
+              void handleCreatePublicInvite(undefined, linkReview);
+            }}
+          >
+            Share for {Math.round(linkReview.duration * 60)} minutes
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  ) : null;
+
   // The mobile-first redesign hub is the ONLY customer-facing UI. It renders in
   // every state — success, loading, AND error — so a load failure (e.g. the
   // vault-owner token is missing, or a backend/schema hiccup) surfaces as a
@@ -15534,6 +15474,7 @@ export function OneLocationAgentPageContent({
         className="relative isolate [--app-page-content-bottom-gap:0px]"
         nativeTest={nativeTestConfig}
       >
+        {publicLinkReview}
         <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-clip">
           {/* Only surface the load-failure banner on a genuine cold load (no
               data yet). Once `state` is populated the hub is fully usable, so a
@@ -15653,6 +15594,7 @@ export function OneLocationAgentPageContent({
 
   return (
     <AppPageShell width="standard" nativeTest={nativeTestConfig}>
+      {publicLinkReview}
       <CapabilityExploreCard capabilityId="location" />
       <AppPageHeaderRegion className="mx-auto w-full max-w-[720px] min-w-0 overflow-hidden">
         <PageHeader
