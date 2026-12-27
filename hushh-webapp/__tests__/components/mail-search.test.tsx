@@ -132,6 +132,29 @@ describe("Mail search", () => {
     expect(window.location.href).not.toContain("zebra");
   });
 
+  it("offers a known person for a slip in the name, and never says more than was searched", async () => {
+    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => answer(query?.startsWith("{from:maya") ? [mailRow("found")] : []));
+    type("mxya"); await pause();
+    expect(within(screen.getByRole("group", { name: "Did you mean" })).getByRole("option", { name: /^Maya Rao/ })).toBeVisible();
+    expect(screen.getByText("No emails found. Search looks for whole words.")).toBeVisible();
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    expect(screen.getByText("Search looks for whole words, and not in Spam or Trash.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Did you mean Maya Rao?" }));
+    await act(async () => undefined);
+    expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
+  });
+
+  it("puts emails that show the words before those that only have them inside", async () => {
+    mail.page.mockResolvedValue(answer([mailRow("other"), mailRow("budget", { received_at: "2026-12-19T12:00:00Z" })]));
+    type("budget"); await pause();
+    const names = () => screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
+    expect(names()).toEqual([expect.stringContaining("budget subject"), expect.stringContaining("other subject"), "All results for budget"]);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    expect(screen.getAllByRole("button", { name: / subject, Dec/ }).map((row) => row.getAttribute("aria-label"))).toEqual([expect.stringContaining("budget subject"), expect.stringContaining("other subject")]);
+  });
+
   it("offers a person once in To, with every address, and nobody who cannot be written to", async () => {
     mail.page.mockResolvedValue(answer([
       mailRow("one"), mailRow("two", { sender_address: "maya@home.test" }), mailRow("files", { sender: "Maya (via Files)", sender_address: "files-noreply@files.test" }),

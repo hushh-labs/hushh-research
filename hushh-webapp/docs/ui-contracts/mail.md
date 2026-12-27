@@ -164,7 +164,9 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - The Inbox has one search box over all mail. Clearing it returns to the place that
   was open. After a short pause it suggests people from mail already loaded, up to 5 emails, and **All
   results**. Has attachment, Last 7 days, From me and Unread narrow it. Results
-  use the same rows, actions and pages. The people are kept in memory only and
+  use the same rows, actions and pages. On each page, emails with the words in the
+  subject or sender come first, then the rest, each newest first. When nothing is
+  found, a known person with a close spelling is offered as **Did you mean**. The people are kept in memory only and
   dropped when the vault locks. What is typed never enters a URL or a log.
 - Finding and writing mail are in the Inbox: the Overview has no bar for Sent,
   Drafts, search or Compose. All mailboxes keeps each result tied to its original grant. Unread and

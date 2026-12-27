@@ -21,7 +21,7 @@ import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
-import { MailPeople, mailSearchQuery, type MailSearch } from "@/lib/mail/mail-search-model";
+import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
@@ -265,7 +265,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   };
   const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || (!search && section === "starred"), kind === "trash") ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
-  const rows = visible(pages[page]);
+  const rows = search ? matchesFirst(visible(pages[page]), search.text) : visible(pages[page]);
+  const near = search && !search.person && state.status === "ready" && !rows.length && !state.hasNext && !page ? people.near(search.text) : [];
   const before = pages.slice(0, page).reduce((sum, earlier) => sum + visible(earlier).length, 0);
   const gone = pages.reduce((sum, read) => sum + read.length - visible(read).length, 0);
   const total = state.total === null ? null : Math.max(0, state.total - gone);
@@ -566,7 +567,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen} on={on} />
           ) : (
             <div role="status" className={styles.empty}>
-              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? "No emails match." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : "No emails match." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
+              {near.map((person) => (
+                <button key={person.address} type="button" className={styles.link} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>
+              ))}
               {isFiltered(narrowing) && !state.hasNext && !page ? <button type="button" className={styles.link} onClick={() => narrow({})}>Clear filters</button> : null}
             </div>
           )) : null}
