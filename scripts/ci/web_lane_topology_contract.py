@@ -65,26 +65,23 @@ def _assert_database_pair(workflow: str) -> None:
     assert "services: *protocol_services" in protocol_three
     assert "steps: *protocol_steps" in protocol_three
 
-    db_shards = (
-        ("protocol-database-check", "Protocol Database (1/8)", "1"),
-        ("protocol-database-check-two", "Protocol Database (2/8)", "2"),
-        ("protocol-database-check-three", "Protocol Database (3/8)", "3"),
-        ("protocol-database-check-four", "Protocol Database (4/8)", "4"),
-        ("protocol-database-check-five", "Protocol Database (5/8)", "5"),
-        ("protocol-database-check-six", "Protocol Database (6/8)", "6"),
-        ("protocol-database-check-seven", "Protocol Database (7/8)", "7"),
-        ("protocol-database-check-eight", "Protocol Database (8/8)", "8"),
-    )
-    blocks = [_job_block(workflow, job) for job, _, _ in db_shards]
-    for block, (_, label, idx) in zip(blocks, db_shards, strict=True):
-        _assert_job_name(block, label)
-        assert f'CI_DATABASE_SHARD: "{idx}"' in block
-        assert "strategy:" not in block
-    first = blocks[0]
+    first = _job_block(workflow, "protocol-database-check")
+    second = _job_block(workflow, "protocol-database-check-two")
+    third = _job_block(workflow, "protocol-database-check-three")
+    fourth = _job_block(workflow, "protocol-database-check-four")
+    _assert_job_name(first, "Protocol Database (1/4)")
+    _assert_job_name(second, "Protocol Database (2/4)")
+    _assert_job_name(third, "Protocol Database (3/4)")
+    _assert_job_name(fourth, "Protocol Database (4/4)")
+    assert 'CI_DATABASE_SHARD: "1"' in first
+    assert 'CI_DATABASE_SHARD: "2"' in second
+    assert 'CI_DATABASE_SHARD: "3"' in third
+    assert 'CI_DATABASE_SHARD: "4"' in fourth
+    assert all("strategy:" not in block for block in (first, second, third, fourth))
     assert "PROTOCOL_TEST_PARTITION: database" in first
-    assert 'PROTOCOL_DATABASE_SHARD_COUNT: "8"' in first
+    assert 'PROTOCOL_DATABASE_SHARD_COUNT: "4"' in first
     assert "run: bash scripts/run-test-ci.sh" in first
-    for replica in blocks[1:]:
+    for replica in (second, third, fourth):
         assert "services: *database_services" in replica
         assert "steps: *database_steps" in replica
 
@@ -101,10 +98,6 @@ def _assert_status_gate(workflow: str) -> None:
         "protocol-database-check-two",
         "protocol-database-check-three",
         "protocol-database-check-four",
-        "protocol-database-check-five",
-        "protocol-database-check-six",
-        "protocol-database-check-seven",
-        "protocol-database-check-eight",
     )
     needs = gate.split("    needs:\n", 1)[1].split("\n    if:", 1)[0]
     for job in required_jobs:
@@ -113,17 +106,21 @@ def _assert_status_gate(workflow: str) -> None:
     assert "WEB_FULL_SUITE=\"${{ needs['web-full-suite-check'].result }}\"" in gate
     assert "PROTOCOL_TWO=\"${{ needs['protocol-check-two'].result }}\"" in gate
     assert "PROTOCOL_THREE=\"${{ needs['protocol-check-three'].result }}\"" in gate
-    for var, job in (
-        ("PROTOCOL_DATABASE", "protocol-database-check"),
-        ("PROTOCOL_DATABASE_TWO", "protocol-database-check-two"),
-        ("PROTOCOL_DATABASE_THREE", "protocol-database-check-three"),
-        ("PROTOCOL_DATABASE_FOUR", "protocol-database-check-four"),
-        ("PROTOCOL_DATABASE_FIVE", "protocol-database-check-five"),
-        ("PROTOCOL_DATABASE_SIX", "protocol-database-check-six"),
-        ("PROTOCOL_DATABASE_SEVEN", "protocol-database-check-seven"),
-        ("PROTOCOL_DATABASE_EIGHT", "protocol-database-check-eight"),
-    ):
-        assert f"{var}=\"${{{{ needs['{job}'].result }}}}\"" in gate
+    assert (
+        "PROTOCOL_DATABASE=\"${{ needs['protocol-database-check'].result }}\"" in gate
+    )
+    assert (
+        "PROTOCOL_DATABASE_TWO=\"${{ needs['protocol-database-check-two'].result }}\""
+        in gate
+    )
+    assert (
+        "PROTOCOL_DATABASE_THREE=\"${{ needs['protocol-database-check-three'].result }}\""
+        in gate
+    )
+    assert (
+        "PROTOCOL_DATABASE_FOUR=\"${{ needs['protocol-database-check-four'].result }}\""
+        in gate
+    )
     assert (
         'if [ "${{ needs[\'preflight-gate\'].outputs.frontend }}" = "true" ] && [ "$WEB_TARGETED" != "success" ]; then'
         in gate
@@ -157,15 +154,7 @@ def _assert_status_gate(workflow: str) -> None:
             f'if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
             in gate
         )
-    for var in (
-        "PROTOCOL_DATABASE_TWO",
-        "PROTOCOL_DATABASE_THREE",
-        "PROTOCOL_DATABASE_FOUR",
-        "PROTOCOL_DATABASE_FIVE",
-        "PROTOCOL_DATABASE_SIX",
-        "PROTOCOL_DATABASE_SEVEN",
-        "PROTOCOL_DATABASE_EIGHT",
-    ):
+    for var in ("PROTOCOL_DATABASE_TWO", "PROTOCOL_DATABASE_THREE", "PROTOCOL_DATABASE_FOUR"):
         assert (
             f'if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
             in gate
