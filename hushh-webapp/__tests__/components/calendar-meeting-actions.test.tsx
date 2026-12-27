@@ -282,7 +282,7 @@ describe("overlaps", () => {
 
   it("offers Keep only when the other meeting can be removed", () => {
     render(<CalendarOverlapCard events={[first, second]} zone="UTC" disabled={false} onKeep={vi.fn()} canRemove={item => item.id === "a"} />);
-    const card = screen.getByRole("heading", { name: "These overlap. Keep one." }).parentElement!;
+    const card = screen.getByRole("heading", { name: /2 meetings overlap/ }).closest("[data-calendar-clash]") as HTMLElement;
     expect(within(card).queryByRole("button", { name: "Keep Planning" })).toBeNull();
     expect(within(card).getByRole("button", { name: "Keep Client call" })).toBeInTheDocument();
   });
@@ -321,11 +321,11 @@ describe("locking the vault", () => {
     const meeting = { key: "work:a", title: "Planning", startAt: Date.now() + 5 * 60_000, joinUrl: null, accountEmail: "me@example.com" };
     rememberMeetings("owner", [meeting]);
     const host = render(<CalendarReminderHost />);
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Planning");
+    expect(await screen.findByRole("region", { name: "Meeting reminder" })).toHaveTextContent("Planning");
 
     mocks.unlocked = false;
     host.rerender(<CalendarReminderHost />);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Meeting reminder" })).toBeNull());
     expect(dueReminder("owner", Date.now())).toBeNull();
     await expect(noteState("owner", invite.id!, "accepted")).resolves.toBeNull();
   });

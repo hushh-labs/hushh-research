@@ -2,7 +2,19 @@
  * Meeting reminders that pop up while One is open. Held in memory only, for one signed-in owner: a meeting's
  * name is never written to storage, and another account never sees it.
  */
-export type ReminderMeeting = { key: string; title: string; startAt: number; joinUrl: string | null; accountEmail: string };
+export type ReminderMeeting = {
+  key: string;
+  title: string;
+  startAt: number;
+  joinUrl: string | null;
+  accountEmail: string;
+  endAt?: number;
+  guestNames?: string[];
+  guestCount?: number;
+  canManage?: boolean;
+  eventId?: string;
+  date?: string;
+};
 
 export const REMINDER_CHOICES = [
   { value: "default-10", label: "Default · 10 min before", minutes: 10 },
@@ -16,6 +28,7 @@ let owner = "";
 const meetings = new Map<string, ReminderMeeting>();
 const choices = new Map<string, string>();
 const shown = new Set<string>();
+const snoozedUntil = new Map<string, number>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(listener => listener());
 const stamp = (meeting: ReminderMeeting) => `${meeting.key}:${meeting.startAt}`;
@@ -26,6 +39,7 @@ function own(userId: string): void {
   meetings.clear();
   choices.clear();
   shown.clear();
+  snoozedUntil.clear();
 }
 
 export function forgetReminders(): void {
@@ -74,6 +88,7 @@ export function setReminderChoice(userId: string, meeting: ReminderMeeting, valu
   choices.set(meeting.key, value);
   // Choosing again arms it again.
   shown.delete(stamp(meeting));
+  snoozedUntil.delete(stamp(meeting));
   emit();
 }
 
@@ -84,14 +99,23 @@ export function dueReminder(userId: string, now: number): ReminderMeeting | null
   if (!userId || userId !== owner) return null;
   for (const meeting of [...meetings.values()].sort((left, right) => left.startAt - right.startAt)) {
     const minutes = REMINDER_CHOICES.find(choice => choice.value === reminderChoice(meeting.key))?.minutes;
-    if (minutes === null || minutes === undefined || shown.has(stamp(meeting))) continue;
-    // Still worth saying until a minute after it begins.
-    if (now >= meeting.startAt - minutes * 60_000 && now < meeting.startAt + 60_000) return meeting;
+    const key = stamp(meeting);
+    if (minutes === null || minutes === undefined || shown.has(key)) continue;
+    const until = snoozedUntil.get(key);
+    if (until !== undefined && now < until) continue;
+    // Still worth saying until a minute after it begins (or after a snooze wakes).
+    if (now >= meeting.startAt - minutes * 60_000 && now < Math.max(meeting.startAt + 60_000, until ?? 0)) return meeting;
   }
   return null;
 }
 
+export function snoozeReminder(meeting: ReminderMeeting, snoozeMs = 5 * 60_000): void {
+  snoozedUntil.set(stamp(meeting), Date.now() + snoozeMs);
+  emit();
+}
+
 export function dismissReminder(meeting: ReminderMeeting): void {
+  snoozedUntil.delete(stamp(meeting));
   shown.add(stamp(meeting));
   emit();
 }
