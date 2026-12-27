@@ -74,7 +74,10 @@ export function applyAnswers(month: ReceiptMonthTotal, answers: ReceiptAnswers):
     return twin && !net.has(currency) && net.has(twin) ? twin : currency;
   };
   let { counted, not_counted } = month;
-  const rows = month.rows.map((row) => {
+  const rows = month.rows.map((told) => {
+    // Answered while only its other mailbox was shown: it is that email, so Undo finds the answer.
+    const twin = answers[told.source] ? undefined : told.twins?.find(({ source }) => answers[source]);
+    const row = twin ? { ...told, source: twin.source, box: twin.box, thread_ref: twin.thread_ref } : told;
     const answer = answers[row.source];
     if (!answer || (answer.paid && (!answer.money || !row.not_counted))) return row;
     if (!row.not_counted) {

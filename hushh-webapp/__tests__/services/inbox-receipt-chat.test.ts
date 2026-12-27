@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inboxReceiptChatRunner } from "@/lib/services/inbox-receipt-chat";
-import { newCost } from "@/lib/mail/mail-receipt-added";
+import { newCost, repeatsBill } from "@/lib/mail/mail-receipt-added";
 import { type ReceiptMonth, monthStart } from "@/lib/mail/mail-receipt-month";
 
 const mocks = vi.hoisted(() => ({ inventory: vi.fn(), read: vi.fn(), answers: vi.fn(), notes: vi.fn(), guard: vi.fn() }));
@@ -171,6 +171,17 @@ describe("Inbox receipt chat", () => {
     expect(await run("receipt_spending", recurring)).toMatchObject({ results: [{ every: "monthly" }] });
     mocks.notes.mockResolvedValue({ hidden: ["pattern:google play|USD"], filed: [], categories: null, bills: [] });
     expect(await inboxReceiptChatRunner(session, new AbortController().signal)("receipt_spending", recurring)).toMatchObject({ results: [] });
+  });
+
+  it("does not name a payment that only may repeat until the owner said it does", async () => {
+    const run = setup();
+    const rows = [10, 11].map((at) => ({ ...row(`plan-${at}`, "50.00"), shop: "Alder Gold", received_at: new Date(2026, at, 9, 12).toISOString() }));
+    mocks.read.mockResolvedValue({ counted: 2, not_counted: 0, partial: false, rows, net: [{ currency: "USD", amount: "100.00" }] });
+    const recurring = { ...query, group_by: "recurring" as const, limit: 25 };
+    expect(await run("receipt_spending", recurring)).toMatchObject({ status: "ok", results: [] });
+    const asked = { key: "pattern:alder gold|USD|5000", shop: "Alder Gold", every: "monthly" as const, last: { currency: "USD", minor: 5000 }, up: null, rise: null, nextOn: "2027-01-09", payments: [], maybe: true as const };
+    mocks.notes.mockResolvedValue({ hidden: [], filed: [], categories: null, bills: [repeatsBill(asked, new Date(), "yes")] });
+    expect(await inboxReceiptChatRunner(session, new AbortController().signal)("receipt_spending", recurring)).toMatchObject({ results: [{ merchant: "Alder Gold", every: "monthly", amount: "50.00" }] });
   });
 
   it("counts and lists a cost the owner added, as the screen does", async () => {

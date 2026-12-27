@@ -116,7 +116,8 @@ _FILE_REFILLS = 2
 # What the Receipts list shows, and the same emails its month total is added up from.
 RECEIPTS_QUERY = (
     "{category:purchases subject:receipt subject:invoice subject:order subject:payment "
-    "subject:refund filename:receipt filename:invoice} -in:sent -in:drafts"
+    "subject:refund subject:installment subject:instalment filename:receipt filename:invoice} "
+    "-in:sent -in:drafts"
 )
 _CONVERSATION_LABELS: dict[str, tuple[str, ...]] = {
     "inbox": ("INBOX",),

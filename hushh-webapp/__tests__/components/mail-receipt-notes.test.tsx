@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { MailReceiptRecurring } from "@/components/gmail/mail-receipt-recurring";
@@ -13,7 +13,7 @@ const work: FollowupMailbox = { account: "work", connection: "work", address: "w
 const home: FollowupMailbox = { account: "home", connection: "home", address: "home@example.com" };
 const boxes = [work, home];
 afterEach(cleanup);
-const paidIn = (box: FollowupMailbox) => ({ key: "pattern:streambox|USD", payments: [{ box }] }) as unknown as RecurringPayment;
+const paidIn = (box: FollowupMailbox) => ({ key: "pattern:streambox|USD", payments: [{ box, money: { currency: "USD", minor: 999 } }] }) as unknown as RecurringPayment;
 
 async function notes() {
   const kept = new Map<string, ReceiptNotes>(boxes.map(({ connection }) => [connection, EMPTY_NOTES]));
@@ -78,4 +78,29 @@ it("asks the owner to say they paid only for payments, never for a refund", asyn
   expect(screen.getByRole("status").textContent).toBe("No repeating payments found in the past year of receipts.");
   rerender(none([unclear(true), unclear(false)]));
   expect(screen.getByRole("status")).toHaveTextContent("1 receipt isn’t counted as paid, so it wasn’t checked.");
+});
+
+it("asks about two payments a month apart, and keeps either answer", async () => {
+  const { result: noted, kept } = await notes();
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const rows = [at(34), at(3)].map((received_at, index) => ({ source: `plan-${index}`, thread_ref: `plan-${index}`, shop: "Alder Gold", sender: "Alder Gold", subject: "Plan installment", received_at,
+    refund: false, amount: "5000.00", currency: "INR", emails: 1, not_counted: null }));
+  vi.spyOn(MailInboxService, "receiptsSince").mockImplementation(async (box) => (box === work
+    ? { rows, net: [{ currency: "INR", amount: "10000.00" }], counted: 2, not_counted: 0, partial: false }
+    : { rows: [], net: [], counted: 0, not_counted: 0, partial: false }) as never);
+  const answers = {};
+  const { result, rerender } = renderHook(() => useReceiptRecurring(boxes, true, answers, noted.current.hidden, noted.current.bills));
+  const listed = () => { rerender(); const { state } = result.current; if (state.status !== "ready") throw new Error("not read"); return [state.found.length, state.maybe.length, state.removed.length]; };
+  await waitFor(() => expect(listed()).toEqual([0, 1, 0]));
+  const page = () => <MailReceiptRecurring state={result.current.state} notes={noted.current} box={work} currency="INR" onRetry={() => {}} onClose={() => {}} />;
+  const view = render(page());
+  const press = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); const now = listed(); view.rerender(page()); return now; };
+  expect(screen.getByRole("list", { name: "May repeat" })).toHaveTextContent("Alder Gold");
+  expect(screen.queryByText(/Monthly/)).toBeNull();
+  expect(await press("No")).toEqual([0, 0, 1]);
+  expect(await press("Undo, Alder Gold")).toEqual([0, 1, 0]);
+  expect(await press("Yes, it repeats")).toEqual([1, 0, 0]);
+  expect(screen.getByRole("list", { name: "Recurring payments" })).toHaveTextContent("Monthly");
+  // It is kept as the owner's choice, and never as a cost of its own that would be counted beside the receipts.
+  expect(kept.get("work")!.bills).toMatchObject([{ source: "detected", nextOnSource: "estimated", status: "tracking" }]);
 });
