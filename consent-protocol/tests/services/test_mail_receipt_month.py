@@ -1583,3 +1583,5 @@ def test_an_unclear_amount_in_rupees_is_listed_for_the_owner_like_any_other():
     for written in ("Rs. ", "Rs.", "₹", "INR "):
         money, result = _sum(_mail("Payment received", "Alder Gold", body.format(written)))
         assert (money, result["counted"], result["not_counted"]) == ({}, 0, 1)
+    # The name of a cable is not money.
+    assert not month._STATED_AMOUNT.search("Your RS232 cable has shipped")

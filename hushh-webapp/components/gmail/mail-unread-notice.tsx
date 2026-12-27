@@ -27,18 +27,19 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
   listing?: boolean;
 }) {
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [outcome, setOutcome] = useState<string | null>(null);
+  const [done, setDone] = useState<Pick<Ask, "count" | "needs"> | null>(null);
   const count = pending.reduce((sum, row) => sum + row.count, 0);
   const failed = checkFailed || pending.some(row => row.failed);
   if (ask && !ask.begun && busy) setAsk({ ...ask, begun: true });
   if (ask?.begun && !busy) {
-    const checked = ask.count - count;
-    const found = needs.filter(id => !ask.needs.has(id)).length;
     setAsk(null);
-    setOutcome(failed ? null : checked <= 0 ? "That check did not get to them. Try again in a few minutes." : `One checked ${emails(checked)}. ${found
-      ? `${found} new ${found === 1 ? "one needs" : "ones need"} you, under Needs your attention.`
-      : "Nothing new needs you."}`);
+    setDone(failed ? null : { count: ask.count - count, needs: ask.needs });
   }
+  // Counted now and not when the check ended: follow-ups found by it arrive a moment later.
+  const found = done ? needs.filter(id => !done.needs.has(id)).length : 0;
+  const outcome = !done ? null : done.count <= 0 ? "That check did not get to them. Try again in a few minutes." : `One checked ${emails(done.count)}. ${found
+    ? `${found} new ${found === 1 ? "one needs" : "ones need"} you, under Needs your attention.`
+    : "Nothing new needs you."}`;
   if (!count && !ask && !outcome) return null;
   const line = ask ? `One is checking ${emails(ask.count)}. This can take a minute.`
     : !count ? null
@@ -52,7 +53,7 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
       </span>
       {count && !ask && !listing ? (
         <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={() => {
-          setOutcome(null);
+          setDone(null);
           setAsk({ count, needs: new Set(needs), begun: false });
           onReadNow();
         }}>
