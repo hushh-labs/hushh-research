@@ -42,6 +42,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
     GmailMetadataReader,
     Mailbox,
+    asks_for_files,
 )
 from hushh_mcp.services.gmail_receipt_scanner import (
     aggregate_receipt_scan,
@@ -275,19 +276,6 @@ async def _ensure_pod_mail_credentials_loaded() -> None:
             await pod_store.ensure_loaded()
     except Exception:  # noqa: BLE001 - safe no-op outside pod runtime
         pass
-
-
-def _asks_for_files(query: str) -> bool:
-    """Whether Gmail returns only emails with a file. Anything unclear counts as no."""
-    # Quoted words are text to find, and a group may be a choice or left out, so neither counts.
-    outside = re.sub(r"\([^()]*\)|\{[^{}]*\}", " _ ", re.sub(r'"[^"]*"', " _ ", query))
-    if re.search(r'["\u201c\u201d(){}]', outside):
-        return False
-    words = outside.lower().split()
-    return "or" not in words and any(
-        word == "has:attachment" and before != "not" and not before.endswith((":", "-"))
-        for before, word in zip(["", *words], words, strict=False)
-    )
 
 
 def _mark_attachments(items: list[dict[str, Any]], *, all_have_files: bool) -> str | None:
@@ -1330,7 +1318,7 @@ async def gmail_search_mail(
     )
 
     attachments_note = _mark_attachments(
-        items, all_have_files=bool(pinned_queries) and all(map(_asks_for_files, pinned_queries))
+        items, all_have_files=bool(pinned_queries) and all(map(asks_for_files, pinned_queries))
     )
 
     merged_mids = [entry[1] for entry in merged_entries if entry[1]]

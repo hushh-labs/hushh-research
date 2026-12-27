@@ -43,6 +43,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
     GmailMetadataReader,
     RequireAccess,
+    asks_for_files,
 )
 from hushh_mcp.services.gmail_personal_information_request_service import (
     SensitiveRequestAssessment,
@@ -1573,6 +1574,13 @@ async def run_delegated_mail_read(
             if links_added:
                 evidence["untrusted_external_content"] = [
                     {k: v for k, v in row.items() if k != "gmail_web_link"} for row in rows
+                ]
+            searches = [str(arguments.get("query") or ""), *arguments.get("also_find", [])]
+            if all(map(asks_for_files, searches)):
+                # Gmail returned only emails with a file. The rows alone do not say so.
+                evidence["untrusted_external_content"] = [
+                    {**row, "has_attachment": True}
+                    for row in evidence["untrusted_external_content"]
                 ]
             stage = "interpretation"
             with mail_latency("interpret"):

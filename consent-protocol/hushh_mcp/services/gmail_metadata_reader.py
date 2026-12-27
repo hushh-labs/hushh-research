@@ -302,6 +302,19 @@ def _extract_attachment_details(payload: dict[str, Any] | None) -> list[dict[str
     return found
 
 
+def asks_for_files(query: str) -> bool:
+    """Whether Gmail returns only emails with a file. Anything unclear counts as no."""
+    # Quoted words are text to find, and a group may be a choice or left out, so neither counts.
+    outside = re.sub(r"\([^()]*\)|\{[^{}]*\}", " _ ", re.sub(r'"[^"]*"', " _ ", query))
+    if re.search(r'["\u201c\u201d(){}]', outside):
+        return False
+    words = outside.lower().split()
+    return "or" not in words and any(
+        word == "has:attachment" and before != "not" and not before.endswith((":", "-"))
+        for before, word in zip(["", *words], words, strict=False)
+    )
+
+
 def _carries_a_file(payload: dict[str, Any]) -> bool:
     """Whether a message has a file to open. A picture placed inside the text is not one."""
     stack: list[tuple[dict[str, Any], str]] = [(payload, "")]
