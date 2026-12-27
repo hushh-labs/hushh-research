@@ -275,7 +275,7 @@ function mailFollowupsClient() {
       undefined,
       () => !signal.aborted,
     );
-    const response = ["brief", "recent", "search", "open", "thread", "check", "draft"].includes(path)
+    const response = ["brief", "recent", "people", "search", "open", "thread", "check", "draft"].includes(path)
       ? await readOwnerConnectorWithWake(request, signal, true)
       : await request();
     if (!response.ok) {
@@ -299,7 +299,7 @@ function mailFollowupsClient() {
         if (response.status === 422) throw new OlderPodRefusedRequest(SUMMARY_NEEDS_UPDATE);
         throw new Error(SUMMARY_FAILED);
       }
-      if (path === "thread" && [404, 405, 422].includes(response.status))
+      if (["thread", "people"].includes(path) && [404, 405, 422].includes(response.status))
         throw new OlderPodRefusedRequest("older pod");
       if (path === "track" && code === "MAIL_ATTACHMENT_MISSING")
         throw new Error("No file is attached to this email. Describe what you’re waiting for.");
@@ -783,6 +783,15 @@ function mailFollowupsClient() {
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    /** Names and addresses from recent Sent and Inbox mail, headers only. Null from an agent that cannot say. */
+    recentPeople: (box: FollowupMailbox, signal: AbortSignal) =>
+      read("people", selection(box), z.object({ people: z.array(z.object({ name: z.string(), address: z.string() })) }), signal).then(
+        ({ people }) => people,
+        (error) => {
+          if (error instanceof OlderPodRefusedRequest) return null;
+          throw error;
+        },
+      ),
     folderCounts: async (box: FollowupMailbox, signal: AbortSignal) => {
       const count = z.number().int().nonnegative().safe();
       const result = await read("account", { ...selection(box), folder_counts: true }, z.object({
@@ -924,6 +933,7 @@ function mailFollowupsClient() {
     blankReply: async (box: FollowupMailbox, source: string, signal: AbortSignal) => {
       const found = await read("draft", { ...selection(box), source, expectation: "Reply", blank: true }, z.object({
         to: z.string().email(), subject: z.string().max(998), reply_all_cc: z.array(z.string().email()),
+        cc: z.array(z.string().email()).optional(),
       }), signal);
       // A reply to the owner's own email goes to everyone in its To. Those after the first are in Cc.
       return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc, ...(found.cc?.length ? { cc: found.cc } : {}) };

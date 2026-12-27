@@ -762,6 +762,9 @@ async def run_mail(
             expose_message_links=True,
         )
 
+    if operation == "people":
+        return {"people": await new_reader().recent_people()}
+
     if operation in {"inbox", "conversations"}:
         from hushh_mcp.services.pod_custody_port import existing_log_key
 

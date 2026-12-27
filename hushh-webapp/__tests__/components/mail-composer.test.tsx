@@ -10,12 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MailComposer, type MailComposerRequest, type MailReplyCard } from "@/components/gmail/mail-composer";
 import { HOLD_MS } from "@/lib/mail/mail-held-sends";
 import { DraftRefused, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { forgetRecentPeople } from "@/lib/mail/mail-recent-people";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ReplyRefused, SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 const mail = vi.hoisted(() => ({
   blankReply: vi.fn(), draft: vi.fn(), sendReply: vi.fn(), settleSend: vi.fn(), scheduleReply: vi.fn(),
-  attach: vi.fn(), discardAttachments: vi.fn(async () => {}), forgetDrafts: vi.fn(),
+  recentPeople: vi.fn(), attach: vi.fn(), discardAttachments: vi.fn(async () => {}), forgetDrafts: vi.fn(),
 }));
 const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), readSavedDraft: vi.fn() }));
@@ -76,6 +77,9 @@ const sentDraft = () => mail.sendReply.mock.calls[0]![1].draft;
 beforeEach(() => {
   mail.blankReply.mockResolvedValue({ to: "ada@example.test", subject: "Re: Venue", replyAllCc: ["lee@example.test"] });
   mail.sendReply.mockResolvedValue({ proposalId: "gmod_1", source: null });
+  // An older agent, unless a test is about a newer one.
+  mail.recentPeople.mockResolvedValue(null);
+  forgetRecentPeople();
   mail.discardAttachments.mockResolvedValue(undefined);
   pod.later = false;
   drafts.saveMailDraft.mockResolvedValue(savedAs);
@@ -684,6 +688,20 @@ describe("finding a person by name", () => {
     const options = await twins(box);
     fireEvent.click(options[0]!);
     expect(screen.getByRole("list", { name: `${box.slice(4)} recipients` })).toHaveTextContent("alex.example@example.com");
+  });
+
+  it("finds someone lately written to from half a name, and reads them once until Mail locks", async () => {
+    mail.recentPeople.mockResolvedValue([{ name: "Priyanka Example", address: "priyanka@example.com" }]);
+    for (const [reads, after] of [[1, "renewal"], [1, "lock"], [2, "lock"]] as const) {
+      const { unmount } = show(fresh);
+      type("To", "priy");
+      expect(await screen.findByRole("option", { name: "Priyanka Example, priyanka@example.com" })).toBeVisible();
+      expect(mail.recentPeople).toHaveBeenCalledTimes(reads);
+      // The newest mail is not read as well.
+      expect(inbox.page.mock.calls.every(([, input]) => (input as { filters?: object }).filters)).toBe(true);
+      unmount();
+      advanceVaultSessionEpoch({ renewal: after === "renewal" });
+    }
   });
 
   it("closes the list on Escape, and not the email", async () => {
