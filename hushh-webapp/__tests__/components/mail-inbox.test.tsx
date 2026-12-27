@@ -7,6 +7,7 @@ import { useState } from "react";
 import { MailboxProvider } from "@/components/gmail/mail-header";
 import { MailInbox, type MailInboxProps } from "@/components/gmail/mail-inbox";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
+import { EMPTY_NOTES, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import type { MailInboxAction, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnknownError, MailPageExpiredError } from "@/lib/services/mail-inbox-service";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
@@ -465,6 +466,26 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockResolvedValue({ net: [], counted: 0, not_counted: 0, partial: false, rows: [] });
       fireEvent.click(within(alert.parentElement!).getByRole("button", { name: "Try again" }));
       await waitFor(() => expect(total()).toHaveTextContent("No payments"));
+    });
+
+    it("says there were no payments only once every email and every added cost was read", async () => {
+      const empty = { net: [], counted: 0, not_counted: 0, partial: false, rows: [] };
+      mail.receiptsSince.mockResolvedValue({ ...empty, pending: 3 });
+      const { unmount } = render(<Sections start="receipts" />);
+      await waitFor(() => expect(total()).toHaveTextContent(/spendingNone counted yet$/));
+      mail.receiptsSince.mockResolvedValue(empty);
+      fireEvent.click(screen.getByRole("button", { name: "Read the rest" }));
+      await waitFor(() => expect(total()).toHaveTextContent(/spendingNo payments$/));
+      unmount();
+      const store = (read: ReceiptNoteStore["read"]): ReceiptNoteStore => ({ read, save: async () => undefined });
+      let answer = (_: ReceiptNotes) => {};
+      const slow = render(<Sections start="receipts" receiptNotes={store(() => new Promise((resolve) => { answer = resolve; }))} />);
+      await waitFor(() => expect(total()).toHaveTextContent(/spendingNone counted yet$/));
+      await act(async () => answer(EMPTY_NOTES));
+      expect(total()).toHaveTextContent(/spendingNo payments$/);
+      slow.unmount();
+      render(<Sections start="receipts" receiptNotes={store(async () => { throw new Error("offline"); })} />);
+      await waitFor(() => expect(total()).toHaveTextContent("None counted yetCosts you added aren’t included. They couldn’t be read."));
     });
 
     it("says nothing about a total an older agent cannot give", async () => {

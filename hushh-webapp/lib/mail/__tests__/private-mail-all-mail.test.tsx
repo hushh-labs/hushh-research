@@ -45,6 +45,7 @@ function Probe() {
       <button onClick={() => session.choose(["A", "B", "C"])}>choose every one</button>
       <button onClick={() => session.choose([])}>choose none</button>
       <button onClick={() => session.choose("all")}>choose all</button>
+      <button onClick={session.readNow}>check now</button>
     </>
   );
 }
@@ -112,6 +113,24 @@ it("shows any mix of mailboxes together, remembers it, and drops one that is gon
   mocks.list.mockResolvedValue([box("B"), box("D")]);
   render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
   await screen.findByText("shown:B,D");
+});
+
+it("checks only the mailboxes on screen when the owner asks for the waiting mail", async () => {
+  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("lanes:A=1,B=1,C=1");
+  const asked = () => mocks.brief.mock.calls.map(([mailbox, , , , options]) => `${mailbox.account}:${Boolean(options?.readNow)}`).sort();
+  fireEvent.click(screen.getByText("choose A and C"));
+  await screen.findByText("shown:A,C");
+  mocks.brief.mockClear();
+  fireEvent.click(screen.getByText("check now"));
+  await waitFor(() => expect(asked()).toEqual(["A:true", "C:true"]));
+  fireEvent.click(screen.getByText("choose A"));
+  await screen.findByText("shown:A");
+  mocks.brief.mockClear();
+  fireEvent.click(screen.getByText("check now"));
+  await waitFor(() => expect(asked()).toEqual(["A:true"]));
 });
 
 it("saves every mailbox as all, so one connected later is shown too", async () => {

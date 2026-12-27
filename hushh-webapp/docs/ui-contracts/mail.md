@@ -50,7 +50,8 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - The month's total in **Receipts** has **View recurring costs** above **See what’s counted**. Each opens a
   window, so the emails stay right under the total. The total says **Some receipts weren’t read.** when
   that is so. With receipts that are not in the sum the button says **See why 3 aren’t counted**, and they come first
-  in its window. A month with only those says **3 receipts, none counted**, never that there is nothing.
+  in its window. A month with only those says **3 receipts, none counted**, never that there is nothing. **No payments**
+  is said only when every email of the month and every added cost was read. Until then it says **None counted yet**.
 - **Recurring costs** lists payments that repeat at one shop, found by fixed rules in the past year of
   receipts, with no AI call. An arrow and the difference say when a payment went up. The color changes
   above 20% over its usual amount, and those come first. A payment opens its past payments and **Not

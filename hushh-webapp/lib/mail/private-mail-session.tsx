@@ -401,20 +401,23 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       Object.fromEntries(Object.entries(old).filter(([key]) => allowed.has(key))));
   }, [owner, current, scope]);
   const [summaries, setSummaries] = useState<Record<string, {updating: boolean; error: LaneError}>>({});
-  // Mailboxes whose next check is the owner's own ask ("*" is all of them), not the timer's.
+  // Whose next check is the owner's own ask, not the timer's: "*" is every mailbox, a mailbox's own key also reads its waiting mail.
   const manual = useRef(new Set<string>());
   const retryBrief = useCallback(() => {
     manual.current.add("*");
     setBriefRevision(n => n + 1);
   }, []);
-  const readNow = useCallback(() => {
-    manual.current.add("read");
-    retryBrief();
-  }, [retryBrief]);
   // The children's effects have all read the owner's ask by now.
-  useEffect(() => { manual.current.delete("*"); manual.current.delete("read"); }, [briefRevision]);
+  useEffect(() => { manual.current.delete("*"); }, [briefRevision]);
   const lastGood = useCallback(() => { lastRecheckAt.current = 0; autoRechecks.current = 0; }, []);
   const laneKey = (row: PrivateMailAccount) => JSON.stringify([scope, row.accountId, row.credentialId]);
+  // Reads the waiting mail of the mailboxes on screen, whose emails the owner saw counted, and of no other.
+  const [readRevisions, setReadRevisions] = useState<Record<string, number>>({});
+  const readNow = () => {
+    const keys = on.map(laneKey);
+    for (const key of keys) manual.current.add(key);
+    setReadRevisions(old => ({ ...old, ...Object.fromEntries(keys.map(key => [key, (old[key] ?? 0) + 1])) }));
+  };
   const screens = useRef(0);
   const wakeLanes = useRef(new Set<() => void>());
   const enterMail = useCallback(() => {
@@ -471,7 +474,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief, readNow }}>
     {owner && vaultKey ? available.map(row => (
       <BriefLane key={laneKey(row)} owner={owner} vaultOwnerToken={vaultOwnerToken} vaultKey={vaultKey} epoch={epoch} scope={laneKey(row)} account={row.accountId}
-        connection={row.credentialId} address={row.email ?? ""} revision={briefRevision} shared={shared} onGood={lastGood}
+        connection={row.credentialId} address={row.email ?? ""} revision={briefRevision + (readRevisions[laneKey(row)] ?? 0)} shared={shared} onGood={lastGood}
         setSaved={setSaved} setSummaries={setSummaries} />
     )) : null}
     {children}
@@ -533,9 +536,9 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
     }).catch(() => false);
     let pending = false;
     let requestedHistory: HistoryRequest | undefined;
-    let readNow = manual.current.has("read");
+    let readNow = manual.current.has(briefScope);
     // True until the owner's own ask is answered or given up. The timers never set it.
-    let asked = manual.current.has("*") || manual.current.has(briefScope);
+    let asked = readNow || manual.current.has("*");
     let failedScans = 0;
     let stalls = 0;
     let rests = 0;

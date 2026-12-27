@@ -111,3 +111,13 @@ it("says how many receipts are there when none of them is counted", () => {
   expect([monthTotalCopy(paid), countedCopy(paid)]).toEqual(["$28.23", "See why 1 isn’t counted"]);
   expect(countedCopy(add([row()], []))).toBe("See what’s counted");
 });
+
+it("says there were no payments only when the whole month was read", () => {
+  const empty = add([], []);
+  expect(monthTotalCopy(empty)).toBe("No payments");
+  expect(monthTotalCopy({ ...empty, pending: 3 })).toBe("None counted yet");
+  expect(monthTotalCopy({ ...empty, partial: true })).toBe("None counted yet");
+  // The costs the owner added are part of the month too.
+  expect(monthTotalCopy(empty, false)).toBe("None counted yet");
+  expect(monthTotalCopy({ ...empty, not_counted: 1, pending: 3 })).toBe("1 receipt, not counted");
+});
