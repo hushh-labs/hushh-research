@@ -21,6 +21,7 @@ import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-sugg
 
 import { appendFindings, applyReply, type ReplyDecision } from "@/lib/mail/mail-followup-transitions";
 import { followupSchema, type MailFollowup } from "@/lib/mail/mail-followup-model";
+import { readMailboxNames, withMailboxName, type SavedMailboxName } from "@/lib/mail/mailbox-names";
 import { attentionAllowed, mailItemTaskId, mailReminderSchema, type MailReminder } from "@/lib/mail/mail-reminder-model";
 
 export const TODO_LIST_PKM_DOMAIN = "one_todos" as const;
@@ -86,7 +87,12 @@ export type GmailTodoEvent = {
 export type TodoListState = {
   tasks: TodoItem[];
   selectedCapabilities?: TaskCapability[];
+  /** What the owner calls their mailboxes. Kept here because the Overview's decisions already are, sealed and on every device. */
+  mailboxNames?: SavedMailboxName[];
 };
+
+/** What the owner chose that is not a task. */
+type OwnerChoices = Omit<TodoListState, "tasks">;
 
 export type TodoWriteParams = {
   userId: string;
@@ -98,6 +104,7 @@ type PrivateTodoData = {
   tasks?: unknown;
   updatedAt?: unknown;
   selectedCapabilities?: unknown;
+  mailboxNames?: unknown;
 };
 
 type MutableTodoFields = Pick<TodoItem, "title" | "date" | "time" | "notes">;
@@ -249,11 +256,11 @@ function privateDomainData(
   current: Record<string, unknown>,
   tasks: TodoItem[],
   updatedAt: string,
-  selectedCapabilities?: TaskCapability[],
+  choices?: OwnerChoices,
 ): Record<string, unknown> {
   const privateData = privateTodoData(current);
-  if (selectedCapabilities !== undefined) {
-    return { ...current, _private: { ...privateData, selectedCapabilities, updatedAt } };
+  if (choices !== undefined) {
+    return { ...current, _private: { ...privateData, ...choices, updatedAt } };
   }
   if (privateData.tasks != null && !Array.isArray(privateData.tasks)) {
     throw new Error("unsupported_task_records");
@@ -470,6 +477,7 @@ export function readTodoListState(
         (value): value is TaskCapability => taskCapabilitySchema.safeParse(value).success,
       ))],
     } : {}),
+    ...(privateData.mailboxNames ? { mailboxNames: readMailboxNames(privateData.mailboxNames) } : {}),
   };
 }
 
@@ -478,7 +486,7 @@ async function write(
   source: string,
   idempotencyScope: string,
   update: (current: TodoListState) => TodoItem[],
-  selectedCapabilities?: TaskCapability[],
+  choose?: (current: TodoListState) => OwnerChoices,
   isCurrent?: () => boolean,
   verifyAuthority?: () => Promise<void>,
 ): Promise<PkmWriteCoordinatorResult> {
@@ -513,7 +521,7 @@ async function write(
       // Writing again under the same plan id would be refused as a different request.
       if (updatedTasks === state.tasks && (source === "one_todo_list_mail_watch" || source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
         source === "one_todo_list_focus_block" || source === "one_todo_list_meeting_followup" ||
-        (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
+        (source === "one_todo_list_gmail_follow_up" && choose === undefined))) {
         // A prior attempt may have lost a race. Never sync its abandoned snapshot.
         projectedDomain = null;
         return { unchanged: true, domainData: currentDomain, summary: {} };
@@ -533,7 +541,7 @@ async function write(
         (task) => task.status === "done",
       ).length;
 
-      const nextDomainData = privateDomainData(currentDomain, tasks, updatedAt, selectedCapabilities);
+      const nextDomainData = privateDomainData(currentDomain, tasks, updatedAt, choose?.(state));
       projectedDomain = nextDomainData;
       return {
         domainData: nextDomainData,
@@ -936,7 +944,13 @@ export const TodoListPkmService = {
   saveSourceChoices(params: TodoWriteParams & { selectedCapabilities: TaskCapability[] }) {
     const selected = [...new Set(params.selectedCapabilities.map(value => taskCapabilitySchema.parse(value)))];
     return write(params, "one_todo_list_owner_source_choices",
-      `one_todo_list:sources:${nowTodoId()}`, current => current.tasks, selected);
+      `one_todo_list:sources:${nowTodoId()}`, current => current.tasks, () => ({ selectedCapabilities: selected }));
+  },
+
+  /** An empty name gives the mailbox its starting one back. */
+  saveMailboxName(params: TodoWriteParams, address: string, name: string, isCurrent?: () => boolean) {
+    return write(params, "one_todo_list_owner_mailbox_name", `one_todo_list:mailbox_name:${nowTodoId()}`,
+      current => current.tasks, current => ({ mailboxNames: withMailboxName(current.mailboxNames ?? [], address, name) }), isCurrent);
   },
 
   update(

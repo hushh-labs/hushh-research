@@ -10,6 +10,7 @@ import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { parseMailBrief, type MailBrief, type MailHistoryChoice } from "./mail-brief-client";
 import { onOtherMailAccounts } from "./mail-accounts-read";
+import { mailboxNames, withMailboxName, type MailboxNames, type SavedMailboxName } from "./mailbox-names";
 import { keepPlaces, MAX_SLOW_CHECKS, slowDownMs } from "./mail-grouped-check";
 import { MailOverviewError } from "./mail-overview-client";
 import { promoteBrief } from "./mail-auto-track";
@@ -55,6 +56,8 @@ const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
 const BRIEF_REST_MS = [60_000, 2 * 60_000, 5 * 60_000, 15 * 60_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
 const MAX_AUTO_RECHECKS = 2;
+/** The last names read, sealed on this device, so Mail opens with them. */
+const NAMES_RECORD = "mail.mailbox-names.v1";
 const BRIEF_PREFIX = "mail.brief.v1/";
 const briefNamespace = (account: string, credential: string) => `${BRIEF_PREFIX}${account}/${credential}/`;
 
@@ -108,6 +111,9 @@ type Session = {
   brief?: MailBrief; briefUpdating: boolean; briefError: LaneError; retryBrief: () => void; readNow: () => void;
   /** What needs the owner in each mailbox One has read this session, by mailbox. A mailbox not yet read has no entry. */
   attentionCounts: Readonly<Record<string, number>>;
+  mailboxNames: MailboxNames;
+  /** Renames the mailbox with this address, at once. Rejects, with the name it had back, when it was not saved. */
+  renameMailbox: (address: string, name: string) => Promise<void>;
   /** One mailbox, several, or "all". */
   choose: (slots: string | readonly string[]) => void; refresh: () => void;
   /** Switches one mailbox on and leaves the others as they are. */
@@ -116,6 +122,7 @@ type Session = {
   enterMail: () => () => void;
 };
 const NO_ITEMS: TodoItem[] = [];
+const NO_NAMES: SavedMailboxName[] = [];
 const NO_ACCOUNTS: PrivateMailAccount[] = [];
 const Context = createContext<Session | null>(null);
 export const usePrivateMailSession = () => useContext(Context);
@@ -339,8 +346,42 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const briefScope = JSON.stringify([scope, account, connection]);
   const [tasks, setTasks] = useState<{scope: string; value: Promise<TodoListState>; loaded: Promise<TodoListState>}>();
   const [items, setItems] = useState<{scope: string; value: TodoItem[]; failed?: boolean}>();
+  const [named, setNamed] = useState<{scope: string; value: readonly SavedMailboxName[]}>();
+  const renaming = useRef(0);
+  const saidNames = named?.scope === scope ? named.value : NO_NAMES;
+  const names = useMemo(() => mailboxNames(accounts.map(row => row.email), saidNames), [accounts, saidNames]);
   useEffect(() => {
-    if (!owner || !vaultKey || !vaultOwnerToken || !account || !connection) { setTasks(undefined); setItems(undefined); return; }
+    if (!owner) { setNamed(undefined); return; }
+    let live = true;
+    void readEncryptedOwnerUiRecord<SavedMailboxName[]>({ ownerId: owner, vaultKey, namespace: NAMES_RECORD }).then(kept => {
+      if (live && kept) setNamed(old => old?.scope === scope ? old : { scope, value: kept.value });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [owner, vaultKey, scope]);
+  useEffect(() => {
+    if (owner && named?.scope === scope) void writeEncryptedOwnerUiRecord({ ownerId: owner, vaultKey, namespace: NAMES_RECORD, value: named.value }).catch(() => {});
+  }, [owner, vaultKey, named, scope]);
+  const renameMailbox = async (address: string, name: string) => {
+    if (!owner || !vaultKey || !vaultOwnerToken) throw new Error("Unlock your vault to save this.");
+    const before = saidNames.find(row => row.address === address.trim().toLowerCase())?.name ?? "";
+    const show = (next: string) => setNamed(old => ({ scope, value: withMailboxName(old?.scope === scope ? old.value : NO_NAMES, address, next) }));
+    renaming.current += 1;
+    show(name);
+    try {
+      const saved = await TodoListPkmService.saveMailboxName({userId: owner, vaultKey, vaultOwnerToken}, address, name, () => snapshotVaultSessionEpoch() === epoch);
+      if (!saved.success) throw new Error("not saved");
+    } catch {
+      if (snapshotVaultSessionEpoch() === epoch) show(before);
+      throw new Error("That didn’t save. Try again.");
+    } finally {
+      renaming.current -= 1;
+    }
+  };
+  const connected = accounts.length > 0;
+  useEffect(() => {
+    if (!owner || !vaultKey || !vaultOwnerToken || !connected) { setTasks(undefined); setItems(undefined); return; }
+    const readable = Boolean(account && connection);
+    if (!readable) { setTasks(undefined); setItems(undefined); }
     let live = true;
     let read = 0;
     const restore = () => {
@@ -349,18 +390,20 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       const value = loaded.then(result => ({
         ...result, tasks: result.tasks.filter(task => {
           const item = mailItem(task);
-          return item?.account === account && item.connection === connection;
+          return item?.account === account && item?.connection === connection;
         }),
       }));
       void value.catch(() => {});
-      setTasks({scope: briefScope, value, loaded});
+      if (readable) setTasks({scope: briefScope, value, loaded});
       // The same read also gives the owner's decisions about the Overview; no second read.
       void loaded.then(result => {
         // Every mailbox's decisions, and the Follow-ups already started (a card that moved there is not
         // listed again): each mailbox's count and screen read only their own.
-        if (live && revision === read) setItems({scope, value: result.tasks.filter(mailItem)});
+        if (live && revision === read && readable) setItems({scope, value: result.tasks.filter(mailItem)});
+        // A rename that is still being saved is newer than what was read.
+        if (live && revision === read && !renaming.current) setNamed({scope, value: result.mailboxNames ?? NO_NAMES});
       }).catch(() => {
-        if (live && revision === read) setItems({ scope, value: [], failed: true });
+        if (live && revision === read && readable) setItems({ scope, value: [], failed: true });
       });
     };
     restore();
@@ -368,7 +411,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       if (userId === owner && (domain === TODO_LIST_PKM_DOMAIN || domain === "*")) restore();
     });
     return () => { live = false; stop(); };
-  }, [owner, account, connection, vaultKey, vaultOwnerToken, briefScope, scope]);
+  }, [owner, account, connection, connected, vaultKey, vaultOwnerToken, briefScope, scope]);
   // Reuse the same owner read and re-project whenever a mailbox is revoked or reconnected.
   const allMailTasks = useMemo(() => {
     if (!viewAll || tasks?.scope !== briefScope) return;
@@ -469,7 +512,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         lastSyncedAt: latest.lastSyncedAt ?? null,
       }
     : snapshot?.overviewBanner;
-  return <Context.Provider value={{ overviewBanner, extendHistory: selected ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, unavailable, choose, include, viewAll, lanes, refresh: retryNow,
+  return <Context.Provider value={{ overviewBanner, extendHistory: selected ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, unavailable, mailboxNames: names, renameMailbox, choose, include, viewAll, lanes, refresh: retryNow,
     owner, shown, readableLanes, decisionsReady, decisionsFailed: items?.scope === scope && Boolean(items.failed),
     attentionCounts, allMailTasks, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief, readNow }}>
