@@ -68,7 +68,7 @@ import {
   SWIPE_REPLY_THRESHOLD_PX,
   useSwipeToReply,
 } from "@/lib/direct-messages/use-swipe-to-reply";
-import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
+import { DirectMessageVoiceRecorder, type VoicePermissionNotice } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
 import { MessageMuteMenuItem } from "./message-mute-menu-item";
@@ -609,6 +609,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     "answer" | "question" | "card-request" | "location" | "wallet" | null
   >(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
+  const [voicePermissionNotice, setVoicePermissionNotice] = useState<VoicePermissionNotice | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [chatDeleteRequest, setChatDeleteRequest] = useState<{ ownerId: string; conversation: DirectMessageConversation } | null>(null);
   const [, setChatDeleteRevision] = useState(0);
@@ -4079,7 +4080,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     />
                     <div className={styles.composerActions}>
                       {!draft.trim() && !attachment && !sending ? hasRouteSelection ? <DirectMessageVoiceRecorder
-                        key={`${userId}:${routeSelection}`} disabled={!canCompose || hasUnconfirmedSend} onRecorded={(file) => void sendDraft(undefined, file)} onRecordingChange={setRecordingVoice}
+                        key={`${userId}:${routeSelection}`} disabled={!canCompose || hasUnconfirmedSend} onRecorded={(file) => void sendDraft(undefined, file)} onRecordingChange={setRecordingVoice} onPermissionNotice={setVoicePermissionNotice}
                       /> : <button type="button" className={styles.voiceButton} aria-label="Talk to One" onClick={() => {
                         requestAgentConversationAfterRoute(ROUTES.HOME); router.push(ROUTES.HOME);
                       }}><Mic className="h-5 w-5" aria-hidden="true" /></button> : <button
@@ -4095,6 +4096,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         )}
                       </button>}
                     </div>
+                    {voicePermissionNotice ? (
+                      <div role="alert" className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-foreground">
+                        <span>{voicePermissionNotice.message}</span>
+                        <span className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            className="font-semibold text-[color:var(--app-accent-deep)] underline underline-offset-2 hover:opacity-80 dark:text-[color:var(--app-accent)]"
+                            onClick={voicePermissionNotice.retry}
+                          >
+                            Try again
+                          </button>
+                          <button
+                            type="button"
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label="Dismiss microphone notice"
+                            onClick={voicePermissionNotice.dismiss}
+                          >
+                            Dismiss
+                          </button>
+                        </span>
+                      </div>
+                    ) : null}
                     <p id="direct-message-length-feedback" className={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? styles.composerError : draft.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "col-span-full m-0 text-xs text-muted-foreground" : "sr-only"} role={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
                       {composerError ?? messageLengthLabel(draft.length)}
                       {hasUnconfirmedSend && !sending ? (
