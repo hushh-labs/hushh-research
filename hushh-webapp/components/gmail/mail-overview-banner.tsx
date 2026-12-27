@@ -97,7 +97,6 @@ export function MailOverviewBanner({
   return (
     <>
       <MailHero
-        variant="overview"
         keep
         action={reviewable ? (
           <button type="button" onClick={review}>

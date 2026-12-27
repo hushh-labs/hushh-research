@@ -317,7 +317,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const said = quiet ? null : changeCopy(action, items.length);
     if (said) id = undoNotice(said, () => {
       void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action === "untrash" ? "trash" : action, outcome));
-    } } });
+    });
   }, [changes, list]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
@@ -524,7 +524,6 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           unreadIn={section === "inbox" && !search ? unreadIn : undefined}
           snoozed={{ count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
-          onCheck={state.status === "loading" ? undefined : () => void refresh()}
           compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
           tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length} onClick={() => setChosen(new Set())} />}
           choosing={chosen ? <>

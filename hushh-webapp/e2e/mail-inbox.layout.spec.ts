@@ -60,8 +60,10 @@ const chromeEnd = (page: Page) => page.evaluate(() => {
   return Math.max(document.querySelector("[data-top-bar-extension-content]")!.getBoundingClientRect().bottom,
     mask.getBoundingClientRect().bottom - parseFloat(getComputedStyle(mask).paddingBottom));
 });
+/** What says which place is open: a banner on the Overview, one plain line on the others. */
+const TITLE = ":is([data-mail-hero], [data-mail-line]):visible";
 const uncovered = async (page: Page) =>
-  (await page.locator("[data-mail-hero]:visible").first().boundingBox())!.y >= await chromeEnd(page);
+  (await page.locator(TITLE).first().boundingBox())!.y >= await chromeEnd(page);
 
 for (const [width, theme, native] of [[390, "light", ""], [390, "dark", ""], [1280, "light", ""], [1280, "dark", ""], [390, "light", "native-ios"], [390, "dark", "native-android"]] as const) {
   test(`mail never shows through the top bar at ${width}px in ${theme} ${native}`, async ({ page }, testInfo) => {
@@ -248,15 +250,15 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       const errors = await open(page, width, theme, 'data-counts="large" data-boxes="2"');
       const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${theme}.png`) });
       await expect(page.getByRole("heading", { name: "24,690 unread in your inbox" })).toBeVisible();
-      const hero = page.locator('[data-mail-hero]:visible');
+      const hero = page.locator(TITLE);
       const banner = (await hero.boundingBox())!;
-      expect(banner.height).toBe(96);
+      expect(banner.height).toBe(44);
       await shot("inbox");
       expect(await uncovered(page)).toBe(true);
       await whole(page);
       const search = page.getByRole(phone(page) ? "button" : "combobox", { name: "Search mail" });
       const found = (await search.boundingBox())!;
-      // One row, right under the banner: every control is as tall as a finger, on one line, and says what it does.
+      // One row, right under the title: every control is as tall as a finger, on one line, and says what it does.
       const row1 = [mailMenu(page),  page.getByRole("button", { name: "Select", exact: true }), ...(phone(page) ? [] : [page.getByRole("button", { name: "Compose" })])];
       for (const control of row1) {
         const at = (await control.boundingBox())!;
@@ -289,9 +291,9 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       for (const name of PLACES) {
         await goToMail(page, name);
         await atMail(page, name);
-        // The banner and the controls under it never move, and there is never a second row of tabs.
+        // The title and the controls under it never move from one list to the next, and there is never a second row of tabs.
         const here = (await hero.first().boundingBox())!;
-        expect([here.x, here.y, here.height], name).toEqual([banner.x, banner.y, 96]);
+        expect([here.x, here.y, here.height], name).toEqual([banner.x, banner.y, name === "Overview" ? 96 : 44]);
         if (name === "Overview" || name === "Follow-ups") {
           // Searching and writing belong to the Inbox.
           await expect(search, name).toHaveCount(0);
@@ -341,12 +343,13 @@ for (const [width, theme] of [[360, "light"], [390, "dark"], [768, "light"], [12
 }
 
 for (const width of [390, 1280]) {
-  test(`the banner can be hidden on every tab and brought back at ${width}px`, async ({ page }, testInfo) => {
+  test(`only the Overview has a banner, and it can be hidden and brought back at ${width}px`, async ({ page }, testInfo) => {
     const errors = await open(page, width, "light", 'data-boxes="2"');
+    await expect(page.locator("[data-mail-hero]:visible")).toHaveCount(0);
+    await goToMail(page, "Overview");
     const hide = page.getByRole("button", { name: "Hide banner" }).locator("visible=true");
     const close = (await hide.boundingBox())!;
     expect([close.width, close.height]).toEqual([44, 44]);
-    const top = (await page.locator("[data-mail-hero]:visible").boundingBox())!.y;
     await hide.click();
     for (const name of ["Inbox", "Overview", "Follow-ups"]) {
       await goToMail(page, name);
@@ -357,11 +360,11 @@ for (const width of [390, 1280]) {
     await goToMail(page, "Overview");
     await expect(page.getByRole("button", { name: /^Review emails/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Mail history/ })).toBeVisible();
-    await goToMail(page, "Inbox");
-    expect((await mailMenu(page).boundingBox())!.y).toBe(top);
     await page.screenshot({ path: testInfo.outputPath(`no-banner-${width}.png`) });
-    await mailMenu(page).click();
-    await page.getByRole("menuitem", { name: "Check for new mail" }).click();
+    await goToMail(page, "Inbox");
+    await expect(page.getByRole("button", { name: "Check for new mail" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show banner" })).toHaveCount(0);
+    await goToMail(page, "Overview");
     await page.getByRole("button", { name: "Show banner" }).click();
     await expect(page.locator("[data-mail-hero]:visible")).toHaveCount(1);
     expect(errors).toEqual([]);

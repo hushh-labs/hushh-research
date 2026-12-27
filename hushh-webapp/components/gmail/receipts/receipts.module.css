@@ -5,15 +5,6 @@
   --foundation-title3-weight: 600;
   --foundation-title3-tracking: -0.02em;
 }
-.receiptHero [data-mail-hero="receipts"] {
-  min-height: 96px;
-  gap: 8px;
-  padding-inline-end: clamp(12px, 2.5vw, 20px);
-}
-.receiptHero [data-mail-hero="receipts"] > svg {
-  width: clamp(66px, 15%, 124px);
-  max-height: 96px;
-}
 .viewBar {
   display: flex;
   flex-direction: column;

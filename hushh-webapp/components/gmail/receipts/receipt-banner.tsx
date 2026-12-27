@@ -5,9 +5,8 @@ import { useState } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import type { ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
 import { receiptSpending } from "@/lib/mail/receipt-spending";
-import { MailHero } from "../mail-hero";
+import { MailLine } from "../mail-hero";
 import mailStyles from "../mail-workspace.module.css";
-import styles from "./receipts.module.css";
 import { MonthHeader } from "./receipt-list-ui";
 
 export function ReceiptBanner({ snapshot }: { snapshot: ReceiptSnapshot | null }) {
@@ -15,23 +14,9 @@ export function ReceiptBanner({ snapshot }: { snapshot: ReceiptSnapshot | null }
   const { title, months, partial } = receiptSpending(snapshot);
   return (
     <>
-      <div className={styles.receiptHero}>
-        <MailHero variant="receipts">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className={styles.pageTitle}>{title}</h2>
-              {months[0] ? <p className="mt-1 text-[12px] leading-[18px]">{months[0].label}</p> : null}
-            </div>
-            <button
-              type="button"
-              className="inline-flex min-h-11 shrink-0 items-center text-[12px] leading-[18px] font-medium"
-              onClick={() => setOpen(true)}
-            >
-              Breakdown
-            </button>
-          </div>
-        </MailHero>
-      </div>
+      <MailLine variant="receipts" chip={months[0] ? <p>{months[0].label}</p> : undefined} action={<button type="button" onClick={() => setOpen(true)}>Breakdown</button>}>
+        <h2>{title}</h2>
+      </MailLine>
       {open ? (
         <AdaptiveDetailSurface
           open={open}

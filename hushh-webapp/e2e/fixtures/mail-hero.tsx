@@ -5,7 +5,7 @@ import { MailOverviewBanner } from "@/components/gmail/mail-overview-banner";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import type { MailBrief } from "@/lib/mail/mail-brief-client";
 
-// Every Mail banner as its screen draws it, once with everyday words and once with the longest.
+// The banner and the plain lines as each screen draws them, once with everyday words and once with the longest.
 const noop = () => {};
 const brief = (over: Partial<MailBrief["coverage"]>): MailBrief => ({
   account: "acct", generatedAt: "2026-12-05T09:00:00.000Z", attention: [], updates: [], reminders: [],
@@ -13,7 +13,7 @@ const brief = (over: Partial<MailBrief["coverage"]>): MailBrief => ({
 });
 createRoot(document.getElementById("root")!).render(
   <div className={mailStyles.typography} data-one-type-scale="16-14-12" style={{ maxWidth: 1056, margin: "auto", padding: 16, display: "grid", gap: 16, gridTemplateColumns: "minmax(0, 1fr)" }}>
-    <MailHero variant="overview"><h2>Your mail</h2></MailHero>
+    <MailHero><h2>Your mail</h2></MailHero>
     <MailInboxBanner />
     <MailInboxBanner unread={12} checkedAt={1796000000000} onCheck={noop} />
     <MailInboxBanner unread={12345} checkedAt={1796000000000} checking onCheck={noop} />
