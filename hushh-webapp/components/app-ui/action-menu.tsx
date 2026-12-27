@@ -23,6 +23,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 /**
@@ -170,7 +171,7 @@ function WebActionMenu({
                     }}
                     className={cn(
                       ITEM_CLASSNAME,
-                      "text-left disabled:opacity-50",
+                      "relative touch-manipulation overflow-hidden text-left transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 disabled:opacity-50",
                     )}
                   >
                     {Icon ? (
@@ -180,6 +181,7 @@ function WebActionMenu({
                       />
                     ) : null}
                     {item.label}
+                    <MaterialRipple variant="none" effect="fade" disableHover disabled={item.disabled || item.busy} className="z-0" />
                   </button>
                 );
               })}
@@ -189,9 +191,10 @@ function WebActionMenu({
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="mt-2 min-h-11 w-full rounded-[10px] text-[15px] font-medium text-[color:var(--app-secondary-label)]"
+              className="relative mt-2 min-h-11 w-full touch-manipulation overflow-hidden rounded-[10px] text-[15px] font-medium text-[color:var(--app-secondary-label)] transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-[color:var(--app-neutral-fill)]"
             >
               Cancel
+              <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
             </button>
           </SheetContent>
         </Sheet>

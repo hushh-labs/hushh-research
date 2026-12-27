@@ -10,6 +10,7 @@ import {
 } from "@/lib/agent/puppy-turn-copy";
 import type { PuppyChatTurn } from "@/lib/agent/use-puppy-turn";
 import { ChatCopyButton } from "@/components/agent/chat-copy-button";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /** Three soft dots, the same "working" mark One's chat uses. */
 function WorkingDots() {
@@ -63,7 +64,7 @@ export function PuppyChatMessage({ turn, live, stage, elapsedSeconds, machine, o
               <p className="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-right text-xs leading-5 text-muted-foreground" role="alert">
                 <span>{turn.failure.message}</span>
                 {turn.failure.retryable && onRetry ? (
-                  <button type="button" onClick={onRetry} className="min-h-8 font-medium text-[color:var(--app-accent)]">Try again</button>
+                  <button type="button" onClick={onRetry} className="relative inline-flex min-h-8 touch-manipulation items-center overflow-hidden rounded-full px-2 font-medium text-[color:var(--app-accent)] transition-opacity motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]">Try again<MaterialRipple variant="none" effect="glass" /></button>
                 ) : null}
               </p>
             ) : null}

@@ -81,7 +81,17 @@ describe("MessageActionBar", () => {
       conversationId: "conv-42",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete message" }));
+    const deleteBtn = screen.getByRole("button", { name: "Delete exchange" });
+    expect(deleteBtn).toHaveAttribute(
+      "title",
+      expect.stringContaining("entire exchange"),
+    );
+    expect(deleteBtn).toHaveAttribute(
+      "aria-description",
+      expect.stringContaining("conversation context"),
+    );
+    expect(deleteBtn.querySelector(".morphy-ripple-host")).not.toBeNull();
+    fireEvent.click(deleteBtn);
     expect(onDelete).toHaveBeenCalledWith("u-1");
   });
 
@@ -103,7 +113,7 @@ describe("MessageActionBar", () => {
       );
 
       expect(screen.getByRole("button", { name: "Copy response" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Delete message" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Delete exchange" })).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Reply to message" }));
       expect(received).toEqual([
@@ -155,7 +165,7 @@ describe("AgentBubble user and assistant message affordances", () => {
 
     const copyBtn = inlineRow.querySelector<HTMLButtonElement>('[aria-label="Copy message"]');
     const replyBtn = inlineRow.querySelector<HTMLButtonElement>('[aria-label="Reply to message"]');
-    const deleteBtn = inlineRow.querySelector<HTMLButtonElement>('[aria-label="Delete message"]');
+    const deleteBtn = inlineRow.querySelector<HTMLButtonElement>('[aria-label="Delete exchange"]');
     expect(copyBtn).not.toBeNull();
     expect(replyBtn).not.toBeNull();
     expect(deleteBtn).not.toBeNull();
@@ -199,7 +209,7 @@ describe("AgentBubble user and assistant message affordances", () => {
     expect(inlineRow.querySelector('[aria-label="Reply to message"]')).not.toBeNull();
     expect(inlineRow.querySelector('[aria-label="Like response"]')).not.toBeNull();
     expect(inlineRow.querySelector('[aria-label="Dislike response"]')).not.toBeNull();
-    expect(inlineRow.querySelector('[aria-label="Delete message"]')).not.toBeNull();
+    expect(inlineRow.querySelector('[aria-label="Delete exchange"]')).not.toBeNull();
     expect(inlineRow.querySelector('[aria-label="Regenerate response"]')).not.toBeNull();
 
     fireEvent.click(inlineRow.querySelector('[aria-label="Reply to message"]')!);
@@ -210,7 +220,7 @@ describe("AgentBubble user and assistant message affordances", () => {
       conversationId: "conv-1",
     });
 
-    fireEvent.click(inlineRow.querySelector('[aria-label="Delete message"]')!);
+    fireEvent.click(inlineRow.querySelector('[aria-label="Delete exchange"]')!);
     expect(onDelete).toHaveBeenCalledWith("assistant-msg-1");
 
     fireEvent.click(inlineRow.querySelector('[aria-label="Regenerate response"]')!);
@@ -230,7 +240,7 @@ describe("AgentBubble user and assistant message affordances", () => {
         onDeleteMessage={onDelete}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Delete message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete exchange" }));
     expect(onDelete).toHaveBeenCalledExactlyOnceWith("failed-1");
     expect(screen.queryByRole("dialog")).toBeNull();
   });

@@ -197,8 +197,8 @@ async function ask(text: string, reply: string | RegExp) {
 const tap = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
 const deleteMessage = (say: string) => {
   let row: HTMLElement | null = screen.getByText(say);
-  while (row && !within(row).queryAllByRole("button", { name: "Delete message" }).length) row = row.parentElement;
-  return tap(within(row!).getAllByRole("button", { name: "Delete message" })[0]!);
+  while (row && !within(row).queryAllByRole("button", { name: "Delete exchange" }).length) row = row.parentElement;
+  return tap(within(row!).getAllByRole("button", { name: "Delete exchange" })[0]!);
 };
 /** Closes the app: nothing this page kept in memory survives. */
 async function reload(view: ReturnType<typeof render>) {
@@ -874,7 +874,7 @@ describe("a task One may finish by itself", { timeout: 20000 }, () => {
     await ask("I finished the agenda", SAY);
     await ask("what is the weather", "It is sunny.");
     load.mockResolvedValue(oneMatch);
-    fireEvent.click(screen.getAllByRole("button", { name: "Delete message" }).at(-1)!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete exchange" }).at(-1)!);
     await waitFor(() => {
       expect(screen.queryByText("It is sunny.")).toBeNull();
       expect(screen.queryByText("what is the weather")).toBeNull();
