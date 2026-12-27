@@ -1226,10 +1226,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         setInbox(current => {
           const next = {
             ownerId: userId,
-            items: preserveSnapshot && current?.ownerId === userId && current.nextCursor !== null
+            items: preserveSnapshot && current?.ownerId === userId
               ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
               : inbox.items,
-            nextCursor: preserveSnapshot && current?.ownerId === userId && current.nextCursor !== null ? current.nextCursor : inbox.nextCursor ?? null,
+            nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
           };
           if (inboxCacheSession.current) {
             DirectMessagesResourceService.writeInbox(userId, inboxCacheSession.current, {
