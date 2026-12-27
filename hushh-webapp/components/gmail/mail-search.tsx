@@ -26,12 +26,16 @@ const QUICK: readonly { label: string; filter: MailFilters }[] = [
   { label: "From me", filter: { from: ME } }, { label: "Unread", filter: { unread: true } },
 ];
 
-/** The newest conversations for what is typed, once typing pauses. An answer to earlier letters is dropped. */
-function useFound(boxes: readonly FollowupMailbox[], asked: string): Found | null {
+/**
+ * The newest conversations for what is typed, once typing pauses. An answer to earlier letters is dropped,
+ * and so is one from other mailboxes than those chosen now.
+ */
+function useFound(boxes: readonly FollowupMailbox[], input: { query: string; filters: MailFilters } | null): Found | null {
   const [found, setFound] = useState<Found | null>(null);
+  const asked = input ? JSON.stringify({ input, boxes: boxes.map((box) => JSON.stringify([box.account, box.connection])).sort() }) : "";
   useEffect(() => {
     if (!asked) return;
-    const input = JSON.parse(asked) as { query: string; filters: MailFilters };
+    const { input } = JSON.parse(asked) as { input: { query: string; filters: MailFilters } };
     const controller = new AbortController();
     const { signal } = controller;
     const timer = window.setTimeout(() => {
@@ -72,7 +76,8 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   const phone = useIsMobile();
   const [text, setText] = useState(() => (search ? searchLabel(search) : ""));
   const [filters, setFilters] = useState<MailFilters>(search?.filters ?? {});
-  const [active, setActive] = useState(-1);
+  /** The highlighted option by its id, so one that arrives above it never takes its place. */
+  const [active, setActive] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLButtonElement>(null);
   const prefix = useId();
@@ -84,7 +89,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
     setFollowed(search);
     setText(shown);
     setFilters(search?.filters ?? {});
-    setActive(-1);
+    setActive(null);
   }
   useEffect(() => { if (opened && !phone) input.current?.focus({ preventScroll: true }); }, [opened, phone]);
 
@@ -95,14 +100,14 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   const matched = opened && !typed.person ? people.rows(text) : [];
   const query = mailSearchQuery(typed, matched);
   const asking = Boolean(query) || isFiltered(filters);
-  const found = useFound(boxes, opened && asking ? JSON.stringify({ query, filters }) : "");
+  const found = useFound(boxes, opened && asking ? { query, filters } : null);
 
   /** Closed without a search, so the box says what is on screen again. */
-  const close = () => { onOpenChange(false); setText(shown); setFilters(search?.filters ?? {}); setActive(-1); };
+  const close = () => { onOpenChange(false); setText(shown); setFilters(search?.filters ?? {}); setActive(null); };
   const finish = (next: () => void) => {
     // On a phone the closed box shows no words, so none may wait in it.
     if (phone) close();
-    else { setActive(-1); onOpenChange(false); }
+    else { setActive(null); onOpenChange(false); }
     if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     next();
   };
@@ -136,7 +141,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
       content: <><Search aria-hidden="true" /><span className={styles.main}><b>{text.trim() ? `All results for “${text.trim()}”` : "All matching emails"}</b></span></>,
     },
   ];
-  const chosen = options[active];
+  const chosen = options.find((option) => option.id === active);
   const optionId = (option: Option) => `${prefix}option-${options.indexOf(option)}`;
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -146,7 +151,8 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
       if (!opened) { onOpenChange(true); return; }
       const step = event.key === "ArrowDown" ? 1 : -1;
       // One place before the first option is the text itself.
-      setActive((at) => (at + 1 + step + options.length + 1) % (options.length + 1) - 1);
+      const at = chosen ? options.indexOf(chosen) : -1;
+      setActive(options[(at + 1 + step + options.length + 1) % (options.length + 1) - 1]?.id ?? null);
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (chosen) chosen.run();
@@ -186,11 +192,11 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         autoComplete="off" autoCorrect="off" spellCheck={false} maxLength={200} value={text}
         onFocus={() => { if (!opened) onOpenChange(true); }}
         onClick={() => { if (!opened) onOpenChange(true); }}
-        onChange={(event) => { setText(event.target.value); setActive(-1); if (!opened) onOpenChange(true); }}
+        onChange={(event) => { setText(event.target.value); setActive(null); if (!opened) onOpenChange(true); }}
         onKeyDown={onKeyDown} />
       {text || search ? (
         <button type="button" aria-label="Clear search" onMouseDown={(event) => event.preventDefault()}
-          onClick={() => { setText(""); setFilters({}); setActive(-1); if (search && !phone) { onOpenChange(false); onClear(); } else input.current?.focus({ preventScroll: true }); }}>
+          onClick={() => { setText(""); setFilters({}); setActive(null); if (search && !phone) { onOpenChange(false); onClear(); } else input.current?.focus({ preventScroll: true }); }}>
           <X aria-hidden="true" />
         </button>
       ) : null}
@@ -204,7 +210,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
           const on = key === "from" ? filters.from?.address === ME.address : filters[key] === value;
           return (
             <button key={label} type="button" aria-pressed={on} onMouseDown={(event) => event.preventDefault()}
-              onClick={() => { setFilters(on ? { ...filters, [key]: undefined } : { ...filters, ...filter }); setActive(-1); }}>{label}</button>
+              onClick={() => { setFilters(on ? { ...filters, [key]: undefined } : { ...filters, ...filter }); setActive(null); }}>{label}</button>
           );
         })}
       </div>
@@ -248,7 +254,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   }
   return (
     <div className={styles.search} onBlur={(event) => {
-      if (opened && !event.currentTarget.contains(event.relatedTarget)) { onOpenChange(false); setActive(-1); }
+      if (opened && !event.currentTarget.contains(event.relatedTarget)) { onOpenChange(false); setActive(null); }
     }}>
       {box}
       {opened ? <div className={styles.panel}>{suggestions}</div> : null}
