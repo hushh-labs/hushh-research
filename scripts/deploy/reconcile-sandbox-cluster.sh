@@ -1045,6 +1045,22 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --quiet
 fi
 
+# After a --no-traffic staged deploy, Cloud Run pins traffic to prior revisions until routed explicitly.
+PROMOTED_EDGE_REVISION="$(gcloud run services describe "${EDGE_SERVICE}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --format='value(status.latestReadyRevisionName)')"
+if [[ -z "${PROMOTED_EDGE_REVISION}" ]]; then
+  echo "Sandbox cluster reconcile (${DEPLOY_ENV}): failed to resolve promoted ${EDGE_SERVICE} revision." >&2
+  exit 1
+fi
+echo "Routing 100% traffic on ${EDGE_SERVICE} to promoted revision ${PROMOTED_EDGE_REVISION}..."
+gcloud run services update-traffic "${EDGE_SERVICE}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --to-revisions="${PROMOTED_EDGE_REVISION}=100" \
+  --quiet
+
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   echo "Verifying live production ${EDGE_SERVICE} routing invariant..."
   python3 scripts/deploy/dark_sandbox_route.py --live --image "${EDGE_IMAGE_REF}" >/dev/null

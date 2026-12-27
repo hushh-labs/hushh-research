@@ -270,10 +270,16 @@ def assert_backend_source_rollback(
     commands = directory / "commands"
     sha = "a" * 40 if sha_valid else "unverified"
     (directory / "gcloud").write_text(
-        "#!/usr/bin/env python3\nimport os,sys\n"
+        "#!/usr/bin/env python3\nimport json,os,sys\n"
         "a=sys.argv[1:]\n"
         "with open(os.environ['CALLS'],'a') as f: f.write(' '.join(a)+'\\n')\n"
-        "if a[:3]==['run','revisions','describe']: print(os.environ['SOURCE_SHA'])\n"
+        "if a[:3]==['run','revisions','describe']:\n"
+        "  if '--format=json' in a:\n"
+        "    print(json.dumps({'metadata':{'labels':{'deploy-sha':os.environ['SOURCE_SHA']}},'spec':{'containers':[{'env':[{'name':'HUSHH_TRAFFIC_POSTURE','value':'live'}]}]}}))\n"
+        "  else:\n"
+        "    print(os.environ['SOURCE_SHA'])\n"
+        "elif a[:3]==['run','services','describe']:\n"
+        "  print(json.dumps({'status':{'traffic':[{'revisionName':'prior','percent':100}]}}))\n"
         "elif a[:3]!=['run','services','update-traffic']: raise SystemExit(99)\n"
     )
     (directory / "git").write_text(
@@ -337,6 +343,7 @@ def backend_rollback_authority_fixture(
     programs = {
         "python3": (
             '#!/bin/sh\ncase "$1" in\n'
+            ' -) exec "' + sys.executable + '" "$@";;\n'
             " */resolve_protected_document_release.py) guard=reader;;\n"
             " */activate_release.py) guard=provider; "
             '[ "$2" = --qualify-rollback-source ] && [ "$3" = "$SOURCE_SHA" ] || exit 98;;\n'
@@ -346,7 +353,12 @@ def backend_rollback_authority_fixture(
         ),
         "gcloud": (
             '#!/bin/sh\ncase "$1:$2:$3" in\n'
-            ' run:revisions:describe) printf "%s\\n" "$SOURCE_SHA";;\n'
+            " run:revisions:describe)\n"
+            '   case " $* " in\n'
+            '     *" --format=json "*) printf \'{"metadata":{"labels":{"deploy-sha":"%s"}},"spec":{"containers":[{"env":[{"name":"HUSHH_TRAFFIC_POSTURE","value":"live"}]}]}}\\n\' "$SOURCE_SHA";;\n'
+            '     *) printf "%s\\n" "$SOURCE_SHA";;\n'
+            "   esac;;\n"
+            ' run:services:describe) printf \'{"status":{"traffic":[{"revisionName":"prior","percent":100}]}}\\n\';;\n'
             ' run:services:update-traffic) printf "traffic\\n" >> "$CALLS";;\n'
             " *) exit 99;;\nesac\n"
         ),
