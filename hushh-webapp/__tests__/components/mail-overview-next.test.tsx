@@ -401,26 +401,18 @@ describe("Reminders", () => {
     expect(screen.getByTestId("add-reminder")).toBeVisible();
   });
 
-  it("shows five, ends like Recent updates does, and offers the rest from the heading or the footer", () => {
+  it("shows five and offers the rest once, from the heading", () => {
     const many = ["01", "02", "03", "04", "05", "06"].map((n) => suggestion(`rem_${n}`, `2026-12-${10 + Number(n)}`, { title: `Date ${n}` }));
     mount({}, briefOf({ reminders: many }));
     const section = within(screen.getByTestId("reminders-section"));
     // Show all closes the heading, where Clear all sits in Recent updates.
     expect(section.getAllByRole("button").slice(0, 2).map((button) => button.textContent)).toEqual(["Add reminder", "Show all 6"]);
-    expect(screen.getAllByTestId("reminder-row")).toHaveLength(5);
-    expect(screen.getByTestId("reminders-pager")).toHaveTextContent("Showing 5 of 6Show more");
-    fireEvent.click(screen.getByTestId("reminders-more"));
-    expect(screen.getAllByTestId("reminder-row")).toHaveLength(6);
-    fireEvent.click(screen.getByTestId("reminders-fewer"));
+    expect(section.queryByText(/^Showing|^Show more/)).toBeNull();
     expect(screen.getAllByTestId("reminder-row")).toHaveLength(5);
     fireEvent.click(section.getByRole("button", { name: "Show all 6" }));
     expect(screen.getAllByTestId("reminder-row")).toHaveLength(6);
-    expect(screen.getByTestId("reminders-pager")).toHaveTextContent("Showing 6 of 6");
-  });
-
-  it("has no footer when everything is on screen", () => {
-    mount({}, briefOf({ reminders }));
-    expect(screen.queryByTestId("reminders-pager")).toBeNull();
+    fireEvent.click(section.getByRole("button", { name: "Show fewer" }));
+    expect(screen.getAllByTestId("reminder-row")).toHaveLength(5);
   });
 
   it("sets the suggested time from the bell", async () => {

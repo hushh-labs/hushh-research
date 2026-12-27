@@ -13,7 +13,7 @@ import menuStyles from "./mail-brief-menu.module.css";
 import styles from "./mail-reminders.module.css";
 import { MailOriginTag } from "./mail-origin-tag";
 import { MAIL_NOTICE, dismissWithUndo } from "./mail-undo";
-import { LIST_FIRST, MailListFooter, MailListLine, useSpots } from "./mail-list";
+import { LIST_FIRST, MailListLine, useSpots } from "./mail-list";
 import rowStyles from "./mail-list.module.css";
 
 /** Loaded only when the owner asks for it: most visits never open Calendar from here. */
@@ -307,7 +307,6 @@ export function MailReminders({
               />
             ))}
           </ul>
-          <MailListFooter name="reminders" visible={visible.length} total={list.length} shown={list.length > LIST_FIRST ? shown : LIST_FIRST} onShow={show} />
           {reserved && list.length <= LIST_FIRST ? <p className={rowStyles.left}>{loading ? "Still looking for dates" : ended ? "No other dates found." : null}</p> : null}
         </div>
       ) : (
