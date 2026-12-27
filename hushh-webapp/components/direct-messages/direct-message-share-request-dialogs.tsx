@@ -300,7 +300,7 @@ export function DirectMessageAnswerRequestDialog({
                 minLength={8}
                 maxLength={500}
                 placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What is the best way to contact you?"}
-                aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
+                aria-describedby={trimmed.length < 8 && (trimmed.length > 0 || isVaultUnlocked) ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
               {trimmed.length === 0 && isVaultUnlocked ? (
