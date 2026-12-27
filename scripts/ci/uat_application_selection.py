@@ -67,6 +67,8 @@ PRE_MUTATION_STEPS = frozenset({
     'Require exact-SHA predecessor acceptance',
     'Resolve the exact accepted Dev backend image',
     'Start backend image build in parallel',
+    'Start Confidential Sandbox pod image build in parallel',
+    'Refuse an already failed pod image before lifecycle migration',
     'Resolve retained protected document maintenance',
     'Detect retired standalone Drive workers in UAT',
     'Enforce UAT database connection budget before deployment',

@@ -32,7 +32,7 @@ steps:
         fi
         docker buildx build \
           --cache-from="type=registry,ref=${release_repo}:buildcache" \
-          --cache-to="type=registry,ref=${release_repo}:buildcache,mode=max" \
+          --cache-to="type=registry,ref=${release_repo}:buildcache,mode=max,compression=zstd,compression-level=3" \
           "$${extra_tags[@]}" \
           --tag "${release_repo}:${_IMAGE_TAG}" \
           --build-arg "POD_IMAGE_TAG=${_IMAGE_TAG}" \

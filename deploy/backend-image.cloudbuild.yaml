@@ -31,7 +31,7 @@ steps:
         docker buildx build --platform linux/amd64 \
           --metadata-file /workspace/backend-image-metadata.json \
           --cache-from=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol:buildcache \
-          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol:buildcache,mode=max \
+          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol:buildcache,mode=max,compression=zstd,compression-level=3 \
           --tag gcr.io/$PROJECT_ID/consent-protocol:${_IMAGE_TAG} \
           --file consent-protocol/Dockerfile \
           --push \

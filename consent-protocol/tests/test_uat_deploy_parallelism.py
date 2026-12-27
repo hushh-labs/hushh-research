@@ -962,7 +962,7 @@ def test_backend_preparation_overlaps_but_join_refuses_failed_build(
 
 
 @pytest.mark.parametrize("first_cancel_fails", [False, True])
-def test_cleanup_stops_both_owned_builds_even_before_mutation(tmp_path, first_cancel_fails):
+def test_cleanup_stops_every_owned_build_even_before_mutation(tmp_path, first_cancel_fails):
     steps = yaml.safe_load(_read(".github/workflows/deploy-uat-implementation.yml"))["jobs"][
         "deploy"
     ]["steps"]
@@ -971,7 +971,7 @@ def test_cleanup_stops_both_owned_builds_even_before_mutation(tmp_path, first_ca
     )
     assert "begin-uat-mutation" not in cleanup["if"]
     body = cleanup["run"].replace("${{ env.GCP_PROJECT_ID }}", "hushh-pda-uat")
-    first, second = (f"{d * 8}-{d * 4}-4{d * 3}-8{d * 3}-{d * 12}" for d in "12")
+    first, second, third = (f"{d * 8}-{d * 4}-4{d * 3}-8{d * 3}-{d * 12}" for d in "123")
     calls = tmp_path / "calls"
     guard = r"""
     gcloud() {
@@ -989,6 +989,7 @@ def test_cleanup_stops_both_owned_builds_even_before_mutation(tmp_path, first_ca
             "CALLS": str(calls),
             "BACKEND_IMAGE_BUILD_ID": first,
             "FRONTEND_IMAGE_BUILD_ID": second,
+            "POD_IMAGE_BUILD_ID": third,
             "FIRST_CANCEL_FAILS": str(first_cancel_fails).lower(),
         },
         text=True,
@@ -999,7 +1000,8 @@ def test_cleanup_stops_both_owned_builds_even_before_mutation(tmp_path, first_ca
     cancelled = [
         line for line in calls.read_text().splitlines() if line.startswith("builds cancel")
     ]
-    assert len(cancelled) == 2 and first in cancelled[0] and second in cancelled[1]
+    assert len(cancelled) == 3
+    assert all(build in line for build, line in zip((first, second, third), cancelled, strict=True))
 
 
 @pytest.mark.parametrize("wrong_revision", [None, "backend", "frontend"])

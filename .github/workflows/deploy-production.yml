@@ -508,6 +508,7 @@ jobs:
             > "${RUNNER_TEMP}/release-tools/protected-document-reader-commit"
           cp scripts/ci/verify-predecessor-acceptance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/production_recovery_ci.py "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/await-prebuilt-image.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/release_acceptance_provenance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/uat_exact_ci.py scripts/ci/github_security_authority.py scripts/ci/verify-protected-pipeline-edits.py "${RUNNER_TEMP}/release-tools/"
           cp config/ci-governance.json "${RUNNER_TEMP}/release-tools/ci-governance.json"
@@ -640,7 +641,7 @@ jobs:
           mkdir -p deploy/phone deploy/sso
           cp "${RUNNER_TEMP}/release-tools/phone/"*.py deploy/phone/
           cp "${RUNNER_TEMP}/release-tools/sso/"* deploy/sso/
-          for tool in verify-predecessor-acceptance.py release_acceptance_provenance.py production_recovery_ci.py; do
+          for tool in verify-predecessor-acceptance.py release_acceptance_provenance.py production_recovery_ci.py await-prebuilt-image.sh; do
             cp "${RUNNER_TEMP}/release-tools/$tool" "scripts/ci/$tool"
           done
           cp "${RUNNER_TEMP}/release-tools/verify-cloudrun-revision-provenance.py" scripts/ci/
@@ -1516,6 +1517,38 @@ jobs:
           echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
           echo "prebuilt=true" >> "$GITHUB_OUTPUT"
 
+      # Build-only work beside the frontend image. The exact join stays inside the
+      # sandbox reconcile step, which keeps its own hold and runtime checks.
+      - name: Start Confidential Sandbox pod image build in parallel
+        id: start-pod-image-build
+        if: steps.scope.outputs.deploy_backend == 'true'
+        shell: bash
+        env:
+          PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+        run: |
+          set -euo pipefail
+          # Skip exactly the releases that never reconcile the sandbox cluster.
+          if [ ! -f consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py ]; then
+            echo "Confidential Sandbox runtime is absent on this SHA; no pod image to build."
+            exit 0
+          fi
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" != stage_dark ] && [ "$PROMOTE_DARK_TRAIN" != true ] \
+            && python3 -c "import json; from pathlib import Path; raise SystemExit(json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is not True)"; then
+            echo "Active dark-stage hold; the staged sandbox cluster is preserved."
+            exit 0
+          fi
+          pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          build_id="$(gcloud builds submit --async \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --config=deploy/pod-image.cloudbuild.yaml \
+            --format='value(id)' \
+            "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}")"
+          if [[ ! "${build_id}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            echo "Pod image build did not return a Cloud Build id." >&2
+            exit 1
+          fi
+          echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
+
       - name: Build and pin backend image before lifecycle migration
         id: build-backend-image
         if: steps.scope.outputs.deploy_backend == 'true'
@@ -1644,6 +1677,17 @@ jobs:
           bash scripts/ci/await-prebuilt-image.sh \
             --project "${{ env.GCP_PROJECT_ID }}" \
             --build-id "${FRONTEND_IMAGE_BUILD_ID}" --status-only
+
+      - name: Refuse an already failed pod image before lifecycle migration
+        if: steps.start-pod-image-build.outputs.build_id != ''
+        shell: bash
+        env:
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+            --project "${{ env.GCP_PROJECT_ID }}" \
+            --build-id "${POD_IMAGE_BUILD_ID}" --status-only
 
       - name: Revalidate recovery baseline before runtime mutation
         if: inputs.restoration_validation_run != ''
@@ -2119,6 +2163,7 @@ jobs:
           PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
           STAGE_DARK_WARM_REPLICAS: ${{ vars.HUSSH_STAGE_DARK_WARM_REPLICAS || '1' }}
           TARGET_SHA: ${{ github.event.inputs.sha }}
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
         run: |
           set -euo pipefail
           if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ]; then
@@ -2140,10 +2185,10 @@ jobs:
             exit 0
           fi
           pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
-          gcloud builds submit \
-            --project="${{ env.GCP_PROJECT_ID }}" \
-            --config=deploy/pod-image.cloudbuild.yaml \
-            "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
+          # Join this run's exact build. The build itself refuses an image without
+          # an immutable digest; a missing build id fails here, never a fallback.
+          bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+            --project "${{ env.GCP_PROJECT_ID }}" --build-id "$POD_IMAGE_BUILD_ID" --wait-only
           if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" \
               HUSSH_SANDBOX_WARM_REPLICAS="${STAGE_DARK_WARM_REPLICAS:-1}" SANDBOX_HUB_TAG=stage \
@@ -3675,6 +3720,26 @@ jobs:
               ;;
             *)
               echo "Frontend image build ${FRONTEND_IMAGE_BUILD_ID} is already ${status}; nothing to cancel."
+              ;;
+          esac
+
+      - name: Cancel an unused parallel pod image build
+        # Hygiene only, as above. A finished or joined build is left alone.
+        if: always() && steps.start-pod-image-build.outputs.build_id != '' && steps.reconcile-prod-sandbox-cluster.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          status="$(gcloud builds describe "${POD_IMAGE_BUILD_ID}" \
+            --project="${{ env.GCP_PROJECT_ID }}" --format='value(status)')"
+          case "${status}" in
+            QUEUED|PENDING|WORKING)
+              gcloud builds cancel "${POD_IMAGE_BUILD_ID}" --project="${{ env.GCP_PROJECT_ID }}"
+              ;;
+            *)
+              echo "Pod image build ${POD_IMAGE_BUILD_ID} is already ${status}; nothing to cancel."
               ;;
           esac
 
