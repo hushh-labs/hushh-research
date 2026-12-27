@@ -22,7 +22,7 @@ import type {
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import { cardBadge, cardNotes } from "@/lib/mail/mail-card-badge";
-import { askedLine, daysUntil, whyLines } from "@/lib/mail/mail-why-lines";
+import { askedLine, daysUntil, orderLine, whyLines } from "@/lib/mail/mail-why-lines";
 import { openIntent } from "@/lib/mail/open-intent";
 import { cardStamp, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import { mailStamp, withLocalDues } from "@/lib/mail/mail-time";
@@ -465,7 +465,7 @@ const countsUp = ({ scanProgress, coverage }: MailBrief) =>
   Boolean(scanProgress?.checked && (coverage.initialBootstrapCompleted !== true || coverage.extendingSince));
 
 /** One row of a list of conversations: an email One found, or a follow-up it tracks. */
-type ConversationRow = { id: string; pressing: boolean; node: ReactNode };
+type ConversationRow = { id: string; pressing: boolean; node: ReactNode; card?: AttentionItem };
 
 /** Rows that keep their place while mail is still being checked, then "Show all N". */
 function useConversationRows(rows: readonly ConversationRow[], limit: number, heading: RefObject<HTMLElement | null>, filling: { reserve: boolean; loading: boolean; away: boolean; grows?: boolean }) {
@@ -530,6 +530,10 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
   const { shown, reserved, waiting, tools } = useConversationRows(rows, OVERVIEW_ATTENTION_LIMIT, heading, { reserve, loading, away });
   const briefLoading = brief.status === "loading" && !brief.data;
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
+  // Every row in the order it is listed, then the ones behind "Show all".
+  const order = [...shown, ...rows.filter((row) => !shown.includes(row))];
+  const cards = order.flatMap(({ card }) => card ?? []);
+  const why = order[0]?.card ? orderLine(cards, cards.length < order.length, props.now ?? new Date()) : null;
   return (
     <section className={`${styles.section} ${styles.needs}`} aria-labelledby="brief-attention-title">
       <div className={styles.head}>
@@ -538,6 +542,8 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
         </h2>
         {tools}
       </div>
+      {/* Its line is kept while it has nothing true to say, so the cards do not move. */}
+      {!briefLoading && shown.length > 1 ? <p className={styles.order} data-testid="attention-order">{why}</p> : null}
       {briefLoading || (brief.data?.scanInProgress && !briefFailure && !rows.length) ? (
         <div className={styles.state} data-reserved={reserved || undefined} role="status" aria-label="Checking recent mail" data-testid="brief-checking">
           <p>{briefLoading && props.stage ? briefStageLine(props.stage) : `${props.agentName ?? "One"} is looking over your mail`}</p>
@@ -659,6 +665,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const soon = (date: string | null | undefined) => (daysUntil(date ?? "", now) ?? Infinity) <= SOON_DAYS;
   const cardRow = (item: AttentionItem): ConversationRow => ({
     id: cardKey(item),
+    card: item,
     pressing: item.priority?.level === "urgent" || soon(item.due?.date),
     node: (
       <AttentionCard
