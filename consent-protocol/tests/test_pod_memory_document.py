@@ -291,7 +291,7 @@ async def test_style_md_is_read_and_edited_like_every_core_file(monkeypatch):
     assert style["untrusted_content"] == "# style.md\n\n- Tone: Direct"
     # A document saved by an older app has no style page yet.
     older = await tools.read_core_file("style", _typed_turn(**{"hussh:pkm_context": DOCUMENT}))
-    assert older["status"] == "empty" and older["untrusted_content"] == ""
+    assert older["source"] == "default_template" and older["owner_written"] is False
 
     def declared(single):
         state = {**turn.state, STATE_SINGLE_MEMORY: single}

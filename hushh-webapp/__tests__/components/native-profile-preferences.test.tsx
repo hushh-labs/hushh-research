@@ -26,7 +26,7 @@ it("reflects rapid haptic changes, stays interactive and reports only current fa
   await SettingsService.resetSettings();
   const view = renderHook(() => useNativeProfilePreferences({
     enabled: true, retainDraft: false, userId: null, vaultKey: null, vaultOwnerToken: null,
-    onGemini: vi.fn(), onVoice: vi.fn(),
+    onGemini: vi.fn(), onVoice: vi.fn(), onCoreFiles: vi.fn(),
   }));
   const row = () => view.result.current.page.sections.flatMap(group => group.rows)
     .find(item => item.id === "preferences-haptics")!;
@@ -60,7 +60,7 @@ it.each(["rejected", "refused"])("does not retry registration when settings acce
   else state.open.mockRejectedValueOnce(new Error("bridge unavailable"));
   const view = renderHook(() => useNativeProfilePreferences({
     enabled: true, retainDraft: false, userId: null, vaultKey: null, vaultOwnerToken: null,
-    onGemini: vi.fn(), onVoice: vi.fn(),
+    onGemini: vi.fn(), onVoice: vi.fn(), onCoreFiles: vi.fn(),
   }));
   await act(async () => {
     await view.result.current.rows.get("preferences-notifications")!({
@@ -71,4 +71,23 @@ it.each(["rejected", "refused"])("does not retry registration when settings acce
   });
   expect(state.retry).not.toHaveBeenCalled();
   expect(state.error).toHaveBeenCalledWith("Couldn’t open notification settings.");
+});
+
+it("links once to the core files and offers no writing form without a suggestion", () => {
+  const onCoreFiles = vi.fn();
+  const view = renderHook(() => useNativeProfilePreferences({
+    enabled: true, retainDraft: false, userId: null, vaultKey: null, vaultOwnerToken: null,
+    onGemini: vi.fn(), onVoice: vi.fn(), onCoreFiles,
+  }));
+  const sections = view.result.current.page.sections;
+  expect(sections.map(section => section.title)).not.toContain("How One writes to you");
+  const rows = sections.flatMap(section => section.rows).map(row => row.id);
+  expect(rows.filter(id => id === "preferences-core-files")).toHaveLength(1);
+  expect(rows).not.toContain("preferences-style");
+  void view.result.current.rows.get("preferences-core-files")!({
+    action: "row", rowId: "preferences-core-files", family: "profile", documentId: "test",
+    ownerEpoch: "sample", ownerGeneration: 1, revision: 1, updateSequence: 1, privacyGeneration: 1,
+    sequence: 1, interactionGeneration: 1,
+  });
+  expect(onCoreFiles).toHaveBeenCalledOnce();
 });

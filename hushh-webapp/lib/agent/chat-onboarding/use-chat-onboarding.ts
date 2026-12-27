@@ -117,7 +117,6 @@ export function useChatOnboarding({ userId, vaultKey, vaultOwnerToken, isVaultUn
   }
   return {
     pending, choose, busy: Boolean(live?.busy), error: Boolean(live?.error),
-    capabilities: state?.setupCapabilityIds,
     // Keep only the bubble ID for Try again, scoped to this unlocked owner.
     isFirstReplyRetry(messageId?: string) {
       return Boolean(messageId && live && active(live) && displayName === DEFAULT_ONE_NAME &&

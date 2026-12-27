@@ -114,7 +114,6 @@
       "consent-protocol/hushh_mcp/services/hushh_tech_uat_database_attestation.py",
       "consent-protocol/pyproject.toml",
       "consent-protocol/db/private_agent_adoption.py",
-      "consent-protocol/db/mixed_writer_erasure_adoption.py",
       "consent-protocol/db/referral_prize_activation.py",
       "scripts/ops/validate_receipt_logo_template.py",
       "consent-protocol/db/hosted_custody_adoption.py",
@@ -129,7 +128,8 @@
       "config/release-version.json",
       ".agents/",
       "hushh-webapp/AGENTS.md",
-      "llms.txt"
+      "llms.txt",
+      "consent-protocol/db/mixed_writer_erasure_adoption.py"
     ],
     "require_code_owner_reviews": true,
     "restrict_writes_to_merge_users": false,
@@ -246,7 +246,6 @@
       "hushh-webapp/vitest.config.ts",
       ".agents/config.json",
       "consent-protocol/db/private_agent_adoption.py",
-      "consent-protocol/db/mixed_writer_erasure_adoption.py",
       "consent-protocol/db/referral_prize_activation.py",
       "scripts/ops/validate_receipt_logo_template.py",
       "consent-protocol/db/hosted_custody_adoption.py",
@@ -261,7 +260,8 @@
       "config/release-version.json",
       ".agents/",
       "hushh-webapp/AGENTS.md",
-      "llms.txt"
+      "llms.txt",
+      "consent-protocol/db/mixed_writer_erasure_adoption.py"
     ],
     "require_code_owner_reviews": true
   },

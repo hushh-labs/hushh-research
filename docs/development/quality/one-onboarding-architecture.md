@@ -384,27 +384,12 @@ See the note in
 
 ### Complete / Skip the One gate
 
-The master account gate is resolved on the **hub**
-[`components/onboarding/setup/one-setup-hub.tsx`](../../../hushh-webapp/components/onboarding/setup/one-setup-hub.tsx)
-via **Continue**, which opens an optional memory-import step after verified phone,
-placement, and AI access. The step offers a copyable prompt for another
-agent and a paste field. **Finish setup** with empty input and top-right **Skip**
-continue without submitting a draft. Back returns to the checklist and clears
-the unsubmitted draft. The existing required vault flow remains in place.
-
-A submitted import is handed to the same owner-scoped `ownerChatMemory` runtime
-as Chat after required setup saves succeed. Navigation does not await encrypted
-source registration, the LLM rewrite, or its commit. The runtime combines the
-latest `memory.md` with the new information in the background.
-It does not use proposal-card ingestion, append a separate document, or create
-a chat transcript entry. Raw drafts stay in process memory. Once submitted, the
-existing runtime retains encrypted pending work and idle retries after a failed
-rewrite or save; the last saved document remains active. Recreating the owner
-runtime resumes encrypted pending work. Until registration succeeds, the handoff
-is RAM-only and cannot survive reload or session end. Skip queues no import,
-including after a required setup save fails.
-Vault success and required setup saves acknowledge the root gate,
-prime the local completion latch, mirror it account-wide, and redirect. The shared top-bar Back action
+The master account gate is resolved at the protected chat entry
+[`components/onboarding/protected-chat-entry.tsx`](../../../hushh-webapp/components/onboarding/protected-chat-entry.tsx).
+Once the phone is verified and the vault is open, it checks hosting and AI
+access, saves the sensitive drafts, Finance and the onboarding buffer, then
+records root completion and primes the local completion latch. A missing AI key
+or a failed save keeps the gate open and offers a retry. Back navigation
 never acknowledges root setup. Static setup adapters at
 `app/one/setup/{gmail,location,email,finance,ria,connected-systems}` record
 only their own capability signal; none can write the master account gate.

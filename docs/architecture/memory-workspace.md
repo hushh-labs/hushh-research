@@ -237,8 +237,9 @@ taps **Save to memory**. Both writers use
 `PkmWriteCoordinator.saveMergedDomain` to merge current identity information and
 encrypt it on the device.
 
-`identity.communication_preferences` is the owner's standing style channel, edited in Profile >
-Preferences > "How One writes to you" (`preferred_name` up to 64 characters,
+`identity.communication_preferences` is the owner's standing style channel. Editing `style.md`
+in Files updates it, and Preferences links there. The "How One writes to you" form appears in
+Preferences only to review a change One suggested in chat (`preferred_name` up to 64 characters,
 `tone`, `length` and `language` enums, `avoid_em_dashes`, and an
 `owner_style_note` up to 280 characters, one paragraph). The memory packet no
 longer carries it: each chat turn sends it as a separate `communicationPreferences`

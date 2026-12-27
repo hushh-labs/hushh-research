@@ -75,7 +75,7 @@ describe("Agent One chat workspace wiring contract", () => {
   it("uses one accessible quick-prompt rail for both empty and post-setup states", () => {
     // The starter grid renders through the shared suggestion list; the rail's
     // accessibility and touch-target guarantees live there.
-    expect(source).toContain("getPostSetupCuratedPrompts([...ids])");
+    expect(source).toContain("useWelcomeStarters(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)");
     expect(source).toContain("<AgentWelcomePanel");
     const suggestions = readFileSync(join(process.cwd(), "components/agent/agent-welcome-panel.tsx"), "utf8");
     expect(suggestions).toContain("<AgentPromptSuggestions");

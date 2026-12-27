@@ -236,3 +236,34 @@ describe("MemoryPagesPanel", () => {
     expect(screen.queryByTestId("memory-page-health")).toBeNull();
   });
 });
+
+describe("core files a new owner has not written", () => {
+  it.each([
+    ["soul", "Purpose"], ["identity", "Owner Profile"], ["memory", "Commitments"], ["style", "Styling Core"],
+  ])("opens %s.md with starter text and says it is a starter", async (slug, heading) => {
+    memory.markdown = emptyMemoryV2();
+    panel();
+    const row = await screen.findByTestId(`wiki-core-doc-${slug}.md`);
+    expect(row).toHaveTextContent("Starter");
+    fireEvent.click(row);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("heading", { name: heading })).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/Default template/).length).toBeGreaterThan(0);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("saves what the owner adds and never the hints", async () => {
+    memory.markdown = emptyMemoryV2();
+    panel();
+    fireEvent.click(await screen.findByTestId("wiki-core-doc-memory.md"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Edit" }));
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("memory.md content");
+    fireEvent.change(box, { target: { value: box.value.replace("## Preferences", "- Plays the cello\n\n## Preferences") } });
+    fireEvent.click(screen.getByRole("button", { name: "Save memory.md" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    const saved = readMemoryV2Page(memory.markdown, "memory")!.body;
+    expect(saved).toContain("- Plays the cello");
+    expect(saved).not.toMatch(/^_.*_$/m);
+    expect(readMemoryV2Page(memory.markdown, "soul")!.body).toBe(readMemoryV2Page(emptyMemoryV2(), "soul")!.body);
+  });
+});

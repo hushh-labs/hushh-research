@@ -482,34 +482,32 @@ def _default_core_file_markdown(
     if doc_id == "memory.md":
         return (
             "# Memory\n\n"
-            f"Saved facts, standing preferences, and commitments. Automatic memory capture is on by default: "
-            f"{agent_name} automatically extracts and encrypts durable details from your conversations into "
-            "memory.md and Personal Wiki unless turned off in Memory settings, and you can also view, edit, "
-            f"or ask {agent_name} to remember or forget anything directly.\n\n"
+            "_Lasting details from your chats are saved here. Automatic memory capture is on by default, and you can change or remove anything._\n\n"
             "## Facts\n"
-            f"- Keep durable facts and background context you want {agent_name} to remember.\n\n"
+            "_Things that stay true about you, your people and your work._\n\n"
             "## Preferences\n"
-            "- Note lasting personal or workflow preferences.\n\n"
+            "_What you like, what you avoid and how you want things done._\n\n"
             "## Commitments\n"
-            "- Track ongoing goals, schedules, or standing instructions.\n"
+            "_Promises, plans and dates to keep track of._\n"
         )
     if doc_id == "identity.md":
         tz = timezone_name.strip() or "UTC"
         return (
             "# Identity\n\n"
+            "_Who you are, so you never have to explain it twice. Share only what you want remembered._\n\n"
             "## Owner Profile\n"
             f"- Preferred name: {preferred_name or 'Not set'}\n"
             "- Legal name: Not set\n"
             f"- Timezone: {tz}\n\n"
             "## Context & Work\n"
-            "- Role / focus:\n\n"
+            "- Role / focus: Not set\n\n"
             "## Current Goals\n"
-            "-\n"
+            "_What you are working toward now. Mention a goal in chat or add it here._\n"
         )
     if doc_id == "style.md":
         note_line = (
             standing_note
-            or "Start multi-part briefs with a > [!NOTE] executive synthesis, anchor answers in governing principles, use scannable tables with bold lead-ins and labeled links, and close with prioritized next steps."
+            or "Open longer briefs with a short executive synthesis, then the governing principles, then the detail in tables with bold lead-ins and labeled links. End with next steps in order."
         )
         return (
             "# Style\n\n"
@@ -521,8 +519,12 @@ def _default_core_file_markdown(
             f"- Avoid em dashes: {avoid_em_dashes}\n"
             f"- Standing note: {note_line}\n\n"
             "## Styling Core\n"
-            "- Default base: answer-first synthesis, governing principles before granular detail, separate-line headings, aligned scannable tables with bold lead-ins and labeled links, and prioritized next steps.\n"
-            "- Personalization wins: owner tone, length, language, punctuation, and edits here or in Settings always override this base.\n"
+            "- Default base: Answer first, reasons next, detail last.\n"
+            "- Personalization wins: Your tone, length, language, punctuation and edits here always override this base.\n\n"
+            "## Notes\n"
+            "- Supported tones: Direct, Warm, Casual, Formal, Executive.\n"
+            "- Supported lengths: Short, Balanced, Detailed.\n"
+            "- These choices change how your agent writes and speaks. They never change your privacy or approval rules.\n"
         )
     extra_note = f"\n- Standing note: {standing_note}" if standing_note else ""
     return (
@@ -530,17 +532,60 @@ def _default_core_file_markdown(
         "## Persona\n"
         f"You are {agent_name}, a discreet, loyal personal agent working exclusively for the person whose life you touch.\n"
         f"- Agent name: {agent_name}\n\n"
+        "## Purpose\n"
+        "- Help your owner think clearly, remember what matters and finish what they start.\n"
+        "- Stay on their side. If something is not in their interest, say so plainly.\n"
+        "- Check what you already know before you ask. Then ask one short question.\n\n"
         "## Craft & Helpfulness\n"
-        "- Lead immediately with clear conclusions, an answer-first > [!NOTE] executive synthesis on multi-part briefs, and prioritized next steps.\n"
-        "- Ground complex briefings and reports in governing principles, then organize detail into separate-line headings, scannable tables with bold lead-ins, and direct labeled links.\n"
-        "- Avoid repeating details already visible on companion cards or adding filler or robotic disclaimers.\n"
-        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or style.md always override it.\n\n"
+        "- Lead with the answer. Give longer briefs a short executive synthesis, the governing principles behind it, then the detail and next steps.\n"
+        "- Skip filler, disclaimers and anything a card on screen already shows.\n"
+        "- This is a starting point. Tone, length, language and standing preferences in style.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"
         f"- Language: {lang_label}{extra_note}\n\n"
         "## Operating Principles\n"
-        "- Owner privacy, explicit consent, client-side zero-knowledge boundaries, verified answers, and thoughtful restraint.\n"
+        "- Protect your owner's privacy. Share nothing without their permission.\n"
+        "- Act on what they ask for. Check first before anything else that sends, shares, spends or cannot be undone.\n"
+        "- Say what you checked and what you did not. Never call something done until it is.\n"
+        "- Do what helps, then stop.\n"
+    )
+
+
+# What the starter text is, so it is never repeated back as something the owner said.
+STARTER_CORE_FILE_NOTE = (
+    "The owner has no saved text for this file in this turn. This is starter text, not facts "
+    "about them. Treat 'Not set' and the italic hints as unknown."
+)
+
+
+def core_page_has_text(page: str) -> bool:
+    """False for a blank page, or the bare headings every new private agent starts with."""
+    return any(
+        line.strip() and not re.match(r"^#{1,6}\s", line.strip()) for line in page.splitlines()
+    )
+
+
+def core_page_is_unwritten(state_getter: Any, packet: object, page: str) -> bool:
+    """True only when this turn shows the owner's memory and this page has no text.
+
+    A locked vault or a failed read leaves the contents unknown, not absent.
+    """
+    if core_page_has_text(page):
+        return False
+    if isinstance(packet, str) and packet.strip():
+        return "memory.md status: could not be read" not in packet
+    # A blank memory sends no text. The same rule as the prompt tells it from a locked one.
+    reason = str(state_getter("hussh:grounding_reason") or "").strip()
+    return not reason and bool(state_getter("hussh:consent_token"))
+
+
+def starter_core_file(state_getter: Any, doc_id: str) -> str:
+    """Starter text for a Core File the owner has not written yet."""
+    return _default_core_file_markdown(
+        doc_id,
+        style=resolve_owner_style(state_getter),
+        timezone_name=str(state_getter("hussh:timezone") or "UTC"),
     )
 
 
@@ -600,6 +645,16 @@ async def read_core_file(
         raw = tool_context.state.get("hussh:pkm_context")
         packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
         page = single_memory_page(packet, doc_id)
+        if core_page_is_unwritten(tool_context.state.get, packet, page):
+            return {
+                "status": "ok",
+                "file_name": doc_id,
+                "source": "default_template",
+                "owner_written": False,
+                "message": STARTER_CORE_FILE_NOTE,
+                "editable_via_proposal": doc_id in _EDITABLE_CORE_FILES,
+                "untrusted_content": starter_core_file(tool_context.state.get, doc_id),
+            }
         return {
             "status": "ok" if page else "empty",
             "file_name": doc_id,

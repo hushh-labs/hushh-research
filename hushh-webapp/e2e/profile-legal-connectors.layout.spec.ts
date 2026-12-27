@@ -384,6 +384,17 @@ for (const width of [320, 393, 1440]) for (const theme of ["light", "dark"] as c
     const system = geometry.options[1]!;
     expect(Math.abs((system.x + system.right) - (geometry.group.x + geometry.group.right)) / 2).toBeLessThanOrEqual(1);
     await preferences.screenshot({ path: test.info().outputPath("profile-appearance-alignment.png") });
+    // One link to the core files, the same height and edges as the Voice row.
+    const voice = (await preferences.getByRole("button", { name: /^Voice/ }).boundingBox())!;
+    const files = preferences.getByRole("button", { name: /^Style and core files/ });
+    await expect(files).toHaveCount(1);
+    const link = (await files.boundingBox())!;
+    expect(link.height).toBeGreaterThanOrEqual(44);
+    expect(Math.abs(link.height - voice.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(link.x - voice.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(link.width - voice.width)).toBeLessThanOrEqual(1);
+    await files.click();
+    await expect(page.locator("body")).toHaveAttribute("data-core-files-opened", "true");
     for (const label of ["Light", "Dark", "System"]) {
       const option = control.getByRole("radio", { name: label, exact: true });
       await expect(option.getByText(label, { exact: true })).toBeVisible();

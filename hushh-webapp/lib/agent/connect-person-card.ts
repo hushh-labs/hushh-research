@@ -6,6 +6,7 @@
  * The card holds a sealed `personRef`, never an account id, email or phone number.
  */
 
+import type { SavedOutcome } from "@/lib/agent/chat-card-ledger";
 import type { ConnectorContinuationWirePayload } from "@/lib/connections/connector-adapter-registry";
 
 export type ConnectCardPerson = {
@@ -51,6 +52,30 @@ function cardPerson(value: unknown): ConnectCardPerson | null {
   };
 }
 
+/** A standing grant cannot supply a missing recipient. Check names, never approval words. */
+export function namesConnectRecipients(text: string, slots: Record<string, unknown> | undefined): boolean {
+  const words = (value: string) => value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const turn = words(text);
+  const card = connectPersonCard("connect.send_request", slots);
+  const targets = card?.people.filter(person => person.relationship === "none");
+  if (!targets?.length) return false;
+
+  // Each person needs a complete, separate name in this turn. Shared words
+  // and overlapping names cannot authorize a second request.
+  const used = new Set<number>();
+  return targets.every(person => {
+    const name = words(person.name);
+    if (!name.length) return false;
+    const matches = turn.flatMap((_, start) =>
+      name.every((part, offset) => turn[start + offset] === part) ? [start] : []);
+    if (matches.length !== 1) return false;
+    const start = matches[0]!;
+    if (name.some((_, offset) => used.has(start + offset))) return false;
+    name.forEach((_, offset) => used.add(start + offset));
+    return true;
+  });
+}
+
 /** The card behind a `connect.send_request` review, or null for any other review. */
 export function connectPersonCard(
   actionId: string | null | undefined,
@@ -79,6 +104,7 @@ export type ConnectCardOutcome =
 export type PendingRequestAction = "accept" | "reject" | "cancel" | "connectOnly" | "dismiss";
 
 export type ConnectCardStatus =
+  | { kind: "recorded"; outcome: SavedOutcome }
   | { kind: "accepting" | "rejecting" | "cancelling" | "chooseSharing" }
   | { kind: "expired"; message: string }
   | { kind: "accepted" | "rejected" | "cancelled" }
@@ -162,10 +188,14 @@ export function connectCardProgress(
   const requestsSettled = people.every((person) => {
     if (person.relationship === "none") return true;
     const { kind } = connectCardStatus(statuses, card, person);
-    return kind === "expired" || kind === "accepted" || kind === "rejected" || kind === "cancelled";
+    return kind === "recorded" || kind === "declined" || kind === "expired" || kind === "accepted" || kind === "rejected" || kind === "cancelled";
+  });
+  const declined = open.filter(person => {
+    const status = connectCardStatus(statuses, card, person);
+    return status.kind === "declined" || (status.kind === "recorded" && status.outcome === "declined");
   });
   return {
-    unanswered, sending, sent: by("sent"), declined: by("declined"), sendsSettled,
+    unanswered, sending, sent: by("sent"), declined, sendsSettled,
     settled: people.length > 0 && sendsSettled && requestsSettled,
   };
 }
@@ -185,11 +215,15 @@ export async function sendConnectCardRequest(
   if (!input.idToken || !input.conversationId) return { kind: "failed", message: unavailable, final: false };
   try {
     const { ConnectionsService } = await import("@/lib/services/connections-service");
-    await ConnectionsService.sendRequest({
+    const request = await ConnectionsService.sendRequest({
       idToken: input.idToken,
       personRef: person.personRef,
       conversationId: input.conversationId,
     });
+    if ((request?.status && request.status !== "pending") ||
+        typeof request?.id !== "string" || !request.id.trim()) {
+      return { kind: "failed", message: unavailable, final: false };
+    }
     return { kind: "sent" };
   } catch (error) {
     if (isFinalConnectCardError(error)) {
@@ -210,8 +244,15 @@ export function connectCardContinuation(
   };
 }
 
-export function connectCardSentText(sent: readonly ConnectCardPerson[]): string {
+export function connectCardSentText(sent: readonly Pick<ConnectCardPerson, "name">[]): string {
   const names = sent.map((person) => person.name);
   const last = names.pop();
   return `Connection request sent to ${names.length ? `${names.join(", ")} and ${last}` : last}.`;
+}
+
+/** History displays its own receipts. A restored decision is never a new send. */
+export function restoreRecipient(
+  statuses: ConnectCardStatuses, card: ConnectCardId, person: ConnectCardPerson, outcome: SavedOutcome,
+): ConnectCardStatuses {
+  return { ...statuses, [statusKey(card, person)]: { kind: "recorded", outcome } };
 }

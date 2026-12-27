@@ -55,6 +55,7 @@ import {
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
   type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -109,7 +110,8 @@ import {
   connectCardProgress,
   connectCardStatus,
   connectPersonCard,
-  moveConnectCard,
+  namesConnectRecipients,
+  moveConnectCard, restoreRecipient,
   sendConnectCardRequest,
   NO_CONNECT_STATUSES,
   type CardOrigin,
@@ -132,7 +134,8 @@ import {
   type ChatActionCard,
   type SavedGoalsOffer,
 } from "@/lib/agent/chat-action-cards";
-import { isChatCardAnswered, markChatCardAnswered, onChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { ReviewOutcomes, reviewNames } from "@/components/agent/review-outcome";
+import { outcome, reviewRow, saveOutcome, isChatCardAnswered, markChatCardAnswered, onChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import {
   coreFileReplacement,
@@ -149,7 +152,7 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/o
 import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
-import { useComposerFieldSize } from "@/components/agent/composer-layout";
+import { useComposerExpansion, useComposerFieldSize } from "@/components/agent/composer-layout";
 import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
@@ -283,6 +286,7 @@ import {
   User,
   X,
   Zap,
+  AudioLines,
 } from "@/components/icons";
 import {
   ONE_CHAT_REPLY_MESSAGE_EVENT,
@@ -377,7 +381,6 @@ import {
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { loadPkmAgentLabContext } from "@/lib/profile/pkm-agent-lab-capture";
 import { AgentPkmContextStore } from "@/lib/agent/agent-pkm-context-store";
-import { ProfilePaneMicrophoneIcon } from "@/components/profile/profile-pane-icons";
 import { SecureCardAddForm } from "@/components/wallet/secure-card-add-form";
 import { SecureCardReveal } from "@/components/wallet/secure-card-reveal";
 import walletPresentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
@@ -445,7 +448,6 @@ import {
   useMilestoneMoment,
 } from "@/lib/agent/use-one-presence-moments";
 import { saveOneName } from "@/lib/agent/one-name-preference-writer";
-import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
   FIRST_CHAT_QUESTION,
@@ -460,11 +462,7 @@ import {
   personSelectionPrompt,
   type AgentStructuredExperience,
 } from "@/lib/agent/agui-structured-experiences";
-import {
-  getWelcomePromptSetIndex,
-  getPostSetupCuratedPrompts,
-  getWelcomePrompts,
-} from "@/lib/agent/agent-welcome-prompts";
+import { useWelcomeStarters } from "@/lib/agent/use-welcome-starters";
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -474,7 +472,7 @@ import {
   useAgentDockFrame,
   useAgentDockHost,
 } from "@/components/agent/agent-dock";
-import { useNativeDockPort, useNativeDockPorts } from "@/components/agent/native-dock-port";
+import { useNativeDockFrame, useNativeDockPort } from "@/components/agent/native-dock-port";
 import { NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
 import {
@@ -1981,7 +1979,7 @@ export function AgentChatWorkspace({
   const isCanonicalChatRoute = retainedCanonicalRoot || isCanonicalChatActive;
   const agentDockHost = useAgentDockHost();
   const agentDockFrame = useAgentDockFrame();
-  const nativeDockPorts = useNativeDockPorts();
+  const nativeDockPorts = useNativeDockFrame();
   const agentDockOccluder = useMemo(() => ({
     getBoundingClientRect: () => {
       const layout = nativeDockPorts?.owned ? nativeDockPorts.layout : null;
@@ -3092,6 +3090,8 @@ export function AgentChatWorkspace({
   const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppActions, setPendingAppActions] = useState<PendingAppCard[]>([]);
   const pendingAppActionsRef = useRef(pendingAppActions);
+  const reopenedRows = useRef(new Set<string>());
+  const visibleReviews = useRef<readonly PendingAppCard[]>([]);
   /** The only way the waiting cards change, so a tap or a typed word never reads an older list. */
   const updateAppCards = useCallback((change: (cards: PendingAppCard[]) => PendingAppCard[]) => {
     pendingAppActionsRef.current = change(pendingAppActionsRef.current);
@@ -3325,7 +3325,6 @@ export function AgentChatWorkspace({
   connectorCancelConnectRef.current = () => directiveConnect.cancel();
   const voiceState = useAgentVoiceState((state) => state.status);
   const [hasPortfolioData, setHasPortfolioData] = useState(false);
-  const [welcomePromptSetIndex, setWelcomePromptSetIndex] = useState(0);
   const [backgroundTaskState, setBackgroundTaskState] = useState(() =>
     AppBackgroundTaskService.getState(),
   );
@@ -3367,7 +3366,6 @@ export function AgentChatWorkspace({
   // The installed app never offers to download itself.
   const offerGetApp = !Capacitor.isNativePlatform();
   const historyLoadKeyRef = useRef<string | null>(null);
-  const welcomePromptSetInitializedRef = useRef(false);
   const historyRestoreEpochRef = useRef(0);
   const skipInitialHistoryLoadRef = useRef(false);
   const streamAbortControllerRef = useRef<AbortController | null>(null);
@@ -4696,18 +4694,19 @@ export function AgentChatWorkspace({
   const composerPlaceholder = "Ask One anything...";
   const editorVisible = !showVoiceBar && !isPuppySurface;
   useComposerFieldSize(composerTextareaRef, agentDockHost, editorVisible, input, composerPlaceholder);
-  useEffect(() => {
-    if (editorVisible && composerExpanded && !input.trim()) setComposerExpanded(false);
-  }, [composerExpanded, editorVisible, input, setComposerExpanded]);
+  useComposerExpansion(composerTextareaRef, agentDockHost, editorVisible, input, composerExpanded, setComposerExpanded,
+    Boolean(nativeDockPorts?.owned));
 
   useLayoutEffect(() => {
     const surface = composerSurfaceRef.current;
     if (!surface || !editorVisible || typeof ResizeObserver === "undefined") return;
     // Animate the painted frame, including the retained shell that clips its
     // contents. Layout is already final. No per-keystroke geometry reads.
-    const frame = surface.parentElement?.closest<HTMLElement>('[data-agent-dock-surface="text"]') ?? surface;
+    // Coming back to Chat, the shell still reads "voice" when this runs.
+    const frame = surface.parentElement?.closest<HTMLElement>("[data-agent-dock-surface]") ?? surface;
     let previous = 0;
     let motion: Animation | undefined;
+    let held: Animation[] = [];
     const observer = new ResizeObserver(([entry]) => {
       const next = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
       const before = previous;
@@ -4716,28 +4715,33 @@ export function AgentChatWorkspace({
           window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const from = motion?.playState === "running" ? frame.getBoundingClientRect().height : before;
       motion?.cancel();
+      held.forEach(animation => animation.cancel());
+      held = [];
       const spring = getComputedStyle(frame).getPropertyValue("--morphy-spring-default-ease").trim();
-      motion = frame.animate([
+      if (!spring) return;
+      const grow = frame.animate([
         { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${from / next})` },
         { transformOrigin: "center bottom", transform: "translateZ(0) scaleY(1)" },
-      ], { duration: 200, easing: spring || "cubic-bezier(0.2, 0, 0, 1)" });
+      ], { duration: 200, easing: spring });
+      motion = grow;
+      // Only the frame stretches. The microphone and actions undo it, so they
+      // hold their shape and seat while the bar grows above them.
+      const undo = Array.from({ length: 21 }, (_, step) => {
+        // Never seek to the end: that would finish the animation being sampled.
+        if (step < 20) grow.currentTime = step * 10;
+        const progress = step < 20 ? grow.effect?.getComputedTiming().progress ?? 1 : 1;
+        const scale = from / next + (1 - from / next) * progress;
+        return { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${1 / scale})` };
+      });
+      held = Array.from(surface.querySelectorAll(".agent-chat-composer-actions"), controls =>
+        controls.animate(undo, { duration: 200 }));
+      // One start time keeps both halves on the same frame.
+      const started = document.timeline.currentTime;
+      [grow, ...held].forEach(animation => { animation.startTime = started; });
     });
     observer.observe(frame);
-    return () => { observer.disconnect(); motion?.cancel(); };
+    return () => { observer.disconnect(); motion?.cancel(); held.forEach(animation => animation.cancel()); };
   }, [agentDockHost, editorVisible]);
-
-  useEffect(() => {
-    if (!composerExpanded) return;
-    const frame = window.requestAnimationFrame(() => {
-      const textarea = composerTextareaRef.current;
-      if (!textarea) return;
-      textarea.focus();
-      // Keep typing where the person was: at the end of what they wrote.
-      const end = textarea.value.length;
-      textarea.setSelectionRange(end, end);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [composerExpanded]);
 
   useEffect(() => {
     return () => {
@@ -4805,33 +4809,12 @@ export function AgentChatWorkspace({
     return () => unsubscribe();
   }, [applicationOwnerId]);
 
-  // Subscribe to the existing owner cache without initiating connector discovery.
-  const onboardingGmail = useGmailConnectorStatus({ userId: applicationOwnerId, enabled: false });
+  const welcomePrompts = useWelcomeStarters(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch);
   const chatOnboarding = useChatOnboarding({
     userId: applicationOwnerId ?? undefined, vaultKey, vaultOwnerToken, isVaultUnlocked,
     displayName: oneDisplayName,
   });
-  const welcomePrompts = useMemo(() => {
-    if (welcomePromptSetIndex === 0) {
-      const ids = new Set(chatOnboarding.capabilities);
-      const gmail = onboardingGmail.status;
-      if (gmail) {
-        if (gmail.connected && !gmail.revoked && !gmail.needs_reauth) ids.add("gmail");
-        else ids.delete("gmail");
-      }
-      if (ids.size) return getPostSetupCuratedPrompts([...ids]);
-    }
-    const prompts = getWelcomePrompts(welcomePromptSetIndex);
-    return prompts.includes("Set a goal") ? prompts : [...prompts, "Set a goal"];
-  }, [chatOnboarding.capabilities, onboardingGmail.status, welcomePromptSetIndex]);
   const chatOnboardingPending = chatOnboarding.pending;
-
-  useEffect(() => {
-    if (welcomePromptSetInitializedRef.current) return;
-    welcomePromptSetInitializedRef.current = true;
-    // Start on Set 0 (Default First-Run Curiosity + Everyday Mix); subsequent New chat actions rotate sets.
-    setWelcomePromptSetIndex(0);
-  }, []);
 
   const restoreHistoryConversation = useCallback((targetId: string, mainId: string | null) => {
     const context = currentComposerContext.current;
@@ -5183,7 +5166,6 @@ export function AgentChatWorkspace({
     setQueuedPrompts([]);
     setEditingQueuedPromptId(null);
     setEditingQueuedPromptText("");
-    setWelcomePromptSetIndex((current) => getWelcomePromptSetIndex(current));
   }, [
     updateEmailDrafts,
     updateRunningAppCards,
@@ -5304,7 +5286,6 @@ export function AgentChatWorkspace({
   const locationReply = useRef<{ proposalId: string; handle: LocationConversationReply } | null>(null);
   // Information request cards register here, so a typed yes has one route to them.
   const standingAsksRef = useRef(new Set<string>());
-  const standingAskNoteRef = useRef<(personName: string) => void>(() => undefined);
   const askProposalsRef = useRef<AskProposalRegistry>({
     ownerId: null,
     get conversationId() { return conversationIdRef.current; },
@@ -5312,7 +5293,8 @@ export function AgentChatWorkspace({
     arrivedAtMs: new Map(),
     dismissed: new Set(),
     claimStanding: (messageId) => standingAsksRef.current.delete(messageId),
-    onStandingSend: (personName) => standingAskNoteRef.current(personName),
+    // AskProposalCard owns transient sending state. No second chat message.
+    onStandingSend: messageId => updateMessage(messageId, message => ({ ...message, autoAllowed: "info_requests" })),
   });
   askProposalsRef.current.ownerId = applicationOwnerId;
   const rememberLocationReply = useCallback((proposalId: string, handle: LocationConversationReply | null) => {
@@ -9385,6 +9367,9 @@ export function AgentChatWorkspace({
 
   /** The owner turned one card down. The other cards of that reply stay as they are. */
   const cancelAppActionCard = (pending: PendingAppCard) => {
+    if (!cardChatOnScreen(pending.origin)) return;
+    const id = pending.event.directiveId ?? pending.event.callId;
+    saveOutcome(pending.origin.ownerId, reviewRow(pending.origin.conversationId ?? "", id, 0), "declined");
     settleAppCard(pending.event);
     removeAppCard(pending);
     void pending.cancel?.().catch(() => undefined);
@@ -9422,12 +9407,13 @@ export function AgentChatWorkspace({
     setMessages(append);
   };
 
-  /** The owner is done with this app card. It leaves the chat too, so nothing can put it back. */
+  /** Strip executable slots while keeping a place for each recipient's outcome. */
   const settleAppCard = (event: AgentChatToolEvent) => {
     const id = event.directiveId ?? event.callId;
     markChatCardAnswered(applicationOwnerId, id);
     const settle = (current: AgentMessage[]) => current.some((item) => item.actionCards?.some((card) => card.id === id))
-      ? current.map((item) => ({ ...item, actionCards: withoutActionCard(item.actionCards, id) })) : current;
+      ? current.map(item => ({ ...item, actionCards: item.actionCards?.map((card): ChatActionCard =>
+          card.id === id ? { id, kind: "record", names: reviewNames(card) } : card) })) : current;
     const live = applicationOwnerId ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, snapshotVaultSessionEpoch()) : null;
     if (live && applicationOwnerId) applyActiveAgentTurnMessages<AgentMessage>(applicationOwnerId, live.turnToken, settle);
     messagesRef.current = settle(messagesRef.current);
@@ -9452,7 +9438,7 @@ export function AgentChatWorkspace({
   const pendingConnectCard = () => {
     for (const pending of pendingAppActionsRef.current) {
       const card = connectPersonCard(pending.event.actionId, pending.event.slots);
-      if (card) return { pending, card };
+      if (card) return { pending, card: pending.finishing ? { ...card, people: pending.finishing } : card };
     }
     return null;
   };
@@ -9469,10 +9455,15 @@ export function AgentChatWorkspace({
     removeAppCard(pending);
   };
 
-  const showConnectReceipt = (sent: ConnectCardPerson[], proposalId?: string) => {
+  const showConnectReceipt = (sent: ConnectCardPerson[], pending: PendingAppCard) => {
+    const proposalId = pending.event.callId;
     if (!sent.length) return;
+    const { event, origin } = pending;
+    const people = connectPersonCard(event.actionId, event.slots)?.people ?? [];
+    const rows = sent.map(person => reviewRow(origin.conversationId ?? "", event.directiveId ?? proposalId,
+      people.findIndex(choice => choice.personRef === person.personRef)));
     appendCardMessage({
-      id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
+      id: `receipt-${rows.join(":")}`,
       role: "assistant",
       text: connectCardSentText(sent),
       ...stampNow(),
@@ -9493,6 +9484,13 @@ export function AgentChatWorkspace({
     const previous = connectStatusesRef.current;
     const next = moveConnectCard(previous, id, people, status);
     if (next === connectStatusesRef.current) return false;
+    const { event, origin } = pending;
+    const cardId = event.directiveId ?? event.callId;
+    const original = connectPersonCard(event.actionId, event.slots);
+    original?.people.forEach((person, index) => {
+      if (connectCardStatus(previous, id, person) === connectCardStatus(next, id, person)) return;
+      saveOutcome(origin.ownerId, reviewRow(origin.conversationId ?? "", cardId, index), status.kind);
+    });
     connectStatusesRef.current = next;
     setConnectStatuses(next);
     settleConnectCard(id, previous);
@@ -9506,14 +9504,20 @@ export function AgentChatWorkspace({
     const { settled, sent, declined, sendsSettled } = connectCardProgress(connectStatusesRef.current, id, open.card.people);
     // A mixed card can keep pending decisions open after all sends finish.
     if (sendsSettled && !connectCardProgress(previous, id, open.card.people).sendsSettled) {
-      showConnectReceipt(sent, id.proposalId);
+      showConnectReceipt(sent, open.pending);
     }
     if (!settled) return;
     closeConnectCard(open.pending);
     // When the same message asked for more, the turn it started picks the task up instead.
     if (open.card.resume && !open.pending.finishing && taskTakenUpRef.current !== id.proposalId) {
       enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
-        connectorContinuation: connectCardContinuation(declined),
+        // A separate Review again may already have completed a dismissed row.
+        connectorContinuation: connectCardContinuation(declined.filter(person => {
+          const { origin, event } = open.pending;
+          const index = open.card.people.indexOf(person);
+          const row = reviewRow(origin.conversationId ?? "", event.directiveId ?? event.callId, index);
+          return outcome(origin.ownerId, row) === "declined";
+        })),
       });
     }
   };
@@ -9554,8 +9558,20 @@ export function AgentChatWorkspace({
       if (!isCurrent()) replyInChat(outcome.summary);
       return;
     }
-    answerConnectCard(pending, [person], { kind: outcome.status === "succeeded" ? done : "idle" });
-    replyInChat(outcome.summary);
+    if (outcome.status !== "succeeded") {
+      answerConnectCard(pending, [person], { kind: "idle" });
+      replyInChat(outcome.summary);
+      return;
+    }
+    const { event } = pending;
+    const people = connectPersonCard(event.actionId, event.slots)?.people ?? [];
+    const index = people.findIndex(row => row.personRef === person.personRef);
+    if (index < 0 || !answerConnectCard(pending, [person], { kind: done })) return;
+    const row = reviewRow(origin.conversationId ?? "", event.directiveId ?? event.callId, index);
+    appendCardMessage({ id: `receipt-${row}`, role: "assistant", text: outcome.summary,
+      ...stampNow(), status: "done", actionReceipt: "completed", actionArea: "connection",
+      renderAsPlainAssistantMessage: true });
+
   };
 
   const sendFromConnectCard = async (pending: PendingAppCard, person: ConnectCardPerson) => {
@@ -9563,8 +9579,8 @@ export function AgentChatWorkspace({
     const id = connectCardId(pending);
     if (!answerConnectCard(pending, [person], { kind: "sending" })) return;
     const idToken = await ApiService.getFirebaseIdToken().catch(() => null);
-    // The token is whoever is signed in now. It must never send another owner's request.
-    if (!sameSession(origin)) return;
+    // A switch or relock during token refresh retires the original choice.
+    if (!cardChatOnScreen(origin) || !isVaultUnlockGenerationCurrent(vaultUnlock)) return;
     let outcome = await sendConnectCardRequest(person, { idToken, conversationId: id.conversationId });
     if (outcome.kind === "sent") CacheSyncService.onConnectionCapabilityMutated(origin.ownerId);
     // Another chat, owner or session is on screen: neither the answer nor its reason is for it.
@@ -9584,7 +9600,7 @@ export function AgentChatWorkspace({
       });
     }
     // A newer card took this one's place. What was sent is still said.
-    if (outcome.kind === "sent" && !open) showConnectReceipt([person], id.proposalId);
+    if (outcome.kind === "sent" && !open) showConnectReceipt([person], pending);
     answerConnectCard(pending, [person], outcome);
   };
 
@@ -9599,7 +9615,7 @@ export function AgentChatWorkspace({
     const open = pendingConnectCard();
     if (!open) return;
     const { pending, card } = open;
-    if (pending.finishing || pending.event.alwaysAllowed !== true ||
+    if (pending.finishing || pending.event.trustedActivationRequired || pending.event.alwaysAllowed !== true ||
         card.resume || card.otherQuestion || checkedConnectCardRef.current === pending.event.callId) return;
     checkedConnectCardRef.current = pending.event.callId;
     void confirmAlwaysAllowed(applicationOwnerId, "connect.send_request").then((allowed) => {
@@ -9622,16 +9638,12 @@ export function AgentChatWorkspace({
     if (!open) return;
     const { pending, card } = open;
     const { sending, sent, sendsSettled } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
-    if (!sendsSettled) showConnectReceipt(sent, pending.event.callId);
+    if (!sendsSettled) showConnectReceipt(sent, pending);
     if (!sending.length) {
       closeConnectCard(pending);
       return;
     }
-    const kept = {
-      ...pending,
-      finishing: true,
-      event: { ...pending.event, slots: { ...pending.event.slots, people: sending } },
-    };
+    const kept = { ...pending, finishing: sending };
     updateAppCards((cards) => cards.map((item) => item === pending ? kept : item));
   };
 
@@ -9749,6 +9761,15 @@ export function AgentChatWorkspace({
     if (!ownerId || !conversation || specialistBusyRef.current || runningAppCardsRef.current.size) return null;
     const apps = pendingAppActionsRef.current;
     const [app] = apps;
+    const turn = turnCountRef.current;
+    const soleVisible = () => !document.hidden && !reopenedRows.current.size && !specialistBusyRef.current &&
+      !runningAppCardsRef.current.size && !pendingMcpReviewsRef.current.length &&
+      !pendingSpecialistDirectiveRef.current && !emailDraftsRef.current.length &&
+      pendingAppActionsRef.current.length === apps.length &&
+      (!app || (visibleReviews.current.includes(app) && cardChatOnScreen(app.origin) &&
+        !isChatCardAnswered(ownerId, app.event.directiveId ?? app.event.callId) &&
+        !openAsks().length && !liveLocationCard()));
+    if (!soleVisible()) return null;
     const connect = waitingConnectCard();
     const now = Date.now();
     const inWindow = (atMs: number | undefined) => shownBefore(atMs, typedAtMs, now, TYPED_APPROVAL_WINDOW_MS);
@@ -9764,12 +9785,13 @@ export function AgentChatWorkspace({
     if (others || apps.length + asks.length + Number(Boolean(review)) !== 1) return null;
 
     const stillHere = (actionId: string, slots: Record<string, unknown>, atMs: number, trustedActivationRequired = false) =>
+      soleVisible() && turnCountRef.current <= turn + 1 &&
       workspaceOwnerIdRef.current === ownerId && conversationIdRef.current === conversation &&
       isVaultUnlockGenerationCurrent(vaultUnlock) && Date.now() - atMs < TYPED_APPROVAL_WINDOW_MS &&
       approvalTier(actionId, slots) === "smart_approval" && typedYesAllowed(actionId, {
         trustedActivationRequired, requireTapConfirmation: readVoicePreferences(ownerId).requireTapConfirmation,
       }, slots);
-    const ready = (card: WaitingCard) => card.options.length > 0 && card.isCurrent() ? card : null;
+    const ready = (card: WaitingCard) => card.fresh && card.options.length > 0 && card.isCurrent() ? card : null;
 
     if (app && connect) {
       const people = connect.unanswered;
@@ -9778,7 +9800,8 @@ export function AgentChatWorkspace({
         cardId: app.event.callId, actionId: "connect.send_request", options: people.map((person) => person.name),
         canPickSome: true, fresh: app.turn === turnCountRef.current,
         isCurrent: () => isAppCardOpen(app) && !app.finishing &&
-          stillHere("connect.send_request", {}, app.stagedAtMs),
+          JSON.stringify(waitingConnectCard()?.unanswered) === JSON.stringify(people) &&
+          stillHere("connect.send_request", {}, app.stagedAtMs, app.event.trustedActivationRequired === true),
         answer: (approve, decline, more) => {
           if (more) taskTakenUpRef.current = connect.id.proposalId;
           sendAllFromConnectCard(connect.pending, approve.map((number) => people[number - 1]!));
@@ -9829,16 +9852,6 @@ export function AgentChatWorkspace({
       answer: (approve) => { live()?.handle("", undefined, approve.length ? "confirm" : "cancel"); },
     });
   };
-
-  standingAskNoteRef.current = (personName) => appendMessage({
-    id: `msg-${Date.now()}-auto-ask-${crypto.randomUUID()}`,
-    role: "assistant",
-    text: `Sending your request to ${personName}.`,
-    ...stampNow(),
-    status: "done",
-    renderAsPlainAssistantMessage: true,
-    autoAllowed: "info_requests",
-  });
 
   /**
    * A bare yes or no for a card that One does not read (see cardForWords). It points at a card
@@ -9891,11 +9904,15 @@ export function AgentChatWorkspace({
         Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload)))] : []),
       ...(connectCard ? [card(connectCard.id.proposalId,
         connectCard.unanswered.length > 1 ? `Send all ${connectCard.unanswered.length}` : "Send request", false)] : []),
-      ...appCards.map(({ event, stagedAtMs }) => card(event.callId, event.label || "Run",
-        typedYesAllowed(event.actionId ?? "", {
+      ...appCards.map(pending => {
+        const { event, stagedAtMs } = pending;
+        const visible = !document.hidden && !reopenedRows.current.size &&
+          pending.turn === turnCountRef.current && visibleReviews.current.includes(pending);
+        return card(event.callId, event.label || "Run", visible && typedYesAllowed(event.actionId ?? "", {
           trustedActivationRequired: event.trustedActivationRequired === true, requireTapConfirmation,
         }, event.slots) && approvalTier(event.actionId, event.slots) !== "smart_approval",
-        stagedAtMs + TYPED_APPROVAL_WINDOW_MS)),
+        stagedAtMs + TYPED_APPROVAL_WINDOW_MS);
+      }),
       ...emails.map((draft) => card(draft.key, "Send", false)),
       ...asks.map((ask) => card(ask.messageId, ask.label, false)),
     ];
@@ -10251,6 +10268,7 @@ export function AgentChatWorkspace({
     let accumulatedThinkingSummary = "";
     let latestServerMessageId: string | null = null;
     let nativeHasSurfaces = false;
+    let answerOnly = false;
     let admittedGoal: GoalChatProposal | undefined;
     let admittedGoalCardId: string | undefined;
     let hasPodScheduleReview = false;
@@ -11674,6 +11692,11 @@ export function AgentChatWorkspace({
           toolEvent.actionId,
           toolEvent.slots ?? {},
         );
+        // Older pods may repeat a standing send for a name from a previous turn.
+        if (toolEvent.actionId === "connect.send_request" && toolEvent.alwaysAllowed &&
+            (!plainWords || !namesConnectRecipients(text, toolEvent.slots))) {
+          toolEvent = { ...toolEvent, alwaysAllowed: undefined };
+        }
         const card: PendingAppCard = {
           turn: turnCountRef.current,
           stagedAtMs: Date.now(),
@@ -12314,7 +12337,7 @@ export function AgentChatWorkspace({
           if (message.status === "error") return message;
           return {
             ...message,
-            text: settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
+            text: answerOnly ? "" : settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
             textSettled: true,
             status: "done",
             isThinkingStreaming: false,
@@ -12557,7 +12580,7 @@ export function AgentChatWorkspace({
             // The runner closed its inbox. Keep earlier offers held until terminal settlement.
             if (output.settling) turnQueue?.stopAccepting();
             nativeHasSurfaces = output.surfaces.size > 0;
-            const outputText = output.settledText + output.partialText;
+            const outputText = answerOnly ? "" : output.settledText + output.partialText;
             const hasVisibleAnswer = Boolean(outputText.trim() || nativeHasSurfaces || output.locationChatProposal);
             if (hasVisibleAnswer) turnHasRenderedAnswer = true;
             responseOutputRef.current = Boolean(outputText || nativeHasSurfaces || output.locationChatProposal);
@@ -12729,7 +12752,15 @@ export function AgentChatWorkspace({
             const card = waitingCard;
             waitingCard = null;
             if (streamAbortController.signal.aborted || !isTurnSessionActive() || !reviewIsCurrent()) return;
-            if (!applyCardAnswer(card, answer)) replyInChat("That didn’t go through. If the card is still there, use its button.");
+            // Older pods also emit progress as text on answer-only turns.
+            answerOnly = card?.cardId === answer.cardId && !answer.more;
+            if (answerOnly) updateMessage(assistantMessageId, message => ({ ...message, text: "" }));
+            if (!applyCardAnswer(card, answer)) {
+              replyInChat("That didn’t go through. If the card is still there, use its button.");
+            } else if (answer.activity && answer.approve.length) {
+              setActiveToolCalls(items => [...items, { id: answer.cardId, label: "Working…",
+                icon: agentActivityIconForTool(answer.activity) }]);
+            }
           },
           onToolWaiting: (arrived) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
@@ -13118,7 +13149,7 @@ export function AgentChatWorkspace({
             upsertTurnStreamEvent(visibleEvent);
           },
           onToken: (delta) => {
-            if (streamAbortController.signal.aborted || turnStopped) return;
+            if (answerOnly || streamAbortController.signal.aborted || turnStopped) return;
             if (delta.trim().length > 0) turnHasRenderedAnswer = true;
             finalizationWatchdog.markTextStreaming();
             queueAssistantDelta(delta);
@@ -13451,7 +13482,7 @@ export function AgentChatWorkspace({
         if (message.status === "error") return message;
         return {
           ...message,
-          text:
+          text: answerOnly ? "" :
             goalReceipt ??
             settledChatText(
               message,
@@ -16367,6 +16398,7 @@ export function AgentChatWorkspace({
     : null;
   // One reply can open an email and prepare a message or a request, so they stand together.
   const shownAppCards = pendingReview === "app" || pendingReview === "email" ? appCardsToShow : [];
+  useLayoutEffect(() => { visibleReviews.current = shownAppCards; });
   const hasSpecificReply = Boolean(
     latestItems.some(({ experience }) => {
       switch (experience.type) {
@@ -18433,35 +18465,52 @@ export function AgentChatWorkspace({
   const micUnavailableVisual = voiceUnavailable || micDisabled;
   const micDescription = voiceUnavailableNotice ?? activeVoiceUnavailableReason ?? undefined;
   const micTitle = activeVoiceUnavailableReason ?? "Start voice mode";
+  // Keep the controls under the pointer until the click lands.
+  const keepComposerFocus = (event: ReactMouseEvent<HTMLElement>) => {
+    if (document.activeElement === composerTextareaRef.current) event.preventDefault();
+  };
+  const composerState = composerExpanded ? "expanded"
+    : composerHasDraft || activeDriveSearchSelection || replyTarget ? "draft" : "idle";
+  // An empty box offers voice first. Stop takes the accent while One works.
+  const micLeads = composerState === "idle" && !composerShowsStop && !micUnavailableVisual;
+  // The microphone keeps the seat it has in the bar on every other screen, so
+  // opening Chat or typing never moves it. Only its colour changes.
+  const composerMic = agentVoiceEnabled ? (
+    <div
+      className="agent-chat-composer-actions one-editor-mic flex shrink-0 items-center"
+      onMouseDown={keepComposerFocus}
+    >
+      <ShellActionSurface
+        type="button"
+        data-native-voice-control-id="one_voice_agent_chat_start"
+        data-testid="one-voice-agent-chat-start"
+        data-agent-composer-action="mic"
+        data-agent-composer-primary={micLeads || undefined}
+        data-voice-unavailable={micUnavailableVisual || undefined}
+        ripple={!micDisabled}
+        className={
+          micDisabled
+            ? "text-[color:var(--app-secondary-label)] opacity-60"
+            : voiceUnavailable
+              ? "text-[color:var(--app-secondary-label)] opacity-80"
+              : micLeads
+                ? "text-[color:var(--app-accent-fg)]"
+                : "text-[color:var(--ios-account-label)]"
+        }
+        aria-disabled={micDisabled || undefined}
+        onClick={() => {
+          void handleComposerVoiceAction();
+        }}
+        aria-label="Start voice mode"
+        aria-description={micDescription}
+        title={micTitle}
+      >
+        <AudioLines className="size-4" />
+      </ShellActionSurface>
+    </div>
+  ) : null;
   const composerActionRail = (
     <>
-      {agentVoiceEnabled ? (
-        <ShellActionSurface
-          type="button"
-          data-native-voice-control-id="one_voice_agent_chat_start"
-          data-testid="one-voice-agent-chat-start"
-          wrapperClassName="one-editor-mic"
-          data-agent-composer-action="mic"
-          data-voice-unavailable={micUnavailableVisual || undefined}
-          ripple={!micDisabled}
-          className={
-            micDisabled
-              ? "text-[color:var(--app-secondary-label)] opacity-60"
-              : voiceUnavailable
-                ? "text-[color:var(--app-secondary-label)] opacity-80"
-                : "text-[color:var(--ios-account-label)]"
-          }
-          aria-disabled={micDisabled || undefined}
-          onClick={() => {
-            void handleComposerVoiceAction();
-          }}
-          aria-label="Start voice mode"
-          aria-description={micDescription}
-          title={micTitle}
-        >
-          <ProfilePaneMicrophoneIcon size={20} />
-        </ShellActionSurface>
-      ) : null}
       {composerShowsStop ? (
         // While One works, an empty composer offers Stop in Send's place.
         // A draft uses the saved send behavior. Queue users can override it once.
@@ -18754,7 +18803,10 @@ export function AgentChatWorkspace({
       nativeActionReview(pending.event.actionId!, pending.event.slots ?? {})
       ? alwaysAllowCategory(pending.event.actionId) : null;
     return connect ? <ConnectPersonCard
-        people={connect.people}
+        people={pending.finishing ?? connect.people.filter(person => {
+          const { kind } = connectCardStatus(connectStatuses, connectCardId(pending), person);
+          return kind !== "declined" && kind !== "recorded";
+        })}
         statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pending), person)}
         onSend={(people) => sendAllFromConnectCard(pending, people)}
         onDecline={(people) => { answerConnectCard(pending, people, { kind: "declined" }); }}
@@ -18835,9 +18887,22 @@ export function AgentChatWorkspace({
         unreadable.add(id);
         continue;
       }
+      const original = connectPersonCard(event.actionId, event.slots);
+      if (original) {
+        const card = { conversationId, proposalId: event.callId };
+        let statuses = connectStatusesRef.current;
+        for (const [index, person] of original.people.entries()) {
+          const saved = outcome(origin.ownerId, reviewRow(conversationId, id, index));
+          if (!saved) continue;
+          statuses = restoreRecipient(statuses, card, person, saved);
+        }
+        connectStatusesRef.current = statuses;
+        setConnectStatuses(statuses);
+        if (connectCardProgress(statuses, card, original.people).settled) continue;
+      }
       restored.push({
-        turn: turnCountRef.current,
-        stagedAtMs: Date.now(),
+        turn: -1,
+        stagedAtMs: 0,
         oneOfSeveral: (latestVisibleMessage?.actionCards?.length ?? 0) > 1,
         anchorMessageId: restoredAppMessageId,
         event: { ...event, message: review.summary, alwaysAllowed: undefined, autoRun: undefined, requiresConfirmation: true },
@@ -19006,6 +19071,9 @@ export function AgentChatWorkspace({
     />;
   };
 
+  const liveReceipts = new Set(visibleMessages.flatMap(message =>
+    message.id.startsWith("receipt-row.") ? message.id.slice("receipt-".length).split(":") : []));
+
   /** One place for every card an answer holds, so none can be left out or drawn twice. */
   const renderActionCards = (message: AgentMessage) => {
     const lost = missingCard(message);
@@ -19020,6 +19088,22 @@ export function AgentChatWorkspace({
       resetKey={message.actionCards?.map(card => card.id).join(" ") ?? null}
       fallback={first && message.id === latestVisibleMessage?.id ? recovery(first) : undefined}
     >
+      {applicationOwnerId && conversationId && isVaultUnlocked && showsOwnCards(message) &&
+        !leavingExchange(conversationId, replyIds(message)) && message.actionCards?.map(card => {
+          if (actionCardGroup(card) !== "app") return null;
+          const owner = applicationOwnerId;
+          const thread = conversationId;
+          const origin = { ownerId: owner, conversationId: thread, unlockSession, chatEpoch: chatSessionRef.current.value };
+          return <ReviewOutcomes key={`${card.id}.${unlockSession}`} card={card} owner={owner} thread={thread}
+            opened={reopenedRows.current} receipts={liveReceipts}
+            current={() => cardChatOnScreen(origin) && isVaultUnlockGenerationCurrent(vaultUnlock) &&
+              !leavingExchange(thread, replyIds(message))}
+            onSent={(person, row) => appendCardMessage({ id: `receipt-${row}`, role: "assistant",
+              text: connectCardSentText([person]), ...stampNow(), status: "done",
+              actionReceipt: "completed", actionArea: "connection", renderAsPlainAssistantMessage: true })}
+            onPrepare={() => composerTextareaRef.current?.focus()}
+            onOpenConnect={() => router.push(ROUTES.CONNECT)} />;
+        })}
       {renderGoalCards(message)}
       {renderScheduleReview(message)}
       {lost ? recovery(lost) : null}
@@ -21762,17 +21846,18 @@ export function AgentChatWorkspace({
                         handleSelectLocalFiles(dropped, "device");
                       }
                     }}
-                    data-one-editor={composerHasDraft || composerExpanded || activeDriveSearchSelection || replyTarget ? "draft" : "idle"}
+                    data-one-editor={composerState}
                     className={cn(
                       "agent-chat-composer-surface relative flex min-w-0 overflow-hidden",
                       !isCanonicalChatRoute && "max-w-none bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
+                    {composerMic}
                     <div
                       role="group"
                       aria-label={composerDraftEmpty ? "Message composer, empty" : "Message composer, in use"}
                       data-composer-draft-empty={composerDraftEmpty}
-                      className="relative flex min-h-0 min-w-0 flex-1 items-center"
+                      className="one-editor-text relative flex min-h-0 min-w-0 flex-1 items-center"
                     >
                       <textarea
                         data-profile-composer="true"
@@ -21817,10 +21902,7 @@ export function AgentChatWorkspace({
                     </div>
                     <div
                       className="agent-chat-composer-actions flex shrink-0 items-center justify-end gap-1.5"
-                      onMouseDown={event => {
-                        // Keep the rail under the pointer until the click lands.
-                        if (document.activeElement === composerTextareaRef.current) event.preventDefault();
-                      }}
+                      onMouseDown={keepComposerFocus}
                     >
                       {!nativeDockPorts?.owned ? (
                         <AgentAttachmentLeadingControls
