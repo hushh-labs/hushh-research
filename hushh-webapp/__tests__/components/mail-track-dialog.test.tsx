@@ -62,6 +62,13 @@ describe("opening the picker", () => {
     expect(todos.trackMail).not.toHaveBeenCalled();
   });
 
+  it("has a Track button from the start that does nothing until an email is picked and read", async () => {
+    mount();
+    expect(screen.getByRole("button", { name: "Track" })).toBeDisabled();
+    fireEvent.click(await screen.findByRole("button", { name: /Proposal approved/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Track" })).toBeEnabled());
+  });
+
   it("shows a conversation's subject once and still tracks the exact email chosen from it", async () => {
     const mail = services();
     const at = (day: number) => `2026-12-${day}T15:00:00+00:00`;

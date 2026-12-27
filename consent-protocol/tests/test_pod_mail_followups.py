@@ -813,6 +813,54 @@ async def test_wrong_mailbox_cannot_settle_the_obligation():
     reader.read_threads.assert_not_called()
 
 
+@pytest.mark.parametrize("size", [None, 0, 100])
+async def test_a_step_on_an_attached_file_needs_a_file_on_the_email(monkeypatch, size):
+    quote = "Please review the attached plan."
+    message = row("mail:1", quote, "2026-11-26T11:00:00Z")
+    files = [{"filename": "plan.pdf", "size_bytes": size}]
+    message["attachment_details"] = files
+    promise = dict(
+        title="Review the plan",
+        reason="The plan needs your review.",
+        participant="Lab",
+        debtor="lab@example.test",
+        waiting_on="owner",
+        quote=quote,
+        fulfilment="Review the plan",
+        needs_attached_file=True,
+    )
+    gene = AsyncMock(return_value={"promise": promise})
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    reader = SimpleNamespace(
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        offered_thread_ids=lambda: ("cafe",),
+        require_current=AsyncMock(),
+    )
+
+    async def track():
+        return await mail.assess_mail(
+            "track",
+            mail.Track(account="c", connection="slot-c", source=SOURCE, expectation="anything"),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "c@example.test",
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+    if size == 0:
+        with pytest.raises(HTTPException) as refused:
+            await track()
+        assert refused.value.detail == {"code": "MAIL_ATTACHMENT_MISSING"}
+    else:
+        assert "needs_attached_file" not in await track()
+    asked = json.loads(gene.await_args.kwargs["prompt"])["attached_files"]
+    assert asked == ([] if size == 0 else ["plan.pdf"])
+
+
 async def test_professor_promise_preserves_source_due_day_and_no_time(monkeypatch):
     quote = "I will send the signed document on the 29th."
     message = row("mail:1", quote, "2026-11-26T11:00:00Z")
@@ -1641,8 +1689,11 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation,query,asked",
-    # Recent is the Inbox alone; a search covers all mail.
-    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+    # Recent is the Inbox without bulk and no-reply mail; a search covers all mail.
+    [
+        ("recent", {}, ("INBOX", mail._FROM_PEOPLE)),
+        ("search", {"query": "priya"}, (None, "priya")),
+    ],
 )
 async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
     monkeypatch, operation, query, asked
