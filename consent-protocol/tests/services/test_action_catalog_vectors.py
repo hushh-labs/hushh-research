@@ -272,6 +272,19 @@ def test_the_artifact_ships_with_the_source_tree():
     assert not any(line.strip().startswith("hushh_mcp/data") for line in ignored)
 
 
+def test_checked_in_action_catalog_vectors_cover_every_wired_passage():
+    """Fail CI if kai-action-gateway.vnext.json outgrows the checked-in vector artifact."""
+    assert acv.DEFAULT_VECTORS_PATH.is_file(), (
+        "Missing baked action catalog vectors. Re-bake via "
+        "`python -m scripts.ops.bake_action_catalog_vectors`."
+    )
+    assert bake_script.check(acv.DEFAULT_VECTORS_PATH) == 0, (
+        "Checked-in action-catalog-vectors.npz does not cover all wired passages in "
+        "contracts/kai/kai-action-gateway.vnext.json. Re-bake via "
+        "`python -m scripts.ops.bake_action_catalog_vectors`."
+    )
+
+
 # -- Hosted client ---------------------------------------------------------------
 
 
