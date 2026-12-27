@@ -2522,7 +2522,6 @@ export function KaiFlow({
         let chunkLineBuffer = "";
         let parsedPortfolio: ReviewPortfolioData | null = null;
         let terminalStreamFailureMessage: string | null = null;
-        let terminalStreamFailureDetails: string | undefined;
         const validStages = new Set<ImportStage>([
           "idle",
           "uploading",
@@ -3061,12 +3060,11 @@ export function KaiFlow({
                 break;
               }
               case "aborted": {
-                const message =
+                const baseMessage =
                   "Import was interrupted before completion. Please retry.";
+                const details = formatQualityGateDetails(payload.quality_gate);
+                const message = details ? `${baseMessage} (${details})` : baseMessage;
                 terminalStreamFailureMessage = message;
-                terminalStreamFailureDetails = formatQualityGateDetails(
-                  payload.quality_gate,
-                );
                 applyStreaming((prev) => ({
                   ...prev,
                   stage: "error",
@@ -3085,16 +3083,15 @@ export function KaiFlow({
                 break;
               }
               case "error": {
-                const message = sanitizeInvestorCopy(
+                const baseMessage = sanitizeInvestorCopy(
                   typeof payload.message === "string"
                     ? payload.message
                     : "Import could not be completed for this statement.",
                   "Import could not be completed for this statement.",
                 );
+                const details = formatQualityGateDetails(payload.quality_gate);
+                const message = details ? `${baseMessage} (${details})` : baseMessage;
                 terminalStreamFailureMessage = message;
-                terminalStreamFailureDetails = formatQualityGateDetails(
-                  payload.quality_gate,
-                );
                 applyStreaming((prev) => ({
                   ...prev,
                   stage: "error",
@@ -3137,12 +3134,6 @@ export function KaiFlow({
             );
           }
           setError(terminalStreamFailureMessage);
-          toast.error(
-            terminalStreamFailureMessage,
-            terminalStreamFailureDetails
-              ? { description: terminalStreamFailureDetails }
-              : undefined,
-          );
           setState("importing");
           return;
         }
@@ -3205,7 +3196,6 @@ export function KaiFlow({
               "Import stalled with no backend updates. Please retry this statement.";
             trackImportTerminalTelemetry("error");
             setError(stalledMessage);
-            toast.error(stalledMessage);
             setStreaming((prev) => ({
               ...prev,
               stage: "error",
@@ -3226,7 +3216,6 @@ export function KaiFlow({
               "Import was interrupted before completion. Please retry.";
             trackImportTerminalTelemetry("error");
             setError(interruptedMessage);
-            toast.error(interruptedMessage);
             setStreaming((prev) => ({
               ...prev,
               stage: "error",
@@ -3282,7 +3271,6 @@ export function KaiFlow({
           : "We could not import your portfolio. Please try again.";
         trackImportTerminalTelemetry("error");
         setError(safeError);
-        toast.error(safeError);
         applyStreaming((prev) => ({
           ...prev,
           stage: "error",
@@ -3539,6 +3527,11 @@ export function KaiFlow({
       CacheSyncService.onPortfolioUpserted(userId, portfolioData);
 
       saveCompletedNavRef.current = true;
+      // Transition out of "reviewing" synchronously before clearing parsedPortfolio
+      // so the fallback <ImportProgressView stage="validating" /> (95% progressbar)
+      // never flashes into the DOM or accessibility tree after Save.
+      setState("dashboard");
+      setStreaming(createInitialStreamingState());
       const clearArtifactsPromise = clearImportArtifacts(userId);
       setFlowData({
         hasFinancialData: true,
@@ -3563,18 +3556,12 @@ export function KaiFlow({
 
       if (mode === "import") {
         if (await finishFinanceSetupIfActive("statement")) {
-          // The setup route keeps this flow mounted; leave the review stage
-          // or the parsed portfolio we just cleared renders as a loader.
-          setState("dashboard");
           return;
         }
         setOnboardingFlowActiveCookie(false);
-        setState("dashboard");
         router.replace(ROUTES.KAI_DASHBOARD);
         return;
       }
-
-      setState("dashboard");
     },
     [
       finishFinanceSetupIfActive,

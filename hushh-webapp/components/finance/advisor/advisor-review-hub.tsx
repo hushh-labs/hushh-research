@@ -76,13 +76,33 @@ export function AdvisorReviewHub({
   const portfolioSignals = useMemo<AdvisorPortfolioSignals | undefined>(() => {
     if (!activePortfolioModel) return undefined;
     const behavior = inferPortfolioBehaviorPersona(activePortfolioModel);
-    const losingCount = activePortfolioModel.canonicalModel.positions.filter(
-      (p) => !p.isCashEquivalent && typeof p.gainLossPct === "number" && p.gainLossPct < -1,
-    ).length;
+    const totalValue = activePortfolioModel.hero.totalValue;
+    const nonCash = activePortfolioModel.canonicalModel.positions
+      .filter((p) => !p.isCashEquivalent && p.marketValue > 0)
+      .sort((a, b) => b.marketValue - a.marketValue);
+    const largest = nonCash[0] ?? null;
+    const losers = nonCash
+      .filter((p) => typeof p.gainLossPct === "number" && p.gainLossPct < -1)
+      .sort((a, b) => (a.gainLossPct ?? 0) - (b.gainLossPct ?? 0));
+    const topLoser = losers[0] ?? null;
+    const highGain = nonCash
+      .filter((p) => typeof p.gainLossPct === "number" && p.gainLossPct >= 150)
+      .sort((a, b) => (b.gainLossPct ?? 0) - (a.gainLossPct ?? 0))[0] ?? null;
+    const broadIndexSymbols = new Set(["SPY", "VOO", "IVV", "VTI", "QQQ", "QQQM", "DIA", "ITOT", "SCHB"]);
+    const overlappingEtfs = nonCash
+      .map((p) => p.displaySymbol.trim().toUpperCase())
+      .filter((sym) => broadIndexSymbols.has(sym));
     return {
       equityPct: behavior?.equityPct ?? null,
-      largestWeightPct: behavior?.largestPositionPct ?? null,
-      losingCount,
+      largestWeightPct:
+        largest && totalValue > 0 ? (largest.marketValue / totalValue) * 100 : behavior?.largestPositionPct ?? null,
+      largestSymbol: largest?.displaySymbol ?? null,
+      losingCount: losers.length,
+      topLoserSymbol: topLoser?.displaySymbol ?? null,
+      topLoserPct: topLoser?.gainLossPct ?? null,
+      highGainSymbol: highGain?.displaySymbol ?? null,
+      highGainPct: highGain?.gainLossPct ?? null,
+      overlappingEtfs: overlappingEtfs.length >= 2 ? overlappingEtfs : null,
     };
   }, [activePortfolioModel]);
   const [error, setError] = useState<string | null>(null);

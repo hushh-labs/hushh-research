@@ -76,7 +76,7 @@ function HistoryEntryRow({ entry, ...actions }: { entry: AnalysisHistoryRow } & 
   const companyName = resolveHistoryCompanyName(entry);
   const time = Date.parse(entry.timestamp);
   const date = Number.isFinite(time) ? new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Date unavailable";
-  const confidence = Number.isFinite(entry.confidence) ? `${Math.round(entry.confidence > 1 ? entry.confidence : entry.confidence * 100)}% confidence` : "Confidence unavailable";
+  const confidence = Number.isFinite(entry.confidence) ? `${Math.round(entry.confidence > 1 ? entry.confidence : entry.confidence * 100)}% confidence (research agreement)` : "Agreement unavailable";
   return <div className={styles.historyRow}>
     <button type="button" className={cn(styles.historyPrimary, "flex-row items-center gap-3")} onClick={() => actions.onOpen(entry)} aria-label={`Open ${entry.ticker} analysis`}>
       <SymbolAvatar symbol={entry.ticker} name={companyName || entry.ticker} size="md" loading="eager" />

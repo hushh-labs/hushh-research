@@ -1034,12 +1034,44 @@ export function DashboardMasterView({
     sourceHoldingRows,
   ]);
 
+  const syntheticReceivablesPosition = useMemo(() => {
+    if (isHoldingsEditing) return null;
+    const receivablesBucket = model.canonicalModel.allocation.find(
+      (bucket) => bucket.key === "receivables",
+    );
+    const receivablesAmount = receivablesBucket?.value ?? 0;
+    if (!Number.isFinite(receivablesAmount) || receivablesAmount <= 0) return null;
+    const syntheticReceivablesEntry: ManagedHolding = {
+      client_id: "synthetic-pending-receivables",
+      symbol: "RECEIVABLES",
+      name: "Pending Receivables & Accrued Dividends",
+      quantity: 1,
+      price: receivablesAmount,
+      market_value: receivablesAmount,
+      cost_basis: receivablesAmount,
+      unrealized_gain_loss: 0,
+      unrealized_gain_loss_pct: 0,
+      is_cash_equivalent: false,
+      asset_type: "Receivables",
+      sector: "Receivables",
+      currency: resolvePortfolioCurrency(displayedPortfolio),
+      pending_delete: false,
+    };
+    return groupHoldingPositions([syntheticReceivablesEntry])[0] ?? null;
+  }, [displayedPortfolio, isHoldingsEditing, model.canonicalModel.allocation]);
+
   const allocationFilteredHoldingRows = useMemo(() => {
     const positions = groupHoldingPositions(sourceHoldingRows).sort(
       compareHoldingsByMarketValueDesc,
     );
     if (!selectedAllocationName) {
-      return syntheticCashPosition ? [...positions, syntheticCashPosition] : positions;
+      const extras = [syntheticCashPosition, syntheticReceivablesPosition].filter(
+        (item): item is NonNullable<typeof item> => Boolean(item),
+      );
+      return extras.length > 0 ? [...positions, ...extras] : positions;
+    }
+    if (selectedAllocationName === "Receivables") {
+      return syntheticReceivablesPosition ? [syntheticReceivablesPosition] : [];
     }
     const selectedSymbols = new Set(
       model.canonicalModel.positions
@@ -1082,6 +1114,7 @@ export function DashboardMasterView({
     selectedAllocationName,
     sourceHoldingRows,
     syntheticCashPosition,
+    syntheticReceivablesPosition,
   ]);
 
   const mobileHoldingRows = useMemo(() => {
@@ -2213,26 +2246,21 @@ export function DashboardMasterView({
         separatorInset
         testId="portfolio-source-options"
       >
+        {plaidConfigured === true ? (
         <SettingsRow
           icon={Building2}
           iconTone="blue"
           title={
-            plaidConfigured === false
-              ? "Bank connection unavailable"
-              : isLinkingPlaid
-                ? "Opening Plaid connection"
-                : "Bank account (via Plaid)"
+            isLinkingPlaid
+              ? "Opening Plaid connection"
+              : "Bank account (via Plaid)"
           }
-          description={
-            plaidConfigured === false
-              ? "Use a statement instead"
-              : "Read-only account sync"
-          }
+          description="Read-only account sync"
           onClick={() =>
             void openPlaidLinkFlow()
           }
-          disabled={plaidConfigured === false || isLinkingPlaid}
-          chevron={!isLinkingPlaid && plaidConfigured !== false}
+          disabled={isLinkingPlaid}
+          chevron={!isLinkingPlaid}
           trailing={
             isLinkingPlaid ? (
               <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -2240,6 +2268,7 @@ export function DashboardMasterView({
           }
           testId="portfolio-source-connect-plaid"
         />
+        ) : null}
         <SettingsRow
           icon={FileUp}
           iconTone="accent"
@@ -2283,20 +2312,44 @@ export function DashboardMasterView({
       livePortfolioData,
     );
     const overviewSourceLabel = isFullyLive ? "Live" : "Portfolio";
+    const statementPricedTickers = isLiveRepriced
+      ? (livePortfolioData.holdings || [])
+          .filter((h) => !h.is_cash_equivalent && h.price_basis !== "live" && String(h.symbol || "").trim())
+          .map((h) => String(h.symbol || "").trim().toUpperCase())
+          .filter((sym, idx, arr) => arr.indexOf(sym) === idx)
+      : [];
+    const statementReportedTotal =
+      displayedPortfolio.account_summary?.ending_value ?? displayedPortfolio.total_value ?? null;
     const mixedLiveNote =
       isLiveRepriced && !livePortfolioValuation.isFullyLive && livePortfolioValuation.quotableCount > 0
         ? `Live prices for ${livePortfolioValuation.livePricedCount} of ${livePortfolioValuation.quotableCount} holdings`
         : "Live market prices";
+    const liveReconciliationSummary =
+      isLiveRepriced && statementReportedTotal && Math.abs(model.hero.totalValue - statementReportedTotal) >= 1 ? (
+        <details className="mt-1 inline-block text-xs text-muted-foreground" data-testid="portfolio-live-reconciliation">
+          <summary className="cursor-pointer font-medium text-foreground/80 hover:text-foreground">
+            Compare live vs statement ({formatSavedPortfolioMoney(statementReportedTotal, portfolioCurrency)})
+          </summary>
+          <p className="mt-1 leading-relaxed">
+            Statement total ({statementBalanceDate}):{" "}
+            <strong>{formatSavedPortfolioMoney(statementReportedTotal, portfolioCurrency)}</strong> · Current live estimate:{" "}
+            <strong>{formatSavedPortfolioMoney(model.hero.totalValue, portfolioCurrency)}</strong>
+            {statementPricedTickers.length > 0
+              ? `. Priced at statement value (${statementPricedTickers.length}): ${statementPricedTickers.slice(0, 8).join(", ")}${statementPricedTickers.length > 8 ? ` +${statementPricedTickers.length - 8} more` : ""}.`
+              : ". All holdings priced with live quotes."}
+          </p>
+        </details>
+      ) : null;
     const balanceDate = isPortfolioLiveQuotesSettling
       ? activeSource === "plaid"
         ? <>Updating live prices… · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
         : `Updating live prices… · ${statementBalanceDate}`
       : activeSource === "plaid"
         ? isLiveRepriced
-          ? <>{mixedLiveNote} · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
+          ? <><span className="block">{mixedLiveNote} · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></span>{liveReconciliationSummary}</>
           : <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
         : isLiveRepriced
-          ? `${mixedLiveNote} · ${statementBalanceDate}`
+          ? <><span className="block">{mixedLiveNote} · {statementBalanceDate}</span>{liveReconciliationSummary}</>
           : statementBalanceDate;
     return (
       <div className={cn(financeStyles.detail, "w-full min-w-0 max-w-full")}>
@@ -2346,9 +2399,13 @@ export function DashboardMasterView({
       <KaiWorkspaceHeader
         workspace="portfolio"
         title={detailTitle}
-        titleVisuallyHidden={section !== "performance"}
-        actions={<PortfolioReportAction presentation={presentation} model={model} source={sourceDisplayLabel} period={model.hero.statementPeriod || "Current portfolio snapshot"} sharingSource={section === "sources" ? undefined : { kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null }}
-          disabled={!hasShareablePortfolioData} busy={isSharingPortfolioPdf} onExport={() => void handleSharePortfolioPdf()} />}
+        titleVisuallyHidden={section !== "performance" && section !== "sources"}
+        actions={
+          section === "sources"
+            ? undefined
+            : <PortfolioReportAction presentation={presentation} model={model} source={sourceDisplayLabel} period={model.hero.statementPeriod || "Current portfolio snapshot"} sharingSource={{ kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null }}
+                disabled={!hasShareablePortfolioData} busy={isSharingPortfolioPdf} onExport={() => void handleSharePortfolioPdf()} />
+        }
         actionsInlineMobile
       />
       <AppPageContentRegion className="min-w-0 max-w-full space-y-4">

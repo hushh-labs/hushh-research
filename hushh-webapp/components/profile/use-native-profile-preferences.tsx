@@ -18,8 +18,8 @@ import { useExperimentalNativeInterface } from "./experimental-native-interface"
 
 /** A complete settings page projection. Existing theme, Settings and encrypted
  * writing-style writers remain the only operation owners. No native persistence. */
-export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, onVoice, onCoreFiles, ...credentials }: {
-  enabled: boolean; retainDraft: boolean; onGemini: () => void; onVoice: () => void; onCoreFiles: () => void;
+export function useNativeProfilePreferences({ enabled, retainDraft, onFinance, onGemini, onVoice, onCoreFiles, ...credentials }: {
+  enabled: boolean; retainDraft: boolean; onFinance?: () => void; onGemini: () => void; onVoice: () => void; onCoreFiles: () => void;
 } & Omit<CommunicationPreferencesProps, "onRequestUnlock" | "nativeScene">) {
   const { activeTheme, selectTheme } = useStableThemeSelection();
   const accent = useAccent();
@@ -86,6 +86,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
         chevron: openDeviceSettings },
     ] },
     { id: "preferences-agent", rows: [
+      ...(onFinance ? [{ id: "preferences-finance", label: "Finance & Investing", detail: "Risk comfort, time horizon, and advisor preferences.", enabled: true, symbol: "chart.pie", chevron: true }] : []),
       { id: "preferences-gemini", label: "AI connection", detail: "Cloud connection or your own key.", enabled: true, artworkId: "ai-connection", chevron: true },
       { id: "preferences-voice", label: "Voice", detail: "Voice and safety controls.", enabled: true, artworkId: "voice", chevron: true },
       { id: "preferences-core-files", label: "Style and core files", detail: "Purpose, writing and memory.", enabled: true, artworkId: "style-tone", chevron: true },
@@ -124,6 +125,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
       }
       return openNotificationSettings();
     }],
+    ...(onFinance ? [["preferences-finance", onFinance] as const] : []),
     ["preferences-gemini", onGemini], ["preferences-voice", onVoice], ["preferences-core-files", onCoreFiles], ["preferences-style", () => setStyleOpen(true)],
   ]);
   return { page, rows, formScene: enabled && styleOpen ? "writing-style" as const : null,
