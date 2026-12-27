@@ -11,7 +11,7 @@ import {
   hasStylePageV2, isMemoryV2CorePage, isMemoryV2Markdown, parseMemoryV2, readMemoryV2Page, repairMemoryV2, serializeMemoryV2, todayIso,
   type MemoryV2Page, type MemoryV2Revision,
 } from "@/lib/pkm/memory-v2";
-import { containsEveryWord, highlightWords, searchWords } from "@/lib/files/wiki/word-search";
+import { searchWords } from "@/lib/files/wiki/word-search";
 import { downloadFileBlob } from "@/lib/utils/native-download";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -43,22 +43,27 @@ export function memoryPagePreview(page: Pick<MemoryV2Page, "body">): string {
 export type MemorySearchLine = { number: number; text: string; ranges: Array<[number, number]> };
 export type MemorySearchResult = { page: MemoryV2Page; lines: MemorySearchLine[]; matches: number };
 
-/** Whole-word search: "car" finds "my car", never "career". Every word must be somewhere on the page. */
+/** All terms must occur on the page. Highlight offsets refer to the rendered NFC line. */
 export function searchMemoryPages(pages: readonly MemoryV2Page[], query: string): MemorySearchResult[] {
-  const words = searchWords(query);
-  if (!words.length) return [];
+  // searchWords returns only Unicode letters, numbers and combining marks.
+  const terms = searchWords(query).map((word) => new RegExp(word, "iu"));
+  if (!terms.length) return [];
   return pages.flatMap((page) => {
-    if (!containsEveryWord(`${memoryPageFilename(page)}\n${page.body}`, words)) return [];
-    const lines = page.body.split("\n").flatMap((raw, index) => {
+    const text = [memoryPageFilename(page), page.title, page.folder, page.body].join("\n").normalize("NFC");
+    if (!terms.every((term) => term.test(text))) return [];
+    const lines = page.body.normalize("NFC").split("\n").flatMap((line, index) => {
+      const hits = terms.flatMap((term) => Array.from(line.matchAll(new RegExp(term.source, "giu"))))
+        .sort((a, b) => a.index - b.index);
       const ranges: Array<[number, number]> = [];
-      let at = 0;
-      for (const { text, hit } of highlightWords(raw, words)) {
-        if (hit) ranges.push([at, at + text.length]);
-        at += text.length;
+      for (const hit of hits) {
+        const end = hit.index + hit[0].length;
+        const previous = ranges.at(-1);
+        if (previous && hit.index < previous[1]) previous[1] = Math.max(previous[1], end);
+        else ranges.push([hit.index, end]);
       }
-      return ranges.length ? [{ number: index + 1, text: raw.normalize("NFC"), ranges }] : [];
+      return ranges.length ? [{ number: index + 1, text: line, ranges }] : [];
     });
-    return [{ page, lines, matches: lines.reduce((total, line) => total + line.ranges.length, 0) }];
+    return [{ page, lines, matches: lines.reduce((total, line) => total + line.ranges.length, 0) || 1 }];
   });
 }
 

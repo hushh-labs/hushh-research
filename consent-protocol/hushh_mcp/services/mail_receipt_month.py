@@ -81,7 +81,7 @@ _PAYMENT_WORDS = re.compile(
     re.I,
 )
 _STATED_AMOUNT = re.compile(
-    r"[$€£₹¥]\s?\d|(?<![\d.,])(?!0)\d[\d.,]{0,20}\s?(?:€|£|(?:CODE)\b)|\b(?:CODE)\s\d".replace(
+    r"[$€£₹¥]\s?\d|\b(?:Rs\.?|RS[. ])\s?\d|(?<![\d.,])(?!0)\d[\d.,]{0,20}\s?(?:€|£|(?:CODE)\b)|\b(?:CODE)\s\d".replace(
         "CODE",
         "|".join(sorted(VALID_ISO4217_CODES)),  # "18:57 UTC" is not money.
     )

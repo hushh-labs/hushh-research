@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
-import { Archive, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
+import { Archive, ArchiveRestore, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { filterNames, filtersInAddress, isFiltered, mailListFilters, putFiltersInAddress, type MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -18,7 +20,7 @@ import { mailItemTaskId } from "@/lib/mail/mail-reminder-model";
 import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
+import { MAIL_PAGE_SIZE, undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import { MailPeople, mailSearchQuery, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -46,9 +48,12 @@ import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
 import { useMailListView } from "./mail-view-toggle";
 import styles from "./mail-inbox.module.css";
+import workspace from "./mail-workspace.module.css";
 
 /** How long a list may sit on screen before it is checked for newer mail. */
 const FRESH_MS = 2 * 60_000;
+/** Deleting this many at once asks first. Fewer are one Undo away. */
+const ASK_BEFORE_DELETING = 10;
 
 export type MailInboxProps = {
   /** Every mailbox listed here. More than one is All Mail: merged by date, each row naming its own. */
@@ -81,7 +86,7 @@ export type MailInboxProps = {
 
 const NO_TASKS: readonly TodoItem[] = [];
 const NO_FILTERS: MailFilters = {};
-const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft" };
+const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft", spam: "spam", trash: "trash" };
 
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
@@ -152,6 +157,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [view, setView] = useMailListView("hushh:mail-inbox-view");
   const [now, setNow] = useState(() => new Date());
   const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
+  const [deleting, setDeleting] = useState<readonly InboxItem[] | null>(null);
   const [opened, setOpened] = useState<InboxItem | null>(null);
   const [blocked, setBlocked] = useState<FollowupMailbox | null>(null);
   const [checking, setChecking] = useState(false);
@@ -180,12 +186,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   }, [receipts.state, notes.bills, recurring.state]);
   const drafts = useDraftCount(boxes, true, draftsChanged);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
-  const started = useRef(new Set<MailInboxList>());
   useEffect(() => {
     for (const each of new Set([inbox, own])) {
-      if (started.current.has(each) && each.snapshot().status !== "failed") continue;
-      started.current.add(each);
-      void each.load();
+      if (!each.started || each.snapshot().status === "failed") void each.load();
     }
   }, [inbox, own]);
   const drafted = useRef(draftsChanged);
@@ -193,16 +196,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (drafted.current === draftsChanged) return;
     drafted.current = draftsChanged;
     // The whole list, and the narrowed one when that is what is on screen.
-    if (section !== "drafts" && !started.current.has(listOf("drafts"))) listOf.forget("drafts");
+    if (section !== "drafts" && !listOf("drafts").started) listOf.forget("drafts");
     else for (const written of new Set([listOf("drafts"), ...(section === "drafts" ? [own] : [])])) {
-      if (started.current.has(written)) void written.reload();
+      if (written.started) void written.reload();
     }
     void results?.reload();
   }, [draftsChanged, listOf, own, results, section]);
-  useEffect(() => {
-    const lists = started.current;
-    return () => { listOf.stop(); lists.clear(); };
-  }, [listOf]);
+  useEffect(() => listOf.stop, [listOf]);
   useEffect(() => {
     if (!results) return;
     void results.load();
@@ -257,7 +257,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
     return Boolean(snooze && snooze.item.source === inboxSource(item) && snooze.until > now);
   };
-  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail") ?? []));
+  const starred = !search && section === "starred";
+  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || starred, kind === "trash", starred) ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
   const rows = visible(pages[page]);
   const before = pages.slice(0, page).reduce((sum, earlier) => sum + visible(earlier).length, 0);
@@ -300,11 +301,12 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     };
     const run = changes.run(action, items);
     void run.then((outcome) => report(action, outcome));
-    const said = quiet ? null : changeCopy(action, items.length);
+    // In Starred the row leaves with its star. Everywhere else the star itself shows what changed.
+    const said = quiet ? null : action === "unstar" && starred ? "Star removed" : changeCopy(action, items.length);
     if (said) toast(said, { id, action: { label: "Undo", onClick: () => {
-      void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action, outcome));
+      void changes.undo(action, items, run).then((outcome) => report(undoOf[action], outcome));
     } } });
-  }, [changes, list]);
+  }, [changes, list, starred]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
     if (!onSnooze) return;
@@ -430,6 +432,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   };
   // The place already open is a way out of a choice or a search. For another one, the place to come back to is the list's, not the email's or the results' on screen now.
   const goTo = (next: MailPlace) => {
+    // A star or a delete made in another list changes these, so they are read again each time they are opened.
+    if (next !== section && (next === "starred" || next === "spam" || next === "trash")) listOf.forget(next);
     if (next !== section) return onSection?.(next, { place: search ? 0 : opened ? place.current.top : undefined });
     if (!search && !opened && !chosen) return;
     if (search && own.snapshot().status === "failed") void own.load();
@@ -489,8 +493,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
-            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : kind === "trash" ? (
+              <button type="button" className={styles.link} onClick={() => { change("untrash", [openedNow]); close(); }}>Restore from Trash</button>
+            ) : null}
             onChange={(action) => {
+              if (kind === "trash" && action === "trash") return void toast("Already in Trash");
               change(action, [openedNow]);
               if (action !== "star" && action !== "unstar") close();
             }} />
@@ -511,7 +518,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           choosing={chosen ? <>
             <button type="button" className={styles.link} disabled={!pickable.length}
               onClick={() => setChosen(new Set(picked.length === pickable.length ? [] : pickable.map((item) => item.source)))}>
-              {picked.length === pickable.length && pickable.length ? "Clear all" : "Select all"}
+              {picked.length === pickable.length && pickable.length ? "Clear all" : `Select all ${pickable.length} on this page`}
             </button>
             <button type="button" className={styles.link} onClick={() => setChosen(null)}>Done</button>
           </> : null}>
@@ -523,7 +530,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
           </div>
         ) : null}
-        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
+        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
         <div className={styles.browse}>
         {allow}
         {state.unread.length ? (
@@ -578,16 +585,34 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         {chosen ? (
           <div role="group" aria-label="Selected emails" className={styles.selection}>
             <p role="status">{picked.length} selected</p>
-            {kind === "sent" ? null : <button type="button" disabled={!picked.length} onClick={() => act("archive", picked)}><Archive aria-hidden="true" />Archive</button>}
-            {kind === "sent" ? null : picked.length && picked.every((item) => !item.unread) ? (
+            {kind !== "mail" ? null : <button type="button" disabled={!picked.length} onClick={() => act("archive", picked)}><Archive aria-hidden="true" />Archive</button>}
+            {kind === "sent" || kind === "trash" ? null : picked.length && picked.every((item) => !item.unread) ? (
               <button type="button" onClick={() => act("mark_unread", picked)}><MailOpen aria-hidden="true" />Unread</button>
             ) : (
               <button type="button" disabled={!picked.length} onClick={() => act("mark_read", picked.filter((item) => item.unread))}><MailOpen aria-hidden="true" />Read</button>
             )}
-            <button type="button" disabled={!picked.length} onClick={() => act("trash", picked)}><Trash2 aria-hidden="true" />Delete</button>
+            {kind === "trash" ? (
+              <button type="button" disabled={!picked.length} onClick={() => act("untrash", picked)}><ArchiveRestore aria-hidden="true" />Restore</button>
+            ) : (
+              <button type="button" disabled={!picked.length} onClick={() => (picked.length < ASK_BEFORE_DELETING ? act("trash", picked) : setDeleting(picked))}><Trash2 aria-hidden="true" />Delete</button>
+            )}
           </div>
         ) : null}
       </section>
+      <AlertDialog open={deleting !== null} onOpenChange={(next) => { if (!next) setDeleting(null); }}>
+        <TaskAlertDialogContent taskSize="confirm" className={`${workspace.typography} ${workspace.portal}`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleting?.length} emails?</AlertDialogTitle>
+            <AlertDialogDescription>
+              They move to Trash in {[...new Set(deleting?.map((item) => item.box.address))].join(" and ")}. You can restore them from there.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
+            <AlertDialogAction size="flow" variant="destructive" onClick={() => { if (deleting) act("trash", deleting); }}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
       <MailSnoozeDialog item={snoozing} onClose={() => setSnoozing(null)} onPick={(item, until) => {
         setSnoozing(null);
         if (opened && !search) close();

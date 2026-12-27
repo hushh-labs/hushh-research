@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, type ComponentProps, type ReactNode } from "react";
+import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Receipt, RefreshCw, Search, Send } from "@/components/icons";
+import { ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Receipt, RefreshCw, Search, Send, ShieldAlert, Star, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { inboxMenu, mailTab, mailTabs, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
+import { inboxMenu, mailTab, tabsAt, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
 import brief from "./mail-brief.module.css";
 import { MailAddress, MenuSwitch, useMailboxMenu, type MailboxUnread } from "./mail-header";
@@ -15,20 +15,20 @@ import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
 import workspace from "./mail-workspace.module.css";
 
-const ICONS = { inbox: Inbox, receipts: Receipt, sent: Send, drafts: FileText } satisfies Record<MailSection, typeof Inbox>;
+const ICONS = { inbox: Inbox, starred: Star, receipts: Receipt, sent: Send, drafts: FileText, spam: ShieldAlert, trash: Trash2 } satisfies Record<MailSection, typeof Inbox>;
 const ROW = `${brief.accountRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 text-sm`;
 /** What a number beside a name counts, for someone who only hears it. */
 const COUNTED: Partial<Record<MailSection, string>> = { inbox: " unread" };
-const TABS = mailTabs.map((tab) => ({ ...tab, href: ROUTES.GMAIL }));
 
-/** Overview, Inbox and Follow-ups, in the top bar. */
+/** Overview, Inbox and Follow-ups, in the top bar. The Inbox tab names the list that is open under it. */
 export function MailTabs({ value, onChange }: { value: MailPlace; onChange?: (place: MailPlace) => void }) {
+  const tabs = useMemo(() => tabsAt(value).map((tab) => ({ ...tab, href: ROUTES.GMAIL })), [value]);
   return (
     <NativeMailReactOnly>
       <TopBarRouteExtension width="agent">
         <div className={workspace.navigation} data-top-chrome-collapse-consumer="">
           <TopShellTabs ariaLabel="Mail"
-            tabSet={{ id: "gmail-workspace", label: "Mail", queryParam: null, activeValue: mailTab(value), tabs: TABS }}
+            tabSet={{ id: "gmail-workspace", label: "Mail", queryParam: null, activeValue: mailTab(value), tabs }}
             onValueChange={(next) => onChange?.(next as MailPlace)} />
         </div>
       </TopBarRouteExtension>
@@ -85,13 +85,13 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
             );
           })}
         </DropdownMenuRadioGroup>
-        {snoozed?.count ? (
+        {snoozed ? (
           <>
             <DropdownMenuSeparator className={brief.menuRule} />
-            <DropdownMenuItem aria-label={`Snoozed, ${snoozed.count}`} onSelect={snoozed.onOpen} className={ROW}>
+            <DropdownMenuItem aria-label={snoozed.count ? `Snoozed, ${snoozed.count.toLocaleString()}` : "Snoozed"} onSelect={snoozed.onOpen} className={ROW}>
               <Clock aria-hidden="true" className="size-[18px]" />
               <span className={`${brief.accountEmail} flex-1`}>Snoozed</span>
-              <span className={brief.accountMeta}><b>{snoozed.count.toLocaleString()}</b></span>
+              <span className={brief.accountMeta}>{snoozed.count ? <b>{snoozed.count.toLocaleString()}</b> : null}</span>
             </DropdownMenuItem>
           </>
         ) : null}

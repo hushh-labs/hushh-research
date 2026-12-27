@@ -272,13 +272,13 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       await mailMenu(page).click();
       // The lists, then a switch for each mailbox, then how the lists look.
       const items = page.getByRole("menu").getByRole("group", { name: "Lists" }).getByRole("menuitemradio");
-      await expect(items).toHaveCount(4);
+      await expect(items).toHaveCount(7);
       await expect(page.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeVisible();
       await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" }).getByRole("menuitemcheckbox")).toHaveCount(2);
       expect(await page.getByRole("menu").evaluate((menu) => menu.scrollWidth <= menu.clientWidth), "nothing slides sideways").toBe(true);
       for (const item of [...await items.all(), ...await page.getByRole("menuitemcheckbox").all()]) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       // Every name starts at the same place, beside its icon.
-      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Receipts|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
+      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Starred|Receipts|Sent|Drafts|Spam|Trash)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
       await shot("menu");
       await page.keyboard.press("Escape");
       await expect(mailMenu(page)).toBeFocused();
@@ -418,7 +418,7 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [768, "light"], [12
     // A phone keeps room beside the menu to tap it away.
     const menu = (await page.getByRole("menu").boundingBox())!;
     expect(menu.width).toBeLessThanOrEqual(288);
-    expect(menu.height).toBeLessThanOrEqual(400);
+    expect(menu.y + menu.height, "every entry is on screen").toBeLessThanOrEqual(page.viewportSize()!.height);
     const home = page.getByRole("menuitemcheckbox", { name: /neha\.home@example\.com/ });
     await home.click({ force: true });
     await expect(home).toHaveAttribute("aria-checked", "true");
@@ -507,7 +507,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
       ["one", "", "December spending$412.60"],
       ["all", 'data-boxes="2"', "December spending$432.60"],
       ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50Some receipts weren’t read."],
-      ["none", 'data-receipts="none"', "December spendingNothing yet"],
+      ["none", 'data-receipts="none"', "December spendingNo payments"],
       ["slow", 'data-receipts="slow"', "December spendingAdding up…"],
     ] as const;
     for (const [name, attributes, copy] of cases) {
@@ -534,10 +534,10 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
     const errors = await open(page, width, theme, "", "receipts");
     await expect(page.getByRole("list", { name: "Recurring payments" })).toHaveCount(0);
     const view = page.getByRole("button", { name: "View recurring costs" });
-    expect((await view.boundingBox())!.y).toBeLessThan((await page.getByRole("button", { name: "See the math" }).boundingBox())!.y);
+    expect((await view.boundingBox())!.y).toBeLessThan((await page.getByRole("button", { name: "See why 3 aren’t counted" }).boundingBox())!.y);
     // The three lines of the card are evenly spaced.
     const middle = (text: string) => page.getByText(text, { exact: true }).evaluate((node) => { const range = document.createRange(); range.selectNodeContents(node); const box = range.getBoundingClientRect(); return box.y + box.height / 2; });
-    const [month, recurring, math] = [await middle("December spending"), await middle("View recurring costs"), await middle("See the math")];
+    const [month, recurring, math] = [await middle("December spending"), await middle("View recurring costs"), await middle("See why 3 aren’t counted")];
     expect(Math.abs(recurring! - month! - (math! - recurring!))).toBeLessThanOrEqual(1);
     await view.click();
     const all = page.getByRole("dialog", { name: "Recurring costs" });
@@ -570,10 +570,10 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
     await expect(one.getByRole("button", { name: "Category: Subscriptions. Change" })).toBeVisible();
     await expect(one.getByRole("button", { name: "File", exact: true })).toHaveAttribute("aria-pressed", "false");
     await one.getByRole("button", { name: "Back to Streambox" }).click();
-    // Taken off, it stays in reach, so it can be put back at any time.
+    // Not recurring, it stays in reach, so it can be put back at any time.
     await one.getByRole("button", { name: "Not recurring" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(4);
-    await expect(all.getByRole("list", { name: "Taken off" })).toContainText("Streambox");
+    await expect(all.getByRole("list", { name: "Not recurring" })).toContainText("Streambox");
     await all.getByRole("button", { name: "Undo, Streambox" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(5);
     // Going back finds the row that was pressed.
@@ -593,7 +593,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
         return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48"><rect width="180" height="48" rx="8" fill="#e2b04a"/></svg>' });
       });
       const errors = await open(tab, width, theme, attributes, "receipts");
-      await tab.getByRole("button", { name: "See the math" }).click();
+      await tab.getByRole("button", { name: /^See why/ }).click();
       const math = tab.getByRole("dialog", { name: "December spending" });
       await expect(math.getByLabel("How it adds up"), name).toHaveText(copy);
       await expect(math.getByRole("list", { name: "Counted", exact: true }).getByRole("button").first()).toContainText("Oak Lane");
@@ -650,7 +650,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
           look();
         });
         await last.click();
-        await expect(math.getByRole("button", { name: "Back to the math" })).toBeInViewport();
+        await expect(math.getByRole("button", { name: "Back to the list" })).toBeInViewport();
         await expect(math.getByText("Loading conversation")).toBeAttached();
         await tab.screenshot({ path: testInfo.outputPath(`math-loading-${width}-${theme}.png`) });
         await expect(math.getByLabel("How it adds up")).toBeHidden();
@@ -668,7 +668,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
         expect(await math.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await tab.waitForTimeout(200);
         await tab.screenshot({ path: testInfo.outputPath(`math-email-${width}-${theme}.png`) });
-        await math.getByRole("button", { name: "Back to the math" }).click();
+        await math.getByRole("button", { name: "Back to the list" }).click();
         await expect(last).toBeInViewport();
         await expect(last).toBeFocused();
         expect(await tab.evaluate(() => [...(window as unknown as { sizes: Set<string> }).sizes])).toHaveLength(1);
@@ -736,8 +736,8 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1
     await page.getByRole("button", { name: /^Bring back/ }).click();
     await expect(row(page, /Sam Iyer/)).toBeVisible();
     await mailMenu(page).click();
-    await expect(page.getByRole("menuitemradio")).toHaveCount(4);
-    await expect(page.getByRole("menuitem", { name: /^Snoozed/ })).toHaveCount(0);
+    await expect(page.getByRole("menuitemradio")).toHaveCount(7);
+    await expect(page.getByRole("menuitem", { name: "Snoozed", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
@@ -762,10 +762,14 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
     for (const target of await dialog.getByRole("button").all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     await page.screenshot({ path: testInfo.outputPath(`reply-send-${width}-${theme}.png`) });
     await page.getByRole("button", { name: "Send later", exact: true }).click();
-    await expect(page.getByLabel("Send at")).toHaveValue("2026-12-22T08:57");
+    const times = page.getByRole("dialog", { name: "Send later" });
+    await expect(times.getByText(/^Times are in /)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`reply-times-${width}-${theme}.png`) });
+    await times.getByRole("button", { name: /^Tomorrow/ }).click();
+    await expect(page.getByLabel("Send at")).toHaveValue("2026-12-23T09:00");
     await page.screenshot({ path: testInfo.outputPath(`reply-schedule-${width}-${theme}.png`) });
     await page.getByRole("button", { name: "Schedule send" }).click();
-    await expect(page.getByText(/^Scheduled for Dec 22, 8:57/)).toBeVisible();
+    await expect(page.getByText(/^Scheduled for Dec 23, 9:00/)).toBeVisible();
     expect(errors).toEqual([]);
   });
 }

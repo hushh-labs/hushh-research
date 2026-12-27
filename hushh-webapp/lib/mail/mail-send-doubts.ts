@@ -9,6 +9,9 @@ const NOBODY = new Set(("all everyone everybody team folks there both sir madam 
   "committee board staff department recruiter concerned whom it may").split(" "));
 /** An address like this does not say who reads it. */
 const SHARED = /^(?:info|contact|hello|hi|support|sales|admin|office|team|desk|help|billing|accounts?|hr|careers|jobs|mail|no-?reply|service|enquiries|inquiries)\b/;
+/** An email that is passed on is below this line. Its words are not the owner's. */
+const FORWARDED = /^[ \t]*-{2,}[ \t]*Forwarded message[ \t]*-{2,}[ \t]*$/imu;
+const ownWords = (body: string) => body.split(FORWARDED)[0]!;
 const letters = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const words = (text: string) => letters(text).split(/[^\p{L}]+/u).filter(Boolean);
 
@@ -21,9 +24,26 @@ function couldBe(name: string, address: string) {
   return parts.some((part) => (part.length >= 3 && name.startsWith(part)) || (part.length === 1 && name.startsWith(part)));
 }
 
+/** Someone an email still needs the address of, and the field they belong in. The name can be empty. */
+export type MissingPerson = { field: "to" | "cc" | "bcc"; name: string; question: string };
+
+/** The questions no address answers yet. One address answers one question, in its own field, and only for a person it fits. */
+export function unanswered(missing: readonly MissingPerson[], on: Readonly<Record<MissingPerson["field"], readonly string[]>>): MissingPerson[] {
+  const left = { to: [...on.to], cc: [...on.cc], bcc: [...on.bcc] };
+  // A question without a name takes any address, so those with one choose first.
+  const named = [...missing].sort((a, b) => Number(!words(a.name).length) - Number(!words(b.name).length));
+  return named.filter(({ field, name }) => {
+    // By first name: people who share a family name are not each other.
+    const first = words(name)[0];
+    const found = left[field].findIndex((address) => !first || (!SHARED.test(address) && couldBe(first, address)));
+    if (found >= 0) left[field].splice(found, 1);
+    return found < 0;
+  });
+}
+
 /** The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits. */
 export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
-  const found = GREETING.exec(body)?.[1];
+  const found = GREETING.exec(ownWords(body))?.[1];
   if (!found) return "";
   const seen = [...to.split(","), ...cc].map((address) => address.trim()).filter(Boolean);
   for (const person of found.split(/\s*(?:&|\band\b)\s*/iu)) {
@@ -43,4 +63,4 @@ const NOT_MINE = /\b(?:you(?:'ve|’ve| have)?|your|no|not|without|any|an? earli
 
 /** The words promise a file and there is none. */
 export const attachmentDoubt = ({ body, attachments }: Draft): string =>
-  !attachments?.length && ATTACHED.test(body.replace(NOT_MINE, "")) ? "Your message mentions an attachment, but no file is attached." : "";
+  !attachments?.length && ATTACHED.test(ownWords(body).replace(NOT_MINE, "")) ? "Your message mentions an attachment, but no file is attached." : "";

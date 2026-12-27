@@ -19,7 +19,8 @@ export function goToMail(name: string) {
 }
 
 export function expectMailPlace(name: string) {
-  expect(mailTab(TABS.includes(name) ? name : "Inbox")).toHaveAttribute("aria-selected", "true");
+  // The Inbox tab names the list that is open under it.
+  expect(mailTab(name)).toHaveAttribute("aria-selected", "true");
   if (name === "Overview" || name === "Follow-ups") expect(screen.queryByRole("button", { name: /Choose a list$/ })).toBeNull();
   else expect(mailMenu()).toHaveAccessibleName(`${listName(name)}. Choose a list`);
 }
