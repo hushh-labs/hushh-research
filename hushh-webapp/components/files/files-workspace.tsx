@@ -73,6 +73,7 @@ import {
   peekFilesWikiOverviewCache,
   peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
+import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import { rankMemoryHits, rankOverview, suggestionLimit, visibleHits } from "@/lib/files/wiki/search-suggestions";
 import { searchMemoryPages } from "@/lib/pkm/memory-pages";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
@@ -201,6 +202,16 @@ export function FilesWorkspace({
     });
     return rankOverview(matchingPages, trimmedQuery);
   }, [inWikiFolder, trash, trimmedQuery, userId, memoryFormat, memoryPageList]);
+  const showExplorer = vaultUnlocked && (available || hydratingCache || entries.length > 0 || inWikiFolder);
+  const canToggleWiki = showExplorer && wikiSearchHits.length > suggestionLimit;
+  useLocalOnboardingActionHandler("files.expand_wiki_matches", () => {
+    setShowAllWiki(true);
+    return { status: "succeeded", summary: "Showing all wiki matches." };
+  }, { enabled: canToggleWiki && !showAllWiki });
+  useLocalOnboardingActionHandler("files.collapse_wiki_matches", () => {
+    setShowAllWiki(false);
+    return { status: "succeeded", summary: "Showing the first five wiki matches." };
+  }, { enabled: canToggleWiki && showAllWiki });
   const [slowColdLoad, setSlowColdLoad] = useState(false);
   const showColdSkeleton =
     loading && !hydratingCache && entries.length === 0 && !inWikiFolder;
@@ -693,7 +704,7 @@ export function FilesWorkspace({
         <PageHeader title="Files" titleVisuallyHidden className="sr-only" />
       </AppPageHeaderRegion>
       <AppPageContentRegion>
-        {!vaultUnlocked || (!available && !hydratingCache && entries.length === 0 && !inWikiFolder) ? (
+        {!showExplorer ? (
           <p className="text-sm text-muted-foreground">
             {connectionError ||
               (vaultKey && vaultOwnerToken
@@ -1142,16 +1153,31 @@ export function FilesWorkspace({
                     <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
                       Personal wiki matches
                     </div>
-                    {wikiSearchHits.length > suggestionLimit ? (
-                      <button
+                    {canToggleWiki && (showAllWiki ? (
+                      <Button
                         type="button"
-                        className="min-h-11 px-4 text-sm font-medium text-foreground underline"
-                        aria-expanded={showAllWiki}
-                        onClick={() => setShowAllWiki((current) => !current)}
+                        variant="ghost"
+                        size="sm"
+                        className="min-h-11 px-4"
+                        data-voice-control-id="files-show-fewer-wiki-matches"
+                        aria-expanded={true}
+                        onClick={() => setShowAllWiki(false)}
                       >
-                        {showAllWiki ? "Show fewer" : `Show all ${wikiSearchHits.length} matches`}
-                      </button>
-                    ) : null}
+                        Show fewer
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="min-h-11 px-4"
+                        data-voice-control-id="files-show-all-wiki-matches"
+                        aria-expanded={false}
+                        onClick={() => setShowAllWiki(true)}
+                      >
+                        Show all {wikiSearchHits.length} matches
+                      </Button>
+                    ))}
                     {visibleHits(wikiSearchHits, showAllWiki).map((page) => (
                       <button
                         key={`wiki-hit:${page.pageId}`}
