@@ -431,7 +431,7 @@ describe("the 30 seconds before an email goes out", () => {
 
   describe("two at once", () => {
     const other: MailComposerRequest = { ...reply, source: `ms1.${"b".repeat(24)}` } as MailComposerRequest;
-    const overs: (() => void)[] = [];
+    const overs: (() => void | Promise<void>)[] = [];
     const both = async () => {
       overs.length = 0;
       for (const [index, request] of [reply, other].entries()) {
@@ -448,11 +448,16 @@ describe("the 30 seconds before an email goes out", () => {
     it("sends each reply from its own draft, though the words are the same", async () => {
       const waiting = await both();
       expect(new Set(toast.noticeText.mock.calls.map(([, options]) => options.id))).toEqual(new Set([waiting.id]));
-      await act(async () => { overs[0]!(); });
-      expect(toast.noticeText.mock.lastCall![0]).toMatch(/^Sending in \d+ seconds/);
-      await act(async () => { overs[1]!(); });
-      await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
-      expect(mail.sendReply.mock.calls.map(([, sent]) => [sent.source, sent.draft.saved.draft])).toEqual([[source, `ms1.${"g".repeat(24)}`], [other.kind === "reply" && other.source, `ms1.${"h".repeat(24)}`]]);
+      await act(async () => {
+        const first = overs[0]!();
+        expect(toast.noticeText.mock.lastCall![0]).toMatch(/^Sending in \d+ seconds/);
+        await Promise.all([first, overs[1]!()]);
+      });
+      // Independent review hashes can finish in either order. Keep each source bound to its draft.
+      const pairs = mail.sendReply.mock.calls.map(([, sent]) => [sent.source, sent.draft.saved.draft]);
+      expect(pairs).toHaveLength(2);
+      expect(pairs).toContainEqual([source, `ms1.${"g".repeat(24)}`]);
+      expect(pairs).toContainEqual([other.kind === "reply" && other.source, `ms1.${"h".repeat(24)}`]);
     });
 
     it("takes back every email that waits, and opens them one after the other", async () => {
@@ -472,9 +477,10 @@ describe("the 30 seconds before an email goes out", () => {
     it("does not let the notice of a failed email cover the Undo of the next", async () => {
       await both();
       mail.sendReply.mockRejectedValueOnce(new SendRefused("Review the email again. Nothing was sent."));
-      await act(async () => { overs[0]!(); });
+      await act(async () => overs[0]!());
+      expect(mail.sendReply).toHaveBeenCalledTimes(1);
       expect(toast.noticeText.mock.lastCall![0]).toMatch(/^Sending in \d+ seconds/);
-      await act(async () => { overs[1]!(); });
+      await act(async () => overs[1]!());
       await notice("Review the email again. Nothing was sent.");
     });
 
