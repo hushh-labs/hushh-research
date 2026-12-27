@@ -4546,7 +4546,7 @@ final class NativeSupportTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         host.view.layoutIfNeeded()
         XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 358, height: 340)).height, 52, accuracy: 1,
-            "Enabling the leading native + attach action must preserve the 52-point compact dock height")
+            "Enabling the trailing native + attach action must preserve the 52-point compact dock height")
         var emittedAttach = false
         model.emit = { kind, action, _, _, _ in
             if kind == "action" && action == "attach" { emittedAttach = true }
@@ -4558,11 +4558,31 @@ final class NativeSupportTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         host.view.layoutIfNeeded()
         let editor = try XCTUnwrap(model.editor)
+        XCTAssertEqual(editor.textContainerInset.left, 8, accuracy: 0.5,
+            "Leading mic seat narrows editor leading inset to 8pt matching Web single-line composer")
         XCTAssertFalse(editor.placeholderLabel.isHidden)
         XCTAssertEqual(editor.placeholderLabel.font, editor.font)
         XCTAssertEqual(editor.placeholderLabel.frame.minX, editor.textContainerInset.left, accuracy: 0.5)
         XCTAssertEqual(editor.placeholderLabel.frame.midY,
             editor.caretRect(for: editor.beginningOfDocument).midY, accuracy: 1)
+        // Verify compact height stays 52pt with mic-on-left + draft + attach/send on right,
+        // and that disabling mic restores the 16pt editor leading inset.
+        model.attachEnabled = true
+        model.text = "Hello One"
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 358, height: 340)).height, 52, accuracy: 1,
+            "Compact draft bar with leading mic and trailing + / Send must preserve 52pt height")
+        model.micEnabled = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(editor.textContainerInset.left, 16, accuracy: 0.5,
+            "Non-mic composers (e.g. Puppy One) retain 16pt editor leading inset")
+        model.micEnabled = true
+        model.attachEnabled = false
+        model.text = ""
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
         if ProcessInfo.processInfo.environment["HUSHH_DOCK_SYNTHETIC_VISUALS"] == "1" {
             // Only this opaque, synthetic window: never capture the app's
             // WebView, a reviewer session, or a private native dock.

@@ -15,6 +15,8 @@ public final class HushhVoiceInvocationPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "startCommandCapture", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finishCommandCapture", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelCommandCapture", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startLiveAudioSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopLiveAudioSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingInvocation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "claimInvocation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reportInvocationProgress", returnType: CAPPluginReturnPromise),
@@ -36,17 +38,48 @@ public final class HushhVoiceInvocationPlugin: CAPPlugin, CAPBridgedPlugin {
     private var actionAvailabilityObserver: NSObjectProtocol?
     private var requestAvailabilityObserver: NSObjectProtocol?
     private var commandRecording: OneCommandRecording?
+    private var liveAudioLease: OneVoiceLiveAudioSessionLease?
     private var commandForegroundSince = Date().timeIntervalSince1970 * 1000
     private var commandLifecycleObservers: [NSObjectProtocol] = []
 
     public override func load() {
-        for name in [UIApplication.willResignActiveNotification, AVAudioSession.interruptionNotification] {
-            commandLifecycleObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.commandRecording?.cancel()
-                self?.commandRecording = nil
-                self?.commandForegroundSince = Date().timeIntervalSince1970 * 1000
-            })
-        }
+        commandLifecycleObservers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.commandRecording?.cancel()
+            self.commandRecording = nil
+            self.releaseLiveAudioLease(notifyOthers: true, reason: "app_resigned_active")
+            self.commandForegroundSince = Date().timeIntervalSince1970 * 1000
+        })
+        commandLifecycleObservers.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self else { return }
+            self.commandRecording?.cancel()
+            self.commandRecording = nil
+            let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let interruptionType = rawType.flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            if interruptionType == nil || interruptionType == .began {
+                // Never reactivate or notify others during an incoming interruption.
+                self.releaseLiveAudioLease(notifyOthers: false, reason: "interrupted")
+            }
+            self.commandForegroundSince = Date().timeIntervalSince1970 * 1000
+        })
+        commandLifecycleObservers.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.commandRecording?.cancel()
+            self.commandRecording = nil
+            self.releaseLiveAudioLease(notifyOthers: false, reason: "media_services_reset")
+        })
         commandLifecycleObservers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.commandForegroundSince = Date().timeIntervalSince1970 * 1000
         })
@@ -78,6 +111,8 @@ public final class HushhVoiceInvocationPlugin: CAPPlugin, CAPBridgedPlugin {
 
     deinit {
         commandRecording?.cancel()
+        liveAudioLease?.stop(notifyOthers: false)
+        liveAudioLease = nil
         commandLifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         if let availabilityObserver {
             NotificationCenter.default.removeObserver(availabilityObserver)
@@ -159,6 +194,136 @@ public final class HushhVoiceInvocationPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let self, let recording = self.commandRecording, recording.sessionID == call.getString("sessionId") else { call.resolve(["cancelled": false]); return }
             self.commandRecording = nil; recording.cancel(); call.resolve(["cancelled": true])
         }
+    }
+
+    @objc func startLiveAudioSession(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let id = call.getString("sessionId"), !id.isEmpty, id.count <= 128 else {
+                call.reject("Invalid live audio session.")
+                return
+            }
+            guard UIApplication.shared.applicationState == .active else {
+                call.resolve([
+                    "active": false,
+                    "supported": true,
+                    "hardwareAec": false,
+                    "sessionId": id,
+                    "mode": "unsupported",
+                    "route": OneVoiceLiveAudioRoute.default.rawValue,
+                    "reason": "app_inactive",
+                ])
+                return
+            }
+            let preferSpeaker = call.getBool("preferSpeaker") ?? true
+            if let existing = self.liveAudioLease {
+                if existing.sessionID == id, existing.isActive {
+                    do {
+                        let route = try existing.start(preferSpeaker: preferSpeaker)
+                        call.resolve([
+                            "active": true,
+                            "supported": true,
+                            "hardwareAec": true,
+                            "sessionId": id,
+                            "mode": "voice_chat",
+                            "route": route.rawValue,
+                        ])
+                    } catch {
+                        self.releaseLiveAudioLease(notifyOthers: false, reason: "activation_failed")
+                        call.resolve([
+                            "active": false,
+                            "supported": true,
+                            "hardwareAec": false,
+                            "sessionId": id,
+                            "mode": "unsupported",
+                            "route": OneVoiceLiveAudioRoute.default.rawValue,
+                            "reason": "activation_failed",
+                        ])
+                    }
+                    return
+                }
+                // Release our own prior live voice lease cleanly before replacing it.
+                // External owners (CallKit, one-shot command capture) remain protected
+                // by NativeAudioOwnership.
+                existing.stop(notifyOthers: false)
+                self.liveAudioLease = nil
+            }
+            let lease = OneVoiceLiveAudioSessionLease(sessionID: id)
+            do {
+                let route = try lease.start(preferSpeaker: preferSpeaker)
+                self.liveAudioLease = lease
+                self.notifyListeners("liveAudioSessionChanged", data: [
+                    "active": true,
+                    "hardwareAec": true,
+                    "sessionId": id,
+                    "reason": "started",
+                    "route": route.rawValue,
+                ])
+                call.resolve([
+                    "active": true,
+                    "supported": true,
+                    "hardwareAec": true,
+                    "sessionId": id,
+                    "mode": "voice_chat",
+                    "route": route.rawValue,
+                ])
+            } catch OneVoiceLiveAudioSessionLease.LeaseError.audioSessionBusy {
+                call.resolve([
+                    "active": false,
+                    "supported": true,
+                    "hardwareAec": false,
+                    "sessionId": id,
+                    "mode": "unsupported",
+                    "route": OneVoiceLiveAudioRoute.default.rawValue,
+                    "reason": "audio_session_busy",
+                ])
+            } catch {
+                lease.stop(notifyOthers: false)
+                call.resolve([
+                    "active": false,
+                    "supported": true,
+                    "hardwareAec": false,
+                    "sessionId": id,
+                    "mode": "unsupported",
+                    "route": OneVoiceLiveAudioRoute.default.rawValue,
+                    "reason": "activation_failed",
+                ])
+            }
+        }
+    }
+
+    @objc func stopLiveAudioSession(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                call.resolve(["released": false])
+                return
+            }
+            let requestedId = call.getString("sessionId")
+            if let requestedId, !requestedId.isEmpty, self.liveAudioLease?.sessionID != requestedId {
+                call.resolve(["released": false])
+                return
+            }
+            let released = self.releaseLiveAudioLease(notifyOthers: true, reason: "stopped")
+            call.resolve(["released": released])
+        }
+    }
+
+    @discardableResult
+    private func releaseLiveAudioLease(notifyOthers: Bool, reason: String) -> Bool {
+        guard let lease = liveAudioLease else { return false }
+        liveAudioLease = nil
+        let wasActive = lease.isActive
+        let sessionID = lease.sessionID
+        lease.stop(notifyOthers: notifyOthers)
+        if wasActive {
+            notifyListeners("liveAudioSessionChanged", data: [
+                "active": false,
+                "hardwareAec": false,
+                "sessionId": sessionID,
+                "reason": reason,
+                "route": OneVoiceLiveAudioRoute.default.rawValue,
+            ])
+        }
+        return wasActive
     }
 
     @objc func getPendingInvocation(_ call: CAPPluginCall) {

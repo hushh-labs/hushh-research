@@ -255,6 +255,88 @@ final class CallingContractTests: XCTestCase {
         XCTAssertTrue(NativeAudioOwnership.claim(call))
         NativeAudioOwnership.release(call)
     }
+
+    func testLiveVoiceAudioSessionLeaseIsolationAndLifecycle() throws {
+        final class MockLiveAdapter: LiveVoiceAudioSessionAdapter {
+            var activations: [Bool] = []
+            var deactivations: [Bool] = []
+            var nextError: Error?
+            var nextRoute: OneVoiceLiveAudioRoute = .speaker
+
+            func activateVoiceChat(preferSpeaker: Bool) throws -> OneVoiceLiveAudioRoute {
+                activations.append(preferSpeaker)
+                if let error = nextError {
+                    nextError = nil
+                    throw error
+                }
+                return nextRoute
+            }
+
+            func deactivateVoiceChat(notifyOthers: Bool) {
+                deactivations.append(notifyOthers)
+            }
+        }
+
+        let adapter = MockLiveAdapter()
+        let lease = OneVoiceLiveAudioSessionLease(sessionID: "live-1", adapter: adapter)
+        let call = NSObject()
+        let command = NSObject()
+        defer {
+            lease.stop(notifyOthers: false)
+            NativeAudioOwnership.release(call)
+            NativeAudioOwnership.release(command)
+        }
+
+        // Cannot steal an active CallKit audio session.
+        XCTAssertTrue(NativeAudioOwnership.claim(call, kind: .callKit))
+        XCTAssertThrowsError(try lease.start(preferSpeaker: true)) { error in
+            XCTAssertEqual(error as? OneVoiceLiveAudioSessionLease.LeaseError, .audioSessionBusy)
+        }
+        XCTAssertTrue(adapter.activations.isEmpty)
+        XCTAssertFalse(lease.isActive)
+        NativeAudioOwnership.release(call)
+
+        // Cannot steal an active one-shot command capture session.
+        XCTAssertTrue(NativeAudioOwnership.claim(command, kind: .foregroundVoice))
+        XCTAssertThrowsError(try lease.start(preferSpeaker: true)) { error in
+            XCTAssertEqual(error as? OneVoiceLiveAudioSessionLease.LeaseError, .audioSessionBusy)
+        }
+        XCTAssertTrue(adapter.activations.isEmpty)
+        NativeAudioOwnership.release(command)
+
+        // Activation failure releases ownership cleanly so callers can fall back.
+        adapter.nextError = NSError(domain: "AudioTest", code: 1)
+        XCTAssertThrowsError(try lease.start(preferSpeaker: true))
+        XCTAssertFalse(lease.isActive)
+        XCTAssertNil(NativeAudioOwnership.currentKind)
+
+        // Successful start claims .liveVoice and blocks CallKit & one-shot capture.
+        let route = try lease.start(preferSpeaker: true)
+        XCTAssertEqual(route, .speaker)
+        XCTAssertTrue(lease.isActive)
+        XCTAssertEqual(NativeAudioOwnership.currentKind, .liveVoice)
+        XCTAssertFalse(NativeAudioOwnership.claim(call, kind: .callKit))
+        XCTAssertFalse(NativeAudioOwnership.claim(command, kind: .foregroundVoice))
+
+        // Idempotent re-start for the same speaker preference does not reactivate.
+        let again = try lease.start(preferSpeaker: true)
+        XCTAssertEqual(again, .speaker)
+        XCTAssertEqual(adapter.activations, [true, true])
+
+        // Interruption teardown does not notify others; explicit stop does.
+        lease.stop(notifyOthers: false)
+        XCTAssertFalse(lease.isActive)
+        XCTAssertNil(NativeAudioOwnership.currentKind)
+        XCTAssertEqual(adapter.deactivations, [false])
+
+        adapter.nextRoute = .bluetoothHFP
+        let btRoute = try lease.start(preferSpeaker: true)
+        XCTAssertEqual(btRoute, .bluetoothHFP)
+        lease.stop(notifyOthers: true)
+        XCTAssertEqual(adapter.deactivations, [false, true])
+        XCTAssertTrue(NativeAudioOwnership.claim(call, kind: .callKit))
+        NativeAudioOwnership.release(call)
+    }
     func testRejectsHostCandidatesAndWrongDescriptionKinds() throws {
         let fingerprint = Array(repeating: "AB", count: 32).joined(separator: ":")
         let base = "v=0\r\na=fingerprint:sha-256 \(fingerprint)\r\n"
