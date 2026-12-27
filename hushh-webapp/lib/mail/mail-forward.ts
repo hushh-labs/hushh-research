@@ -20,6 +20,13 @@ const TO_CHARS = 1_000;
 
 export const bytesOf = (content: string) => Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
 
+/** The files of a forward that will not be sent. */
+export function dropFiles(files: readonly MailAttachment[], mail: Pick<typeof MailFollowupsService, "discardAttachments">) {
+  const ids = files.map(({ id }) => id);
+  chosenFiles.forget(ids);
+  void mail.discardAttachments(ids);
+}
+
 /** Whatever could not come along is named in `about`, never dropped in silence. */
 export async function forwardOf(
   box: FollowupMailbox,
@@ -53,9 +60,7 @@ export async function forwardOf(
     }
     signal.throwIfAborted();
   } catch (error) {
-    const ids = attachments.map(({ id }) => id);
-    chosenFiles.forget(ids);
-    void mail.discardAttachments(ids);
+    dropFiles(attachments, mail);
     throw error;
   }
   const words = readableEmailText(email.body).trim();

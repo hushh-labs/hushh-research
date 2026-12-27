@@ -4,6 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
 import type { MailInboxProps } from "@/components/gmail/mail-inbox";
+import { reopened } from "@/lib/mail/mail-held-sends";
+import { chosenFiles } from "@/lib/mail/mail-attachments";
+import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 
 const work = { account: "work", connection: "grant-work", address: "work@example.test" };
@@ -13,7 +16,7 @@ const item = { source: "ms1.one", subject: "Venue", sender: "Ada", sender_addres
 const composer = vi.hoisted(() => vi.fn());
 vi.mock("@/components/gmail/mail-inbox", () => ({
   MailInbox: ({ onReply, onForward, onCompose, onDraft, draftsChanged }: MailInboxProps) => (
-    <><button onClick={() => onReply(item as never)}>Reply</button><button onClick={() => onReply(item as never, true)}>Everyone</button><button onClick={() => onForward?.(item as never, { title: "Forward" } as never)}>Forward</button><button onClick={onCompose}>Compose</button><button onClick={() => onDraft?.(item as never)}>Draft {draftsChanged}</button><button onClick={() => onDraft?.(item as never, true)}>Delete</button></>
+    <><button onClick={() => onReply(item as never)}>Reply</button><button onClick={() => onReply(item as never, true)}>Everyone</button><button onClick={() => onForward?.(item as never, { title: "Forward", attachments: [{ id: "att_plan" }] } as never)}>Forward</button><button onClick={onCompose}>Compose</button><button onClick={() => onDraft?.(item as never)}>Draft {draftsChanged}</button><button onClick={() => onDraft?.(item as never, true)}>Delete</button></>
   ),
 }));
 vi.mock("@/components/gmail/mail-composer", () => ({ MailComposer: (props: unknown) => { composer(props); return null; } }));
@@ -22,7 +25,7 @@ vi.mock("@/lib/mail/private-mail-session", () => ({
 }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({}) }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("opens a reply in the email's own mailbox and a new email in the default one", () => {
   render(<MailInboxPanel mailbox={lane(home)} active onAllowChanges={vi.fn()} />);
@@ -31,8 +34,9 @@ it("opens a reply in the email's own mailbox and a new email in the default one"
   expect(composer.mock.lastCall![0].request).toEqual({ kind: "reply", box: home, source: "ms1.one", subject: "Venue", to: "ada@example.test" });
   fireEvent.click(screen.getByText("Everyone"));
   expect(composer.mock.lastCall![0].request).toMatchObject({ kind: "reply", source: "ms1.one", replyAll: true });
+  act(() => composer.mock.lastCall![0].onClose());
   fireEvent.click(screen.getByText("Forward"));
-  expect(composer.mock.lastCall![0].request).toEqual({ kind: "new", box: home, prefill: { title: "Forward" } });
+  expect(composer.mock.lastCall![0].request).toEqual({ kind: "new", box: home, prefill: { title: "Forward", attachments: [{ id: "att_plan" }] } });
   fireEvent.click(screen.getByText("Compose"));
   expect(composer.mock.lastCall![0].request).toEqual({ kind: "new", box: home });
   fireEvent.click(screen.getByText("Draft 0"));
@@ -41,4 +45,25 @@ it("opens a reply in the email's own mailbox and a new email in the default one"
   expect(composer.mock.lastCall![0].request).toEqual({ kind: "draft", box: home, source: "ms1.one", subject: "Venue", remove: true });
   act(() => composer.mock.lastCall![0].onDrafts());
   expect(screen.getByText("Draft 1")).toBeVisible();
+});
+
+it("leaves an open reply alone when a forward is ready late, and lets go of the files it fetched", () => {
+  const discard = vi.spyOn(MailFollowupsService, "discardAttachments").mockResolvedValue(undefined);
+  const forget = vi.spyOn(chosenFiles, "forget");
+  render(<MailInboxPanel mailbox={lane(home)} active onAllowChanges={vi.fn()} />);
+  fireEvent.click(screen.getByText("Reply"));
+  const { request } = composer.mock.lastCall![0];
+  fireEvent.click(screen.getByText("Forward"));
+  expect(composer.mock.lastCall![0].request).toBe(request);
+  expect(discard).toHaveBeenCalledExactlyOnceWith(["att_plan"]);
+  expect(forget).toHaveBeenCalledWith(["att_plan"]);
+});
+
+it("leaves an email that came back from Undo alone when a forward is ready late", () => {
+  const discard = vi.spyOn(MailFollowupsService, "discardAttachments").mockResolvedValue(undefined);
+  vi.spyOn(reopened, "any").mockReturnValue(true);
+  render(<MailInboxPanel mailbox={lane(home)} active onAllowChanges={vi.fn()} />);
+  fireEvent.click(screen.getByText("Forward"));
+  expect(composer.mock.lastCall![0].request).toBeNull();
+  expect(discard).toHaveBeenCalledExactlyOnceWith(["att_plan"]);
 });

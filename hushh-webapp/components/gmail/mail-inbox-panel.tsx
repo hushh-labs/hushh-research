@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
-import type { MailForward } from "@/lib/mail/mail-forward";
+import { dropFiles, type MailForward } from "@/lib/mail/mail-forward";
+import { reopened } from "@/lib/mail/mail-held-sends";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { reminderInstant } from "@/lib/mail/mail-reminder-model";
@@ -14,6 +15,7 @@ import type { RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
 import { receiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useAuth } from "@/hooks/use-auth";
@@ -39,7 +41,13 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
     const asked = { kind: "reply" as const, box: item.box, source: item.source, subject: item.subject, to: item.sender_address ?? null, ...(replyAll && { replyAll }) };
     setRequest(asked);
   }, []);
-  const forward = useCallback((item: InboxItem, prefill: MailForward) => setRequest({ kind: "new", box: item.box, prefill }), []);
+  const writing = useRef(false);
+  useEffect(() => { writing.current = request !== null; }, [request]);
+  const forward = useCallback((item: InboxItem, prefill: MailForward) => {
+    // Its files took a while, and the owner opened another email since: that one stays, without these files.
+    if (writing.current || reopened.any()) return dropFiles(prefill.attachments, MailFollowupsService);
+    setRequest({ kind: "new", box: item.box, prefill });
+  }, []);
   const draft = useCallback((item: InboxItem, remove: boolean, opener: () => HTMLElement | null) => {
     setRequest({ kind: "draft", box: item.box, source: item.source, subject: item.subject, remove, opener });
   }, []);
