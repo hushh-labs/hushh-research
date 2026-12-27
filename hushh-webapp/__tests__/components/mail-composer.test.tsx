@@ -204,6 +204,8 @@ describe("a reply", () => {
     fireEvent.click(button("Confirm and send"));
     expect(await screen.findByText("Finish the Cc or Bcc address, or clear it.")).toBeVisible();
     expect(mail.sendReply).not.toHaveBeenCalled();
+    type("Add Cc", "");
+    await waitFor(() => expect(screen.queryByText("Finish the Cc or Bcc address, or clear it.")).toBeNull());
   });
 
   it("says to check Gmail when the answer is lost, keeps the words, and settles before it could send again", async () => {
