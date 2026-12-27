@@ -43,7 +43,7 @@ function load(event: CalendarInvitation, over: Record<string, unknown> = {}, off
   mock.readInvitationHolds.mockResolvedValue({ open: new Map(), offersEnabled });
   return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone="UTC" now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={vi.fn()} />);
 }
-const open = async (name: string | RegExp) => { fireEvent.click(await screen.findByRole("button", { name })); return screen.findByRole("dialog"); };
+const open = async (name: string | RegExp) => { const button = await screen.findByRole("button", { name }); await waitFor(() => expect(button).toBeEnabled()); fireEvent.click(button); return screen.findByRole("dialog"); };
 const sent = () => mock.submit.mock.calls[0]!;
 
 beforeEach(() => {
