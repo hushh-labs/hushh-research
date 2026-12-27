@@ -2154,6 +2154,8 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     their requested dates; read supported attachments when needed. Sending and
     destructive changes require existing review authority. Never syncs receipts.
     Put at most four questions in one request.
+    Not for how many are unread: this reads a few emails and cannot count. Call load_tools
+    with gmail_insights first, then gmail_mailbox_insights(mode="counts").
     """
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled

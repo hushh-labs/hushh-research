@@ -58,6 +58,18 @@ def test_mail_routing_has_one_owner_per_request_kind():
     assert "bills due" not in composed
 
 
+def test_counts_go_to_the_exact_counting_tools_and_not_to_the_reader():
+    # Regression: "How many unread emails do I have?" was answered from the ten emails the
+    # specialist had read, while the Inbox showed over a thousand.
+    assert "standalone mail questions (not counts)" in _typed_chat_instruction()
+    reader = FunctionTool(agent_tree.ask_email_agent)._get_declaration().description
+    said = " ".join(reader.split())
+    assert "Not for how many are unread" in said
+    assert (
+        'load_tools with gmail_insights first, then gmail_mailbox_insights(mode="counts")' in said
+    )
+
+
 def test_draft_waits_for_requested_attachment_even_with_a_known_recipient():
     composed = _typed_chat_instruction()
     assert "For new mail call open_gmail_email_draft first." not in composed
