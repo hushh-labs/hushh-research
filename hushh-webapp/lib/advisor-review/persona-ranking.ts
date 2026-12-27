@@ -62,12 +62,12 @@ export function formatAdvisorNumericFee(advisor: AdvisorMetaLike): string {
     .join(" ")
     .toLowerCase();
 
-  const benchmarkRange =
-    combinedText.includes("cfp") || combinedText.includes("estate") || combinedText.includes("tax")
-      ? "0.85%-1.10% AUM or $2,500 flat (Form ADV)"
-      : combinedText.includes("chfc") || combinedText.includes("cross-border")
-        ? "0.65%-0.95% AUM (Form ADV)"
-        : "0.75%-1.00% AUM (Form ADV)";
+    const benchmarkRange =
+      combinedText.includes("cfp") || combinedText.includes("estate") || combinedText.includes("tax")
+        ? "Est. 0.85%-1.10% AUM or $2,500 flat (confirm in Form ADV)"
+        : combinedText.includes("chfc") || combinedText.includes("cross-border")
+          ? "Est. 0.65%-0.95% AUM (confirm in Form ADV)"
+          : "Est. 0.75%-1.00% AUM (confirm in Form ADV)";
 
   // Preserve explicit minimum engagement amount (e.g. "Fee-only · $500K min") when present.
   const hasMinAmount = /\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min/i.test(rawSummary);
@@ -252,6 +252,55 @@ function scoreAdvisorForPersona(
   return score;
 }
 
+export interface RankedAdvisorEntry<T extends AdvisorCandidate> {
+  advisor: T;
+  score: number;
+  rank: number;
+  persona: "careful" | "balanced" | "growth";
+}
+
+/**
+ * Deterministically rank verified advisors with explicit score and rank metadata
+ * so All, Recommend, and Chat never flip order and always explain why #1 leads.
+ */
+export function rankAdvisorsWithScores<T extends AdvisorCandidate>(
+  advisors: readonly T[],
+  persona?: AdvisorPersonaKind | string | null,
+  signals?: AdvisorPortfolioSignals,
+): RankedAdvisorEntry<T>[] {
+  if (advisors.length === 0) return [];
+  const rawNormalized = normalizeAdvisorPersona(persona);
+  const effectivePersona: "careful" | "balanced" | "growth" =
+    rawNormalized === "careful" || rawNormalized === "growth" || rawNormalized === "balanced"
+      ? rawNormalized
+      : "balanced";
+
+  const scored = advisors.map((advisor, index) => ({
+    advisor,
+    index,
+    score: scoreAdvisorForPersona(advisor, effectivePersona, signals),
+  }));
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const readyDiff = Number(b.advisor.ready !== false) - Number(a.advisor.ready !== false);
+    if (readyDiff !== 0) return readyDiff;
+    // Content-based deterministic tie-break matching backend advisor_review_directory & Chat (R25).
+    const nameA = String(a.advisor.name || "").toLowerCase();
+    const nameB = String(b.advisor.name || "").toLowerCase();
+    const nameCmp = nameA.localeCompare(nameB);
+    if (nameCmp !== 0) return effectivePersona === "careful" ? -nameCmp : nameCmp;
+    return effectivePersona === "careful" ? b.index - a.index : a.index - b.index;
+  });
+
+  return scored.map((item, idx) => ({
+    advisor: item.advisor,
+    score: item.score,
+    rank: idx + 1,
+    persona: effectivePersona,
+  }));
+}
+
 /**
  * Deterministically rank verified advisors by investing persona, portfolio posture,
  * and locality. Guarantees opposite personas (careful vs growth) never return an
@@ -263,28 +312,5 @@ export function rankAdvisorsForPersona<T extends AdvisorCandidate>(
   signals?: AdvisorPortfolioSignals,
 ): T[] {
   if (advisors.length <= 1) return [...advisors];
-  const normalized = normalizeAdvisorPersona(persona);
-  if (!normalized || normalized === "exploring" || normalized === "mixed") {
-    return [...advisors];
-  }
-
-  const scored = advisors.map((advisor, index) => ({
-    advisor,
-    index,
-    score: scoreAdvisorForPersona(advisor, normalized, signals),
-  }));
-
-  scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    const readyDiff = Number(b.advisor.ready !== false) - Number(a.advisor.ready !== false);
-    if (readyDiff !== 0) return readyDiff;
-    // Content-based deterministic tie-break matching backend advisor_review_directory & Chat (R25).
-    const nameA = String(a.advisor.name || "").toLowerCase();
-    const nameB = String(b.advisor.name || "").toLowerCase();
-    const nameCmp = nameA.localeCompare(nameB);
-    if (nameCmp !== 0) return normalized === "careful" ? -nameCmp : nameCmp;
-    return normalized === "careful" ? b.index - a.index : a.index - b.index;
-  });
-
-  return scored.map((item) => item.advisor);
+  return rankAdvisorsWithScores(advisors, persona, signals).map((item) => item.advisor);
 }

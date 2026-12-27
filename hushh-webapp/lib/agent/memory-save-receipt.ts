@@ -7,6 +7,7 @@ import type { ChatMemorySession } from "@/lib/agent/chat-memory-runtime";
 import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 // Sonner's bottom offset tracks the live shell and safe-area inset.
 const MEMORY_POSITION = "bottom-center";
@@ -113,6 +114,12 @@ export function showMemorySaved(params: {
     toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), {
       ...SAVED_TOAST,
       action: { label: "Undo", onClick: () => { void undo(); } },
+      cancel: {
+        label: "View Wiki",
+        onClick: () => {
+          requestInternalAppNavigation({ href: "/one/memory?tab=files" });
+        },
+      },
     });
     const undo = async () => {
       const session = params.getSession();

@@ -13,12 +13,13 @@ export function PortfolioPlaidSyncDate({ syncedAt }: { syncedAt: string | null }
   return formatPlaidBalanceDate(syncedAt, now);
 }
 
-export function PortfolioValueCard({ source, importLabel, value, invested, investedLabel = "Invested", cash, unitemizedBalance, change, changePct, changeLabel = "since you bought", period, action, currency = "USD", onOpenPerformance }: {
+export function PortfolioValueCard({ source, importLabel, value, invested, investedLabel = "Invested", costBasis, cash, unitemizedBalance, change, changePct, changeLabel = "since you bought", period, action, currency = "USD", onOpenPerformance }: {
   source: string;
   importLabel?: PortfolioImportLabel;
   value: number;
   invested: number | null;
   investedLabel?: string;
+  costBasis?: number | null;
   cash: number | null;
   unitemizedBalance?: number | null;
   change: number | null;
@@ -30,7 +31,7 @@ export function PortfolioValueCard({ source, importLabel, value, invested, inves
   onOpenPerformance: () => void;
 }) {
   const money = (amount: number) => formatSavedPortfolioMoney(amount, currency ?? "USD");
-  const valueLabel = importLabel === source ? "Portfolio value" : `${source} portfolio value`;
+  const valueLabel = importLabel === source || source === "Portfolio" ? "Portfolio value" : `${source} portfolio value`;
   return (
     <SurfaceCard data-testid="portfolio-value-card" className={styles.portfolioHero}>
       <SurfaceCardContent className={styles.portfolioHeroBody}>
@@ -65,6 +66,12 @@ export function PortfolioValueCard({ source, importLabel, value, invested, inves
             <dt>Cash</dt>
             <dd>{cash === null ? "Unavailable" : money(cash)}</dd>
           </div>
+          {typeof costBasis === "number" && Number.isFinite(costBasis) && costBasis > 0 ? (
+            <div>
+              <dt>Cost basis</dt>
+              <dd>{money(costBasis)}</dd>
+            </div>
+          ) : null}
           {typeof unitemizedBalance === "number" && Number.isFinite(unitemizedBalance) && Math.abs(unitemizedBalance) >= 1 ? (
             <div>
               <dt>Other / pending</dt>

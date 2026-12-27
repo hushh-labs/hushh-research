@@ -1599,6 +1599,7 @@ export function formatNow(): string {
   return new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   }).format(new Date());
 }
 
@@ -1609,6 +1610,7 @@ export function stampNow(): { timestamp: string; sentAtMs: number } {
     timestamp: new Intl.DateTimeFormat(undefined, {
       hour: "numeric",
       minute: "2-digit",
+      hour12: true,
     }).format(new Date(sentAtMs)),
     sentAtMs,
   };
@@ -1798,6 +1800,7 @@ export function storedMessageToAgentMessage(
         ? new Intl.DateTimeFormat(undefined, {
             hour: "numeric",
             minute: "2-digit",
+            hour12: true,
           }).format(createdAt)
         : formatNow(),
     ...(createdAt && !Number.isNaN(createdAt.getTime())

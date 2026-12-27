@@ -863,11 +863,13 @@ async def read_plaid_financial_posture(
             "has_nws_report": False,
             "next_tool": "read_portfolio_context",
             "note": (
-                "Plaid is not linked; the owner may still have an imported brokerage statement "
-                "with cash balance in their unlocked vault. Call "
+                "Plaid is not linked; the owner may still have an imported brokerage portfolio "
+                "in their unlocked vault. Call "
                 "read_portfolio_context(section='holdings', source='active', detail='expanded') "
-                "alone BEFORE answering cash, liquidity, or affordability questions so you report "
-                "exact saved brokerage cash alongside offering Plaid for bank checking/savings."
+                "alone BEFORE answering net worth, balance sheet, cash, liquidity, or affordability "
+                "questions. Report the saved brokerage value clearly as brokerage portfolio value "
+                "(NOT full net worth) and note explicitly that checking/savings and liabilities/debt "
+                "are not linked yet."
             ),
         }
     raw_derived = mirror.get("financial_derived_v1")

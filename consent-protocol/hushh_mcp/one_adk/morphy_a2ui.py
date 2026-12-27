@@ -2307,7 +2307,7 @@ def build_portfolio_upload_surface(*, surface_id: str | None = None) -> dict[str
     return _compose_card_surface(
         surface_id=sid,
         title="Import brokerage statement",
-        subtitle="Select a PDF or CSV statement. Parsing and encryption stay bound to your private vault.",
+        subtitle="Select a PDF, CSV, or XLSX statement (up to 25 MB). Saving a new import replaces your active portfolio snapshot.",
         capability_accent="finance",
         body_ids=["upload_summary"],
         components=[
@@ -2315,8 +2315,12 @@ def build_portfolio_upload_surface(*, surface_id: str | None = None) -> dict[str
                 "id": "upload_summary",
                 "component": "KeyValueList",
                 "rows": [
-                    {"label": "Accepted formats", "value": "PDF or CSV statement"},
+                    {"label": "Accepted formats", "value": "PDF, CSV, or XLSX (up to 25 MB)"},
                     {"label": "Custody", "value": "Encrypted in your personal vault"},
+                    {
+                        "label": "Active portfolio",
+                        "value": "Replaces your active portfolio (earlier statements stay in Sources)",
+                    },
                 ],
             }
         ],

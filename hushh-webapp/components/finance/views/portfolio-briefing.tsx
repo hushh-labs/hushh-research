@@ -37,6 +37,43 @@ export function portfolioBriefingFacts(model?: DashboardViewModel, portfolio?: P
   return { largest, leadingSector, cashShare, ringReady };
 }
 
+function reconcileTakeawayWithLiveModel(
+  rawTakeaway: string | undefined,
+  model?: DashboardViewModel,
+): string | undefined {
+  if (!rawTakeaway) return undefined;
+  if (!model || model.hero.totalValue <= 0) return rawTakeaway;
+  const allocations = model.allocation.filter((item) => Number.isFinite(item.value) && item.value > 0);
+  if (!allocations.length) return rawTakeaway;
+  const denom = model.hero.totalValue;
+  const cashItem = allocations.find((item) => item.name.toLowerCase().includes("cash"));
+  const equityItem = allocations.find((item) => item.name.toLowerCase().includes("equit"));
+  const liveCashPct = cashItem ? Math.round((cashItem.value / denom) * 100) : null;
+  const liveEquityPct = equityItem ? Math.round((equityItem.value / denom) * 100) : null;
+  let synced = rawTakeaway;
+  if (liveCashPct !== null) {
+    synced = synced.replace(
+      /\b(\d{1,3}(?:\.\d+)?)\s*%\s*(?:in\s+)?cash\b/gi,
+      (match, numStr) => {
+        const parsed = Number.parseFloat(numStr);
+        if (!Number.isFinite(parsed) || Math.abs(parsed - liveCashPct) <= 1) return match;
+        return match.replace(numStr, String(liveCashPct));
+      },
+    );
+  }
+  if (liveEquityPct !== null) {
+    synced = synced.replace(
+      /\b(\d{1,3}(?:\.\d+)?)\s*%\s*(?:in\s+)?(?:equities|stocks)\b/gi,
+      (match, numStr) => {
+        const parsed = Number.parseFloat(numStr);
+        if (!Number.isFinite(parsed) || Math.abs(parsed - liveEquityPct) <= 1) return match;
+        return match.replace(numStr, String(liveEquityPct));
+      },
+    );
+  }
+  return synced;
+}
+
 export function PortfolioBriefing({ review, preferences, model, netDeposits, onOpen, missing, reviewing }: {
   review?: Pick<PortfolioReviewResponse, "takeaway">;
   preferences?: PersonaPreferences;
@@ -46,7 +83,11 @@ export function PortfolioBriefing({ review, preferences, model, netDeposits, onO
   missing?: string;
   reviewing?: boolean;
 }) {
-  const takeaway = typeof review?.takeaway === "string" ? review.takeaway.trim() : undefined;
+  const rawTakeaway = typeof review?.takeaway === "string" ? review.takeaway.trim() : undefined;
+  const takeaway = useMemo(
+    () => reconcileTakeawayWithLiveModel(rawTakeaway, model),
+    [model, rawTakeaway],
+  );
   return (
     <SurfaceCard data-testid="portfolio-briefing" className={styles.portfolioBriefingCard}>
       <section className={styles.portfolioBriefingContent} aria-label="Portfolio review">

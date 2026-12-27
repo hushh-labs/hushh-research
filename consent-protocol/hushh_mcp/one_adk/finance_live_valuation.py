@@ -164,6 +164,17 @@ def _priced(
     if held_in and quoted_in and held_in != quoted_in:
         return None
     statement_value = _number(row.get("market_value"))
+    statement_price = _number(row.get("unit_price")) or _number(row.get("price"))
+    if statement_price is None and statement_value is not None and shares > 0:
+        statement_price = statement_value / shares
+    # Stock-split / unadjusted cost-basis sanity guard matching frontend repricing:
+    # if live quote diverges <28% (4:1/10:1/20:1 forward split) or >8x (extreme reverse split)
+    # of statement unit price, preserve statement valuation so unadjusted split lots never
+    # fabricate fake crashes while allowing genuine multi-bagger rallies.
+    if statement_price is not None and statement_price > 0:
+        ratio = price / statement_price
+        if ratio < 0.28 or ratio > 8.0:
+            return None
     statement_gain = _number(row.get(gain_key))
     cost = _number(row.get("cost_basis"))
     if (cost is None or cost <= 0) and statement_value is not None and statement_gain is not None:
@@ -173,6 +184,7 @@ def _priced(
     gain = round(value - cost, 2) if cost is not None and cost > 0 else None
     ccy = held_in or quoted_in
     formatted = _format_currency(value, ccy)
+    daily_change = _number(quote.get("change_percent_today"))
     out: dict[str, Any] = {
         **row,
         "market_value": value,
@@ -182,6 +194,10 @@ def _priced(
         "statement_market_value": statement_value,
         "statement_" + gain_key: statement_gain,
     }
+    if daily_change is not None:
+        out["change_percent_today"] = round(daily_change, 2)
+    if isinstance(quote.get("as_of"), str) and quote["as_of"]:
+        out["price_as_of"] = quote["as_of"]
     if formatted is not None:
         out["formatted_market_value"] = formatted
     else:
@@ -286,6 +302,13 @@ async def _price_rows(
         valuation["quotes_stale"] = True
     if shared_disclosure:
         valuation["session_disclosure"] = shared_disclosure
+    if valuation["basis"] == "mixed":
+        unpriced = max(0, total_eligible - priced)
+        valuation["mixed_basis_disclosure"] = (
+            f"Mixed valuation: {priced} of {total_eligible} holdings use live/latest quotes "
+            f"while {unpriced} use statement prices. State this mix clearly rather than quoting "
+            "the combined total as a pure live-market figure."
+        )
     return priced_rows, valuation
 
 

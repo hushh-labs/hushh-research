@@ -185,7 +185,7 @@ function PortfolioConcentrationStrip({ view }: { view: PortfolioView }) {
         </p>
       </SurfaceInset>
       <SurfaceInset className="space-y-0.5 px-2.5 py-2">
-        <p className="text-[11px] text-muted-foreground">Top 5 weight</p>
+        <p className="text-[11px] text-muted-foreground">Top 5 stocks</p>
         <p className="text-xs font-semibold tabular-nums text-foreground">{top5Weight.toFixed(1)}%</p>
       </SurfaceInset>
       <SurfaceInset className="space-y-0.5 px-2.5 py-2">

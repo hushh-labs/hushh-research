@@ -91,7 +91,8 @@
 }
 .portfolioTotals {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 14px;
   margin-block-start: 7px;
   padding-block-start: 10px;
   border-top: 1px solid var(--app-card-border-standard);

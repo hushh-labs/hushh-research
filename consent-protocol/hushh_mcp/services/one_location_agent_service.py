@@ -5146,8 +5146,17 @@ class OneLocationAgentService:
                   SELECT 1
                   FROM actor_identity_cache owner_identity
                   WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
-                    AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
-                    AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                    AND (
+                      (
+                        LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                        AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                      )
+                      OR (
+                        LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
+                        AND REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                          = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')
+                      )
+                    )
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone

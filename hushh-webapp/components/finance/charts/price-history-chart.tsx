@@ -88,14 +88,17 @@ export function PriceHistoryChart({
 
   const hasIntraday = intradayPoints.length >= 2;
 
-  const ranges = useMemo<PriceRange[]>(
-    () => [
+  const ranges = useMemo<PriceRange[]>(() => {
+    const namedRanges = priceHistoryRanges(dailyPoints);
+    const longestNamed = namedRanges.at(-1);
+    const longestSliceLen = longestNamed ? slicePriceHistory(dailyPoints, longestNamed).length : 0;
+    const includeAll = !longestNamed || dailyPoints.length > longestSliceLen;
+    return [
       ...(hasIntraday ? (["1d"] as const) : []),
-      ...priceHistoryRanges(dailyPoints),
-      "all",
-    ],
-    [dailyPoints, hasIntraday],
-  );
+      ...namedRanges,
+      ...(includeAll ? (["all"] as const) : []),
+    ];
+  }, [dailyPoints, hasIntraday]);
 
   const [userSelectedRange, setUserSelectedRange] = useState<PriceRange | null>(null);
   const [autoSwitchedLive, setAutoSwitchedLive] = useState(false);
@@ -106,9 +109,10 @@ export function PriceHistoryChart({
     }
   }, [autoSwitchedLive, hasIntraday, isLive, userSelectedRange]);
 
-  const preferredDefault: PriceRange = isLive && hasIntraday ? "1d" : "all";
+  const fallbackRange: PriceRange = ranges.at(-1) ?? "all";
+  const preferredDefault: PriceRange = isLive && hasIntraday ? "1d" : fallbackRange;
   const candidateRange = userSelectedRange ?? preferredDefault;
-  const selectedRange = ranges.includes(candidateRange) ? candidateRange : "all";
+  const selectedRange = ranges.includes(candidateRange) ? candidateRange : fallbackRange;
   const showingIntraday = selectedRange === "1d" && hasIntraday;
 
   const visible = useMemo(
@@ -253,7 +257,7 @@ export function PriceHistoryChart({
         </p>
       ) : null}
       <div
-        className="my-3 flex items-center justify-between gap-1 border-y border-border/60 py-1"
+        className="my-3 grid auto-cols-fr grid-flow-col items-center gap-1 border-y border-border/60 py-1"
         role="group"
         aria-label={`${label} range`}
       >
@@ -264,7 +268,7 @@ export function PriceHistoryChart({
             aria-pressed={selectedRange === option}
             onClick={() => setUserSelectedRange(option)}
             className={cn(
-              "min-h-11 min-w-11 rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-11 min-w-11 rounded-full px-3 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               selectedRange === option
                 ? "bg-accent-surface text-accent-strong ring-1 ring-accent-border"
                 : "text-muted-foreground hover:bg-muted",
@@ -273,6 +277,10 @@ export function PriceHistoryChart({
             {PRICE_RANGE_LABELS[option]}
           </button>
         ))}
+      </div>
+      <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+        <span>Date</span>
+        <span>Price ({currency})</span>
       </div>
       <ChartContainer config={{ value: { label: currency, color } }} className="aspect-auto w-full" style={{ height }}>
         <AreaChart data={visible} accessibilityLayer margin={{ top: 12, right: 6, left: 2, bottom: 0 }}>
@@ -296,9 +304,8 @@ export function PriceHistoryChart({
             orientation="right"
             tickLine={false}
             axisLine={false}
-            width={62}
+            width={64}
             tickCount={4}
-            {...(stockDetail && { interval: 0, tick: { width: 0 } })}
             domain={([min, max]: [number, number]) => {
               const padding = Math.max((max - min) * 0.12, max * 0.001);
               return [Math.max(0, min - padding), max + padding];
