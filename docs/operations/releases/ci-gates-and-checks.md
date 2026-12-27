@@ -729,6 +729,19 @@ xdist worker its own `OFFLINE_DB_PATH` file so workers never share SQLite rows;
 the Postgres-backed tests already create a uniquely named schema or database
 per test.
 
+**Three Python jobs (2026-12-27).** A full run splits the manifest over
+`Protocol (Python)` and its `(2/3)` and `(3/3)` jobs. The first also runs the
+contract checks, lint and types, the second the security scan, and the third the
+whole-tree import check. These static checks run side by side (four at a time on
+GitHub, two on a person's computer), each with its own log, and any failure fails
+the job. A run with one Python job (affected-only, Production recovery or local)
+runs every check there.
+
+Most test files rotate over the three jobs. The slowest are pinned to one job in
+`consent-protocol/scripts/run-test-ci.sh` and start first. Re-measure that list when the three jobs
+stop ending together. `consent-protocol/tests/conftest.py` makes pytest read each test folder once:
+pytest 9 otherwise reads it again for every file named on its command line.
+
 Measured 2026-09-26 on a 16-core Mac shared with other agent sessions (so the
 spread is load, not the suite): the full manifest serially took 599 s (6,388
 passed, 203 skipped); three parallel runs each passed the same 6,388 with the

@@ -136,11 +136,20 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
     exit 2
   fi
   SHARDED_PARALLEL_TESTS=()
+  # Files rotate over the shards, so one new file moves all later ones. The slowest
+  # files (measured 27 December 2026) are pinned instead: otherwise most of them can
+  # land in one shard. Shard 2 gets less because it also scans for security issues,
+  # shard 3 because it also checks that every test file imports. xdist would start
+  # the files with the most tests first; start the slowest first, so that no worker
+  # is left alone with one at the end.
+  SLOW_PARALLEL_TESTS=()
+  PYTEST_PARALLEL_ARGS+=(--no-loadscope-reorder)
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
+    # Pinned files count in the rotation too, so the other assignments stay stable.
     target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
-    # Keep the three long, independently provisioned PostgreSQL runs apart.
-    # Count both files in the rotation so unrelated assignments stay stable.
+    position=$((position + 1))
+    slow=true
     case "$test_file" in
       tests/test_migrations_are_replay_safe.py)
         # Move just one parameter. Shard 1 retains canonical-417 and future cases.
@@ -149,16 +158,28 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
         if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
           PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
         elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
-          SHARDED_PARALLEL_TESTS+=("$moved_case")
+          SLOW_PARALLEL_TESTS+=("$moved_case")
         fi
         ;;
-      tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
+      tests/services/test_drive_request_payment.py|tests/test_pod_history_checkpoint.py)
+        target_shard=1 ;;
+      tests/test_azure_vm_lifecycle.py|tests/test_personal_agent_renewal_authority.py|tests/services/test_drive_search_performance_proof.py|tests/test_personal_agent_deploy_lane.py)
+        target_shard=2 ;;
+      tests/test_data_model_audit_script.py|tests/services/test_gmail_cache_retention.py|tests/test_owner_access_erasure_migration.py|tests/test_deploy_sha_gate_payload_size.py|tests/test_uat_deploy_no_traffic_contract.py|tests/test_personal_agent_notification_checkpoint.py|tests/test_endpoint_version_across_homes.py)
+        target_shard=3 ;;
+      *) slow=false ;;
     esac
-    if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
+    if [ "$target_shard" -ne "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then continue; fi
+    if [ "$slow" = true ]; then
+      SLOW_PARALLEL_TESTS+=("$test_file")
+    else
       SHARDED_PARALLEL_TESTS+=("$test_file")
     fi
-    position=$((position + 1))
   done
+  SHARDED_PARALLEL_TESTS=(
+    ${SLOW_PARALLEL_TESTS[@]+"${SLOW_PARALLEL_TESTS[@]}"}
+    ${SHARDED_PARALLEL_TESTS[@]+"${SHARDED_PARALLEL_TESTS[@]}"}
+  )
   if [ "${#SHARDED_PARALLEL_TESTS[@]}" -eq 0 ]; then
     echo "Parallel shard contains no tests" >&2
     exit 2
@@ -266,7 +287,10 @@ fi
 # Collection is cheap -- no test bodies run -- and it is the one check that cannot
 # be passed by a file nobody remembered to list. Same defect class as the DCO hook
 # that was correct, tracked, and had never run.
-if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
+#
+# It runs once: in the last parallel shard, or in the only job when unsharded.
+if [ "$PROTOCOL_TEST_PARTITION" != "database" ] \
+  && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "${PROTOCOL_PARALLEL_SHARD_COUNT:-1}" ]; then
   echo "== Verifying every test file still imports =="
   PYTHONPATH=. validation_check "Backend import collection" "$PYTHON_BIN" -m pytest --collect-only -q tests/ >/dev/null
 fi
