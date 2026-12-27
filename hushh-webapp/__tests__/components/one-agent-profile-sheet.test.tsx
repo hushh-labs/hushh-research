@@ -784,4 +784,118 @@ describe("One agent profile feed preview", () => {
     expect(sheetCss).not.toMatch(/--app-side-pane-max-width:\s*720px/);
     expect(sheetCss).not.toMatch(/data-approvals-tab.*720px/s);
   });
+
+  it("dismisses OneAgentProfileSheet cleanly on Escape from inside controls or document.body without double-firing", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <OneAgentProfileSheet
+        open
+        onOpenChange={onOpenChange}
+        modelControl={
+          <ModelRuntimeCombobox
+            surface="one"
+            saving={false}
+            puppyLive={false}
+            puppyState={null}
+            onSurfaceChange={vi.fn()}
+            onModelChange={vi.fn()}
+            preference={{
+              user_id: "viewer",
+              source: "owner_pod",
+              selected_model: null,
+              effective_model: "gemini-helium",
+              verification: "previously_verified",
+              choices: [
+                { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: true },
+                { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: false },
+              ],
+            }}
+          />
+        }
+      />,
+    );
+
+    const pane = screen.getByRole("dialog");
+    const picker = within(pane).getByTestId("agent-chat-model-picker");
+    const closeButton = within(pane).getByRole("button", { name: "Close One profile" });
+
+    const pickerEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    picker.dispatchEvent(pickerEscape);
+    expect(pickerEscape.defaultPrevented).toBe(true);
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+
+    onOpenChange.mockClear();
+    const closeEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    closeButton.dispatchEvent(closeEscape);
+    expect(closeEscape.defaultPrevented).toBe(true);
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+
+    onOpenChange.mockClear();
+    const bodyEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(bodyEscape);
+    expect(bodyEscape.defaultPrevented).toBe(true);
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("unwinds the mobile model picker bottom sheet before closing OneAgentProfileSheet on Escape", async () => {
+    const realMatch = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      ...realMatch(query),
+      matches: query === "(max-width: 639px)",
+    }));
+    const onOpenChange = vi.fn();
+    try {
+      render(
+        <OneAgentProfileSheet
+          open
+          onOpenChange={onOpenChange}
+          modelControl={
+            <ModelRuntimeCombobox
+              surface="one"
+              saving={false}
+              puppyLive={false}
+              puppyState={null}
+              onSurfaceChange={vi.fn()}
+              onModelChange={vi.fn()}
+              preference={{
+                user_id: "viewer",
+                source: "owner_pod",
+                selected_model: null,
+                effective_model: "gemini-helium",
+                verification: "previously_verified",
+                choices: [
+                  { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: true },
+                  { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: false },
+                ],
+              }}
+            />
+          }
+        />,
+      );
+
+      const pane = screen.getByRole("dialog");
+      const picker = within(pane).getByTestId("agent-chat-model-picker");
+
+      // Open mobile bottom sheet picker, press Escape inside the nested sheet -> only picker closes.
+      fireEvent.click(picker);
+      const listbox = await screen.findByRole("listbox");
+      expect(listbox.closest('[data-slot="sheet-content"]')).not.toBe(pane);
+      fireEvent.keyDown(listbox, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      // Reopen mobile bottom sheet picker, press Escape while target is the trigger inside the pane -> only picker closes.
+      fireEvent.click(picker);
+      await screen.findByRole("listbox");
+      fireEvent.keyDown(picker, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      // Now with picker closed, pressing Escape cleanly dismisses OneAgentProfileSheet.
+      fireEvent.keyDown(picker, { key: "Escape" });
+      expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
