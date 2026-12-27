@@ -15,6 +15,7 @@ import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -22,10 +23,13 @@ import uvicorn
 import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+from hushh_mcp.consent import token, token_signing
+from hushh_mcp.constants import ConsentScope
 from hushh_mcp.operons.agent_sandbox.k8s_manifests import render_sandbox_network_policy
 from hushh_mcp.services.ace_backend import AceComputeBackend
 from hushh_mcp.services.agent_sandbox import (
     SANDBOX_INTERNAL_PATH_FORBIDDEN,
+    ActiveOwnerLease,
     HubSandboxSessionRouter,
     InMemorySandboxClaimClient,
     SandboxClaimPort,
@@ -33,6 +37,7 @@ from hushh_mcp.services.agent_sandbox import (
     create_sandbox_edge_gateway_app,
     derive_owner_pod_identity,
 )
+from hushh_mcp.services.agent_sandbox.edge_gateway_app import SANDBOX_CALLER_UNAUTHORIZED
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import ClaimedSandboxEndpoint
 from hushh_mcp.services.agent_sandbox.virgin_standby import VirginStandbyRuntime
 from hushh_mcp.services.pod_self_registration import (
@@ -40,6 +45,7 @@ from hushh_mcp.services.pod_self_registration import (
     pod_public_key_payload,
     reset_pod_keypair_cache_for_tests,
 )
+from hushh_mcp.types import AgentID, UserID
 
 
 def _free_port() -> int:
@@ -130,6 +136,116 @@ def _clean_pod_env() -> Generator[None, None, None]:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+@pytest.mark.parametrize("algorithm", ["hmac", "ed25519"])
+async def test_edge_gateway_live_session_consent_padding(
+    monkeypatch: pytest.MonkeyPatch, algorithm: str
+) -> None:
+    monkeypatch.setattr(token, "APP_SIGNING_KEY", secrets.token_hex(32))
+    monkeypatch.setenv(token_signing.SIGNING_ALG_ENV, algorithm)
+    monkeypatch.setenv(token_signing.KID_ENV, "edge-test")
+    monkeypatch.setenv(token_signing.PRIVATE_KEY_ENV, base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.delenv(token_signing.PUBLIC_KEYS_ENV, raising=False)
+    token_signing.reset_caches()
+    try:
+        public_keys = token_signing.public_verification_keys()
+        # Changing the UID by one byte walks all three payload length residues.
+        grants = [
+            token.issue_token(
+                UserID("uid_owner" + suffix), AgentID("personal_agent"), ConsentScope.PKM_READ
+            )
+            for suffix in ("", "x", "xx")
+        ]
+    finally:
+        token_signing.reset_caches()
+
+    manager = SandboxEdgeGatewayManager(
+        claim_client=InMemorySandboxClaimClient(),
+        master_seed=os.urandom(32),
+        consent_ed25519_public_keys=json.dumps(public_keys),
+    )
+    wake = AsyncMock(
+        return_value=ActiveOwnerLease(
+            hushh_id="owner",
+            lease_id="lease",
+            claim_name="claim",
+            sandbox_name="sandbox",
+            pod_ip="127.0.0.1",
+            port=8080,
+            pod_key_id="podk_test",
+            pod_public_key="test",
+            last_activity_s=time.monotonic(),
+        )
+    )
+    monkeypatch.setattr(manager, "ensure_owner_lease", wake)
+    forwarded: list[str] = []
+
+    def pod(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/one/pod/live/session"
+        forwarded.append(request.headers["X-Consent-Token"])
+        return httpx.Response(200, json={"ok": True})
+
+    app = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(pod)) as proxy,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://edge.test",
+            headers={"Authorization": _edge_bearer("owner")},
+        ) as client,
+    ):
+        monkeypatch.setattr(manager, "_get_proxy_http_client", lambda: proxy)
+        path = "/u/owner/api/one/pod/live/session"
+        residues = set()
+        for grant in grants:
+            encoded, signature = grant.token[4:].split(".", 1)
+            residue = len(base64.urlsafe_b64decode(encoded)) % 3
+            residues.add(residue)
+            bare = encoded.rstrip("=")
+            assert encoded == bare + ("", "==", "=")[residue]
+            assert signature.startswith("ed25519.edge-test.") == (algorithm == "ed25519")
+            valid = [grant.token]
+            if residue:
+                valid.append(f"HCT:{bare}.{signature}")
+            malformed = [
+                f"HCT:{encoded}=.{signature}",
+                f"HCT:{bare[:2]}={bare[2:]}.{signature}",
+                f"HCT:{bare}!.{signature}",
+            ]
+            if residue == 1:
+                # Partial padding and nonzero unused bits can decode to identical bytes.
+                alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+                alias = bare[:-1] + alphabet[alphabet.index(bare[-1]) + 1]
+                malformed.extend([f"HCT:{bare}=.{signature}", f"HCT:{alias}==.{signature}"])
+            if algorithm == "ed25519" and residue == 0:
+                valid.append(grant.token + "==")
+                malformed.extend([grant.token + "=", grant.token + "==="])
+                other_signature = next(g.signature for g in grants if g is not grant)
+                malformed.append(f"HCT:{encoded}.{other_signature}")
+
+            for value in valid:
+                response = await client.post(path, headers={"X-Consent-Token": value}, json={})
+                assert response.status_code == 200
+                assert forwarded.pop() == value
+            wake.reset_mock()
+            for value in malformed:
+                response = await client.post(path, headers={"X-Consent-Token": value}, json={})
+                assert response.status_code == 401
+                assert response.json()["detail"]["code"] == SANDBOX_CALLER_UNAUTHORIZED
+            wake.assert_not_awaited()
+        assert residues == {0, 1, 2}
+        # HCT wire compatibility must not change the unpadded PST format.
+        response = await client.post(
+            path,
+            headers={
+                "Authorization": _edge_bearer("owner") + "=",
+                "X-Consent-Token": grants[0].token,
+            },
+            json={},
+        )
+        assert response.status_code == 401
+        wake.assert_not_awaited()
 
 
 def test_open_free_adoption_and_router_coalesces_active_owner() -> None:

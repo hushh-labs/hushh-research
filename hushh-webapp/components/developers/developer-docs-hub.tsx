@@ -150,14 +150,14 @@ function formatDeveloperAccessError(
       error.code === "DEVELOPER_API_DISABLED_IN_PRODUCTION")
   ) {
     if (runtime.environment === "local") {
-      return `Developer access is turned off on ${runtime.apiOrigin}. Start the backend with DEVELOPER_API_ENABLED=true, then refresh this page.`;
+      return "Developer access is turned off in this local environment. Enable developer access on the backend and refresh this page.";
     }
 
     if (runtime.environment === "uat") {
-      return `Developer access is not enabled on the current UAT backend yet. Turn on DEVELOPER_API_ENABLED for ${runtime.apiOrigin} and try again.`;
+      return "Developer access is not enabled on the current UAT environment yet.";
     }
 
-    return "Developer access is not enabled on this production backend.";
+    return "Developer access is not enabled on this environment.";
   }
 
   return error instanceof Error ? error.message : fallback;
@@ -227,7 +227,7 @@ function RuntimeValueRow({
             Copy
           </MorphyButton>
         </div>
-        <div className="max-w-full min-w-0 rounded-[18px] border border-border/60 bg-background/85 px-3 py-3 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] text-foreground break-all">
+        <div className="max-w-full min-w-0 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/80 bg-background/85 px-3 py-3 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] text-foreground break-all">
           {value}
         </div>
       </SurfaceInset>
@@ -252,7 +252,7 @@ function RuntimeValueRow({
 
 function CodeList({ values }: { values: readonly string[] }) {
   return (
-    <div className="min-w-0 max-w-full divide-y divide-border/60 rounded-2xl border border-border/60 bg-background/70">
+    <div className="min-w-0 max-w-full divide-y divide-[color:var(--app-separator)]/75 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/80 bg-background/70">
       {values.map((value) => (
         <code
           key={value}
@@ -267,7 +267,7 @@ function CodeList({ values }: { values: readonly string[] }) {
 
 function PublicToolCatalog() {
   return (
-    <div className="min-w-0 max-w-full divide-y divide-border/60 rounded-[var(--app-radius-lg)] border border-border/60 bg-background/55">
+    <div className="min-w-0 max-w-full divide-y divide-[color:var(--app-separator)]/75 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/80 bg-background/55">
       {PUBLIC_MCP_TOOLS.map((tool) => (
         <div key={tool.name} className="min-w-0 space-y-1 px-4 py-3">
           <code className="block min-w-0 break-words font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] font-semibold text-foreground">
@@ -312,7 +312,7 @@ function SnippetCard({
       </div>
       <div
         data-slot="developer-code-editor"
-        className="min-w-0 max-w-full w-full overflow-hidden rounded-2xl border border-black/30 bg-[#272822] shadow-sm"
+        className="min-w-0 max-w-full w-full overflow-hidden rounded-[var(--app-card-radius-compact)] border border-black/30 bg-[#1c1d1f] shadow-sm dark:border-white/10"
       >
         <div className="flex min-h-10 [@media(max-width:767px),(any-pointer:coarse)]:min-h-11 items-center justify-between gap-2 border-b border-white/10 bg-black/15 px-3">
           <div className="flex min-w-0 items-center gap-2" aria-hidden="true">
@@ -375,11 +375,11 @@ function DeveloperSectionShell({
       <Accordion
         type="single"
         collapsible
-        value={isOpen ? sectionId : undefined}
+        value={isOpen ? sectionId : ""}
         onValueChange={(value) =>
           onMobileSectionChange(sectionId, value === sectionId)
         }
-        className="border-b border-border/60 last:border-b-0"
+        className="border-b border-[color:var(--app-separator)]/80 last:border-b-0"
       >
         <AccordionItem value={sectionId} className="border-b-0">
           <AccordionTrigger className="py-4 hover:no-underline">
@@ -416,7 +416,7 @@ function SignedOutAccessCard({
   return (
     <SurfaceCard>
       <SurfaceCardContent className="pt-6">
-        <Empty className="border-border/65 bg-background/65">
+        <Empty className="border-[color:var(--app-separator)]/80 bg-background/65">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <LockKeyhole className="size-5" />
@@ -427,7 +427,7 @@ function SignedOutAccessCard({
             <EmptyDescription>
               The docs and live contract stay open to everyone on this page.
               Sign in only when you want a personal developer token, editable
-              app identity, and copy-ready snippets tied to your Hussh account.
+              app identity, and copy-ready snippets tied to your hussh account.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -516,9 +516,9 @@ function AccessWorkspace({
           </SurfaceCardDescription>
         </SurfaceCardHeader>
         <SurfaceCardContent className="space-y-4">
-          <Skeleton className="h-24 rounded-3xl" />
-          <Skeleton className="h-10 rounded-2xl" />
-          <Skeleton className="h-10 rounded-2xl" />
+          <Skeleton className="h-24 rounded-[var(--app-card-radius-standard)]" />
+          <Skeleton className="h-10 rounded-[var(--app-card-radius-compact)]" />
+          <Skeleton className="h-10 rounded-[var(--app-card-radius-compact)]" />
         </SurfaceCardContent>
       </SurfaceCard>
     );
@@ -533,14 +533,14 @@ function AccessWorkspace({
           </SurfaceCardTitle>
           <SurfaceCardDescription>
             One developer app and one active credential are created for your
-            Hussh account. Information access still requires a separate
+            hussh account. Information access still requires a separate
             user-by-user decision in Access.
           </SurfaceCardDescription>
         </SurfaceCardHeader>
         <SurfaceCardContent className="space-y-5">
           <SurfaceInset className="space-y-2">
             <p className="text-one-caption font-semibold uppercase tracking-[0.18em] text-primary/80">
-              Current Hussh account
+              Current hussh account
             </p>
             <p className="text-one-label font-semibold text-foreground">
               {signedInDisplayName || signedInEmail || "Signed-in user"}
@@ -552,12 +552,12 @@ function AccessWorkspace({
               </p>
             ) : (
               <p className="text-one-body text-muted-foreground">
-                Developer access will be created for the Hussh account currently
+                Developer access will be created for the hussh account currently
                 signed in on this page.
               </p>
             )}
           </SurfaceInset>
-          <Empty className="border-border/65 bg-background/65 py-10">
+          <Empty className="border-[color:var(--app-separator)]/80 bg-background/65 py-10">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <KeyRound className="size-5" />
@@ -567,7 +567,7 @@ function AccessWorkspace({
               </EmptyTitle>
               <EmptyDescription>
                 Turn on access once and your app identity, developer token, and
-                live setup snippets will be generated from this signed-in Hussh
+                live setup snippets will be generated from this signed-in hussh
                 account.
               </EmptyDescription>
             </EmptyHeader>
@@ -753,7 +753,7 @@ function AccessWorkspace({
                 )}
                 {revealedClientSecret ? (
                   <div className="rounded-[18px] border border-amber-500/20 bg-amber-500/5 p-3 text-one-body">
-                    <p className="font-medium">Client secret — shown once</p>
+                    <p className="font-medium">Client secret (shown once)</p>
                     <code className="mt-2 block max-w-full min-w-0 overflow-x-auto rounded-lg bg-background/80 p-2 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)]">
                       {revealedClientSecret}
                     </code>
@@ -1397,6 +1397,7 @@ export function DeveloperDocsHub({
     <TooltipProvider>
       <AppPageShell
         width="agent"
+        data-profile-type-scale="page"
         className="relative isolate"
         nativeTest={{
           routeId: "/developers",
@@ -1407,7 +1408,7 @@ export function DeveloperDocsHub({
       >
         <AppPageHeaderRegion>
           <KnowledgeSectionHeader
-            title="Hussh Consent MCP"
+            title="hussh Consent MCP"
             description="A five-tool, consent-first connection for agents and product experiences."
             icon={Cable}
             tone="green"
@@ -1452,7 +1453,7 @@ export function DeveloperDocsHub({
                       copyLabel="Remote MCP URL"
                       isMobile={isMobile}
                     />
-                    <dl className="grid min-w-0 gap-3 border-t border-border/60 pt-3">
+                    <dl className="grid min-w-0 gap-3 border-t border-[color:var(--app-separator)]/80 pt-3">
                       <div className="min-w-0 space-y-1">
                         <dt className="text-one-caption font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                           2. Authenticate
@@ -1985,7 +1986,7 @@ export function DeveloperDocsHub({
                       />
                       <SnippetCard
                         title="Request consent"
-                        description="Send a single scope request and let the person approve it in Hussh."
+                        description="Send a single scope request and let the person approve it in hussh."
                         code={restSnippets.requestConsent}
                         copyLabel="Request consent curl"
                       />

@@ -171,6 +171,8 @@ describe("app bottom navigation", () => {
       "dashboard",
     );
     expect(resolveBottomNavActiveKey(ROUTES.PROFILE, "ria")).toBe("dashboard");
+    expect(resolveBottomNavActiveKey(ROUTES.GMAIL, "one")).toBe("gmail");
+    expect(resolveBottomNavActiveKey(ROUTES.ONE_KYC, "one")).toBe("dashboard");
     expect(resolveBottomNavContextKey(ROUTES.CONNECTED_SYSTEMS, "one")).toBe(
       "connected",
     );

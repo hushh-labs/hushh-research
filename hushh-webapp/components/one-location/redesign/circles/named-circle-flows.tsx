@@ -847,10 +847,12 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
       </div> : null}
       <div hidden={step !== "details"} className={inTaskSurface ? taskSurfaceStyles.createDetails : "space-y-5"}>
       <Body className={cn("space-y-5", connectStyles.circleCreateDetails)}>
-      <h1 className="sr-only">Create a Circle</h1>
+      {!inTaskSurface ? <h1 className="sr-only">Create a Circle</h1> : null}
 
       <div className="space-y-1">
-        <h2 className="text-[14px] font-semibold text-foreground">Name your circle</h2>
+        {!inTaskSurface ? (
+          <h2 className="text-[14px] font-semibold text-foreground">Name your circle</h2>
+        ) : null}
         <p className={cn(connectStyles.circleCreateDescription, "text-[color:var(--app-secondary-label)]")}>
           Step 1 of 2 · Name your circle, then add people next.
         </p>

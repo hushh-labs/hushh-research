@@ -23,11 +23,17 @@ import {
   Trash2,
   X,
 } from "@/components/icons";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 import { ONE_CHAT_MUSE_BUBBLE_CLASSNAME } from "@/components/agent/chat-message-styles";
-import type { OneChatReplyMessageDetail } from "@/components/agent/workspace/message-action-bar";
+import {
+  DELETE_EXCHANGE_HINT,
+  DELETE_EXCHANGE_LABEL,
+  DELETE_EXCHANGE_TOOLTIP,
+  type OneChatReplyMessageDetail,
+} from "@/components/agent/workspace/message-action-bar";
 import {
   splitAssistantReplyBlocks,
   type MuseReplyBlock,
@@ -84,8 +90,8 @@ export function MuseBlockActionMenu({
     const updatePosition = () => {
       const rect = trigger.getBoundingClientRect();
       const menuEl = menuRef.current;
-      const menuWidth = menuEl?.offsetWidth || 176;
-      const menuHeight = menuEl?.offsetHeight || 220;
+      const menuWidth = menuEl?.offsetWidth || 224;
+      const menuHeight = menuEl?.offsetHeight || 260;
       const viewportMargin = 12;
       const bottomSafeInset = 148;
       const topSafeInset = 72;
@@ -192,9 +198,10 @@ export function MuseBlockActionMenu({
           aria-label={`Reply to ${label}`}
           title="Reply"
           onClick={handleReply}
-          className="grid h-9 w-9 place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 motion-reduce:transition-none hover:bg-foreground/[0.07] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2"
+          className="relative grid h-9 w-9 touch-manipulation place-items-center overflow-hidden rounded-full text-muted-foreground transition-[color,background-color,opacity] duration-150 motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2"
         >
           <ArrowBendUpLeft size={18} aria-hidden="true" />
+          <MaterialRipple variant="none" effect="glass" />
         </button>
       ) : null}
       <button
@@ -204,13 +211,14 @@ export function MuseBlockActionMenu({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "grid h-9 w-9 place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2",
+          "relative grid h-9 w-9 touch-manipulation place-items-center overflow-hidden rounded-full text-muted-foreground transition-[color,background-color,opacity] duration-150 motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2",
           open
             ? "bg-foreground/[0.07] text-foreground"
             : "hover:bg-foreground/[0.07] hover:text-foreground",
         )}
       >
         <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+        <MaterialRipple variant="none" effect="glass" />
       </button>
       {open && typeof document !== "undefined"
         ? createPortal(
@@ -219,15 +227,16 @@ export function MuseBlockActionMenu({
               role="group"
               aria-label={`Actions for ${label}`}
               style={menuStyle ?? { position: "fixed", visibility: "hidden", zIndex: 1100 }}
-              className="min-w-[11rem] rounded-[0.875rem] border border-border bg-background p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+              className="min-w-[14rem] max-w-[16.5rem] rounded-[0.875rem] border border-border bg-background p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
             >
               <button
                 type="button"
                 onClick={() => void handleCopy()}
-                className="flex min-h-11 w-full items-center gap-2.5 rounded-[0.5rem] px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
+                className="relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
               >
                 <Copy size={17} aria-hidden="true" />
                 <span>Copy</span>
+                <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
               </button>
               {onRate ? (
                 <>
@@ -239,12 +248,13 @@ export function MuseBlockActionMenu({
                       onRate(liked ? null : "up");
                     }}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-2.5 rounded-[0.5rem] px-3 py-2 text-left text-sm transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
+                      "relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
                       liked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
                     )}
                   >
                     <ThumbsUp size={17} weight={liked ? "fill" : "regular"} aria-hidden="true" />
                     <span>Like</span>
+                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                   </button>
                   <button
                     type="button"
@@ -254,12 +264,13 @@ export function MuseBlockActionMenu({
                       onRate(disliked ? null : "down");
                     }}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-2.5 rounded-[0.5rem] px-3 py-2 text-left text-sm transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
+                      "relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
                       disliked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
                     )}
                   >
                     <ThumbsDown size={17} weight={disliked ? "fill" : "regular"} aria-hidden="true" />
                     <span>Dislike</span>
+                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                   </button>
                 </>
               ) : null}
@@ -271,21 +282,32 @@ export function MuseBlockActionMenu({
                     setOpen(false);
                     onRetry();
                   }}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-[0.5rem] px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:pointer-events-none disabled:opacity-45"
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:pointer-events-none disabled:opacity-45"
                 >
                   <RotateCcw className="h-[17px] w-[17px]" aria-hidden="true" />
                   <span>Regenerate</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover disabled={retryDisabled} className="z-0" />
                 </button>
               ) : null}
               {onDeleteMessage ? (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  className="mt-1 flex min-h-11 w-full items-center gap-2.5 rounded-[0.5rem] border-t border-border/70 px-3 py-2 text-left text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
-                >
-                  <Trash2 className="h-[17px] w-[17px]" aria-hidden="true" />
-                  <span>{role === "user" ? "Delete" : "Delete reply"}</span>
-                </button>
+                <div className="mt-1 border-t border-border/70 pt-1">
+                  <button
+                    type="button"
+                    aria-label={DELETE_EXCHANGE_LABEL}
+                    title={DELETE_EXCHANGE_TOOLTIP}
+                    onClick={handleDelete}
+                    className="relative flex min-h-11 w-full touch-manipulation items-start gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
+                  >
+                    <Trash2 className="mt-0.5 h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span>{DELETE_EXCHANGE_LABEL}</span>
+                      <span className="text-[11.5px] font-normal leading-4 text-muted-foreground">
+                        {DELETE_EXCHANGE_HINT}
+                      </span>
+                    </span>
+                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
+                  </button>
+                </div>
               ) : null}
             </div>,
             document.body,
@@ -629,9 +651,10 @@ export function MessageLongPressSheet({
                   setSelecting(false);
                   setSelectionError("");
                 }}
-                className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+                className="relative grid h-11 w-11 touch-manipulation place-items-center overflow-hidden rounded-full text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] hover:text-foreground"
               >
                 <X size={20} aria-hidden="true" />
+                <MaterialRipple variant="none" effect="glass" />
               </button>
             </div>
             <p className="text-xs text-muted-foreground">Drag the handles to select text.</p>
@@ -653,17 +676,19 @@ export function MessageLongPressSheet({
               <button
                 type="button"
                 onClick={() => textareaRef.current?.select()}
-                className="inline-flex min-h-11 items-center justify-center rounded-full border border-border px-4 text-sm font-medium text-foreground hover:bg-foreground/[0.06]"
+                className="relative inline-flex min-h-11 touch-manipulation items-center justify-center overflow-hidden rounded-full border border-border px-4 text-sm font-medium text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.06]"
               >
                 Select all
+                <MaterialRipple variant="none" effect="glass" />
               </button>
               <button
                 type="button"
                 onClick={() => void handleCopySelection()}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[color:var(--app-accent)] px-4 text-sm font-medium text-[color:var(--app-accent-fg)]"
+                className="relative inline-flex min-h-11 touch-manipulation items-center justify-center gap-2 overflow-hidden rounded-full bg-[color:var(--app-accent)] px-4 text-sm font-medium text-[color:var(--app-accent-fg)] transition-opacity motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-85"
               >
                 <Copy size={18} aria-hidden="true" />
                 <span>Copy</span>
+                <MaterialRipple variant="none" effect="fill" />
               </button>
             </div>
           </div>
@@ -681,7 +706,7 @@ export function MessageLongPressSheet({
             </div>
             <div
               className={cn(
-                "w-full max-w-[15rem] rounded-[1rem] border border-border bg-background p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.24)]",
+                "w-full max-w-[17rem] rounded-[1rem] border border-border bg-background p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.24)]",
                 target.role === "user" && "self-end",
               )}
             >
@@ -692,19 +717,21 @@ export function MessageLongPressSheet({
                     onReply(target.text);
                     onClose();
                   }}
-                  className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.07]"
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
                 >
                   <ArrowBendUpLeft size={20} aria-hidden="true" />
                   <span>Reply</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                 </button>
               ) : null}
               <button
                 type="button"
                 onClick={() => void handleCopy(target.text)}
-                className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.07]"
+                className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
               >
                 <Copy size={20} aria-hidden="true" />
                 <span>Copy</span>
+                <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
               </button>
               <button
                 type="button"
@@ -712,10 +739,11 @@ export function MessageLongPressSheet({
                   setSelectionError("");
                   setSelecting(true);
                 }}
-                className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.07]"
+                className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
               >
                 <FileText className="h-5 w-5" aria-hidden="true" />
                 <span>Select</span>
+                <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
               </button>
               {target.role === "assistant" && onRate ? (
                 <>
@@ -727,12 +755,13 @@ export function MessageLongPressSheet({
                       onClose();
                     }}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm hover:bg-foreground/[0.07]",
+                      "relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]",
                       liked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
                     )}
                   >
                     <ThumbsUp size={20} weight={liked ? "fill" : "regular"} aria-hidden="true" />
                     <span>Like</span>
+                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                   </button>
                   <button
                     type="button"
@@ -742,12 +771,13 @@ export function MessageLongPressSheet({
                       onClose();
                     }}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm hover:bg-foreground/[0.07]",
+                      "relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]",
                       disliked ? "font-medium text-[color:var(--app-accent)]" : "text-foreground",
                     )}
                   >
                     <ThumbsDown size={20} weight={disliked ? "fill" : "regular"} aria-hidden="true" />
                     <span>Dislike</span>
+                    <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                   </button>
                 </>
               ) : null}
@@ -759,43 +789,56 @@ export function MessageLongPressSheet({
                     onRetry();
                     onClose();
                   }}
-                  className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.07] disabled:pointer-events-none disabled:opacity-45"
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] disabled:pointer-events-none disabled:opacity-45"
                 >
                   <RotateCcw className="h-5 w-5" aria-hidden="true" />
                   <span>Regenerate</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover disabled={retryDisabled} className="z-0" />
                 </button>
               ) : null}
               {target.role === "assistant" ? (
                 <button
                   type="button"
                   onClick={() => void handleShare()}
-                  className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground hover:bg-foreground/[0.07]"
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
                 >
                   <Share2 className="h-5 w-5" aria-hidden="true" />
                   <span>Share</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                 </button>
               ) : null}
               {onDelete ? (
                 <button
                   type="button"
+                  aria-label={DELETE_EXCHANGE_LABEL}
+                  title={DELETE_EXCHANGE_TOOLTIP}
                   onClick={() => {
                     onDelete();
                     onClose();
                   }}
-                  className="flex min-h-11 w-full items-center gap-3.5 rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
+                  className="relative flex min-h-11 w-full touch-manipulation items-start gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10"
                 >
-                  <Trash2 className="h-5 w-5" aria-hidden="true" />
-                  <span>{target.role === "user" ? "Delete" : "Delete reply"}</span>
+                  <Trash2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span>{DELETE_EXCHANGE_LABEL}</span>
+                    <span className="text-[11.5px] font-normal leading-4 text-muted-foreground">
+                      {DELETE_EXCHANGE_HINT}
+                    </span>
+                  </span>
+                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={onClose}
-                className="mt-1.5 flex min-h-11 w-full items-center gap-3.5 rounded-b-[0.625rem] border-t border-border px-3 py-2 text-left text-sm text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
-              >
-                <X size={20} aria-hidden="true" />
-                <span>Cancel</span>
-              </button>
+              <div className="mt-1.5 border-t border-border pt-1.5">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] hover:text-foreground"
+                >
+                  <X size={20} aria-hidden="true" />
+                  <span>Cancel</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
+                </button>
+              </div>
             </div>
           </>
         )}

@@ -90,3 +90,26 @@ export function formatPublicInviteDisplayUrl(rawUrl: string): string {
   }
   return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
 }
+
+/**
+ * Short display form of a one-time connection invite link for owner-facing UI.
+ * Keeps the origin and path readable without exposing the full opaque token;
+ * Copy/Share still hand over the full URL.
+ */
+export function formatCircleInviteDisplayUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  const inviteMatch = trimmed.match(/^(https?:\/\/[^?#]+\/invite\/)([^/?#]+)/i);
+  if (inviteMatch) {
+    const prefix = inviteMatch[1]!;
+    const token = inviteMatch[2]!;
+    return `${prefix}${token.slice(0, 8)}..`;
+  }
+  const relativeMatch = trimmed.match(/^(\/one\/location\/invite\/)([^/?#]+)/i);
+  if (relativeMatch) {
+    const prefix = relativeMatch[1]!;
+    const token = relativeMatch[2]!;
+    return `${prefix}${token.slice(0, 8)}..`;
+  }
+  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
+}

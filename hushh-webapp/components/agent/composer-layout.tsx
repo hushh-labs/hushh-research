@@ -20,12 +20,16 @@ function oneLineLimit(field: HTMLTextAreaElement): number | null {
   return line > 0 ? line * 1.5 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : null;
 }
 
+/** Spaces alone are an empty draft. A line break is not: it needs the second row. */
+const isBlank = (text: string) => !text.trim() && !text.includes("\n");
+
 /**
  * The one-line composer opens into two rows when its text wraps or holds a line
- * break. It stays open while any text remains, so deleting words never moves the
- * field under the caret. Only an empty draft closes it. Wide screens always show
- * two rows, which CSS owns, so nothing is measured there. A native composer sizes
- * itself, and opening this one would restart its editor, so it is not measured.
+ * break, or when `held` says the draft carries something besides text: a file, a
+ * pasted document, a reply or a Drive selection. It stays open while any text
+ * remains, so deleting words never moves the field under the caret. Only an empty
+ * draft closes it. A native composer sizes itself, and opening this one would
+ * restart its editor, so it is not measured.
  *
  * Styles are read when the field changes size, not on each key. A key costs one
  * height read and no style write.
@@ -38,6 +42,7 @@ export function useComposerExpansion(
   expanded: boolean,
   setExpanded: (expanded: boolean) => void,
   nativeOwned = false,
+  held = false,
 ) {
   const limit = useRef<number | null>(null);
   const measured = visible && !expanded && !nativeOwned;
@@ -50,7 +55,7 @@ export function useComposerExpansion(
     // Rotation and new actions narrow the line without changing the text.
     const observer = new ResizeObserver(() => {
       limit.current = oneLineLimit(field);
-      if (field.value && limit.current !== null && field.scrollHeight >= limit.current) setExpanded(true);
+      if (!isBlank(field.value) && limit.current !== null && field.scrollHeight >= limit.current) setExpanded(true);
     });
     observer.observe(field);
     return () => observer.disconnect();
@@ -58,14 +63,18 @@ export function useComposerExpansion(
 
   useLayoutEffect(() => {
     if (!visible) return;
-    if (!text) {
+    if (held && !nativeOwned) {
+      if (!expanded) setExpanded(true);
+      return;
+    }
+    if (isBlank(text)) {
       if (expanded) setExpanded(false);
       return;
     }
     const field = ref.current;
     if (!measured || !field || limit.current === null) return;
     if (text.includes("\n") || field.scrollHeight >= limit.current) setExpanded(true);
-  }, [ref, host, visible, measured, text, expanded, setExpanded]);
+  }, [ref, host, visible, measured, text, expanded, setExpanded, nativeOwned, held]);
 }
 
 export function useComposerFieldSize(

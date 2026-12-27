@@ -584,9 +584,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           // An address the owner typed for someone else stays.
           if (!goes.delegate || !to.trim()) setTo(answer.to);
           setReplyAllCc(others);
-          const copied = [...(answer.handOver ? answer.cc ?? [] : extra.cc ?? []), ...(extra.bcc ?? [])];
-          sentTo = [...(!goes.delegate || !to.trim() ? parseAddresses(answer.to).addresses : people.addresses), ...copied].join();
           const leaveOut = [...parseAddresses(answer.to).addresses, ...removed.current];
+          const copied = [...(answer.handOver ? withFound(extra, answer.cc ?? [], leaveOut) : extra.cc ?? []), ...(extra.bcc ?? [])];
+          sentTo = [...(!goes.delegate || !to.trim() ? parseAddresses(answer.to).addresses : people.addresses), ...copied].join();
           if (answer.handOver) setExtra((now) => ({ ...now, cc: withFound(now, answer.cc ?? [], leaveOut) }));
           after = { subject: answer.subject, body: answer.body };
         } else {

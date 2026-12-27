@@ -1422,6 +1422,37 @@ describe("DirectMessagesPage", () => {
       expect(URL.createObjectURL).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "Remove attachment" })).not.toBeInTheDocument();
     });
+
+    it("shows a composer-scoped attachment replacement notice without private filenames or global toasts", async () => {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+      const view = renderConnectionThread();
+      await screen.findByRole("button", { name: "Share document" });
+      const docInput = document.querySelector<HTMLInputElement>('input[accept*=".pdf"]')!;
+      const first = new File(["first"], "secret-contract.txt", { type: "text/plain" });
+      const second = new File(["second"], "secret-passport.txt", { type: "text/plain" });
+      const invalid = new File(["bad"], "secret-script.exe", { type: "application/x-msdownload" });
+
+      fireEvent.change(docInput, { target: { files: [first] } });
+      expect(screen.getByText(/secret-contract\.txt/)).toBeVisible();
+      expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+
+      fireEvent.change(docInput, { target: { files: [invalid] } });
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Unsupported file type.");
+      expect(screen.getByText(/secret-contract\.txt/)).toBeVisible();
+      expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+
+      fireEvent.change(docInput, { target: { files: [second] } });
+      expect(screen.getByText(/secret-passport\.txt/)).toBeVisible();
+      const notice = screen.getByText("Replaced previous attachment. Only one attachment can be sent per message.");
+      expect(notice.closest("form")).not.toBeNull();
+      expect(notice.textContent).not.toContain("secret-contract");
+      expect(notice.textContent).not.toContain("secret-passport");
+      expect(mocks.morphyToast.info).not.toHaveBeenCalled();
+
+      mocks.search = "person=person-2";
+      view.rerender(connectionThread());
+      expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+    });
   });
 
   registerDirectMessagePhotoPreviewCase({ renderConnectionThread });
@@ -3405,6 +3436,114 @@ describe("DirectMessagesPage", () => {
         expect(within(list).queryByRole("button", { name: "Question Peer", exact: true })).toBeNull();
       });
     }
+  });
+
+  it("shows owner-scoped Draft preview in inbox rows using the shared draft scope tuple and clears it on owner change", async () => {
+    const secondConv = {
+      ...mocks.conversation,
+      id: "conv-2",
+      peerPersonRef: "person-2",
+      peerDisplayName: "Bob",
+      latestMessage: {
+        id: "msg-bob",
+        conversationId: "conv-2",
+        senderIsViewer: false,
+        content: "Hey from Bob",
+        createdAt: "2026-12-26T09:00:00Z",
+        readAt: null,
+      },
+    };
+    mocks.listConversations.mockResolvedValue({
+      items: [mocks.conversation, secondConv],
+      unreadCount: 0,
+      nextCursor: null,
+    });
+    mocks.getConversationWithPerson.mockImplementation(async ({ personRef }: { personRef: string }) => ({
+      conversation: personRef === "person-2" ? secondConv : mocks.conversation,
+      peerPersonRef: personRef,
+      peerDisplayName: personRef === "person-2" ? "Bob" : mocks.conversation.peerDisplayName,
+      peerPhotoUrl: null,
+      canSend: true,
+      disconnectedNotice: null,
+    }));
+    mocks.getConversationMessages.mockImplementation(async ({ conversationId }: { conversationId: string }) => ({
+      conversation: conversationId === "conv-2" ? secondConv : mocks.conversation,
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    }));
+    const view = renderConnectionThread();
+    const draftBox = await screen.findByPlaceholderText(/Message /);
+    fireEvent.change(draftBox, { target: { value: "Unsent private note" } });
+
+    // Switch to conv-2: conv-1 row should display Draft: Unsent private note.
+    mocks.search = "person=person-2";
+    view.rerender(connectionThread());
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    expect(await within(list).findByText("Draft:")).toBeVisible();
+    expect(within(list).getByText(/Unsent private note/)).toBeVisible();
+
+    // Switch signed-in owner: viewer-1's draft must not leak to viewer-2.
+    mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("token-2") };
+    act(() => publishValidatedAuthSessionOwner("viewer-2"));
+    view.rerender(connectionThread());
+    await waitFor(() => {
+      expect(within(list).queryByText(/Unsent private note/)).toBeNull();
+    });
+  });
+
+  it("returns focus to Add attachment on Escape from attach menu and share dialog on the same thread, without stealing focus after switching threads", async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const vaultValue = {
+      vaultKey: "ab".repeat(32),
+      vaultOwnerToken: "test-vault-token",
+      isVaultUnlocked: true,
+    } as never;
+    const renderWithVault = () => (
+      <VaultContext.Provider value={vaultValue}>
+        {connectionThread()}
+      </VaultContext.Provider>
+    );
+    const view = render(renderWithVault());
+    const attachButton = await screen.findByRole("button", { name: "Add attachment" });
+
+    // Escape from the attach dropdown returns focus to Add attachment via supported Radix behavior.
+    fireEvent.keyDown(attachButton, { key: "Enter", code: "Enter" });
+    const menu = await screen.findByRole("menu");
+    fireEvent.keyDown(menu, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(attachButton);
+
+    // Escape from a share dialog returns focus to Add attachment on the same thread.
+    fireEvent.keyDown(attachButton, { key: "Enter", code: "Enter" });
+    fireEvent.click(await screen.findByTestId("dm-composer-share-location"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    act(() => {
+      while (rafQueue.length) rafQueue.shift()!(0);
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add attachment" }));
+
+    // Re-open, close via Escape, and switch thread before the rAF runs: focus must not jump to the new thread's attach button.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter", code: "Enter" });
+    fireEvent.click(await screen.findByTestId("dm-composer-share-location"));
+    const dialog2 = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog2, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    mocks.search = "person=person-2";
+    view.rerender(renderWithVault());
+    const searchInput = screen.getByRole("searchbox", { name: "Search conversations" });
+    searchInput.focus();
+    act(() => {
+      while (rafQueue.length) rafQueue.shift()!(0);
+    });
+    expect(document.activeElement).toBe(searchInput);
   });
 
 });

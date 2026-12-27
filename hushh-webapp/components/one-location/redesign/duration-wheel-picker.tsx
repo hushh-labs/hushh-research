@@ -61,6 +61,8 @@ export const DURATION_WHEEL_ITEM_HEIGHT_PX = 40;
  * string rather than a copy of it.
  */
 export const DURATION_WHEEL_FRAME_CLASS = "mx-auto max-w-[260px] sm:mx-0";
+export const DURATION_WHEEL_COLUMNS_CLASS =
+  "relative mx-auto flex w-full max-w-[280px] items-center justify-center gap-3 px-2";
 const ITEM_HEIGHT = DURATION_WHEEL_ITEM_HEIGHT_PX;
 const DEFAULT_VISIBLE_ROWS = 5;
 
@@ -552,13 +554,13 @@ export function DurationWheelPicker({
           same way, and the pressed button is the single place the state is
           stated. */}
       {openEnded ? null : (
-      <div className="mx-auto flex flex-col items-center gap-3">
-        {/* Unit label sits INLINE, to the right of its column, not in a
-            header row above the wheel -- matches iOS's own Timer picker.
-            Static/non-scrolling, and deliberately muted rather than styled
-            as part of the highlighted selection. */}
+      <div className="mx-auto flex w-full flex-col items-center gap-1.5">
+        {/* Side-by-side Hours and Minutes columns sharing one center selection
+            bar (iOS Timer style) so both units are scannable at once and fit
+            compactly inside the 3-row custom drawer without vertical bloat. */}
         <div
-          className="relative flex w-full items-center justify-center gap-2"
+          data-testid="duration-wheel-columns"
+          className={DURATION_WHEEL_COLUMNS_CLASS}
           style={{ height: viewportHeight }}
         >
           <div
@@ -566,47 +568,47 @@ export function DurationWheelPicker({
             className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-[12px] border-y border-border/70 bg-muted/40"
             style={{ height: ITEM_HEIGHT }}
           />
-          <WheelColumn
-            items={HOURS_VALUES}
-            formatLabel={(h) => String(h)}
-            selectedIndex={hoursIndex}
-            onSettledIndex={setHoursIndex}
-            apiRef={hoursApiRef}
-            disabled={openEnded}
-            ariaLabel="Hours"
-            unitSuffix="hr"
-            resyncToken={hoursResync}
-            visibleRows={visibleRows}
-          />
-          <span className="text-sm font-medium text-muted-foreground">
-            hours
-          </span>
+          <div className="relative z-10 flex items-center gap-1.5">
+            <WheelColumn
+              items={HOURS_VALUES}
+              formatLabel={(h) => String(h)}
+              selectedIndex={hoursIndex}
+              onSettledIndex={setHoursIndex}
+              apiRef={hoursApiRef}
+              disabled={openEnded}
+              ariaLabel="Hours"
+              unitSuffix="hr"
+              resyncToken={hoursResync}
+              visibleRows={visibleRows}
+            />
+            <span className="text-sm font-medium text-muted-foreground">
+              hours
+            </span>
+          </div>
+          <div className="relative z-10 flex items-center gap-1.5">
+            <WheelColumn
+              items={minuteItems}
+              formatLabel={(m) => String(m)}
+              selectedIndex={minutesIndex}
+              onSettledIndex={onMinutesSettled}
+              apiRef={minutesApiRef}
+              disabled={openEnded}
+              ariaLabel="Minutes"
+              unitSuffix="min"
+              resyncToken={minutesResync}
+              visibleRows={visibleRows}
+            />
+            <span className="text-sm font-medium text-muted-foreground">
+              min
+            </span>
+          </div>
         </div>
-        <div
-          className="relative flex w-full items-center justify-center gap-2"
-          style={{ height: viewportHeight }}
+        <p
+          data-location-type-role="helper"
+          className="text-center text-xs text-muted-foreground"
         >
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-[12px] border-y border-border/70 bg-muted/40"
-            style={{ height: ITEM_HEIGHT }}
-          />
-          <WheelColumn
-            items={minuteItems}
-            formatLabel={(m) => String(m)}
-            selectedIndex={minutesIndex}
-            onSettledIndex={onMinutesSettled}
-            apiRef={minutesApiRef}
-            disabled={openEnded}
-            ariaLabel="Minutes"
-            unitSuffix="min"
-            resyncToken={minutesResync}
-            visibleRows={visibleRows}
-          />
-          <span className="text-sm font-medium text-muted-foreground">
-            min
-          </span>
-        </div>
+          Up to 24 hours
+        </p>
       </div>
       )}
 

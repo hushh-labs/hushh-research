@@ -42,7 +42,8 @@ createRoot(document.getElementById("root")!).render(
       className={`${SIDE_PANE_SHEET_SURFACE_CLASSNAME} ${sidePaneRetainedClassName("right", true)}`} />
     <main data-app-inline-measure="bottom-chrome" data-app-chat-active
       className="relative z-(--z-transient) flex justify-end p-5">
-      <RuntimePicker />
+      {/* The width the picker has in One's sheet. */}
+      <div className="w-full max-w-[390px]"><RuntimePicker /></div>
     </main>
   </>,
 );

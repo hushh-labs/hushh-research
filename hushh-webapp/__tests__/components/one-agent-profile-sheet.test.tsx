@@ -1,6 +1,7 @@
-import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
+import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
 import { LIVE_MEMORY_BOUNDARY_COPY, type LiveMirrorClaim, type LiveMirrorView } from "@/lib/pkm/live-mirror-contract";
@@ -511,6 +512,32 @@ describe("One agent profile feed preview", () => {
     expect(mocks.close).not.toHaveBeenCalled();
     back();
     expect(mocks.close).toHaveBeenCalledWith(false);
+  });
+
+  it.each([["web", false], ["native", true]] as const)("offers the model picker above the tabs on %s and keeps the sheet open", async (_name, native) => {
+    mocks.native = native;
+    const onOpenChange = vi.fn();
+    const onModelChange = vi.fn();
+    render(<OneAgentProfileSheet open nativeReady onOpenChange={onOpenChange} modelControl={
+      <ModelRuntimeCombobox surface="one" saving={false} puppyLive={false} puppyState={null}
+        onSurfaceChange={vi.fn()} onModelChange={onModelChange}
+        preference={{ user_id: "viewer", source: "owner_pod", selected_model: null, effective_model: "gemini-helium",
+          verification: "previously_verified", choices: [
+            { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: true },
+            { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: false },
+          ] }} />} />);
+    const pane = native ? screen.getByTestId("native-one-pane") : screen.getByRole("dialog");
+    const picker = within(pane).getByTestId("agent-chat-model-picker");
+    expect(picker.compareDocumentPosition(within(pane).getByRole("tablist")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Escape closes the menu first and leaves the sheet alone.
+    fireEvent.click(picker);
+    fireEvent.keyDown(await screen.findByRole("listbox"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: /Gemini 4 Hydrogen/ }));
+    expect(onModelChange).toHaveBeenCalledExactlyOnceWith("gemini-4-hydrogen");
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("shows the shared live memory preview instead of static file cards, and closes before navigating", async () => {

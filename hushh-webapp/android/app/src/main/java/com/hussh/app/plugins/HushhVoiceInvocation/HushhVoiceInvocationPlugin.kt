@@ -118,6 +118,24 @@ class HushhVoiceInvocationPlugin : Plugin() {
         active.cancel(); call.resolve(JSObject().put("cancelled", true))
     }
 
+    @PluginMethod
+    fun startLiveAudioSession(call: PluginCall) {
+        // Android WebView handles full-duplex AEC through Chromium getUserMedia;
+        // the native AVAudioSession .voiceChat lease is iOS-only.
+        call.resolve(JSObject().apply {
+            put("active", false)
+            put("supported", false)
+            put("hardwareAec", false)
+            put("mode", "unsupported")
+            put("route", "default")
+        })
+    }
+
+    @PluginMethod
+    fun stopLiveAudioSession(call: PluginCall) {
+        call.resolve(JSObject().put("released", false))
+    }
+
     @Synchronized
     private fun cancelActive() { foreground = false; recording?.cancel() }
     @Synchronized

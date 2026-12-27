@@ -3,6 +3,8 @@
 /* The banner, the controls and the list under them. Not a container: on a phone Compose is fixed to the screen from in here. */
 .place { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; outline: none; }
 .place[hidden] { display: none; }
+/* On a phone Compose floats 12px above the bottom bars. The page already ends above the bars, so this is only its own height. */
+@media (width < 768px) { .place { padding-bottom: 48px; } }
 
 /* The filters of a list that has some. */
 .bar { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: 44px; margin-block: -4px; }
@@ -238,7 +240,7 @@
 /* A finger's own way to act on a row. */
 .swipe { position: relative; overflow: hidden; }
 .surface { position: relative; z-index: 1; background: var(--row); touch-action: pan-y; transition: transform var(--morphy-spring-route-push-duration) var(--morphy-spring-route-push-ease); }
-.reveal { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding-inline: 18px; font-size: 13px; line-height: 18px; font-weight: 600; opacity: 0; }
+.reveal { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding-inline: 18px; font-size: 12px; line-height: 18px; font-weight: 600; opacity: 0; }
 .reveal[data-side="left"] { justify-content: flex-end; }
 .reveal svg { width: 18px; height: 18px; }
 .reveal[data-tone="accent"] { background: var(--app-accent-tint); color: var(--app-accent-deep); }
@@ -250,7 +252,8 @@
 
 .selection {
   position: sticky;
-  bottom: calc(var(--app-bottom-fixed-ui, 96px) + 12px);
+  /* The page keeps the room of the bottom bars, and a sticky row starts above it. */
+  bottom: calc(var(--app-sticky-bottom-offset, 0px) + 12px);
   z-index: 5;
   display: flex;
   align-items: center;

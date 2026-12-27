@@ -92,7 +92,7 @@ describe("DeveloperDocsHub", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "Hussh Consent MCP",
+        name: "hussh Consent MCP",
       }),
     ).toBeTruthy();
     expect(screen.getByText("Connect in three steps")).toBeTruthy();

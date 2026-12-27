@@ -22,7 +22,7 @@ type State = { open: boolean; offer: PuppyModelOffer | null; picked: string | nu
 const CLOSED: State = { open: false, offer: null, picked: null };
 
 /**
- * Joins the model menu in the chat header to the Puppy chat below it. The chat
+ * Joins the model menu in One's sheet to the Puppy chat behind it. The chat
  * owns the list, the current model and the confirmation; the menu only lists
  * them and reports the pick. Kept outside React state so a list that arrives
  * repaints the menu alone, not the chat workspace.

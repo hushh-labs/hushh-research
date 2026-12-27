@@ -545,13 +545,13 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         </label>
       </div>
       {laneSwitcher}
-      <div role="group" aria-label="Filter Circles chats" className="flex flex-wrap items-center justify-center gap-1 px-3">
+      <div role="group" aria-label="Filter Circles chats" className="flex flex-wrap items-center justify-center gap-1.5 px-3 pb-1">
         {(["all", "unread", "favorites"] as const).map((value) => (
           <button
             key={value}
             type="button"
             aria-pressed={circleFilter === value}
-            className={`min-h-11 min-w-11 rounded-full px-3.5 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
+            className={`min-h-11 min-w-11 rounded-full border px-3.5 text-xs transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] font-semibold text-[color:var(--chat-accent-ink,var(--chat-accent))]" : "border-border/70 bg-background/80 font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
             onClick={() => setCircleFilter(value)}
           >
             {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}

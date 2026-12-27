@@ -216,8 +216,8 @@ test.describe("Agent Chat: which agent is answering", () => {
         const trigger = page.getByRole("combobox");
         const target = await trigger.boundingBox();
         expect(target!.height).toBeGreaterThanOrEqual(44);
-        expect(target!.width).toBeLessThanOrEqual(width === 390 ? 96 : 164);
-        const label = trigger.getByText(width === 390 ? "Helium" : "Gemini Helium", { exact: true });
+        expect(target!.width).toBeCloseTo(Math.min(width, 430) - 40, 0);
+        const label = trigger.getByText("Gemini Helium", { exact: true });
         await expect(label).toBeVisible();
         expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
         await expect(page.getByTestId("one-artwork")).toHaveJSProperty("complete", true);
@@ -239,8 +239,9 @@ test.describe("Agent Chat: which agent is answering", () => {
         page.on("pageerror", error => errors.push(error.message));
         await openFixture(page, { ...SHIPPED, welcomeTheme: theme }, width);
         const header = page.getByTestId("agent-header");
-        const picker = header.getByRole("combobox");
+        const picker = page.getByRole("combobox");
         await expect(picker).toHaveCount(1);
+        await expect(header.getByRole("combobox")).toHaveCount(0);
         await expect(header.getByRole("radiogroup")).toHaveCount(0);
         await expect(picker).toHaveAccessibleName(/Gemini Helium/i);
         await picker.click();
@@ -348,14 +349,9 @@ test.describe("Agent Chat: which agent is answering", () => {
       );
       const picker = page.getByTestId(PICKER);
       await expect(picker).toHaveAccessibleName(/Gemini Helium/);
-      if (width === 320 || width === 350) {
-        await expect(picker).toHaveText("", { useInnerText: true });
-        await expect(picker.locator("svg:visible").first()).toBeVisible();
-      } else if (width === 390) {
-        await expect(picker).toHaveText("Helium", { useInnerText: true });
-      } else if (width === 1280) {
-        await expect(picker).toHaveText("Gemini Helium", { useInnerText: true });
-      }
+      // The picker has a full row in One's sheet, so the whole name fits.
+      await expect(picker).toHaveText("Gemini Helium", { useInnerText: true });
+      await expect(page.getByTestId("agent-header").getByTestId(PICKER)).toHaveCount(0);
       const profileTarget = await box(page, "profile-open-button");
       const profilePhoto = await box(page, "profile-photo");
       expect(profileTarget.width).toBeGreaterThanOrEqual(44);
@@ -379,17 +375,10 @@ test.describe("Agent Chat: which agent is answering", () => {
         header: await box(page, "agent-header"),
       };
 
-      // The label determines width. The edge next to Profile must stay put.
-      expect(Math.abs(after.trigger.x + after.trigger.width -
-        (before.trigger.x + before.trigger.width))).toBeLessThanOrEqual(0.5);
-      for (const { trigger } of [before, after]) {
-        expect(trigger.width).toBeGreaterThanOrEqual(44);
-        expect(trigger.width).toBeLessThanOrEqual(width < 640 ? 96 : width < 1024 ? 132 : 164);
-        expect(trigger.height).toBeGreaterThanOrEqual(44);
-      }
-      expect(Math.abs(after.trigger.y - before.trigger.y)).toBeLessThanOrEqual(
-        0.5,
-      );
+      // The row keeps one size whatever the model is called.
+      expect(after.trigger).toEqual(before.trigger);
+      expect(before.trigger.width).toBeCloseTo(Math.min(width, 430) - 40, 0);
+      expect(before.trigger.height).toBeGreaterThanOrEqual(44);
 
       // The action cluster keeps its right edge and stays on the page.
       expect(
@@ -413,13 +402,9 @@ test.describe("Agent Chat: which agent is answering", () => {
         if (mode === "one") await switchTo(page, "one");
         const identity = await box(page, "agent-identity");
         const cluster = await box(page, "agent-header-cluster");
-        const trigger = await box(page, PICKER);
         const profile = await box(page, "profile-open-button");
         const portrait = await box(page, "one-profile-button");
-        expect(trigger.x).toBeGreaterThanOrEqual(portrait.x + portrait.width - 0.5);
-        expect(trigger.x + trigger.width).toBeLessThanOrEqual(profile.x + 0.5);
-        expect(trigger.width).toBeGreaterThanOrEqual(44);
-        expect(trigger.height).toBeGreaterThanOrEqual(44);
+        expect(profile.x).toBeGreaterThanOrEqual(portrait.x + portrait.width - 0.5);
         const disjoint = identity.y + identity.height <= cluster.y + 0.5 || identity.x + identity.width <= cluster.x + 0.5;
         expect(disjoint, "Identity and actions must occupy separate tracks, never overlap").toBe(true);
 
@@ -540,7 +525,6 @@ test.describe("One portrait header: responsive restoration", () => {
         const targets = [
           "history-button",
           "one-profile-button",
-          PICKER,
           "profile-open-button",
         ];
         const boxes = await Promise.all(targets.map((id) => box(page, id)));
@@ -611,7 +595,7 @@ test.describe("One portrait header: responsive restoration", () => {
       expect(portrait.width).toBe(104);
       expect((await box(page, "one-artwork")).width).toBe(104);
       expect(portrait.x + portrait.width / 2).toBeCloseTo(width / 2, 0);
-      for (const id of ["history-button", PICKER, "profile-open-button"]) {
+      for (const id of ["history-button", "profile-open-button"]) {
         const target = await box(page, id);
         expect(target.width).toBeGreaterThanOrEqual(44);
         expect(target.height).toBeGreaterThanOrEqual(44);
