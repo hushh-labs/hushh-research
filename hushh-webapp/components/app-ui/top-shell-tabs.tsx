@@ -289,7 +289,7 @@ function TopShellTabsBody({
               //
               // Wallet joined 2026-12 and no longer has a wider rail of its own:
               // its shell, its top bar and this strip are all the agent column.
-              "h-9 w-full max-w-[var(--app-workspace-content-width,calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard)))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              "min-h-9 h-auto w-full max-w-[var(--app-workspace-content-width,calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard)))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -318,7 +318,9 @@ function TopShellTabsBody({
               tabIndex={isActive ? 0 : -1}
               className={cn(
                 "relative z-10 flex min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
-                usesModuleSegmentedTabs ? "h-11 self-center" : "h-full",
+                usesModuleSegmentedTabs
+                  ? "min-h-8 h-auto self-stretch rounded-[8px] py-1 overflow-visible [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[6px] [@media(pointer:coarse)]:after:content-['']"
+                  : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 usesNarrowSpacing &&

@@ -102,8 +102,10 @@ test("@presentation Calendar account pickers show verified portraits and readabl
   expect(errors).toEqual([]);
 });
 
-// TopShellTabs renders 44px targets with 2px of padding above and below.
-const calendarStripHeight = 44 + 2 * 2;
+// TopShellTabs renders a compact 36px track (32px inner tabs + 2px vertical
+// padding) that grows with h-auto on 200% zoom or wrapped labels, while coarse
+// pointers expand the touch hit area by 6px top/bottom to preserve 44px targets.
+const calendarStripHeight = 32 + 2 * 2;
 
 test("the Calendar navigation strip keeps its height on every tab", async ({ page }) => {
   await openFixture(page, 1100, false, "standard", false, true);
@@ -112,7 +114,7 @@ test("the Calendar navigation strip keeps its height on every tab", async ({ pag
     const tab = tabs.getByRole("tab", { name, exact: true });
     if (name !== "Schedule") await tab.click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
-    expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(32);
     expect((await tabs.boundingBox())!.height).toBe(calendarStripHeight);
   }
 });
