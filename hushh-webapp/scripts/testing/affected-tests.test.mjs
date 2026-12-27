@@ -854,8 +854,8 @@ const DEV_PULL_REQUEST = { CI_UNIT_SELECTION: "dev-pull-request" };
 test("every frontend change keeps true repo-wide scanners while dev PRs scope domain scanners", () => {
   const wideScanners = repoWideScanners(REPO_ROOT);
   assert.equal(TRUE_REPO_WIDE_SCANNERS.length, 8);
-  assert.equal(SCOPED_DOMAIN_SCANNERS.size, 18);
-  assert.equal(wideScanners.length, 26);
+  assert.equal(SCOPED_DOMAIN_SCANNERS.size, 19);
+  assert.equal(wideScanners.length, 27);
 
   for (const extraEnv of [{}, DEV_PULL_REQUEST]) {
     for (const file of ["lib/theme/accent.ts", "app/globals.css", DIRECT_TEST]) {
@@ -900,6 +900,7 @@ test("every frontend change keeps true repo-wide scanners while dev PRs scope do
     ["app/globals.css", ["__tests__/components/ambient-chrome-tabs.contract.test.ts", "__tests__/native/css-modules-pure.contract.test.ts"]],
     ["lib/services/cache-service.ts", ["__tests__/services/cache-hit-rate-contract.test.ts"]],
     ["app/api/_utils/backend.ts", ["__tests__/api/backend-origin-routing.test.ts"]],
+    ["components/icons/icon-glyph.tsx", ["__tests__/scripts/direct-icon-imports.test.ts"]],
   ];
   for (const [changed, expected] of scopedPairs) {
     const selected = repoWideScanners(REPO_ROOT, { changedFiles: [changed] });
