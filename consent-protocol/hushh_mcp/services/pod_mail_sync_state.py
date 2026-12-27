@@ -29,6 +29,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
 from hushh_mcp.services.mail_priority import attention_key, update_key
@@ -53,6 +54,7 @@ UPDATE_RETENTION_SECONDS = 14 * 86400
 # first reading was rejected (the ones with several people or several requests) took 12+ minutes.
 UNVERIFIED_RETRY_STEPS = (45, 3 * 60, 6 * 3600)
 UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
+_RETRY_OVERDUE_SECONDS = 10 * 60
 # A conversation that the model could not settle without messages that could not be shown to it is not
 # going to read differently soon: it waits the longest pause at once.
 _PATIENT_REASONS = frozenset({"need_earlier"})
@@ -70,7 +72,8 @@ DEFAULT_WINDOW_DAYS = 7
 # The windows a mailbox can already hold. The owner picked one of the first four while that choice
 # existed, and a mailbox read before that choice was read over 21 days. Each keeps its window.
 WINDOW_CHOICES = (1, 7, 30, 90)
-HISTORY_CHOICES = (7, 30, 90, 180, 365)
+# One day is "Today": since midnight where the owner is, so it comes with their time zone.
+HISTORY_CHOICES = (1, 3, 7, 30, 90, 180, 365)
 LEGACY_WINDOW_DAYS = 21
 # A reminder stays in view until the day it is about has passed. It is not a passing update: it
 # does not age out with the conversation's last message.
@@ -183,6 +186,26 @@ def _history_state() -> dict[str, Any]:
     return {"id": None, "at": 0.0, "start": None, "page": None, "target": None}
 
 
+def known_zone(name: Any) -> bool:
+    """Whether this names a time zone, as "Europe/Berlin" does."""
+    if not isinstance(name, str) or not 1 <= len(name) <= 64:
+        return False
+    try:
+        ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return False
+    return True
+
+
+def _still_retried(retry: dict[str, Any], now: float) -> bool:
+    """Whether a reading that failed is about to be tried again. One long overdue is not: mail read
+    in one request is never retried on its own, and what was verified in it must not stay hidden."""
+    return (
+        int(retry.get("n") or 1) < UNVERIFIED_RECOVERY_ATTEMPTS
+        and now <= retry["at"] + _RETRY_OVERDUE_SECONDS
+    )
+
+
 def _retry_due(retry: dict[str, Any] | None, now: float) -> bool:
     """A failed reading is tried again until its attempts are used, then only when its mail changes."""
     return (
@@ -266,6 +289,8 @@ class MailboxLedger:
             "messages": len(self.threads),
             "window_days": self.window.get("history_days", self.window_days()),
             "history_since": self.window.get("history_since"),
+            "history_choices": list(HISTORY_CHOICES),
+            "history_zone": self.window.get("history_zone"),
             "sync_complete": bool(
                 complete
                 and self.initial_bootstrap_completed
@@ -285,13 +310,21 @@ class MailboxLedger:
 
     def history_floor(self, now: float) -> int:
         """Owner's current lookback. The first scan always uses the original window."""
+        if zone := self.window.get("history_zone"):
+            here = datetime.fromtimestamp(now, ZoneInfo(zone))
+            return int(here.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         days = self.window.get("history_days", self.window_days())
         return int(self.window.get("history_since", now - days * 86400))
 
-    def choose_history(self, now: float, *, days: int | None, since: int | None) -> None:
+    def choose_history(
+        self, now: float, *, days: int | None, since: int | None, zone: str | None = None
+    ) -> None:
         """Change future recovery and request only missing history. Keep all findings and live progress."""
+        preference: dict[str, Any]
+        if (days == 1) != (zone is not None) or (zone is not None and not known_zone(zone)):
+            raise ValueError("INVALID_MAIL_RANGE")
         if days is not None and since is None and type(days) is int and days in HISTORY_CHOICES:
-            preference = {"history_days": days}
+            preference = {"history_days": days, **({"history_zone": zone} if zone else {})}
         elif days is None and type(since) is int and 0 < since < now:
             preference = {"history_since": since}
         else:
@@ -300,6 +333,7 @@ class MailboxLedger:
         if changed:
             self.window.pop("history_days", None)
             self.window.pop("history_since", None)
+            self.window.pop("history_zone", None)
             self.window.update(preference)
             # A narrower choice must stop outstanding reads beyond the new boundary.
             # A retry of the same choice keeps its original token and fixed bounds.
@@ -408,7 +442,7 @@ class MailboxLedger:
             recovering = (
                 retry
                 and "attention" in retry["sections"]
-                and int(retry.get("n") or 1) < UNVERIFIED_RECOVERY_ATTEMPTS
+                and _still_retried(retry, now)
                 and not (retry.get("why") and set(retry["why"]) <= _PATIENT_REASONS)
             )
             if not recovering:
@@ -464,8 +498,7 @@ class MailboxLedger:
         return {
             "sections": sections,
             "threads": len(held),
-            "recovering": bool(held)
-            and all(int(retry.get("n") or 1) < UNVERIFIED_RECOVERY_ATTEMPTS for retry in held),
+            "recovering": bool(held) and all(_still_retried(retry, now) for retry in held),
         }
 
     def due_again(self, now: float) -> list[str]:
@@ -834,8 +867,12 @@ class MailboxLedger:
             and isinstance(window.get("at"), (int, float))
         ):
             ledger.window = {"days": window["days"], "at": float(window["at"])}
-            if window.get("history_days") in HISTORY_CHOICES:
+            if window.get("history_days") in HISTORY_CHOICES and (
+                window["history_days"] != 1 or known_zone(window.get("history_zone"))
+            ):
                 ledger.window["history_days"] = window["history_days"]
+                if window["history_days"] == 1:
+                    ledger.window["history_zone"] = window["history_zone"]
             elif type(window.get("history_since")) is int and window["history_since"] > 0:
                 ledger.window["history_since"] = window["history_since"]
         elif (

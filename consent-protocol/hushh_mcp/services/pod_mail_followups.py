@@ -84,7 +84,9 @@ class AccountSelection(Selection):
 
 
 class BriefSelection(Selection):
-    history_days: Literal[7, 30, 90, 180, 365] | None = None
+    history_days: Literal[1, 3, 7, 30, 90, 180, 365] | None = None
+    # Goes with one day, which is "Today": since midnight in this time zone.
+    history_zone: str | None = Field(default=None, min_length=1, max_length=64)
     history_since: int | None = Field(default=None, gt=0, le=253402300799)
     extend_since: int | None = Field(default=None, gt=0, le=253402300799)
     summary_only: bool = False
@@ -815,6 +817,8 @@ async def run_mail(
                 or selection.scan_window_days is not None
                 or (selection.history_days is not None and selection.history_since is not None)
                 or (selection.history_since is not None and selection.history_since >= time.time())
+        if (selection.history_days == 1) != (selection.history_zone is not None):
+            raise _refuse(422, "INVALID_MAIL_RANGE")
             ):
                 raise _refuse(422, "INVALID_MAIL_RANGE")
 
@@ -900,6 +904,7 @@ async def run_mail(
         return mail_meeting_settlement.settle_frames(
             frames, mail_meeting_settlement.calendar_lookup(owner, held.account_email)
         )
+            history_zone=getattr(selection, "history_zone", None),
 
     result = await assess_mail(
         operation,

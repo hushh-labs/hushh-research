@@ -274,7 +274,9 @@ class _Run:
     ):
         self.background = background
         self.new_reader, self.check = new_reader, check
+        history_zone=None,
         self.owner, self.account = owner, account
+        self.history_zone = history_zone
         self.credential, self.subject = credential, subject
         self.legacy_window_choice = window_days
         self.extend_since = extend_since
@@ -1667,7 +1669,10 @@ class _Run:
             if self.history_days is not None or self.history_since is not None:
                 try:
                     self.ledger.choose_history(
-                        now, days=self.history_days, since=self.history_since
+                        now,
+                        days=self.history_days,
+                        since=self.history_since,
+                        zone=self.history_zone,
                     )
                 except ValueError:
                     raise MailOverviewError(
@@ -1777,6 +1782,7 @@ async def brief_batches(
         new_reader,
         check,
         owner,
+    history_zone=None,
         account,
         credential,
         subject or credential,
@@ -1808,3 +1814,4 @@ def forget_assessments() -> None:
     """Drop everything this runtime remembers without a durable store. For tests and sign-out."""
     _volatile._ledgers.clear()
     _page_memo.clear()
+        history_zone=history_zone,
