@@ -1,34 +1,47 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hushh
-"""Resolve the backend image digest UAT verified for one exact SHA.
+"""Resolve the backend image digest UAT verified for one SHA's exact inputs.
 
 Production promotes the backend image UAT tested instead of rebuilding it. The
 source digest must come from UAT's own release evidence, never from a mutable
 tag. The deploy lane supplies two independent pieces of that evidence:
 
 1. a ``deployed/uat/<sha8>-<time>`` git tag, which deploy-uat.yml writes only
-   after a release classified healthy, peeled to exactly the SHA, whose
+   after a release classified healthy, peeled to the released commit, whose
    annotation names the backend revision that was serving; and
 2. that revision's Cloud Run description, read from the UAT project.
 
 This script checks that the revision in (2) is the one named in (1), carries
 the same SHA in both its ``deploy-sha`` label and its ``HUSHH_DEPLOY_SHA`` env,
 was deployed by the UAT lane, and runs an immutable ``@sha256`` image in the
-UAT backend repository. Any mismatch fails closed. On success it prints the
+UAT backend repository. When the released commit is not the selected one, both
+must build from identical image inputs, recomputed here from Git (see
+``image_input_manifest.py``). Any mismatch fails closed. On success it prints the
 image reference to stdout and nothing else.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+
+# This file also runs from preserved main-owned tooling: load only its sibling.
+_SPEC = importlib.util.spec_from_file_location(
+    "image_input_manifest", Path(__file__).with_name("image_input_manifest.py")
+)
+if not _SPEC or not _SPEC.loader:
+    raise RuntimeError("Image input comparison is unavailable")
+image_inputs = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(image_inputs)
 DIGEST_PATTERN = r"sha256:[0-9a-f]{64}"
 
 
@@ -94,11 +107,13 @@ def resolve_verified_image(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--released-sha", default="", help="commit UAT released; default: --sha")
     parser.add_argument("--revision-json", type=Path, required=True)
     parser.add_argument("--release-tag-annotation", type=Path, required=True)
     parser.add_argument("--expected-repository", required=True)
     parser.add_argument("--json-output", type=Path, required=True)
     args = parser.parse_args()
+    released_sha = args.released_sha or args.sha
     try:
         expected_revision = parse_release_tag_backend_revision(
             args.release_tag_annotation.read_text(encoding="utf-8")
@@ -108,11 +123,12 @@ def main() -> int:
             raise VerificationError("UAT revision description must be a JSON object")
         image = resolve_verified_image(
             revision,
-            sha=args.sha,
+            sha=released_sha,
             expected_revision=expected_revision,
             expected_repository=args.expected_repository,
         )
-    except (OSError, json.JSONDecodeError, VerificationError) as exc:
+        inputs = image_inputs.require_same_inputs(Path.cwd(), released_sha, args.sha, "backend")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Cannot use this UAT release as the promotion source: {exc}", file=sys.stderr)
         return 1
     args.json_output.write_text(
@@ -120,6 +136,8 @@ def main() -> int:
             {
                 "status": "verified",
                 "sha": args.sha,
+                "released_sha": released_sha,
+                "image_inputs_sha256": inputs,
                 "uat_revision": expected_revision,
                 "image_reference": image,
             },

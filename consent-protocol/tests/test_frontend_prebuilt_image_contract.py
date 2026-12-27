@@ -337,6 +337,8 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             )
             assert deploy_step["args"][1].count(old_iam) == 1
             deploy_step["args"][1] = deploy_step["args"][1].replace(old_iam, new_iam)
+        assert historical["options"]["machineType"] == "E2_HIGHCPU_8"
+        historical["options"]["machineType"] = "E2_HIGHCPU_32"
         assert historical == reviewed
     assert changed == 3
 

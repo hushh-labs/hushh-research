@@ -550,11 +550,13 @@ class BackendDecision(unittest.TestCase):
                 "cloudbuild",
             )
 
-    def test_build_ceiling_stays_inside_half_of_the_private_pool_quota(self):
+    def test_build_ceiling_stays_inside_private_pool_quota(self):
         # hussh-ci-compute, us-central1: 2,400 concurrent private pool CPUs.
+        # 96 * 16 = 1,536 CPUs (64% of 2,400), keeping >= 25% headroom for concurrent builds.
         cpus = int(POLICY.raw["worker_pool_machine_type"].rsplit("-", 1)[1])
         self.assertTrue(POLICY.worker_pool)
-        self.assertLessEqual(POLICY.max_ongoing_builds * cpus, 2400 // 2)
+        self.assertLessEqual(POLICY.max_ongoing_builds * cpus, 2400)
+        self.assertLessEqual(POLICY.max_ongoing_builds * cpus, int(2400 * 0.75))
 
     def test_queue_stats_count_active_ubuntu_jobs_and_only_age_queued_jobs(self):
         now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
@@ -1593,6 +1595,10 @@ class LaneRunnerParity(unittest.TestCase):
                 self.assertNotIn(key, lane._process_env({"PROTOCOL_TEST_PARTITION": "database"}))
             with patch.object(runner.os, "cpu_count", return_value=8):
                 self.assertNotIn(key, lane._process_env(parallel))
+            with patch.object(runner.os, "cpu_count", return_value=16):
+                self.assertEqual(lane._process_env(parallel)[key], "12")
+                self.assertEqual(lane._process_env({**parallel, key: "4"})[key], "4")
+                self.assertNotIn(key, lane._process_env({"PROTOCOL_TEST_PARTITION": "database"}))
 
     def test_forward_limits_connect_time_but_allows_idle_pooled_sessions(self):
         client = Mock()
@@ -1705,7 +1711,9 @@ class LaneRunnerParity(unittest.TestCase):
         }
         self.assertIn(POLICY.fallback_machine_type, default_pool_gb)
         self.assertGreaterEqual(default_pool_gb[POLICY.fallback_machine_type], 16)
-        self.assertEqual(POLICY.raw["worker_pool_machine_type"], "e2-standard-4")  # 4 CPUs, 16 GB
+        self.assertEqual(
+            POLICY.raw["worker_pool_machine_type"], "e2-standard-16"
+        )  # 16 CPUs, 64 GB
         config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
         self.assertNotIn("NODE_OPTIONS", json.dumps(config))
         # Verdict reuses the already-pulled lane image (0s pull vs ~24s for cloud-sdk:slim)

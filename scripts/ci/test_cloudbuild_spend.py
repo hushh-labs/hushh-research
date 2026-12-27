@@ -76,7 +76,7 @@ class SpendTest(unittest.TestCase):
                 ]
             }
         )
-        self.assertEqual(result["estimated_usd"], 0.045372)
+        self.assertEqual(result["estimated_usd"], 0.079124)
         self.assertEqual(result["legacy_builds"], 1)
         self.assertEqual(result["uncertainty"], "legacy_max_rate")
 
@@ -117,13 +117,19 @@ class SpendTest(unittest.TestCase):
                 api.pool_config.return_value = config
                 api._build_page.return_value = {"builds": [dict(BUILD, tags=[])]}
                 report = spend.snapshot(api, POLICY, now=NOW)
-                self.assertEqual(report["estimated_usd"], 0.030248)
+                self.assertEqual(report["estimated_usd"], 0.064)
                 self.assertEqual(report["max_rate_builds"], 1)
                 self.assertEqual(report["uncertainty"], "legacy_max_rate")
 
     def test_overrides_and_tags_do_not_inherit_pool_pricing(self):
         api = Mock()
-        for machine, price in (("e2-standard-8", 0.024), ("OTHER", 0.030248)):
+        for machine, price in (
+            ("e2-standard-8", 0.024),
+            ("e2-standard-16", 0.048),
+            ("e2-highcpu-16", 0.032),
+            ("e2-highcpu-32", 0.064),
+            ("OTHER", 0.064),
+        ):
             options = dict(BUILD["options"], machineType=machine)
             api._build_page.return_value = {"builds": [dict(BUILD, options=options, tags=[])]}
             self.assertEqual(spend.snapshot(api, POLICY, now=NOW)["estimated_usd"], price)
@@ -151,13 +157,15 @@ class SpendTest(unittest.TestCase):
         outside = dict(row, startTime="2026-12-25T18:33:00Z", finishTime="2026-12-25T18:34:00Z")
         api._build_page.return_value = {"builds": [outside]}
         later = NOW.replace(hour=19)
-        self.assertEqual(spend.snapshot(api, policy, now=later)["estimated_usd"], 0.030248)
+        self.assertEqual(spend.snapshot(api, policy, now=later)["estimated_usd"], 0.064)
         api._build_page.return_value = {"builds": [row]}
         api.pool_config.return_value = ("e2-standard-8", BUILD["startTime"])
         self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.024)
+        api.pool_config.return_value = ("e2-standard-16", BUILD["startTime"])
+        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.048)
         api.pool_config.return_value = None
-        policy.raw["worker_pool_machine_type"] = "e2-standard-8"
-        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.030248)
+        policy.raw["worker_pool_machine_type"] = "e2-standard-16"
+        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.064)
 
     def test_actual_cap_with_pool_evidence(self):
         api = Mock()

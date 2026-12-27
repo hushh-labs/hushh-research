@@ -141,6 +141,7 @@ def test_production_pod_start_matches_the_reconcile_conditions(
         {
             "TRAFFIC_POSTURE": posture,
             "PROMOTE_DARK_TRAIN": promote,
+            "REUSE_UAT_POD_IMAGE": "false",
             "GITHUB_OUTPUT": str(output),
         },
     )

@@ -176,7 +176,8 @@ RiskSnapshot.load(str(manifest))
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
     _check("worktree-hygiene", "python3", "scripts/ci/test_worktree_hygiene.py", groups=("operations",)),
     _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
-    _check("ci-compute-mirror", "python3", "-m", "unittest",
+    _check("ci-compute-mirror", "uv", "run", "--frozen", "--project", "consent-protocol",
+           "python", "-m", "unittest",
            "scripts.ci.test_ci_compute_backend", "scripts.ci.test_cloudbuild_cache",
            "scripts.ci.test_cloudbuild_telemetry", "scripts.ci.test_cloudbuild_spend",
            "scripts.ci.test_cloudbuild_reaper", groups=("operations",)),
@@ -529,6 +530,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/test_secret_scan_ranges.py",
             "scripts/ci/tag-last-known-good.sh",
             "scripts/ci/verify-predecessor-acceptance.py",
+            "scripts/ci/image_input_manifest.py",
+            "scripts/ci/reuse-uat-pod-image.sh",
             "scripts/ops/audit_env_toggles.py",
             "scripts/ops/sync_backend_runtime_secrets.py",
             "scripts/ops/runtime_config_retention.py",
@@ -776,6 +779,8 @@ def _governance_workers(env: Mapping[str, str]) -> int:
             raise ValueError(f"Invalid CI_GOVERNANCE_WORKERS: {raw!r} (expected positive integer)")
         return min(8, int(raw))
     cpus = max(1, os.cpu_count() or 1)
+    if env.get("HUSSH_CI_COMPUTE") == "cloudbuild" and cpus >= 8:
+        return min(8, cpus)
     if env.get("GITHUB_ACTIONS") == "true":
         return min(4, cpus)
     return min(2, cpus)
@@ -791,7 +796,9 @@ def _check_env(check: Check, base_env: dict[str, str], *, parallel_pytest: bool)
         tokens = existing.split()
         if "-n" not in tokens and not any(tok.startswith("-n") for tok in tokens):
             env = dict(base_env)
-            env["PYTEST_ADDOPTS"] = f"{existing} -n 2 --dist=loadfile".strip()
+            cpus = max(1, os.cpu_count() or 1)
+            workers = 6 if base_env.get("HUSSH_CI_COMPUTE") == "cloudbuild" and cpus >= 12 else 2
+            env["PYTEST_ADDOPTS"] = f"{existing} -n {workers} --dist=loadfile".strip()
             return env
     return base_env
 

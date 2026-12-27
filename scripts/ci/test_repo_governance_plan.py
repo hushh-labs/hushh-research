@@ -157,6 +157,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/test_watch_ci_window.py",
         "scripts/ci/tag-last-known-good.sh",
         "scripts/ci/verify-predecessor-acceptance.py",
+        "scripts/ci/image_input_manifest.py",
+        "scripts/ci/reuse-uat-pod-image.sh",
         "scripts/ops/audit_env_toggles.py",
         "scripts/ops/sync_backend_runtime_secrets.py",
         "scripts/ops/reconcile_oauth_and_mail_posture.py",
@@ -746,8 +748,16 @@ def test_parallel_runner_preserves_order_serial_isolation_and_cancellation() -> 
     env = plan._check_env(controller, {}, parallel_pytest=True)
     assert env.get("PYTEST_ADDOPTS") == "-n 2 --dist=loadfile"
     assert "-n" not in controller.argv
+    from unittest.mock import patch
+    with patch.object(plan.os, "cpu_count", return_value=16):
+        cb_env = plan._check_env(controller, {"HUSSH_CI_COMPUTE": "cloudbuild"}, parallel_pytest=True)
+        assert cb_env.get("PYTEST_ADDOPTS") == "-n 6 --dist=loadfile"
+        assert plan._governance_workers({"HUSSH_CI_COMPUTE": "cloudbuild"}) == 8
     preserved = plan._check_env(controller, {"PYTEST_ADDOPTS": "-n 4"}, parallel_pytest=True)
     assert preserved.get("PYTEST_ADDOPTS") == "-n 4"
+    # ci-compute-mirror imports gha_workflow/PyYAML and must use the uv project python.
+    mirror = next(c for c in CHECKS if c.check_id == "ci-compute-mirror")
+    assert mirror.argv[:6] == ("uv", "run", "--frozen", "--project", "consent-protocol", "python")
     assert plan._governance_workers({"CI_GOVERNANCE_WORKERS": "3"}) == 3
     try:
         plan._governance_workers({"CI_GOVERNANCE_WORKERS": "0"})

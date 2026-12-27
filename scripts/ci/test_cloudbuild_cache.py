@@ -356,7 +356,8 @@ class DependencyCacheTest(unittest.TestCase):
         ]
         seed_cfg = gha.load_yaml(repo_root / "deploy/ci-dependency-cache-seed.cloudbuild.yaml")
         self.assertEqual(seed_cfg["options"]["pool"]["name"], shipped["worker_pool"])
-        self.assertIn("machine-e2-standard-4", seed_cfg["tags"])
+        self.assertIn(f"machine-{shipped['worker_pool_machine_type']}", seed_cfg["tags"])
+        self.assertIn("machine-e2-standard-16", seed_cfg["tags"])
         self.assertIn("_CACHE_BUCKET", seed_cfg["substitutions"])
         self.assertEqual(
             seed_cfg["substitutions"]["_KINDS"], "web mcp uv next gradle"

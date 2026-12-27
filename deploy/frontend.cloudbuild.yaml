@@ -586,5 +586,5 @@ availableSecrets:
 # literal values from the GitHub Actions lanes are unaffected.
 options:
   logging: CLOUD_LOGGING_ONLY
-  machineType: "E2_HIGHCPU_8"
+  machineType: "E2_HIGHCPU_32"
   dynamicSubstitutions: true

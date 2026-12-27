@@ -23,12 +23,12 @@ names and pass or fail rules.
    `if:` conditions over the same Preflight Gate outputs. Web unit runs 1/3 to
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
    database runs eight shards with a pgvector service.
-5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
-   uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
+5. **High-throughput machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
+   uses a private pool of `e2-standard-16` (16 CPUs, 64 GB), giving 4x parallel xdist/governance
+   throughput and abundant memory headroom. The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
    change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
-   adds `NODE_OPTIONS` to hide it. These machines run tests two to five times slower
-   than GitHub's, so Vitest allows 15 seconds per test here instead of 5.
+   adds `NODE_OPTIONS` to hide it.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
    every mode.
 7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`
@@ -162,10 +162,10 @@ with your own Google sign-in to watch builds and read logs.
 
 ## Cost and quota
 
-- `e2-standard-4` private pool workers bill per build minute. A full pull
+- `e2-standard-16` private pool workers bill per build minute. A full pull
   request is about 13 builds.
 - Private pool quota: 2,400 concurrent CPUs in `us-central1`. The ceiling of 96
-  builds at 4 CPUs uses 384. On 24 December 2026 a ceiling of 24 sent 26 of 57
+  builds at 16 CPUs uses 1,536 (64% of quota, retaining 864 CPUs headroom). On 24 December 2026 a ceiling of 24 sent 26 of 57
   runs back to GitHub runners.
 - Default pool quota: 128 CPUs per region. 32 CPU machines fit only 4 at once and
   further builds wait in the Cloud Build queue, so lower the ceiling before
@@ -223,7 +223,7 @@ gcloud projects add-iam-policy-binding "$P" --condition=None \
 Seed `web`, `mcp`, and `uv` snapshots from a trusted `dev` or `main` commit
 (pass `_KINDS="web mcp uv gradle next"` to include Gradle and Next.js caches;
 `deploy/ci-dependency-cache-seed.cloudbuild.yaml` runs on the `hussh-ci-mirror`
-private pool tagged `machine-e2-standard-4` so rolling 24h spend admission prices
+private pool tagged `machine-e2-standard-16` so rolling 24h spend admission prices
 every seed run accurately):
 
 ```bash
@@ -303,9 +303,9 @@ gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="$GROUP" --role=roles/iam.serviceAccountUser
 gcloud storage buckets add-iam-policy-binding "$BUCKET" --member="$GROUP" --role=roles/storage.objectViewer
 
-# Private pool matching GitHub's runner size.
+# Private pool with 16 vCPUs / 64 GB per worker.
 gcloud builds worker-pools create hussh-ci-mirror --project="$P" --region="$R" \
-  --worker-machine-type=e2-standard-4 --worker-disk-size=100
+  --worker-machine-type=e2-standard-16 --worker-disk-size=100
 
 # Turn it on in shadow first; roll back by setting github.
 gh variable set CI_COMPUTE_BACKEND --repo hushh-labs/hushh-research --body shadow

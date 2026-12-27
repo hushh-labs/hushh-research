@@ -548,7 +548,7 @@ jobs:
           git log -1 --diff-filter=A --format=%H -- \
             consent-protocol/api/routes/document_delivery.py \
             > "${RUNNER_TEMP}/release-tools/protected-document-reader-commit"
-          cp scripts/ci/verify-predecessor-acceptance.py "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/verify-predecessor-acceptance.py scripts/ci/image_input_manifest.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/release_acceptance_provenance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/uat_release_prerequisites.py scripts/ci/uat_exact_ci.py scripts/ci/github_security_authority.py scripts/ci/resolve-cloud-run-serving-state.py scripts/ci/verify-protected-pipeline-edits.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/verify-cloudrun-revision-provenance.py "${RUNNER_TEMP}/release-tools/"
@@ -897,7 +897,14 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$(python3 -c 'import json; print(json.load(open("/tmp/uat-predecessor-acceptance.json")).get("kind", ""))')" == uat-exact-ci ]]; then
-            printf '{}\n' > /tmp/uat-dev-backend-image.json
+            # A release merge has no Dev receipt of its own. Reuse only an image that
+            # a healthy Dev release proved for byte-identical image inputs; without
+            # that proof the backend is built from source, exactly as before.
+            if ! python3 "${RUNNER_TEMP}/release-tools/verify-predecessor-acceptance.py" backend-image-inputs \
+              --environment dev --sha "${{ steps.resolve-sha.outputs.sha }}" \
+              --output /tmp/uat-dev-backend-image.json; then
+              printf '{}\n' > /tmp/uat-dev-backend-image.json
+            fi
           else
             python3 "${RUNNER_TEMP}/release-tools/verify-predecessor-acceptance.py" backend-image \
               --environment dev --sha "${{ steps.resolve-sha.outputs.sha }}" \
@@ -2148,6 +2155,12 @@ jobs:
           bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
             --project "${{ env.GCP_PROJECT_ID }}" --build-id "$POD_IMAGE_BUILD_ID" --wait-only
           echo "pod_tag=${POD_IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          # Record the exact digest so a healthy release can prove it later.
+          repository="us-central1-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/one-pod-release/consent-protocol-pod"
+          digest="$(gcloud artifacts docker images describe "${repository}:${POD_IMAGE_TAG}" \
+            --project="${{ env.GCP_PROJECT_ID }}" --format='value(image_summary.digest)')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Pod image digest is unavailable." >&2; exit 1; }
+          echo "image_reference=${repository}@${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Deploy backend using Cloud Build
         id: deploy-backend
@@ -4823,6 +4836,7 @@ jobs:
           BACKEND_SERVICE_URL: ${{ steps.final-state.outputs.backend_url }}
           FRONTEND_REVISION: ${{ steps.final-state.outputs.frontend_revision }}
           FRONTEND_SERVICE_URL: ${{ steps.final-state.outputs.frontend_url }}
+          POD_IMAGE_REFERENCE: ${{ steps.build-uat-pod-image.outputs.image_reference }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ACTOR: ${{ github.triggering_actor }}
         run: |
