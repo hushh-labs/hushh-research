@@ -2655,6 +2655,7 @@ export function OneLocationAgentPageContent({
   const pendingShareCircleIdsRef = useRef<Set<string>>(new Set());
   const shareComposerGenerationRef = useRef(0);
   const shareAudienceOwnerUserIdRef = useRef(auth.userId);
+  const circleInviteOwnerEpochRef = useRef(0);
   const shareDeliveryAttemptRef = useRef<symbol | null>(null);
   const [shareDeliveryPending, setShareDeliveryPending] = useState(false);
   const shareComposerMountedRef = useRef(true);
@@ -2668,6 +2669,7 @@ export function OneLocationAgentPageContent({
         // unmounts from completing a share with credentials captured by a
         // screen that is gone.
         shareComposerGenerationRef.current += 1;
+        circleInviteOwnerEpochRef.current += 1;
       };
     },
     [],
@@ -2854,6 +2856,7 @@ export function OneLocationAgentPageContent({
     ownerUserId: string;
     inviteId: string | null;
     url: string;
+    seenOnServer?: boolean;
   } | null>(null);
   const [incomingCircleMemberInvites, setIncomingCircleMemberInvites] =
     useState<OneLocationCircleMemberInvite[]>([]);
@@ -2884,13 +2887,20 @@ export function OneLocationAgentPageContent({
     // can interact; an old network response is rejected by the generation
     // check in handleSelectNamedCircleForShare.
     shareAudienceOwnerUserIdRef.current = auth.userId;
+    circleInviteOwnerEpochRef.current += 1;
     shareComposerGenerationRef.current += 1;
+    refreshInFlightRef.current = null;
     shareDeliveryAttemptRef.current = null;
     setShareDeliveryPending(false);
     pendingShareCircleIdsRef.current.clear();
     setPendingShareCircleIds((current) => (current.length ? [] : current));
     setBusy((current) =>
-      current === "share" || current === "shareCircle" ? null : current,
+      current === "share" ||
+      current === "shareCircle" ||
+      current === "circleInvite" ||
+      current === "circleRevoke"
+        ? null
+        : current,
     );
     setSelectedRecipientId("");
     setSelectedRecipientIds([]);
@@ -4216,14 +4226,29 @@ export function OneLocationAgentPageContent({
   const circleInviteUrl = useMemo(() => {
     if (!createdCircleInvite || !auth.userId) return "";
     if (createdCircleInvite.ownerUserId !== auth.userId) return "";
-    if (!latestActiveCircleInvite) return createdCircleInvite.url;
+    if (createdCircleInvite.inviteId) {
+      const serverRow = (state?.circleInvites ?? []).find(
+        (invite) => invite.id === createdCircleInvite.inviteId,
+      );
+      if (serverRow && serverRow.status !== "active") {
+        return "";
+      }
+    }
+    if (!latestActiveCircleInvite) {
+      return createdCircleInvite.seenOnServer ? "" : createdCircleInvite.url;
+    }
     if (latestActiveCircleInvite.id) {
       return createdCircleInvite.inviteId === latestActiveCircleInvite.id
         ? createdCircleInvite.url
         : "";
     }
     return createdCircleInvite.inviteId ? "" : createdCircleInvite.url;
-  }, [auth.userId, createdCircleInvite, latestActiveCircleInvite]);
+  }, [
+    auth.userId,
+    createdCircleInvite,
+    latestActiveCircleInvite,
+    state?.circleInvites,
+  ]);
   const publicSubmissions = useMemo(
     () => state?.publicInviteSubmissions ?? [],
     [state?.publicInviteSubmissions],
@@ -4390,6 +4415,11 @@ export function OneLocationAgentPageContent({
       const activeUserId = auth.userId;
       const activeUser = auth.user;
       const activeVaultOwnerToken = vaultOwnerToken;
+      const activeOwnerEpoch = circleInviteOwnerEpochRef.current;
+      const isCurrentRefreshOwner = () =>
+        shareComposerMountedRef.current &&
+        shareAudienceOwnerUserIdRef.current === activeUserId &&
+        circleInviteOwnerEpochRef.current === activeOwnerEpoch;
       const hasUsableState = stateEntry?.userId === activeUserId;
       // A memory snapshot is safe only for this unlocked session. Keep it visible
       // while the network reconciles instead of replacing a usable Location page
@@ -4398,7 +4428,8 @@ export function OneLocationAgentPageContent({
       if (showForegroundLoad) {
         setBusy((current) => current ?? "load");
       }
-      const task = (async () => {
+      let task: Promise<boolean | undefined> | null = null;
+      task = (async () => {
         setLoadError(null);
         try {
           if (!activeUser) {
@@ -4416,6 +4447,9 @@ export function OneLocationAgentPageContent({
               OneLocationService.getState(activeVaultOwnerToken),
             ),
           ]);
+          if (!isCurrentRefreshOwner()) {
+            return false;
+          }
           setPermission(nextPermission);
           setCreatedPublicInvite((current) => {
             if (!current?.inviteId) return current;
@@ -4429,6 +4463,44 @@ export function OneLocationAgentPageContent({
             // Once the row has been seen, its absence or inactive state ends
             // the fallback URL along with the server's link.
             return matching || current.seenOnServer ? null : current;
+          });
+          setCreatedCircleInvite((current) => {
+            if (!current || current.ownerUserId !== activeUserId) {
+              return current;
+            }
+            const invites = nextState.circleInvites ?? [];
+            if (!current.inviteId) {
+              const hasActive = invites.some(
+                (invite) => invite.status === "active",
+              );
+              if (hasActive) {
+                return current.seenOnServer
+                  ? current
+                  : { ...current, seenOnServer: true };
+              }
+              return current.seenOnServer ? null : current;
+            }
+            const matching = invites.find(
+              (invite) => invite.id === current.inviteId,
+            );
+            if (matching?.status === "active") {
+              return current.seenOnServer
+                ? current
+                : { ...current, seenOnServer: true };
+            }
+            // A cached read immediately after creation may predate the insert.
+            // Once the row has been seen, or when the server explicitly reports
+            // revocation/expiry/claiming or a newer active invite, purge the
+            // cached URL from memory.
+            const replacedByNewerActive = invites.some(
+              (invite) =>
+                invite.status === "active" &&
+                Boolean(invite.id) &&
+                invite.id !== current.inviteId,
+            );
+            return matching || current.seenOnServer || replacedByNewerActive
+              ? null
+              : current;
           });
           const rankedNextRecipients = rankRecipientsForRecommendation(
             enrichRecipientsWithContactSignal(
@@ -4478,7 +4550,7 @@ export function OneLocationAgentPageContent({
           // ApiService handles rejected VAULT_OWNER tokens for web and native by
           // locking the vault. Do not briefly render the backend auth message
           // while VaultLockGuard switches to the standard re-unlock flow.
-          if (!isVaultOwnerAuthError(error)) {
+          if (isCurrentRefreshOwner() && !isVaultOwnerAuthError(error)) {
             setLoadError(
               oneLocationErrorMessage(
                 error,
@@ -4488,8 +4560,10 @@ export function OneLocationAgentPageContent({
           }
           return false;
         } finally {
-          refreshInFlightRef.current = null;
-          if (showForegroundLoad) setBusy(null);
+          if (refreshInFlightRef.current === task) {
+            refreshInFlightRef.current = null;
+          }
+          if (showForegroundLoad && isCurrentRefreshOwner()) setBusy(null);
         }
       })();
       refreshInFlightRef.current = task;
@@ -9156,8 +9230,13 @@ export function OneLocationAgentPageContent({
     publicInviteUrl ? handleSharePublicInvite() : handleCreatePublicInvite();
 
   const handleCreateCircleInvite = useCallback(async () => {
-    if (!vaultOwnerToken) return;
     const owner = auth.userId;
+    if (!vaultOwnerToken || !owner) return;
+    const ownerEpoch = circleInviteOwnerEpochRef.current;
+    const isCurrentOwner = () =>
+      shareComposerMountedRef.current &&
+      shareAudienceOwnerUserIdRef.current === owner &&
+      circleInviteOwnerEpochRef.current === ownerEpoch;
     setBusy("circleInvite");
     try {
       const response = await OneLocationService.createCircleInvite({
@@ -9168,19 +9247,20 @@ export function OneLocationAgentPageContent({
         ),
         message: "Join me on One.",
       });
+      if (!isCurrentOwner()) return;
       const url = publicInviteUrlLabel(response.inviteUrl);
-      if (shareAudienceOwnerUserIdRef.current === owner) {
-        setCreatedCircleInvite(
-          url && owner
-            ? {
-                ownerUserId: owner,
-                inviteId: response.invite?.id ?? null,
-                url,
-              }
-            : null,
-        );
-      }
+      setCreatedCircleInvite(
+        url
+          ? {
+              ownerUserId: owner,
+              inviteId: response.invite?.id ?? null,
+              url,
+              seenOnServer: false,
+            }
+          : null,
+      );
       const copiedToClipboard = url ? await copyToClipboard(url) : false;
+      if (!isCurrentOwner()) return;
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
         result: "success",
@@ -9196,6 +9276,7 @@ export function OneLocationAgentPageContent({
       );
       void refresh().catch(() => null);
     } catch (error) {
+      if (!isCurrentOwner()) return;
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
         result: "error",
@@ -9207,7 +9288,9 @@ export function OneLocationAgentPageContent({
         oneLocationErrorMessage(error, "Could not create Invite to One link."),
       );
     } finally {
-      setBusy(null);
+      if (isCurrentOwner()) {
+        setBusy((current) => (current === "circleInvite" ? null : current));
+      }
     }
   }, [
     activeCircleInvites.length,
@@ -9218,9 +9301,17 @@ export function OneLocationAgentPageContent({
   ]);
 
   const handleCopyCircleInvite = useCallback(async (): Promise<boolean> => {
-    if (!circleInviteUrl) return false;
+    const owner = auth.userId;
+    if (!circleInviteUrl || !owner) return false;
+    const ownerEpoch = circleInviteOwnerEpochRef.current;
+    const isCurrentOwner = () =>
+      shareComposerMountedRef.current &&
+      shareAudienceOwnerUserIdRef.current === owner &&
+      circleInviteOwnerEpochRef.current === ownerEpoch;
+    if (!isCurrentOwner()) return false;
     try {
       const copiedToClipboard = await copyToClipboard(circleInviteUrl);
+      if (!isCurrentOwner()) return false;
       if (copiedToClipboard) {
         trackOneLocationJourneyAction({
           action: "contact_invitation_handoff",
@@ -9235,13 +9326,22 @@ export function OneLocationAgentPageContent({
         return false;
       }
     } catch {
-      toast.error("Could not copy the Invite to One link.");
+      if (isCurrentOwner()) {
+        toast.error("Could not copy the Invite to One link.");
+      }
       return false;
     }
-  }, [circleInviteUrl]);
+  }, [auth.userId, circleInviteUrl]);
 
   const handleShareCircleInvite = useCallback(async () => {
-    if (!circleInviteUrl) return;
+    const owner = auth.userId;
+    if (!circleInviteUrl || !owner) return;
+    const ownerEpoch = circleInviteOwnerEpochRef.current;
+    const isCurrentOwner = () =>
+      shareComposerMountedRef.current &&
+      shareAudienceOwnerUserIdRef.current === owner &&
+      circleInviteOwnerEpochRef.current === ownerEpoch;
+    if (!isCurrentOwner()) return;
     try {
       const delivery = await shareOneLocationLink({
         title: ONE_LOCATION_SHARE_TITLE,
@@ -9249,7 +9349,9 @@ export function OneLocationAgentPageContent({
         url: circleInviteUrl,
         dialogTitle: "Share Invite to One",
         allowCopyFallback: true,
+        isCurrent: isCurrentOwner,
       });
+      if (!isCurrentOwner()) return;
       trackOneLocationJourneyAction({
         action: "contact_invitation_handoff",
         routeId: "one_location",
@@ -9260,22 +9362,30 @@ export function OneLocationAgentPageContent({
         toast.success("Invite to One link copied.");
       }
     } catch (error) {
-      if (isShareCancellationError(error)) return;
+      if (!isCurrentOwner() || isShareCancellationError(error)) return;
       toast.error("Could not open the share sheet.");
     }
-  }, [circleInviteUrl]);
+  }, [auth.userId, circleInviteUrl]);
 
   const handleRevokeCircleInvite = useCallback(
     async (invite: OneLocationCircleInvite) => {
-      if (!vaultOwnerToken || !invite.id) return;
+      const owner = auth.userId;
+      if (!vaultOwnerToken || !invite.id || !owner) return;
+      const ownerEpoch = circleInviteOwnerEpochRef.current;
+      const isCurrentOwner = () =>
+        shareComposerMountedRef.current &&
+        shareAudienceOwnerUserIdRef.current === owner &&
+        circleInviteOwnerEpochRef.current === ownerEpoch;
       setBusy("circleRevoke");
       try {
         await OneLocationService.revokeCircleInvite({
           vaultOwnerToken,
           inviteId: invite.id,
         });
+        if (!isCurrentOwner()) return;
         setCreatedCircleInvite((current) =>
           current &&
+          current.ownerUserId === owner &&
           (!current.inviteId || current.inviteId === invite.id)
             ? null
             : current,
@@ -9283,6 +9393,7 @@ export function OneLocationAgentPageContent({
         toast.success("Invite to One link revoked.");
         void refresh().catch(() => null);
       } catch (error) {
+        if (!isCurrentOwner()) return;
         toast.error(
           oneLocationErrorMessage(
             error,
@@ -9290,10 +9401,12 @@ export function OneLocationAgentPageContent({
           ),
         );
       } finally {
-        setBusy(null);
+        if (isCurrentOwner()) {
+          setBusy((current) => (current === "circleRevoke" ? null : current));
+        }
       }
     },
-    [refresh, vaultOwnerToken],
+    [auth.userId, refresh, vaultOwnerToken],
   );
 
   const scheduleNamedCircleStateRefresh = useCallback(

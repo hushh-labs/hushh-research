@@ -2267,17 +2267,29 @@ function LocationHubPanel({ children }: { children: ReactNode }) {
 function describeStopAllSharesScope(params: {
   grants: readonly OneLocationGrant[];
   fallbackPeopleCount?: number;
+  fallbackGrantCount?: number;
   fallbackHasSms?: boolean;
 }): string {
   const groups = groupGrantsByCounterpart([...params.grants], "owner");
+  const grantCount = params.grants.length || params.fallbackGrantCount || 0;
   const peopleCount = groups.length || params.fallbackPeopleCount || 0;
   const smsGrantCount = params.grants.filter(isSmsTriggeredGrant).length;
   const pinGrantCount = params.grants.filter(
     (grant) => grant.shareKind === "pin" || grant.shareMode === "static_pin",
   ).length;
   const hasSms = smsGrantCount > 0 || Boolean(params.fallbackHasSms);
+  const peopleLabel =
+    peopleCount === 1 ? "1 person" : `${peopleCount} people`;
   const shareCountLabel =
-    peopleCount === 1 ? "1 active share" : `${peopleCount} active shares`;
+    grantCount > 0 && peopleCount > 0
+      ? `${grantCount === 1 ? "1 active share" : `${grantCount} active shares`} with ${peopleLabel}`
+      : grantCount > 0
+        ? grantCount === 1
+          ? "1 active share"
+          : `${grantCount} active shares`
+        : peopleCount > 0
+          ? `active shares with ${peopleLabel}`
+          : "all active shares";
   const scopeDetails: string[] = [];
   if (pinGrantCount > 0) {
     scopeDetails.push(
@@ -2292,8 +2304,8 @@ function describeStopAllSharesScope(params: {
       ? `, including ${scopeDetails.join(" and ")}`
       : " (all location, pin, and SMS shares)";
   const emergencySuffix = hasSms
-    ? " Emergency contacts will stop receiving live updates."
-    : "";
+    ? " Emergency contacts will stop receiving live updates and be notified that the alert ended."
+    : " Any active SMS alert will also end and notify emergency contacts.";
   return `Stop ${shareCountLabel}${detailClause}.${emergencySuffix} Public location links and nearby check-ins will stay active.`;
 }
 
@@ -2403,6 +2415,7 @@ function NowHub({
   const nowStopAllDescription = describeStopAllSharesScope({
     grants: managedOwnerGrants,
     fallbackPeopleCount: vm.liveShare?.count,
+    fallbackGrantCount: vm.liveShare?.grantCount,
     fallbackHasSms: Boolean(
       vm.liveShare?.singleGrantIsSms ||
         (vm.liveShare?.audience?.smsCount ?? 0) > 0,
