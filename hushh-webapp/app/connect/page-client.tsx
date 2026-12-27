@@ -1425,7 +1425,13 @@ export default function ConnectPageClient() {
   // No count until the list has answered: "(0)" is a claim, not a placeholder.
   const connectionsHeadingLabel = isAdvisorTab ? "My RIAs" : "My connections";
   const handleRefreshConnections = useCallback(() => {
-    if (connectionsRefreshingFirstPage || connectionsFirstPageRequestRef.current !== null) return;
+    if (connectionsRefreshingFirstPage) return;
+    if (connectionsFirstPageRequestRef.current !== null) {
+      // A quiet initial load is still in flight; surface active refresh state
+      // instead of ignoring the click until that request settles.
+      setConnectionsRefreshingFirstPage(true);
+      return;
+    }
     void refreshConnectionsFirstPage({ audience: connectionAudience });
   }, [
     connectionAudience,
