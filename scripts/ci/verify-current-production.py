@@ -51,7 +51,7 @@ VERIFY_DEFAULTS = {
     "phone_schema_origin_run_id": "",
     "phone_schema_origin_attempt": "",
     "nearby_check_in_cohort": "all",
-    "traffic_posture": "live",
+    "traffic_posture": "stage_dark",
     "promote_dark_train": "false",
 }
 DARK_STAGE_HOLD_PATH = (
@@ -66,12 +66,12 @@ class VerificationError(ValueError):
 def load_dark_stage_hold(path: Path = DARK_STAGE_HOLD_PATH) -> dict[str, Any]:
     """Read the checked-in dark-stage hold state without trusting external state."""
     if not path.exists():
-        return {"active": False}
+        raise VerificationError("dark_stage_hold_missing")
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise VerificationError("dark_stage_hold_invalid") from error
-    if not isinstance(payload, dict) or not isinstance(payload.get("active", False), bool):
+    if not isinstance(payload, dict) or not isinstance(payload.get("active"), bool):
         raise VerificationError("dark_stage_hold_invalid")
     return payload
 
@@ -95,7 +95,7 @@ def validate_dispatch(
     if operation == "deploy":
         if not SHA_PATTERN.fullmatch(inputs.get("sha", "")):
             raise VerificationError("deployment_sha_invalid")
-        posture = inputs.get("traffic_posture") or "live"
+        posture = inputs.get("traffic_posture") or "stage_dark"
         promote_dark = inputs.get("promote_dark_train") or "false"
         if posture not in {"live", "stage_dark"}:
             raise VerificationError("dispatch_traffic_posture_invalid")
@@ -104,15 +104,19 @@ def validate_dispatch(
         if posture == "stage_dark" and promote_dark == "true":
             raise VerificationError("dark_stage_conflicting_posture")
         hold = load_dark_stage_hold(hold_path)
-        if hold.get("active") is True and posture == "live":
+        if posture == "live":
             isolated_hotfix = bool(inputs.get("emergency_source_ref", "").strip()) and bool(
                 inputs.get("emergency_reason", "").strip()
             )
-            if not isolated_hotfix or promote_dark == "true":
-                guidance = str(hold.get("guidance") or "").strip()
-                if guidance:
-                    print(guidance, file=sys.stderr)
-                raise VerificationError("dark_stage_hold_active")
+            restoration = bool(inputs.get("restoration_validation_run", "").strip())
+            if hold.get("active") is True:
+                if not isolated_hotfix or promote_dark == "true":
+                    guidance = str(hold.get("guidance") or "").strip()
+                    if guidance:
+                        print(guidance, file=sys.stderr)
+                    raise VerificationError("dark_stage_hold_active")
+            elif not isolated_hotfix and not restoration and promote_dark != "true":
+                raise VerificationError("dark_stage_promotion_required")
         return operation
 
     expected_keys = {"operation", "sha", *VERIFY_DEFAULTS}
