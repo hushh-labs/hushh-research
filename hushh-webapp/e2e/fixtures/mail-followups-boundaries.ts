@@ -14,6 +14,7 @@ let accounts = ["a", "b", "c"].map((id) => ({
   capabilities: { read: true },
 }));
 export const PRIVATE_MAIL_GRANTS_CHANGED = "one:private-mail-grants-changed";
+export class PrivateMailCustodyUpgradeRequiredError extends Error {}
 export const privateMailAccounts = async () => accounts;
 export const disconnectPrivateMailAccount = async (
   account: string,

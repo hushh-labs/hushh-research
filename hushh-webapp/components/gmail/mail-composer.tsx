@@ -106,6 +106,7 @@ const OVER_GMAIL: Record<Doing, string> = { save: "Save mine", send: "Confirm an
 const SAME_PRESS_MS = 600;
 const PLAINER = "Your changes remove this draft’s formatting.";
 const ARRIVED = Symbol("arrived");
+const EMPTY = "Write a message first. An empty email cannot be sent.";
 const UNFINISHED = "Finish the Cc or Bcc address, or clear it.";
 const TOO_LONG = "This message is too long for One to change. Shorten it first.";
 /** What the owner's agent takes in one request. Letters outside English take more room than their count. */
@@ -354,7 +355,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
     (!bound && (to.trim() || words.subject.trim())),
   );
-  const change = (next: Partial<Words>) => { setWords((now) => ({ ...now, ...next })); setAsked(""); };
+  const change = (next: Partial<Words>) => { setWords((now) => ({ ...now, ...next })); setAsked(""); if (next.body?.trim() && error === EMPTY) setError(""); };
 
   function close() {
     work.current?.abort();
@@ -447,7 +448,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     if (unfinished) return setError(UNFINISHED);
     if (!words.body.trim()) {
       setAsked("");
-      setError("Write a message first. An empty email cannot be sent.");
+      setError(EMPTY);
       return bodyField.current?.focus();
     }
     const doubt = [

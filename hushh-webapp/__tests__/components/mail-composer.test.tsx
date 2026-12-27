@@ -1043,6 +1043,8 @@ describe("a new email", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Write a message first. An empty email cannot be sent.");
     expect(drafts.saveMailDraft).not.toHaveBeenCalled();
     expect(mail.scheduleReply).not.toHaveBeenCalled();
+    type("Message", "Is it free?");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("asks once about an empty subject, and a double press is not the answer", async () => {
