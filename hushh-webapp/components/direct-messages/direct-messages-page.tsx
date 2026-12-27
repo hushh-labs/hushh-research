@@ -433,6 +433,14 @@ function conversationPreview(conversation: InboxConversation): string {
     : preview;
 }
 
+function directMessageDraftScope(
+  ownerId: string | null,
+  kind: "conversation" | "person",
+  targetId: string | null,
+): string {
+  return JSON.stringify([ownerId, kind, targetId]);
+}
+
 function isNewMessageDay(
   message: DirectMessage,
   previous: DirectMessage | undefined,
@@ -905,7 +913,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return () => { active = false; window.clearTimeout(timer); };
   }, [newChatOpen, newChatPage, newChatQuery, user]);
 
-  const routeSelection = JSON.stringify([userId ?? null, requestedPersonRef ? "person" : "conversation", requestedPersonRef || requestedConversationId]);
+  const routeSelection = directMessageDraftScope(
+    userId ?? null,
+    requestedPersonRef ? "person" : "conversation",
+    requestedPersonRef || requestedConversationId,
+  );
   const draftScope = routeSelection;
   const sharedSendVisit = useMemo(() => ({ active: false, routeSelection, user, lane, resolvingSelection }),
     [routeSelection, user, lane, resolvingSelection]);
@@ -3147,9 +3159,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
                       {(() => {
-                        const rowDraft = !active
-                          ? (drafts.current.get(`conversation:${conversation.id}`)
-                              ?? (conversation.peerPersonRef ? drafts.current.get(`peer:${conversation.peerPersonRef}`) : undefined)
+                        const rowDraft = !active && userId
+                          ? (drafts.current.get(directMessageDraftScope(userId, "conversation", conversation.id))
+                              ?? (conversation.peerPersonRef
+                                ? drafts.current.get(directMessageDraftScope(userId, "person", conversation.peerPersonRef))
+                                : undefined)
                               ?? "").trim()
                           : "";
                         if (rowDraft) {
@@ -3988,13 +4002,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         className={styles.attachmentMenu}
                         data-one-type-scale="16-14-12"
                         data-messages-type-scale
-                        onOpenAutoFocus={(event) => {
-                          const firstItem = event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])');
-                          if (firstItem) {
-                            event.preventDefault();
-                            firstItem.focus();
-                          }
-                        }}
                       >
                         <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Upload</DropdownMenuLabel>
                         <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
@@ -4416,8 +4423,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           presentation={shareDialogMode === "question" ? "question" : "document"}
           onOpenChange={(next) => {
             if (!next) {
+              const closingScope = routeSelection;
+              const closingOwner = userId;
               setShareDialogMode(null);
-              requestAnimationFrame(() => attachButtonRef.current?.focus());
+              requestAnimationFrame(() => {
+                if (ownerRef.current === closingOwner && selectionRef.current === closingScope && readAdmission.current.lane === "people") {
+                  attachButtonRef.current?.focus();
+                }
+              });
             }
           }}
           peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
@@ -4431,8 +4444,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           open
           onOpenChange={(next) => {
             if (!next) {
+              const closingScope = routeSelection;
+              const closingOwner = userId;
               setShareDialogMode(null);
-              requestAnimationFrame(() => attachButtonRef.current?.focus());
+              requestAnimationFrame(() => {
+                if (ownerRef.current === closingOwner && selectionRef.current === closingScope && readAdmission.current.lane === "people") {
+                  attachButtonRef.current?.focus();
+                }
+              });
             }
           }}
           peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
@@ -4448,8 +4467,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           open
           onOpenChange={(next) => {
             if (!next) {
+              const closingScope = routeSelection;
+              const closingOwner = userId;
               setShareDialogMode(null);
-              requestAnimationFrame(() => attachButtonRef.current?.focus());
+              requestAnimationFrame(() => {
+                if (ownerRef.current === closingOwner && selectionRef.current === closingScope && readAdmission.current.lane === "people") {
+                  attachButtonRef.current?.focus();
+                }
+              });
             }
           }}
           peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
@@ -4462,8 +4487,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           open
           onOpenChange={(next) => {
             if (!next) {
+              const closingScope = routeSelection;
+              const closingOwner = userId;
               setShareDialogMode(null);
-              requestAnimationFrame(() => attachButtonRef.current?.focus());
+              requestAnimationFrame(() => {
+                if (ownerRef.current === closingOwner && selectionRef.current === closingScope && readAdmission.current.lane === "people") {
+                  attachButtonRef.current?.focus();
+                }
+              });
             }
           }}
           peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
