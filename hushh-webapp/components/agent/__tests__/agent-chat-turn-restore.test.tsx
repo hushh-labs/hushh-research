@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const shell = vi.hoisted(() => ({ pathname: "/", push: vi.fn(), replace: vi.fn(), toast: vi.fn() }));
@@ -36,6 +36,7 @@ import {
   settleMcpReviewActivity,
   storedMessagesToAgentMessages,
 } from "@/components/agent/agent-chat-workspace";
+import { formatNonDefaultHeaderModelLabel } from "@/components/agent/one-model-connection";
 import type { AgentVisibleStreamEvent } from "@/components/agent/agent-turn-stream-panel";
 import { ApiService } from "@/lib/services/api-service";
 import { RECEIPT_ANSWER_REDACTED_TEXT, RECEIPT_ANSWER_UNFINISHED_TEXT, redactReceiptAnswer } from "@/lib/agent/receipt-answer-redaction";
@@ -206,6 +207,83 @@ describe("the chat header during a turn", () => {
     // Puppy One's header never narrates One's calls.
     expect(chatHeaderSubtitle({ isPuppySurface: true, activeToolCalls: [gmail], statusText: null }))
       .toBe("");
+  });
+
+  it("keeps pure Ready on the default cloud model and shows a compact subtitle cue on non-default models", async () => {
+    const basePreference = {
+      user_id: "owner",
+      source: "owner_pod" as const,
+      effective_provider: "gemini",
+      verification: "previously_verified" as const,
+      choices: [
+        { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: true },
+        { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: false },
+      ],
+    };
+
+    // Default model keeps pure "Ready".
+    const defaultLabel = formatNonDefaultHeaderModelLabel({
+      ...basePreference,
+      selected_model: null,
+      effective_model: "gemini-helium",
+    });
+    expect(defaultLabel).toBeNull();
+    expect(formatNonDefaultHeaderModelLabel(null)).toBeNull();
+    const defaultSubtitle = chatHeaderSubtitle({
+      isPuppySurface: false,
+      activeToolCalls: [],
+      statusText: "Ready",
+      nonDefaultModelLabel: defaultLabel,
+    });
+    expect(defaultSubtitle).toBe("Ready");
+
+    // Non-default model adds a subtle compact cue while idle, never overriding live status.
+    const hydrogenLabel = formatNonDefaultHeaderModelLabel({
+      ...basePreference,
+      selected_model: "gemini-4-hydrogen",
+      effective_model: "gemini-4-hydrogen",
+      choices: [
+        { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: false },
+        { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: true },
+      ],
+    });
+    expect(hydrogenLabel).toBe("Hydrogen");
+    const idleNonDefault = chatHeaderSubtitle({
+      isPuppySurface: false,
+      activeToolCalls: [],
+      statusText: "Ready",
+      nonDefaultModelLabel: hydrogenLabel,
+    });
+    expect(idleNonDefault).toBe("Ready · Hydrogen");
+    expect(chatHeaderSubtitle({
+      isPuppySurface: false,
+      activeToolCalls: [],
+      statusText: "Thinking…",
+      nonDefaultModelLabel: hydrogenLabel,
+    })).toBe("Thinking…");
+    expect(chatHeaderSubtitle({
+      isPuppySurface: false,
+      activeToolCalls: [{ id: "a", label: "Gmail", activity: "Checking your Gmail" }],
+      statusText: "Ready",
+      nonDefaultModelLabel: hydrogenLabel,
+    })).toBe("Checking your Gmail…");
+    expect(chatHeaderSubtitle({
+      isPuppySurface: true,
+      activeToolCalls: [],
+      statusText: "Ready",
+      nonDefaultModelLabel: hydrogenLabel,
+    })).toBe("");
+
+    // Render proof: subtitle updates cleanly inside agent-chat-header-status with zero model picker pill.
+    const { rerender } = render(<ChatAgentSubtitle text={defaultSubtitle} working={false} />);
+    expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Ready");
+    expect(screen.queryByTestId("agent-chat-model-picker")).not.toBeInTheDocument();
+
+    rerender(<ChatAgentSubtitle text={idleNonDefault} working={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("agent-chat-header-status")).toHaveTextContent("Ready · Hydrogen");
+    });
+    expect(screen.queryByTestId("agent-chat-model-picker")).not.toBeInTheDocument();
   });
 });
 

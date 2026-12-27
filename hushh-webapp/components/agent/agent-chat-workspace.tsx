@@ -157,6 +157,7 @@ import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/age
 import { useComposerExpansion, useComposerFieldSize } from "@/components/agent/composer-layout";
 import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
+import { formatNonDefaultHeaderModelLabel } from "@/components/agent/one-model-connection";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
@@ -4698,7 +4699,8 @@ export function AgentChatWorkspace({
   const editorVisible = !showVoiceBar && !isPuppySurface;
   useComposerFieldSize(composerTextareaRef, agentDockHost, editorVisible, input, composerPlaceholder);
   useComposerExpansion(composerTextareaRef, agentDockHost, editorVisible, input, composerExpanded, setComposerExpanded,
-    Boolean(nativeDockPorts?.owned));
+    Boolean(nativeDockPorts?.owned),
+    pendingMediaAttachments.length > 0 || longPromptAttachment !== null || Boolean(activeDriveSearchSelection || replyTarget));
 
   useLayoutEffect(() => {
     const surface = composerSurfaceRef.current;
@@ -8718,6 +8720,10 @@ export function AgentChatWorkspace({
     onSurfaceChange: changeChatRuntime,
     onModelChange: handleOneModelChange,
   });
+  const changeOneProfileOpen = (open: boolean) => {
+    setIsOneProfileOpen(open);
+    if (!open) setRuntimeMenuOwner(null);
+  };
   const runtimeControls = {
     surface: agentSurface,
     preference: modelPreference,
@@ -19422,6 +19428,7 @@ export function AgentChatWorkspace({
                   isPuppySurface,
                   activeToolCalls: headerToolCalls,
                   statusText,
+                  nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
                   id={agentHeaderStatusId} />
@@ -19430,20 +19437,6 @@ export function AgentChatWorkspace({
             </div>
 
             <div data-agent-chat-header-region="actions" className="flex shrink-0 items-center gap-2">
-              <ModelRuntimeCombobox
-                surface={agentSurface}
-                preference={modelPreference}
-                saving={modelPreferenceSaving}
-                puppyLive={puppyLiveOnBuild}
-                puppyState={pickerLink?.state ?? null}
-                key={runtimeKey}
-                disabled={!runtimeEnabled}
-                onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
-                onPuppyHost={setPuppyPickerHost}
-                puppyModels={puppyModelMenu}
-                onSurfaceChange={modelSwitch.onSurfaceChange}
-                onModelChange={modelSwitch.onModelChange}
-              />
               <ShellActionSurface
                 variant="avatar"
                 data-testid="profile-open-button"
@@ -19492,8 +19485,29 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
-          <OneAgentProfileSheet presenceState={isPuppySurface ? "connected" : onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
+          <OneAgentProfileSheet presenceState={isPuppySurface ? "connected" : onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
+            modelControl={
+              <ModelRuntimeCombobox
+                // A new key per opening, so a menu cannot outlive the sheet that holds it.
+                key={`${runtimeKey}:${isOneProfileOpen}`}
+                surface={agentSurface}
+                preference={modelPreference}
+                saving={modelPreferenceSaving}
+                puppyLive={puppyLiveOnBuild}
+                puppyState={pickerLink?.state ?? null}
+                disabled={!runtimeEnabled}
+                onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
+                onPuppyHost={setPuppyPickerHost}
+                puppyModels={puppyModelMenu}
+                onSurfaceChange={(surface) => {
+                  // The other chat is behind this sheet, so show it.
+                  changeOneProfileOpen(false);
+                  modelSwitch.onSurfaceChange(surface);
+                }}
+                onModelChange={modelSwitch.onModelChange}
+              />
+            }
           />
 
           {modelSwitch.message ? (

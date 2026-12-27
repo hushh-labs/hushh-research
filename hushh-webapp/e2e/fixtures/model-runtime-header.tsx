@@ -77,31 +77,34 @@ function HeaderFixture() {
           </div>
         </div>
         <div data-agent-chat-header-region="actions" data-testid="agent-header-cluster" className={header.clusterClass}>
-          <ModelRuntimeCombobox
-            surface={surface}
-            preference={{
-              user_id: "fixture",
-              source: "user",
-              choices: models.slice(0, variant.canPickOneModel ? 2 : 1).map(choice => ({
-                ...choice, is_active: choice.model_id === model,
-              })),
-              selected_model: model,
-              effective_model: model,
-              effective_provider: "gemini",
-            }}
-            saving={false}
-            puppyLive
-            puppyState={variant.unlinked ? "unlinked" : variant.offline ? "quiet" : "live"}
-            onSurfaceChange={next => {
-              if (next === "puppy") setVisited(true);
-              setSurface(next);
-            }}
-            onModelChange={setModel}
-          />
           <button data-testid="profile-open-button" aria-label="Open Profile" className={`inline-flex shrink-0 items-center justify-center rounded-full ${header.profileClass}`}>
             <span data-testid="profile-photo" className={header.profilePhotoClass} />
           </button>
         </div>
+      </div>
+      {/* One's sheet holds the picker in the app. Only its row is mounted here. */}
+      <div data-testid="one-sheet-model-row" className="absolute right-0 top-1/2 z-[1] w-full max-w-[430px] px-5">
+        <ModelRuntimeCombobox
+          surface={surface}
+          preference={{
+            user_id: "fixture",
+            source: "user",
+            choices: models.slice(0, variant.canPickOneModel ? 2 : 1).map(choice => ({
+              ...choice, is_active: choice.model_id === model,
+            })),
+            selected_model: model,
+            effective_model: model,
+            effective_provider: "gemini",
+          }}
+          saving={false}
+          puppyLive
+          puppyState={variant.unlinked ? "unlinked" : variant.offline ? "quiet" : "live"}
+          onSurfaceChange={next => {
+            if (next === "puppy") setVisited(true);
+            setSurface(next);
+          }}
+          onModelChange={setModel}
+        />
       </div>
       {visited && (
         <section data-testid="puppy-surface" inert={!local} className={`absolute inset-x-0 bottom-0 ${plan.puppyHidden}`}>

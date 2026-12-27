@@ -8629,9 +8629,9 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   padding: 0.625rem 0.25rem;
   line-height: 1.5rem;
 }
-/* The breakpoint belongs to layout, not a restored draft. A wide editor paints
-   both rows even before hydration. The microphone comes first in both layouts,
-   in the seat AGENT_DOCK_ROW_CLASSNAME gives it on every other screen. */
+/* One line on every screen until the draft needs more room, then two rows. The
+   microphone comes first in both, in the seat AGENT_DOCK_ROW_CLASSNAME gives it
+   on every other screen. These base rules are the two rows. */
 [data-one-editor] {
   flex-wrap: wrap;
   align-items: center;
@@ -8658,28 +8658,36 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
 [data-one-editor] [data-agent-composer-action="send-immediately"] {
   order: -1;
 }
-@media (width < 640px) {
-  /* One line between the actions until the text needs more room. Send now is a
-     fourth action, so it takes the second row with it. */
-  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) {
-    flex-wrap: nowrap;
-    padding-block: 1px;
-  }
-  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-text {
-    order: 0;
-    flex-basis: 0%;
-  }
-  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-mic + .one-editor-text .agent-chat-composer-field {
-    padding-left: 8px;
-  }
-  /* A narrow phone clips the hint. It must not wrap into a second line. */
-  [data-one-editor] .agent-chat-composer-field:placeholder-shown {
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  [data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send {
-    display: none;
-  }
+/* One line between the actions. Send now is a fourth action, so it takes the
+   second row with it. */
+[data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) {
+  flex-wrap: nowrap;
+  padding-block: 1px;
+}
+[data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-text {
+  order: 0;
+  flex-basis: 0%;
+}
+[data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-mic + .one-editor-text .agent-chat-composer-field {
+  padding-left: 8px;
+}
+/* A narrow bar clips the hint. It must not wrap into a second line. */
+[data-one-editor] .agent-chat-composer-field:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* Send arrives with the first character and leaves with the last. */
+[data-one-editor] .one-editor-send {
+  animation: one-editor-send-in var(--morphy-spring-press-duration) var(--morphy-spring-press-ease);
+}
+[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send {
+  display: none;
+}
+@keyframes one-editor-send-in {
+  from { opacity: 0; transform: scale(0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-one-editor] .one-editor-send { animation: none; }
 }
 .agent-chat-composer-actions .shell-action-surface {
   width: 2.75rem;
@@ -13146,15 +13154,9 @@ html.native-android [data-agent-settled-row="true"] {
 [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) {
   --invitation-dock-height: max(
     var(--agent-chat-native-occlusion, 0px),
-    calc(var(--agent-chat-composer-bottom, 5rem) + max(var(--agent-chat-composer-stack-height, var(--invitation-composer-rest, 3.25rem)), 3.25rem))
+    calc(var(--agent-chat-composer-bottom, 5rem) + max(var(--agent-chat-composer-stack-height, 3.25rem), 3.25rem))
   );
   bottom: min(40%, var(--invitation-dock-height));
-}
-
-@media (min-width: 768px) {
-  [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) {
-    --invitation-composer-rest: 6.5rem;
-  }
 }
 
 [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) > .agent-chat-transcript-scroll {
