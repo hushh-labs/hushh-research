@@ -3771,7 +3771,29 @@ class ConnectionsService:
             }
             for p in people
         ]
-        items = dedupe_person_entries(items, viewer_user_id=user_id)
+        viewer_row = self._execute_one(
+            """
+            SELECT email, phone_number, phone_verified, display_name
+            FROM actor_identity_cache
+            WHERE BTRIM(user_id) = BTRIM(:user_id)
+            LIMIT 1
+            """,
+            {"user_id": user_id},
+        )
+        viewer_email = str((viewer_row or {}).get("email") or "").strip() or None
+        viewer_phone = (
+            str((viewer_row or {}).get("phone_number") or "").strip() or None
+            if (viewer_row or {}).get("phone_verified")
+            else None
+        )
+        viewer_display_name = str((viewer_row or {}).get("display_name") or "").strip() or None
+        items = dedupe_person_entries(
+            items,
+            viewer_user_id=user_id,
+            viewer_email=viewer_email,
+            viewer_phone=viewer_phone,
+            viewer_display_name=viewer_display_name,
+        )
         if exclude_connected:
             items = [
                 item

@@ -4397,7 +4397,7 @@ export function LocationImmersiveMap({
                 aria-hidden="true"
               />
               <span data-location-type-role="row-description" className="truncate text-foreground">
-                Checking in at {displayedPlaceFocus.label}
+                Selected: {displayedPlaceFocus.label}
               </span>
             </span>
           ) : null}

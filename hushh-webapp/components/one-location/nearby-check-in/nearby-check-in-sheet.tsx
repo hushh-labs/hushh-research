@@ -805,6 +805,14 @@ export function NearbyCheckInSheet({
     useState<SavePlaceCandidate | null>(null);
   const savePlaceGenerationRef = useRef(0);
   const [savingPlace, setSavingPlace] = useState(false);
+  const [savedFavoritePlaceIds, setSavedFavoritePlaceIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [savingSelectedFavorite, setSavingSelectedFavorite] = useState(false);
+  useEffect(() => {
+    setSavedFavoritePlaceIds({});
+    setSavingSelectedFavorite(false);
+  }, [ownerId]);
   // The note is component state rather than part of `completedCheckIn` so a
   // keystroke does not rebuild that object 280 times.
   const [ratingNote, setRatingNote] = useState("");
@@ -2171,6 +2179,80 @@ export function NearbyCheckInSheet({
     },
     [ownerId, vaultKey, vaultOwnerToken],
   );
+
+  const saveSelectedPlaceAsFavorite = async () => {
+    const target = placePoint(selectedPlace);
+    if (
+      !selectedPlace ||
+      !target ||
+      !ownerId ||
+      !vaultKey ||
+      !vaultOwnerToken ||
+      savingSelectedFavorite
+    ) {
+      return;
+    }
+    const placeId = selectedPlace.placeId;
+    if (savedFavoritePlaceIds[placeId]) return;
+    const label =
+      selectedPlace.name?.trim() ||
+      shortRatingPlaceName(selectedPlace.text) ||
+      "Saved place";
+    const expectedOwnerEpoch = ownerEpochRef.current;
+    setSavingSelectedFavorite(true);
+    try {
+      let address = selectedPlace.address?.trim() || null;
+      let placeCategory = selectedPlace.category
+        ? checkedInPlaceCategory([selectedPlace.category])
+        : null;
+      if ((!address || !placeCategory) && placeId) {
+        try {
+          const details = await OneLocationService.placeDetails({
+            vaultOwnerToken,
+            placeId,
+          });
+          if (!address) {
+            address = details.label?.trim() || null;
+          }
+          if (!placeCategory) {
+            placeCategory = checkedInPlaceCategory(details.categories);
+          }
+        } catch {
+          // Proceed with the coordinates and display name we already have.
+        }
+      }
+      if (ownerEpochRef.current !== expectedOwnerEpoch) return;
+      await addSavedLocation({
+        context: { userId: ownerId, vaultKey, vaultOwnerToken },
+        input: {
+          category: "other",
+          label,
+          placeName: label,
+          placeId,
+          placeCategory,
+          address,
+          addressBase: address,
+          latitude: target.latitude,
+          longitude: target.longitude,
+        },
+      });
+      if (ownerEpochRef.current !== expectedOwnerEpoch) return;
+      setSavedFavoritePlaceIds((current) => ({ ...current, [placeId]: true }));
+      toast.success(`Saved ${label} to Favorite Places.`);
+    } catch (error) {
+      if (ownerEpochRef.current !== expectedOwnerEpoch) return;
+      if (error instanceof DuplicateSavedLocationError) {
+        setSavedFavoritePlaceIds((current) => ({ ...current, [placeId]: true }));
+        toast.info(`${label} is already in Favorite Places.`);
+      } else {
+        toast.error("Couldn’t save this place right now. Try again.");
+      }
+    } finally {
+      if (ownerEpochRef.current === expectedOwnerEpoch) {
+        setSavingSelectedFavorite(false);
+      }
+    }
+  };
 
   const saveCheckedOutPlace = async () => {
     if (
@@ -3686,6 +3768,32 @@ export function NearbyCheckInSheet({
                   )}
                   Check in
                 </Button>
+                {selectedPlace &&
+                placePoint(selectedPlace) &&
+                ownerId &&
+                vaultKey &&
+                vaultOwnerToken ? (
+                  <Button
+                    data-location-type-role="utility-action"
+                    data-testid="nearby-save-selected-favorite"
+                    type="button"
+                    variant="link"
+                    disableHoverRipple
+                    size="standard"
+                    className="min-h-11 w-full rounded-full text-muted-foreground"
+                    disabled={
+                      savingSelectedFavorite ||
+                      Boolean(savedFavoritePlaceIds[selectedPlace.placeId])
+                    }
+                    isLoading={savingSelectedFavorite}
+                    onClick={() => void saveSelectedPlaceAsFavorite()}
+                  >
+                    <Star className="h-4 w-4" aria-hidden="true" />
+                    {savedFavoritePlaceIds[selectedPlace.placeId]
+                      ? "Saved to favorites"
+                      : "Save to favorites"}
+                  </Button>
+                ) : null}
               </div>
             )}
           </TaskSurfaceBody>

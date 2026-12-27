@@ -495,3 +495,34 @@ def test_list_state_excludes_self_shares_from_owner_and_received_grants():
         if "jsonb_agg" not in s and "r.display_name AS recipient_display_name" in s
     )
     assert "g.recipient_user_id <> :user_id" in owner_sql
+
+
+def test_narrow_active_grant_queries_exclude_self_shares():
+    captured: list[str] = []
+
+    class _NarrowGrantService(OneLocationAgentService):
+        def _execute_many(self, sql: str, params=None):  # noqa: ARG002
+            captured.append(sql)
+            return []
+
+    svc = _NarrowGrantService()
+    svc.list_active_owner_grants(owner_user_id="user_self")
+    svc.list_active_recipient_grants(recipient_user_id="user_self")
+    assert len(captured) == 2
+    assert "g.recipient_user_id <> :owner_user_id" in captured[0]
+    assert "g.owner_user_id <> :recipient_user_id" in captured[1]
+
+
+def test_list_verified_recipients_excludes_same_verified_phone_self_account():
+    captured: list[str] = []
+
+    class _PhoneSelfService(OneLocationAgentService):
+        def _execute_many(self, sql: str, params=None):  # noqa: ARG002
+            captured.append(sql)
+            return []
+
+    svc = _PhoneSelfService()
+    svc.list_verified_recipients(owner_user_id="user_self", include_recommendations=False)
+    assert captured
+    assert "owner_identity.phone_verified" in captured[0]
+    assert "a.phone_verified" in captured[0]

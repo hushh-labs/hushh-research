@@ -68,6 +68,7 @@ import {
 } from "@/lib/one-location/request-recipient-status";
 import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 import { isLocationRequestPending } from "@/lib/one-location/request-expiry";
+import { filterPeopleByQuery } from "@/lib/one-location/people-search";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import {
   formatLocationDurationLabel,
@@ -1575,6 +1576,12 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
       if (flow === "share") {
         vm.clearNamedCircleShareContext();
       }
+      if (flow === "ask") {
+        clearStoredAskFlowDraft();
+        vm.resetRequestComposer();
+        vm.setSelectedRequestOwnerIds([]);
+        setReason(null);
+      }
       const parentCircleId = searchParams.get("circleId");
       if (flowSource === "circle" && parentCircleId) {
         const parentSource = searchParams.get("parentSource");
@@ -2424,6 +2431,11 @@ function NowHub({
   const canStopAllFromNow =
     Boolean(vm.onStopAllShares) &&
     (managedOwnerGrants.length > 1 || (vm.liveShare?.grantCount ?? 0) > 1);
+  const [pendingRevokePublic, setPendingRevokePublic] =
+    useState<OneLocationPublicInvite | null>(null);
+  useEffect(() => {
+    setPendingRevokePublic(null);
+  }, [vm.userId]);
   const precisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
   const isLocationPaused = Boolean(vm.locationPaused || vm.locationPausedUntil);
   const resumeLocationUpdatesAction = vm.locationPausedUntil
@@ -2627,16 +2639,55 @@ function NowHub({
                 variant="link"
                 size="sm"
                 disabled={vm.busy === "publicRevoke"}
-                onClick={() =>
-                  vm.latestActivePublicInvite &&
-                  vm.onRevokePublicInvite(vm.latestActivePublicInvite)
-                }
+                onClick={() => {
+                  if (vm.latestActivePublicInvite) {
+                    setPendingRevokePublic(vm.latestActivePublicInvite);
+                  }
+                }}
                 className="h-auto px-2 text-[13px] font-medium text-[color:var(--app-destructive)]"
               >
                 {vm.busy === "publicRevoke" ? "Revoking…" : "Revoke link"}
               </Button>
             ) : null}
           </div>
+          <AlertDialog
+            open={Boolean(pendingRevokePublic)}
+            onOpenChange={(open) => {
+              if (!open && vm.busy !== "publicRevoke") {
+                setPendingRevokePublic(null);
+              }
+            }}
+          >
+            <StopAllDialogContent size="sm" data-location-type-scale="connect">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Revoke public location link?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Anyone holding this link will immediately lose access to your live location.
+                  {pendingRevokePublic?.expiresAt
+                    ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, vm.nowMs).toLowerCase()}.`
+                    : ""}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={vm.busy === "publicRevoke"}>
+                  Keep link
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  disabled={vm.busy === "publicRevoke"}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (!pendingRevokePublic) return;
+                    const target = pendingRevokePublic;
+                    setPendingRevokePublic(null);
+                    vm.onRevokePublicInvite(target);
+                  }}
+                >
+                  {vm.busy === "publicRevoke" ? "Revoking…" : "Revoke link"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </StopAllDialogContent>
+          </AlertDialog>
         </section>
       ) : null}
       {/* Every row and cell below carries the `control_ids` / `action_id` pair
@@ -3047,8 +3098,12 @@ function LocationDetailFlow({
   const [nativeMapGrantId, setNativeMapGrantId] = useState<string | null>(null);
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
   const [stoppingAll, setStoppingAll] = useState(false);
+  const [pendingStopGrant, setPendingStopGrant] = useState<OneLocationGrant | null>(null);
   const stoppingAllRef = useRef(false);
-  useEffect(() => { setStopAllConfirmOpen(false); }, [vm.userId]);
+  useEffect(() => {
+    setStopAllConfirmOpen(false);
+    setPendingStopGrant(null);
+  }, [vm.userId]);
   const confirmStopAll = async () => {
     if (stoppingAllRef.current || !vm.onStopAllShares) return;
     stoppingAllRef.current = true;
@@ -3082,8 +3137,9 @@ function LocationDetailFlow({
     for (const id of decisions.current.requests.keys()) if (!current.has(id)) decisions.current.requests.delete(id);
   }, [vm.pendingOwnerRequests]);
   const [richReview, setRichReview] = useState(false);
-  useBackLayer(ROUTES.ONE_LOCATION, stopAllConfirmOpen ? 3 : (richReview || nativeMapGrantId) ? 2 : 0, () => {
-    if (stopAllConfirmOpen) { if (!stoppingAllRef.current) setStopAllConfirmOpen(false); }
+  useBackLayer(ROUTES.ONE_LOCATION, (stopAllConfirmOpen || Boolean(pendingStopGrant)) ? 3 : (richReview || nativeMapGrantId) ? 2 : 0, () => {
+    if (pendingStopGrant) { setPendingStopGrant(null); }
+    else if (stopAllConfirmOpen) { if (!stoppingAllRef.current) setStopAllConfirmOpen(false); }
     else { setRichReview(false); setNativeMapGrantId(null); }
     return true;
   }, { action: kind });
@@ -3404,10 +3460,68 @@ function LocationDetailFlow({
                 <ActiveShareAvatar userId={group.counterpartUserId} name={name} photoUrl={group.primaryGrant.recipientPhotoUrl} />
               )}
               accountPrecision={vm.locationPrecision}
-              onStopGrant={vm.onStopGrant}
+              onStopGrant={(grantId) => {
+                const target = (vm.manageSharingGrants ?? vm.activeOwnerGrants).find(
+                  (row) => row.id === grantId,
+                );
+                if (target && !native) {
+                  setPendingStopGrant(target);
+                  return;
+                }
+                vm.onStopGrant(grantId);
+              }}
               revokingGrantId={vm.revokingGrantId}
               onChangeEndTime={onEditLiveShareDurationStart}
             />
+            <AlertDialog
+              open={Boolean(pendingStopGrant) && !native}
+              onOpenChange={(open) => {
+                if (!open) setPendingStopGrant(null);
+              }}
+            >
+              <StopAllDialogContent size="sm" data-location-type-scale="connect">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {pendingStopGrant
+                      ? `Stop sharing with ${vm.grantRecipientLabel(pendingStopGrant)}?`
+                      : "Stop sharing?"}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {pendingStopGrant ? (
+                      <>
+                        {vm.grantRecipientLabel(pendingStopGrant)} will immediately stop seeing your{" "}
+                        {formatLocationPrecisionLabel(
+                          resolveEffectiveGrantPrecision(
+                            pendingStopGrant,
+                            vm.locationPrecision,
+                          ),
+                        ).toLowerCase()}
+                        .{" "}
+                        {pendingStopGrant.durationMode === "until_stopped" ||
+                        !pendingStopGrant.expiresAt
+                          ? "Currently set to Until you stop."
+                          : `Scheduled to end ${vm.formatDateTime(pendingStopGrant.expiresAt)}.`}
+                      </>
+                    ) : null}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep sharing</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant="destructive"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      if (!pendingStopGrant) return;
+                      const grantId = pendingStopGrant.id;
+                      setPendingStopGrant(null);
+                      vm.onStopGrant(grantId);
+                    }}
+                  >
+                    Stop sharing
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </StopAllDialogContent>
+            </AlertDialog>
           </div>
         ) : (
           <EmptyState
@@ -3765,9 +3879,14 @@ function toggleAutoApproveCircle(
   return next.length ? { kind: "circles", circleIds: next } : null;
 }
 
-function scopeMemberCountLabel(count: number): string {
-  if (count <= 1) return "Only you · Add members first";
-  return `${count} people`;
+function scopeMemberCountLabel(
+  circle: Pick<OneLocationCircleSummary, "memberCount" | "systemKind" | "role">,
+): string {
+  if (circle.systemKind === "sms") {
+    return circleSharePickerCountLabel(circle as OneLocationCircleSummary);
+  }
+  if (circle.memberCount <= 1) return "Only you · Add members first";
+  return `${circle.memberCount} people`;
 }
 
 function sanitizeAutoApproveScopeForSelectableCircles(
@@ -3834,7 +3953,7 @@ function LocationSettingsFlow({
   useBackLayer(ROUTES.ONE_LOCATION, savedPlacesReview ? 2 : 0, () => { setSavedPlacesReview(false); return true; }, { action: "settings" });
   const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
   const [draftScope, setDraftScope] = useState<AutoApproveScope | null>(null);
-  const [draftDurationHours, setDraftDurationHours] = useState<number | null>(null);
+  const [draftDurationHours, setDraftDurationHours] = useState<number | null>(1);
   const onLoadAccountSettings = vm.onLoadAccountSettings;
   useEffect(() => {
     onLoadAccountSettings?.();
@@ -3938,9 +4057,11 @@ function LocationSettingsFlow({
 
   const openScopeSheet = useCallback(() => {
     setDraftScope(vm.autoApproveRequestsEnabled ? sanitizedActiveScope : null);
-    setDraftDurationHours(null);
+    setDraftDurationHours(
+      vm.autoApproveRequestsEnabled && !vm.autoApproveUntil ? null : 1,
+    );
     setScopeSheetOpen(true);
-  }, [sanitizedActiveScope, vm.autoApproveRequestsEnabled]);
+  }, [sanitizedActiveScope, vm.autoApproveRequestsEnabled, vm.autoApproveUntil]);
 
   const handleAutoApproveToggle = useCallback(
     (next: boolean) => {
@@ -3951,7 +4072,7 @@ function LocationSettingsFlow({
       // Turning this on grants standing permission. Keep it off until the
       // person explicitly chooses who that permission covers.
       setDraftScope(sanitizedActiveScope);
-      setDraftDurationHours(null);
+      setDraftDurationHours(1);
       setScopeSheetOpen(true);
     },
     [sanitizedActiveScope, vm],
@@ -3982,7 +4103,7 @@ function LocationSettingsFlow({
         return {
           key: circle.id,
           label: circle.name,
-          detail: scopeMemberCountLabel(circle.memberCount),
+          detail: scopeMemberCountLabel(circle),
           enabled: !isEmptyCircle,
           selected: !isEmptyCircle && draftCircleIds.includes(circle.id),
           run: () => {
@@ -4245,7 +4366,7 @@ function LocationSettingsFlow({
                       <AutoApproveScopeOption
                         key={circle.id}
                         title={circle.name}
-                        description={scopeMemberCountLabel(circle.memberCount)}
+                        description={scopeMemberCountLabel(circle)}
                         selected={!isEmptyCircle && draftCircleIds.includes(circle.id)}
                         disabled={isEmptyCircle}
                         onSelect={() => {
@@ -4337,6 +4458,7 @@ function LocationSettingsFlow({
                   size="prominent"
                   disabled={!sanitizedDraftScope}
                   onClick={commitAutoApproveScope}
+                  className="disabled:!bg-muted disabled:!text-muted-foreground disabled:!opacity-100"
                 >
                   {primaryScopeAction}
                 </Button>
@@ -6094,6 +6216,14 @@ function ActiveInviteLinkCard({
 function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => void }) {
   const temp = vm.latestActivePublicInvite;
   const invite = vm.latestActiveCircleInvite;
+  const [pendingRevokePublic, setPendingRevokePublic] =
+    useState<OneLocationPublicInvite | null>(null);
+  const [pendingRevokeCircle, setPendingRevokeCircle] =
+    useState<OneLocationCircleInvite | null>(null);
+  useEffect(() => {
+    setPendingRevokePublic(null);
+    setPendingRevokeCircle(null);
+  }, [vm.userId]);
   // Two separate questions, and both have to be asked.
   //
   //   is a link live?      `temp` -- the server's row
@@ -6206,7 +6336,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
                   onCopy={vm.onCopyPublicInvite}
                   onShare={vm.onSharePublicInvite}
                   onRevoke={() => {
-                    if (temp) vm.onRevokePublicInvite(temp);
+                    if (temp) setPendingRevokePublic(temp);
                   }}
                   revokeBusy={vm.busy === "publicRevoke"}
                 />
@@ -6224,7 +6354,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
                 <button data-location-type-role="compact-action"
                   type="button"
                   onClick={() => {
-                    if (temp) vm.onRevokePublicInvite(temp);
+                    if (temp) setPendingRevokePublic(temp);
                   }}
                   disabled={vm.busy === "publicRevoke"}
                   className="ui-text-button-label min-h-11 w-full text-left text-[color:var(--app-destructive)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
@@ -6292,7 +6422,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
             revokeBusy={vm.busy === "circleRevoke"}
             onShare={vm.onShareCircleInvite}
             onCopy={vm.onCopyCircleInvite}
-            onRevoke={() => vm.onRevokeCircleInvite(invite)}
+            onRevoke={() => setPendingRevokeCircle(invite)}
           />
         </SettingsGroup>
       ) : (
@@ -6323,6 +6453,82 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
           />
         </SettingsGroup>
       )}
+      <AlertDialog
+        open={Boolean(pendingRevokePublic)}
+        onOpenChange={(open) => {
+          if (!open && vm.busy !== "publicRevoke") {
+            setPendingRevokePublic(null);
+          }
+        }}
+      >
+        <StopAllDialogContent size="sm" data-location-type-scale="connect">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke public location link?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Anyone holding this link will immediately lose access to your live location.
+              {pendingRevokePublic?.expiresAt
+                ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, linksNowMs).toLowerCase()}.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={vm.busy === "publicRevoke"}>
+              Keep link
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={vm.busy === "publicRevoke"}
+              onClick={(event) => {
+                event.preventDefault();
+                if (!pendingRevokePublic) return;
+                const target = pendingRevokePublic;
+                setPendingRevokePublic(null);
+                vm.onRevokePublicInvite(target);
+              }}
+            >
+              {vm.busy === "publicRevoke" ? "Revoking…" : "Revoke link"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </StopAllDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={Boolean(pendingRevokeCircle)}
+        onOpenChange={(open) => {
+          if (!open && vm.busy !== "circleRevoke") {
+            setPendingRevokeCircle(null);
+          }
+        }}
+      >
+        <StopAllDialogContent size="sm" data-location-type-scale="connect">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke connection invite?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Anyone holding this invite link will no longer be able to connect with you using it.
+              {pendingRevokeCircle?.expiresAt
+                ? ` Currently ${formatExpiresAtLabel(pendingRevokeCircle.expiresAt, linksNowMs).toLowerCase()}.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={vm.busy === "circleRevoke"}>
+              Keep link
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={vm.busy === "circleRevoke"}
+              onClick={(event) => {
+                event.preventDefault();
+                if (!pendingRevokeCircle) return;
+                const target = pendingRevokeCircle;
+                setPendingRevokeCircle(null);
+                vm.onRevokeCircleInvite(target);
+              }}
+            >
+              {vm.busy === "circleRevoke" ? "Revoking…" : "Revoke link"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </StopAllDialogContent>
+      </AlertDialog>
     </div>
     </NativeLocationLayer>
   );
@@ -6752,12 +6958,21 @@ function ShareFlow({
       ),
     [vm.circles],
   );
+  const filteredShareableCircles = useMemo(
+    () =>
+      filterPeopleByQuery(
+        shareableCircles,
+        vm.shareRecipientSearch,
+        (circle) => circle.name,
+      ),
+    [shareableCircles, vm.shareRecipientSearch],
+  );
   const shareCircleGroups = useMemo(() => {
     const ownedSystem: OneLocationCircleSummary[] = [];
     const ownedNamed: OneLocationCircleSummary[] = [];
     const joined: OneLocationCircleSummary[] = [];
 
-    for (const circle of shareableCircles) {
+    for (const circle of filteredShareableCircles) {
       if (circle.role !== "owner") {
         joined.push(circle);
       } else if (circle.systemKind === "trusted" || circle.systemKind === "sms" || circle.isSystem) {
@@ -6779,7 +6994,7 @@ function ShareFlow({
       },
       { key: "joined", title: "Joined circles", circles: joined },
     ].filter((group) => group.circles.length > 0);
-  }, [shareableCircles]);
+  }, [filteredShareableCircles]);
   const nativeEnabled = useNativeLocationEnabled();
   const [customDuration, setCustomDuration] = useState(false);
   const nativeSections: NativeWorkspaceSurfaceSection[] = step === "details" ? [
@@ -6842,6 +7057,13 @@ function ShareFlow({
           onRetry={vm.onShowMyLocation}
           onOpenSettings={vm.onOpenLocationSettings}
           lastCheckedMessage={vm.lastLocationCheckedMessage}
+        />
+
+        {/* Lifted above the duration card so any existing live share that would
+            be cut short is visible immediately above the fold before tapping. */}
+        <ShareReplacementNotice
+          rows={shareReplacementRows}
+          newDurationLabel={shareReplacementDurationLabel}
         />
 
         {vm.myLocationAddress ? (
@@ -6956,14 +7178,6 @@ function ShareFlow({
               Edit
             </button>
           }
-        />
-
-        {/* Between the rail that says WHO and the button that starts it: the
-            one place an owner is still looking at both the people and the
-            duration. Renders nothing unless somebody actually loses time. */}
-        <ShareReplacementNotice
-          rows={shareReplacementRows}
-          newDurationLabel={shareReplacementDurationLabel}
         />
 
         <div className={cn(SHARE_CONFIRM_ACTIONS_CLASSNAME, "grid grid-cols-2 gap-3")}>
@@ -7645,7 +7859,16 @@ function AskFlow({
       vm.setRequestMessage(draft.requestMessage);
       if (draft.reason) setReason(draft.reason);
       vm.setSelectedRequestOwnerIds(
-        draft.selectedOwnerIds.filter((id) => knownRecipients.has(id)),
+        draft.selectedOwnerIds.filter((id) => {
+          if (!knownRecipients.has(id)) return false;
+          if (vm.userId && id === vm.userId) return false;
+          return requestRecipientStatus({
+            recipientUserId: id,
+            requestedByMe: vm.requestedByMe,
+            receivedGrants: vm.receivedGrants,
+            nowMs: vm.nowMs,
+          }).selectable;
+        }),
       );
     }
     setAskDraftReady(true);
