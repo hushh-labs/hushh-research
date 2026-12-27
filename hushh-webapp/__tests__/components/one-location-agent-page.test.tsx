@@ -2966,6 +2966,119 @@ describe("OneLocationAgentPage", () => {
     expect(mockUpdateAutoApprovePreference).toHaveBeenCalledTimes(writes);
   });
 
+  it("prunes owner-only circles from draft auto-approve scope on open and save", async () => {
+    const circleFamily = {
+      id: "circle_family",
+      name: "Family",
+      kind: "family" as const,
+      role: "owner" as const,
+      memberCount: 3,
+      memberLimit: 20,
+    };
+    const circleEmpty = {
+      id: "circle_solo",
+      name: "Solo Circle",
+      kind: "friends" as const,
+      role: "owner" as const,
+      memberCount: 1,
+      memberLimit: 20,
+    };
+    let serverPreference = {
+      enabled: true,
+      scope: {
+        kind: "circles" as const,
+        circleIds: ["circle_solo", "circle_family"],
+      },
+      enabledAt: "2026-08-24T09:00:00.000Z",
+      ruleVersion: 1,
+    };
+    mockGetState.mockImplementation(async () => ({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [circleFamily, circleEmpty],
+      autoApprovePreference: serverPreference,
+    }));
+    mockUpdateAutoApprovePreference.mockImplementation(
+      async ({ enabled, scope }) => {
+        serverPreference = enabled && scope && scope.kind === "circles"
+          ? {
+              enabled: true,
+              scope,
+              enabledAt: "2026-08-24T09:05:00.000Z",
+              ruleVersion: 2,
+            }
+          : serverPreference;
+        return serverPreference;
+      },
+    );
+
+    mockLocationSearchParams("action=settings");
+    const { unmount } = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    await screen.findByRole("heading", { name: "Settings" });
+
+    fireEvent.click(
+      screen.getByTestId("one-location-auto-approve-row").querySelector("button")!,
+    );
+    const scopeDialog = await screen.findByRole("dialog");
+    const scopeControls = within(scopeDialog);
+    const soloCheckbox = scopeControls.getByRole("checkbox", {
+      name: /^Solo Circle/,
+    });
+    const familyCheckbox = scopeControls.getByRole("checkbox", {
+      name: /^Family/,
+    });
+    expect(soloCheckbox).toBeDisabled();
+    expect(soloCheckbox).toHaveAttribute("aria-checked", "false");
+    expect(familyCheckbox).toHaveAttribute("aria-checked", "true");
+    // Only selectable circles participate in the Select all / Clear all state.
+    expect(
+      scopeControls.getByRole("button", { name: "Clear all" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(scopeControls.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockUpdateAutoApprovePreference).toHaveBeenCalledWith({
+        vaultOwnerToken: "vault-token",
+        enabled: true,
+        scope: {
+          kind: "circles",
+          circleIds: ["circle_family"],
+        },
+      }),
+    );
+    unmount();
+
+    // When the ONLY previously authorized circle has dropped to owner-only,
+    // Save must stay disabled so an empty Circle set can never be submitted.
+    mockUpdateAutoApprovePreference.mockClear();
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [circleEmpty],
+      autoApprovePreference: {
+        enabled: true,
+        scope: { kind: "circles", circleIds: ["circle_solo"] },
+        enabledAt: "2026-08-24T09:00:00.000Z",
+        ruleVersion: 3,
+      },
+    });
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    await screen.findByRole("heading", { name: "Settings" });
+
+    fireEvent.click(
+      screen.getByTestId("one-location-auto-approve-row").querySelector("button")!,
+    );
+    const emptyOnlyDialog = await screen.findByRole("dialog");
+    const emptyOnlyControls = within(emptyOnlyDialog);
+    expect(
+      emptyOnlyControls.getByTestId("one-location-auto-approve-empty-hint"),
+    ).toHaveTextContent("Choose at least one.");
+    expect(emptyOnlyControls.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(mockUpdateAutoApprovePreference).not.toHaveBeenCalled();
+  });
+
   it("shows owned SMS Circle in auto-approve circles list and excludes Trusted Circle", async () => {
     const circleFamily = {
       id: "circle_family",

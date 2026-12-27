@@ -16,6 +16,7 @@ import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM } from "@/lib/na
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
+import { formatConversationTime } from "@/lib/direct-messages/message-timestamps";
 import { CircleChat } from "./circle-chat";
 import { MessagesCircleManagement } from "@/components/direct-messages/messages-circle-management";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
@@ -65,6 +66,7 @@ function writeCircleRowPrefs(ownerId: string | null | undefined, prefs: CircleRo
 const CircleInboxRow = memo(function CircleInboxRow({
   circle,
   preview,
+  previewsAvailable,
   selected,
   pinned,
   archived,
@@ -78,6 +80,7 @@ const CircleInboxRow = memo(function CircleInboxRow({
 }: {
   circle: OneLocationCircleSummary;
   preview?: CirclePreview;
+  previewsAvailable: boolean;
   selected: boolean;
   pinned: boolean;
   archived: boolean;
@@ -93,6 +96,8 @@ const CircleInboxRow = memo(function CircleInboxRow({
   const held = useRef(false);
   const hold = useLongPress(disabled || menuOpen, true);
   const isOwner = circle.role === "owner";
+  const rowTime = preview?.createdAt ?? (previewsAvailable ? circle.createdAt : null);
+  const formattedRowTime = formatConversationTime(rowTime);
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -139,9 +144,9 @@ const CircleInboxRow = memo(function CircleInboxRow({
             </strong>
             <span className={styles.preview}>{preview?.text ?? `${circle.memberCount} ${circle.memberCount === 1 ? "member" : "members"}`}</span>
           </span>
-          {preview ? <span className={styles.rowMeta}>
-            <time dateTime={preview.createdAt}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(preview.createdAt))}</time>
-            {preview.unreadCount > 0 ? <span className={styles.unread} aria-label={`${preview.unreadCount} unread messages`}>{preview.unreadCount > 99 ? "99+" : preview.unreadCount}</span> : null}
+          {formattedRowTime || (preview?.unreadCount ?? 0) > 0 ? <span className={styles.rowMeta}>
+            {formattedRowTime ? <time dateTime={rowTime!}>{formattedRowTime}</time> : null}
+            {preview && preview.unreadCount > 0 ? <span className={styles.unread} aria-label={`${preview.unreadCount} unread messages`}>{preview.unreadCount > 99 ? "99+" : preview.unreadCount}</span> : null}
           </span> : null}
         </button>
         <DropdownMenuTrigger asChild>
@@ -510,10 +515,10 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
             className={peopleStyles.refreshButton} aria-label="Create circle" title="Create circle">
             <Plus aria-hidden="true" className="size-5" />
           </button>
-          <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles"
+          <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles" title="Refresh circles"
             disabled={loading || !token || !ownerId || !vaultKey} aria-busy={loading}
             onClick={() => setRefreshRevision(current => current + 1)}>
-            <RefreshCw aria-hidden="true" className={`size-4${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
+            <RefreshCw aria-hidden="true" className={`size-5${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
           {profileAction}
         </div>
@@ -641,6 +646,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           key={circle.id}
           circle={circle}
           preview={loaded?.scope === directoryScope ? loaded.previews?.[circle.id] : undefined}
+          previewsAvailable={loaded?.scope === directoryScope && loaded.previewsAvailable}
           selected={selectedId === circle.id}
           pinned={pinnedSet.has(circle.id)}
           archived={archivedSet.has(circle.id)}
@@ -662,7 +668,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       {selected && session ? <>
         <header className={peopleStyles.threadHeader}>
           <div className={peopleStyles.threadHeaderContent}>
-          <ShellActionSurface className={`${peopleStyles.backButton} ${styles.back} !size-11`} aria-label="Back to circles" onClick={closeThread}><ArrowLeft aria-hidden="true" className="size-5" /></ShellActionSurface>
+          <ShellActionSurface className={`${peopleStyles.backButton} ${styles.back} !size-11`} aria-label="Back to circles" title="Back to circles" onClick={closeThread}><ArrowLeft aria-hidden="true" className="size-5" /></ShellActionSurface>
           <button type="button" onClick={() => openManagement(selected.id)} className={peopleStyles.threadIdentity} aria-label={`Open ${selected.name} circle details`}>
           <GroupAvatar photoUrl={selected.photoUrl} header />
           <div className={peopleStyles.threadTitle}><h2>{selected.name}</h2><p>{selected.memberCount} {selected.memberCount === 1 ? "member" : "members"}</p></div>
