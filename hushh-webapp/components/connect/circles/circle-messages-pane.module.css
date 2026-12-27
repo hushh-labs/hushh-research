@@ -23,8 +23,7 @@
 .row { min-height: var(--messages-row-size); display: flex; align-items: center; gap: var(--messages-row-gap); padding: var(--messages-row-inset-block) var(--messages-row-inset-inline); margin-inline: var(--messages-list-inset); width: calc(100% - 2 * var(--messages-list-inset)); border-radius: var(--messages-row-radius); text-align: left; contain: layout style; }
 .row:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: -2px; }
 .row[data-selected] { background: color-mix(in oklab, var(--chat-row-active) 55%, transparent); box-shadow: inset 3px 0 0 var(--chat-accent); }
-.row[data-selected] .rowText strong { color: var(--chat-accent); font-weight: 600; }
-:global([data-theme="dark"]) .row[data-selected] .rowText strong { color: #7cc0ff; }
+.row[data-selected] .rowText strong { color: var(--chat-accent-ink, var(--chat-accent)); font-weight: 600; }
 .groupAvatar { position: relative; width: var(--messages-list-avatar-size); height: var(--messages-list-avatar-size); flex: none; display: grid; place-items: center; }
 .headerAvatar { width: var(--messages-header-avatar-size); height: var(--messages-header-avatar-size); }
 .groupAvatarFront { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border: 0; border-radius: 10px; color: var(--chat-accent); background: color-mix(in srgb, var(--chat-accent) 8%, var(--chat-surface)); }

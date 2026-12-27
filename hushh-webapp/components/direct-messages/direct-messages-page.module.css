@@ -1648,6 +1648,7 @@ article[data-message-role="peer"] .messageCluster {
    message actions. */
 .page[data-theme="light"] {
   --chat-accent: var(--chat-ios-accent);
+  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 72%, #000000);
   --chat-surface: #ffffff;
   --chat-surface-2: #f2f2f7;
   --chat-surface-3: #e5e5ea;
@@ -1678,6 +1679,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .page[data-theme="dark"] {
   --chat-accent: var(--chat-ios-accent);
+  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 52%, #ffffff);
   --chat-surface: #14161b;
   --chat-surface-2: #202329;
   --chat-surface-3: #292d34;
@@ -1820,7 +1822,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .laneSwitcher button[aria-selected="true"] .laneCount {
   background: var(--chat-blue-tint);
-  color: var(--chat-accent);
+  color: var(--chat-accent-ink);
 }
 .conversationList { padding: 0 var(--messages-list-inset) var(--messages-pane-inset); }
 .conversationRow {
@@ -1832,8 +1834,7 @@ article[data-message-role="peer"] .messageCluster {
   background: color-mix(in oklab, var(--chat-row-active) 55%, transparent);
   box-shadow: inset 3px 0 0 var(--chat-accent);
 }
-.conversationRow[data-active="true"] .conversationName { color: var(--chat-accent); font-weight: 600; }
-.page[data-theme="dark"] .conversationRow[data-active="true"] .conversationName { color: #7cc0ff; }
+.conversationRow[data-active="true"] .conversationName { color: var(--chat-accent-ink); font-weight: 600; }
 .conversationAvatar :global([data-slot="avatar-fallback"]),
 .messagePeerAvatar :global([data-slot="avatar-fallback"]),
 .messageAvatar :global([data-slot="avatar-fallback"]) {
