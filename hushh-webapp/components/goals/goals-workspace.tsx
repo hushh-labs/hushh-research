@@ -89,7 +89,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
       <AppPageHeaderRegion>
         <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
       </AppPageHeaderRegion>
-      <AppPageContentRegion className="space-y-4 pb-6">{children}</AppPageContentRegion>
+      <AppPageContentRegion className="space-y-4 pb-32">{children}</AppPageContentRegion>
     </AppPageShell>
   );
 }
