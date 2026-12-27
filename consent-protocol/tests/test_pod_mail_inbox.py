@@ -552,6 +552,51 @@ def test_a_filter_that_is_not_one_is_refused_before_gmail_is_asked(gmail, client
     assert gmail.lists() == []
 
 
+def test_the_attachment_filter_shows_only_rows_with_a_file_in_full_pages(gmail, client):
+    def carrying(kind: str, mime: str, name: str) -> dict[str, Any]:
+        child = {"mimeType": mime, "filename": name}
+        return {"payload": {"mimeType": kind, "headers": [], "parts": [child]}}
+
+    # Gmail finds both kinds. Every third one only has a logo inside its text.
+    for index in range(30):
+        logo = index % 3 == 0
+        gmail.add(
+            f"t{index}",
+            carrying("multipart/related", "image/png", "logo.png")
+            if logo
+            else carrying("multipart/mixed", "application/pdf", "plan.pdf"),
+        )
+    asked = {"filters": {"has_attachment": True}, "limit": 10}
+    first = _page(client, "all", **asked).json()
+    second = _page(client, "all", cursor=first["next_cursor"], **asked).json()
+    rows = first["items"] + second["items"]
+    assert all(row["has_attachment"] for row in rows)
+    assert len(first["items"]) == 10
+    assert second["next_cursor"] is None
+    # Nothing is missed or listed twice between the pages.
+    assert sorted(row["source"] for row in rows) == sorted(
+        _source(f"t{index}m1") for index in range(30) if index % 3
+    )
+
+
+def test_the_attachment_filter_keeps_what_it_read_when_the_refill_fails(gmail, client):
+    file = {"mimeType": "application/pdf", "filename": "plan.pdf"}
+    gmail.add("logo")
+    gmail.add("file", {"payload": {"mimeType": "multipart/mixed", "headers": [], "parts": [file]}})
+    gmail.add("later")
+    answer = gmail._answer
+
+    def once(request, path):
+        if path == "/threads" and "pageToken" in h.query(request):
+            return {"error": {}}, 404
+        return answer(request, path)
+
+    gmail._answer = once
+    page = _page(client, "all", filters={"has_attachment": True}, limit=2).json()
+    assert [row["source"] for row in page["items"]] == [_source("filem1")]
+    assert page["next_cursor"]
+
+
 def test_a_filtered_list_has_its_own_pages(gmail, client):
     for index in range(CONVERSATION_PAGE_SIZE + 1):
         gmail.add(f"t{index}", _at(index, "SENT"))
