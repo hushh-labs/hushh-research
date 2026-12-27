@@ -97,9 +97,12 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   const asking = Boolean(query) || isFiltered(filters);
   const found = useFound(boxes, opened && asking ? JSON.stringify({ query, filters }) : "");
 
+  /** Closed without a search, so the box says what is on screen again. */
+  const close = () => { onOpenChange(false); setText(shown); setFilters(search?.filters ?? {}); setActive(-1); };
   const finish = (next: () => void) => {
-    setActive(-1);
-    onOpenChange(false);
+    // On a phone the closed box shows no words, so none may wait in it.
+    if (phone) close();
+    else { setActive(-1); onOpenChange(false); }
     if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     next();
   };
@@ -151,7 +154,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
     } else if (event.key === "Escape" && !phone) {
       event.preventDefault();
       event.stopPropagation();
-      if (opened) { onOpenChange(false); setActive(-1); setText(shown); setFilters(search?.filters ?? {}); }
+      if (opened) close();
       else if (search) onClear();
     }
   }
@@ -224,10 +227,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
           </button>
           {search ? <button type="button" aria-label="Clear search" onClick={onClear}><X aria-hidden="true" /></button> : null}
         </div>
-        <Drawer open={opened} modal onOpenChange={(open) => {
-          onOpenChange(open);
-          if (!open) { setText(shown); setFilters(search?.filters ?? {}); setActive(-1); }
-        }}>
+        <Drawer open={opened} modal onOpenChange={(open) => { if (open) onOpenChange(true); else close(); }}>
           <DrawerContent respectNativePresentationRegions data-vaul-no-drag=""
             className={cn("h-[100dvh] max-h-[100dvh] rounded-none border-none bg-[color:var(--app-card-surface-default-solid)]", workspace.typography, workspace.portal)}
             onOpenAutoFocus={(event) => { event.preventDefault(); input.current?.focus({ preventScroll: true }); }}
@@ -236,7 +236,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
             <DrawerDescription className="sr-only">Find people and emails</DrawerDescription>
             <div className={styles.sheet}>
               <div className={styles.top}>
-                <button type="button" aria-label="Close search" onClick={() => onOpenChange(false)}><ChevronLeft aria-hidden="true" /></button>
+                <button type="button" aria-label="Close search" onClick={close}><ChevronLeft aria-hidden="true" /></button>
                 {box}
               </div>
               <div className={styles.scroll}>{suggestions}</div>
