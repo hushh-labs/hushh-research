@@ -1768,13 +1768,18 @@ article[data-message-role="peer"] .messageCluster {
   margin: 0 calc(var(--messages-pane-inset) - var(--messages-list-inset));
 }
 .inboxSearchField {
-  min-height: 42px;
-  border-radius: 14px;
+  min-height: 40px;
+  border: 1px solid var(--chat-line);
+  border-radius: 10px;
   background: var(--chat-surface);
   color: var(--chat-muted);
 }
 .inboxSearchField input { font-size: var(--one-type-body-size); }
-.inboxSearchField input::placeholder { color: var(--chat-faint); }
+.inboxSearchField input::placeholder { color: var(--chat-muted); opacity: 0.9; }
+.inboxLaneSwitcher :global([role="tab"] span:last-child) {
+  background: color-mix(in oklab, var(--chat-text) 10%, transparent);
+  color: var(--chat-text);
+}
 .laneSwitcher {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1803,11 +1808,11 @@ article[data-message-role="peer"] .messageCluster {
   min-width: 18px;
   height: 18px;
   margin-left: 4px;
-  padding-inline: 4px;
+  padding-inline: 5px;
   place-items: center;
   border-radius: 999px;
-  background: var(--chat-surface-3);
-  color: var(--chat-muted);
+  background: color-mix(in oklab, var(--chat-text) 10%, transparent);
+  color: var(--chat-text);
   font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 600;
@@ -1823,8 +1828,20 @@ article[data-message-role="peer"] .messageCluster {
   border-radius: var(--messages-row-radius);
   padding: var(--messages-row-inset-block) var(--messages-row-inset-inline);
 }
-.conversationRow[data-active="true"] { background: transparent; }
+.conversationRow[data-active="true"] {
+  background: color-mix(in oklab, var(--chat-row-active) 55%, transparent);
+  box-shadow: inset 3px 0 0 var(--chat-accent);
+}
 .conversationRow[data-active="true"] .conversationName { color: var(--chat-accent); font-weight: 600; }
+.page[data-theme="dark"] .conversationRow[data-active="true"] .conversationName { color: #7cc0ff; }
+.conversationAvatar :global([data-slot="avatar-fallback"]),
+.messagePeerAvatar :global([data-slot="avatar-fallback"]),
+.messageAvatar :global([data-slot="avatar-fallback"]) {
+  border: 1px solid var(--chat-line);
+  background: color-mix(in oklab, var(--chat-accent) 10%, var(--chat-surface));
+  color: var(--chat-text);
+  font-weight: 600;
+}
 .conversationItem { position: relative; min-width: 0; contain: layout style; }
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
