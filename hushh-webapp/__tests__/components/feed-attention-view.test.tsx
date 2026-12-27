@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -944,5 +945,104 @@ it("preserves expanded server cards past 50 across 15s polling while capping eac
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("pins urgent actions above categorized groups, filters cleanly via category pills, and supports minimized-by-default tap-to-expand rows", async () => {
+  const urgentDoc = {
+    id: "u".repeat(64), material_version: "1".repeat(64), intent: "information_request",
+    agent: "drive", state: "pending", why: "Urgent price approval due in 2h", child_count: 1,
+    needs_you: true, is_urgent: true, at: "2026-12-27T09:00:00Z",
+    children: [{ source_id: "d1", operation_key: "document:d1", state: "pending" }],
+    proof: { people_count: 1, scope: "drive", term_expires_at: "2026-12-28T09:00:00Z", history: [] },
+  };
+  const locationCard = {
+    id: "l".repeat(64), material_version: "2".repeat(64), intent: "location_share",
+    agent: "location", state: "pending", why: "Location request from Neelesh", child_count: 1,
+    needs_you: true, is_urgent: false, at: "2026-12-27T08:00:00Z",
+    children: [{ source_id: "l1", operation_key: "location:l1", state: "pending" }],
+  };
+  const connectCard = {
+    id: "c".repeat(64), material_version: "3".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: "Connection request from Priya", child_count: 1,
+    needs_you: true, is_urgent: false, at: "2026-12-27T07:00:00Z",
+    children: [{ source_id: "c1", operation_key: "connection:c1", state: "pending" }],
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: [urgentDoc, locationCard, connectCard], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: ["document:d1", "location:l1", "connection:c1"],
+    view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  // Urgent section pinned at top above categorized non-urgent groups.
+  expect(await screen.findByTestId("feed-attention-urgent-section")).toBeInTheDocument();
+  expect(screen.getByText("Pinned · Action needed")).toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-category-group-location")).toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-category-group-connections")).toBeInTheDocument();
+
+  // Category filter pills appear with live counts and filter cleanly.
+  const catBar = screen.getByTestId("feed-attention-category-bar");
+  expect(catBar).toHaveTextContent("All · 3");
+  fireEvent.click(within(catBar).getByRole("button", { name: /Location · 1/i }));
+  expect(screen.getByText("Location request from Neelesh")).toBeInTheDocument();
+  expect(screen.queryByText("Connection request from Priya")).not.toBeInTheDocument();
+  expect(screen.queryByText("Urgent price approval due in 2h")).not.toBeInTheDocument();
+
+  // Back to All restores all rows.
+  fireEvent.click(within(catBar).getByRole("button", { name: /All · 3/i }));
+  expect(screen.getByText("Urgent price approval due in 2h")).toBeInTheDocument();
+
+  // Collapsing a category group hides its rows and clicking again expands them.
+  const locGroup = screen.getByTestId("feed-attention-category-group-location");
+  fireEvent.click(within(locGroup).getByRole("button", { name: /Location · 1/i }));
+  expect(screen.queryByText("Location request from Neelesh")).not.toBeInTheDocument();
+  fireEvent.click(within(locGroup).getByRole("button", { name: /Location · 1/i }));
+  expect(screen.getByText("Location request from Neelesh")).toBeInTheDocument();
+
+  // Rows start minimized; tapping Expand details opens the inline details panel without firing detail fetch.
+  const rows = screen.getAllByTestId("feed-attention-row");
+  expect(rows[0]).toHaveAttribute("data-expanded", "false");
+  expect(screen.queryByTestId("feed-attention-expanded-panel")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getAllByTestId("feed-attention-expand-toggle")[0]!);
+  expect(rows[0]).toHaveAttribute("data-expanded", "true");
+  expect(screen.getByTestId("feed-attention-expanded-panel")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "See full proof" })).toBeInTheDocument();
+
+  // Tapping again collapses cleanly.
+  fireEvent.click(screen.getAllByTestId("feed-attention-expand-toggle")[0]!);
+  expect(rows[0]).toHaveAttribute("data-expanded", "false");
+  expect(screen.queryByTestId("feed-attention-expanded-panel")).not.toBeInTheDocument();
+  view.unmount();
+});
+
+it("auto-removes a seen informational notification from the visible list while keeping unresolved action items", async () => {
+  const infoCard = {
+    id: "i".repeat(64), material_version: "a".repeat(64), intent: "connect",
+    agent: "connections", state: "accepted", why: "Jhumma accepted your request", child_count: 1,
+    needs_you: false, protected: false, at: "2026-12-27T09:00:00Z", children: [],
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: [infoCard], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: [], view: "following", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+  mocks.attentionDetail.mockResolvedValue(infoCard);
+  mocks.attentionFeedback.mockClear().mockResolvedValue(undefined);
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  expect(await screen.findByText("Jhumma accepted your request")).toBeInTheDocument();
+
+  // Opening an informational card marks it seen and immediately removes it from the list.
+  fireEvent.click(screen.getByText("Jhumma accepted your request"));
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledWith(expect.anything(), "feed-user", infoCard, "seen"));
+  await waitFor(() => expect(screen.queryByTestId("feed-attention-row")).not.toBeInTheDocument());
+  view.unmount();
 });
 
