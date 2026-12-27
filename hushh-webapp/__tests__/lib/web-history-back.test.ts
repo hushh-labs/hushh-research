@@ -7,9 +7,11 @@ import {
   isBackwardHistoryTraversal,
   dismissProfileConfirmationOnBack,
   dismissPersonPreviewOverlayOnBack,
+  returnToUnsavedWork,
   useWebHistoryBack,
   type RouteLocation,
 } from "@/lib/navigation/web-history-back";
+import { useUnsavedWork } from "@/lib/navigation/back-layers";
 import { navigateTopShellBack } from "@/lib/navigation/top-shell-back";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -267,6 +269,38 @@ describe("decideWebHistoryBackCorrection against the real resolver", () => {
       navigateTopShellBack,
     );
     expect(correction).toBeNull();
+  });
+});
+
+describe("Back over unsaved work", () => {
+  afterEach(() => { document.body.innerHTML = ""; });
+
+  it("goes back to the work's own entry and lets the open dialog ask", () => {
+    document.body.innerHTML = '<div role="dialog" data-state="open"></div>';
+    const ask = vi.fn();
+    document.body.firstElementChild!.addEventListener("keydown", ask);
+    // Nothing typed: Back passes and nothing is asked.
+    const { rerender } = renderHook(({ typed }) => useUnsavedWork(typed), { initialProps: { typed: false } });
+    expect(returnToUnsavedWork(4, 3)).toBeNull();
+    expect(ask).not.toHaveBeenCalled();
+    rerender({ typed: true });
+    expect(returnToUnsavedWork(4, 3)).toBe(1);
+    expect(returnToUnsavedWork(4, 2)).toBe(2);
+    // A browser that does not number its entries.
+    expect(returnToUnsavedWork(null, null)).toBe(1);
+    expect(ask).toHaveBeenCalledTimes(3);
+    // Forward, and the way back to the work itself, are not Back.
+    expect(returnToUnsavedWork(3, 4)).toBeNull();
+    expect(returnToUnsavedWork(4, 4)).toBeNull();
+    rerender({ typed: false });
+    expect(returnToUnsavedWork(4, 3)).toBeNull();
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not hold a page whose dialog is gone", () => {
+    const { unmount } = renderHook(() => useUnsavedWork(true));
+    expect(returnToUnsavedWork(4, 3)).toBeNull();
+    unmount();
   });
 });
 
