@@ -38,7 +38,7 @@ import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
 import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
-import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
+import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon } from "./calendar-meeting-icons";
 import styles from "./calendar-meeting-dialog.module.css";
 
 type Mode = "view" | "move" | "cancel";
@@ -555,18 +555,10 @@ export function CalendarMeetingInspector({
         {/* Video Conferencing Block */}
         {!resolving && conferenceUrl && !ended ? (
           <div className={styles.meetRow}>
-            <span className={`${styles.rowIcon} ${styles.meetIcon}`} aria-hidden="true">
-              <MeetingVideoIcon />
-            </span>
+            <CalendarJoinLink url={conferenceUrl} accountEmail={email} declined={isDeclined}
+              label={provider ? "Join with " + provider : "Join meeting"} />
             <div className={styles.meetBlock}>
-              <CalendarJoinLink
-                url={conferenceUrl}
-                accountEmail={email}
-                label={provider ? `Join with ${provider}` : "Join meeting"}
-                className={isDeclined ? styles.joinBtnDeclined : styles.joinBtn}
-              >
-                {provider ? `Join with ${provider}` : "Join meeting"}
-              </CalendarJoinLink>
+              <span>{provider || "Video meeting"}</span>
               <p className={styles.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
             </div>
             <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" title="Copy meeting link" onClick={() => void copyLink()}>

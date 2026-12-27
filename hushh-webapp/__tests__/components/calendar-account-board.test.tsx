@@ -1031,7 +1031,8 @@ describe("three-account Calendar board", () => {
     const join = await screen.findByRole("link", { name: "Join with Google Meet" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(join.closest("button")).toBeNull();
-    expect(join).toHaveTextContent("Join with Google Meet");
+    expect(join).toHaveAccessibleName("Join with Google Meet");
+    expect(within(join).getByText("Join")).toBeVisible();
     expect(screen.queryByText(/Awaiting your response/i)).toBeNull();
   });
 

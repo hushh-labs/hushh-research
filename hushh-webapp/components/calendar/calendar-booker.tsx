@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import Link from "next/link";
+import { CalendarJoinLink } from "./calendar-join-link";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
@@ -32,8 +33,6 @@ const pill =
   "inline-flex min-h-11 items-center justify-center rounded-full border px-4 py-2 text-[14px] font-medium leading-5 hover:bg-muted disabled:opacity-40";
 const primary =
   "inline-flex min-h-[50px] items-center justify-center rounded-full bg-primary text-primary-foreground px-5 py-3 text-[14px] font-semibold leading-5 disabled:opacity-50";
-const join =
-  "inline-flex min-h-11 items-center justify-center rounded-full bg-[color:var(--app-accent-deep)] [html[data-accent=gold]:not(.dark)_&]:bg-[color:color-mix(in_oklab,var(--app-accent-deep)_76%,black)] dark:bg-[color:color-mix(in_srgb,var(--app-accent-deep)_90%,black)] px-5 py-2 text-[14px] font-semibold leading-5 text-[color:var(--app-accent-fg)] hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]";
 const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1 text-[16px] leading-6";
 const title = "text-[16px] font-semibold leading-6";
 /** Saturday, 19 December 2026 · 7:30–8:15 PM, in the guest's own zone. */
@@ -354,11 +353,7 @@ export function CalendarBooker() {
             {receipt.status !== "cancelled" && (
               <>
                 <div className="flex flex-wrap gap-2">
-                  {meet && (
-                    <a className={join} rel="noreferrer" href={meet}>
-                      Join Google Meet
-                    </a>
-                  )}
+                  {meet && <CalendarJoinLink url={meet} label="Join Google Meet" sameTab />}
                   {pendingMeetToken && (
                     <button className={pill} onClick={() => setMeetRetry(value => value + 1)}>
                       Check for Google Meet link

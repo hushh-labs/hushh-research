@@ -123,9 +123,7 @@ export function CalendarReminderHost() {
           </Button>
         ) : null}
         {due.joinUrl ? (
-          <CalendarJoinLink url={due.joinUrl} accountEmail={due.accountEmail} label="Join meeting" className={styles.join}>
-            Join
-          </CalendarJoinLink>
+          <CalendarJoinLink url={due.joinUrl} accountEmail={due.accountEmail} />
         ) : null}
         <Button size="compact" variant="ghost" onClick={() => dismissReminder(due)}>Dismiss</Button>
       </div>

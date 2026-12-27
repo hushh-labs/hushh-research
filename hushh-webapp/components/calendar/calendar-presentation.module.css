@@ -65,22 +65,6 @@
   font-weight: var(--app-side-pane-row-title-weight, 550);
 }
 
-.joinLink {
-  display: inline-flex;
-  min-width: 88px;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  padding-inline: 15px;
-  border: 1px solid color-mix(in srgb, var(--app-accent) 32%, var(--app-card-surface-default-solid));
-  border-radius: 999px;
-  background: var(--app-card-surface-default-solid);
-  color: var(--app-accent);
-  font-size: var(--profile-type-action-size, 12px);
-  line-height: var(--profile-type-action-line, 18px);
-  font-weight: var(--profile-type-action-weight, 550);
-}
-
 .utility {
   min-width: 44px;
   min-height: 44px;
@@ -183,14 +167,6 @@
 .calendarPrompt :global([data-testid="clarification-confirm"]),
 .calendarPrompt :global([data-testid="clarification-cancel"]) {
   min-height: 44px;
-}
-
-@media (max-width: 620px) {
-  .joinLink { min-width: 78px; padding-inline: 11px; }
-}
-
-@media (max-width: 350px) {
-  .joinLink { min-width: 72px; padding-inline: 9px; }
 }
 
 /* Calendar surfaces use Connect's roles while keeping their own layout. */

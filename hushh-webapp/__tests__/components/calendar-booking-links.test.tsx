@@ -132,7 +132,7 @@ it("one time tap holds quietly and one submit confirms with name and email", asy
       custom_answers: [],
     },
   });
-  expect(screen.getByText("Join Google Meet").getAttribute("href")).toContain(
+  expect(screen.getByRole("link", { name: "Join Google Meet" }).getAttribute("href")).toContain(
     "meet.google.com",
   );
 });
@@ -649,6 +649,7 @@ it("checks the original booking after uncertain confirmation and reads a delayed
 
   fireEvent.click(screen.getByRole("button", { name: "Check for Google Meet link" }));
   const meet = await screen.findByRole<HTMLAnchorElement>("link", { name: "Join Google Meet" });
+  expect(meet).not.toHaveAttribute("target");
   expect(meet.href).toBe("https://meet.google.com/abc-defg-hij");
   expect(fetchMock.mock.calls[4][0]).toContain("receipt_only=true");
   expect(fetchMock.mock.calls[4][1].headers.Authorization).toBe("Booking manage");

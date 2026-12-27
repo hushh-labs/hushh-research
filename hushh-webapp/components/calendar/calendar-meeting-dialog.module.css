@@ -136,7 +136,6 @@
 .compactCircleBtn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 999px; background: transparent; color: var(--md-muted); cursor: pointer; }
 .compactCircleBtn:hover:not(:disabled) { background: var(--md-soft); color: var(--md-ink); }
 .compactCircleBtn:disabled { opacity: .45; cursor: not-allowed; }
-.joinBtnDeclined { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--md-line); border-radius: 999px; background: transparent; color: var(--md-muted); font-size: 13px; font-weight: 600; text-decoration: none; }
 .rsvpSummary { font-size: 12px; font-weight: 500; color: var(--md-muted); }
 .rsvpBadge { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: none; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
 .rsvpBadge[data-status="accepted"] { background: #e4f6ed; color: #08684c; }
@@ -229,29 +228,6 @@
   display: grid;
   gap: 5px;
   justify-items: start;
-}
-
-.joinBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 20px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--md-blue);
-  color: #f0f4f9;
-  font-size: var(--one-type-label-size, 14px);
-  line-height: 1.35;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-}
-
-.joinBtn:hover {
-  background: var(--md-blue-hover);
 }
 
 /* Guests list */
@@ -678,8 +654,7 @@
 
 /* The meeting's own icon, centred on the title, in its account's colour. */
 .titleIcon { display: grid; place-items: center; align-self: center; margin-top: 0; }
-.meetRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 44px; column-gap: 12px; align-items: start; }
-.meetRow .meetIcon { margin-top: 12px; }
+.meetRow { display: grid; grid-template-columns: auto minmax(0, 1fr) 44px; column-gap: 12px; align-items: center; }
 .meetRow p { overflow-wrap: anywhere; }
 .copyBtn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--md-ink); }
 .copyBtn:hover { background: var(--md-soft); }

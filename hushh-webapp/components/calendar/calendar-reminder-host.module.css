@@ -30,8 +30,7 @@
 .closeBtn { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 999px; background: transparent; color: var(--app-secondary-label, #526171); cursor: pointer; }
 .closeBtn:hover { background: var(--app-neutral-fill, #f2f2f5); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.actions button, .join { min-height: 36px; }
-.join { display: inline-flex; align-items: center; justify-content: center; padding: 0 14px; border-radius: 999px; background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); font-size: 13px; font-weight: 600; text-decoration: none; }
+.actions button { min-height: 36px; }
 @media (max-width: 540px) {
   .banner { left: 12px; right: 12px; width: auto; top: calc(var(--app-safe-area-top-effective, 0px) + 12px); }
 }
