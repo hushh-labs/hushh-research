@@ -65,6 +65,7 @@ import {
   readOneLocationControlState,
   updateOneLocationControlState,
 } from "@/lib/one-location/location-control-state";
+import { LocationAccountSettingsResource, resumeLocationUpdates } from "@/lib/location/account-settings";
 import { LocationBus } from "@/lib/one-location/location-bus";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
@@ -142,6 +143,7 @@ export function SavedLocationsSection({
     vaultOwnerToken,
   });
   const locationControl = useOneLocationControlState(userId);
+  const [resuming, setResuming] = useState(false);
   const [retainedLocations, setLocations] = useState<SavedLocation[]>([]);
   const [locationsSession, setLocationsSession] = useState<SavedLocationsSession | null>(null);
   // A completed load attempt does not establish ownership of retained data.
@@ -204,29 +206,34 @@ export function SavedLocationsSection({
   const reconcileTaskRef = useRef<Promise<void> | null>(null);
   const reconcileQueuedRef = useRef(false);
 
-  const resetPrivatePlaces = useCallback(() => {
+  const discardPlaceDraft = useCallback(() => {
     captureRequestIdRef.current += 1;
     addressResolutionIdRef.current += 1;
-    setLocations([]);
-    setLocationsSession(null);
-    setLoadError(null);
-    setExpandedId(null);
+    setCapturing(false);
     setEditingLocation(null);
-    setPendingDeleteLocation(null);
     setOfferPrefill(null);
     setSaveLocationModalOpen(false);
     setSaveLocationPoint(null);
     setSaveLocationAddress(null);
     setSaveLocationAddressLoading(false);
-    setSaveLocationSaving(false);
     setSaveLocationError(null);
+  }, []);
+
+  const resetPrivatePlaces = useCallback(() => {
+    discardPlaceDraft();
+    setResuming(false);
+    setLocations([]);
+    setLocationsSession(null);
+    setLoadError(null);
+    setExpandedId(null);
+    setPendingDeleteLocation(null);
+    setSaveLocationSaving(false);
     setLocationBlocked(false);
-    setCapturing(false);
     setRemovingId(null);
     setFavoritingId(null);
     setRepairingId(null);
     setLoading(false);
-  }, []);
+  }, [discardPlaceDraft]);
 
   // Keep a "latest session" ref so async callbacks can detect when the vault
   // session changed mid-flight. Updated in an effect (not during render) to
@@ -457,15 +464,35 @@ export function SavedLocationsSection({
   }, [expandedId]);
 
   useEffect(() => {
-    if (!locationControl.paused) return;
-    captureRequestIdRef.current += 1;
-    addressResolutionIdRef.current += 1;
-    setCapturing(false);
-    setSaveLocationModalOpen(false);
-    setSaveLocationPoint(null);
-    setSaveLocationAddress(null);
-    setSaveLocationAddressLoading(false);
-  }, [locationControl.paused]);
+    if (locationControl.paused) discardPlaceDraft();
+  }, [discardPlaceDraft, locationControl.paused]);
+
+  const handleResume = async () => {
+    if (!userId || !vaultOwnerToken || !hasVaultAccess || resuming) return;
+    if (!readOneLocationControlState(userId).paused) return;
+    const session = { userId, vaultKey, vaultOwnerToken };
+    setResuming(true);
+    try {
+      // A device-only pause has no server mutation. Keep Add blocked during
+      // a timed pause until the account confirms it has ended.
+      const previous = LocationAccountSettingsResource.peek(userId).settings;
+      if (previous?.is_paused) {
+        const updated = await resumeLocationUpdates(vaultOwnerToken);
+        if (!isCurrentVaultSession(session)) return;
+        if (LocationAccountSettingsResource.peek(userId).settings !== previous) return;
+        LocationAccountSettingsResource.write(userId, updated);
+        if (updated.is_paused) {
+          toast.error("Location updates are still paused. Try again.");
+          return;
+        }
+      }
+      updateOneLocationControlState(userId, (current) => ({ ...current, paused: false }));
+    } catch {
+      if (isCurrentVaultSession(session)) toast.error("Could not resume location updates. Try again.");
+    } finally {
+      if (isCurrentVaultSession(session)) setResuming(false);
+    }
+  };
 
   const handleAdd = useCallback(async () => {
     if (!userId || !vaultKey || !vaultOwnerToken || capturing) {
@@ -650,7 +677,7 @@ export function SavedLocationsSection({
   );
 
   useEffect(() => {
-    if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen) return;
+    if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen || locationControl.paused) return;
     const staged = takeReservedOfferPrefill({
       ownerUserId: userId,
       ownerFeature: "location",
@@ -660,7 +687,7 @@ export function SavedLocationsSection({
     setEditingLocation(null);
     setOfferPrefill({ category: staged.category, label: staged.label });
     void handleAdd();
-  }, [capturing, handleAdd, hasVaultAccess, saveLocationModalOpen, userId]);
+  }, [capturing, handleAdd, hasVaultAccess, locationControl.paused, saveLocationModalOpen, userId]);
 
   useEffect(() => {
     if (!userId || !hasVaultAccess || !initialDeletePlaceLabel?.trim()) return;
@@ -691,7 +718,7 @@ export function SavedLocationsSection({
   }, [deleteWithoutAsking, hasVaultAccess, initialDeletePlaceLabel, loadedUserId, loading, locations, userId]);
 
   useEffect(() => {
-    if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft) return;
+    if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft || locationControl.paused) return;
     const hasCoords =
       typeof initialPlaceDraft.latitude === "number" &&
       Number.isFinite(initialPlaceDraft.latitude) &&
@@ -761,7 +788,7 @@ export function SavedLocationsSection({
           setSaveLocationAddressLoading(false);
         }
       });
-  }, [handleAdd, hasVaultAccess, initialPlaceDraft, isCurrentVaultSession, userId, vaultKey, vaultOwnerToken]);
+  }, [handleAdd, hasVaultAccess, initialPlaceDraft, isCurrentVaultSession, locationControl.paused, userId, vaultKey, vaultOwnerToken]);
 
   const handleSave = useCallback(
     async (
@@ -1077,8 +1104,11 @@ export function SavedLocationsSection({
 
   const page = Math.min(nativePage, Math.max(0, Math.ceil(locations.length / 24) - 1));
   const visibleIds = new Set(locations.slice(page * 24, (page + 1) * 24).map(location => location.id));
+  const showResume = hasVaultAccess && locationControl.paused;
+  const pausedReason = "Location updates are paused. Resume to add a place. Active shares may start updating again.";
   const nativeSections = [
     { key: "add", rows: [{ key: "add-place", label: capturing ? "Finding location…" : "Add place", prominent: true, enabled: hasVaultAccess && !locationControl.paused && !capturing, pending: capturing, run: handleAdd },
+      ...(showResume ? [{ key: "resume", label: "Resume", detail: pausedReason, enabled: !resuming, pending: resuming, run: handleResume }] : []),
       ...(!hasVaultAccess ? [{ key: "locked", label: "Unlock your vault to view saved places" }] : []),
       ...(loadError ? [{ key: "error", label: "Saved places unavailable", detail: loadError }, { key: "retry", label: "Retry", enabled: !loading, run: reload }] : []),
     ] },
@@ -1151,27 +1181,44 @@ export function SavedLocationsSection({
         ) : null}
         {placeGroups.map((group) => (
           <section key={group.key} aria-label={group.title} className="min-w-0">
-            <div className="mb-2 flex items-center justify-between gap-3 px-[6px]">
-              {/* Same SectionLabel as the Automatic approval / Safety sections
-                  above: one hierarchy, one size. items-center keeps the action
-                  vertically centered with the label at every width. */}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 px-[6px]">
               <SectionLabel as="p" compact>
                 {group.title}
               </SectionLabel>
               {group.key === "favorite" ? (
-                <button
-                  type="button"
-                  data-location-type-role="utility-action" onClick={() => void handleAdd()}
-                  disabled={!hasVaultAccess || locationControl.paused || capturing}
-                  className="press-scale relative inline-flex h-auto min-h-0 items-center gap-1.5 rounded-none px-0 text-[13px] font-semibold leading-[18px] text-[color:var(--app-accent)] transition-opacity after:absolute after:-inset-x-3 after:-inset-y-3 after:content-[''] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {capturing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                <div className="ml-auto flex items-center gap-5">
+                  <button
+                    type="button"
+                    data-location-type-role="utility-action"
+                    onClick={() => void handleAdd()}
+                    disabled={!hasVaultAccess || locationControl.paused || capturing}
+                    className="press-scale relative inline-flex h-auto min-h-0 items-center gap-1.5 rounded-none px-0 text-[13px] font-semibold leading-[18px] text-[color:var(--app-accent)] transition-opacity after:absolute after:-inset-x-3 after:-inset-y-3 after:content-[''] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {capturing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : null}
+                    Add place
+                  </button>
+                  {showResume ? (
+                    <button
+                      type="button"
+                      data-location-type-role="utility-action"
+                      onClick={handleResume}
+                      disabled={resuming}
+                      aria-busy={resuming}
+                      className="press-scale min-h-11 text-[13px] font-semibold text-[color:var(--app-accent)] disabled:opacity-45"
+                    >
+                      Resume
+                    </button>
                   ) : null}
-                  Add place
-                </button>
+                </div>
               ) : null}
             </div>
+            {group.key === "favorite" && showResume ? (
+              <p role="status" data-location-type-role="status" className="mb-2 px-[6px] text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                {pausedReason}
+              </p>
+            ) : null}
 
             <div className="overflow-hidden rounded-[16px] bg-[color:var(--app-primary-surface)] shadow-none">
               {!hasVaultAccess ? (
@@ -1455,15 +1502,7 @@ export function SavedLocationsSection({
           void handleSave(category, label, details, addressLine)
         }
         onSkip={() => {
-          if (saveLocationSaving) return;
-          addressResolutionIdRef.current += 1;
-          setSaveLocationModalOpen(false);
-          setSaveLocationPoint(null);
-          setSaveLocationAddress(null);
-          setSaveLocationAddressLoading(false);
-          setSaveLocationError(null);
-          setEditingLocation(null);
-          setOfferPrefill(null);
+          if (!saveLocationSaving) discardPlaceDraft();
         }}
       />
       <AlertDialog

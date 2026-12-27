@@ -117,6 +117,42 @@ test("the Calendar navigation strip keeps its height on every tab", async ({ pag
   }
 });
 
+for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, theme: "dark" }, { width: 1280, theme: "light" }, { width: 1280, theme: "dark" }]) {
+  test(`Keep asks first and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
+    if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+    const keep = page.locator("[data-calendar-clash]").getByRole("button", { name: /^Keep / }).first();
+    await keep.click();
+    const question = page.getByRole("alertdialog");
+    await expect(question).toContainText(/will be (declined|cancelled)/);
+    const box = (await question.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`keep-question-${width}-${theme}.png`) });
+    await question.getByRole("button", { name: "Go back" }).click();
+    await expect(question).toBeHidden();
+    await expect(keep).toBeEnabled();
+
+    // A Saturday: its afternoon opening is outside weekday hours, so it is one tap away.
+    await page.locator('[data-date="2026-10-17"]').first().click();
+    await expect(page.locator('[data-date="2026-10-17"]').first()).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Find free time" }).click();
+    const free = page.getByRole("region", { name: "Free time" });
+    const all = free.getByRole("button", { name: "Show all hours" });
+    await expect(free.getByText("No openings in weekday hours, 9 am to 6 pm.")).toBeVisible();
+    await expect(free.locator("[data-opening]")).toHaveCount(0);
+    await all.scrollIntoViewIfNeeded();
+    expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
+    await all.click();
+    await expect(free.locator("[data-opening]")).toHaveCount(2);
+    await expect(free.getByRole("button", { name: "Show weekday hours" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(unexpectedRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const width of [390, 1440]) {
   test(`cross-account overlap review resolves inline from the Schedule at ${width}px`, async ({ page }) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "standard", false, true);

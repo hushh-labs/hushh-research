@@ -5,6 +5,7 @@ import {
   preloadGoogleIdentityServices,
 } from "@/lib/contacts/google-contacts-token";
 
+import { morphyToast } from "@hushh/morphy/ui/toast-utils";
 import { isHostedWebOAuthOrigin } from "./hosted-web-oauth-origins";
 
 export { HOSTED_WEB_OAUTH_ORIGINS, isHostedWebOAuthOrigin, UAT_MAIL_ORIGIN } from "./hosted-web-oauth-origins";
@@ -31,6 +32,7 @@ type CodeClientOptions = {
  */
 export const HOSTED_BROWSER_OAUTH_TIMEOUT_MS = 90_000;
 export const HOSTED_BROWSER_OAUTH_RETURN_GRACE_MS = 5_000;
+let latestAttempt = 0;
 
 export async function requestHostedBrowserGoogleCode(
   clientId: string,
@@ -48,9 +50,11 @@ export async function requestHostedBrowserGoogleCode(
   const init = oauth.initCodeClient.bind(oauth);
   const retryFromConnect = connector === "gmail" || connector === "calendar";
   const titleText = CONNECTOR_DIALOG_HEADINGS[connector] ?? "Connect Google";
+  const attempt = ++latestAttempt;
   return new Promise((resolve, reject) => {
     let dialog: HTMLDialogElement | undefined;
     let settled = false;
+    let assumedClosed = false;
     let sawPopupAway = false;
     let returnGraceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -71,12 +75,12 @@ export async function requestHostedBrowserGoogleCode(
       if (settled || dialog?.open || !sawPopupAway) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       clearReturnGrace();
-      // If Google's sign-in popup closed or stalled without firing error_callback,
-      // recover quickly once focus returns so the UI unlocks and offers Try again.
-      returnGraceTimer = setTimeout(
-        () => finish(undefined, "SIGN_IN_INCOMPLETE"),
-        HOSTED_BROWSER_OAUTH_RETURN_GRACE_MS,
-      );
+      // Coming back with no answer from Google almost always means the person closed its window, which it does
+      // not always report. That is their choice, so it ends as one and the UI unlocks.
+      returnGraceTimer = setTimeout(() => {
+        assumedClosed = true;
+        finish();
+      }, HOSTED_BROWSER_OAUTH_RETURN_GRACE_MS);
     }
 
     function onVisibilityChange() {
@@ -128,6 +132,10 @@ export async function requestHostedBrowserGoogleCode(
           select_account: true,
           include_granted_scopes: false,
           callback: (result) => {
+            if (!retired && assumedClosed && result.error !== "access_denied" && attempt === latestAttempt && current()) {
+              // The window was still open after all, and its answer came too late to use.
+              morphyToast.error("Google did not finish signing you in. Try again.");
+            }
             if (retired || settled) return;
             if (result.error === "access_denied") return finish();
             finish(result.error ? undefined : result.code, "SIGN_IN_INCOMPLETE");

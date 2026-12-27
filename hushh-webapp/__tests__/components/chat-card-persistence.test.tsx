@@ -13,6 +13,7 @@ import {
 } from "@/lib/agent/active-agent-turn-session";
 import { clearAgentChatHistoryCache, peekAgentChatConversationMessages } from "@/lib/agent/agent-chat-history-cache";
 import { forgetChatCardLedger, isChatCardAnswered, reviewRow } from "@/lib/agent/chat-card-ledger";
+import * as memoryShare from "@/lib/agent/memory-share";
 import * as keptDraft from "@/lib/chat/kept-email-draft";
 import * as approvals from "@/lib/agent/approval-policy";
 import { setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
@@ -1086,6 +1087,33 @@ describe("an Always allow message", { timeout: 20000 }, () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   };
   beforeEach(() => setAlwaysAllow("owner", "direct_messages", true));
+
+  it("never auto-sends a memory, even under standing permission, and sends only the reviewed subset", async () => {
+    const sent = vi.spyOn(DirectMessagesService, "sendMessage").mockResolvedValue({} as never);
+    const check = vi.spyOn(memoryShare, "stillSaved").mockResolvedValue(true);
+    fixture.vault.vaultKey = "a".repeat(64);
+    const offer = { ...directive, payload: { actionId: "messages.send_direct", recipientPersonRef: PERSON.personRef,
+      recipientName: "Asha", clientMessageId: uuid(30), memoryItems: ["Plays chess", "Private address"],
+      needsConfirmation: false, trustedActivationRequired: false, alwaysAllowed: true } };
+    pod([{ ...turn, frames: [frame("client_directive", offer)] }]);
+    render(ui());
+    await send();
+    const card = within(await screen.findByRole("region", { name: "Share memories" }));
+    expect(sent).not.toHaveBeenCalled();
+    fireEvent.click(card.getByRole("checkbox", { name: "Private address" }));
+    fireEvent.click(card.getByRole("button", { name: "Preview" }));
+    fireEvent.click(card.getByRole("button", { name: "Edit" }));
+    fireEvent.click(card.getByRole("checkbox", { name: "Private address" }));
+    fireEvent.click(card.getByRole("checkbox", { name: "Plays chess" }));
+    fireEvent.click(card.getByRole("button", { name: "Preview" }));
+    expect(card.queryByText("Private address")).toBeNull();
+    expect(card.getByLabelText("Message preview").textContent).toBe("Plays chess");
+    expect(sent).not.toHaveBeenCalled();
+    fireEvent.click(card.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({ items: ["Plays chess"] }), expect.objectContaining({ userId: "owner" }));
+    expect(sent.mock.calls[0]![0]).toMatchObject({ content: "Plays chess", recipientPersonRef: PERSON.personRef, clientMessageId: uuid(30) });
+  });
 
   it("is answered only once it was really sent", async () => {
     let finish!: () => void;

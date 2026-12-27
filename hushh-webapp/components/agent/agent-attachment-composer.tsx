@@ -73,7 +73,7 @@ import {
   peekCoreAgentMarkdownFile,
   type CoreAgentMarkdownId,
 } from "@/lib/pkm/agent-core-markdown-files";
-import { memoryPageFilename, memoryPagePreview } from "@/lib/pkm/memory-pages";
+import { memoryPageFilename } from "@/lib/pkm/memory-pages";
 import { isMemoryV2CorePage } from "@/lib/pkm/memory-v2";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
@@ -133,6 +133,12 @@ const ACCEPTED_DEVICE_FILES = [
 ].join(",");
 
 const untrackedOperation = (operation: Promise<void>) => operation;
+
+/** Where a page lives, in plain words ("Career"), for a picker row. */
+function wikiFolderLabel(folder: string | null | undefined): string {
+  const name = folder?.trim();
+  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : "Personal Wiki";
+}
 
 export function AgentAttachmentLeadingControls({
   disabled,
@@ -196,7 +202,7 @@ export function AgentAttachmentLeadingControls({
   const shownWikiPages: WikiSummaryPage[] = memoryFormat === "v2"
     ? memoryPageList.filter((page) => !isMemoryV2CorePage(page.slug)).map((page) => ({
         pageId: page.slug, title: page.title, folder: page.folder ?? "notes",
-        tldr: memoryPagePreview(page), revision: 1, updatedAt: 0,
+        tldr: "", revision: 1, updatedAt: 0,
       }))
     : wikiPages;
   const [wikiError, setWikiError] = useState<string | null>(null);
@@ -485,7 +491,7 @@ export function AgentAttachmentLeadingControls({
       });
       setMenuOpen(false);
     } catch {
-      toast.error(`Could not attach ${docId}.`);
+      toast.error(`Could not attach ${CORE_AGENT_MARKDOWN_META[docId].label}.`);
     } finally {
       setWikiAttachingId(null);
     }
@@ -842,7 +848,7 @@ export function AgentAttachmentLeadingControls({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
-                  {meta.title}
+                  {meta.label}
                 </span>
                 <span className="block truncate text-[12px] leading-4 text-muted-foreground">
                   {meta.subtitle}
@@ -893,7 +899,8 @@ export function AgentAttachmentLeadingControls({
                     {page.title}
                   </span>
                   <span className="block truncate text-[12px] leading-4 text-muted-foreground">
-                    {page.tldr || page.folder || "Personal Wiki"}
+                    {/* Where the page lives, never a line of what it says: a picker can be open in front of others. */}
+                    {wikiFolderLabel(page.folder)}
                   </span>
                 </span>
                 <MaterialRipple variant="none" effect="fade" disableHover />

@@ -435,8 +435,8 @@ test("Mail Overview: a card's evidence is the exact message, and 'Review follow-
   page.on("request", request => { if (/email\/(prepare|send)/.test(request.url())) sends.push(request.url()); });
 
   const first = page.getByTestId("followups-list").getByTestId("attention-card").first();
-  await expect(first).toContainText("IIT KGP · Follow-up");
-  await expect(first.getByTestId("attention-meta")).toHaveText("Promised 20 November");
+  await expect(first).toContainText("Prof. Sen · IIT KGP");
+  await expect(first.getByTestId("attention-meta")).toContainText("Promised 20 Nov");
   await first.getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
   await page.getByTestId("attention-detail").getByTestId("why-this").click();
   await expect(page.getByTestId("attention-detail")).toHaveCount(0);

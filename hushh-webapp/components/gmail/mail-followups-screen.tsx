@@ -769,7 +769,7 @@ function MailboxFollowups({
       {view === "board" ? null : (
         <AdaptiveDetailSurface open onOpenChange={(open) => {
           if (!open) { cancel(); setView("board"); }
-        }} title={view === "plan" ? (activeTask?.status === "done" || activeTask?.mailFollowup?.arrived ? "Review document" : "Next step") : view === "write" ? (answering ? "Draft reply" : "Draft follow-up") : shown?.explain ? "Why this?" : "Conversation"}
+        }} title={view === "plan" ? (activeTask?.status === "done" || activeTask?.mailFollowup?.arrived ? "Review document" : "Next step") : view === "write" ? (answering ? "Draft reply" : "Draft follow-up") : shown?.explain ? "Why am I seeing this?" : "Conversation"}
           mobilePresentation="sheet" desktopMaxWidthClassName="sm:!max-w-[560px]"
           surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${reviewStyles.surface}`} bodyClassName={ui.body}
           footer={view === "evidence" && shown?.reply && (

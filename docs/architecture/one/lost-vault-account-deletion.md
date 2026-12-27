@@ -88,7 +88,7 @@ A new native binary is required for installed applications to receive these chan
 
 ## Acceptance story for UAT
 
-Given a signed-in person whose vault cannot be unlocked by any method, they find **Delete account and start fresh** on the locked screen. They review what goes away and what One cannot erase outside its control. They verify the existing sign-in account and, when applicable, its previously linked phone. On confirming, they see either a specific **not deleted** blocker, a truthful pending state, or a completed deletion. After completion they sign in with the same Google or Apple account and see a new, empty One with no old vault, memories, chats, connections, shares, or device grants. A stale session or wrong proof cannot delete the account.
+Given a signed-in person whose vault cannot be unlocked by any method, they open **Lost every way in?** on the locked screen and find **Delete account and start fresh**. They review what goes away and what One cannot erase outside its control. They verify the existing sign-in account and, when applicable, its previously linked phone. On confirming, they see either a specific **not deleted** blocker, a truthful pending state, or a completed deletion. After completion they sign in with the same Google or Apple account and see a new, empty One with no old vault, memories, chats, connections, shares, or device grants. A stale session or wrong proof cannot delete the account.
 
 ## Follow-up beyond P0
 

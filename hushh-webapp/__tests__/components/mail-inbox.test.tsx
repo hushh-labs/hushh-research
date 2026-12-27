@@ -2,11 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { expectMailPlace, goToMail, mailMenu, openMailMenu } from "@/__tests__/utils/mail-places";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { useState } from "react";
 
 import { MailboxProvider } from "@/components/gmail/mail-header";
 import { MailInbox, type MailInboxProps } from "@/components/gmail/mail-inbox";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
+import { EMPTY_NOTES, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import type { MailInboxAction, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnknownError, MailPageExpiredError } from "@/lib/services/mail-inbox-service";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
@@ -18,6 +21,14 @@ vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: mail.conversationAhead, folderCounts: mail.folderCounts } }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: mail.toast }));
+/** Every list made, held weakly, so a test can tell which ones something still holds. */
+const made = vi.hoisted(() => [] as WeakRef<object>[]);
+vi.mock("@/lib/mail/mail-inbox-list", async (original) => {
+  const found = await original<typeof import("@/lib/mail/mail-inbox-list")>();
+  return { ...found, MailInboxList: class extends found.MailInboxList {
+    constructor(...input: ConstructorParameters<typeof found.MailInboxList>) { super(...input); made.push(new WeakRef(this)); }
+  } };
+});
 
 const work = { account: "account-work", connection: "grant-work", address: "work@example.test" };
 const home = { account: "account-home", connection: "grant-home", address: "home@example.test" };
@@ -318,12 +329,13 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockImplementation(async (_box, _since, _signal, before) => ({ net: before ? [] : [{ currency: "USD", amount: "412.60" }], counted: before ? 0 : 14, not_counted: 0, partial: false, rows: [] }));
       render(<Sections start="receipts" />);
       await waitFor(() => expect(total()).toHaveTextContent("$412.60"));
-      const go = (name: string) => screen.getByRole("button", { name });
+      // By label: about 35 lookups by role here take most of the 5 second limit.
+      const go = (name: string) => screen.getByLabelText(name, { selector: "button" });
       expect(go("Next month")).toBeDisabled();
       const now = new Date();
       for (let back = 1; back <= 11; back++) {
         fireEvent.click(go("Previous month"));
-        await waitFor(() => expect(total()).toHaveTextContent(/spendingNothing$/));
+        await waitFor(() => expect(total()).toHaveTextContent(/spendingNo payments$/));
         const [, since, , before] = mail.receiptsSince.mock.lastCall!;
         expect([since, before]).toEqual([new Date(now.getFullYear(), now.getMonth() - back, 1), new Date(now.getFullYear(), now.getMonth() - back + 1, 1)]);
       }
@@ -349,7 +361,7 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "45.00" }], counted: 3, not_counted: 2, partial: false, rows: [
         row("Cafe", "5.00", 9), row("Books", "50.00", 3, { emails: 2 }), row("Lamp", "-10.00", 6), row("Studio", null, 7, { not_counted: "amount" }), row("Hotel", "80.00", 8, { not_counted: "cancelled" })] });
       render(<Sections start="receipts" />);
-      fireEvent.click(await screen.findByRole("button", { name: "See the math" }));
+      fireEvent.click(await screen.findByRole("button", { name: "See why 2 aren’t counted" }));
       const math = await screen.findByRole("dialog", { name: `${month} spending` });
       expect(within(math).getByLabelText("How it adds up")).toHaveTextContent("2 purchases$551 refund−$10Total$45");
       const shops = (name: string) => within(within(math).getByRole("list", { name })).getAllByRole("button").map((button) => button.querySelector("b")!.textContent);
@@ -367,7 +379,7 @@ describe("Places in Mail", () => {
       // The email opens in the same window, and going back finds the same order.
       expect(within(math).getByRole("heading", { name: "Mail from Lamp" })).toBeVisible();
       expect(within(math).getByLabelText("How it adds up")).not.toBeVisible();
-      fireEvent.click(within(math).getByRole("button", { name: "Back to the math" }));
+      fireEvent.click(within(math).getByRole("button", { name: "Back to the list" }));
       expect(within(math).getByRole("button", { name: "Sort: Oldest. Change" })).toBeVisible();
       await waitFor(() => expect(within(math).getByRole("button", { name: /Lamp/ })).toHaveFocus());
     });
@@ -380,7 +392,7 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "15.00" }], counted: 2, not_counted: 0, partial: false, rows: [row("Cafe", "5.00"), row("Lamp", "10.00")] });
       const answers = { read: vi.fn(async () => ({})), save: vi.fn(async () => undefined) };
       render(<Sections start="receipts" answers={answers} />);
-      fireEvent.click(await screen.findByRole("button", { name: "See the math" }));
+      fireEvent.click(await screen.findByRole("button", { name: "See what’s counted" }));
       const math = await screen.findByRole("dialog", { name: `${month} spending` });
       fireEvent.click(within(math).getByRole("button", { name: /Lamp/ }));
       fireEvent.click(within(math).getByRole("button", { name: "Remove this cost" }));
@@ -402,7 +414,7 @@ describe("Places in Mail", () => {
       const answers = { read: vi.fn(async () => ({ "Hotel-source-reference": { paid: false, money: null, at: new Date().toISOString() } })), save: vi.fn(async () => undefined) };
       render(<Sections start="receipts" answers={answers} />);
       await waitFor(() => expect(total()).toHaveTextContent("$10"));
-      fireEvent.click(screen.getByRole("button", { name: "See the math" }));
+      fireEvent.click(screen.getByRole("button", { name: "See why 2 aren’t counted" }));
       const math = await screen.findByRole("dialog");
       const ask = (shop: string) => within(within(math).getByRole("group", { name: `${shop}, Mail from ${shop}` }));
       const sum = () => within(math).getByLabelText("How it adds up");
@@ -453,7 +465,27 @@ describe("Places in Mail", () => {
       expect(screen.queryByText(/\$9/)).toBeNull();
       mail.receiptsSince.mockResolvedValue({ net: [], counted: 0, not_counted: 0, partial: false, rows: [] });
       fireEvent.click(within(alert.parentElement!).getByRole("button", { name: "Try again" }));
-      await waitFor(() => expect(total()).toHaveTextContent("Nothing yet"));
+      await waitFor(() => expect(total()).toHaveTextContent("No payments"));
+    });
+
+    it("says there were no payments only once every email and every added cost was read", async () => {
+      const empty = { net: [], counted: 0, not_counted: 0, partial: false, rows: [] };
+      mail.receiptsSince.mockResolvedValue({ ...empty, pending: 3 });
+      const { unmount } = render(<Sections start="receipts" />);
+      await waitFor(() => expect(total()).toHaveTextContent(/spendingNone counted yet$/));
+      mail.receiptsSince.mockResolvedValue(empty);
+      fireEvent.click(screen.getByRole("button", { name: "Read the rest" }));
+      await waitFor(() => expect(total()).toHaveTextContent(/spendingNo payments$/));
+      unmount();
+      const store = (read: ReceiptNoteStore["read"]): ReceiptNoteStore => ({ read, save: async () => undefined });
+      let answer = (_: ReceiptNotes) => {};
+      const slow = render(<Sections start="receipts" receiptNotes={store(() => new Promise((resolve) => { answer = resolve; }))} />);
+      await waitFor(() => expect(total()).toHaveTextContent(/spendingNone counted yet$/));
+      await act(async () => answer(EMPTY_NOTES));
+      expect(total()).toHaveTextContent(/spendingNo payments$/);
+      slow.unmount();
+      render(<Sections start="receipts" receiptNotes={store(async () => { throw new Error("offline"); })} />);
+      await waitFor(() => expect(total()).toHaveTextContent("None counted yetCosts you added aren’t included. They couldn’t be read."));
     });
 
     it("says nothing about a total an older agent cannot give", async () => {
@@ -548,6 +580,116 @@ describe("Places in Mail", () => {
     expect(screen.getByRole("button", { name: "Star draft subject 1" })).toBeVisible();
   });
 
+  it("offers only what fits Spam and Trash, and restores from Trash", async () => {
+    mail.page.mockImplementation(async (_box, { query }) => ({ items: rowsOf(query === "in:trash" ? "binned" : query ? "junk" : "work", 3), next_cursor: null, total: 3 }));
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    const names = (group: string) => within(screen.getByRole("group", { name: group })).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    goToMail("Spam");
+    await screen.findByText("junk subject 2");
+    expect(names("Actions for junk subject 2")).toEqual(["Mark unread", "Delete"]);
+    goToMail("Trash");
+    await screen.findByText("binned subject 2");
+    expect(names("Actions for binned subject 2")).toEqual(["Restore"]);
+    fireEvent.click(tool("binned subject 2", "Restore"));
+    expect(subjects()).toEqual(["binned subject 1", "binned subject 3"]);
+    expect(mail.toast).toHaveBeenLastCalledWith("Restored", expect.anything());
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["untrash"]));
+    act(undo);
+    expect(subjects()).toHaveLength(3);
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["untrash", "trash"]));
+  });
+
+  it("shows in Trash what was just deleted elsewhere, and reads Trash again each time", async () => {
+    mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3 }));
+    render(<Sections />);
+    await screen.findByText("work subject 2");
+    goToMail("Trash");
+    await screen.findByText("work subject 2");
+    goToMail("Inbox");
+    fireEvent.click(tool("work subject 2", "Delete"));
+    expect(screen.queryByText("work subject 2")).toBeNull();
+    goToMail("Trash");
+    expect(await screen.findByText("work subject 2")).toBeVisible();
+    expect(asked().filter((list) => list === "all in:trash")).toHaveLength(2);
+  });
+
+  describe("a star taken off in Starred", () => {
+    const openStarred = async () => {
+      mail.page.mockImplementation(async (_box, { query, cursor }) => {
+        const rows = rowsOf(query ? "kept" : "work", query ? 60 : 3).map((item) => ({ ...item, starred: Boolean(query) }));
+        const from = Number(cursor ?? 0);
+        return { items: rows.slice(from, from + 50), next_cursor: from + 50 < rows.length ? String(from + 50) : null, total: rows.length };
+      });
+      render(<Sections />);
+      await screen.findByText("work subject 1");
+      goToMail("Starred");
+      await screen.findByText("1 to 50 of 60");
+    };
+    const unstar = (subject: string) => fireEvent.click(row(new RegExp(`^Star ${subject}$`)));
+
+    it("takes the row out of the list, its pages and its count, and Undo puts it back", async () => {
+      await openStarred();
+      unstar("kept subject 2");
+      expect(subjects().slice(0, 2)).toEqual(["kept subject 1", "kept subject 3"]);
+      expect(screen.getByText("1 to 49 of 59")).toBeVisible();
+      expect(mail.toast).toHaveBeenLastCalledWith("Star removed", expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }));
+      fireEvent.click(screen.getByRole("button", { name: /next/i }));
+      expect(await screen.findByText("50 to 59 of 59")).toBeVisible();
+      act(undo);
+      expect(await screen.findByText("51 to 60 of 60")).toBeVisible();
+      await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["unstar", "star"]));
+    });
+
+    it("puts the row back when Gmail refuses", async () => {
+      mail.act.mockRejectedValueOnce(new Error("synthetic"));
+      await openStarred();
+      unstar("kept subject 2");
+      expect(screen.queryByText("kept subject 2")).toBeNull();
+      expect(await screen.findByText("kept subject 2")).toBeVisible();
+      expect(screen.getByText("1 to 50 of 60")).toBeVisible();
+      expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t remove the star. Try again.", expect.objectContaining({ action: undefined }));
+    });
+
+    it("keeps the open email open, and the row in every other list", async () => {
+      await openStarred();
+      fireEvent.click(row(/kept subject 2,/));
+      const star = () => within(screen.getByRole("group", { name: "Email actions" })).getByRole("button", { name: "Star" });
+      await screen.findByRole("group", { name: "Email actions" });
+      fireEvent.click(star());
+      expect(star()).toHaveAttribute("aria-pressed", "false");
+      act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+      expect(screen.queryByText("kept subject 2")).toBeNull();
+      goToMail("Inbox");
+      mail.toast.mockClear();
+      unstar("work subject 2");
+      unstar("work subject 2");
+      expect(await screen.findByText("work subject 2")).toBeVisible();
+      expect(mail.toast).not.toHaveBeenCalled();
+    });
+  });
+
+  it("holds no list of an earlier visit once a folder was opened again", async () => {
+    mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3 }));
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    made.length = 0;
+    for (let visit = 0; visit < 8; visit += 1) {
+      goToMail("Trash");
+      await waitFor(() => expect(asked().filter((list) => list === "all in:trash")).toHaveLength(visit + 1));
+      await screen.findByText("work subject 1");
+      goToMail("Inbox");
+      await screen.findByText("work subject 1");
+    }
+    expect(made).toHaveLength(8);
+    // The mock keeps what it was called with, and that leads back to the list that asked.
+    mail.page.mockClear();
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    // The list still open to come back to, and one that React may keep from its last render.
+    await waitFor(() => { collect(); expect(made.filter((list) => list.deref()).length).toBeLessThanOrEqual(2); });
+  });
+
   it("opens a draft in One, and reads Drafts again once it was saved or sent", async () => {
     const onDraft = vi.fn();
     const view = render(<Sections start="drafts" onDraft={onDraft} />);
@@ -632,7 +774,7 @@ describe("Places in Mail", () => {
     expect(draft).not.toHaveAttribute("aria-pressed");
     fireEvent.click(draft);
     expect(screen.getByText("0 selected")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Select all \d+ on this page$/ }));
     expect(screen.getByText("2 selected")).toBeVisible();
     expect(screen.getByRole("button", { name: "Clear all" })).toBeVisible();
     fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
@@ -665,12 +807,12 @@ describe("Places in Mail", () => {
   it("counts drafts, and says nothing when the count did not come", async () => {
     const view = render(<Sections />);
     await screen.findByText("work subject 1");
-    expect(openMailMenu().at(-1)).toHaveAccessibleName("Drafts, 2");
+    expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts, 2");
     view.unmount();
     mail.folderCounts.mockRejectedValue(new Error("synthetic"));
     render(<Sections />);
     await screen.findByText("work subject 1");
-    expect(openMailMenu().at(-1)).toHaveAccessibleName("Drafts");
+    expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts");
   });
 
   it("writes in One when it can", async () => {
@@ -682,6 +824,16 @@ describe("Places in Mail", () => {
 });
 
 describe("Inbox pages", () => {
+  it("puts the two parts of the first page in one order", async () => {
+    const [first, second, third] = rowsOf("work", 3) as [MailInboxRow, MailInboxRow, MailInboxRow];
+    mail.page.mockImplementation(async (_box, { cursor }) => (cursor
+      ? { items: [second], next_cursor: null, total: null } : { items: [first, third], next_cursor: "rest", total: 3 }));
+    show();
+    await waitFor(() => expect(subjects()).toEqual(["work subject 1", "work subject 2", "work subject 3"]));
+    // What a row's marks mean is said to a mouse as well.
+    for (const title of ["Unread", "Has attachment", "4 messages"]) expect(screen.getByTitle(title)).toBeInTheDocument();
+  });
+
   it("shows 50 at a time, has the next page ready, and keeps the pages it has seen", async () => {
     show();
     expect(await screen.findByText("1 to 50 of 120")).toBeVisible();
@@ -937,8 +1089,17 @@ describe("Inbox actions", () => {
     show();
     await screen.findByText("1 to 50 of 120");
     fireEvent.click(screen.getByRole("button", { name: "Select" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
-    fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Select all \d+ on this page$/ }));
+    const remove = () => fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
+    remove();
+    // This many at once are asked about first. Cancel keeps them, and what was chosen.
+    const ask = screen.getByRole("alertdialog", { name: "Delete 50 emails?" });
+    expect(ask).toHaveTextContent("They move to Trash in work@example.test.");
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("50 selected")).toBeVisible();
+    expect(mail.act).not.toHaveBeenCalled();
+    remove();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(subjects()).toEqual(["work subject 1"]));
     expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t delete this email. Back in the list.", expect.anything());
   });

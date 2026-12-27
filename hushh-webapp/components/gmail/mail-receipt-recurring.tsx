@@ -79,9 +79,13 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
     const held = notes.bills.find(({ bill }) => bill.source === "detected" && bill.patternKey === payment.key);
     told(notes.change(held?.box ?? boxOf(payment), { kind: "bill", bill: datedBill(payment, on, held?.bill, now, crypto.randomUUID()) }));
   }
-  const lists = [["Recurring payments", ready?.found ?? []], ["Taken off", ready?.removed ?? []]] as const;
+  const lists = [["Recurring payments", ready?.found ?? []], ["Not recurring", ready?.removed ?? []]] as const;
+  /** Only a list or an email needs the tall window. A form or a short message is as tall as it is. */
+  const tall = !form && (state.status === "loading" || payments.length > 0);
+  // A refund is never a repeating payment, so nothing is asked about it.
+  const unclear = ready?.rows.filter((row) => row.not_counted && !row.refund && !row.answer).length ?? 0;
   return (
-    <BriefDialog open onOpenChange={(next) => { if (!next) onClose(); }} title={form === "add" ? "Add a cost" : opened ? opened.shop : "Recurring costs"} className={styles.mathWindow}>
+    <BriefDialog open onOpenChange={(next) => { if (!next) onClose(); }} title={form === "add" ? "Add a cost" : opened ? opened.shop : "Recurring costs"} className={tall ? styles.mathWindow : undefined}>
       {form ? (
         <MailCostForm currency={currency} onSave={saveCost} onCancel={() => setForm(null)}
           start={form === "edit" && opened?.added ? { name: opened.added.bill.name, money: { currency: opened.added.bill.currency, minor: opened.added.bill.agreedMinor! }, every: opened.added.bill.frequency, on: opened.added.bill.nextOn! } : undefined} />
@@ -102,7 +106,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
           {state.status === "loading" ? "Checking the past year of receipts…"
             : state.status === "failed" ? "Couldn’t check your receipts."
             : ready!.reading ? "Still reading older receipts, so some may be missing."
-            : ready!.found.length ? "From the past year of receipts, and what you add." : "Nothing repeats in the past year of receipts. You can add a cost yourself."}
+            : ready!.found.length ? "From the past year of receipts, and what you add." : `No repeating payments found in the past year of receipts.${unclear ? ` ${unclear === 1 ? "1 receipt isn’t counted as paid, so it wasn’t" : `${unclear.toLocaleString()} receipts aren’t counted as paid, so they weren’t`} checked. Go back to a receipt’s month to say you paid it.` : ""}`}
         </p>
         {state.status === "failed" ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={onRetry}>Try again</button> : null}
         {lists.map(([name, rows], removed) => rows.length ? (

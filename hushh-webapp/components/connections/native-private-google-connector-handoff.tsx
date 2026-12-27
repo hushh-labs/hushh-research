@@ -13,7 +13,7 @@ import { ApiService } from '@/lib/services/api-service';
 import { ROUTES } from '@/lib/navigation/routes';
 import { parseGoogleConnectorIntent, googleConnectorWantsCalendarList, googleConnectorWantsOtherContacts, GOOGLE_CONNECTOR_HANDOFF_EVENT } from '@/lib/one/google-connector-intent';
 import { privateMailAccounts } from '@/lib/services/private-google-connections';
-import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled } from '@/lib/one/google-native-connect';
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { phoneHandoff } from '@/lib/one/google-native-connect';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
@@ -85,7 +85,7 @@ export function NativePrivateGoogleConnectorHandoff() {
         ...(addMailbox ? { mailAccount: { mode: "add" as const } } : {}),
         confirmLegacyTransition: terms => confirmTransition(terms, calendar ? 'calendar' : undefined) });
       if (!current()) return;
-      if (!outcome.ok) { setMessage(connectRefusalMessage(outcome.code, connector)); return; }
+      if (!outcome.ok) { if (!signInWasCancelled(outcome.code)) setMessage(connectRefusalMessage(outcome.code, connector)); return; }
       if (addMailbox) {
         const accounts = await privateMailAccounts();
         if (current()) setMessage(accounts.some(account => account.accountId === outcome.accountId && account.status === 'connected') ? outcome.legacyCleanup === 'unconfirmed' ? 'Mailbox connected. The previous Google connection still needs verification.' : 'Your mailbox is connected to your private agent.' : 'Your agent could not confirm the mailbox. Refresh Mail.');

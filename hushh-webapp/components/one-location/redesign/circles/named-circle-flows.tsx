@@ -113,6 +113,7 @@ import {
 } from "@/lib/one-location/people-search";
 import { sortCircleMembersOwnerFirst } from "@/lib/one-location/circle-member-order";
 import {
+  systemCircleDetails,
   isForeignSmsSystemCircle,
   isSmsSystemCircle,
 } from "@/lib/one-location/system-circles";
@@ -185,26 +186,6 @@ function circleInitials(value: string): string {
     .toUpperCase();
 }
 
-/**
- * Subtitle for the "Your circles" list row, e.g. "3 people".
- *
- * Counts everyone in the Circle, owner included — matching the Circle Detail
- * subtitle, which does the same. The backend `memberCount` already includes
- * the owner (they always hold a membership row), so this is the raw count.
- *
- * The kind used to lead this line — "Family · 0 members". Reported from QA:
- * the circle created during onboarding is filed under Family by default and
- * the person was never asked, so the row opened by telling them a category
- * they had not picked, ahead of the only number on the line that was true.
- * There are three kinds and nothing on this screen acts on any of them, so
- * the word was decoration in front of the fact. The count stands alone.
- */
-function circleListPeopleLabel(memberCount: number | null | undefined): string {
-  const count = Math.max(0, Number(memberCount || 0));
-  if (count <= 1) return "Only you";
-  return `${count} people`;
-}
-
 type CircleListGroupKey = "owned" | "joined";
 
 type CircleListGroup = {
@@ -244,15 +225,6 @@ function circleDetailMemberCountLabel(count: number): string {
   return `${count} people`;
 }
 
-/**
- * Contact count for the system SMS Circle ("Save My Soul"), excluding the
- * owner so Emergency Contacts count and the Circle screen count always agree.
- */
-function smsCircleContactsLabel(memberCount: number | null | undefined): string {
-  const contacts = Math.max(0, Number(memberCount || 0) - 1);
-  return `${contacts} ${contacts === 1 ? "contact" : "contacts"}`;
-}
-
 function smsCircleCapacityDescription(
   remainingCapacity: number,
   loading: boolean,
@@ -271,7 +243,7 @@ function CircleSummaryRow({
   circle: OneLocationCircleSummary;
   onOpen: (circleId: string) => void;
 }) {
-  const isSmsCircle = circle.systemKind === "sms";
+  const isSmsCircle = isSmsSystemCircle(circle);
   const initials = circleInitials(circle.name);
   const showInitials =
     !isSmsCircle && circle.systemKind !== "trusted" && initials;
@@ -302,11 +274,7 @@ function CircleSummaryRow({
         </span>
       }
       title={circle.name}
-      description={
-        isSmsCircle
-          ? `SMS · ${smsCircleContactsLabel(circle.memberCount)}`
-          : circleListPeopleLabel(circle.memberCount)
-      }
+      description={systemCircleDetails(circle, circle.memberCount)?.description ?? circleDetailMemberCountLabel(circle.memberCount)}
       chevron
       onClick={() => onOpen(circle.id)}
       className={cn(
@@ -1064,11 +1032,13 @@ function normalizeCodeInput(value: string): string {
 }
 
 export function JoinCircleFlow({
+  pathname = ROUTES.ONE_LOCATION,
   busy,
   onResolve,
   onJoin,
   initialCode,
 }: {
+  pathname?: string;
   busy: boolean;
   onResolve: (code: string) => Promise<OneLocationCircleInvitePreview>;
   onJoin: (code: string) => Promise<void>;
@@ -1196,7 +1166,7 @@ export function JoinCircleFlow({
     window.requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
-  useBackLayer(ROUTES.ONE_LOCATION, native && discardPreviewConfirmOpen ? 3 : 0, () => { if (!busy) setDiscardPreviewConfirmOpen(false); return true; });
+  useBackLayer(pathname, native && discardPreviewConfirmOpen ? 3 : 0, () => { if (!busy) setDiscardPreviewConfirmOpen(false); return true; });
   return (
     <NativeLocationLayer flow="join-circle" navigationDepth={preview ? 4 : 3} title="Join a Circle" viewKey={preview ? "join:preview" : "join:code"} sections={[{ key: "review", rows: preview ? [{ key: "preview", label: preview.name, detail: `${connectPersonName({ displayName: preview.ownerDisplayName })} · ${preview.memberCount} members`, symbol: "person.2.circle" }, { key: "join", label: preview.alreadyMember ? "Open Circle" : "Join Circle", prominent: true, enabled: !busy, pending: busy, run: join }, { key: "another", label: "Use Another Code", enabled: !busy, run: () => setDiscardPreviewConfirmOpen(true) }, { key: "close", label: "Cancel", enabled: !busy, run: () => closeLocation?.() }] : [{ key: "help", label: "Enter invite code", detail: "Review the Circle before joining." }, { key: "paste", label: "Paste from clipboard", enabled: !busy && !pasting, pending: pasting, run: pasteFromClipboard }] }]} textEditor={!preview ? { key: "circle-code", format: "circle-code", label: "Invite code", placeholder: "ABCD-EFGH-KMNP", maximum: 14, value: code, normalize: normalizeCodeInput, change: updateCode, submitLabel: "Review Circle", enabled: normalizedLength === 12 && !pasting, busy, error, submit: () => resolve(), cancel: () => closeLocation?.() } : undefined} confirmation={discardPreviewConfirmOpen ? { title: "Use another code?", description: "Discard this reviewed Circle and enter a different invite code.", confirm: { key: "discard-preview", label: "Use another code", enabled: !busy, run: clearPreviewForAnotherCode }, cancelLabel: "Keep this Circle", cancel: () => setDiscardPreviewConfirmOpen(false) } : undefined}><div className="space-y-5" data-profile-type-scale="circles" data-testid="one-location-join-circle-flow">
       <h1 className="sr-only">Join a Circle</h1>
@@ -1708,6 +1678,7 @@ function normalizeCircleName(value: string): string {
 }
 
 export function CircleDetailFlow({
+  pathname = ROUTES.ONE_LOCATION,
   circleId,
   memberProfileOrigin = ROUTES.ONE_LOCATION,
   initialCircleSummary,
@@ -1745,6 +1716,7 @@ export function CircleDetailFlow({
 }: {
   circleId: string;
   /** Return destination for a member profile opened outside the retained preview. */
+  pathname?: string;
   memberProfileOrigin?: string;
   /** Display identity only; fresh detail remains the sole authority for actions. */
   initialCircleSummary?: Pick<OneLocationCircleSummary, "id" | "name" | "memberCount"> &
@@ -2108,9 +2080,8 @@ export function CircleDetailFlow({
   const visibleMemberCount = usesPagedMembers
     ? Number(circle?.memberCount ?? memberTotalCount)
     : members.length;
-  const visibleMemberSummary = isSmsCircle
-    ? smsCircleContactsLabel(visibleMemberCount)
-    : circleDetailMemberCountLabel(visibleMemberCount);
+  const systemDetails = circle ? systemCircleDetails(circle, visibleMemberCount) : null;
+  const visibleMemberSummary = systemDetails?.roster ?? circleDetailMemberCountLabel(visibleMemberCount);
   const needsFirstMember = Boolean(
     livingCircleExperience && circle && isOwner && canInviteMembers &&
     !circle.isSystem && circle.systemKind == null && circle.memberCount <= 1,
@@ -2691,9 +2662,9 @@ export function CircleDetailFlow({
     } else onBack();
   };
   const nativeChild = renameSheetOpen || inviteCodeSheetOpen || peopleSheetOpen;
-  useBackLayer(ROUTES.ONE_LOCATION, native && (nativeChild || nativeConfirmation || replaceCodeConfirmOpen) ? 4 : 0, () => { closeNativeChild(); return true; });
+  useBackLayer(pathname, native && (nativeChild || nativeConfirmation || replaceCodeConfirmOpen) ? 4 : 0, () => { closeNativeChild(); return true; });
   const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "identity", rows: [
-    { key: "circle", label: circle?.name ?? summary?.name ?? "Circle", detail: circle ? visibleMemberSummary : "Loading Circle…", symbol: "person.2.circle" },
+    { key: "circle", label: circle?.name ?? summary?.name ?? "Circle", detail: circle ? systemDetails?.description ?? visibleMemberSummary : "Loading Circle…", symbol: "person.2.circle" },
     ...(loadError ? [{ key: "load-error", label: loadError }, { key: "retry", label: "Try again", run: () => reload() }] : []),
   ] }];
   if (circle && !nativeChild) {
@@ -2792,9 +2763,7 @@ export function CircleDetailFlow({
             title={summary?.name ?? "Circle"}
             description={
               summary
-                ? summary.systemKind === "sms"
-                  ? smsCircleContactsLabel(summary.memberCount)
-                  : circleDetailMemberCountLabel(summary.memberCount)
+                ? `${summary.memberCount} ${summary.memberCount === 1 ? "member" : "members"}`
                 : "Getting members ready…"
             }
           />
@@ -2856,6 +2825,9 @@ export function CircleDetailFlow({
             ) : null}
           </div>
 
+          {systemDetails ? (
+            <p className="text-sm text-muted-foreground">{systemDetails.purpose}. Joining doesn’t share live location.</p>
+          ) : null}
           {hasChat ? <>
             <TabsList aria-label="Circle views" className="grid w-full grid-cols-2">
               <TabsTrigger value="chat" disabled={memberSetup && needsFirstMember && !entryChatIntentRef.current}>Chat</TabsTrigger>

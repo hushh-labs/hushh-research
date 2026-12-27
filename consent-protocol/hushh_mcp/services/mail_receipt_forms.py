@@ -303,6 +303,16 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
     )
 
 
+def ordered_total(
+    subject: str, body: str
+) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None:
+    """What an "Ordered ..." email says was bought, unless some of it is still to be paid."""
+    if not _ORDERED.search(subject):
+        return None
+    plain = re.sub(r"\bestimated (?=grand total\b)", "", _owed_terms(body), flags=re.I)
+    return None if _OWED.search(plain) else _orders(body)
+
+
 # A line that starts with paid is a sentence of its own, unless the one above runs into it
 # ("will be fully").
 _SENTENCE_END = re.compile(
@@ -509,8 +519,7 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
         return Stated(*paid, match["shop"], "payment_confirmation", numbers) if paid else None
 
     if _ORDERED.search(subject):
-        plain = re.sub(r"\bestimated (?=grand total\b)", "", terms, flags=re.I)
-        found = None if _OWED.search(plain) else _orders(body)
+        found = ordered_total(subject, body)
         return Stated(found[0], found[1], sender, "order_confirmation", found[2]) if found else None
 
     one = next(iter(totals)) if len(totals) == 1 and total else None
@@ -556,6 +565,7 @@ __all__ = [
     "is_charged_later",
     "unwrapped",
     "only_amount",
+    "ordered_total",
     "pays_a_lender",
     "read_money",
     "stated_payment",

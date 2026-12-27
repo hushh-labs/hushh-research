@@ -681,13 +681,45 @@ describe("OneDashboardPage", () => {
     const page = () => (
       <OneDashboardPage userId="connected-mail-owner" capabilityStatusById={buildStatusMap({ gmail: { state: "completed" } })} />
     );
-    mail.session = { private: true, accounts: [box("a"), box("b")], attentionCounts: { a: 3, b: 2 }, mailItems: [1, 2, 3, 4].map(followup), briefUpdating: false };
+    mail.session = { private: true, accounts: [box("a"), box("b")], shown: ["a", "b"], readableLanes: [], attentionCounts: { a: 3, b: 2 }, mailItems: [1, 2, 3, 4].map(followup), briefUpdating: false };
     const { rerender } = render(page());
     expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent(/5\s*actions/);
-    mail.session = { private: true, accounts: [box("a"), box("b")], attentionCounts: { a: 0, b: 0 }, mailItems: [followup(1)], briefUpdating: false };
+    mail.session = { private: true, accounts: [box("a"), box("b")], shown: ["a", "b"], readableLanes: [], attentionCounts: { a: 0, b: 0 }, mailItems: [followup(1)], briefUpdating: false };
     rerender(page());
     expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent(/1\s*follow-up(?!s)/);
     mail.session = null;
+  });
+
+  it("counts only the mailboxes Mail shows, and gives no number until each of them has one", () => {
+    const box = (id: string) => ({ accountId: id, credentialId: `cred-${id}`, status: "connected", capabilities: { read: true } });
+    const session = { private: true, owner: "owner", resolving: false, accounts: [box("a"), box("b"), box("c")], shown: ["a", "b"],
+      readableLanes: [] as unknown[], attentionCounts: { a: 3, c: 9 } as Record<string, number>, mailItems: [] };
+    const page = () => <OneDashboardPage userId="connected-mail-owner" capabilityStatusById={buildStatusMap({ gmail: { state: "completed" } })} />;
+    const tile = () => screen.getByTestId("one-agent-tile-gmail");
+    try {
+      mail.session = { ...session, private: false, resolving: true, accounts: [], shown: [] };
+      const { rerender } = render(page());
+      expect(tile()).toHaveTextContent(/—\s*checking/);
+      const show = (over: object) => { mail.session = { ...session, ...over }; rerender(page()); };
+      show({ attentionCounts: {} });
+      expect(tile()).toHaveTextContent(/—\s*checking/);
+      show({});
+      expect(tile()).toHaveTextContent(/—\s*checking/);
+      show({ attentionCounts: { a: 3, b: 0, c: 9 } });
+      expect(tile()).toHaveTextContent(/3\s*actions/);
+      show({ readableLanes: [{ mailbox: box("b"), error: true }] });
+      expect(tile()).toHaveTextContent(/—\s*not checked/);
+      // Without the owner's own decisions no mailbox has a number, and that is not a check still under way.
+      show({ attentionCounts: {}, decisionsFailed: true });
+      expect(tile()).toHaveTextContent(/—\s*not checked/);
+      show({ shown: [], reconnectMailbox: box("d") });
+      expect(tile()).toHaveTextContent(/—\s*sign in/);
+      // The chosen mailbox was removed. The others work, so there is nothing to sign in to.
+      show({ shown: [], reconnectMailbox: null });
+      expect(tile()).toHaveTextContent(/—\s*choose mailbox/);
+    } finally {
+      mail.session = null;
+    }
   });
 
   it("shows action counts for Goals like other subagents instead of static Goals and tasks copy", () => {
