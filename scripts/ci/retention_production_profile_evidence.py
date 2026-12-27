@@ -70,6 +70,9 @@ PROFILE_TEMPLATE_RUN_ID = 41489711406
 MAX_CLOCK_RUNS = 100
 _CLOCK_READERS = 3
 COMPARE_PAGE_SIZE = 1
+# GitHub's REST /compare endpoint caps total_commits at 10,000 while ahead_by
+# keeps the true commit distance and merge_base_commit remains exact.
+GITHUB_COMPARE_TOTAL_COMMITS_CAP = 10_000
 MAX_LOOKBACK = timedelta(hours=3)
 CHECK_NAME = "Check for due maintenance without cloud credentials"
 WAKE_NAME = "Wake Capacity Maintenance for due work"
@@ -159,7 +162,13 @@ def _is_ancestor(owner, repository, ancestor, descendant):
         and type(behind) is int
         and behind == 0
         and type(total) is int
-        and total == ahead
+        and (
+            total == ahead
+            or (
+                ahead > GITHUB_COMPARE_TOTAL_COMMITS_CAP
+                and total == GITHUB_COMPARE_TOTAL_COMMITS_CAP
+            )
+        )
         and result.get("base_sha") == ancestor
         and result.get("merge_base_sha") == ancestor,
         "production source ancestry is not bounded and exact",

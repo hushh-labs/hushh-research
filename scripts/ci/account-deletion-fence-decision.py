@@ -60,7 +60,7 @@ DARK_STAGE_508_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
 # --print-dark-stage-508-digest <full-main-sha> and review both
 # this pin and the classifier hash in review_dark_lifecycle.py.
 # No runtime input may set this pin. Empty keeps the exception disabled.
-REVIEWED_DARK_STAGE_508_SHA256 = ""
+REVIEWED_DARK_STAGE_508_SHA256 = "952973225b76dbfa04eb3e4c5763a61756c1a1806d92c3fb5240da714ed52ff4"
 DARK_STAGE_508_MIGRATIONS = (
     "495_gmail_mailbox_portrait",
     "496_calendar_booking_short_links",
