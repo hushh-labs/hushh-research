@@ -60,6 +60,7 @@ class _AccessPlugin(BasePlugin):
         self.gemini_model = gemini_model
         self.recovered_forced_call = False
         self.allow_result_repair = allow_result_repair
+        self.llm_calls = 0
 
     @staticmethod
     def _allow_automatic_choice(request):
@@ -82,6 +83,7 @@ class _AccessPlugin(BasePlugin):
 
     async def before_model_callback(self, *, callback_context, llm_request):
         await self.check()
+        self.llm_calls += 1
         if (
             callback_context.agent_name == "one"
             and "propose_scheduled_gmail_send" in llm_request.tools_dict
@@ -107,6 +109,7 @@ class _AccessPlugin(BasePlugin):
     async def _infer_once(self, context, request):
         await self.check()
         context._invocation_context.increment_llm_call_count()
+        self.llm_calls += 1
         async with aclosing(
             self.gemini_model.generate_content_async(request, stream=False)
         ) as responses:
@@ -206,6 +209,9 @@ class _Segment:
         # The app's sealed memory.md copy; when there is one it is the only memory.
         self._document: Any = None
         self._review_model: Any = None
+        self._access_plugin: _AccessPlugin | None = None
+        self._resolved_provider = ""
+        self._resolved_model = ""
 
     async def check(self):
         await self.lease.check()
@@ -246,8 +252,21 @@ class _Segment:
         )
         stack.push_async_callback(self.scope.close)
         from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+        from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
         from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
         from hushh_mcp.one_adk.wiki_recall_tools import optional_pod_wiki_library
+
+        self._resolved_provider = str(resolved.binding.provider or "")
+        self._resolved_model = str(resolved.binding.model or "")
+        self._access_plugin = _AccessPlugin(
+            self.check,
+            gemini_model=model if resolved.binding.provider == "gemini" else None,
+            allow_result_repair=(
+                self.owner.authority.environment == "dev"
+                # A reclaimed approval always carries its sealed checkpoint.
+                and self.lease.claimed.get("checkpoint") is None
+            ),
+        )
 
         self._document = await self._memory_document()
         single_memory = self._document is not None
@@ -278,15 +297,8 @@ class _Segment:
                     root_agent=head,
                     resumability_config=ResumabilityConfig(is_resumable=True),
                     plugins=[
-                        _AccessPlugin(
-                            self.check,
-                            gemini_model=model if resolved.binding.provider == "gemini" else None,
-                            allow_result_repair=(
-                                self.owner.authority.environment == "dev"
-                                # A reclaimed approval always carries its sealed checkpoint.
-                                and self.lease.claimed.get("checkpoint") is None
-                            ),
-                        ),
+                        ToolOutcomeTelemetryPlugin(),
+                        self._access_plugin,
                         SafeSchemaRetryToolPlugin(),
                         *product_activity_plugins("agent_one"),
                     ],
@@ -466,6 +478,11 @@ class _Segment:
             await self.check()
             return await self.outcome()
         finally:
+            self.lease.last_telemetry = {
+                "provider": self._resolved_provider,
+                "model": self._resolved_model,
+                "llm_calls_used": self._access_plugin.llm_calls if self._access_plugin else 0,
+            }
             for ref in ephemeral_refs:
                 consume_request_secret(ref)
 

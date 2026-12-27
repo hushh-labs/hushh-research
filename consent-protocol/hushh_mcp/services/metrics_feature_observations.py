@@ -32,7 +32,7 @@ MAX_CATALOG_ACTIONS = 4096
 MAX_RESPONSE_BYTES = 262_144
 PHASES = ("started", "returned", "failed", "cancelled", "blocked")
 RESULTS = ("success", "error", "expected_error", "unclassified")
-SURFACES = ("chat", "voice", "direct_ui", "unclassified")
+SURFACES = ("chat", "voice", "direct_ui", "scheduled_task", "unclassified")
 ATTEMPTS = (*PHASES, "possibleIncomplete", "inProgress")
 
 
