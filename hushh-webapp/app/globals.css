@@ -644,6 +644,8 @@ html.native-keyboard-inset.kb-open
   --app-opaque-separator: #e6e6eb;
   --app-neutral-fill: rgba(15, 23, 42, 0.055);
   --app-neutral-fill-strong: rgba(15, 23, 42, 0.095);
+  --app-secondary-fill: rgba(15, 23, 42, 0.075);
+  --app-tertiary-fill: rgba(15, 23, 42, 0.045);
   --app-icon-tile-background: #8e8e93;
   --app-icon-tile-foreground: #ffffff;
   --app-destructive: #ff3b30;
@@ -1543,6 +1545,8 @@ html.native-keyboard-inset.kb-open
   --app-opaque-separator: #2c2c30;
   --app-neutral-fill: rgba(255, 255, 255, 0.08);
   --app-neutral-fill-strong: rgba(255, 255, 255, 0.13);
+  --app-secondary-fill: rgba(255, 255, 255, 0.09);
+  --app-tertiary-fill: rgba(255, 255, 255, 0.055);
   --app-icon-tile-background: #636366;
   --app-icon-tile-foreground: #ffffff;
   --app-destructive: #ff453a;

@@ -1550,6 +1550,61 @@ describe("Connect — People", () => {
     );
   });
 
+  it("surfaces active refresh feedback when Refresh is clicked during a quiet initial connections load", async () => {
+    const initialPageOne = deferred<TestConnectionPage>();
+    mocks.listConnectionsPage.mockImplementation(() => initialPageOne.promise);
+
+    render(<ConnectPageClient />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+
+    await waitFor(() => expect(mocks.listConnectionsPage).toHaveBeenCalledTimes(1));
+
+    const refreshButton = screen.getByRole("button", {
+      name: "Refresh contacts",
+    }) as HTMLButtonElement;
+    expect(refreshButton.disabled).toBe(false);
+    expect(refreshButton).toHaveAttribute("aria-busy", "false");
+
+    fireEvent.click(refreshButton);
+
+    await waitFor(() => {
+      const busyButton = screen.getByRole("button", {
+        name: "Refresh contacts",
+      }) as HTMLButtonElement;
+      expect(busyButton.disabled).toBe(true);
+      expect(busyButton).toHaveAttribute("aria-busy", "true");
+    });
+    expect(mocks.listConnectionsPage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      initialPageOne.resolve({
+        items: [
+          {
+            connectionId: "c-quiet-initial",
+            userId: "u-quiet-initial",
+            displayName: "Quiet Loaded Person",
+            photoUrl: null,
+          },
+        ],
+        page: 1,
+        hasMore: false,
+        totalCount: 1,
+        audience: "all",
+      });
+      await initialPageOne.promise;
+    });
+
+    expect(await screen.findByText("Quiet Loaded Person")).toBeTruthy();
+    const settledButton = screen.getByRole("button", {
+      name: "Refresh contacts",
+    }) as HTMLButtonElement;
+    expect(settledButton.disabled).toBe(false);
+    expect(settledButton).toHaveAttribute("aria-busy", "false");
+  });
+
   it("restarts paging after removing a connection loaded beyond page 1", async () => {
     let removed = false;
     mocks.removeConnection.mockImplementation(async () => {
