@@ -72,7 +72,19 @@ const REVIEWER_BTN_CLASS =
   "!bg-transparent !text-[#6b6b70] border border-black/10 shadow-none hover:!bg-black/[0.03] dark:!text-white/60 dark:border-white/15 dark:hover:!bg-white/[0.05]";
 
 type AuthProviderId = "google" | "apple" | "microsoft";
-const PROVIDER_NAMES = { google: "Google", apple: "Apple", microsoft: "Microsoft", email: "Email" };
+type SignInMethodId = AuthProviderId | "email";
+const PROVIDER_NAMES: Readonly<Record<SignInMethodId, string>> = {
+  google: "Google",
+  apple: "Apple",
+  microsoft: "Microsoft",
+  email: "Email",
+};
+const ACCOUNT_COLLISION_FALLBACK_MESSAGE =
+  "This email already uses another sign-in method. Choose the sign-in method you used before to continue.";
+type ProviderRecovery = {
+  message: string;
+  actionProvider?: AuthProviderId;
+};
 type ProviderAttemptPhase =
   | "launching"
   | "provider_open"
@@ -111,11 +123,84 @@ function debugError(label: string, error?: unknown) {
   console.error(label);
 }
 
-function authErrorMessage(error: unknown): string {
+function normalizeSignInMethod(value: unknown): SignInMethodId | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "google" || normalized === "google.com") return "google";
+  if (normalized === "apple" || normalized === "apple.com") return "apple";
+  if (normalized === "microsoft" || normalized === "microsoft.com") return "microsoft";
+  if (normalized === "email" || normalized === "password" || normalized === "emaillink") {
+    return "email";
+  }
+  return null;
+}
+
+function readExistingSignInMethod(
+  error: unknown,
+  attemptedProvider?: AuthProviderId,
+): SignInMethodId | null {
+  if (!error || typeof error !== "object") return null;
+  const record = error as Record<string, unknown>;
+  const customData =
+    record.customData && typeof record.customData === "object"
+      ? (record.customData as Record<string, unknown>)
+      : null;
+  const tokenResponse =
+    customData?._tokenResponse && typeof customData._tokenResponse === "object"
+      ? (customData._tokenResponse as Record<string, unknown>)
+      : null;
+
+  const candidates: unknown[] = [];
+  if (Array.isArray(tokenResponse?.verifiedProvider)) {
+    candidates.push(...tokenResponse.verifiedProvider);
+  }
+  if (Array.isArray(customData?.verifiedProvider)) {
+    candidates.push(...customData.verifiedProvider);
+  }
+  if (Array.isArray(record.signInMethods)) {
+    candidates.push(...record.signInMethods);
+  }
+  candidates.push(
+    record.existingProvider,
+    record.existingProviderId,
+    customData?.existingProvider,
+  );
+
+  for (const candidate of candidates) {
+    const method = normalizeSignInMethod(candidate);
+    if (method && method !== attemptedProvider) {
+      return method;
+    }
+  }
+  return null;
+}
+
+function accountCollisionRecovery(
+  error: unknown,
+  attemptedProvider?: AuthProviderId,
+  microsoftOffered = true,
+): ProviderRecovery {
+  const existingMethod = readExistingSignInMethod(error, attemptedProvider);
+  if (!existingMethod) {
+    return { message: ACCOUNT_COLLISION_FALLBACK_MESSAGE };
+  }
+  const providerName = PROVIDER_NAMES[existingMethod];
+  const message = `This email already uses ${providerName}. Continue with ${providerName}.`;
+  if (
+    existingMethod === "google" ||
+    existingMethod === "apple" ||
+    (existingMethod === "microsoft" && microsoftOffered)
+  ) {
+    return { message, actionProvider: existingMethod };
+  }
+  return { message };
+}
+
+function authErrorMessage(error: unknown, attemptedProvider?: AuthProviderId): string {
   if (error && typeof error === "object" && "code" in error) {
     const code = String((error as { code?: unknown }).code ?? "");
     if (code === "auth/account-exists-with-different-credential") {
-      return "An account already exists with this mail using a different sign-in method.";
+      return accountCollisionRecovery(error, attemptedProvider).message;
     }
     if (code === "auth/network-request-failed") {
       return "Network error. Check your connection and try again.";
@@ -192,7 +277,7 @@ export function AuthStep({
   );
   const [providerAttempt, setProviderAttempt] =
     useState<ProviderAttempt | null>(null);
-  const [providerRecovery, setProviderRecovery] = useState<string | null>(null);
+  const [providerRecovery, setProviderRecovery] = useState<ProviderRecovery | null>(null);
   const providerBusy = Boolean(
     emailBusy || (providerAttempt && providerAttempt.phase !== "attention_required"),
   );
@@ -800,9 +885,14 @@ export function AuthStep({
             };
           }
           const cancelled = isAuthCancel(error);
-          if (error && typeof error === "object" && "code" in error &&
-              error.code === "auth/popup-closed-by-user") {
-            setProviderRecovery("Sign-in didn’t finish. Please try again.");
+          const errorCode =
+            error && typeof error === "object" && "code" in error
+              ? String((error as { code?: unknown }).code ?? "")
+              : "";
+          if (errorCode === "auth/popup-closed-by-user") {
+            setProviderRecovery({ message: "Sign-in didn’t finish. Please try again." });
+          } else if (errorCode === "auth/account-exists-with-different-credential") {
+            setProviderRecovery(accountCollisionRecovery(error, provider, isWeb()));
           }
           if (!cancelled) {
             debugError(`[AuthStep] ${provider} login failed`, error);
@@ -810,22 +900,20 @@ export function AuthStep({
           trackEvent("auth_failed", {
             action: provider,
             result: "error",
-            error_class:
-              error && typeof error === "object" && "code" in error
-                ? String((error as { code?: unknown }).code || "auth_failed")
-                : "auth_failed",
+            error_class: errorCode || "auth_failed",
           });
+          const message = authErrorMessage(error, provider);
           if (!cancelled) {
             morphyToast.error(
               `Could not sign in with ${PROVIDER_NAMES[provider]}.`,
-              { description: authErrorMessage(error) },
+              { description: message },
             );
           }
           return {
             status: cancelled ? ("blocked" as const) : ("failed" as const),
             summary: cancelled
               ? `${PROVIDER_NAMES[provider]} sign-in was cancelled.`
-              : authErrorMessage(error),
+              : message,
           };
         })
         .finally(() => {
@@ -1073,6 +1161,11 @@ export function AuthStep({
     });
   }
 
+  const recoveryOption =
+    !browserHandoff && providerRecovery?.actionProvider
+      ? (authOptions.find((option) => option.id === providerRecovery.actionProvider) ?? null)
+      : null;
+
   return (
     <main
       className={lightStyles.shell}
@@ -1167,8 +1260,12 @@ export function AuthStep({
               ) : null}
               <div className="space-y-3" data-auth-provider-actions>
                 {!emailExpanded && providerRecovery && !providerAttempt ? (
-                  <p role="status" className="text-center text-sm text-muted-foreground">
-                    {providerRecovery}
+                  <p
+                    role="status"
+                    data-testid="auth-provider-recovery"
+                    className="text-center text-sm text-muted-foreground"
+                  >
+                    {providerRecovery.message}
                   </p>
                 ) : null}
                 {!emailExpanded && providerAttempt?.phase === "attention_required" ? (
@@ -1180,43 +1277,72 @@ export function AuthStep({
                     sign-in option securely.
                   </p>
                 ) : null}
-                {!emailExpanded && (browserHandoff ?? authOptions.map((option) => (
-                  <AuthProviderButton
-                    key={option.id}
-                    label={option.label}
-                    icon={option.icon}
-                    onClick={() => {
-                      void option.onClick();
-                    }}
-                    disabled={providerBusy}
-                    voiceControlId={`auth_${option.id}`}
-                    className={cn(
-                      option.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
-                      lightStyles.providerButton,
-                    )}
-                  />
-                )))}
-                {!emailExpanded && showSso ? <EnterpriseSsoSection
-                  redirectPath={redirectPath}
-                  disabled={providerBusy}
-                /> : null}
+                {!emailExpanded && recoveryOption && !providerAttempt ? (
+                  <>
+                    <AuthProviderButton
+                      key={recoveryOption.id}
+                      label={recoveryOption.label}
+                      icon={recoveryOption.icon}
+                      onClick={() => {
+                        void recoveryOption.onClick();
+                      }}
+                      disabled={providerBusy}
+                      voiceControlId={`auth_${recoveryOption.id}`}
+                      className={cn(
+                        recoveryOption.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
+                        lightStyles.providerButton,
+                      )}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setProviderRecovery(null)}
+                      disabled={providerBusy}
+                      className="w-full text-center text-sm font-semibold text-[#387BF5] transition-opacity hover:opacity-75 disabled:opacity-40"
+                    >
+                      Use another sign-in method
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {!emailExpanded && (browserHandoff ?? authOptions.map((option) => (
+                      <AuthProviderButton
+                        key={option.id}
+                        label={option.label}
+                        icon={option.icon}
+                        onClick={() => {
+                          void option.onClick();
+                        }}
+                        disabled={providerBusy}
+                        voiceControlId={`auth_${option.id}`}
+                        className={cn(
+                          option.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
+                          lightStyles.providerButton,
+                        )}
+                      />
+                    )))}
+                    {!emailExpanded && showSso ? <EnterpriseSsoSection
+                      redirectPath={redirectPath}
+                      disabled={providerBusy}
+                    /> : null}
 
-                {isWeb() ? <EmailSignInSection
-                  disabled={Boolean(providerAttempt)}
-                  onBusyChange={setEmailOperationBusy}
-                  onExpandedChange={setEmailExpanded}
-                  onAuthenticated={handleEmailAuthenticated}
-                /> : null}
+                    {isWeb() ? <EmailSignInSection
+                      disabled={Boolean(providerAttempt)}
+                      onBusyChange={setEmailOperationBusy}
+                      onExpandedChange={setEmailExpanded}
+                      onAuthenticated={handleEmailAuthenticated}
+                    /> : null}
 
-                {showReviewer && !emailExpanded ? (
-                  <AuthProviderButton
-                    label="Continue as Reviewer"
-                    icon={<Icon icon={Shield} size="md" />}
-                    onClick={() => void handleReviewerLogin(true)}
-                    disabled={providerBusy || shouldUseNativeTestBootstrap}
-                    className={REVIEWER_BTN_CLASS}
-                  />
-                ) : null}
+                    {showReviewer && !emailExpanded ? (
+                      <AuthProviderButton
+                        label="Continue as Reviewer"
+                        icon={<Icon icon={Shield} size="md" />}
+                        onClick={() => void handleReviewerLogin(true)}
+                        disabled={providerBusy || shouldUseNativeTestBootstrap}
+                        className={REVIEWER_BTN_CLASS}
+                      />
+                    ) : null}
+                  </>
+                )}
               </div>
             </div>
           </div>
