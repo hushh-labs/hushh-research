@@ -435,7 +435,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   });
 
   const newLabel = "New goal";
-  const editLabel = "Rename";
+  const editLabel = "Edit goal";
 
   function openEditor(goal: Goal | null) {
     setError(null);
