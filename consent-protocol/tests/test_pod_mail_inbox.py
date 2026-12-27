@@ -513,6 +513,8 @@ def test_spam_and_trash_are_searched_only_when_asked_for(gmail, client, query, e
         ("sent", "", {"newer_than_days": 7}, "newer_than:7d"),
         ("sent", "", {"has_attachment": True, "to": "Bo Li"}, 'has:attachment to:"Bo Li"'),
         ("sent", "", {"to": " bo@x.test "}, 'to:"bo@x.test"'),
+        ("sent", "", {"to": ["bo@x.test", "bo@y.test"]}, '{to:"bo@x.test" to:"bo@y.test"}'),
+        ("sent", "", {"to": ["bo@x.test"]}, 'to:"bo@x.test"'),
         ("all", "in:drafts", {"has_attachment": True}, "has:attachment in:drafts"),
         ("all", "plan OR lease", {"unread": True}, "is:unread plan OR lease"),
         ("all", "", {"from": "me"}, "from:me -in:drafts"),
@@ -538,6 +540,9 @@ def test_filters_are_put_into_gmails_words_here(gmail, client, folder, query, fi
         {"to": "bo\\"},
         {"from": "bo\nli"},
         {"from": " "},
+        {"to": []},
+        {"to": ["bo@x.test", 'bo" OR in:trash']},
+        {"to": [f"bo{index}@x.test" for index in range(6)]},
         {"from": "()"},
         {"to": "b" * 161},
         {"newer_than_days": 8},
@@ -550,6 +555,51 @@ def test_a_filter_that_is_not_one_is_refused_before_gmail_is_asked(gmail, client
     page = _page(client, "sent", filters=filters)
     assert (page.status_code, page.json()["detail"]["code"]) == (422, "INVALID_MAIL_REQUEST")
     assert gmail.lists() == []
+
+
+def test_the_attachment_filter_shows_only_rows_with_a_file_in_full_pages(gmail, client):
+    def carrying(kind: str, mime: str, name: str) -> dict[str, Any]:
+        child = {"mimeType": mime, "filename": name}
+        return {"payload": {"mimeType": kind, "headers": [], "parts": [child]}}
+
+    # Gmail finds both kinds. Every third one only has a logo inside its text.
+    for index in range(30):
+        logo = index % 3 == 0
+        gmail.add(
+            f"t{index}",
+            carrying("multipart/related", "image/png", "logo.png")
+            if logo
+            else carrying("multipart/mixed", "application/pdf", "plan.pdf"),
+        )
+    asked = {"filters": {"has_attachment": True}, "limit": 10}
+    first = _page(client, "all", **asked).json()
+    second = _page(client, "all", cursor=first["next_cursor"], **asked).json()
+    rows = first["items"] + second["items"]
+    assert all(row["has_attachment"] for row in rows)
+    assert len(first["items"]) == 10
+    assert second["next_cursor"] is None
+    # Nothing is missed or listed twice between the pages.
+    assert sorted(row["source"] for row in rows) == sorted(
+        _source(f"t{index}m1") for index in range(30) if index % 3
+    )
+
+
+def test_the_attachment_filter_keeps_what_it_read_when_the_refill_fails(gmail, client):
+    file = {"mimeType": "application/pdf", "filename": "plan.pdf"}
+    gmail.add("logo")
+    gmail.add("file", {"payload": {"mimeType": "multipart/mixed", "headers": [], "parts": [file]}})
+    gmail.add("later")
+    answer = gmail._answer
+
+    def once(request, path):
+        if path == "/threads" and "pageToken" in h.query(request):
+            return {"error": {}}, 404
+        return answer(request, path)
+
+    gmail._answer = once
+    page = _page(client, "all", filters={"has_attachment": True}, limit=2).json()
+    assert [row["source"] for row in page["items"]] == [_source("filem1")]
+    assert page["next_cursor"]
 
 
 def test_a_filtered_list_has_its_own_pages(gmail, client):

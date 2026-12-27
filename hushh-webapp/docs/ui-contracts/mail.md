@@ -65,10 +65,14 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - A tab never has a second row of tabs under it. The list menu offers **Snoozed**
   with its count while something is. Sent has
   **Any time**, **Has attachment** and **To**. Drafts has the first two. Results have
-  **Any time**, **Has attachment**, **From** and **Unread**. Overview has none.
+  **Any time**, **Has attachment**, **From**, **To** and **Unread**. Overview has none.
+  **To** and **From** open above the rows. A person has one row there, with all their
+  addresses, and **To** leaves out addresses no one reads.
 - A filter is a real search in Gmail, built and checked on the server from named
   values. Time and attachment stay in the address. A name typed into **To** or **From**
   does not. An empty list says which filters are on, and one press clears them.
+  **Has attachment** lists exactly the rows with a paperclip. A filter chosen while
+  words wait in the search box searches for those words.
 - Each place keeps its page, scroll and filters. Opening a place, a list or a filter
   changes nothing in Gmail. Back leaves the email, the search, then the place for the
   Overview, and then Mail.
@@ -166,7 +170,9 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - The Inbox has one search box over all mail. Clearing it returns to the place that
   was open. After a short pause it suggests people from mail already loaded, up to 5 emails, and **All
   results**. Has attachment, Last 7 days, From me and Unread narrow it. Results
-  use the same rows, actions and pages. The people are kept in memory only and
+  use the same rows, actions and pages. On each page, emails with the words in the
+  subject or sender come first, then the rest, each newest first. When nothing is
+  found, a known person with a close spelling is offered as **Did you mean**. The people are kept in memory only and
   dropped when the vault locks. What is typed never enters a URL or a log.
 - Finding and writing mail are in the Inbox: the Overview has no bar for Sent,
   Drafts, search or Compose. All mailboxes keeps each result tied to its original grant. Unread and

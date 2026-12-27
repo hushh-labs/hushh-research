@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailInbox } from "@/components/gmail/mail-inbox";
+import { MailSearchBox } from "@/components/gmail/mail-search";
+import { filtersForAgent } from "@/lib/mail/mail-filters";
 import type { MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -61,6 +63,43 @@ describe("Mail search", () => {
     await act(async () => late(answer([mailRow("stale")])));
     expect(screen.queryByRole("option", { name: /stale/ })).toBeNull();
     expect(screen.getByRole("option", { name: /found subject/ })).toBeVisible();
+  });
+
+  it("keeps the highlighted option when emails arrive above it", async () => {
+    type("may");
+    fireEvent.keyDown(field(), { key: "ArrowUp" });
+    const everything = () => screen.getByRole("option", { name: "All results for may" });
+    expect(everything()).toHaveAttribute("aria-selected", "true");
+    await pause();
+    expect(screen.getByRole("option", { name: /found subject/ })).toHaveAttribute("aria-selected", "false");
+    expect(everything()).toHaveAttribute("aria-selected", "true");
+    expect(field()).toHaveAttribute("aria-activedescendant", everything().id);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    // Enter lists every result. It never opens the email that took the old place.
+    expect(mail.conversation).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeVisible();
+  });
+
+  it("never offers emails of the mailbox that was chosen before", async () => {
+    cleanup();
+    const home = { account: "account-home", connection: "grant-home", address: "me@home.test" };
+    const people = { rows: () => [], near: () => [] } as unknown as Parameters<typeof MailSearchBox>[0]["people"];
+    const of = (boxes: (typeof box)[]) => (
+      <MailSearchBox boxes={boxes} people={people} search={null} opened onOpenChange={vi.fn()} onSearch={vi.fn()} onOpenMail={vi.fn()} onClear={vi.fn()} />
+    );
+    mail.page.mockImplementation(async (of) => answer([mailRow(of === home ? "home" : "work")]));
+    const { rerender } = render(of([box]));
+    type("subject"); await pause();
+    expect(screen.getByRole("option", { name: /work subject/ })).toBeVisible();
+    rerender(of([home]));
+    expect(screen.queryByRole("option", { name: /work subject/ })).toBeNull();
+    await pause();
+    expect(screen.getByRole("option", { name: /home subject/ })).toBeVisible();
+    // The same mailboxes in another order are the same search.
+    rerender(of([home, box])); await pause();
+    rerender(of([box, home]));
+    expect(screen.getByRole("option", { name: /work subject/ })).toBeVisible();
   });
 
   it("works with the keyboard alone", async () => {
@@ -129,6 +168,65 @@ describe("Mail search", () => {
     await act(async () => undefined);
     expect(screen.getByText("No emails match.")).toBeVisible();
     expect(window.location.href).not.toContain("zebra");
+  });
+
+  it("offers a known person for a slip in the name, and never says more than was searched", async () => {
+    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => answer(query?.startsWith("{from:maya") ? [mailRow("found")] : []));
+    type("mxya"); await pause();
+    expect(within(screen.getByRole("group", { name: "Did you mean" })).getByRole("option", { name: /^Maya Rao/ })).toBeVisible();
+    expect(screen.getByText("No emails found. Search looks for whole words.")).toBeVisible();
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    expect(screen.getByText("Search looks for whole words, and not in Spam or Trash.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Did you mean Maya Rao?" }));
+    await act(async () => undefined);
+    expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
+  });
+
+  it("puts emails that show the words before those that only have them inside", async () => {
+    mail.page.mockResolvedValue(answer([mailRow("other"), mailRow("budget", { received_at: "2026-12-19T12:00:00Z" })]));
+    type("budget"); await pause();
+    const names = () => screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
+    expect(names()).toEqual([expect.stringContaining("budget subject"), expect.stringContaining("other subject"), "All results for budget"]);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    expect(screen.getAllByRole("button", { name: / subject, Dec/ }).map((row) => row.getAttribute("aria-label"))).toEqual([expect.stringContaining("budget subject"), expect.stringContaining("other subject")]);
+  });
+
+  it("keeps words that wait in the box when a filter is chosen", async () => {
+    type("budget");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    type("budget plan");
+    fireEvent.click(within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name: "Has attachment" }));
+    await act(async () => undefined);
+    expect(mail.page.mock.lastCall![1]).toMatchObject({ query: "budget plan", filters: { attachment: true } });
+    expect(field()).toHaveValue("budget plan");
+  });
+
+  it("offers a person once in To, with every address, and nobody who cannot be written to", async () => {
+    mail.page.mockResolvedValue(answer([
+      mailRow("one"), mailRow("two", { sender_address: "maya@home.test" }), mailRow("files", { sender: "Maya (via Files)", sender_address: "files-noreply@files.test" }),
+    ]));
+    type("budget");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    const to = screen.getByRole("button", { name: "To" });
+    fireEvent.click(to);
+    const name = screen.getByRole("textbox", { name: "Name or email address" });
+    expect(name).toHaveFocus();
+    fireEvent.change(name, { target: { value: "maya" } });
+    const choice = within(screen.getByRole("group", { name: "To" }));
+    expect(choice.getAllByRole("button").map((button) => button.textContent)).toEqual(["Maya Raomaya.rao@example.test, maya@home.test", "To “maya”"]);
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(to).toHaveFocus();
+    fireEvent.click(to);
+    fireEvent.change(screen.getByRole("textbox", { name: "Name or email address" }), { target: { value: "maya" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "To" })).getByRole("button", { name: /^Maya Rao/ }));
+    await act(async () => undefined);
+    const { filters } = mail.page.mock.lastCall![1];
+    expect(filtersForAgent(filters)).toEqual({ to: ["maya.rao@example.test", "maya@home.test"] });
+    expect(screen.getByRole("button", { name: "To Maya Rao. Change" })).toHaveFocus();
   });
 
   it("forgets the people and the search when the vault session changes", async () => {

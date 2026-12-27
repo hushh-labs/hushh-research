@@ -204,6 +204,15 @@ describe("Places in Mail", () => {
   const asked = () => mail.page.mock.calls.filter(([, input]) => !input.cursor).map(([, input]) => input.query ? `${input.folder} ${input.query}` : input.folder);
   beforeEach(() => { folders(); window.history.replaceState(null, "", "/one/gmail"); });
 
+  it("leaves words typed but not searched behind when another list opens", async () => {
+    render(<Sections start="drafts" />);
+    const box = () => screen.getByRole("combobox", { name: "Search mail" });
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: "plan" } });
+    goToMail("Receipts");
+    await waitFor(() => expect(box()).toHaveValue(""));
+  });
+
   it("opens every list from the menu, Main being the whole Inbox, reads only what is opened, and never has two rows of tabs", async () => {
     render(<Sections />);
     await screen.findByText("work subject 1");

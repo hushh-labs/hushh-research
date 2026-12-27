@@ -116,6 +116,8 @@ def _a_person(value: str) -> str:
 
 
 Person = Annotated[str, Field(max_length=160), AfterValidator(_a_person)]
+# One person, or the few addresses one person writes from.
+People = Person | Annotated[list[Person], Field(min_length=1, max_length=5)]
 
 
 class InboxFilters(BaseModel):
@@ -126,11 +128,15 @@ class InboxFilters(BaseModel):
     newer_than_days: Literal[7, 30, 365] | None = None
     has_attachment: bool = False
     unread: bool = False
-    to: Person | None = None
-    from_: Person | None = Field(default=None, alias="from")
+    to: People | None = None
+    from_: People | None = Field(default=None, alias="from")
 
     def terms(self) -> str:
-        def person(word: str, value: str | None) -> str:
+        def person(word: str, value: str | list[str] | None) -> str:
+            if isinstance(value, list):
+                # Braces are Gmail's "any of these".
+                each = " ".join(person(word, one) for one in value)
+                return f"{{{each}}}" if len(value) > 1 else each
             # "me" is Gmail's own word for the owner, and works only without quotes.
             return "" if not value else f"{word}:me" if value == "me" else f'{word}:"{value}"'
 

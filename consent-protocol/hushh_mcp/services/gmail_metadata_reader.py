@@ -109,6 +109,9 @@ _CONVERSATION_BUDGET = 16 * 1024 * 1024
 # Below this much of the budget, the remaining conversations are read with four headers
 # each instead of every header, so a few very long ones cannot cost the owner the page.
 _CONVERSATION_LEAN_BELOW = 8 * 1024 * 1024
+# Gmail's "has:attachment" also finds pictures inside the text. Those rows are left out, and
+# the page is filled up again from Gmail's next results at most this many times.
+_FILE_REFILLS = 2
 # The labels one message must carry to be in a folder. The first is the message that tells it.
 # What the Receipts list shows, and the same emails its month total is added up from.
 RECEIPTS_QUERY = (
@@ -206,6 +209,8 @@ _BODY_TEXT_BUDGET = 16000
 _ANALYSIS_BODY_TEXT_BUDGET = 60000
 _ANALYSIS_RESULT_JSON_BUDGET = 96000
 _RESULT_JSON_BUDGET = 24000
+# File names listed for one email in an answer.
+_NAMED_FILES = 5
 # Coverage is added after the trim, and the private agent refuses a larger result.
 _COVERAGE_JSON_BYTES = 500
 _FULL_FIELDS = "id,threadId,internalDate,labelIds,payload"
@@ -861,7 +866,8 @@ class GmailMetadataReader:
         search words the caller made from checked values, never the owner's own text.
 
         ``message_id``, ``thread_id`` and ``next_page_token`` are Gmail's own: the caller seals
-        them before anything leaves the agent. A conversation that vanished or could not be read
+        them before anything leaves the agent. With the attachment filter on, only conversations
+        whose row shows a file are returned. A conversation that vanished or could not be read
         is left out. A failure of the connection itself, or of every conversation, is raised.
         """
         if (
@@ -897,6 +903,9 @@ class GmailMetadataReader:
         if page_token:
             params["pageToken"] = page_token
 
+        # The filter as the caller wrote it. A person's name is always inside quotes.
+        only_files = "has:attachment" in re.sub(r'"[^"]*"', "", filters).split()
+
         async def label_counts(client: httpx.AsyncClient, token: str) -> list[int | None]:
             if not counted_label:
                 return [None, None]
@@ -929,21 +938,28 @@ class GmailMetadataReader:
                 ),
                 label_counts(client, token),
             )
-            entries = listing.get("threads", [])
-            if not isinstance(entries, list) or len(entries) > limit:
-                raise GmailMetadataError("invalid_response")
-            ids: list[str] = []
-            for entry in entries:
-                identity = entry.get("id") if isinstance(entry, dict) else None
-                if not isinstance(identity, str) or not _ID.fullmatch(identity):
+            seen: set[str] = set()
+
+            def new_ids(listing: dict[str, Any], most: int) -> list[str]:
+                entries = listing.get("threads", [])
+                if not isinstance(entries, list) or len(entries) > most:
                     raise GmailMetadataError("invalid_response")
-                if identity not in ids:
-                    ids.append(identity)
+                ids: list[str] = []
+                for entry in entries:
+                    identity = entry.get("id") if isinstance(entry, dict) else None
+                    if not isinstance(identity, str) or not _ID.fullmatch(identity):
+                        raise GmailMetadataError("invalid_response")
+                    if identity not in seen:
+                        seen.add(identity)
+                        ids.append(identity)
+                return ids
+
             unread_codes: list[str] = []
+            read_any = False
 
             async def fetch(identity: str) -> dict[str, Any]:
                 request: dict[str, Any] = {"format": "full", "fields": _CONVERSATION_FIELDS}
-                if self._remaining < _CONVERSATION_LEAN_BELOW:
+                if lean := self._remaining < _CONVERSATION_LEAN_BELOW:
                     request |= {"format": "metadata", "metadataHeaders": _HEADERS}
                 try:
                     thread = await self._get(
@@ -954,9 +970,13 @@ class GmailMetadataReader:
                         recheck=False,
                         max_attempts=3,
                     )
-                    return self._conversation(
+                    item = self._conversation(
                         identity, thread, everywhere=everywhere, told_by=told_by
                     )
+                    if lean and only_files:
+                        # Its parts were not read, so Gmail's own word that it has a file stands.
+                        item["has_attachment"] = True
+                    return item
                 except GmailMetadataError as exc:
                     if exc.code in _CONNECTION_ERROR_CODES:
                         raise
@@ -966,12 +986,42 @@ class GmailMetadataReader:
                 return {}
 
             await self.require_current()
-            found = await in_listing_order(ids, fetch, concurrency=_CONVERSATION_FETCH_CONCURRENCY)
+            conversations: list[dict[str, Any]] = []
+            ids = new_ids(listing, limit)
+            for refills_left in range(_FILE_REFILLS, -1, -1):
+                found = await in_listing_order(
+                    ids, fetch, concurrency=_CONVERSATION_FETCH_CONCURRENCY
+                )
+                read_any = read_any or any(found)
+                conversations += [
+                    item for item in found if item and (item["has_attachment"] or not only_files)
+                ]
+                missing = limit - len(conversations)
+                time_left = (self._deadline_at or 0) - asyncio.get_running_loop().time()
+                if (
+                    not (only_files and missing and refills_left and listing.get("nextPageToken"))
+                    or time_left < _DEADLINE / 2
+                    or self._remaining < _CONVERSATION_LEAN_BELOW
+                ):
+                    break
+                # Exactly as many as are missing, so Gmail's next position stays the page's own.
+                try:
+                    more = await self._get(
+                        client,
+                        token,
+                        "/threads",
+                        {**params, "maxResults": missing, "pageToken": listing["nextPageToken"]},
+                    )
+                    ids = new_ids(more, missing)
+                except (GmailMetadataError, httpx.HTTPError) as exc:
+                    if getattr(exc, "code", None) in _CONNECTION_ERROR_CODES:
+                        raise
+                    break  # What was read stands, and the next page goes on from here.
+                listing = more
             await self.require_current()
-            conversations = [item for item in found if item]
             # Gmail orders by the message that matched, which is not always the one shown.
             conversations.sort(key=lambda item: item["received_at"] or "", reverse=True)
-            if not conversations and any(code != "source_changed" for code in unread_codes):
+            if not read_any and any(code != "source_changed" for code in unread_codes):
                 # Nothing could be read. That is a failure, never an empty folder.
                 raise GmailMetadataError("retryable")
             token_after = listing.get("nextPageToken")
@@ -2370,7 +2420,13 @@ class GmailMetadataReader:
                 messages = messages[-_MAX_FULL_THREAD_MESSAGES:]
                 items_omitted = True
             raw_items = [
-                self._readable_item(m, mailbox, skip_unreadable=operation == "read_thread")
+                self._readable_item(
+                    m,
+                    mailbox,
+                    skip_unreadable=operation == "read_thread",
+                    # Like the paperclip on a row, a picture inside the text is not a file.
+                    include_attachments=_carries_a_file(m["payload"]),
+                )
                 for m in messages
             ]
             if raw_items and all(item.get("unreadable") for item in raw_items):
@@ -2438,6 +2494,9 @@ class GmailMetadataReader:
             if "body" in item:
                 projected["body"] = item["body"]
                 projected["body_truncated"] = item["body_truncated"]
+            if item.get("attachments"):
+                projected["attachments"] = item["attachments"][:_NAMED_FILES]
+                content_shortened |= len(item["attachments"]) > _NAMED_FILES
             if item.get("unreadable"):
                 projected["unreadable"] = True
             if "thread_ref" in item:
@@ -2475,6 +2534,11 @@ class GmailMetadataReader:
         # A thread runs oldest to newest, so there the front goes and the rest is renumbered: its
         # numbers were not offered yet.
         dropped_front = 0
+        # An email is worth more than the names of its files, so the names go first.
+        if len(json.dumps(result).encode("utf-8")) > result_json_budget:
+            for item in items:
+                if item.pop("attachments", None):
+                    content_shortened = result["truncated"] = True
         while len(json.dumps(result).encode("utf-8")) > result_json_budget and items:
             if operation == "read_thread" and len(items) > 1:
                 items.pop(0)

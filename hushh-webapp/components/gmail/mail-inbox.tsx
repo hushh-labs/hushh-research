@@ -21,7 +21,7 @@ import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { MAIL_PAGE_SIZE, undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
-import { MailPeople, mailSearchQuery, type MailSearch } from "@/lib/mail/mail-search-model";
+import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
@@ -146,8 +146,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const inbox = listOf("inbox");
   // A search is another list over the same mail. The section stays as it was underneath it.
   const [search, setSearch] = useState<MailSearch | null>(null);
-  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
+  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.rows(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
   const [searching, setSearching] = useState(false);
+  /** Words in the search box that were not searched yet. */
+  const typed = useRef<MailSearch | null>(null);
+  const setTyped = useCallback((next: MailSearch | null) => { typed.current = next; }, []);
   const own = useMemo(() => listOf(listed, filters), [listOf, listed, filters]);
   const list = results ?? own;
   const kind = (!search && KINDS[section]) || "mail";
@@ -260,7 +263,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const starred = !search && section === "starred";
   const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || starred, kind === "trash", starred) ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
-  const rows = visible(pages[page]);
+  const rows = search ? matchesFirst(visible(pages[page]), search.text) : visible(pages[page]);
+  const near = search && !search.person && state.status === "ready" && !rows.length && !state.hasNext && !page ? people.near(search.text) : [];
   const before = pages.slice(0, page).reduce((sum, earlier) => sum + visible(earlier).length, 0);
   const gone = pages.reduce((sum, read) => sum + read.length - visible(read).length, 0);
   const total = state.total === null ? null : Math.max(0, state.total - gone);
@@ -423,6 +427,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     scrollAppToTop();
   };
   const narrow = (next: MailFilters) => {
+    const words = typed.current;
+    // A filter chosen while words wait in the search box is a search for those words.
+    if (words?.text.trim() && isFiltered(next)) return find({ ...words, filters: { ...words.filters, ...next } });
     if (search) return find(mailSearchQuery(search) || isFiltered(next) ? { ...search, filters: next } : null);
     if (!filterable) return;
     listOf.drop(filterable, filters);
@@ -522,12 +529,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             </button>
             <button type="button" className={styles.link} onClick={() => setChosen(null)}>Done</button>
           </> : null}>
-          <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
-            onSearch={find} onClear={() => find(null)} onOpenMail={open} />
+          {/* Words typed and not searched stay with the list they were typed over. */}
+          <MailSearchBox key={section} boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
+            onSearch={find} onClear={() => find(null)} onOpenMail={open} onTyped={setTyped} />
         </MailControls>
         {search || filterable ? (
           <div className={styles.bar}>
-            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
+            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} backDepth={opened ? 0 : inner + 2} onChange={narrow} />
           </div>
         ) : null}
         {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
@@ -562,7 +570,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen} on={on} />
           ) : (
             <div role="status" className={styles.empty}>
-              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? "No emails match." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : "No emails match." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
+              {near.map((person) => (
+                <button key={person.address} type="button" className={styles.link} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>
+              ))}
               {isFiltered(narrowing) && !state.hasNext && !page ? <button type="button" className={styles.link} onClick={() => narrow({})}>Clear filters</button> : null}
             </div>
           )) : null}
