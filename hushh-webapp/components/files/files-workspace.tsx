@@ -73,7 +73,8 @@ import {
   peekFilesWikiOverviewCache,
   peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
-import { memoryPagePreview, searchMemoryPages } from "@/lib/pkm/memory-pages";
+import { rankMemoryHits, rankOverview, suggestionLimit, visibleHits } from "@/lib/files/wiki/search-suggestions";
+import { searchMemoryPages } from "@/lib/pkm/memory-pages";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 
@@ -128,7 +129,12 @@ export function FilesWorkspace({
   );
   const [cursor, setCursor] = useState("");
   const [trash, setTrash] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setSearchText] = useState("");
+  const [showAllWiki, setShowAllWiki] = useState(false);
+  const setQuery = useCallback((value: string) => {
+    setShowAllWiki(false);
+    setSearchText(value);
+  }, []);
   const [panel, setPanel] = useState<"activity" | "settings" | null>(null);
   const [previewTarget, setPreviewTarget] =
     useState<FilesMarkdownDocumentTarget | null>(null);
@@ -177,28 +183,23 @@ export function FilesWorkspace({
   const visibleEntries = entries.filter((entry) =>
     entry.name.toLocaleLowerCase().includes(trimmedQuery),
   );
-  const wikiSearchHits = useMemo(() => {
+  const wikiSearchHits = useMemo<Array<{ pageId: string; title: string; tldr: string }>>(() => {
     if (!trimmedQuery || !userId || inWikiFolder || trash) return [];
     if (memoryFormat === "v2") {
-      return searchMemoryPages(memoryPageList, trimmedQuery).slice(0, 5).map(({ page, lines }) => ({
-        pageId: page.slug,
-        title: page.title,
-        tldr: lines[0]?.text.trim() ?? memoryPagePreview(page),
-      }));
+      return rankMemoryHits(searchMemoryPages(memoryPageList, trimmedQuery), trimmedQuery);
     }
     const overview = peekFilesWikiOverviewCache(userId);
     if (!overview?.pages?.length) return [];
-    return overview.pages
-      .filter((page) => {
-        const cachedDetail = peekFilesWikiPageCache(userId, page.pageId);
-        const cachedBody = cachedDetail
-          ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
-          : "";
-        return `${page.title} ${page.tldr ?? ""} ${cachedBody}`
-          .toLocaleLowerCase()
-          .includes(trimmedQuery);
-      })
-      .slice(0, 5);
+    const matchingPages = overview.pages.filter((page) => {
+      const cachedDetail = peekFilesWikiPageCache(userId, page.pageId);
+      const cachedBody = cachedDetail
+        ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
+        : "";
+      return `${page.title} ${page.tldr ?? ""} ${cachedBody}`
+        .toLocaleLowerCase()
+        .includes(trimmedQuery);
+    });
+    return rankOverview(matchingPages, trimmedQuery);
   }, [inWikiFolder, trash, trimmedQuery, userId, memoryFormat, memoryPageList]);
   const [slowColdLoad, setSlowColdLoad] = useState(false);
   const showColdSkeleton =
@@ -395,7 +396,7 @@ export function FilesWorkspace({
           if (!signal.aborted) setLoading(false);
         });
     return () => work.current.abort();
-  }, [available, userId, vaultKey, vaultUnlocked, load, hosting, parent, trash, wakeRetryDelaysMs]);
+  }, [available, userId, vaultKey, vaultUnlocked, load, hosting, parent, trash, wakeRetryDelaysMs, setQuery]);
 
   useEffect(() => {
     if (!available || !userId || typeof window === "undefined") return;
@@ -1141,7 +1142,17 @@ export function FilesWorkspace({
                     <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
                       Personal wiki matches
                     </div>
-                    {wikiSearchHits.map((page) => (
+                    {wikiSearchHits.length > suggestionLimit ? (
+                      <button
+                        type="button"
+                        className="min-h-11 px-4 text-sm font-medium text-foreground underline"
+                        aria-expanded={showAllWiki}
+                        onClick={() => setShowAllWiki((current) => !current)}
+                      >
+                        {showAllWiki ? "Show fewer" : `Show all ${wikiSearchHits.length} matches`}
+                      </button>
+                    ) : null}
+                    {visibleHits(wikiSearchHits, showAllWiki).map((page) => (
                       <button
                         key={`wiki-hit:${page.pageId}`}
                         type="button"
