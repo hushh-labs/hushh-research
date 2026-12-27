@@ -2921,6 +2921,12 @@ def _one_roster_tools(
                 RegisteredMcpToolset(authorize_call=review_private_call),
             ]
         )
+    from hushh_mcp.one_adk.tool_scoping import identity_read_available
+
+    if identity_read_available(typed_chat=allow_planning_review):
+        from hushh_mcp.one_adk.identity_verification_tools import read_identity_verification
+
+        tools.append(read_identity_verification)
     if allow_planning_review:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             propose_goal_plan,
@@ -2996,7 +3002,7 @@ def _one_roster_tools(
     tools.extend(
         [
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
-            build_load_tools(),
+            build_load_tools(typed_chat=allow_planning_review),
             CoreFilesToolset(),
             PersonalLedgerToolset(),
             PreferencesToolset(),
@@ -3251,6 +3257,7 @@ def build_one_text_agent(
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
     from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
+    from hushh_mcp.agents.email.plain_results import plain_mail_results_before_model
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
@@ -3339,6 +3346,7 @@ def build_one_text_agent(
             # Live audio fixes its tools at connect time, so it keeps the full list.
             scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
             deduplicate_llm_request_tools,
+            plain_mail_results_before_model,
             compact_horizon_before_model,
             heal_unanswered_function_calls_before_model,
             close_unfinished_turns_before_model,

@@ -472,10 +472,38 @@ def test_manual_nonreader_backend_must_itself_keep_intake_off(
 def test_manual_shell_blocks_traffic_on_denial_and_detects_missing_guard(tmp_path):
     tools = tmp_path / "bin"
     tools.mkdir()
-    guard_args, mutation = tmp_path / "guard-args", tmp_path / "traffic-mutation"
+    guard_args = tmp_path / "guard-args"
+    gcloud_calls = tmp_path / "gcloud-calls"
+    mutation = tmp_path / "traffic-mutation"
+    live_service = json.dumps(
+        {"status": {"traffic": [{"revisionName": "hushh-webapp-target", "percent": 100}]}}
+    )
+    live_revision = json.dumps(
+        {
+            "metadata": {"labels": {}},
+            "spec": {"containers": [{"env": [{"name": "HUSHH_TRAFFIC_POSTURE", "value": "live"}]}]},
+        }
+    )
+    stage_dark_revision = json.dumps(
+        {
+            "metadata": {"labels": {}},
+            "spec": {
+                "containers": [{"env": [{"name": "HUSHH_TRAFFIC_POSTURE", "value": "stage_dark"}]}]
+            },
+        }
+    )
     programs = {
         "deny-python": '#!/bin/sh\nprintf "%s\\n" "$@" > "$GUARD_ARGS"\nexit 47\n',
-        "gcloud": '#!/bin/sh\nprintf "%s\\n" "$@" > "$TRAFFIC_MUTATION"\n',
+        "gcloud": (
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$*" >> "$GCLOUD_CALLS"\n'
+            'case "$1 $2 $3" in\n'
+            '  "run services describe") printf "%s\\n" "$MOCK_SERVICE_JSON" ;;\n'
+            '  "run revisions describe") printf "%s\\n" "$MOCK_REVISION_JSON" ;;\n'
+            '  "run services update-traffic") printf "%s\\n" "$@" > "$TRAFFIC_MUTATION" ;;\n'
+            "  *) exit 99 ;;\n"
+            "esac\n"
+        ),
         "git": '#!/bin/sh\nprintf "%s\\n" "' + "a" * 40 + '"\n',
     }
     for name, source in programs.items():
@@ -490,7 +518,10 @@ def test_manual_shell_blocks_traffic_on_denial_and_detects_missing_guard(tmp_pat
         "HUSHH_DOCUMENT_MANUAL_ROLLBACK_GUARD": "true",
         "HUSHH_DOCUMENT_READER_GUARD_REPORT": "",
         "GUARD_ARGS": str(guard_args),
+        "GCLOUD_CALLS": str(gcloud_calls),
         "TRAFFIC_MUTATION": str(mutation),
+        "MOCK_SERVICE_JSON": live_service,
+        "MOCK_REVISION_JSON": live_revision,
     }
 
     def execute(script, region="us-central1"):
@@ -507,6 +538,7 @@ def test_manual_shell_blocks_traffic_on_denial_and_detects_missing_guard(tmp_pat
         result = execute(script)
         assert result.returncode == 47, result.stderr
         assert not mutation.exists()
+        assert not gcloud_calls.exists()
         arguments = guard_args.read_text().splitlines()
         assert "--manual-rollback" in arguments
         assert arguments[arguments.index("--required-ancestor") + 1] == "a" * 40
@@ -521,15 +553,34 @@ def test_manual_shell_blocks_traffic_on_denial_and_detects_missing_guard(tmp_pat
     ):
         environment.update(HUSHH_DOCUMENT_MANUAL_ROLLBACK_GUARD=flag, GCP_PROJECT_ID=project)
         assert execute(script, region).returncode != 0
-        assert not mutation.exists() and not guard_args.exists()
+        assert not mutation.exists() and not gcloud_calls.exists() and not guard_args.exists()
     environment.update(HUSHH_DOCUMENT_MANUAL_ROLLBACK_GUARD="true", GCP_PROJECT_ID="hushh-pda")
     source = script.read_text()
     broken = tmp_path / "unguarded-rollback.sh"
     broken.write_text(
         source[: source.index("manual_reader_guard=")] + source[source.index("cmd=(") :]
     )
+
+    # Even without the reader guard, the pre-traffic posture check blocks stage_dark revisions.
+    environment["MOCK_REVISION_JSON"] = stage_dark_revision
+    blocked = execute(broken)
+    assert blocked.returncode != 0
+    assert "HUSHH_TRAFFIC_POSTURE=stage_dark" in blocked.stderr
+    assert not mutation.exists()
+    blocked_calls = gcloud_calls.read_text().splitlines()
+    assert len(blocked_calls) == 2
+    assert blocked_calls[0].startswith("run services describe hushh-webapp ")
+    assert blocked_calls[1].startswith("run revisions describe hushh-webapp-target ")
+    gcloud_calls.unlink()
+
+    environment["MOCK_REVISION_JSON"] = live_revision
     with pytest.raises(AssertionError):
         assert_denied(broken)
+    calls = gcloud_calls.read_text().splitlines()
+    assert len(calls) == 3
+    assert calls[0].startswith("run services describe hushh-webapp ")
+    assert calls[1].startswith("run revisions describe hushh-webapp-target ")
+    assert calls[2].startswith("run services update-traffic hushh-webapp ")
     assert mutation.read_text().splitlines()[:4] == [
         "run",
         "services",

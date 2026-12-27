@@ -50,7 +50,9 @@ def test_uat_runtime_capacity_is_bounded_and_revision_safe() -> None:
     assert '"--min-instances=0"' in frontend_build
     assert "_CLOUD_RUN_MEMORY=1Gi" in workflow
     assert "_CLOUD_RUN_TIMEOUT_SECONDS=300" in workflow
-    assert "_CLOUD_RUN_CONCURRENCY=10" in workflow
+    # Align UAT web concurrency with Production (1 vCPU / 1Gi, zero Postgres connections)
+    # to prevent idle container churn without touching backend SSE headroom.
+    assert "_CLOUD_RUN_CONCURRENCY=25" in workflow
     assert "_CLOUD_RUN_MIN_INSTANCES=2" in workflow
     assert "_CLOUD_RUN_MAX_INSTANCES=10" in workflow
 

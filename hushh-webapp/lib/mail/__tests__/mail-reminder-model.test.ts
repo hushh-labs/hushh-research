@@ -281,17 +281,16 @@ describe("reminders", () => {
     expect(reminderRows([s1, old, s2], [], box, NOW).map((row) => [row.key, row.remindAt])).toEqual([["rem_b", null], ["rem_a", null]]);
   });
 
-  it("orders by when the owner is reminded, not by the date of the event", () => {
-    const earlyEventLateReminder = suggestion("rem_x", "2026-12-09", { remindOn: "2026-12-08" });
-    const lateEventEarlyReminder = suggestion("rem_y", "2026-12-20", { remindOn: "2026-12-07" });
-    const rows = reminderRows([earlyEventLateReminder, lateEventEarlyReminder], [], box, NOW);
-    expect(rows.map((row) => row.key)).toEqual(["rem_y", "rem_x"]);
-    // The tile is the reminder's day; the event's own date stays on the row.
-    expect(rows[0]!.effectiveAt.getDate()).toBe(7);
-    expect(rows[0]!.date).toBe("2026-12-20");
-    // A time the owner chose wins over the one that was suggested.
-    const set = task({ subject: "reminder", item: "rem_x", state: "set", stamp: "2026-12-09" }, remindAt(new Date(2026, 11, 6, 9, 0)));
-    expect(reminderRows([earlyEventLateReminder, lateEventEarlyReminder], [set], box, NOW).map((row) => row.key)).toEqual(["rem_x", "rem_y"]);
+  it("orders by the date each row shows, and by the reminder within one day", () => {
+    const [ninth, twentieth, also] = [
+      suggestion("rem_x", "2026-12-09", { remindOn: "2026-12-08" }),
+      suggestion("rem_y", "2026-12-20", { remindOn: "2026-12-07" }),
+      suggestion("rem_z", "2026-12-20", { remindOn: "2026-12-06" }),
+    ];
+    const keys = (tasks: Parameters<typeof reminderRows>[1]) => reminderRows([twentieth, also, ninth], tasks, box, NOW).map((row) => row.key);
+    expect(keys([])).toEqual(["rem_x", "rem_z", "rem_y"]);
+    // A time the owner chose changes when it rings, not where its date is listed.
+    expect(keys([task({ subject: "reminder", item: "rem_y", state: "set", stamp: "2026-12-20" }, remindAt(new Date(2026, 11, 5, 9)))])).toEqual(["rem_x", "rem_y", "rem_z"]);
   });
 
   it("shows when the owner asked to be reminded, and that it fired", () => {

@@ -89,7 +89,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
       <AppPageHeaderRegion>
         <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
       </AppPageHeaderRegion>
-      <AppPageContentRegion className="space-y-4 pb-6">{children}</AppPageContentRegion>
+      <AppPageContentRegion className="space-y-4 pb-32">{children}</AppPageContentRegion>
     </AppPageShell>
   );
 }
@@ -435,7 +435,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   });
 
   const newLabel = "New goal";
-  const editLabel = "Rename";
+  const editLabel = "Edit goal";
 
   function openEditor(goal: Goal | null) {
     setError(null);
@@ -597,13 +597,25 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   }
 
   function changeStep(task: TodoItem, title?: string) {
+    const nextStatus = task.status === "done" ? "pending" : "done";
+    const expectedTitle = title?.trim();
     return write(async isCurrent => {
       const result = title === undefined
-        ? await TodoListPkmService.setStatus({ ...credentials, task, status: task.status === "done" ? "pending" : "done",
+        ? await TodoListPkmService.setStatus({ ...credentials, task, status: nextStatus,
             expectedRevision: task.revision, isCurrent })
         : await TodoListPkmService.update({ ...credentials, taskId: task.id, update: { title }, expectedRevision: task.revision, isCurrent });
       return result.success;
-    }, () => undefined);
+    }, refreshed => {
+      const updated = refreshed.tasks.find(saved => saved.id === task.id);
+      const verified = title === undefined
+        ? updated?.status === nextStatus
+        : updated?.title === expectedTitle;
+      if (!verified) {
+        setError("Your step change could not be confirmed yet. Refresh before trying again.");
+        return false;
+      }
+      return true;
+    });
   }
 
   const selectedSteps = useMemo(() => selected?.status === "active"
@@ -746,6 +758,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                       : "bg-[color:var(--app-accent)]"
                   }
                 />
+                {selected.status === "active" ? (
+                  <p data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">
+                    Progress tracks completed steps. Use Entries below to log progress notes and milestones.
+                  </p>
+                ) : null}
               </div>
             </div>
             {selectedNextStep ? (

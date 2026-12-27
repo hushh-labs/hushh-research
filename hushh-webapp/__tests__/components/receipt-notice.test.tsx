@@ -182,7 +182,7 @@ describe("the card on Receipts", () => {
     expect(review).toHaveTextContent("Why you’re seeing this");
     const evidence = within(review).getAllByRole("listitem");
     expect(evidence[0]).toHaveTextContent("Payment · Netflix");
-    expect(evidence[1]).toHaveTextContent("Their email · Netflix · 10 Nov");
+    expect(evidence[1]).toHaveTextContent("Their email · Netflix · Nov 10");
     expect(evidence[1]).toHaveTextContent("“you haven't watched anything on this account in 60 days”");
     fireEvent.click(within(evidence[1]!).getByRole("button", { name: "View email" }));
     const source = await screen.findByTestId("notice-source-excerpt");

@@ -9,8 +9,15 @@ from pydantic import BaseModel
 
 from api.middleware import require_firebase_auth_read_only
 from api.middlewares.rate_limit import RateLimits, limiter
+from api.routes.one.pod_identity_auth import verify_pod_request
+from api.routes.one.pod_owner_feed import _resolve_owner
+from hushh_mcp.runtime_settings import personal_agent_enabled
+from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+from hushh_mcp.services.pod_hub_client import POD_IDENTITY_HEADER
+from hushh_mcp.services.pod_request_signing import SIGNATURE_HEADER
 from hushh_mcp.services.stripe_identity_verification import (
     IdentityVerificationError,
+    VerificationRefusal,
     identity_config,
     receive_webhook,
     start_verification,
@@ -22,10 +29,19 @@ _NO_STORE = {"Cache-Control": "private, no-store"}
 _MAX_EVENT_BYTES = 128_000
 
 
-class VerificationStatus(BaseModel):
+class PodVerificationStatus(BaseModel):
     status: Literal["not_started", "requires_input", "processing", "verified", "canceled"]
+    failure_code: str | None
+
+
+class VerificationStatus(PodVerificationStatus):
     errorCode: str | None
     verifiedAt: datetime | None
+    failure_category: str | None
+    user_summary: str | None
+    recovery_action: str | None
+    retryable: bool
+    can_resume_existing_session: bool
 
 
 class VerificationSession(BaseModel):
@@ -36,14 +52,39 @@ def _failure(exc: IdentityVerificationError) -> HTTPException:
     return HTTPException(exc.status_code, {"code": exc.code}, headers=_NO_STORE)
 
 
-@router.get("/status", response_model=VerificationStatus)
+async def _pod_status(request: Request, authorization: str | None) -> PodVerificationStatus:
+    """Bind both sides of the read to the same signed, serving private placement."""
+    refused = HTTPException(403, detail={"code": "identity_pod_refused"}, headers=_NO_STORE)
+    if not personal_agent_enabled():
+        raise refused
+    registry = PersonalAgentRegistryRepo()
+    principal = await verify_pod_request(
+        request, authorization, owner_bound=True, registry=registry
+    )
+    if principal is None or not principal.signed or principal.standby:
+        raise refused
+    binding = await _resolve_owner(principal, registry)
+    result = await verification_status(binding[0], await identity_config())
+    if await _resolve_owner(principal, registry) != binding:
+        raise refused
+    # No profile identifiers, hosted URLs, free text or account timestamps in Chat.
+    return PodVerificationStatus(status=result["status"], failure_code=result["failure_code"])
+
+
+@router.get("/status", response_model=VerificationStatus | PodVerificationStatus)
 @limiter.limit(RateLimits.IDENTITY_VERIFICATION_STATUS)
 async def owner_status(
-    request: Request, response: Response, uid: str = Depends(require_firebase_auth_read_only)
+    request: Request, response: Response, authorization: str | None = Header(default=None)
 ):
     response.headers.update(_NO_STORE)
     try:
-        return await verification_status(uid, await identity_config())
+        # A refused Pod request can never fall back to the Firebase projection.
+        if SIGNATURE_HEADER in request.headers or POD_IDENTITY_HEADER in request.headers:
+            return await _pod_status(request, authorization)
+        uid = await require_firebase_auth_read_only(authorization)
+        return VerificationStatus.model_validate(
+            await verification_status(uid, await identity_config())
+        )
     except IdentityVerificationError as exc:
         raise _failure(exc) from None
     except (asyncpg.PostgresError, TimeoutError):
@@ -62,8 +103,8 @@ async def begin_session(
         raise _failure(exc) from None
     except (asyncpg.PostgresError, TimeoutError):
         raise _failure(IdentityVerificationError("identity_unavailable", 503)) from None
-    if url is None:
-        raise _failure(IdentityVerificationError("identity_already_submitted", 409))
+    if isinstance(url, VerificationRefusal):
+        raise _failure(IdentityVerificationError(url.value, 409))
     return VerificationSession(url=url)
 
 

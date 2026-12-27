@@ -691,7 +691,7 @@ for (const width of [360, 390, 768, 1280]) {
       await openWhy(page, cards.first());
       const why = page.getByTestId("brief-why");
       await expect(why.getByRole("term")).toHaveText(["What to do", "Due", "Important", "Mailbox"]);
-      await expect(why.getByText(/^Prof\. Sen · .* · 7:57 AM$/)).toBeVisible();
+      await expect(why.getByText(/^Prof\. Sen · .*, 7:57 AM$/)).toBeVisible();
       const edges = await why.getByRole("definition").evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().left)));
       expect(new Set(edges).size, "every answer starts on one edge").toBe(1);
       await page.waitForTimeout(400);

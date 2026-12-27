@@ -324,7 +324,7 @@ def _spoken(coverage: dict[str, Any]) -> list[str]:
                 if isinstance(found, int):
                     line += f" {found} {names[category][0 if found == 1 else 1]} found."
         if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
-            line += " More mail may be outside this page."
+            line += " There may be more."
         if coverage.get("content_shortened"):
             line += " Some message text was shortened."
         if coverage.get("analysis_unassessable"):

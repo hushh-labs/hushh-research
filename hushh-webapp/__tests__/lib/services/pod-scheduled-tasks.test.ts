@@ -271,6 +271,14 @@ it("sends the owner's approval of a held schedule once and keeps only the displa
     schedule_id: SCHEDULE, revision: 3, operation: "approve_again", confirmed: true,
   });
 
+  for (const [sent, shown] of [[" Gemini Helium ", "Gemini Helium"], ["x".repeat(129), undefined], [7, undefined]] as const) {
+    api.pod.mockResolvedValueOnce(status({ ...held, approval_model: sent }));
+    expect((await client.status()).tasks[0]!.approval_model).toBe(shown);
+  }
+  // The name matters only while the owner is being asked.
+  api.pod.mockResolvedValueOnce(status({ ...held, approval_needed: undefined, approval_model: "Gemini Helium" }));
+  expect((await client.status()).tasks[0]).not.toHaveProperty("approval_model");
+
   api.pod.mockResolvedValueOnce(status({ ...held, approval_needed: "yes" }));
   await expect(client.status()).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
 });
