@@ -67,6 +67,7 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - A filter is a real search in Gmail, built and checked on the server from named
   values. Time and attachment stay in the address. A name typed into **To** or **From**
   does not. An empty list says which filters are on, and one press clears them.
+  **Has attachment** lists exactly the rows with a paperclip.
 - Each place keeps its page, scroll and filters. Opening a place, a list or a filter
   changes nothing in Gmail. Back leaves the email, the search, then the place for the
   Overview, and then Mail.
