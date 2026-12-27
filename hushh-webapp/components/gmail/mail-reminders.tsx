@@ -8,7 +8,7 @@ import { Bell, CalendarClock, CalendarPlus, Plus, X } from "@/components/icons";
 import { mailDay } from "@/lib/mail/mail-time";
 import { localDay, localInstant, suggestedReminderTime, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import briefStyles from "./mail-brief.module.css";
-import { BriefDialog, WhenChoices, remindChoices, whenLabel, type WhenOption } from "./mail-brief-menu";
+import { BriefDialog, WhenChoices, remindChoices, whenLabel, ZoneNote, type WhenOption } from "./mail-brief-menu";
 import menuStyles from "./mail-brief-menu.module.css";
 import styles from "./mail-reminders.module.css";
 import { MailOriginTag } from "./mail-origin-tag";
@@ -143,6 +143,7 @@ function AddForm({ now, busy, error, onSave }: { now: Date; busy: boolean; error
       <input id={ids.day} type="date" className={menuStyles.field} value={day} min={today} required onChange={(event) => setDay(event.target.value)} data-testid="add-reminder-date" />
       <label htmlFor={ids.time} className={menuStyles.fieldLabel}>Time</label>
       <input id={ids.time} type="time" className={menuStyles.field} value={time} onChange={(event) => setTime(event.target.value)} data-testid="add-reminder-time" />
+      <ZoneNote when={when ?? now} />
       {past ? <p className={styles.problem} role="alert">Choose a time that has not passed.</p> : null}
       {error ? <p className={styles.problem} role="alert">{error}</p> : null}
       <div className={menuStyles.actions}>
