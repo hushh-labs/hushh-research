@@ -1290,6 +1290,32 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
   });
 
+  it("runs both changes one message asked for, then puts one back with a tap", async () => {
+    const change = { autoExecute: true, eventId: "e1", proposalId: "gcal_gym", title: "Gym", action: "cancel" };
+    const move = { ...change, eventId: "e2", proposalId: "gcal_lunch", title: "Lunch", action: "reschedule",
+      attendeesAdded: [], attendeesRemoved: [], locationCleared: false, descriptionCleared: false };
+    const { execute } = await open(event({ ...move, also: [{ ...solo, ...change }, { ...solo, ...move }] }));
+    execute.mockImplementation(async ({ proposalId }) => ({ event: { title: "x" },
+      action: proposalId === "gcal_gym" ? "cancel" : "reschedule",
+      ...(proposalId === "gcal_gym" ? { undo: { proposal_id: "gcal_back", action: "create", expires_at: "2099-01-01T00:00:00Z", tells_guests: false } } : {}),
+    }) as never);
+    expect(await screen.findByText("Cancelled Gym.")).toBeVisible();
+    await waitFor(() => expect(execute.mock.calls.map(([call]) => call.proposalId)).toEqual(["gcal_gym", "gcal_lunch"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Book again: Gym" }));
+    expect(await screen.findByText("Booked Gym again.")).toBeVisible();
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ proposalId: "gcal_back", reviewContract: 1 }));
+    expect(screen.queryByText("Cancelled Gym.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Book again: Gym" })).toBeNull();
+  });
+
+  it("keeps the card for the change with guests while the other one runs", async () => {
+    const mine = { ...solo, autoExecute: true, eventId: "e1", proposalId: "gcal_gym", title: "Gym", action: "cancel" };
+    const { execute } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"], also: [mine] }));
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(execute.mock.calls[0]![0].proposalId).toBe("gcal_gym");
+    expect(await screen.findByRole("button", { name: "Add to Calendar" })).toBeVisible();
+  });
+
   it.each([
     ["emails a guest", { autoExecute: true, sendUpdates: true, attendees: ["guest@example.com"] }],
     ["was not cleared by the server", {}],

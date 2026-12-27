@@ -1,4 +1,5 @@
 import { calendarProposalReviewError } from "@/lib/agent/calendar-proposal-review";
+import { readCalendarUndo } from "@/lib/agent/calendar-undo";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import type { CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import type {
@@ -30,6 +31,12 @@ const WRITE_FAILURE_BY_REASON: Readonly<Record<string, string>> = {
   calendar_event_exists: "This meeting is already in your Calendar.",
   calendar_invalid_request: "Google Calendar didn’t accept these meeting details. Ask One to prepare the meeting again.",
   calendar_mutation_unconfirmed: "Google Calendar didn’t confirm the change. Check Calendar before trying again.",
+};
+
+export const CALENDAR_PENDING_TEXT: Readonly<Record<string, string>> = {
+  create: "Scheduling…",
+  reschedule: "Updating…",
+  cancel: "Cancelling…",
 };
 
 /**
@@ -114,7 +121,7 @@ export async function runCalendarDirective(
   const replyDetail = linkedReply ? gmailReplyDetail(result.gmail_reply?.status) : "";
   const bookingDetail =
     result.action === "cancel"
-      ? "The event was cancelled."
+      ? payload.title ? `Cancelled ${String(payload.title)}.` : "The event was cancelled."
       : result.action === "create"
         ? result.event.conference_status === "failure"
           ? `Scheduled ${eventTitle}, but Google Meet could not be added. Check Calendar permissions before trying again.`
@@ -123,7 +130,13 @@ export async function runCalendarDirective(
             : `Scheduled ${eventTitle}. Google Meet is being added to the Calendar invite.`
         : payload.metadataOnly === true ? `Updated ${eventTitle}.` : `Rescheduled ${eventTitle}.`;
 
+  const calendarUndo = readCalendarUndo(result.undo, {
+    accountId: String(payload.accountId),
+    title: String(payload.title || result.event.title || "the event"),
+  });
+
   return {
+    ...(calendarUndo ? { calendarUndo } : {}),
     delegate_agent_id: "agent_calendar",
     kind: "action",
     id: proposalId,

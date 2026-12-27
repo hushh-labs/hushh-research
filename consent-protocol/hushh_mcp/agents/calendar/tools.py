@@ -47,6 +47,7 @@ from hushh_mcp.agents.calendar.open_times import (
     shown_attendees,
     spoken_time,
 )
+from hushh_mcp.agents.calendar.owner_change_check import runs_without_a_card
 from hushh_mcp.agents.calendar.read_offer import (
     STATE_CALENDAR_OFFER,
     STATE_EVENT_ATTENDEES,
@@ -62,7 +63,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     current_calendar_read_offer,
     make_calendar_read_offer,
 )
-from hushh_mcp.one_adk.approval_policy import personal_event_runs_when_asked, runs_note
+from hushh_mcp.one_adk.approval_policy import runs_note
 from hushh_mcp.services.calendar_opening_selection import SpacedSearch, instant
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
@@ -3342,6 +3343,7 @@ async def _propose(
             user_id=user_id,
             action=action,
             payload=payload,
+            offer_undo=True,
             **({"agent_initiated": True} if action in {"reschedule", "cancel"} else {}),
             **({"expected_binding": source_binding} if source_binding else {}),
             **({"contact_selection": contact_selection} if contact_selection is not None else {}),
@@ -3505,18 +3507,25 @@ async def _propose(
     # owner confirms. A link does not exist yet, so the directive deliberately
     # communicates the reviewed outcome rather than inventing one.
     google_meet = action == "create" or bool(plan.get("add_meet_link"))
-    # A new event with nobody else on it emails no one, whatever the update setting says.
-    personal = (
-        action == "create" and not event_fields["attendees"] and not isinstance(reply_preview, dict)
-    )
+    # An event with nobody else on it emails no one, whatever the update setting says.
+    personal = _only_the_owner(action, plan, event_fields) and not isinstance(reply_preview, dict)
     move_note = _opening_move_note(payload.get("opening_selection"))
     # An overlap or a moved time is something the owner has not seen yet, so it still asks.
     runs_now = (
         personal
         and not conflicts
         and not move_note
-        and personal_event_runs_when_asked(tool_context)
+        and proposal.get("undoable") is True
+        and await runs_without_a_card(
+            tool_context,
+            action,
+            _change_to_check(action, plan, event_fields, zone=display_zone),
+            now=datetime.now(ZoneInfo(display_zone)).isoformat(timespec="minutes"),
+            zone=display_zone,
+        )
     )
+    if scope_receipt(tool_context) != proof:
+        return scope_refusal(action, tool_context)
     directive = {
         "kind": "action",
         "delegateAgentId": "agent_calendar",
@@ -3572,7 +3581,8 @@ async def _propose(
                 if local_display.get("local_end_at")
                 else {}
             ),
-            "attendees": event_fields["attendees"],
+            # Google may list the owner on their own event. The app counts anyone listed as a guest.
+            "attendees": [] if personal else event_fields["attendees"],
             "location": event_fields["location"],
             "description": event_fields["description"],
             "locationCleared": action == "reschedule" and plan.get("location") == "",
@@ -3633,6 +3643,7 @@ async def _propose(
     }
     if move_note:
         directive["payload"]["moveNote"] = move_note
+    runs_now = _keep_every_change(tool_context, directive["payload"], runs_now=runs_now)
     from hushh_mcp.one_adk.scheduled_action_approval import (
         is_scheduled_action_surface,
         park_scheduled_pod_action,
@@ -4045,6 +4056,94 @@ def _proposal_summary(
 
 def _attendees(count: int) -> str:
     return f"{count} attendee" if count == 1 else f"{count} attendees"
+
+
+def _keep_every_change(
+    tool_context: ToolContext, payload: dict[str, Any], *, runs_now: bool
+) -> bool:
+    """Carry every change of this message that needs no card, whichever call finishes last.
+
+    One message can ask for several ("cancel gym, move lunch to 2"), and only one Calendar
+    review reaches the app. All its calls share this list, so none is dropped. Too many at
+    once get a card, so the reply never promises a change the app will not receive.
+    """
+    turn = getattr(tool_context, "invocation_id", None)
+    shared = tool_context.state.get(_STATE_CHANGES_NOW)
+    if not isinstance(shared, dict) or not turn or shared.get("turn") != turn:
+        shared = {"turn": turn, "changes": []}
+        tool_context.state[_STATE_CHANGES_NOW] = shared
+    changes = shared["changes"]
+
+    def same(other: dict[str, Any]) -> bool:
+        if payload.get("eventId") or other.get("eventId"):
+            return payload.get("eventId") == other.get("eventId")
+        return all(payload.get(key) == other.get(key) for key in ("title", "startAt", "endAt"))
+
+    # A second try at the same change takes the place of the first.
+    changes[:] = [one for one in changes if not same(one)]
+    if runs_now:
+        waiting = json.dumps([*changes, payload], default=str)
+        if len(changes) >= _MAX_CHANGES_NOW or len(waiting.encode()) > _MAX_CHANGES_NOW_BYTES:
+            payload.pop("autoExecute", None)
+            runs_now = False
+        else:
+            changes.append(dict(payload))
+    payload["also"] = changes
+    return runs_now
+
+
+def _only_the_owner(action: str, plan: dict[str, Any], event_fields: dict[str, Any]) -> bool:
+    """Whether this change can reach nobody but the owner."""
+    if action == "create":
+        return not event_fields["attendees"]
+    current = plan.get("current_event")
+    current = current if isinstance(current, dict) else {}
+    others = [
+        item
+        for item in current.get("attendees") or []
+        if not (isinstance(item, dict) and item.get("self") is True)
+    ]
+    return (
+        current.get("is_organizer") is True
+        and not others
+        and not event_fields.get("attendeesAdded")
+        and not current.get("attendees_omitted")
+        and plan.get("calendar_id", "primary") == "primary"
+    )
+
+
+def _change_to_check(
+    action: str, plan: dict[str, Any], event_fields: dict[str, Any], *, zone: str
+) -> dict[str, Any]:
+    """This one change in the owner's own clock, for the check against the owner's words."""
+
+    def local(value: object) -> str | None:
+        text = _flat_iso(value)
+        if not text or "T" not in text:
+            return text
+        return (
+            datetime.fromisoformat(text.replace("Z", "+00:00"))
+            .astimezone(ZoneInfo(zone))
+            .strftime("%A %Y-%m-%d %H:%M")
+        )
+
+    def facts(source: dict[str, Any], start: str, end: str) -> dict[str, Any]:
+        return {
+            "title": str(source.get("title") or "")[:200],
+            "starts": local(source.get(start)),
+            "ends": local(source.get(end)),
+            "location": str(source.get("location") or "")[:200] or None,
+            "description": str(source.get("description") or "")[:400] or None,
+        }
+
+    current = plan.get("current_event")
+    before = facts(current, "start", "end") if isinstance(current, dict) else None
+    after = None if action == "cancel" else facts(event_fields, "startAt", "endAt")
+    if after is not None and plan.get("weekly_recurrence"):
+        after["repeats_weekly_times"] = plan["weekly_recurrence"]["count"]
+    if after is not None and plan.get("reminders"):
+        after["reminders"] = plan["reminders"]
+    return {"action": action, "event_before": before, "event_after": after}
 
 
 def _current_attendee_emails(plan: dict[str, Any]) -> list[str]:
@@ -4703,6 +4802,10 @@ async def calendar_invitations(
     )
 
 
+# Changes of this message that run without a card, so the app gets all of them.
+_STATE_CHANGES_NOW = "temp:hussh:calendar_changes_now"
+_MAX_CHANGES_NOW = 5
+_MAX_CHANGES_NOW_BYTES = 16_000
 _REPLIES = ("accepted", "declined", "tentative")
 _STATE_REPLIES_CARD = "temp:hussh:calendar_replies_card"
 

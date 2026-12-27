@@ -20,6 +20,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     MESSAGE_READ_TOOLS,
     OUTSIDE_TEXT_TOOLS,
     READ_TOOLS,
+    STATE_CALENDAR_ONLY_READS,
     STATE_CHAINED_READ_COUNT,
     STATE_DRIVE_READ_OUTCOME,
     STATE_EXECUTION_SURFACE,
@@ -80,6 +81,7 @@ _EPHEMERAL = frozenset(
         STATE_EXTERNAL_READ_CONTINUATION,
         STATE_OUTSIDE_TEXT,
         STATE_OWNER_AVAILABILITY_ONLY,
+        STATE_CALENDAR_ONLY_READS,
         STATE_PROBE_UNTRUSTED,
         STATE_CHAINED_READ_COUNT,
         STATE_CONTACT_CALENDAR_READ,
@@ -101,6 +103,8 @@ _EPHEMERAL = frozenset(
         "temp:hussh:drive_search_selection",
         "temp:hussh:mcp_approval",
         "temp:hussh:calendar_request_scope",
+        "temp:hussh:calendar_replies_card",
+        "temp:hussh:calendar_changes_now",
         "temp:hussh:turn_started_at",
         # Agent Chat stores source text behind an in-process request secret.
         # Remove both handles before encrypting a conversation snapshot so a

@@ -95,7 +95,7 @@ import {
   type ConfirmedAnswer,
   type PendingApproval,
   TYPED_APPROVAL_WINDOW_MS,
-  calendarRunsWhenAsked,
+  calendarChangesToRun,
   tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
 import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
@@ -629,7 +629,9 @@ import {
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
-import { calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { CALENDAR_PENDING_TEXT, calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { runCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
+import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -10289,8 +10291,8 @@ export function AgentChatWorkspace({
     const afterReply: AgentChatToolEvent[] = [];
     /** Requests in this turn that "Always allow" covers, by call. */
     const standingKinds = new Map<string, AlwaysAllowCategory>();
-    /** A Calendar event with no guests, created once the reply settles. */
-    let askedCalendarEvent: (SpecialistDirectiveEvent & { sourceAssistantMessageId: string }) | null = null;
+    /** Calendar changes that affect only the owner, by proposal, made once the reply settles. */
+    const askedCalendarChanges = new Map<string, SpecialistDirectiveEvent & { sourceAssistantMessageId: string }>();
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
@@ -11691,13 +11693,13 @@ export function AgentChatWorkspace({
     // no question, each with its own receipt, then at most one navigation or chat change.
     const runAfterReplyActions = async () => {
       const queued = afterReply.splice(0);
-      const calendarEvent = askedCalendarEvent;
-      askedCalendarEvent = null;
+      const calendarChanges = [...askedCalendarChanges.values()];
+      askedCalendarChanges.clear();
       if (turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
-      if (calendarEvent) {
+      for (const change of calendarChanges) {
         const vaultToken = getVaultOwnerToken();
-        if (vaultToken) enqueueCalendarDirective(calendarEvent, vaultToken, userId, { asked: true });
-        else setPendingSpecialistDirective(calendarEvent);
+        if (vaultToken) enqueueCalendarDirective(change, vaultToken, userId, { asked: true });
+        else setPendingSpecialistDirective(change);
       }
       const asked = queued.filter((event) => event.autoRun === true || standingKinds.has(event.callId));
       for (const event of asked) {
@@ -13220,12 +13222,18 @@ export function AgentChatWorkspace({
                 });
               }
             }
-            if (calendarDirective && !calendarSlot && calendarRunsWhenAsked(calendarDirective.directive.payload, userId) &&
-                !calendarProposalReviewError(calendarDirective.directive.payload)) {
-              askedCalendarEvent = { ...calendarDirective, sourceAssistantMessageId: assistantMessageId };
+            // One message can ask for several changes, and only its last Calendar result arrives here.
+            const changesNow = calendarDirective && !calendarSlot
+              ? calendarChangesToRun(calendarDirective.directive.payload, userId) : [];
+            // The newest result lists every one that still stands, so it replaces the list.
+            if (calendarDirective) askedCalendarChanges.clear();
+            for (const payload of changesNow) {
+              askedCalendarChanges.set(String(payload.proposalId), { ...calendarDirective!,
+                directive: { ...calendarDirective!.directive, payload }, sourceAssistantMessageId: assistantMessageId });
+            }
+            if (calendarDirective && changesNow.some(payload => payload.proposalId === calendarDirective.directive.payload.proposalId)) {
               setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
             } else if (calendarDirective) {
-              askedCalendarEvent = null;
               setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
               if (calendarDirective.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
             }
@@ -15128,7 +15136,8 @@ export function AgentChatWorkspace({
       status: "streaming",
       renderAsPlainAssistantMessage: true,
     });
-    setPendingSpecialistDirective(null);
+    // A change that needed no card must not take away another change's card.
+    if (!options.asked) setPendingSpecialistDirective(null);
     setSpecialistBusy(true);
 
     enqueueWorkspaceOperation({
@@ -15143,6 +15152,7 @@ export function AgentChatWorkspace({
             status: "done",
             actionReceipt: "completed" as const,
             actionArea: directiveArea(directive.delegateAgentId),
+            ...(result.calendarUndo ? { calendarUndo: result.calendarUndo } : {}),
           }));
         } catch (error) {
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
@@ -15173,7 +15183,7 @@ export function AgentChatWorkspace({
     return enqueueReviewedDirective(directive, {
       asked,
       scope: "calendar",
-      pendingText: "Scheduling…",
+      pendingText: CALENDAR_PENDING_TEXT[String(directive.directive.payload.action)] ?? "Updating Calendar…",
       doneText: "Calendar updated.",
       failedText: "The Calendar change could not be completed.",
       failureText: calendarFailureText,
@@ -15199,6 +15209,15 @@ export function AgentChatWorkspace({
         return result;
       },
     });
+  };
+
+  const undoCalendarChange = async (messageId: string, undo: CalendarUndo) => {
+    const chatEpoch = chatSessionRef.current.value;
+    const token = getVaultOwnerToken();
+    if (!token || !applicationOwnerId) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
+    const text = await runCalendarUndo(undo, token, applicationOwnerId);
+    if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+    updateMessage(messageId, message => ({ ...message, text, calendarUndo: undefined }));
   };
 
   const enqueueGmailMailboxDirective = (
@@ -20536,6 +20555,8 @@ export function AgentChatWorkspace({
                       }}
                     />
                     {message.autoAllowed ? <AutoAllowedNote ownerId={applicationOwnerId} category={message.autoAllowed} /> : null}
+                    {message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
+                      onUndo={undo => undoCalendarChange(message.id, undo)} /> : null}
                     </AskProposalMessageContext.Provider>
                     </A2uiFollowUpsRetiredContext.Provider>
                     </AgentPersonSelectionContext.Provider>
