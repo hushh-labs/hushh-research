@@ -99,14 +99,22 @@ def load_voice_gateway_skill_instructions() -> str:
     return ""
 
 
-@lru_cache(maxsize=1)
-def load_goal_planning_playbook() -> str:
-    """The typed Chat planning guide, for the load_tools path that skips the skill."""
+@lru_cache(maxsize=2)
+def _planning_reference(filename: str) -> str:
+    """Use the same L3 resources for load_tools as for load_skill_resource."""
     for skill in load_one_domain_skills():
         if skill.name == "goals-and-schedules":
-            text = skill.resources.get_reference("planning-in-chat.md")
+            text = skill.resources.get_reference(filename)
             return _sanitize_punctuation(text).strip() if isinstance(text, str) else ""
     return ""
+
+
+def load_goal_planning_playbook() -> str:
+    return _planning_reference("planning-in-chat.md")
+
+
+def load_schedule_review_playbook() -> str:
+    return _planning_reference("schedule-review.md")
 
 
 class OneSkillToolset(SkillToolset):
@@ -177,6 +185,7 @@ __all__ = [
     "SkillToolset",
     "is_one_skill_tool",
     "load_goal_planning_playbook",
+    "load_schedule_review_playbook",
     "load_one_domain_skills",
     "load_voice_gateway_skill_instructions",
 ]

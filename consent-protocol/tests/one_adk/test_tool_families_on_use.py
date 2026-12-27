@@ -500,3 +500,46 @@ def test_text_head_scopes_and_live_audio_head_keeps_its_connect_time_list() -> N
     assert scope_live_tools_before_model in live_head.before_model_callback
     assert scope_tools_on_use_before_model not in live_head.before_model_callback
     assert any(getattr(tool, "__name__", "") == LOAD_TOOLS_TOOL_NAME for tool in text_head.tools)
+
+
+@pytest.mark.asyncio
+async def test_schedule_review_guide_reaches_both_typed_discovery_paths() -> None:
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.pod_schedule_proposal import schedule_review_instruction
+    from hushh_mcp.one_adk.skill_toolset import OneSkillToolset
+
+    typed = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    line = schedule_review_instruction(typed.get)
+    assert 'load_skill_resource("goals-and-schedules", "references/schedule-review.md")' in line
+    args = {"skill_name": "goals-and-schedules", "file_path": "references/schedule-review.md"}
+    resources = await OneSkillToolset().get_tools()
+    loader = next(tool for tool in resources if tool.name == "load_skill_resource")
+    result = await loader.run_async(
+        args=args, tool_context=SimpleNamespace(state=dict(typed), invocation_id="schedule-guide")
+    )
+    guide = result["content"]
+    for rule in (
+        "get_current_time",
+        "ends_at",
+        "refer_to_last=True",
+        "Never infer permission to send",
+    ):
+        assert rule in guide and rule not in line
+    state = dict(typed)
+    scope_tools_on_use_before_model(
+        SimpleNamespace(state=state), _request("x", history=[_call("load_skill_resource", args)])
+    )
+    assert "planning_schedules" in state[STATE_ACTIVE_TOOL_FAMILIES]
+
+    def load(surface, *families):
+        return load_tools(list(families), SimpleNamespace(state=dict(surface)))
+
+    direct = load(typed, "planning_schedules")
+    assert direct["schedule_guide"] == guide.strip()
+    assert "planning_guide" not in direct
+    assert "schedule_guide" not in load(typed, "planning_goals")
+    both = load(typed, "planning_goals", "planning_schedules")
+    assert both["schedule_guide"] == guide.strip() and both["planning_guide"]
+    for other in ({STATE_EXECUTION_SURFACE: "voice"}, {}):
+        assert "schedule_guide" not in load(other, "planning_schedules")
+        assert schedule_review_instruction(other.get) == ""
