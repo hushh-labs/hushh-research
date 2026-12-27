@@ -27,6 +27,15 @@ class ScheduledFileOrganization:
             terms["model_binding"] = model.binding.model_dump()
         return terms
 
+    async def approval_model(self) -> str | None:
+        if self.sandbox_log is None:
+            return None
+        from hushh_mcp.services.pod_scheduled_model import approval_model_name
+
+        return await approval_model_name(
+            self.sandbox_log, pod_id=self.sandbox_pod_id, check=self.check
+        )
+
     async def renew(self, terms: dict) -> dict:
         """The same file, unchanged since it was approved, for the updated agent."""
         renewed = await self.prepare(

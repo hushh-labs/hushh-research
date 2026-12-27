@@ -411,10 +411,11 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
         assert surface["dataModel"]["surfaceKind"] == expected_kind
 
 
-def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 17
+def test_tier0_lean_core_budget_skills_and_parallel_a2ui_read_boundary() -> None:
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 18
+    assert "identity-verification" in EXPECTED_ONE_SKILL_NAMES
     skills = load_one_domain_skills()
-    assert len(skills) == 17
+    assert len(skills) == 18
     assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
