@@ -577,14 +577,39 @@ def _landed_pull_matches_run(repository, record, member, branch, read):
     return landed == 1
 
 
-def current_validations(state, read=api):
+HEAD_SHA_EMPTY_RETRY_DELAYS = (1, 2, 4)
+
+
+def _read_pr_validation_runs(prefix, head, owner, read, *, sleep=time.sleep):
+    """Retry transient empty head_sha index reads while failing closed."""
+    path = f"{prefix}/runs?head_sha={head}&event=pull_request&per_page=100"
+    for attempt in range(len(HEAD_SHA_EMPTY_RETRY_DELAYS) + 1):
+        runs = owner.validation_runs(read(path))
+        has_pr_validation = any(
+            run.path == owner.PR_VALIDATION_WORKFLOW_PATH
+            and run.event == "pull_request"
+            and run.head_sha == head
+            and (
+                run.name == owner.PR_VALIDATION_WORKFLOW_NAME
+                or run.name.startswith("PR #")
+            )
+            for run in runs
+        )
+        if has_pr_validation or attempt == len(HEAD_SHA_EMPTY_RETRY_DELAYS):
+            return runs
+        sleep(HEAD_SHA_EMPTY_RETRY_DELAYS[attempt])
+
+
+def current_validations(state, read=api, *, sleep=time.sleep):
     """Every included PR must retain its latest successful, complete attempt."""
     owner = _module("verify-queue-entry-reuses-pr-validation.py", "queue_attempt_owner")
     result = []
     for member in state["members"]:
         prefix = f"repos/{state['repository']}/actions"
-        payload = read(f"{prefix}/runs?head_sha={member['head']}&event=pull_request&per_page=100")
-        run = owner.latest_pr_validation_run(owner.validation_runs(payload), member["head"])
+        runs = _read_pr_validation_runs(
+            prefix, member["head"], owner, read, sleep=sleep
+        )
+        run = owner.latest_pr_validation_run(runs, member["head"])
         inventory = read(f"{prefix}/runs/{run.run_id}/attempts/{run.attempt}/jobs?per_page=100")
         jobs = inventory.get("jobs")
         require(isinstance(jobs, list) and inventory.get("total_count") == len(jobs)
@@ -619,9 +644,10 @@ def current_validations(state, read=api):
         require(record.get("run_attempt") == run.attempt
                 and record.get("status") == "completed" and record.get("conclusion") == "success",
                 "Validation attempt changed during queue inspection")
-        owner.require_unchanged_authority(run, owner.validation_runs(read(
-            f"{prefix}/runs?head_sha={member['head']}&event=pull_request&per_page=100"
-        )), member["head"])
+        refreshed = _read_pr_validation_runs(
+            prefix, member["head"], owner, read, sleep=sleep
+        )
+        owner.require_unchanged_authority(run, refreshed, member["head"])
         result.append({"number": member["number"], "head": member["head"],
                        "run": run.run_id, "attempt": run.attempt})
     return result
