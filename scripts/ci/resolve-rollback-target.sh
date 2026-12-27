@@ -60,8 +60,28 @@ case "$ENVIRONMENT:$LANE" in
   *) echo "Invalid rollback environment or service lane." >&2; exit 1 ;;
 esac
 
+VERIFY_SERVICE="${ROLLBACK_VERIFY_SERVICE:-}"
+VERIFY_REGION="${ROLLBACK_VERIFY_REGION:-}"
+VERIFY_PROJECT="${ROLLBACK_VERIFY_PROJECT:-}"
+# Retention may request name resolution only. Never silently downgrade a
+# requested posture check when the CLI or one of its coordinates is missing.
+if [[ -n "$VERIFY_SERVICE$VERIFY_REGION$VERIFY_PROJECT" ]]; then
+  [[ -n "$VERIFY_SERVICE" && -n "$VERIFY_REGION" && -n "$VERIFY_PROJECT" ]] &&
+    command -v gcloud >/dev/null 2>&1 || {
+      echo "Incomplete rollback verification context." >&2
+      exit 1
+    }
+fi
+
+verify_rollback_target_posture() {
+  bash "$(dirname "${BASH_SOURCE[0]}")/cloudrun-rollback.sh" --verify-posture "$1"
+}
+
 if [ -n "$EXPLICIT" ]; then
   validate_revision "$LANE" "$EXPLICIT"
+  if [[ -n "$VERIFY_SERVICE" ]]; then
+    verify_rollback_target_posture "$EXPLICIT"
+  fi
   printf '%s\n' "$EXPLICIT"
   exit 0
 fi
@@ -96,11 +116,7 @@ validate_revision "$LANE" "$REVISION"
 # cloudrun-rollback.sh a dead name and produces a gcloud error in the middle
 # of an incident, at the one moment nobody has attention to spare for it.
 # Check here instead, and say what IS still available.
-VERIFY_SERVICE="${ROLLBACK_VERIFY_SERVICE:-}"
-VERIFY_REGION="${ROLLBACK_VERIFY_REGION:-}"
-VERIFY_PROJECT="${ROLLBACK_VERIFY_PROJECT:-}"
-
-if [ -n "$VERIFY_SERVICE" ] && [ -n "$VERIFY_REGION" ] && command -v gcloud >/dev/null 2>&1; then
+if [[ -n "$VERIFY_SERVICE" ]]; then
   # --project explicitly rather than leaning on ambient `gcloud config` state:
   # the wrong project answers with an empty list, which this code reads as
   # "lookup failed, stay quiet" — a silent skip of the very check being added.
@@ -127,6 +143,7 @@ if [ -n "$VERIFY_SERVICE" ] && [ -n "$VERIFY_REGION" ] && command -v gcloud >/de
     } >&2
     exit 1
   fi
+  verify_rollback_target_posture "$REVISION"
 fi
 
 printf '%s\n' "$REVISION"

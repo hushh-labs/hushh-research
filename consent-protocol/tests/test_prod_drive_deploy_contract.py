@@ -504,7 +504,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
     git("add", ".")
     git("commit", "-qm", "Introduce production Drive support")
     feature_sha = git("rev-parse", "HEAD")
-    env = {**os.environ, "RUNNER_TEMP": str(runner)}
+    env = {**os.environ, "RUNNER_TEMP": str(runner), "TRAFFIC_POSTURE": "live"}
     subprocess.run(  # noqa: S603 - execute the repo-authored release steps in an isolated fixture
         ["bash", "-c", steps["Preserve current release tooling"]["run"]],
         cwd=repo,
