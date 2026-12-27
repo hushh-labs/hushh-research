@@ -69,6 +69,7 @@
 .question { display: grid; gap: 8px; }
 .question p, .note p, .note, .error { margin: 0; font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 .note { color: var(--app-secondary-label); }
+.note:empty { display: none; }
 .error { color: var(--app-destructive, #c62828); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--app-secondary-label); font-size: var(--one-type-label-size); }

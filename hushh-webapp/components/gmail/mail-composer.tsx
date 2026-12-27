@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExt
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { PersonAvatar } from "@/components/app-ui/person-avatar";
-import { ChevronDown, Sparkle, Trash2 } from "@/components/icons";
+import { ChevronDown, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/use-auth";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -622,8 +622,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const tools = asking || readOnly ? null : writing ? progress : (
     <>
       <button type="button" className={styles.tool} disabled={still || Boolean(refused)} onClick={() => (answering ? void write() : setAsking(true))}>
-        <Sparkle size={18} aria-hidden="true" />
-        <span>Write it for me</span>
+        Write it for me
       </button>
       {written ? <button type="button" className={styles.tool} disabled={still} onClick={undo}>Undo</button> : null}
     </>
@@ -865,7 +864,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       {written && !writing && !still ? (
         <MailSmartReplies suggestions={written.suggestions} body={words.body} generated={written.after.body} onChoose={(body) => change({ body })} />
       ) : null}
-      <p role="status" className="sr-only">{written && !writing ? "One wrote this message." : ""}</p>
+      {/* What the button above does, then what Undo does once it was used. */}
+      <p role="status" className={styles.note}>
+        {asking || writing || readOnly || refused ? "" : written ? `One wrote this message. Undo ${written.before.body.trim() ? "brings back your own words" : "takes it out again"}.`
+          : answering ? "One can read this conversation and write the message. You can change it before you send." : "One can write the message once you say what it is about. You can change it before you send."}
+      </p>
       {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill ? bodyField : firstField} />}
     </AdaptiveDetailSurface>

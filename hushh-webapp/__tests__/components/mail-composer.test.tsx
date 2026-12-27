@@ -510,6 +510,7 @@ describe("Write it for me", () => {
     await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall works."));
     expect(mail.draft).toHaveBeenCalledWith(work, source, "Reply to this message: Venue", expect.any(AbortSignal), expect.objectContaining({ direct: true, fresh: true, signer: "Sam Rivera" }));
     await waitFor(() => expect(field("Message")).not.toHaveAttribute("readonly"));
+    expect(screen.getByText("One wrote this message. Undo brings back your own words.")).toBeVisible();
     fireEvent.click(button("Undo"));
     expect(field("Message")).toHaveValue("my own words");
     expect(mail.sendReply).not.toHaveBeenCalled();
