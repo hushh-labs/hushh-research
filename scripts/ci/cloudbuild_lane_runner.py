@@ -430,15 +430,17 @@ class JobRunner:
         env.update(self.exported)
         env.update(step_env)
         env["PATH"] = ":".join([*self.path_prefix, env.get("PATH", RUNNER_PATH)])
-        # Leave one of the pool's four CPUs for Postgres and lease renewals.
-        # xdist reads this only for -n auto. Keep the manifest and timeouts intact.
+        # Leave headroom for Postgres and lease renewals while scaling cleanly
+        # across 4-vCPU and 16-vCPU workers. xdist reads this only for -n auto.
         if (
             self.job_env.get("CI_PROTOCOL_SHARD")
             and env.get("PROTOCOL_TEST_PARTITION") == "parallel"
-            and os.cpu_count() == 4
-            and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}
         ):
-            env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            cpus = os.cpu_count() or 0
+            if cpus == 4 and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}:
+                env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            elif cpus >= 16 and not env.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+                env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "12"
         return env
 
     def _prepend_path(self, path: Path) -> None:
@@ -510,14 +512,20 @@ class JobRunner:
         if "run" in step:
             return self._run_script(step, ctx, env, deadline)
         uses = str(step["uses"])
-        inputs = (
-            {
-                k: gha.render_value(v, ctx, status=self._status())
-                for k, v in (step.get("with") or {}).items()
+        action = uses.split("@")[0]
+        raw_with = step.get("with") or {}
+        if action in CACHE_ACTIONS:
+            # key/restore-keys use hashFiles(), which gha_workflow does not evaluate;
+            # render only path so immutable GCS restore can match hushh-webapp/.next/cache.
+            inputs = (
+                {"path": gha.render_value(raw_with["path"], ctx, status=self._status())}
+                if "path" in raw_with
+                else {}
+            )
+        else:
+            inputs = {
+                k: gha.render_value(v, ctx, status=self._status()) for k, v in raw_with.items()
             }
-            if uses.split("@")[0] not in CACHE_ACTIONS
-            else {}
-        )
         return self._use(uses, inputs, step, ctx, deadline)
 
     def _run_script(

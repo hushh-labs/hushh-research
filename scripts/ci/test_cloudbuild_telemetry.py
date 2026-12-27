@@ -56,7 +56,13 @@ class TelemetryTest(unittest.TestCase):
         self.assertIsNone(api.read_object(POLICY.logs_bucket, "results/abc.json"))
 
     def test_execution_only_and_same_duration_scenarios(self):
-        for machine, cpu, usd in (("e2-standard-4", 6, 0.018), ("n2d-standard-8", 12, 0.045372)):
+        for machine, cpu, usd in (
+            ("e2-standard-4", 6, 0.018),
+            ("n2d-standard-8", 12, 0.045372),
+            ("e2-standard-16", 24, 0.072),
+            ("e2-highcpu-16", 24, 0.048),
+            ("e2-highcpu-32", 48, 0.096),
+        ):
             row = telemetry.attempt(BUILD, "lane", "submit", machine, "us-central1")
             self.assertEqual(row["queue_provision_seconds"], 30.125)
             self.assertEqual(row["execution_seconds"], 90)
@@ -70,6 +76,9 @@ class TelemetryTest(unittest.TestCase):
                     "n2d-standard-8": 0.045372,
                     "n2d-standard-4": 0.022686,
                     "e2-standard-8": 0.036,
+                    "e2-standard-16": 0.072,
+                    "e2-highcpu-16": 0.048,
+                    "e2-highcpu-32": 0.096,
                 },
             )
 
@@ -160,7 +169,13 @@ class TelemetryTest(unittest.TestCase):
             for call in api.create.call_args_list:
                 self.assertIn("machine-n2d-standard-8", call.args[0]["tags"])
             output = json.loads(artifact.read_text())
+            self.assertEqual(output["mode"], "cloudbuild")
+            self.assertEqual(output["event"], "merge_group")
+            self.assertEqual(output["sha"], "sha")
+            self.assertEqual(output["base_sha"], "base")
+            self.assertIs(output["auth_health"], False)
             self.assertEqual(output["jobs"], {"job": "success"})
+            self.assertEqual(output["lanes"], {"job@1/3": "success"})
             self.assertNotIn("excluded", artifact.read_text())
             data = output["telemetry"]
             self.assertEqual(data["shard_count"], 1)
@@ -171,3 +186,32 @@ class TelemetryTest(unittest.TestCase):
             self.assertEqual(data["submitted_totals"]["estimated_usd"], 0.090744)
             self.assertTrue(summary.read_text().startswith("prior\n### Cloud Build lanes"))
             self.assertIn("2/4 | 0.09074", summary.read_text())
+
+    def test_cmd_run_writes_authoritative_verdict_artifact_even_if_advisory_telemetry_fails(self):
+        api = Mock()
+        api.pool_machine.return_value = "e2-standard-4"
+        api.list_builds.return_value = []
+        api.create.return_value = "b-ok"
+        api.get.return_value = {"id": "b-ok", "status": "SUCCESS"}
+        facts = cb.Facts("pull_request", "s" * 40, "b" * 40, "main", "42", "h" * 40, POLICY.repository, {})
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / "report.json"
+            env = {"CI_COMPUTE_TELEMETRY_FILE": str(artifact)}
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(cb, "load_policy", return_value=POLICY),
+                patch.object(cb, "tested_workflow", return_value={"jobs": {"job": {}}}),
+                patch.object(cb, "facts_from_github", return_value=facts),
+                patch.object(cb, "select_lanes", return_value=[cb.Lane("job", "1/3")]),
+                patch.object(cb, "CloudBuildApi", return_value=api),
+                patch.object(cb.telemetry, "report", side_effect=RuntimeError("gcs transient")),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(cb.cmd_run(Namespace(mode="cloudbuild")), 0)
+            output = json.loads(artifact.read_text())
+            self.assertEqual(output["mode"], "cloudbuild")
+            self.assertEqual(output["event"], "pull_request")
+            self.assertEqual(output["base_sha"], "b" * 40)
+            self.assertEqual(output["jobs"], {"job": "success"})
+            self.assertEqual(output["lanes"], {"job@1/3": "success"})
+            self.assertIsNone(output["telemetry"])

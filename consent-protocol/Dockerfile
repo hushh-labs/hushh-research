@@ -2,6 +2,17 @@
 # Multi-stage build for Python FastAPI backend
 # Optimized for Google Cloud Run
 
+# Stage 0: dependency inputs without this project's own version.
+# A release bump changes only that version, yet it used to change these files and
+# reinstall, recompress and re-upload the whole locked graph. Dependencies, hashes
+# and sources are untouched, so a real lock change still rebuilds.
+FROM python:3.13-slim AS dependency-inputs
+WORKDIR /inputs
+COPY pyproject.toml uv.lock ./
+RUN sed -i '/^name = "hushh-consent-protocol"$/{n;s/^version = ".*"$/version = "0.0.0"/;}' pyproject.toml uv.lock \
+    && grep -A1 -x 'name = "hushh-consent-protocol"' pyproject.toml | grep -qx 'version = "0.0.0"' \
+    && grep -A1 -x 'name = "hushh-consent-protocol"' uv.lock | grep -qx 'version = "0.0.0"'
+
 # Stage 1: Build dependencies
 FROM python:3.13-slim as builder
 
@@ -19,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip install uv
 
 # Install the locked graph with its explicit CPU-only Torch package source.
-COPY pyproject.toml uv.lock ./
+COPY --from=dependency-inputs /inputs/pyproject.toml /inputs/uv.lock ./
 RUN uv venv /opt/venv
 ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH
@@ -87,7 +98,7 @@ RUN python -c 'from pathlib import Path; from hushh_mcp.hushh_adk.manifest impor
 # artifact (hushh_mcp/data/action-catalog-vectors.npz), copied with the source.
 # No local model embeds them here or on any chat path (2026-12-18).
 
-RUN python -m compileall -q .
+RUN python -m compileall -q -j 0 .
 
 # Run as a non-root, least-privilege user (FedRAMP CM-6 / SC-2). The app writes
 # no bytecode at runtime (PYTHONDONTWRITEBYTECODE=1) and reads world-readable

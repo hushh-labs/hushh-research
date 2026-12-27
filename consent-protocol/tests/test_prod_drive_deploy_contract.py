@@ -504,7 +504,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
     git("add", ".")
     git("commit", "-qm", "Introduce production Drive support")
     feature_sha = git("rev-parse", "HEAD")
-    env = {**os.environ, "RUNNER_TEMP": str(runner)}
+    env = {**os.environ, "RUNNER_TEMP": str(runner), "TRAFFIC_POSTURE": "live"}
     subprocess.run(  # noqa: S603 - execute the repo-authored release steps in an isolated fixture
         ["bash", "-c", steps["Preserve current release tooling"]["run"]],
         cwd=repo,
@@ -560,6 +560,8 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
                 "tag-last-known-good.sh",
                 "resolve-cloud-run-deploy-revision.py",
                 "resolve-uat-verified-image.py",
+                "image_input_manifest.py",
+                "reuse-uat-pod-image.sh",
                 "verify-predecessor-acceptance.py",
                 "release_acceptance_provenance.py",
                 "resolve-deploy-scope.py",

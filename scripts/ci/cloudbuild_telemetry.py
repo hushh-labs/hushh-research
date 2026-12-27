@@ -16,12 +16,18 @@ RATES = {
     "n2d-standard-8": 0.030248,
     "n2d-standard-4": 0.015124,
     "e2-standard-8": 0.024,
+    "e2-standard-16": 0.048,
+    "e2-highcpu-16": 0.032,
+    "e2-highcpu-32": 0.064,
 }
 VCPUS = {
     "e2-standard-4": 4,
     "n2d-standard-8": 8,
     "n2d-standard-4": 4,
     "e2-standard-8": 8,
+    "e2-standard-16": 16,
+    "e2-highcpu-16": 16,
+    "e2-highcpu-32": 32,
     "E2_HIGHCPU_32": 32,
 }
 

@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: review-routing-${{ github.event.number }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   route:

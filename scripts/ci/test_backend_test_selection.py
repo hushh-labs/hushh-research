@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -135,13 +136,25 @@ class SelectEverythingTest(unittest.TestCase):
         everything = sum(1 for line in (ROOT / selection.MANIFEST).read_text().splitlines()
                          if line.strip() and not line.startswith("#"))
         for event, base, changed in (
-            ("merge_group", "dev", ["docs/a.md"]), ("workflow_dispatch", "dev", ["docs/a.md"]), ("", "dev", ["docs/a.md"]),
+            ("merge_group", "dev", ["docs/a.md"]),
+            ("merge_group", "uat", ["docs/a.md"]),
+            ("merge_group", "main", ["docs/a.md"]),
+            ("merge_group", "uat-isolated", ["docs/a.md"]),
+            ("merge_group", "integration/pr-train", ["docs/a.md"]),
+            ("merge_group", "dev", [f"{P}/hushh_mcp/services/one_location_circle_service.py"]),
+            ("workflow_dispatch", "dev", ["docs/a.md"]), ("", "dev", ["docs/a.md"]),
             ("pull_request", "uat", ["docs/a.md"]), ("pull_request", "main", ["docs/a.md"]),
             ("pull_request", "", ["docs/a.md"]), ("pull_request", "dev", None),
         ):
             result = selection.select(event, base, changed)
             self.assertEqual(result.mode, "all", (event, base, changed))
             self.assertEqual(len(result.parallel) + len(result.database), everything)
+            if event == "merge_group":
+                self.assertEqual(
+                    selection.lane_outputs(result, "true"),
+                    {"backend_tests": "all", "backend_test_files": "", "database": "true"},
+                    (event, base, changed),
+                )
 
     def test_unparseable_source_and_stale_manifest(self):
         for broken in ({f"{P}/hushh_mcp/one.py": "def ("}, {f"{P}/tests/test_far.py": None}):
@@ -159,6 +172,33 @@ class SelectEverythingTest(unittest.TestCase):
 
 
 class RepositoryTest(unittest.TestCase):
+    _snapshot: selection.Graph | None = None
+
+    def use_repository_snapshot(self):
+        """Opt in only for read-only queries against this checkout, never fixture builds."""
+        cls = type(self)
+        tracked_files, build = selection.tracked_files, selection.build
+        checkout = tracked_files(ROOT)
+
+        def inventory(root):
+            return checkout if root == ROOT else tracked_files(root)
+
+        def read_only_build(files, read, extra=()):
+            # Identity matters: even a temporary checkout with identical paths is separate.
+            if files is not checkout:
+                return build(files, read, extra)
+            # Deleted paths affect import resolution. Keep the ordinary build for them.
+            tracked = frozenset(files)
+            if not tracked.issuperset(extra):
+                return build(files, read, extra)
+            if cls._snapshot is None or cls._snapshot.files != tracked:
+                cls._snapshot = build(files, read)
+                cls.addClassCleanup(setattr, cls, "_snapshot", None)
+            return cls._snapshot
+
+        self.enterContext(patch.object(selection, "tracked_files", inventory))
+        self.enterContext(patch.object(selection, "build", read_only_build))
+
     def run_main(self, payload):
         with tempfile.TemporaryDirectory() as temp:
             changed = Path(temp, "changed.json")
@@ -170,6 +210,7 @@ class RepositoryTest(unittest.TestCase):
         return json.loads(out.getvalue())
 
     def test_real_module_selects_its_own_tests_in_manifest_order(self):
+        self.use_repository_snapshot()
         result = self.run_main(json.dumps(json.dumps([f"{P}/hushh_mcp/services/one_location_circle_service.py"])))
         self.assertEqual(result["mode"], "selected")
         self.assertIn("tests/services/test_location_circle_command_postgres.py", result["database"])
@@ -204,6 +245,7 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(self.run_main("")["mode"], "all")
 
     def test_manifest_additions_select_the_new_tests_and_any_other_edit_selects_all(self):
+        self.use_repository_snapshot()
         head = (ROOT / selection.MANIFEST).read_text(encoding="utf-8")
         entries = [x for x in head.splitlines() if x.strip() and not x.startswith("#")]
         base = "\n".join(x for x in head.splitlines() if x != entries[3])

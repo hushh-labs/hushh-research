@@ -76,7 +76,7 @@ class SpendTest(unittest.TestCase):
                 ]
             }
         )
-        self.assertEqual(result["estimated_usd"], 0.045372)
+        self.assertEqual(result["estimated_usd"], 0.079124)
         self.assertEqual(result["legacy_builds"], 1)
         self.assertEqual(result["uncertainty"], "legacy_max_rate")
 
@@ -117,13 +117,19 @@ class SpendTest(unittest.TestCase):
                 api.pool_config.return_value = config
                 api._build_page.return_value = {"builds": [dict(BUILD, tags=[])]}
                 report = spend.snapshot(api, POLICY, now=NOW)
-                self.assertEqual(report["estimated_usd"], 0.030248)
+                self.assertEqual(report["estimated_usd"], 0.064)
                 self.assertEqual(report["max_rate_builds"], 1)
                 self.assertEqual(report["uncertainty"], "legacy_max_rate")
 
     def test_overrides_and_tags_do_not_inherit_pool_pricing(self):
         api = Mock()
-        for machine, price in (("e2-standard-8", 0.024), ("OTHER", 0.030248)):
+        for machine, price in (
+            ("e2-standard-8", 0.024),
+            ("e2-standard-16", 0.048),
+            ("e2-highcpu-16", 0.032),
+            ("e2-highcpu-32", 0.064),
+            ("OTHER", 0.064),
+        ):
             options = dict(BUILD["options"], machineType=machine)
             api._build_page.return_value = {"builds": [dict(BUILD, options=options, tags=[])]}
             self.assertEqual(spend.snapshot(api, POLICY, now=NOW)["estimated_usd"], price)
@@ -151,19 +157,21 @@ class SpendTest(unittest.TestCase):
         outside = dict(row, startTime="2026-12-25T18:33:00Z", finishTime="2026-12-25T18:34:00Z")
         api._build_page.return_value = {"builds": [outside]}
         later = NOW.replace(hour=19)
-        self.assertEqual(spend.snapshot(api, policy, now=later)["estimated_usd"], 0.030248)
+        self.assertEqual(spend.snapshot(api, policy, now=later)["estimated_usd"], 0.064)
         api._build_page.return_value = {"builds": [row]}
         api.pool_config.return_value = ("e2-standard-8", BUILD["startTime"])
         self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.024)
+        api.pool_config.return_value = ("e2-standard-16", BUILD["startTime"])
+        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.048)
         api.pool_config.return_value = None
-        policy.raw["worker_pool_machine_type"] = "e2-standard-8"
-        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.030248)
+        policy.raw["worker_pool_machine_type"] = "e2-standard-16"
+        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.064)
 
     def test_actual_cap_with_pool_evidence(self):
         api = Mock()
         api.pool_config.return_value = ("e2-standard-4", BUILD["startTime"])
-        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=750)
-        for count in (49, 50, 51):
+        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=200)
+        for count in (13, 14, 15):
             rows = [
                 dict(BUILD, id=str(i), tags=[], finishTime="2026-12-25T08:50:00Z")
                 for i in range(count)
@@ -171,7 +179,7 @@ class SpendTest(unittest.TestCase):
             api._build_page.return_value = {"builds": rows}
             report = spend.snapshot(api, policy, now=NOW)
             self.assertEqual(report["estimated_usd"], count * 15)
-            expected = "daily_spend_cap_exceeded" if count >= 50 else None
+            expected = "daily_spend_cap_exceeded" if count >= 14 else None
             self.assertEqual(spend_fallback(report, policy), expected)
 
     def test_exact_cap_across_attempts(self):
@@ -195,7 +203,51 @@ class SpendTest(unittest.TestCase):
         ]
         self.assertEqual(estimate({"builds": rows})["estimated_usd"], 0)
 
-    def test_unknown_timing_machine_or_pool_invalidates_sum(self):
+    def test_default_pool_and_outside_pool_builds_price_conservatively_without_blocking(self):
+        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=200)
+        # Reproduces the live default-pool cache-seeder build shape (options.pool={})
+        # alongside normal mirror-pool builds so admission stays open under cap.
+        default_pool_untyped = {
+            "id": "seed-default",
+            "status": "WORKING",
+            "startTime": "2026-12-25T11:59:00Z",
+            "options": {"pool": {}},
+        }
+        default_pool_e2_highcpu_8 = {
+            "id": "ops-e2-highcpu-8",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:58:00Z",
+            "finishTime": "2026-12-25T11:59:00Z",
+            "options": {"machineType": "E2_HIGHCPU_8"},
+        }
+        default_pool_e2_highcpu_32 = {
+            "id": "ops-e2-highcpu-32",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:57:00Z",
+            "finishTime": "2026-12-25T11:58:00Z",
+            "options": {"pool": {}, "machineType": "E2_HIGHCPU_32"},
+        }
+        api = Mock()
+        api._build_page.return_value = {
+            "builds": [
+                BUILD,
+                default_pool_untyped,
+                default_pool_e2_highcpu_8,
+                default_pool_e2_highcpu_32,
+            ]
+        }
+        report = spend.snapshot(api, policy, now=NOW)
+        # 1m mirror e2-standard-4 (0.012) + 1m untyped default pool (0.064)
+        # + 1m E2_HIGHCPU_8 (0.016) + 1m E2_HIGHCPU_32 (0.064)
+        self.assertAlmostEqual(report["estimated_usd"], 0.156, places=6)
+        self.assertEqual(report["builds_examined"], 4)
+        self.assertEqual(report["outside_pool_builds"], 3)
+        self.assertEqual(report["max_rate_builds"], 1)
+        self.assertEqual(report["uncertainty"], "legacy_max_rate")
+        self.assertIsNone(spend_fallback(report, policy))
+        api.pool_config.assert_not_called()
+
+    def test_unknown_timing_machine_or_corrupt_options_invalidates_sum(self):
         for changes in (
             {"startTime": None},
             {"finishTime": "2026-12-24T12:02:00"},
@@ -203,6 +255,13 @@ class SpendTest(unittest.TestCase):
             {"tags": ["machine-unknown"]},
             {"tags": ["machine-e2-standard-4", "machine-n2d-standard-8"]},
             {"options": {"pool": {"name": "elsewhere"}}},
+            {"options": {"machineType": "E2_HIGHCPU_8"}, "tags": ["machine-E2_HIGHCPU_32"]},
+            {"options": {}, "tags": ["machine-unknown"]},
+            {"options": None},
+            {"options": {"pool": None}},
+            {"options": "corrupt"},
+            {"options": {"pool": "corrupt"}},
+            {"options": {"pool": {"name": 123}}},
             {"id": "first"},
         ):
             with self.subTest(changes=changes):

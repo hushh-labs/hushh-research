@@ -166,10 +166,15 @@ PRE_SHARDED_PROTOCOL_JOBS = {
     and not name.startswith("Web Targeted Contracts (browser-")
 } | {UNIT_JOB}
 PRE_BROWSER_REMOVAL_JOBS = PRE_SHARDED_PROTOCOL_JOBS | {"Web Targeted Contracts (browser)", "Protected Document WebKit (macOS)"}
-REQUIRED_JOBS = (
+FOUR_SHARD_DB_REQUIRED_JOBS = (
     {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
     | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
     | {f"Protocol Database ({index}/4)" for index in (1, 2, 3, 4)}
+)
+REQUIRED_JOBS = (
+    {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
+    | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
+    | {f"Protocol Database ({index}/8)" for index in range(1, 9)}
 )
 IOS_WEB_EXPORT_JOB = "iOS Web Export (Linux)"
 OPTIONAL_NATIVE = {IOS_WEB_EXPORT_JOB, "iOS Native (Xcode)", "Android Native (Gradle)"}
@@ -476,16 +481,20 @@ def _verify_unit_jobs(matches, candidate, run_id, *, current, isolated_candidate
             "UAT unit shard coverage is incomplete or duplicated")
 
 
-def _pre_sharded_protocol_workflow(candidate: str) -> bool:
+def _database_names(names):
+    return sorted(name for name in names if isinstance(name, str) and name.startswith("Protocol Database ("))
+
+
+def _matches_prior_database_workflow(candidate: str, database: list[str]) -> bool:
     try:
         workflow = git("show", f"{candidate}:.github/workflows/ci.yml").decode("utf-8")
     except UnicodeDecodeError:
         raise Refused("UAT workflow is not valid UTF-8") from None
-    return (
-        'name: "Protocol Database (1/2)"' in workflow
-        and 'name: "Protocol Database (2/2)"' in workflow
-        and 'name: "Protocol Database (1/4)"' not in workflow
-        and 'name: "Protocol (Python) (2/3)"' not in workflow
+    # Check the complete, committed job inventory, including intermediate shards.
+    names = re.findall(r'^    name: "([^"\n]+)"[ \t]*$', workflow, re.MULTILINE)
+    return _database_names(names) == database and (
+        database != _database_names(PRE_SHARDED_PROTOCOL_JOBS)
+        or "Protocol (Python) (2/3)" not in names
     )
 
 
@@ -501,25 +510,26 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
     )
     # Only historical serving receipts may use the prior immutable workflow's
     # inventory. Current qualification requires the new release-core policy,
-    # except when an ordinary protected UAT candidate predates the 4-shard
-    # workflow cutover in its own committed `.github/workflows/ci.yml`.
+    # except when an ordinary protected UAT candidate predates the 4-shard or
+    # 8-shard workflow cutover in its own committed `.github/workflows/ci.yml`.
     legacy = not current and any(job.get("name") == "Web Full Suite (Vitest) 1/3" for job in jobs)
     exact_job = _exact_candidate_job(jobs, base, allow_legacy_static=legacy)
     historical_browser = not current and any(job.get("name") == "Web Targeted Contracts (browser)" for job in jobs)
-    two_shard_db_inventory = (
-        any(job.get("name") == "Protocol Database (1/2)" for job in jobs)
-        and not any(job.get("name") == "Protocol Database (1/4)" for job in jobs)
-    )
-    historical_two_shard_db = two_shard_db_inventory and (
-        not current
-        or (not isolated_candidate and _pre_sharded_protocol_workflow(candidate))
-    )
-    required_jobs = (
-        LEGACY_REQUIRED_JOBS if legacy
-        else PRE_BROWSER_REMOVAL_JOBS if historical_browser
-        else PRE_SHARDED_PROTOCOL_JOBS if historical_two_shard_db
-        else REQUIRED_JOBS
-    )
+    database = _database_names(job.get("name") for job in jobs)
+    required_jobs = REQUIRED_JOBS
+    if legacy:
+        required_jobs = LEGACY_REQUIRED_JOBS
+    elif historical_browser:
+        required_jobs = PRE_BROWSER_REMOVAL_JOBS
+    elif database != _database_names(REQUIRED_JOBS):
+        for prior in (PRE_SHARDED_PROTOCOL_JOBS, FOUR_SHARD_DB_REQUIRED_JOBS):
+            if database == _database_names(prior):
+                if not current or (
+                    not isolated_candidate and _matches_prior_database_workflow(candidate, database)
+                ):
+                    required_jobs = prior
+                break
+    require(database == _database_names(required_jobs), "UAT database shard inventory is incomplete or mixed")
     # Runs from before the iOS web export had its own Linux job built it inside
     # iOS Native. GitHub lists skipped jobs too, so a run that has the job shows it.
     if any(job.get("name") == IOS_WEB_EXPORT_JOB for job in jobs):
