@@ -56,7 +56,7 @@ type Option = { id: string; group: "people" | "mail" | "all"; content: ReactNode
  * The one search box of the Inbox. On a wide screen its suggestions open under it; on a phone it opens
  * over the whole screen. Choosing one hands the search to the Inbox, which lists it like any other mail.
  */
-export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onSearch, onOpenMail, onClear }: {
+export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onSearch, onOpenMail, onClear, onTyped }: {
   boxes: readonly FollowupMailbox[];
   people: MailPeople;
   /** The search whose results are on screen, or null for the Inbox itself. */
@@ -66,6 +66,8 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   onSearch: (search: MailSearch) => void;
   onOpenMail: (item: InboxItem) => void;
   onClear: () => void;
+  /** What is typed and not searched yet, or null when the box says what is on screen. */
+  onTyped?: (search: MailSearch | null) => void;
 }) {
   const phone = useIsMobile();
   const [text, setText] = useState(() => (search ? searchLabel(search) : ""));
@@ -87,6 +89,9 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   useEffect(() => { if (opened && !phone) input.current?.focus({ preventScroll: true }); }, [opened, phone]);
 
   const typed: MailSearch = { text, person: search?.person && text === shown ? search.person : null, filters };
+  useEffect(() => {
+    onTyped?.(text === shown ? null : { text, person: null, filters });
+  }, [onTyped, text, shown, filters]);
   const matched = opened && !typed.person ? people.match(text) : [];
   const query = mailSearchQuery(typed, matched);
   const asking = Boolean(query) || isFiltered(filters);
