@@ -11,6 +11,8 @@ from contextlib import suppress
 from functools import wraps
 from typing import Literal, ParamSpec, TypeVar, get_args
 
+from hushh_mcp.runtime_providers.gemini_config import SUPPORTED_GEMINI_TEXT_MODELS
+
 logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -90,10 +92,9 @@ def safe_model(model: str, provider: str = "") -> str:
     if not raw:
         return "unknown"
     leaf = raw.rsplit("/", 1)[-1]
-    if leaf == "gemini-helium" or leaf.startswith("gemini-helium-"):
-        return "gemini-helium"
-    if leaf == "gemini-4-hydrogen" or leaf.startswith("gemini-4-hydrogen-"):
-        return "gemini-4-hydrogen"
+    for release in SUPPORTED_GEMINI_TEXT_MODELS:
+        if leaf == release or leaf.startswith(f"{release}-"):
+            return release
     prov = safe_provider(provider)
     if (
         leaf in ("puppy-one", "puppy")
