@@ -25,3 +25,12 @@
   font-weight: 600;
   line-height: 1;
 }
+
+/* A guest without a photo: white initials on a colour of their own, the same colours the guest picker uses. */
+.guest[data-slot="avatar"] { color: #fff; }
+.guest[data-slot="avatar"][data-tone="0"] { background: #a94466; }
+.guest[data-slot="avatar"][data-tone="1"] { background: #3f7a57; }
+.guest[data-slot="avatar"][data-tone="2"] { background: #3d7474; }
+.guest[data-slot="avatar"][data-tone="3"] { background: #6b4fb8; }
+.guest[data-slot="avatar"][data-tone="4"] { background: #a15d1c; }
+.guestInitials[data-slot="avatar-fallback"] { background: transparent; color: inherit; font-size: 12px; line-height: 1; }

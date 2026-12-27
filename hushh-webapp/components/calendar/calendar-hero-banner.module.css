@@ -29,7 +29,6 @@
 .trailing button.today { min-height: 44px; padding: 0 16px; border-radius: 999px; background: #fff; font-weight: 600; }
 :global(.dark) .holiday { background: #2b4a40; color: #ffd9c2; }
 :global(.dark) .trailing button.today { background: #2b4a40; }
-.pending { display: inline-block; width: 1.4em; border-radius: 4px; background: currentColor; opacity: .14; }
 :global(.dark) .banner { background: #193b32; color: #ebfaf4; --banner-link: #a4d5ff; }
 @media (max-width: 540px) {
   .banner { padding-right: 12px; min-height: 108px; }
