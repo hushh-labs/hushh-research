@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { attachmentDoubt, greetingDoubt, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
+import { attachmentDoubt, documentDoubt, greetingDoubt, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 
 const to = "alex.example@example.com";
 const file = { id: "a", name: "plan.pdf", mime: "application/pdf", size: 1, sha256: "b" };
@@ -54,6 +54,27 @@ describe("a question about a missing address", () => {
     expect(left([ask("to", "Lee")], { to: ["sam@example.com"] })).toEqual(["to Lee"]);
     expect(left([ask("to", "Lee")], { to: ["info@example.com"] })).toEqual(["to Lee"]);
   });
+});
+
+describe("a file that is another kind of document than the subject", () => {
+  const named = (...names: string[]) => names.map((name) => ({ ...file, name }));
+  it.each([
+    ["Invoice for December", ["Jane_Resume.pdf"]],
+    ["My résumé", ["invoice-2024.pdf"]],
+    ["Re: Employment contract", ["JaneDoePassport.jpg"]],
+    ["Invoice 42", ["resume.pdf", "contract.docx"]],
+  ])("%s with %s", (subject, names) => expect(documentDoubt({ subject, attachments: named(...names) })).toMatch(/^The subject is about .+ but the files? looks? like /));
+  it.each([
+    ["Invoice for December", ["Invoice.pdf"]],
+    ["Invoice for December", ["scan 001.pdf"]],
+    ["Invoice for December", ["resume.pdf", "scan.pdf"]],
+    ["Invoice for December", ["resume.pdf", "invoice.pdf"]],
+    ["Invoice for resume writing", ["contract.pdf"]],
+    ["Invoice", ["receipt.pdf"]],
+    ["Resume the project on Monday", ["invoice.pdf"]],
+    ["Hello", ["resume.pdf"]],
+    ["Invoice", []],
+  ])("says nothing for %s with %s", (subject, names) => expect(documentDoubt({ subject, attachments: named(...names) })).toBe(""));
 });
 
 describe("a file the words promise", () => {

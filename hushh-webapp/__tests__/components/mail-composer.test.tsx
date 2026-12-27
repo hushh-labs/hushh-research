@@ -795,6 +795,43 @@ describe("Write it for me", () => {
   });
 });
 
+describe("Change it", () => {
+  it("is offered only when there are words, and changes them in place with one Undo", async () => {
+    delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Other", body: "Hi Ada,\n\nThe small hall.", missingDetails: ["Who is it for?"] });
+    show();
+    await ready();
+    expect(screen.queryByRole("button", { name: "Change it" })).toBeNull();
+    const before = "Hi Ada,\n\nI think that the small hall would work.\n\n---------- Forwarded message ---------\nPrivate words";
+    type("Message", before);
+    fireEvent.click(button("Change it"));
+    expect(delivery.draft).not.toHaveBeenCalled();
+    type("What should change?", "make it shorter");
+    fireEvent.click(button("Change it"));
+    await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall.\n\n---------- Forwarded message ---------\nPrivate words"));
+    expect(delivery.draft).toHaveBeenCalledTimes(1);
+    expect(mail.draft).not.toHaveBeenCalled();
+    const { instruction } = delivery.draft.mock.calls[0]![0];
+    expect(instruction).toContain("make it shorter");
+    expect(instruction).toContain("I think that the small hall would work.");
+    expect(instruction).not.toContain("Private words");
+    expect(field("Subject")).toHaveValue("Re: Venue");
+    fireEvent.click(button("Undo"));
+    expect(field("Message")).toHaveValue(before);
+    expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for more than the agent takes", async () => {
+    show();
+    await ready();
+    type("Message", "न".repeat(9_000));
+    fireEvent.click(button("Change it"));
+    type("What should change?", "make it shorter");
+    fireEvent.click(button("Change it"));
+    expect(screen.getByRole("alert")).toHaveTextContent("This message is too long for One to change.");
+    expect(delivery.draft).not.toHaveBeenCalled();
+  });
+});
+
 it("greets the one person a new email goes to by name", async () => {
   inbox.page.mockResolvedValue({ items: [{ sender: "Alex Example", sender_address: "alex.example@example.com" }] });
   delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Hall", body: "Hello,\n\nIs the hall free?", missingDetails: [] });
