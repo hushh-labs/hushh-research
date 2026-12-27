@@ -1826,6 +1826,9 @@ article[data-message-role="peer"] .messageCluster {
 .conversationRow[data-active="true"] { background: transparent; }
 .conversationRow[data-active="true"] .conversationName { color: var(--chat-accent); font-weight: 600; }
 .conversationItem { position: relative; min-width: 0; contain: layout style; }
+.conversationItem + .conversationItem {
+  border-top: 1px solid color-mix(in oklab, var(--chat-line) 55%, transparent);
+}
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
   position: absolute;
@@ -1845,7 +1848,7 @@ article[data-message-role="peer"] .messageCluster {
 .conversationOptions:hover, .conversationOptions:focus-visible { background: var(--chat-row-active); color: var(--chat-text); }
 .conversationOptions:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: -2px; }
 @media (hover: hover) {
-  .conversationOptions { opacity: 0; }
+  .conversationOptions { opacity: 0.45; transition: opacity 150ms ease; }
   .conversationItem:hover .conversationOptions, .conversationItem:focus-within .conversationOptions { opacity: 1; }
 }
 .conversationName { font-size: 14px; line-height: 21px; font-weight: 550; color: var(--chat-text); }
