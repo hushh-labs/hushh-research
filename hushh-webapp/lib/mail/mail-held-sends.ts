@@ -279,6 +279,8 @@ export const reopened = {
     changed();
     return () => { windows.splice(windows.indexOf(window), 1); changed(); };
   },
+  /** An email that came back is in its window now. */
+  any: () => back.length > 0,
   /** This email needs its window no more. */
   close(email: HeldSend) {
     back = back.filter((row) => row.email !== email);

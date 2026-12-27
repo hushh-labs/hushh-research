@@ -806,6 +806,66 @@ it("starts with everyone in Cc for Reply all", async () => {
   await waitFor(() => expect(mail.sendReply).toHaveBeenCalled());
 });
 
+describe("people found late for Reply all", () => {
+  type Found = { to: string; subject: string; replyAllCc: string[] };
+  const add = (name: "Cc" | "Bcc", address: string) => { type(`Add ${name}`, address); fireEvent.keyDown(field(`Add ${name}`), { key: "Enter" }); };
+  const list = (name: "Cc" | "Bcc") => screen.queryByRole("list", { name: `${name} recipients` })?.textContent ?? "";
+  /** Opens Reply all while the email is still being read, and says who was found when asked to. */
+  function opening() {
+    let finish!: (found: Found) => void;
+    mail.blankReply.mockReturnValueOnce(new Promise<Found>((resolve) => { finish = resolve; }));
+    show({ ...reply, replyAll: true } as MailComposerRequest);
+    fireEvent.click(button("Cc Bcc"));
+    return (replyAllCc: string[], to = "ada@example.test") => act(async () => finish({ to, subject: "Re: Venue", replyAllCc }));
+  }
+
+  it("leaves someone in Bcc there, and out of what is sent as Cc", async () => {
+    const found = opening();
+    add("Bcc", "lee@example.test");
+    await found(["Lee@example.test", "kim@example.test"]);
+    expect(list("Cc")).toContain("kim@example.test");
+    expect(list("Cc")).not.toMatch(/lee@/i);
+    expect(list("Bcc")).toContain("lee@example.test");
+    type("Message", "Yes.");
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(drafts.saveMailDraft).toHaveBeenCalled());
+    expect(drafts.saveMailDraft.mock.calls[0]![1].draft).toMatchObject({ cc: ["kim@example.test"], bcc: ["lee@example.test"] });
+  });
+
+  it("moves someone from Cc to Bcc when they are added there", async () => {
+    await opening()(["lee@example.test", "kim@example.test"]);
+    add("Bcc", "lee@example.test");
+    expect(list("Bcc")).toContain("lee@example.test");
+    expect(list("Cc")).toContain("kim@example.test");
+    expect(list("Cc")).not.toContain("lee@example.test");
+  });
+
+  it("does not add the person in To", async () => {
+    await opening()(["ada@example.test", "kim@example.test"]);
+    expect(list("Cc")).toContain("kim@example.test");
+    expect(list("Cc")).not.toContain("ada@example.test");
+  });
+
+  it("does not bring back someone the owner removed", async () => {
+    const found = opening();
+    add("Cc", "lee@example.test");
+    fireEvent.click(button("Remove lee@example.test from Cc"));
+    await found(["lee@example.test", "kim@example.test"]);
+    expect(list("Cc")).toContain("kim@example.test");
+    expect(list("Cc")).not.toContain("lee@example.test");
+  });
+
+  it("stays off once the owner turned it off, when the email is read again", async () => {
+    await opening()(["lee@example.test"], "");
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Reply all/ }));
+    expect(list("Cc")).not.toContain("lee@example.test");
+    fireEvent.click(button("Try again"));
+    await ready();
+    expect(screen.getByRole("checkbox", { name: /^Reply all/ })).not.toBeChecked();
+    expect(list("Cc")).not.toContain("lee@example.test");
+  });
+});
+
 describe("a new email", () => {
   it("is sent from the mailbox chosen in the window, to everyone typed", async () => {
     show(fresh, [work, home]);
@@ -1208,6 +1268,20 @@ describe("a reply asked for on a card", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent. This request stays open until you have what you need."));
     expect(sentDraft()).toMatchObject({ to: "raj@example.test", delegate: true });
     expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("leaves someone in Bcc there when the written reply names them for Cc", async () => {
+    let write!: () => void;
+    mail.draft.mockReturnValueOnce(new Promise((resolve) => {
+      write = () => resolve({ to: "kim@example.test", subject: "Re: Venue", body: "Hello", cc: ["lee@example.test", "pat@example.test"], handOver: true });
+    }));
+    show(asked());
+    fireEvent.click(button("Cc Bcc"));
+    type("Add Bcc", "lee@example.test");
+    fireEvent.keyDown(field("Add Bcc"), { key: "Enter" });
+    await act(async () => write());
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent("pat@example.test");
+    expect(screen.getByRole("list", { name: "Cc recipients" })).not.toHaveTextContent("lee@example.test");
   });
 
   it("goes to the person waiting when the owner takes over, with the people already on it", async () => {

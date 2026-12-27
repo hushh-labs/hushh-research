@@ -215,7 +215,9 @@ it("summarizes once when asked, hides and shows it again, and says why when it c
   const summary = vi.spyOn(MailFollowupsService, "summary").mockRejectedValueOnce(new Error("Your agent can’t summarize emails yet. Check for an update."))
     .mockResolvedValueOnce({ text: "Sign the lease by Friday.", partial: true });
   show({ truncated: false, earlier: [], items: [message("m1")] }, { onForward: vi.fn() });
-  fireEvent.click(await screen.findByRole("button", { name: "Summarize" }));
+  const summarize = await screen.findByRole("button", { name: "Summarize" });
+  expect(summarize.querySelector("svg")).toBeNull();
+  fireEvent.click(summarize);
   expect(await screen.findByRole("alert")).toHaveTextContent("Check for an update.");
   fireEvent.click(screen.getByRole("button", { name: "Summarize" }));
   expect(await screen.findByText("Sign the lease by Friday.")).toBeVisible();

@@ -46,12 +46,12 @@ export function MailDraftRecipients({
   useEffect(() => { if (revealed) firstField.current?.focus(); }, [revealed]);
 
   function add(kind: "cc" | "bcc", addresses: string[]): string | void {
-    const other = kind === "cc" ? current.bcc : current.cc;
-    const added = addresses.filter(
-      (address) => !draft.to.toLowerCase().split(/,\s*/).includes(address) && !current[kind].includes(address) && !other.includes(address),
-    );
-    if (total + added.length > MAX_EXTRA) return `You can add at most ${MAX_EXTRA} more people.`;
-    if (added.length) onChange({ ...draft, [kind]: [...current[kind], ...added] });
+    const from = kind === "cc" ? "bcc" : "cc";
+    const added = addresses.filter((address) => !draft.to.toLowerCase().split(/,\s*/).includes(address) && !current[kind].includes(address));
+    // Someone already in the other field moves, so a person put in Bcc is not still seen in Cc.
+    const other = current[from].filter((address) => !added.includes(address));
+    if (other.length + current[kind].length + added.length > MAX_EXTRA) return `You can add at most ${MAX_EXTRA} more people.`;
+    if (added.length) onChange({ ...draft, [from]: other, [kind]: [...current[kind], ...added] });
   }
   function remove(kind: "cc" | "bcc", address: string) {
     onChange({ ...draft, [kind]: current[kind].filter((value) => value !== address) });

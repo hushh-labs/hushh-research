@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ChevronDown, Sparkle } from "@/components/icons";
+import { ChevronDown } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { emailPage } from "@/lib/mail/email-page";
@@ -250,9 +250,8 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
             {onForward && whole?.body.trim() ? (
-              <button type="button" className={`${styles.link} ${styles.summarize}`} aria-expanded={summary?.state === "ready" ? summary.open : undefined}
+              <button type="button" className={styles.link} aria-expanded={summary?.state === "ready" ? summary.open : undefined}
                 aria-busy={summary?.state === "loading"} onClick={() => summarize(email.source)}>
-                <Sparkle size={16} aria-hidden="true" />
                 {summary?.state === "loading" ? "Summarizing…" : summary?.state !== "ready" ? "Summarize" : summary.open ? "Hide summary" : "Show summary"}
               </button>
             ) : null}
