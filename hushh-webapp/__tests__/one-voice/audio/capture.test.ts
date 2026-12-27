@@ -146,7 +146,7 @@ describe("LiveAudioCapture microphone ownership", () => {
 
       await vi.advanceTimersByTimeAsync(10_000);
       const err = await handled;
-      expect(err).toMatchObject({ code: "not_allowed" });
+      expect(err).toMatchObject({ code: "not_readable" });
 
       grant(lateStream);
       await Promise.resolve();

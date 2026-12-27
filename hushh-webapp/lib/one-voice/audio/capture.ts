@@ -263,7 +263,7 @@ export class LiveAudioCapture {
             micTimedOut = true;
             reject(
               new MicCaptureError({
-                code: "not_allowed",
+                code: "not_readable",
                 message:
                   "Microphone permission timed out. Check your browser microphone prompt or tap Type to One instead.",
               }),
