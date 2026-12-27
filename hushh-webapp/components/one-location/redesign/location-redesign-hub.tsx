@@ -2431,11 +2431,27 @@ function NowHub({
   const canStopAllFromNow =
     Boolean(vm.onStopAllShares) &&
     (managedOwnerGrants.length > 1 || (vm.liveShare?.grantCount ?? 0) > 1);
+  const native = useNativeLocationEnabled();
   const [pendingRevokePublic, setPendingRevokePublic] =
     useState<OneLocationPublicInvite | null>(null);
   useEffect(() => {
     setPendingRevokePublic(null);
   }, [vm.userId]);
+  useBackLayer(
+    ROUTES.ONE_LOCATION,
+    stopAllConfirmOpen || Boolean(pendingRevokePublic) ? 3 : 0,
+    () => {
+      if (pendingRevokePublic) {
+        if (vm.busy !== "publicRevoke") setPendingRevokePublic(null);
+        return true;
+      }
+      if (stopAllConfirmOpen) {
+        if (!stoppingAllRef.current) setStopAllConfirmOpen(false);
+        return true;
+      }
+      return false;
+    },
+  );
   const precisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
   const isLocationPaused = Boolean(vm.locationPaused || vm.locationPausedUntil);
   const resumeLocationUpdatesAction = vm.locationPausedUntil
@@ -2472,7 +2488,7 @@ function NowHub({
       key: "public-link", label: isLocationPaused ? "Public link paused" : "Public link active",
       inlineActions: [{ key: "stop-link", label: "Stop link", tone: "danger",
         pending: vm.busy === "publicRevoke", enabled: vm.busy !== "publicRevoke",
-        run: () => { if (vm.latestActivePublicInvite) vm.onRevokePublicInvite(vm.latestActivePublicInvite); } }],
+        run: () => { if (vm.latestActivePublicInvite) setPendingRevokePublic(vm.latestActivePublicInvite); } }],
     }] : [{ key: "share-intro", label: "You're not sharing", artworkId: "location-share-pulse",
       inlineActions: [{ key: "share", label: "Share location", tone: "primary", run: onStartShare }] }] },
     { key: "actions", layout: "tiles", rows: [
@@ -2486,8 +2502,34 @@ function NowHub({
       { key: "settings", label: "Settings", run: onOpenSettings },
     ] },
   ];
+  const nowNativeConfirmation = pendingRevokePublic
+    ? {
+        title: "Revoke public location link?",
+        description: `Anyone holding this link will immediately lose access to your live location.${
+          pendingRevokePublic.expiresAt
+            ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, vm.nowMs).toLowerCase()}.`
+            : ""
+        }`,
+        confirm: {
+          key: "revoke-public-link",
+          label: "Revoke link",
+          destructive: true,
+          enabled: vm.busy !== "publicRevoke",
+          pending: vm.busy === "publicRevoke",
+          run: () => {
+            const target = pendingRevokePublic;
+            setPendingRevokePublic(null);
+            vm.onRevokePublicInvite(target);
+          },
+        },
+        cancelLabel: "Keep link",
+        cancel: () => {
+          if (vm.busy !== "publicRevoke") setPendingRevokePublic(null);
+        },
+      }
+    : undefined;
   return (
-    <NativeLocationLayer tab="now" title="Location" sections={nativeSections}>
+    <NativeLocationLayer tab="now" title="Location" sections={nativeSections} confirmation={nowNativeConfirmation}>
     <div className="min-w-0 w-full space-y-2.5 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] pt-4" data-testid="one-location-now-hub">
       {/* Sharing is the one thing on this screen that keeps running after you
           leave it, so it reports itself first and keeps its own clock. */}
@@ -2651,7 +2693,7 @@ function NowHub({
             ) : null}
           </div>
           <AlertDialog
-            open={Boolean(pendingRevokePublic)}
+            open={Boolean(pendingRevokePublic) && !native}
             onOpenChange={(open) => {
               if (!open && vm.busy !== "publicRevoke") {
                 setPendingRevokePublic(null);
@@ -6214,6 +6256,7 @@ function ActiveInviteLinkCard({
  * defeated by a stale tab.
  */
 function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => void }) {
+  const native = useNativeLocationEnabled();
   const temp = vm.latestActivePublicInvite;
   const invite = vm.latestActiveCircleInvite;
   const [pendingRevokePublic, setPendingRevokePublic] =
@@ -6224,6 +6267,21 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
     setPendingRevokePublic(null);
     setPendingRevokeCircle(null);
   }, [vm.userId]);
+  useBackLayer(
+    ROUTES.ONE_LOCATION,
+    Boolean(pendingRevokePublic) || Boolean(pendingRevokeCircle) ? 3 : 0,
+    () => {
+      if (pendingRevokePublic) {
+        if (vm.busy !== "publicRevoke") setPendingRevokePublic(null);
+        return true;
+      }
+      if (pendingRevokeCircle) {
+        if (vm.busy !== "circleRevoke") setPendingRevokeCircle(null);
+        return true;
+      }
+      return false;
+    },
+  );
   // Two separate questions, and both have to be asked.
   //
   //   is a link live?      `temp` -- the server's row
@@ -6259,7 +6317,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
   const nativeLinkRows: NativeWorkspaceSurfaceSection["rows"] = hasLiveLink ? [
     { key: "status", label: liveLinkHeading, symbol: "link.circle.fill", iconHex: "#34c759", detail: hasShareableLink ? `${liveLinkAudienceNote}${liveLinkExpiryText} Anyone with this link can see your live location until it ends.` : "People with this link can still see your location until it expires. Stop it to create a new link." },
     ...(hasShareableLink ? [{ key: "copy", label: "Copy link", run: vm.onCopyPublicInvite }, { key: "share", label: "Share link", run: vm.onSharePublicInvite, web: true }] : []),
-    { key: "stop", label: "Stop link", destructive: true, enabled: Boolean(temp) && vm.busy !== "publicRevoke", pending: vm.busy === "publicRevoke", run: () => { if (temp) vm.onRevokePublicInvite(temp); } },
+    { key: "stop", label: "Stop link", destructive: true, enabled: Boolean(temp) && vm.busy !== "publicRevoke", pending: vm.busy === "publicRevoke", run: () => { if (temp) setPendingRevokePublic(temp); } },
   ] : [
     { key: "intro", label: "Public location link", symbol: "link.circle", detail: "Anyone with the link can see your live location until the link ends." },
     { key: "duration", label: "Duration", detail: preCreateEndSummary, choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
@@ -6275,12 +6333,63 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
         ...(hasShareableCircleInvite
           ? [{ key: "copy-circle", label: "Copy invite link", detail: `${formatExpiresAtLabel(invite.expiresAt, linksNowMs)} · Single use`, run: () => void vm.onCopyCircleInvite() }]
           : [{ key: "circle-status", label: "One-time invite active", detail: `${formatExpiresAtLabel(invite.expiresAt, linksNowMs)} · Created on another device. Revoke it to create a new invite here.` }]),
-        { key: "revoke-circle", label: "Revoke link", destructive: true, enabled: vm.busy !== "circleRevoke", pending: vm.busy === "circleRevoke", run: () => vm.onRevokeCircleInvite(invite) },
+        { key: "revoke-circle", label: "Revoke link", destructive: true, enabled: vm.busy !== "circleRevoke", pending: vm.busy === "circleRevoke", run: () => setPendingRevokeCircle(invite) },
       ],
     }] : []),
   ];
+  const linksNativeConfirmation = pendingRevokePublic
+    ? {
+        title: "Revoke public location link?",
+        description: `Anyone holding this link will immediately lose access to your live location.${
+          pendingRevokePublic.expiresAt
+            ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, linksNowMs).toLowerCase()}.`
+            : ""
+        }`,
+        confirm: {
+          key: "revoke-public-link",
+          label: "Revoke link",
+          destructive: true,
+          enabled: vm.busy !== "publicRevoke",
+          pending: vm.busy === "publicRevoke",
+          run: () => {
+            const target = pendingRevokePublic;
+            setPendingRevokePublic(null);
+            vm.onRevokePublicInvite(target);
+          },
+        },
+        cancelLabel: "Keep link",
+        cancel: () => {
+          if (vm.busy !== "publicRevoke") setPendingRevokePublic(null);
+        },
+      }
+    : pendingRevokeCircle
+      ? {
+          title: "Revoke connection invite?",
+          description: `Anyone holding this invite link will no longer be able to connect with you using it.${
+            pendingRevokeCircle.expiresAt
+              ? ` Currently ${formatExpiresAtLabel(pendingRevokeCircle.expiresAt, linksNowMs).toLowerCase()}.`
+              : ""
+          }`,
+          confirm: {
+            key: "revoke-circle-invite",
+            label: "Revoke link",
+            destructive: true,
+            enabled: vm.busy !== "circleRevoke",
+            pending: vm.busy === "circleRevoke",
+            run: () => {
+              const target = pendingRevokeCircle;
+              setPendingRevokeCircle(null);
+              vm.onRevokeCircleInvite(target);
+            },
+          },
+          cancelLabel: "Keep link",
+          cancel: () => {
+            if (vm.busy !== "circleRevoke") setPendingRevokeCircle(null);
+          },
+        }
+      : undefined;
   return (
-    <NativeLocationLayer tab="links" title="Location" sections={nativeSections}>
+    <NativeLocationLayer tab="links" title="Location" sections={nativeSections} confirmation={linksNativeConfirmation}>
     <div className="min-w-0 w-full space-y-3 overflow-x-clip pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] pt-4">
       <LocationPermissionRecoveryCard
         blocked={vm.locationBlocked}
@@ -6454,7 +6563,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
         </SettingsGroup>
       )}
       <AlertDialog
-        open={Boolean(pendingRevokePublic)}
+        open={Boolean(pendingRevokePublic) && !native}
         onOpenChange={(open) => {
           if (!open && vm.busy !== "publicRevoke") {
             setPendingRevokePublic(null);
@@ -6492,7 +6601,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
         </StopAllDialogContent>
       </AlertDialog>
       <AlertDialog
-        open={Boolean(pendingRevokeCircle)}
+        open={Boolean(pendingRevokeCircle) && !native}
         onOpenChange={(open) => {
           if (!open && vm.busy !== "circleRevoke") {
             setPendingRevokeCircle(null);
