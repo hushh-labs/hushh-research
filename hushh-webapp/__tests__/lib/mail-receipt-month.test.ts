@@ -103,7 +103,7 @@ describe("two purchases stay two", () => {
 
 it("says how many receipts are there when none of them is counted", () => {
   const unclear = () => row({ not_counted: "amount" });
-  expect(monthTotalCopy(add([], []))).toBe("No payments found");
+  expect(monthTotalCopy(add([], []))).toBe("No payments");
   expect(monthTotalCopy(add([unclear()], []))).toBe("1 receipt, not counted");
   const two = add([unclear(), unclear()], []);
   expect([monthTotalCopy(two), countedCopy(two)]).toEqual(["2 receipts, none counted", "See why 2 aren’t counted"]);
