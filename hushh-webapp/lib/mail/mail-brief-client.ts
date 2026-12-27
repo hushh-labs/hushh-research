@@ -186,7 +186,8 @@ export type BriefReminder = {
 };
 
 export type SharedMailHistoryDays = 7 | 30 | 90;
-export type MailHistoryChoice = { days: SharedMailHistoryDays | 180 | 365 } | { since: number };
+/** One day is Today: since midnight where the owner is. */
+export type MailHistoryChoice = { days: 1 | 3 | SharedMailHistoryDays | 180 | 365 } | { since: number };
 
 export type MailBrief = {
   account: string;
@@ -204,6 +205,10 @@ export type MailBrief = {
     messages: number; windowDays: number; mayBePartial: boolean;
     syncComplete?: boolean;
     historySince?: number | null;
+    /** Set when the choice is Today: the time zone whose midnight it starts at. */
+    historyZone?: string | null;
+    /** The days the agent can keep. Absent from agents that know only the first five. */
+    historyChoices?: readonly number[];
     mixedWindows?: boolean;
     initialBootstrapCompleted?: boolean;
     coveredSince?: number | null;
@@ -628,6 +633,10 @@ export function parseMailBrief(body: unknown): MailBrief {
             syncComplete: coverage.sync_complete && record(root.scan)?.complete !== false,
           }),
       ...(typeof coverage.history_since === "number" && { historySince: coverage.history_since }),
+      ...(typeof coverage.history_zone === "string" && { historyZone: coverage.history_zone }),
+      ...(Array.isArray(coverage.history_choices) && {
+        historyChoices: coverage.history_choices.filter((days): days is number => typeof days === "number"),
+      }),
       ...(typeof coverage.initial_bootstrap_completed === "boolean" && {
         initialBootstrapCompleted: coverage.initial_bootstrap_completed,
         coveredSince: typeof coverage.covered_since === "number" ? coverage.covered_since : null,

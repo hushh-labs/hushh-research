@@ -535,11 +535,13 @@ export function PrivateMailOverview({
         mailboxCount: viewAll ? lanes.length : 1,
         checkingMailbox: lanes.some(lane => !lane.brief && lane.updating),
         mailboxFailed: lanes.some(lane => lane.error),
+        historyStopped: stopped,
         unchecked: pending.reduce((sum, row) => sum + row.count, 0),
       }}
       verifiedMailbox={box}
       mailboxes={lanes.map(({ box }) => box)}
-      brief={deciding ? { ...brief, status: "loading", data: null } : brief}
+      // A history check that stopped is said once, below, with its own Resume.
+      brief={deciding ? { ...brief, status: "loading", data: null } : stopped && brief.error?.reason !== "no_credit" ? { ...brief, error: null } : brief}
       attention={deciding ? undefined : cards}
       updates={updates}
       updateActions={persistence ? updateActions : undefined}
@@ -639,6 +641,8 @@ export function PrivateMailOverview({
         failed={lanes.some(lane => lane.error)}
         listing={lanes.some(lane => lane.brief?.coverage?.extendingSince)}
         busy={lanes.some(lane => lane.updating)}
+        stopped={stopped}
+        onResume={retry}
         onReadNow={session.readNow}
       />
       {/* Below the cards, so a mailbox that fails late moves none of them. The banner says that Mail is not complete. */}

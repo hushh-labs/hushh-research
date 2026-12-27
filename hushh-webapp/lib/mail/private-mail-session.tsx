@@ -432,7 +432,8 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     const targets = viewAll ? on.map(row => JSON.stringify([scope, row.accountId, row.credentialId])) : [briefScope];
     for (const key of targets) extensions.current.get(key)?.(choice);
   }, [owner, epoch, viewAll, on, scope, briefScope]);
-  const shared = { checkedAt, pausedAt, manual, screens, wakeLanes, extensions };
+  const histories = useRef(new Map<string, HistoryRequest>());
+  const shared = { checkedAt, pausedAt, manual, screens, wakeLanes, extensions, histories };
 
   // A grant can be revoked while the app is closed. Reconcile disk against a successful inventory too.
   const grantSet = current && !current.failed ? JSON.stringify(current.accounts
@@ -487,6 +488,8 @@ type Shared = {
   checkedAt: { current: Map<string, number> };
   pausedAt: { current: Map<string, number> };
   manual: { current: Set<string> };
+  /** The range the owner chose that a mailbox has not taken yet. It outlives a lane that starts over. */
+  histories: { current: Map<string, HistoryRequest> };
   /** How many Mail screens are showing. */
   screens: { current: number };
   /** Each lane's own check, run when Mail comes on screen. */
@@ -506,7 +509,7 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
   setSummaries: React.Dispatch<React.SetStateAction<Record<string, {updating: boolean; error: LaneError}>>>;
 }) {
   useEffect(() => {
-    const { checkedAt, pausedAt, manual, screens, wakeLanes, extensions } = shared;
+    const { checkedAt, pausedAt, manual, screens, wakeLanes, extensions, histories } = shared;
     const cache = { ownerId: owner, vaultKey, namespace: briefNamespace(account, connection) };
     const abort = new AbortController();
     const current = () => !abort.signal.aborted && snapshotVaultSessionEpoch() === epoch;
@@ -536,10 +539,9 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
       return true;
     }).catch(() => false);
     let pending = false;
-    let requestedHistory: HistoryRequest | undefined;
     let readNow = manual.current.has(briefScope);
     // True until the owner's own ask is answered or given up. The timers never set it.
-    let asked = readNow || manual.current.has("*");
+    let asked = readNow || manual.current.has("*") || histories.current.has(briefScope);
     let failedScans = 0;
     let stalls = 0;
     let rests = 0;
@@ -572,7 +574,7 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
       window.clearTimeout(retryTimer);
       pending = true;
       summarize(true, false);
-      const history = requestedHistory;
+      const history = histories.current.get(briefScope);
       // Passed only when there is something to say, so an ordinary check asks as it always did.
       // Only a mailbox read in groups is told that no Mail screen is showing.
       const background = grouped && (screens.current === 0 || document.visibilityState !== "visible");
@@ -602,7 +604,7 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
         void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
       }, ...readArgs).then(async brief => {
         if (!current()) return;
-        if (history === requestedHistory) requestedHistory = undefined;
+        if (history === histories.current.get(briefScope)) histories.current.delete(briefScope);
         failedScans = 0;
         onGood();
         if (brief.scanPaused) {
@@ -654,7 +656,14 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
           summarize(false, "no_credit");
           return;
         }
-        let pause: number | undefined = BRIEF_RETRY_MS[failedScans];
+        if (error instanceof Error && error.name === "OlderPodRefusedRequest" && history !== undefined) {
+          // This agent cannot keep that range. Checks go on with the one it has, which the banner shows.
+          if (history === histories.current.get(briefScope)) histories.current.delete(briefScope);
+          retryTimer = window.setTimeout(() => update(true), CONTINUE_SCAN_MS);
+          return;
+        }
+        // The check went silent, so the owner already waited for it: say so now, not after the quiet tries.
+        let pause: number | undefined = error instanceof MailOverviewError ? undefined : BRIEF_RETRY_MS[failedScans];
         if (grouped && pause !== undefined) pause += Math.round(Math.random() * 1_000);
         if (pause === undefined) {
           rest();
@@ -667,13 +676,14 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
         retryTimer = window.setTimeout(() => update(true), pause);
       }).finally(() => {
         pending = false;
-        if (requestedHistory !== undefined && requestedHistory !== history && current()) update(true);
+        const chosen = histories.current.get(briefScope);
+        if (chosen !== undefined && chosen !== history && current()) update(true);
       });
     };
     extensions.current.set(briefScope, choice => {
       if (!current()) return;
       // Only the latest explicit choice waits behind an active live-history read.
-      requestedHistory = choice;
+      histories.current.set(briefScope, choice);
       asked = true;
       update(true);
     });

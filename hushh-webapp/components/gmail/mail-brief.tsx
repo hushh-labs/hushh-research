@@ -570,9 +570,9 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
   // What the owner moves or tracks here shows at once, so this list always has room for a full one.
   const { shown, reserved, tools } = useConversationRows(rows, OVERVIEW_FOLLOWUPS_LIMIT, heading, { reserve, loading, away, grows: true });
   const ready = !followups || followups.ready;
-  const { windowDays = 0, historySince, mixedWindows } = brief.data?.coverage ?? {};
+  const { windowDays = 0, historySince, historyZone, mixedWindows } = brief.data?.coverage ?? {};
   // One number of days is only true when every mailbox was read that far back.
-  const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{` One checked the last ${windowDays} days of mail.`}</span> : null}</>;
+  const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{historyZone ? " One checked today’s mail." : ` One checked the last ${windowDays === 1 ? "day" : `${windowDays} days`} of mail.`}</span> : null}</>;
   return (
     <section className={`${styles.section} ${styles.needs} ${styles.waits}`} aria-labelledby="brief-followups-title" data-testid="mail-followups">
       <div className={`${styles.head} ${board.board} ${board.head}`}>
