@@ -8,11 +8,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailHero } from "@/components/gmail/mail-hero";
 import { MailManageMailboxes, type ManagedMailbox } from "@/components/gmail/mail-manage-mailboxes";
+import { mailboxNames, type MailboxNames } from "@/lib/mail/mailbox-names";
+
+const mail = vi.hoisted(() => ({ session: null as { mailboxNames: MailboxNames } | null }));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => mail.session }));
 
 // The confirmation dialog's focus scope restores focus on a 0 ms timer after it unmounts. Let that
 // timer run while the DOM still exists, or it fires after teardown and fails the whole shard.
 afterEach(async () => {
   cleanup();
+  mail.session = null;
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
@@ -77,5 +82,33 @@ describe("Manage mailboxes", () => {
     rerender(<MailManageMailboxes open onOpenChange={vi.fn()} mailboxes={mailboxes} busy={false} onDisconnect={vi.fn()} />);
     expect(await screen.findByText("a@example.test")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
+  });
+
+  it("renames a mailbox, refuses a name another one has, and says when it was not saved", async () => {
+    mail.session = { mailboxNames: mailboxNames(["a@example.test", "sam@gmail.com"], []) };
+    const onRename = vi.fn().mockResolvedValue(undefined);
+    render(<MailManageMailboxes open onOpenChange={vi.fn()} mailboxes={[box("a"), box("b", { email: "sam@gmail.com" })]} busy={false} onDisconnect={vi.fn()} onRename={onRename} />);
+    const rename = () => screen.getByRole("button", { name: "Rename Work (a@example.test)" });
+    fireEvent.click(rename());
+    const field = screen.getByRole("textbox", { name: "Name for a@example.test" });
+    expect(field).toHaveValue("Work");
+    const save = (name: string) => {
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: name } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    };
+    save(" personal ");
+    expect(screen.getByRole("alert")).toHaveTextContent("Another mailbox is called personal.");
+    expect(onRename).not.toHaveBeenCalled();
+    save("  Side   shop ");
+    expect(onRename).toHaveBeenLastCalledWith("a", "Side shop");
+    await waitFor(() => expect(rename()).toHaveFocus());
+    onRename.mockRejectedValue(new Error("That didn’t save. Try again."));
+    fireEvent.click(rename());
+    save("");
+    expect(onRename).toHaveBeenLastCalledWith("a", "");
+    expect(await screen.findByRole("alert")).toHaveTextContent("That didn’t save. Try again.");
+    // The address is there when something is about to be deleted.
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Personal (sam@gmail.com)" }));
+    expect(await screen.findByText("Disconnect Personal (sam@gmail.com)?")).toBeTruthy();
   });
 });

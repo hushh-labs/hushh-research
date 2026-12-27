@@ -1,5 +1,7 @@
 "use client";
 
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
+import { MailboxName } from "./mailbox-name";
 import styles from "./mail-mailbox-status.module.css";
 
 /**
@@ -11,16 +13,18 @@ export function MailboxesUnavailable({ mailboxes, busy, onSignIn }: {
   busy: boolean;
   onSignIn: (id: string) => void;
 }) {
+  const { nameOf, fullOf } = useMailboxNames();
   if (!mailboxes.length) return null;
   return (
     <ul className={styles.list} aria-label="Mailboxes not shown" data-testid="mailboxes-unavailable">
       {mailboxes.map(({ id, address }) => (
         <li key={id} className={styles.item}>
           <div className={styles.row}>
-            <span className={styles.address}>{address}</span>
+            <MailboxName className={styles.address} address={address} />
+            {nameOf(address) === address ? null : <span className={styles.meta}>{address}</span>}
             <span className={styles.meta}>Needs sign-in. Its mail is not shown.</span>
           </div>
-          <button type="button" className={styles.retry} disabled={busy} onClick={() => onSignIn(id)} aria-label={`Sign in to ${address}`}>
+          <button type="button" className={styles.retry} disabled={busy} onClick={() => onSignIn(id)} aria-label={`Sign in to ${fullOf(address)}`}>
             Sign in
           </button>
         </li>
@@ -53,6 +57,7 @@ export function MailMailboxStatus({
   onOpen: (id: string) => void;
   onRetry: () => void;
 }) {
+  const { fullOf } = useMailboxNames();
   const failed = lanes.filter((lane) => lane.failed);
   if (lanes.length < 2 || !failed.length) return null;
   return (
@@ -63,10 +68,10 @@ export function MailMailboxStatus({
             type="button"
             className={styles.row}
             onClick={() => onOpen(lane.id)}
-            aria-label={`${lane.address}, could not be checked. Open this mailbox`}
+            aria-label={`${fullOf(lane.address)}, could not be checked. Open this mailbox`}
             data-testid="mailbox-status-row"
           >
-            <span className={styles.address}>{lane.address}</span>
+            <MailboxName className={styles.address} address={lane.address} />
             <span className={styles.meta}>Could not check</span>
           </button>
           <button type="button" className={styles.retry} onClick={onRetry} data-testid="mailbox-status-retry">

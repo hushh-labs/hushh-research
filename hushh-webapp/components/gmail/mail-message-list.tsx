@@ -9,6 +9,7 @@ import type { MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { openIntent } from "@/lib/mail/open-intent";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import { cn } from "@/lib/utils";
 import { MailSwipeRow } from "./mail-swipe-row";
@@ -85,7 +86,7 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
         <span className={cn(styles.subject, !item.subject.trim() && styles.missing)}>{subject}</span>
         <span id={describedBy} className={styles.preview}>{item.preview}</span>
       </span>
-      {mailbox ? <span className={styles.mailbox}>{mailbox}</span> : null}
+      {mailbox ? <span className={styles.mailbox} title={item.box.address}>{mailbox}</span> : null}
     </button>
   );
   const star = (
@@ -146,11 +147,12 @@ export function MailMessageList({ items, label, view, now, multiple, kind = "mai
   /** The same object while its handlers are the same, so only a changed row draws again. */
   on: MailRowHandlers;
 }) {
+  const { nameOf } = useMailboxNames();
   return (
     <ul className={styles.list} aria-label={label} onKeyDown={moveFocus}>
       {items.map((item) => (
         <MailRow key={item.source} item={item} kind={kind} view={view} now={now} on={on}
-          mailbox={multiple ? item.box.address : null} selected={selected ? selected.has(item.source) : null} />
+          mailbox={multiple ? nameOf(item.box.address) : null} selected={selected ? selected.has(item.source) : null} />
       ))}
     </ul>
   );
