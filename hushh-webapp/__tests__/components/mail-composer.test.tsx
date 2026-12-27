@@ -700,6 +700,14 @@ describe("people found late for Reply all", () => {
     expect(drafts.saveMailDraft.mock.calls[0]![1].draft).toMatchObject({ cc: ["kim@example.test"], bcc: ["lee@example.test"] });
   });
 
+  it("moves someone from Cc to Bcc when they are added there", async () => {
+    await opening()(["lee@example.test", "kim@example.test"]);
+    add("Bcc", "lee@example.test");
+    expect(list("Bcc")).toContain("lee@example.test");
+    expect(list("Cc")).toContain("kim@example.test");
+    expect(list("Cc")).not.toContain("lee@example.test");
+  });
+
   it("does not add the person in To", async () => {
     await opening()(["ada@example.test", "kim@example.test"]);
     expect(list("Cc")).toContain("kim@example.test");
