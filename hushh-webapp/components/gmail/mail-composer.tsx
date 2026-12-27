@@ -15,7 +15,7 @@ import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMail
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 import { holdSend, isHeld, keepForSending, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
-import { attachmentDoubt, greetingDoubt } from "@/lib/mail/mail-send-doubts";
+import { attachmentDoubt, greetingDoubt, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { MailFollowupsService, ReplyRefused, type DraftObligation, type DraftProgress, type DraftWriting, type SmartReply } from "@/lib/services/mail-followups-service";
@@ -111,10 +111,6 @@ const codeOf = (cause: unknown) => (cause as { code?: unknown } | null)?.code;
 const messageOf = (cause: unknown, fallback: string) => sendFailure(cause, undefined, fallback);
 /** Saving comes before the wait, so what stopped it also stopped the send. */
 const unsent = (message: string) => (message.includes("Nothing was") ? message.replace("Nothing was saved.", "Nothing was sent.") : `${message} Nothing was sent now.`);
-/** A note that asks who the email is for. It is answered once the owner filled that in. */
-const ABOUT_PEOPLE = /\b(?:recipients?|cc|bcc|to whom|e-?mail address(?:es)?|address(?:es)? (?:for|of)|whom? (?:should|will|is|do|to)\b.*\b(?:receive|get|send|sent|e-?mail|message|for|to))\b/i;
-/** One person is missing. Another recipient does not answer that by itself. */
-const ABOUT_ONE = /\baddress(?:es)? (?:for|of)\b/i;
 
 /** Rendered inside the window, so it runs when the window is really there and has taken focus itself. */
 function FocusField({ field }: { field: RefObject<HTMLElement | null> }) {
@@ -206,7 +202,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [wish, setWish] = useState("");
   const [writing, setWriting] = useState<DraftProgress | true | null>(null);
   const [checking, setChecking] = useState(false);
-  const [written, setWritten] = useState<{ before: Words; after: Words; people: string; notes: string[]; suggestions: readonly SmartReply[] } | null>(null);
+  const [written, setWritten] = useState<{ before: Words; after: Words; notes: string[]; missingPeople: readonly MissingPerson[]; suggestions: readonly SmartReply[] } | null>(null);
 
   /** What was pressed to open this. The shared dialog cannot return to it by itself, as it is not its trigger. */
   const [opener] = useState(() => ({ from: reply?.opener ?? saved?.opener ?? document.activeElement }));
@@ -545,6 +541,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     let failed = WRITE_FAILED;
     try {
       let notes: string[] = [];
+      let missingPeople: readonly MissingPerson[] = [];
       let suggestions: readonly SmartReply[] = [];
       let after: Words;
       let sentTo = everyone;
@@ -556,7 +553,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           box, answering, ask?.expectation ?? `Reply to this message: ${(reply?.subject || words.subject).trim() || "No subject"}`.slice(0, 500), signal, {
             ...(ask ? { obligations: ask.obligations, writing: ask.writing, fresh: Boolean(written || card?.draft) } : { direct: true, fresh: true }),
             signer,
-            onNotes: (found) => { notes = found.missing; suggestions = found.suggestions; others = found.replyAllCc; },
+            onNotes: (found) => { notes = found.missing; missingPeople = found.missingPeople ?? []; suggestions = found.suggestions; others = found.replyAllCc; },
             onProgress: (progress) => { if (!signal.aborted) setWriting(progress); },
           });
         // Their answer is looked for while the words are written, so the owner waits for the slower of the two.
@@ -591,6 +588,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           instruction: words.subject.trim() ? `${wish.trim()}\n\nSubject: ${words.subject.trim()}` : wish.trim(),
         });
         notes = answer.missingDetails;
+        missingPeople = answer.missingPeople ?? [];
         // An email that is passed on stays under the new words.
         const quote = prefill?.quote && words.body.includes(prefill.quote) ? prefill.quote : undefined;
         after = { subject: words.subject.trim() ? words.subject : answer.subject, body: withQuote(answer.body, quote) };
@@ -603,7 +601,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       suggestions = suggestions.map((item) => ({ ...item, body: greet(item.body) }));
       // Written again without a change in between: Undo still goes back to the owner's own words.
       const again = written && written.after.body === words.body && written.after.subject === words.subject;
-      setWritten({ before: again ? written.before : words, after, people: sentTo, notes, suggestions });
+      setWritten({ before: again ? written.before : words, after, notes, missingPeople, suggestions });
       setWords(after);
       setAsking(false);
       requestAnimationFrame(() => bodyField.current?.focus());
@@ -640,8 +638,10 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     bodyField.current?.focus();
   }
 
-  const notes = (written?.notes ?? []).filter((note) =>
-    !(ABOUT_PEOPLE.test(note) && hasRecipient && (!ABOUT_ONE.test(note) || everyone !== written!.people)));
+  // Only a question that says whose address it asks for can be answered here. The others stay.
+  const askedFor = written?.missingPeople ?? [];
+  const stillAsked = new Set(unanswered(askedFor, { to: people.addresses, cc: extra.cc ?? [], bcc: extra.bcc ?? [] }).map(({ question }) => question));
+  const notes = (written?.notes ?? []).filter((note) => stillAsked.has(note) || !askedFor.some(({ question }) => question === note));
   const readOnly = readOnlyReason(kept);
   // Nothing can be typed over a draft that is not here yet.
   const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);

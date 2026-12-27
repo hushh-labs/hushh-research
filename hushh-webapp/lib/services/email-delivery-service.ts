@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { confirmPrivateGoogleAction, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { AuthService } from './auth-service';
@@ -9,6 +10,7 @@ import {
 import { mailReviewHash } from "@/lib/mail/mail-attachments";
 import { deliverableEmailHtml, emailHtmlToText } from "@/lib/mail/email-html";
 import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import type { MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 
 /**
@@ -52,6 +54,8 @@ export type DriveAttachmentPreview = {
 
 export type EmailDraftResult = EmailDraft & {
   missingDetails: string[];
+  /** Which of those ask for someone's address. An older agent does not say. */
+  missingPeople?: MissingPerson[];
 };
 
 export type PreparedEmailSend = {
@@ -471,6 +475,7 @@ function sourceBinding(draft: EmailDraft): Record<string, string> {
   return {};
 }
 
+const missingPeopleSchema = z.array(z.object({ field: z.enum(["to", "cc", "bcc"]), name: z.string(), question: z.string() }));
 function draftFromPayload(payload: unknown): EmailDraftResult {
   const record = asRecord(payload);
   return {
@@ -480,6 +485,7 @@ function draftFromPayload(payload: unknown): EmailDraftResult {
     subject: stringValue(record, "subject"),
     body: stringValue(record, "body"),
     missingDetails: stringList(record, "missing_details", "missingDetails"),
+    missingPeople: missingPeopleSchema.safeParse(record?.missing_recipients).data,
   };
 }
 

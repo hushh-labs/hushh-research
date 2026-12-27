@@ -526,17 +526,41 @@ describe("what is asked before an email goes out", () => {
     expect(drafts.saveMailDraft).not.toHaveBeenCalled();
   });
 
-  it("drops the questions about people once To, Cc or Bcc answer them, and keeps the others", async () => {
-    delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Hall", body: "Is it free?", missingDetails: ["Who should receive this email?", "Email address for Lee", "The time is not stated."] });
+  it("drops a question about a person once their own field answers it, and keeps the others", async () => {
+    const lee = "¿Cuál es la dirección de Lee?";
+    const sam = "Email address for Sam";
+    const other = "Should the bcc list be mentioned?";
+    delivery.draft.mockResolvedValue({
+      to: "", cc: "", bcc: "", subject: "Hall", body: "Is it free?", missingDetails: [other, lee, sam],
+      missingPeople: [{ field: "to", name: "Lee", question: lee }, { field: "bcc", name: "Sam", question: sam }],
+    });
     show(fresh);
     fireEvent.click(button("Write it for me"));
     type("What should this email say?", "Ask if the hall is free");
     fireEvent.click(button("Write it"));
-    expect(await screen.findByText("Who should receive this email?")).toBeVisible();
+    expect(await screen.findByText(lee)).toBeVisible();
+    type("To", "ada@example.test");
+    type("Subject", "The hall on Friday");
+    expect(screen.getByText(lee)).toBeVisible();
+    type("To", "ada@example.test, lee@example.test");
+    expect(screen.queryByText(lee)).toBeNull();
+    expect(screen.getByText(sam)).toBeVisible();
+    fireEvent.click(button("Cc Bcc"));
+    type("Add Bcc", "sam@example.test");
+    fireEvent.keyDown(field("Add Bcc"), { key: "Enter" });
+    await waitFor(() => expect(screen.queryByText(sam)).toBeNull());
+    expect(screen.getByText(other)).toBeVisible();
+  });
+
+  it("keeps every question of an older agent, which does not say what each one asks for", async () => {
+    delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Hall", body: "Is it free?", missingDetails: ["Who should be in Bcc?"] });
+    show(fresh);
+    fireEvent.click(button("Write it for me"));
+    type("What should this email say?", "Ask if the hall is free");
+    fireEvent.click(button("Write it"));
+    await screen.findByText("Who should be in Bcc?");
     type("To", "lee@example.test");
-    expect(screen.queryByText("Who should receive this email?")).toBeNull();
-    expect(screen.queryByText("Email address for Lee")).toBeNull();
-    expect(screen.getByText("The time is not stated.")).toBeVisible();
+    expect(screen.getByText("Who should be in Bcc?")).toBeVisible();
   });
 
   it("does not offer to send later before there is someone to send it to", async () => {
@@ -771,6 +795,7 @@ it("starts with everyone in Cc for Reply all", async () => {
   fireEvent.click(button("Confirm and send"));
   await waitFor(() => expect(drafts.saveMailDraft).toHaveBeenCalled());
   expect(drafts.saveMailDraft.mock.calls[0]![1].draft).toMatchObject({ cc: ["lee@example.test"], replyAll: true });
+  await waitFor(() => expect(mail.sendReply).toHaveBeenCalled());
 });
 
 describe("a new email", () => {

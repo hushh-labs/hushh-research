@@ -6,6 +6,7 @@ import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-g
 import { ApiService } from "./api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { forgetConversations, heldConversation, readConversationAhead } from "@/lib/mail/prepared-conversation";
+import type { MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { chosenFiles, fileToBase64, recipientsOf, replyReviewHash } from "@/lib/mail/mail-attachments";
 import {
   attachmentSchema,
@@ -36,6 +37,8 @@ export type SmartReply = { label: string; body: string };
 /** What the writer and the mailbox want the owner to see beside a draft. */
 export type DraftNotes = {
   missing: string[];
+  /** Which of those ask for someone's address. */
+  missingPeople?: MissingPerson[];
   /** The other people on the email, whom Reply all would add. Never added without the owner's choice. */
   replyAllCc: string[];
   /** Alternative replies, only when the email asks the owner a question or for a decision. */
@@ -448,7 +451,13 @@ function mailFollowupsClient() {
       olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
       result = await readDraft({ ...selection(box), source, expectation }, answer, signal, extra.onProgress);
     }
-    const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
+    // The agent's first note says that this person's address was not found.
+    const nobody = result.delegate?.found === false && result.missing?.[0];
+    const notes: DraftNotes = {
+      missing: result.missing ?? [],
+      ...(nobody ? { missingPeople: [{ field: "to", name: result.delegate!.name, question: nobody }] } : {}),
+      replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [],
+    };
     // The email asked the owner to pass this on: the message is for that person, composed to the address
     // the pod found, and never a reply (so neither Reply all nor a hand-over applies to it).
     const written: DraftShape = result.delegate

@@ -24,6 +24,23 @@ function couldBe(name: string, address: string) {
   return parts.some((part) => (part.length >= 3 && name.startsWith(part)) || (part.length === 1 && name.startsWith(part)));
 }
 
+/** Someone an email still needs the address of, and the field they belong in. The name can be empty. */
+export type MissingPerson = { field: "to" | "cc" | "bcc"; name: string; question: string };
+
+/** The questions no address answers yet. One address answers one question, in its own field, and only for a person it fits. */
+export function unanswered(missing: readonly MissingPerson[], on: Readonly<Record<MissingPerson["field"], readonly string[]>>): MissingPerson[] {
+  const left = { to: [...on.to], cc: [...on.cc], bcc: [...on.bcc] };
+  // A question without a name takes any address, so those with one choose first.
+  const named = [...missing].sort((a, b) => Number(!words(a.name).length) - Number(!words(b.name).length));
+  return named.filter(({ field, name }) => {
+    // By first name: people who share a family name are not each other.
+    const first = words(name)[0];
+    const found = left[field].findIndex((address) => !first || (!SHARED.test(address) && couldBe(first, address)));
+    if (found >= 0) left[field].splice(found, 1);
+    return found < 0;
+  });
+}
+
 /** The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits. */
 export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
   const found = GREETING.exec(ownWords(body))?.[1];
