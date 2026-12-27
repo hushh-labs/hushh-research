@@ -209,6 +209,8 @@ _BODY_TEXT_BUDGET = 16000
 _ANALYSIS_BODY_TEXT_BUDGET = 60000
 _ANALYSIS_RESULT_JSON_BUDGET = 96000
 _RESULT_JSON_BUDGET = 24000
+# File names listed for one email in an answer.
+_NAMED_FILES = 5
 # Coverage is added after the trim, and the private agent refuses a larger result.
 _COVERAGE_JSON_BYTES = 500
 _FULL_FIELDS = "id,threadId,internalDate,labelIds,payload"
@@ -2404,7 +2406,13 @@ class GmailMetadataReader:
                 messages = messages[-_MAX_FULL_THREAD_MESSAGES:]
                 items_omitted = True
             raw_items = [
-                self._readable_item(m, mailbox, skip_unreadable=operation == "read_thread")
+                self._readable_item(
+                    m,
+                    mailbox,
+                    skip_unreadable=operation == "read_thread",
+                    # Like the paperclip on a row, a picture inside the text is not a file.
+                    include_attachments=_carries_a_file(m["payload"]),
+                )
                 for m in messages
             ]
             if raw_items and all(item.get("unreadable") for item in raw_items):
@@ -2472,6 +2480,9 @@ class GmailMetadataReader:
             if "body" in item:
                 projected["body"] = item["body"]
                 projected["body_truncated"] = item["body_truncated"]
+            if item.get("attachments"):
+                projected["attachments"] = item["attachments"][:_NAMED_FILES]
+                content_shortened |= len(item["attachments"]) > _NAMED_FILES
             if item.get("unreadable"):
                 projected["unreadable"] = True
             if "thread_ref" in item:
@@ -2509,6 +2520,11 @@ class GmailMetadataReader:
         # A thread runs oldest to newest, so there the front goes and the rest is renumbered: its
         # numbers were not offered yet.
         dropped_front = 0
+        # An email is worth more than the names of its files, so the names go first.
+        if len(json.dumps(result).encode("utf-8")) > result_json_budget:
+            for item in items:
+                if item.pop("attachments", None):
+                    content_shortened = result["truncated"] = True
         while len(json.dumps(result).encode("utf-8")) > result_json_budget and items:
             if operation == "read_thread" and len(items) > 1:
                 items.pop(0)

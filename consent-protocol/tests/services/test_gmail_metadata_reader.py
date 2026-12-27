@@ -1020,6 +1020,28 @@ async def test_owner_bound_read_projects_safe_links_and_refuses_changed_mailbox_
         await reader.require_current()
 
 
+@pytest.mark.parametrize("budget", [None, 700])
+async def test_a_read_email_names_its_files_and_gives_them_up_before_the_email(monkeypatch, budget):
+    if budget:
+        coverage = metadata_reader_module._COVERAGE_JSON_BYTES
+        monkeypatch.setattr(metadata_reader_module, "_RESULT_JSON_BUDGET", budget + coverage)
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "m-1"}]})
+        files = [
+            {"mimeType": "application/pdf", "filename": f"{index} {'plan' * 25}.pdf"}
+            for index in range(7)
+        ]
+        return _response(_full_message("m-1", [_part("text/plain", "See the plan."), *files]))
+
+    result = await _reader(_Gmail(), respond).read("read_message", {"query": "plan", "limit": 1})
+    (item,) = result["untrusted_external_content"]
+    assert item["body"] == "See the plan."
+    assert len(item.get("attachments", [])) == (0 if budget else 5)
+    assert result["coverage"]["content_shortened"] is True
+
+
 async def test_thread_read_returns_each_message_body_in_thread_order():
     def respond(request):
         if request.url.path.endswith("/messages"):
