@@ -316,6 +316,56 @@ def test_targeted_pack_stops_after_interruption() -> None:
     assert calls[-1] == "run test:layout-contracts", calls
 
 
+def test_parallel_node_targeted_packs_preserve_failures_and_interruption() -> None:
+    changed = "\n".join((
+        "hushh-webapp/components/calendar/calendar-invitations.tsx",
+        "hushh-webapp/lib/theme/accent.ts",
+        "hushh-webapp/lib/share/app-origin.ts",
+    ))
+    code, serial_calls, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "1",
+    })
+    assert code == 0, output
+    code, parallel_calls, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "2",
+    })
+    assert code == 0, output
+    assert sorted(parallel_calls) == sorted(serial_calls), (parallel_calls, serial_calls)
+
+    code, _, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "2",
+        "NPM_STUB_FAIL": "verify:accent",
+        "NPM_STUB_EXIT": "19",
+    })
+    assert code == 1 and "Failed targeted web checks (1):" in output and "  - accent identity" in output, output
+
+    code, _, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "2",
+        "NPM_STUB_FAIL": "test:calendar-hussh-photos",
+        "NPM_STUB_EXIT": "130",
+    })
+    assert code == 130 and "Targeted check interrupted:" in output, output
+
+    code, _, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_WORKERS": "0",
+    })
+    assert code == 2 and "Invalid WEB_TARGETED_WORKERS" in output, output
+
+
 def test_browser_commands_report_all_failures_but_stop_on_cancellation() -> None:
     from unittest.mock import patch
     from types import SimpleNamespace
@@ -825,6 +875,7 @@ def main() -> int:
         test_functional_browser_plans_keep_chromium_from_multi_project_packs,
         test_browser_commands_report_all_failures_but_stop_on_cancellation,
         test_targeted_pack_stops_after_interruption,
+        test_parallel_node_targeted_packs_preserve_failures_and_interruption,
         test_functional_browser_plan_accumulates_project_syntax_and_fails_closed,
         test_browser_plan_skips_only_known_no_browser_selection,
         test_browser_plan_unknown_full_scope_and_missing_metadata_fail_closed,

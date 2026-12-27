@@ -25,6 +25,8 @@ runs:
     - uses: astral-sh/setup-uv@v7
       with:
         version: "0.10.10"
+        enable-cache: true
+        cache-dependency-glob: "${{ inputs.protocol-dir }}/uv.lock"
 
     - shell: bash
       run: |

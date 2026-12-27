@@ -552,23 +552,27 @@ jobs:
         shell: bash
         run: npm run --prefix hushh-webapp verify:capacitor:product-assets
 
-      - name: Cache Swift packages
-        uses: actions/cache@v5
+      # Restore only the lightweight (~310 MB) main-owned SwiftPM binary downloads.
+      # Never save the multi-GiB full Swift clone cache (~4.8 GB), which evicts
+      # npm, Next.js, uv, and Gradle caches from GitHub's shared 10 GB budget.
+      - name: Restore Swift binary downloads from main
+        id: spm-cache
+        uses: actions/cache/restore@v5
         with:
-          path: |
-            ${{ runner.temp }}/spm
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('hushh-webapp/ios/App/CapApp-SPM/Package.swift', 'hushh-webapp/ios/**/Package.resolved') }}
-          restore-keys: |
-            spm-${{ runner.os }}-
+          path: ${{ runner.temp }}/spm-cache/artifacts
+          key: ios-spm-artifacts-v2-xcode27.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hushh-webapp/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'hushh-webapp/ios/App/CapApp-SPM/Package.swift') }}
 
       - name: Resolve Swift package dependencies
         shell: bash
+        env:
+          SPM_CACHE_HIT: ${{ steps.spm-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
+          if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
           xcodebuild -resolvePackageDependencies \
             -project "$XCODE_PROJECT" \
             -scheme "$XCODE_SCHEME" \
+            -packageCachePath "${RUNNER_TEMP}/spm-cache" \
             -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm"
 
       - name: Run core iOS App Intent and action tests
