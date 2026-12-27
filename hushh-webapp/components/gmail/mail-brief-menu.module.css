@@ -35,6 +35,9 @@
 .itemNote { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 .itemChevron { flex: none; width: 18px; height: 18px; color: var(--app-secondary-label); }
 
+.itemCheck { flex: none; width: 18px; height: 18px; color: var(--app-accent); }
+.problem { margin: 0; color: var(--app-destructive); font-size: var(--one-type-caption-size); line-height: 20px; }
+
 .custom { display: flex; flex-direction: column; gap: 10px; }
 .fieldLabel { color: var(--app-secondary-label); font-size: 14px; line-height: 20px; font-weight: 550; }
 .field {
