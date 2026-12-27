@@ -135,13 +135,25 @@ class SelectEverythingTest(unittest.TestCase):
         everything = sum(1 for line in (ROOT / selection.MANIFEST).read_text().splitlines()
                          if line.strip() and not line.startswith("#"))
         for event, base, changed in (
-            ("merge_group", "dev", ["docs/a.md"]), ("workflow_dispatch", "dev", ["docs/a.md"]), ("", "dev", ["docs/a.md"]),
+            ("merge_group", "dev", ["docs/a.md"]),
+            ("merge_group", "uat", ["docs/a.md"]),
+            ("merge_group", "main", ["docs/a.md"]),
+            ("merge_group", "uat-isolated", ["docs/a.md"]),
+            ("merge_group", "integration/pr-train", ["docs/a.md"]),
+            ("merge_group", "dev", [f"{P}/hushh_mcp/services/one_location_circle_service.py"]),
+            ("workflow_dispatch", "dev", ["docs/a.md"]), ("", "dev", ["docs/a.md"]),
             ("pull_request", "uat", ["docs/a.md"]), ("pull_request", "main", ["docs/a.md"]),
             ("pull_request", "", ["docs/a.md"]), ("pull_request", "dev", None),
         ):
             result = selection.select(event, base, changed)
             self.assertEqual(result.mode, "all", (event, base, changed))
             self.assertEqual(len(result.parallel) + len(result.database), everything)
+            if event == "merge_group":
+                self.assertEqual(
+                    selection.lane_outputs(result, "true"),
+                    {"backend_tests": "all", "backend_test_files": "", "database": "true"},
+                    (event, base, changed),
+                )
 
     def test_unparseable_source_and_stale_manifest(self):
         for broken in ({f"{P}/hushh_mcp/one.py": "def ("}, {f"{P}/tests/test_far.py": None}):

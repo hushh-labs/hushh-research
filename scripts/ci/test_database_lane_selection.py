@@ -42,7 +42,9 @@ class SelectionTest(unittest.TestCase):
         self.assertIn("merge queue runs database contracts", reason)
 
     def test_every_other_event_and_destination_runs_database(self):
-        for event in ("merge_group", "workflow_dispatch", "push", ""):
+        for base in ("dev", "uat", "main", "uat-isolated", "integration/pr-train", ""):
+            self.assertSelected(FRONTEND_ONLY, event="merge_group", base=base)
+        for event in ("workflow_dispatch", "push", ""):
             self.assertSelected(FRONTEND_ONLY, event=event)
         for base in ("main", "uat", "uat-isolated", "integration/pr-train", "feature/x", ""):
             self.assertSelected(FRONTEND_ONLY, base=base)
