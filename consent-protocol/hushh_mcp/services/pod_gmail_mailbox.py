@@ -502,12 +502,17 @@ class PodGmailMailboxActions(GmailMailboxActions):
         }
 
     async def _current_draft(
-        self, drafts: SavedDrafts, target: dict[str, Any], *, writes: bool = True
+        self,
+        drafts: SavedDrafts,
+        target: dict[str, Any],
+        *,
+        answering: GmailReplyContext | None = None,
+        writes: bool = True,
     ) -> SavedDraft | None:
         """The Gmail draft this write belongs to, still as the owner left it, or None for a new one."""
         tried = target["tried"]
         if not target.get("draft_id"):
-            return await drafts.with_content(tried) if tried else None
+            return await drafts.with_content(tried, answering) if tried else None
         found = await drafts.read(target["draft_id"])
         if found.message_id != target["message_id"] and found.digest() not in tried:
             raise _error("GMAIL_DRAFT_CHANGED", "This draft changed in Gmail.")
@@ -671,8 +676,18 @@ class PodGmailMailboxActions(GmailMailboxActions):
         self, proposal: dict[str, Any], require_access: RequireAccess
     ) -> dict[str, Any]:
         """Where this draft goes, checked again right before Gmail is asked to write it."""
+        answering: GmailReplyContext | None = None
+        if proposal.get("answering"):
+            from hushh_mcp.services.pod_mail_followups import Source
+
+            source, _, _ = await self._reply_envelope(
+                Source.model_validate(proposal["answering"]), require_access
+            )
+            if source.fingerprint != proposal["answering_fingerprint"]:
+                raise changed()
+            answering = source.reply_context
         _, drafts = await self._saved_drafts(proposal["mailbox"])
-        found = await self._current_draft(drafts, proposal["saved"])
+        found = await self._current_draft(drafts, proposal["saved"], answering=answering)
         terms: dict[str, Any] = {}
         if found:
             terms = {
@@ -683,16 +698,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
             if found.html and found.body == proposal["draft"]["body"]:
                 # The words did not change, so neither does the formatting they have in Gmail.
                 terms["html"] = found.html
-        if proposal.get("answering"):
-            from hushh_mcp.services.pod_mail_followups import Source
-
-            source, _, _ = await self._reply_envelope(
-                Source.model_validate(proposal["answering"]), require_access
-            )
-            if source.fingerprint != proposal["answering_fingerprint"]:
-                raise changed()
-            terms["reply_context"] = source.reply_context
+        if answering:
+            terms["reply_context"] = answering
         return terms
+
+    async def _saved_names(
+        self, held: credentials.ConnectorCredential, draft_id: str, message_id: str
+    ) -> dict[str, str] | None:
+        """The sealed names of the draft Gmail just saved, so the window never has to look for it."""
+        from hushh_mcp.services.mail_source_identity import seal_source_id
+
+        # It is saved either way: failing to name it never fails the save.
+        try:
+            place = await self._place(held)
+            own = await self._place(held, ":draft")
+            return {
+                "draft": seal_source_id(**own, message_id=draft_id),
+                "source": seal_source_id(**place, message_id=message_id),
+            }
+        except Exception as error:  # noqa: BLE001
+            logger.warning("pod_mail_saved_draft_not_named reason=%s", type(error).__name__)
+            return None
 
     async def propose_prepared_draft(
         self,
@@ -1314,6 +1340,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 if box:
                     held_mailbox(box)
                 result = await self._deliver(token, proposal, send_by=send_by, **terms)
+                message_id = result.pop("draft_message_id", "")
+                if box and "saved" in proposal and result["status"] == "saved":
+                    result["saved"] = await self._saved_names(bound, result["draft_id"], message_id)
                 if result["status"] == "sent" and reviewed:
                     attachment_staging().discard(
                         owner=self._owner, ids=[str(item.get("id")) for item in reviewed]
@@ -1476,6 +1505,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             return {
                 "status": "saved",
                 "draft_id": identifier,
+                "draft_message_id": str((body.get("message") or {}).get("id") or ""),
                 "action": action,
             }
         sent_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
