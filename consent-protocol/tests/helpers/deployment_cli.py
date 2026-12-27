@@ -216,7 +216,7 @@ def frontend_release():
         "_CLOUD_RUN_MEMORY": "1Gi",
         "_CLOUD_RUN_MIN_INSTANCES": "2",
         "_CLOUD_RUN_MAX_INSTANCES": "10",
-        "_CLOUD_RUN_CONCURRENCY": "10",
+        "_CLOUD_RUN_CONCURRENCY": "25",
         "_CLOUD_RUN_TIMEOUT_SECONDS": "300",
         "_REGION": "us-central1",
     }
