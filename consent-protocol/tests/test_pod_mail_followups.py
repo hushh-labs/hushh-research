@@ -886,7 +886,7 @@ async def test_a_step_on_an_attached_file_needs_a_file_on_the_email(monkeypatch,
         assert refused.value.detail == {"code": "MAIL_ATTACHMENT_MISSING"}
     else:
         assert "needs_attached_file" not in await track()
-    asked = json.loads(gene.await_args.kwargs["prompt"])["attached_files"]
+    asked = json.loads(gene.await_args.kwargs["prompt"])["untrusted_message"]["attached_files"]
     assert asked == named
 
 
