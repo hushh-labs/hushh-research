@@ -155,6 +155,17 @@ describe("Mail search", () => {
     expect(screen.getAllByRole("button", { name: / subject, Dec/ }).map((row) => row.getAttribute("aria-label"))).toEqual([expect.stringContaining("budget subject"), expect.stringContaining("other subject")]);
   });
 
+  it("keeps words that wait in the box when a filter is chosen", async () => {
+    type("budget");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    type("budget plan");
+    fireEvent.click(within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name: "Has attachment" }));
+    await act(async () => undefined);
+    expect(mail.page.mock.lastCall![1]).toMatchObject({ query: "budget plan", filters: { attachment: true } });
+    expect(field()).toHaveValue("budget plan");
+  });
+
   it("offers a person once in To, with every address, and nobody who cannot be written to", async () => {
     mail.page.mockResolvedValue(answer([
       mailRow("one"), mailRow("two", { sender_address: "maya@home.test" }), mailRow("files", { sender: "Maya (via Files)", sender_address: "files-noreply@files.test" }),

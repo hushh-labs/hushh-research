@@ -148,6 +148,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [search, setSearch] = useState<MailSearch | null>(null);
   const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
   const [searching, setSearching] = useState(false);
+  /** Words in the search box that were not searched yet. */
+  const typed = useRef<MailSearch | null>(null);
+  const setTyped = useCallback((next: MailSearch | null) => { typed.current = next; }, []);
   const own = useMemo(() => listOf(listed, filters), [listOf, listed, filters]);
   const list = results ?? own;
   const kind = (!search && KINDS[section]) || "mail";
@@ -428,6 +431,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     scrollAppToTop();
   };
   const narrow = (next: MailFilters) => {
+    const words = typed.current;
+    // A filter chosen while words wait in the search box is a search for those words.
+    if (words?.text.trim() && isFiltered(next)) return find({ ...words, filters: { ...words.filters, ...next } });
     if (search) return find(mailSearchQuery(search) || isFiltered(next) ? { ...search, filters: next } : null);
     if (!filterable) return;
     listOf.drop(filterable, filters);
@@ -528,7 +534,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <button type="button" className={styles.link} onClick={() => setChosen(null)}>Done</button>
           </> : null}>
           <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
-            onSearch={find} onClear={() => find(null)} onOpenMail={open} />
+            onSearch={find} onClear={() => find(null)} onOpenMail={open} onTyped={setTyped} />
         </MailControls>
         {search || filterable ? (
           <div className={styles.bar}>
