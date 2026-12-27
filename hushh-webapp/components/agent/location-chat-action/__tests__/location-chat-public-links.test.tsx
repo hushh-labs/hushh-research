@@ -3,6 +3,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { OneLocationState } from "@/lib/one-location/types";
 import { LocationChatPublicLinks } from "../location-chat-public-links";
 import { LocationChatPublicShare } from "../location-chat-public-share";
+import { discardLocationChatDirectory, readLocationProposalSettlement } from "@/lib/agent/location-chat-cache-store";
+import { formatPublicInviteDisplayUrl } from "@/lib/one-location/public-invite-url";
 import type { LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 
 const service = vi.hoisted(() => ({ getState: vi.fn(), revokePublicInvite: vi.fn(), createPublicInvite: vi.fn() }));
@@ -28,7 +30,10 @@ function state(ownerId: string, status = "active"): OneLocationState {
   }] } as OneLocationState;
 }
 
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  discardLocationChatDirectory("owner");
+});
 
 test("stops the reviewed public link only after a matching typed confirmation and verified receipt", async () => {
   const router: { reply?: LocationConversationReply | null } = {};
@@ -68,7 +73,7 @@ test("a changed or ambiguous public link review cannot stop a replacement link",
   expect(text).toHaveBeenLastCalledWith(expect.stringContaining("link changed"));
 });
 
-test("only the typed confirmation creates a public link and its bearer token stays out of the transcript", async () => {
+test("only a tap creates a public link and its bearer token stays out of the transcript", async () => {
   const router: { reply?: LocationConversationReply | null } = {};
   const text = vi.fn();
   const loadState = vi.fn().mockResolvedValue({ publicInvites: [] });
@@ -85,8 +90,9 @@ test("only the typed confirmation creates a public link and its bearer token sta
   await waitFor(() => expect(text).toHaveBeenLastCalledWith(expect.stringContaining("Anyone who has it")));
   expect(capture).not.toHaveBeenCalled();
   expect(router.reply?.("yes", durationQuestion)).toBe(false);
+  expect(router.reply?.("yes", text.mock.lastCall?.[0])).toEqual({ tap: "Create public link" });
   expect(service.createPublicInvite).not.toHaveBeenCalled();
-  await act(async () => { router.reply?.("yes", text.mock.lastCall?.[0]); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create public link" })); });
   expect(service.createPublicInvite).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "token", durationHours: 0.5, locationSnapshot: point });
   expect(await screen.findByRole("link", { name: "Open your location link" })).toHaveAttribute("href", expect.stringContaining("/one/location/view/bearer-secret"));
   expect(JSON.stringify(text.mock.calls)).not.toContain("bearer-secret");
@@ -120,4 +126,74 @@ test("a pending stop cannot cross an owner change after its authoritative read",
   await act(async () => { finishRead(state("owner")); });
   expect(service.revokePublicInvite).not.toHaveBeenCalled();
   expect(onChanged).not.toHaveBeenCalled();
+});
+
+test("shortens public link visually to /view/<name>.. while preserving full href and reload settlement", async () => {
+  expect(formatPublicInviteDisplayUrl("https://dev.one.hussh.ai/one/location/view/neelesh.vIHDl-secret-token")).toBe(
+    "https://dev.one.hussh.ai/one/location/view/neelesh..",
+  );
+  const settledDuringConversationText: Array<ReturnType<typeof readLocationProposalSettlement>> = [];
+  const text = vi.fn(() => {
+    settledDuringConversationText.push(readLocationProposalSettlement("owner", "pub-reload-1"));
+  });
+  const loadState = vi.fn().mockResolvedValue({ publicInvites: [] });
+  const point = { latitude: 1, longitude: 1, capturedAt: new Date().toISOString(), sourcePlatform: "web" as const };
+  const capture = vi.fn().mockResolvedValue(point);
+  const invite = {
+    ...state("owner").publicInvites![0]!,
+    publicUrl: "https://dev.one.hussh.ai/one/location/view/neelesh.vIHDl-secret-token",
+  };
+  service.createPublicInvite.mockResolvedValue({
+    invite,
+    publicUrl: "https://dev.one.hussh.ai/one/location/view/neelesh.vIHDl-secret-token",
+  });
+  const { unmount } = render(
+    <LocationChatPublicShare
+      token="token"
+      ownerId="owner"
+      proposalId="pub-reload-1"
+      initialHours={0.25}
+      loadState={loadState}
+      capture={capture}
+      renderPoint={() => null}
+      messageForError={String}
+      onChanged={vi.fn()}
+      onBack={vi.fn()}
+      onConversationText={text}
+    />,
+  );
+  await waitFor(() => expect(screen.getByRole("button", { name: "Create public link" })).toBeTruthy());
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create public link" })); });
+  const anchor = await screen.findByRole("link", { name: "Open your location link" });
+  expect(anchor).toHaveAttribute("href", "https://dev.one.hussh.ai/one/location/view/neelesh.vIHDl-secret-token");
+  expect(anchor).toHaveTextContent("https://dev.one.hussh.ai/one/location/view/neelesh..");
+  const saved = readLocationProposalSettlement("owner", "pub-reload-1");
+  expect(saved?.status).toContain("Your public location link is active");
+  expect(saved?.status).not.toContain("vIHDl-secret-token");
+  expect(settledDuringConversationText.some((entry) => entry?.status.includes("Your public location link is active"))).toBe(true);
+  unmount();
+
+  // After link revocation and full reload, render the settled read-only receipt with zero active create/copy CTAs.
+  const reloadText = vi.fn();
+  const reloadLoadState = vi.fn().mockResolvedValue({ publicInvites: [] });
+  render(
+    <LocationChatPublicShare
+      token="token"
+      ownerId="owner"
+      proposalId="pub-reload-1"
+      allowReview={false}
+      initialHours={0.25}
+      loadState={reloadLoadState}
+      capture={capture}
+      renderPoint={() => null}
+      messageForError={String}
+      onChanged={vi.fn()}
+      onBack={vi.fn()}
+      onConversationText={reloadText}
+    />,
+  );
+  expect(await screen.findByText(/Your public location link is active/i)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Create public link" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+  expect(reloadLoadState).not.toHaveBeenCalled();
 });

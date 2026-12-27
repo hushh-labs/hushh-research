@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyMemoryV2, isMemoryV2Blank, isMemoryV2Markdown, parseMemoryV2, readMemoryV2Page, repairMemoryV2,
-  spliceMemoryV2Page, validateMemoryV2Rewrite, type MemoryV2OwnerRequest,
+  spliceMemoryV2Page, validateMemoryV2Rewrite, withStylePageV2, type MemoryV2OwnerRequest,
 } from "@/lib/pkm/memory-v2";
 import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
 
@@ -24,7 +24,7 @@ const check = (proposed: string, said: string, ownerRequests: MemoryV2OwnerReque
 
 describe("paged memory format", () => {
   it("round-trips pages and knows a blank document", () => {
-    expect(pages(emptyMemoryV2()).map((page) => page.slug)).toEqual(["memory", "identity", "soul"]);
+    expect(pages(emptyMemoryV2()).map((page) => page.slug)).toEqual(["memory", "identity", "soul", "style"]);
     expect(isMemoryV2Blank(emptyMemoryV2())).toBe(true);
     expect(isMemoryV2Blank(base())).toBe(false);
     expect(readMemoryV2Page(base(), "career")).toMatchObject({ folder: "career", owner: true, updated: "2026-12-18" });
@@ -34,7 +34,7 @@ describe("paged memory format", () => {
     const damaged = base().replace("<!-- PAGE: memory -->\n", "").replace("## Facts", "## Facts\n\n- Likes tea");
     expect(isMemoryV2Markdown(damaged)).toBe(true);
     const repaired = repairMemoryV2(damaged);
-    expect(pages(repaired).map((page) => page.slug)).toEqual(["memory", "identity", "soul", "career", "health"]);
+    expect(pages(repaired).map((page) => page.slug)).toEqual(["memory", "identity", "soul", "style", "career", "health"]);
     expect(readMemoryV2Page(repaired, "memory")!.body).toContain("- Likes tea");
     expect(repairMemoryV2(repaired)).toBe(repaired);
   });
@@ -46,8 +46,51 @@ describe("paged memory format", () => {
 
   it("never lets one page's text swallow or create another page", () => {
     const edited = spliceMemoryV2Page(base(), "career", "# Career\n\n```\nopen fence\n<!-- PAGE: hacked -->", { now });
-    expect(pages(edited).map((page) => page.slug)).toEqual(["memory", "identity", "soul", "career", "health"]);
+    expect(pages(edited).map((page) => page.slug)).toEqual(["memory", "identity", "soul", "style", "career", "health"]);
     expect(readMemoryV2Page(edited, "health")!.body).toContain("Runs daily");
+  });
+});
+
+describe("style.md joins a document saved without it", () => {
+  const without = (markdown: string) => markdown.replace(/<!-- PAGE: style[\s\S]*?(?=<!-- PAGE|$)/, "");
+  const soul = "# soul.md\n\n## Persona\n\n- Agent name: Nova\n\n## Voice & Style\n\n- Tone: Direct\n- Lead with dates\n\n## Operating Principles\n\n- Ask first";
+  const older = (owner: boolean) => without(spliceMemoryV2Page(base(), "soul", soul, { owner, now }));
+
+  it("brings back the earlier style and moves the writing lines from soul, newest value first", () => {
+    const joined = withStylePageV2(older(false), "# Style\n\n## Voice & Pacing\n- Tone: Warm\n- Language: Hindi\n\n## Notes\n- No emoji");
+    const style = readMemoryV2Page(joined, "style")!.body;
+    expect(style.match(/Tone:/g)).toHaveLength(1);
+    for (const line of ["- Tone: Direct", "- Language: Hindi", "- Lead with dates", "- No emoji"]) expect(style).toContain(line);
+    const left = readMemoryV2Page(joined, "soul")!.body;
+    expect(left).toContain("- Agent name: Nova");
+    expect(left).toContain("- Ask first");
+    expect(left).not.toMatch(/Tone|Lead with dates/);
+    // The same read twice gives the same text, so saving right after it is no conflict.
+    expect(withStylePageV2(older(false), "# Style\n\n## Voice & Pacing\n- Tone: Warm\n- Language: Hindi\n\n## Notes\n- No emoji")).toBe(joined);
+    expect(withStylePageV2(joined, "- Tone: Warm")).toBe(joined);
+  });
+
+  it("never touches a soul page written by hand, nor loses any other line", () => {
+    const joined = withStylePageV2(older(true), "- Tone: Warm");
+    expect(readMemoryV2Page(joined, "soul")).toMatchObject({ body: soul, owner: true });
+    expect(readMemoryV2Page(joined, "style")!.body).toContain("- Tone: Direct");
+    for (const line of older(true).split("\n").filter((entry) => entry.startsWith("- "))) expect(joined).toContain(line);
+  });
+
+  it("keeps a full memory saveable and a blank one blank", () => {
+    const topics = Array.from({ length: 27 }, (_, i) => `<!-- PAGE: p${i} | folder: notes -->\n# P${i}\n\n- Fact ${i}`).join("\n");
+    const full = `${without(emptyMemoryV2())}\n${topics}`;
+    const joined = withStylePageV2(full, "- Tone: Warm");
+    expect(pages(joined)).toHaveLength(31);
+    expect(check(joined.replace("Fact 3", "Fact 3b"), "hi", [], "chat", joined).markdown).toContain("Fact 26");
+    expect(isMemoryV2Blank(withStylePageV2(without(emptyMemoryV2()), ""))).toBe(true);
+  });
+
+  it("still honours a request to forget when an older agent leaves the empty style page out", () => {
+    const verdict = check(without(base().replace("\n\n- Runs daily", "")), "forget that I run daily",
+      [{ page: "health", action: "remove", quote: "forget that I run daily" }]);
+    expect(verdict.markdown).not.toContain("Runs daily");
+    expect(readMemoryV2Page(verdict.markdown, "style")).not.toBeNull();
   });
 });
 
@@ -126,7 +169,7 @@ describe("rewrite safety check", () => {
     const many = base() + Array.from({ length: 30 }, (_, i) => `<!-- PAGE: p${i} | folder: notes -->\n# P${i}\n\n- Topic fact ${i}`).join("\n");
     const verdict = check(many, "hi");
     const parsed = parseMemoryV2(verdict.markdown);
-    expect(parsed.ok && parsed.pages.length).toBe(30);
+    expect(parsed.ok && parsed.pages.length).toBe(31);
     for (let i = 0; i < 30; i += 1) expect(verdict.markdown).toContain(`- Topic fact ${i}\n`);
     expect(readMemoryV2Page(verdict.markdown, "memory")!.body).toContain("- Topic fact 29");
   });

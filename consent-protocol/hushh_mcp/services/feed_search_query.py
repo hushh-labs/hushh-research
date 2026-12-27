@@ -2,7 +2,7 @@
 
 from hushh_mcp.services.feed_activity_policy import POLICY_REVISION, browse_admission_sql
 from hushh_mcp.services.feed_location_search import search_label_sql
-from hushh_mcp.services.feed_search_contract import scope_sql, terms_sql
+from hushh_mcp.services.feed_search_contract import scope_label_sql, scope_sql, terms_sql
 
 
 def _person_clause(filtered: bool) -> str:
@@ -44,8 +44,9 @@ def search_sql(
                 "user_facing_status",
             )
         ],
-        "replace(m.event_type,'_',' ')",
+        scope_label_sql("m"),
         "CASE WHEN m.source_domain='location' AND m.metadata->>'share_kind'='check_in' THEN 'check in checkin' END",
+        "CASE WHEN m.source_domain='location' AND m.metadata->>'share_kind'='sos' THEN CASE WHEN m.event_type IN ('location_share_expired','location_share_revoked') THEN 'emergency alert sos ended' ELSE 'emergency alert sos' END END",
         "to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD FMMonth DD YYYY')",
     ]
     return (
@@ -70,14 +71,15 @@ def search_sql(
     ), matches AS MATERIALIZED (
       SELECT thread_key,CASE WHEN :query<>'' THEN array_agg(DISTINCT event_type)
         ELSE ARRAY[]::text[] END AS search_events,MAX(CASE WHEN :query='' THEN 0
-        WHEN :query=ANY(labels) THEN 100
-        WHEN NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(CAST(:terms AS jsonb)) term
-          WHERE NOT EXISTS(SELECT 1 FROM unnest(string_to_array(words,' ')) word
-            WHERE left(word,length(term))=term)) THEN 80 ELSE 50 END) AS search_rank
-      FROM searchable WHERE NOT EXISTS(
+        WHEN :query=ANY(labels) THEN 100 ELSE 80 END) AS search_rank
+      FROM searchable WHERE (:query='' OR NOT EXISTS(
         SELECT 1 FROM jsonb_array_elements_text(CAST(:terms AS jsonb)) term
-        WHERE strpos(words,term)=0)
-      AND strpos(array_to_string(labels[1:4],' '),:person)>0 GROUP BY thread_key
+        WHERE NOT EXISTS(SELECT 1 FROM unnest(string_to_array(words,' ')) word
+          WHERE left(word,length(term))=term)))
+      AND (:person='' OR NOT EXISTS(
+        SELECT 1 FROM unnest(string_to_array(:person,' ')) pterm
+        WHERE NOT EXISTS(SELECT 1 FROM unnest(string_to_array(array_to_string(labels[1:4],' '),' ')) pword
+          WHERE left(pword,length(pterm))=pterm))) GROUP BY thread_key
     ), search_ranked AS (
       SELECT g.*,matches.search_rank,matches.search_events,{scope_sql("g")} AS scope_id
       FROM grouped g JOIN matches USING(thread_key)

@@ -126,5 +126,14 @@ async def record_provisioning_feed_event_safe(
             metadata=metadata,
             **({"source_row_id": source_row_id} if source_row_id else {}),
         )
+        if event_type in {FEED_EVENT_READY, FEED_EVENT_UPDATED, FEED_EVENT_FAILED}:
+            from hushh_mcp.services.push_notifications import send_personal_agent_lifecycle_push
+
+            await asyncio.to_thread(
+                send_personal_agent_lifecycle_push,
+                user_id,
+                event_type=event_type,
+                operation_id=str(source_row_id or ""),
+            )
     except Exception:  # noqa: BLE001 -- fail-safe: the feed projection must never break provisioning
         logger.exception("personal_agent.feed_projection_failed event_type=%s", event_type)

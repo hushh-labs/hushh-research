@@ -69,6 +69,13 @@ mode and never mints a review session, and a production frontend build never ask
 (`consent-protocol/docs/app-review-mode-config.md` § *Production: backend-only review*). Apple
 signs in like anyone else, with a dedicated reviewer account.
 
+Every public `--submit` reads back the prepared version's App Review contact
+and required demo sign-in fields before attempting submission. Missing details
+or a failed read stop submission and leave the prepared evidence marked
+`submission_attempted=false`. Prepare-only and TestFlight train selection skip
+this read. Verify sign-in and vault access on the production-backed binary
+separately. A populated account record cannot establish that sign-in works.
+
 **One-time setup (a person, not automation).** Google or Apple sign-in and the on-device vault
 cannot be completed from a script, so the founder does this once:
 

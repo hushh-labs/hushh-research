@@ -277,14 +277,26 @@ export async function saveDriveChatRecovery(input: {
   }
 }
 
+function readPendingReturn(ownerUserId: string): DriveChatRecoveryMarker | null {
+  const returned = readMarker(RETURN_KEY);
+  if (!ownerUserId || !returned) return null;
+  // A native cold start can receive an opaque return without a surviving handoff.
+  // The encrypted capsule still has to match the owner, attempt and reason.
+  if (returned.ownerUserId === undefined && returned.reason !== "web_full_page") return returned;
+  return returned.ownerUserId === ownerUserId ? returned : null;
+}
+
+/** Check synchronously without consuming the return or opening the encrypted cache. */
+export function hasPendingDriveChatRecovery(ownerUserId: string): boolean {
+  return readPendingReturn(ownerUserId) !== null;
+}
+
 export async function takeDriveChatRecovery(input: {
   ownerUserId: string;
   vaultKey: string;
 }): Promise<DriveChatRecoveryState | null> {
-  const returned = readMarker(RETURN_KEY);
-  if (!returned || (returned.ownerUserId && returned.ownerUserId !== input.ownerUserId)) {
-    return null;
-  }
+  const returned = readPendingReturn(input.ownerUserId);
+  if (!returned) return null;
   try { removeMarkerStorage(RETURN_KEY); } catch { return null; }
   let capsule: DriveChatRecoveryCapsule | null;
   try {

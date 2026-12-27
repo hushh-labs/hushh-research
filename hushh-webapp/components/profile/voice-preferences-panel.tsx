@@ -179,6 +179,10 @@ export function VoicePreferencesPanel({
           title="Use your own words"
           description="Hold Talk to One, speak, and release. One interprets the request from your current Location context, then executes it, asks for a required action, or opens the relevant screen."
         />
+        <SettingsRow
+          title="Tap or reply"
+          description="When One asks first in Chat, tap the button or reply in your own words, in any language. Sensitive actions, like sending an email or sharing your location, always need a tap."
+        />
       </SettingsGroup>
       <SettingsGroup>
         <SettingsRow

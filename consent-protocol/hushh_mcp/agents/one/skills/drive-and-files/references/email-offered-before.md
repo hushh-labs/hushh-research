@@ -1,0 +1,1 @@
+Drive was already offered in this chat. Answer from the email and do not bring up connecting Drive. Only if their latest message itself asks for what is in this file, or to connect Drive, call manage_connector(provider="drive").

@@ -110,7 +110,8 @@ export function isAllDayEvent(event: Pick<CalendarEventSummary, "start">): boole
 function declinedByOwner(event: CalendarEventSummary, accountEmail?: string | null): boolean {
   if (event.decline_view) return true;
   const own = event.attendees?.find(guest => accountEmail ? guest.email?.toLowerCase() === accountEmail.toLowerCase() : guest.self);
-  return own?.response_status === "declined";
+  // A private day lists no guest addresses; the owner's own answer arrives on the event.
+  return (own?.response_status ?? (event as { self_response?: string }).self_response) === "declined";
 }
 
 /** Time the person is actually committed: scheduled, shown as busy and not declined. */
@@ -234,15 +235,20 @@ export function seriesKey(event: Pick<CalendarEventSummary, "account_id" | "cale
   return event.recurring_event_id ? [event.account_id || "default", event.calendar_id || "primary", event.recurring_event_id].join("\u001f") : null;
 }
 
-/** An event appears once even when several accounts carry a copy of the same occurrence. */
+/**
+ * An event appears once even when several accounts carry a copy of the same occurrence, and the copy the
+ * owner organises is the one kept. A private agent names the shared occurrence `occurrence_ref`.
+ */
 export function dedupeOccurrences(events: CalendarEventSummary[]): CalendarEventSummary[] {
-  const seen = new Set<string>();
-  return events.filter(event => {
-    const key = event.ical_uid && eventInterval(event) ? `${event.ical_uid}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const hosts = (event: CalendarEventSummary) => event.can_manage === true || event.organizer?.self === true;
+  const once = new Map<string, CalendarEventSummary>();
+  for (const event of events) {
+    const shared = event.occurrence_ref || event.ical_uid;
+    const key = shared && eventInterval(event) ? `${shared}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
+    const held = once.get(key);
+    if (!held || (hosts(event) && !hosts(held))) once.set(key, event);
+  }
+  return [...once.values()];
 }
 
 export type RibbonKind = "recurring" | "weekdays" | "design" | "client" | "team" | "focus" | "personal" | "other";
@@ -282,21 +288,39 @@ export function rangeLabel(start: number, end: number, zone: string): string {
   return first.period === last.period ? `${first.time}–${last.time} ${last.period}` : `${first.time} ${first.period}–${last.time} ${last.period}`;
 }
 
-/** Slots of `minutes` inside free openings: the exact opening edge, then half-hour marks. */
-export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string): ScheduleInterval[] {
-  const length = minutes * 60_000, step = 30 * 60_000;
-  const result: ScheduleInterval[] = [];
-  const offset = (instant: number) => {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(instant));
-    const read = (type: string) => Number(parts.find(item => item.type === type)?.value ?? 0);
-    return (read("minute") % 30) * 60_000 + read("second") * 1000;
+/** The hours free time is offered in until someone asks for the rest of the day: weekdays, 9 am to 6 pm. */
+const WORKDAY_OPENS = 9 * 60, WORKDAY_CLOSES = 18 * 60;
+
+/**
+ * Slots of `minutes` inside free openings: the first quarter hour, then half-hour marks, so a start is
+ * never an odd minute such as 6:29. Weekday working hours only, unless `allHours` is asked for.
+ */
+export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string, allHours = false): ScheduleInterval[] {
+  const minute = 60_000, length = minutes * minute, quarter = 15 * minute, half = 30 * minute;
+  const format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const wall = (instant: number) => {
+    const parts = format.formatToParts(new Date(instant));
+    const read = (type: string) => parts.find(item => item.type === type)?.value ?? "";
+    return { weekday: read("weekday"), minutes: Number(read("hour")) * 60 + Number(read("minute")), seconds: Number(read("second")) };
   };
+  /** The first instant at or after this one whose wall clock sits on the step. */
+  const align = (instant: number, step: number) => {
+    const at = wall(instant);
+    return instant + ((step - ((at.minutes * minute + at.seconds * 1000) % step)) % step);
+  };
+  const offered = (start: number) => {
+    if (allHours) return true;
+    const at = wall(start);
+    return at.weekday !== "Sat" && at.weekday !== "Sun" && at.minutes >= WORKDAY_OPENS && at.minutes + minutes <= WORKDAY_CLOSES;
+  };
+  const result: ScheduleInterval[] = [];
   for (const opening of openings) {
-    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / 60_000) * 60_000), to = Date.parse(opening.end_at);
+    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / minute) * minute), to = Date.parse(opening.end_at);
     if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
-    const aligned = from + ((step - offset(from)) % step);
-    if (aligned > from && from + length <= to) result.push({ start: from, end: from + length });
-    for (let start = aligned; start + length <= to; start += step) result.push({ start, end: start + length });
+    const first = align(from, quarter), marks = align(from, half);
+    const add = (start: number) => { if (start + length <= to && offered(start)) result.push({ start, end: start + length }); };
+    if (first < marks) add(first);
+    for (let start = marks; start + length <= to; start += half) add(start);
   }
   return result;
 }

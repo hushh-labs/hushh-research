@@ -25,6 +25,10 @@ export type SegmentedPillOption = {
   /** A count when sets are exactly countable, or a dot for attention unions
    * whose sources may overlap. */
   badge?: number | "dot";
+  /** What the badge means, in words. Read out after the label: "Feed, 3 unread". */
+  badgeLabel?: string;
+  /** The highest count shown as itself; above it reads "9+" or "99+". Default 9. */
+  badgeMax?: number;
   tone?: "default" | "accent";
   disabled?: boolean;
   dataTourId?: string;
@@ -51,6 +55,13 @@ type SegmentedPillProps = {
   hapticFeedback?: boolean;
   /** Enables iOS Liquid-Glass C1 spring glide and horizontal scrub across segments. */
   liquidGlide?: boolean;
+  /**
+   * Selects on touch-down instead of on release, for the options it accepts.
+   * Needs `liquidGlide`. A touch the system takes over, or one lifted off the
+   * bar, puts the first selection back. Mouse and keyboard keep selecting on
+   * click, where a press can still be abandoned.
+   */
+  selectOnPress?: (value: string) => boolean;
   className?: string;
   ariaLabel?: string;
 };
@@ -120,6 +131,7 @@ export const SegmentedPill = React.forwardRef<
       ripple = true,
       hapticFeedback = true,
       liquidGlide = false,
+      selectOnPress,
       className,
       ariaLabel = "Segmented selector",
     },
@@ -138,6 +150,11 @@ export const SegmentedPill = React.forwardRef<
     const pendingRelease = React.useRef<{ from: number; velocity: number } | null>(null);
     const [releaseId, settleScrub] = React.useReducer((id: number) => id + 1, 0);
     const suppressScrubClickRef = React.useRef(false);
+    const pressSelectionRef = React.useRef<{
+      pointerId: number;
+      selected: string;
+      previous: string;
+    } | null>(null);
     const scrubStateRef = React.useRef<{
       pointerId: number;
       startX: number;
@@ -277,6 +294,33 @@ export const SegmentedPill = React.forwardRef<
       writeIndicatorTransform(clampedSlot, slotVel * 0.65);
     };
 
+    const undoAbandonedPress = (
+      event: React.PointerEvent<HTMLDivElement>,
+      cancelled: boolean,
+    ) => {
+      const press = pressSelectionRef.current;
+      if (!press || press.pointerId !== event.pointerId) return;
+      if (!cancelled) {
+        // A sideways scrub picks its own target on release.
+        const scrub = scrubStateRef.current;
+        if (scrub?.velocityTracker) return;
+        // The dock locks its position during a press. A hit within the release
+        // tolerance of its starting point needs no layout after the tab swap.
+        const tolerance = 8;
+        if (
+          scrub &&
+          scrub.pointerId === event.pointerId &&
+          Math.abs(event.clientY - scrub.startY) <= tolerance
+        ) {
+          return;
+        }
+        const bar = event.currentTarget.getBoundingClientRect();
+        if (event.clientY >= bar.top - tolerance && event.clientY <= bar.bottom + tolerance) return;
+      }
+      pressSelectionRef.current = null;
+      if (press.previous !== press.selected) onValueChange(press.previous);
+    };
+
     const finishScrub = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
       const scrub = scrubStateRef.current;
       if (!scrub || scrub.pointerId !== event.pointerId) return;
@@ -309,8 +353,22 @@ export const SegmentedPill = React.forwardRef<
         aria-label={ariaLabel}
         onPointerDown={liquidGlide ? handlePointerDown : undefined}
         onPointerMove={liquidGlide ? handlePointerMove : undefined}
-        onPointerUp={liquidGlide ? (e) => finishScrub(e, false) : undefined}
-        onPointerCancel={liquidGlide ? (e) => finishScrub(e, true) : undefined}
+        onPointerUp={
+          liquidGlide
+            ? (e) => {
+                undoAbandonedPress(e, false);
+                finishScrub(e, false);
+              }
+            : undefined
+        }
+        onPointerCancel={
+          liquidGlide
+            ? (e) => {
+                finishScrub(e, true);
+                undoAbandonedPress(e, true);
+              }
+            : undefined
+        }
         onClickCapture={
           liquidGlide
             ? (e) => {
@@ -364,8 +422,14 @@ export const SegmentedPill = React.forwardRef<
             typeof option.badge === "number" ? option.badge : null;
           const hasNumericBadge = numericBadge !== null && numericBadge > 0;
           const numericBadgeText =
-            numericBadge !== null && numericBadge > 9 ? "9+" : numericBadge;
+            numericBadge !== null && numericBadge > (option.badgeMax ?? 9)
+              ? `${option.badgeMax ?? 9}+`
+              : numericBadge;
           const hasDotBadge = option.badge === "dot";
+          const spokenBadge =
+            option.badgeLabel && (hasNumericBadge || hasDotBadge)
+              ? `${option.label}, ${option.badgeLabel}`
+              : undefined;
           const button = (
             <button
               key={option.value}
@@ -373,6 +437,7 @@ export const SegmentedPill = React.forwardRef<
               role="radio"
               aria-checked={isActive}
               aria-disabled={isDisabled}
+              aria-label={spokenBadge}
               data-tour-id={option.dataTourId}
               disabled={isDisabled}
               onPointerDown={(event) => {
@@ -381,13 +446,33 @@ export const SegmentedPill = React.forwardRef<
                 clearPressedSegment();
                 event.currentTarget.setAttribute("data-segment-pressed", "true");
                 pressedSegmentRef.current = event.currentTarget;
+                pressSelectionRef.current = null;
+                if (
+                  liquidGlide &&
+                  !isActive &&
+                  event.pointerType !== "mouse" &&
+                  selectOnPress?.(option.value)
+                ) {
+                  pressSelectionRef.current = {
+                    pointerId: event.pointerId,
+                    selected: option.value,
+                    previous: value,
+                  };
+                  onValueChange(option.value);
+                  if (hapticFeedback) appHaptic("selection");
+                }
               }}
               onPointerUp={clearPressedSegment}
               onPointerCancel={clearPressedSegment}
               onPointerLeave={clearPressedSegment}
-              onClick={() => {
+              onClick={(event) => {
                 clearPressedSegment();
                 if (isDisabled) return;
+                // This click only ends the touch that already selected.
+                // Keyboard and assistive clicks report detail 0.
+                const press = pressSelectionRef.current;
+                pressSelectionRef.current = null;
+                if (event.detail > 0 && press?.selected === option.value) return;
                 onValueChange(option.value);
                 if (hapticFeedback && !isActive) appHaptic("selection");
               }}
@@ -422,7 +507,20 @@ export const SegmentedPill = React.forwardRef<
                     />
                   ) : null}
                   {hasNumericBadge ? (
-                    <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-background bg-red-500 px-1 text-[11px] font-bold leading-none text-white">
+                    <span
+                      className={cn(
+                        "absolute",
+                        // A longer count grows away from the label: to the right above it, to
+                        // the left beside it. The navigation puts a stacked label beside its
+                        // icon from the same `sm` width.
+                        option.badgeMax === undefined
+                          ? "-right-1"
+                          : isStacked
+                            ? "left-1/2 sm:left-auto sm:right-1/2"
+                            : "right-1/2",
+                        "-top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-background bg-red-500 px-1 text-[11px] font-bold leading-none text-white",
+                      )}
+                    >
                       {numericBadgeText}
                     </span>
                   ) : null}

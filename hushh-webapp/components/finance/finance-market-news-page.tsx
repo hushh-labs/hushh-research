@@ -79,28 +79,45 @@ const KNOWN_TICKER_ALIASES: Record<string, string[]> = {
 };
 
 function extractNewsSymbols(item: KaiHomeNewsItem): string[] {
-  const rawSymbol = String(item.symbol || "").trim().toUpperCase();
-  const rawSymbols = rawSymbol
-    .split(/[,;\s]+/)
-    .map((s) => s.trim().toUpperCase())
-    .filter((s) => s && s !== "MARKET" && s !== "GENERAL" && s !== "MACRO" && s !== "NEWS");
+  const titleText = String(item.title || "");
+  const summaryText = String(item.summary || "");
+  const combined = `${titleText} ${summaryText}`.trim();
+  const combinedLower = combined.toLowerCase();
+  const titleLower = titleText.toLowerCase();
 
-  const titleLower = String(item.title || "").toLowerCase();
-  const matchedFromTitle: string[] = [];
-
-  for (const [ticker, aliases] of Object.entries(KNOWN_TICKER_ALIASES)) {
-    if (rawSymbols.includes(ticker)) continue;
-    const allMatches = [ticker.toLowerCase(), ...aliases];
-    const found = allMatches.some((alias) => {
+  const matchesTicker = (ticker: string, haystack: string, hayLower: string): boolean => {
+    const escapedSym = ticker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (ticker.length >= 2 && new RegExp(`(^|[^A-Za-z0-9])${escapedSym}($|[^A-Za-z0-9])`).test(haystack)) {
+      return true;
+    }
+    const aliases = KNOWN_TICKER_ALIASES[ticker] || [];
+    return aliases.some((alias) => {
       const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(titleLower);
+      return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(hayLower);
     });
-    if (found) {
+  };
+
+  const matchedFromTitle: string[] = [];
+  for (const ticker of Object.keys(KNOWN_TICKER_ALIASES)) {
+    if (matchesTicker(ticker, titleText, titleLower)) {
       matchedFromTitle.push(ticker);
     }
   }
 
-  return Array.from(new Set([...rawSymbols, ...matchedFromTitle]));
+  const rawSymbol = String(item.symbol || "").trim().toUpperCase();
+  const rawSymbols = rawSymbol
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter((s) => s && s !== "MARKET" && s !== "GENERAL" && s !== "MACRO" && s !== "NEWS")
+    .filter((s) => {
+      // Only trust raw provider bucket tag if the headline or summary actually mentions that ticker/company
+      // and the headline isn't exclusively about a different known company.
+      if (matchesTicker(s, titleText, titleLower)) return true;
+      if (matchedFromTitle.length > 0 && !matchedFromTitle.includes(s)) return false;
+      return matchesTicker(s, combined, combinedLower);
+    });
+
+  return Array.from(new Set([...matchedFromTitle, ...rawSymbols]));
 }
 
 function nativeStory(item: KaiHomeNewsItem, symbols: readonly string[], png?: string): NativeMarketNewsStory {
@@ -366,7 +383,7 @@ function UsMarketNewsPage() {
               ))}
             </div>
           ) : filteredRows.length ? (
-            <div>{filteredRows.map((item) => <OneMarketNewsRow key={`${item.url}:${item.title}`} row={item} showSummary />)}</div>
+            <div>{filteredRows.map((item) => <OneMarketNewsRow key={`${item.url}:${item.title}`} row={item} showSummary activeSymbol={selectedSymbol !== "ALL" ? selectedSymbol : null} />)}</div>
           ) : rows.length ? (
             <div className="px-4 py-6 text-center sm:px-5">
               <p className="text-sm font-medium text-foreground">No headlines match your filter.</p>

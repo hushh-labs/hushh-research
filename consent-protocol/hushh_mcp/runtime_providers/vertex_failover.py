@@ -38,6 +38,11 @@ def _status_code(error: Exception) -> int | None:
 
 def is_retryable_vertex_error(error: Exception) -> bool:
     """Return whether an idempotent call may be retried in another location."""
+    from hushh_mcp.runtime_providers.dependency_health import is_out_of_credit
+
+    # A key with no credit is refused in every location.
+    if is_out_of_credit(error):
+        return False
     current: BaseException | None = error
     seen: set[int] = set()
     while current is not None and id(current) not in seen:

@@ -29,8 +29,16 @@ const UA = {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
   safariIphone:
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+  googleIphone:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/352.0.715557964 Mobile/15E148 Safari/604.1",
   chromeIphone:
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/151.0.0.0 Mobile/15E148 Safari/604.1",
+  edgeIphone:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.0.2903.70 Mobile/15E148 Safari/605.1.15",
+  firefoxIphone:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15",
+  inAppIphone:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 358.0.0.28.93",
   firefox:
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:126.0) Gecko/20100101 Firefox/126.0",
 };
@@ -59,15 +67,27 @@ describe("which instructions apply", () => {
     );
   });
 
-  it("sends every iPhone browser to Safari's settings", () => {
-    // Chrome and Firefox on iOS are Safari's engine and share Safari's
-    // per-site permission. Naming Chrome there would send someone hunting for
-    // a setting that does not exist on that device.
+  it("distinguishes Safari, Google app, Chrome, Edge, Firefox, and in-app browsers on iPhone", () => {
+    // Each iOS browser app has its own Location Services toggle in iPhone
+    // Settings and different address-bar UI — never send Google app or Chrome
+    // users hunting for Safari's aA icon or Safari Websites toggle.
     expect(detectLocationRecoveryTarget({ userAgent: UA.safariIphone })).toBe(
       "safari-ios",
     );
+    expect(detectLocationRecoveryTarget({ userAgent: UA.googleIphone })).toBe(
+      "google-ios",
+    );
     expect(detectLocationRecoveryTarget({ userAgent: UA.chromeIphone })).toBe(
-      "safari-ios",
+      "chrome-ios",
+    );
+    expect(detectLocationRecoveryTarget({ userAgent: UA.edgeIphone })).toBe(
+      "edge-ios",
+    );
+    expect(detectLocationRecoveryTarget({ userAgent: UA.firefoxIphone })).toBe(
+      "firefox-ios",
+    );
+    expect(detectLocationRecoveryTarget({ userAgent: UA.inAppIphone })).toBe(
+      "ios-inapp",
     );
   });
 
@@ -113,6 +133,11 @@ const ALL_TARGETS: LocationRecoveryTarget[] = [
   "chromium-android",
   "safari-desktop",
   "safari-ios",
+  "google-ios",
+  "chrome-ios",
+  "edge-ios",
+  "firefox-ios",
+  "ios-inapp",
   "firefox",
   "ios-app",
   "android-app",
@@ -143,6 +168,11 @@ describe("every guide is actionable", () => {
       "chromium-android",
       "safari-desktop",
       "safari-ios",
+      "google-ios",
+      "chrome-ios",
+      "edge-ios",
+      "firefox-ios",
+      "ios-inapp",
       "firefox",
       "browser",
     ] as LocationRecoveryTarget[]) {
@@ -170,6 +200,11 @@ describe("every guide is actionable", () => {
     for (const target of [
       "chromium-desktop",
       "chromium-android",
+      "google-ios",
+      "chrome-ios",
+      "edge-ios",
+      "firefox-ios",
+      "ios-inapp",
       "ios-app",
       "android-app",
       "browser",

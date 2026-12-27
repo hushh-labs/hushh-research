@@ -89,7 +89,7 @@ def test_missing_ambiguous_or_replaced_member_refuses(rows):
         queue.members(BASE, SECOND, rows, "main", parents)
 
 
-def test_dismissed_review_refuses_even_with_same_source():
+def test_outstanding_changes_refuse_even_with_same_source():
     row = entry(1, HEAD1)
     row["pullRequest"]["reviewDecision"] = "CHANGES_REQUESTED"
     with pytest.raises(queue.Refused):
@@ -375,15 +375,65 @@ def test_queue_finish_distinguishes_policy_inputs_from_main_provenance(tmp_path,
         snapshot.assert_called_once()
     assert policy["main"]["restrict_writes_to_merge_users"] is True
 
+
+@pytest.mark.parametrize("author", ["parthmawai", "contributor"])
+@pytest.mark.parametrize("resolution", ["missing", "self-withdrawn", "independent-owner", "other-head"])
+def test_authority_rechecks_dismissal_after_enqueue_on_both_review_routes(author, resolution):
+    policy = null_review_policy()
+    editor, other = policy["main"]["protected_pipeline_edit_users"]
+    member = {"author": author, "requester": author, "number": 42, "review": "APPROVED",
+              "head": HEAD1, "combined": FIRST}
+    reviews = [{"id": 1, "user": {"login": editor}, "state": "DISMISSED",
+                "submitted_at": "2026-12-25T11:25:40Z", "commit_id": HEAD2},
+               {"id": 2, "user": {"login": "parthmawai"}, "state": "APPROVED",
+                "submitted_at": "2026-12-25T14:41:08Z", "commit_id": HEAD1}]
+    if resolution in ("independent-owner", "other-head"):
+        reviews.append({"id": 3, "user": {"login": other}, "state": "APPROVED",
+                        "submitted_at": "2026-12-25T14:42:00Z",
+                        "commit_id": HEAD2 if resolution == "other-head" else HEAD1})
+    event = {"event": "review_dismissed", "created_at": "2026-12-25T14:41:07Z",
+             "actor": {"login": editor if resolution == "self-withdrawn" else author},
+             "dismissed_review": {"review_id": 1, "state": "changes_requested"}}
+
+    def read(path):
+        if "/pulls/42/reviews?" in path:
+            return reviews
+        assert "/issues/42/events?" in path
+        return [{"event": "labeled"}] * 100 if path.endswith("page=1") else [event]
+
+    with patch.object(queue, "git", return_value="README.md"), patch.object(queue, "api", side_effect=read):
+        if resolution in ("missing", "other-head"):
+            with pytest.raises(RuntimeError, match="#11902"):
+                queue.authorize("hushh-labs/hushh-research", "dev", BASE, [member], policy=policy)
+        else:
+            queue.authorize("hushh-labs/hushh-research", "dev", BASE, [member], policy=policy)
+            assert editor not in member["current_head_reviewers"]
+
+
+def test_self_withdrawal_does_not_restore_an_older_protected_approval():
+    guard = queue._module("verify-protected-pipeline-edits.py", "withdrawn_history")
+    reviews = [{"id": i, "user": {"login": "editor"}, "state": state,
+                "submitted_at": f"2026-12-25T11:25:0{i}Z", "commit_id": HEAD1}
+               for i, state in [(1, "APPROVED"), (2, "DISMISSED")]]
+    event = {"event": "review_dismissed", "created_at": "2026-12-25T14:41:07Z",
+             "actor": {"login": "editor"}, "dismissed_review": {"review_id": 2, "state": "changes_requested"}}
+    latest = guard.uncontested_reviews("owner/repo", 1, HEAD1, author="author", owners=["editor"],
+                                       read=lambda path: reviews if "/reviews?" in path else [event])
+    assert not guard.approved_owners(latest, HEAD1, ["editor"])
+    with pytest.raises(guard.GuardResolutionError, match="#11902"):
+        guard.uncontested_reviews("owner/repo", 1, HEAD1, author="author", owners=["editor"],
+                                  read=lambda path: reviews if "/reviews?" in path else {"message": "denied"})
+
+
 @pytest.mark.parametrize("state", ["CHANGES_REQUESTED", "DISMISSED", "unknown"])
 def test_owner_queue_request_cannot_silently_override_review_history(state):
     guard = queue._module("verify-protected-pipeline-edits.py", "owner_review_history")
     rows = [{"id": 1, "user": {"login": "reviewer"}, "state": state, "commit_id": HEAD1}]
     with pytest.raises((guard.PolicyError, guard.GuardResolutionError)):
-        guard.require_uncontested_owner_approval("hushh-labs/hushh-research", 1, HEAD1, read=lambda _: rows)
-    if state != "unknown":
+        guard.uncontested_reviews("hushh-labs/hushh-research", 1, HEAD1, author="author", owners=["reviewer"], read=lambda _: rows)
+    if state == "CHANGES_REQUESTED":
         rows.append({"id": 2, "user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": HEAD1})
-        guard.require_uncontested_owner_approval("hushh-labs/hushh-research", 1, HEAD1, read=lambda _: rows)
+        guard.uncontested_reviews("hushh-labs/hushh-research", 1, HEAD1, author="author", owners=["reviewer"], read=lambda _: rows)
 
 
 @pytest.mark.parametrize("commit", [None, "", "invalid"])
@@ -391,14 +441,14 @@ def test_owner_queue_request_refuses_unbound_decisive_review(commit):
     guard = queue._module("verify-protected-pipeline-edits.py", "owner_review_commit")
     rows = [{"id": 1, "user": {"login": "reviewer"}, "state": "DISMISSED", "commit_id": commit}]
     with pytest.raises(guard.GuardResolutionError, match="verified commit"):
-        guard.require_uncontested_owner_approval("hushh-labs/hushh-research", 1, HEAD1, read=lambda _: rows)
+        guard.uncontested_reviews("hushh-labs/hushh-research", 1, HEAD1, author="author", owners=["reviewer"], read=lambda _: rows)
 
 
 def test_owner_queue_request_refuses_incomplete_review_inventory():
     guard = queue._module("verify-protected-pipeline-edits.py", "owner_review_inventory")
     rows = [{"id": 1, "user": {"login": "reviewer"}, "state": "COMMENTED", "commit_id": HEAD1}] * 100
     with pytest.raises(guard.GuardResolutionError, match="exceeded"):
-        guard.require_uncontested_owner_approval("hushh-labs/hushh-research", 1, HEAD1, read=lambda _: rows)
+        guard.uncontested_reviews("hushh-labs/hushh-research", 1, HEAD1, author="author", owners=["reviewer"], read=lambda _: rows)
 
 
 def receipt_fixture():
@@ -551,6 +601,11 @@ def test_owner_admin_binds_destination_policy_guard_and_exact_tree(branch):
 
     repository = "hushh-labs/hushh-research"
     policy = json.loads((Path(__file__).resolve().parents[2] / "config/ci-governance.json").read_text())
+    policy["authorization"] = {
+        "native_teams": True,
+        "owner_ring_ceiling_users": ["synthetic-owner"],
+        "owner_ring_teams": ["pipeline-editors", "deploy-production"],
+    }
     policy = team.project_policy(policy, {slug: ["synthetic-owner"] for slug in team.TEAM_IDS})
     actor = "synthetic-owner"
     pr = {"state": "open", "draft": False,
@@ -559,7 +614,7 @@ def test_owner_admin_binds_destination_policy_guard_and_exact_tree(branch):
     seen = []
     governance = SimpleNamespace(reconcile_owner_admin_ruleset=lambda p, **kw: seen.append(kw))
     guard = SimpleNamespace(resolve_allowed_users=lambda p: p["protected_pipeline_edit_users"],
-                            require_uncontested_owner_approval=lambda *a, **kw: None)
+                            uncontested_reviews=lambda *a, **kw: None)
     modules = {"apply-governance.py": governance, "verify-protected-pipeline-edits.py": guard,
                "prepared_branch_governance.py": prepared}
     def git(*args):
@@ -1257,6 +1312,24 @@ def test_finish_settles_predecessors_that_land_during_the_permission_wait():
     assert queue.settled_queue_state(recorded, state)
 
 
+@pytest.mark.parametrize("field", ["entry", "requester", "head", "author", "review", "number"])
+def test_early_permission_cannot_replace_live_member_fields(field):
+    stale = copy.deepcopy(REAL_DECISION)
+    stale["members"][0][field] = "changed"
+    with pytest.raises(queue.Refused, match="current queue members"):
+        run_real_snapshot([M_11163], decision=stale)
+
+
+def test_early_permission_predating_consumer_requires_exact_landed_prefix(monkeypatch):
+    monkeypatch.setenv("QUEUE_ADMISSION_RUN_ID", "42")
+    decision = {**REAL_DECISION, "base": DEV_BEFORE, "members": [
+        {"combined": M_11213}, {"combined": M_11163}, *REAL_DECISION["members"]]}
+    assert run_real_snapshot([M_11163], decision=decision)["members"] == REAL_DECISION["members"]
+    decision["members"][0]["combined"] = "e" * 40
+    with pytest.raises(queue.Refused, match="combined source"):
+        run_real_snapshot([M_11163], decision=decision)
+
+
 def test_finish_without_destination_motion_is_unchanged():
     state = run_real_snapshot([M_11163])
     assert state["base"] == M_11163
@@ -1397,6 +1470,39 @@ def test_pr_run_that_deferred_a_lane_is_never_queue_or_admin_proof(
         assert reasons and reasons[0].startswith("combined_inputs_differ")
 
 
+def test_queue_submitter_releases_runner_and_only_passes_the_main_run_id():
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    jobs = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())["jobs"]
+    submitter = jobs["request-admission"]
+    assert submitter["permissions"] == {"actions": "write", "contents": "read"}
+    assert submitter["outputs"] == {"run_id": "${{ steps.submit.outputs.run_id }}"}
+    assert "environment" not in submitter and "secrets." not in str(submitter)
+    checkout, submit = submitter["steps"]
+    assert checkout["with"]["ref"] == "${{ github.event.merge_group.base_sha }}"
+    assert checkout["with"]["persist-credentials"] is False
+    assert checkout["with"]["path"] == ".queue-authority"
+    assert submit["id"] == "submit"
+    assert ".queue-authority/scripts/ci/dispatch_queue_admission.py" in submit["run"]
+    admission = jobs["admission"]
+    assert admission["needs"] == "request-admission" and "if" not in admission
+    plan = next(step for step in admission["steps"] if step.get("id") == "plan")
+    assert plan["env"]["QUEUE_ADMISSION_RUN_ID"] == "${{ needs.request-admission.outputs.run_id }}"
+    assert "QUEUE_ADMISSION_RUN_ID" not in str(jobs["ci-status"])
+    assert jobs["ci-status"]["steps"][-1]["env"]["QUEUE_AUTHORIZATION_PHASE"] == "finish"
+    for job in (admission, jobs["ci-status"]):
+        combined, base = [step["with"] for step in job["steps"]
+                          if step.get("uses", "").startswith("actions/checkout@")]
+        assert combined["ref"] == "${{ github.event.merge_group.head_sha }}"
+        assert combined["fetch-depth"] == 0
+        assert combined["sparse-checkout"] == "/config/ci-governance.json"
+        assert "/scripts/ci/" in base["sparse-checkout"].splitlines()
+        for inputs in (combined, base):
+            assert inputs["sparse-checkout-cone-mode"] is False
+            assert inputs["persist-credentials"] is False
+
+
 def test_queue_jobs_outlast_the_whole_permission_wait():
     # A shorter job limit cuts the wait off and rejects a PR whose permission was still coming.
     import yaml
@@ -1407,9 +1513,9 @@ def test_queue_jobs_outlast_the_whole_permission_wait():
     jobs = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())["jobs"]
     setup_seconds = 300
     needed = team.AUTHORITY_QUEUE_WAIT_SECONDS + team.AUTHORITY_WAIT_SECONDS + setup_seconds
-    waiting = {name: job["timeout-minutes"] * 60 for name, job in jobs.items() if "timeout-minutes" in job}
-    assert len(waiting) == 2, waiting
-    assert all(limit >= needed for limit in waiting.values()), waiting
+    assert jobs["request-admission"]["timeout-minutes"] == 5
+    for name in ("admission", "ci-status"):
+        assert jobs[name]["timeout-minutes"] * 60 >= needed
 
 
 # Real Dev queue evidence, 2026-12-18. GitHub lists only OPEN PRs in a workflow

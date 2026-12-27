@@ -17,7 +17,9 @@ from urllib.parse import urlsplit
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
+from hushh_mcp.one_adk.drive_offer import note_card_shown
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.follow_up_suggestions import ends_turn_on_connect_card
 from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
@@ -83,6 +85,10 @@ _PROVIDER_LABELS: dict[str, str] = {
     "location": "Device Location",
     "custom": "Custom connector",
 }
+# The card's own button is what happens next, so nothing is left for One to say.
+_CARD_ASKS_THE_OWNER = frozenset(
+    {"connect_required", "reconnect_required", "permission_required", "needs_location_permission"}
+)
 _VALID_BILLING_CYCLES: frozenset[str] = frozenset({"one_time", "monthly", "quarterly", "annual"})
 
 
@@ -407,24 +413,13 @@ async def manage_connector(
     reason: str = "",
     purpose: ConnectorPurpose = "default",
 ) -> dict[str, Any]:
-    """Open, sync, inspect, or stage disconnect/account-removal for a connector in Chat.
-
-    Supports operations:
-    - `connect`, `add_account`, `refresh`, `status`: inspect status and open inline setup card.
-    - `sync_now`: trigger an immediate reversible sync for a connected provider.
-    - `disconnect`, `remove_account`: confirmation-gated proposal (never silently disconnects).
-
-    For Plaid (`plaid`): call `manage_connector` when no bank is connected yet,
-    to add another bank (`operation="add_account"`), to trigger `sync_now`, or to
-    stage a confirmation-gated `disconnect` / `remove_account`. When Plaid is
-    already connected and the owner asks to inspect balances/accounts/holdings/loans/bills,
-    call `sync_plaid_connector` or `read_plaid_mirror` directly.
-    For Stripe paying setup (paying bills, subscriptions, or connecting a card/Link
-    payment method), pass `provider="stripe_paying"` or `provider="stripe", purpose="paying"`.
-    For Seller Payouts (receiving earnings from Data Marketplace requests), keep
-    `provider="stripe"` with `purpose="payouts"` or `"default"`.
-    Also handles Google Workspace (`drive`, `gmail`, `calendar`),
-    Google Contacts (`contacts`), Device Location (`location`), and custom connectors (`custom`).
+    """Open inline setup or inspect status (connect, add_account, refresh, status).
+    sync_now starts reversible sync. disconnect/remove_account stage review only.
+    For connected Plaid data use sync_plaid_connector or read_plaid_mirror.
+    Paying bills/cards/Link: stripe_paying or stripe with purpose="paying".
+    Seller payouts: stripe with purpose="payouts" or "default".
+    Supports drive, gmail, calendar, contacts, location and plaid. Use custom
+    only on explicit request. Check other apps with inspect_private_connectors.
     """
     normalized_provider = str(provider or "").strip().lower()
     normalized_op = str(operation or "connect").strip().lower()
@@ -467,6 +462,16 @@ async def manage_connector(
     screen_state = _screen_state(tool_context)
 
     def _finish(payload: dict[str, Any]) -> dict[str, Any]:
+        if (
+            normalized_op in {"connect", "add_account"}
+            and payload.get("connected") is not True
+            and payload.get("status") in _CARD_ASKS_THE_OWNER
+        ):
+            if normalized_provider == "drive":
+                note_card_shown(tool_context, connecting=normalized_op == "connect")
+            if ends_turn_on_connect_card(tool_context):
+                # The card carries the button, and One has already said what it is for.
+                tool_context.actions.skip_summarization = True
         return _finalize_connector_operation(
             result=payload,
             provider=normalized_provider,
@@ -779,7 +784,7 @@ async def manage_connector(
 
     from hushh_mcp.one_adk.registered_mcp_toolset import inspect_private_connectors
 
-    result = await inspect_private_connectors(tool_context)
+    result = await inspect_private_connectors("custom", tool_context)
     return _finish({**result, "provider": "custom", "operation": normalized_op})
 
 

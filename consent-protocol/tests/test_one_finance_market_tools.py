@@ -127,7 +127,11 @@ async def test_news_failure_is_unavailable_without_provider_detail(monkeypatch) 
         AsyncMock(side_effect=RealtimeDataUnavailable("news", "providers=finnhub:401")),
     )
     result = await tools.get_ticker_news("NVDA")
+    message = result.pop("message")
     assert result == {"status": "unavailable", "ticker": "NVDA", "articles": []}
+    # A failed read is not "no news", and the provider's own words never reach the person.
+    assert "does not mean there is no news" in message
+    assert "finnhub" not in message.casefold() and "401" not in message
 
 
 @pytest.mark.asyncio

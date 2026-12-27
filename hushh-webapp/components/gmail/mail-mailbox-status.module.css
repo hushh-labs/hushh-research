@@ -5,7 +5,7 @@
   margin: 0 0 16px;
   padding: 0;
   list-style: none;
-  border-radius: 16px;
+  border-radius: var(--mail-radius);
   background: var(--app-surface, transparent);
   box-shadow: inset 0 0 0 1px var(--app-separator, rgba(128, 128, 128, 0.2));
   overflow: hidden;
@@ -33,8 +33,8 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
+button.row { cursor: pointer; }
 .address {
   max-width: 100%;
   min-width: 0;
@@ -64,3 +64,4 @@
   font-weight: 600;
   cursor: pointer;
 }
+.retry:disabled { opacity: 0.55; cursor: default; }

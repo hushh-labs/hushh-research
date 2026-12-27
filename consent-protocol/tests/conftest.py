@@ -44,6 +44,21 @@ if _XDIST_WORKER and os.environ.get("OFFLINE_DB_PATH"):
         os.environ["OFFLINE_DB_PATH"] = f"{_offline_root}.{_XDIST_WORKER}{_offline_ext}"
 
 
+@pytest.fixture(autouse=True)
+def _pod_mode_ends_with_its_test():
+    """Importing pod_server turns pod mode on for the whole process.
+
+    Without this, the first test to import it changes what every later test on the
+    same worker sees, so results depend on the order the tests run in.
+    """
+    before = os.environ.get("HUSSH_POD_MODE")
+    yield
+    if before is None:
+        os.environ.pop("HUSSH_POD_MODE", None)
+    else:
+        os.environ["HUSSH_POD_MODE"] = before
+
+
 @pytest.fixture
 def shared_pending_store(monkeypatch: pytest.MonkeyPatch):
     """Pending connector reviews against an in-memory stand-in for their table."""

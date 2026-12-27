@@ -6,6 +6,7 @@ presentation only; fulfillment always locks and checks the authoritative row.
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from sqlalchemy import text
@@ -19,6 +20,8 @@ from hushh_mcp.services.wallet_card_access_service import (
     iso,
     one,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def require_requests(conn):
@@ -240,7 +243,18 @@ AND m.deleted_for_everyone_at IS NULL AND m.deleted_for_recipient_at IS NULL)
                     "message": message_id,
                 },
             )
-            return self._view(conn, row, requester)
+            view = self._view(conn, row, requester)
+        try:
+            from hushh_mcp.services.push_notifications import send_wallet_activity_push
+
+            send_wallet_activity_push(
+                target,
+                event_type="wallet_card_request",
+                resource_id=request_id,
+            )
+        except Exception as push_exc:  # noqa: BLE001
+            logger.debug("wallet.card_request_push_skipped error_type=%s", type(push_exc).__name__)
+        return view
 
     def get(self, viewer, request_id):
         with self.db.engine.begin() as conn:

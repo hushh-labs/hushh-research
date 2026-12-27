@@ -277,11 +277,14 @@ describe("HermesChatPanel when the bridge is not connected", () => {
 
   it("unlinked: points at the install source and the Profile pane", async () => {
     await mount(link({ state: "unlinked" }));
-    expect(
-      await screen.findByText(/Puppy One isn't connected to your account yet/),
-    ).toHaveTextContent(
-      "Puppy One isn't connected to your account yet. Install it on your Mac, then run /hussh-one connect dev.",
-    );
+    const steps = await screen.findAllByRole("listitem");
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toHaveTextContent("hermes model");
+    expect(steps[1]).toHaveTextContent("/hussh-one connect dev");
+    expect(steps[1]).toHaveTextContent("Approve the link in your browser");
+    expect(steps[1]).toHaveTextContent("keep the Puppy relay running");
+    expect(steps[2]).toHaveTextContent("Enable Puppy in Trusted devices");
+    expect(steps[2]).toHaveTextContent("Test model");
     const github = screen.getByRole("link", { name: "Get Puppy One on GitHub" });
     expect(github).toHaveAttribute("href", GITHUB);
     expect(github).toHaveAttribute("target", "_blank");
@@ -295,13 +298,9 @@ describe("HermesChatPanel when the bridge is not connected", () => {
 
   it("revoked: says so and names the way back", async () => {
     await mount(link({ state: "revoked" }));
-    expect(
-      await screen.findByText(/Puppy One was unlinked from this account/),
-    ).toHaveTextContent(
-      // `connect`, not `reconnect`: the agent's own remedy for a revoked
-      // (sealed) device, and `reconnect` refuses to run on one.
-      "Puppy One was unlinked from this account. On that machine, run /hussh-one connect dev.",
-    );
+    const card = await screen.findByTestId("puppy-pairing-card");
+    expect(card).toHaveTextContent("This Mac was unlinked.");
+    expect(card).toHaveTextContent("/hussh-one connect dev");
     // Unlinking can be done from another session or by someone else on the
     // account, so this is news, and the Profile detail is the only surface that
     // says which device and when. Still no install anchor: that machine already
@@ -354,14 +353,14 @@ describe("HermesChatPanel when the bridge is not connected", () => {
   it("keeps the HERMES_API_SERVER_KEY hint off a deployed origin", async () => {
     setHostname("uat.one.hushh.ai");
     await mount(link({ state: "unlinked" }));
-    await screen.findByText(/isn't connected to your account yet/);
+    await screen.findByTestId("puppy-pairing-card");
     expect(screen.queryByText(/HERMES_API_SERVER_KEY/)).not.toBeInTheDocument();
   });
 
   it("shows the HERMES_API_SERVER_KEY hint on localhost, under the real state", async () => {
     setHostname("localhost");
     await mount(link({ state: "unlinked" }));
-    const state = await screen.findByText(/isn't connected to your account yet/);
+    const state = await screen.findByTestId("puppy-pairing-card");
     const hint = screen.getByText(
       "Set HERMES_API_SERVER_KEY to talk to the Hermes agent on this machine.",
     );
@@ -379,7 +378,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     );
     expect(await screen.findByRole("button", { name: "gemma-4-26b-a4b-qat" })).toBeInTheDocument();
     expect(screen.getAllByText("gemma-4-26b-a4b-qat")).toHaveLength(1);
-    expect(screen.queryByText(/isn't connected to your account/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("puppy-pairing-card")).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText("Ask Puppy One…")).not.toBeDisabled();
   });
 
@@ -392,12 +391,8 @@ describe("HermesChatPanel when the bridge is not connected", () => {
 
     const view = await mount(link({ state: "unlinked" }));
     expect(await screen.findByTestId("puppy-pairing-card")).toBeInTheDocument();
-    expect(screen.queryByRole("list")).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Puppy answers with a local model on your Mac, never a cloud one/,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("Linking alone does not give One access");
     expect(setupStarted()).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Copy /hussh-one connect dev" }));

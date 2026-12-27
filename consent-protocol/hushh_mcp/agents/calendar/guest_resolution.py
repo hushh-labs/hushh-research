@@ -8,16 +8,20 @@ from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PLAIN_REPLY,
 
 _NEXT_STEP = (
     "Prepare nothing yet. Keep the time, length and every guest. Never ask again for someone "
-    "already found. Cover everyone in people in this one reply: who is ready; for each ambiguous person, every choice on its own line under "
-    "its own number, with the email address; who is on Hussh but not connected, with a connection "
-    "request or an email address as the two ways forward; a similar name as 'did you mean'; and "
-    "the date, time or length if the owner has not given it. Ask for an address only for the "
-    "rest. A suggestion or directory match is never a guest until the owner says so, and never "
-    "pick a choice yourself. If a source is in unavailable, say it could not be checked, never "
-    "that the person is missing. If hussh_directory is in unchecked, say only that they are not "
-    f"in the owner's connections. {PLAIN_REPLY}"
+    "already found. Cover everyone in people in this one reply: who is ready; for several people "
+    "with one name, every choice on its own line under its own number, with the email address; an "
+    "address in past_addresses, as its mailbox_hint and where it came from, to use or not (numbered "
+    "when there are several); who is on Hussh but not connected, with a connection request (on their card when "
+    "profile_card is present) or an email address as the two ways forward, or that a request is "
+    "already waiting; several such people under their numbers; a similar name as 'did "
+    "you mean'; and the date, time or length if the owner has not given it. Ask for an address only "
+    "for the rest. A suggestion or someone found on Hussh is never a guest until the owner says so, "
+    f"and never pick a choice yourself. The owner can also leave anyone out. {PLAIN_REPLY}"
 )
-_SOURCE_NAMES = {CONNECTIONS: "The owner's connections", DIRECTORY: "Other people on Hussh"}
+_SOURCE_NAMES = {
+    CONNECTIONS: "The owner's connections",
+    DIRECTORY: "Other people you can search on Hussh",
+}
 _UNAVAILABLE_NEXT_STEP = (
     "Say in one plain sentence what could not be checked just now, exactly as in message, and "
     "offer to try again. Blame no other source. Keep the time, length and every attendee "
@@ -35,6 +39,7 @@ def _reason(open_people: list[PersonLookup]) -> str:
     first = next((p for p in open_people if p.status == "ambiguous"), open_people[0])
     return {
         "ambiguous": "recipient_choice_needed",
+        "address_from_history": "recipient_choice_needed",
         "matched_unique": "recipient_email_unavailable",
         "search_unavailable_or_timeout": "recipient_lookup_unavailable",
     }.get(first.status, "recipient_not_found")
@@ -60,8 +65,8 @@ def guest_question(people: list[PersonLookup]) -> dict[str, Any] | None:
         result["next_step"] = _UNAVAILABLE_NEXT_STEP
         return result
     ready = [person.matched_name for person in people if is_ready(person)]
-    parts = [f"Ready: {', '.join(ready)}."] if ready else []
-    parts.append(f"Still to settle: {', '.join(person.name for person in open_people)}.")
+    parts = [f"Ready to invite: {', '.join(ready)}."] if ready else []
+    parts.append(f"Not ready yet: {', '.join(person.name for person in open_people)}.")
     result["message"] = " ".join(parts)
     result["next_step"] = _NEXT_STEP
     return result

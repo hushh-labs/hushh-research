@@ -67,7 +67,7 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
     await awaitProductFont(page);
     const tabs = page.getByRole("tab");
     await expect(tabs).toHaveCount(3);
-    await expect(tabs).toHaveText(["Requests", "Active", "History"]);
+    await expect(tabs).toHaveText(["Requests", "Shared", "History"]);
     const geometry = await tabs.evaluateAll((nodes) => nodes.map((node) => {
       const label = node.querySelector('[data-ui-role="agent-tab-label"]')!;
       const box = node.getBoundingClientRect();
@@ -77,7 +77,7 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
         weight: style.fontWeight, clipped: text.left < box.left - 1 || text.right > box.right + 1,
         height: box.height, selected: node.getAttribute("aria-selected") };
     }));
-    expect(geometry.map((item) => item.label)).toEqual(["Requests", "Active", "History"]);
+    expect(geometry.map((item) => item.label)).toEqual(["Requests", "Shared", "History"]);
     for (const item of geometry) {
       expect([item.size, item.line, item.weight]).toEqual(width >= 640
         ? ["14px", "20px", "600"]

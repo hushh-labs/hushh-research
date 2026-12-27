@@ -579,12 +579,44 @@ def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
     return _prepare_logo_for_light_badge(content, content_type) is not None
 
 
+_LOGO_MONOGRAM_PALETTE: tuple[tuple[str, str], ...] = (
+    ("#0F172A", "#FFFFFF"),
+    ("#1E3A8A", "#FFFFFF"),
+    ("#155E75", "#FFFFFF"),
+    ("#065F46", "#FFFFFF"),
+    ("#4338CA", "#FFFFFF"),
+    ("#7C2D12", "#FFFFFF"),
+    ("#6B21A8", "#FFFFFF"),
+)
+
+
+def _render_monogram_logo_svg(symbol: str) -> bytes:
+    clean = re.sub(r"[^A-Z0-9]", "", str(symbol or "").upper())[:4] or "?"
+    glyph = clean[:2]
+    idx = sum(ord(ch) for ch in clean) % len(_LOGO_MONOGRAM_PALETTE)
+    bg, fg = _LOGO_MONOGRAM_PALETTE[idx]
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">'
+        f'<rect width="64" height="64" rx="16" fill="{bg}"/>'
+        f'<text x="32" y="39" text-anchor="middle" fill="{fg}" '
+        'font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" '
+        f'font-size="24" font-weight="700" letter-spacing="-0.5">{glyph}</text>'
+        "</svg>"
+    )
+    return svg.encode("utf-8")
+
+
+class _TransientLogoUpstreamError(RuntimeError):
+    """Raised when upstream logo providers hit transient 429/5xx/network failures."""
+
+
 async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
     """Fetch public company logo once from Hub to protect client IP/portfolio privacy."""
     candidates = [symbol]
     if "." in symbol:
         candidates.append(symbol.replace(".", "-"))
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
+    had_transient_failure = False
     async with market_http_client(
         profile="hub_stock_logos",
         timeout=4.0,
@@ -594,24 +626,32 @@ async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
     ) as client:
         for candidate in dict.fromkeys(candidates):
             encoded = urllib.parse.quote(candidate, safe="")
-            url = f"https://financialmodelingprep.com/image-stock/{encoded}.png"
-            try:
-                res = await client.get(url)
-            except httpx.RequestError:
-                continue
-            if res.status_code == 200 and res.content and len(res.content) <= _MAX_LOGO_BYTES:
-                ctype = (res.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                if ctype in _ALLOWED_LOGO_CONTENT_TYPES:
-                    prepared = _prepare_logo_for_light_badge(res.content, ctype)
-                    if prepared is not None:
-                        logo_bytes, logo_ctype = prepared
-                        return {
-                            "found": True,
-                            "content_type": logo_ctype,
-                            "data_b64": base64.b64encode(logo_bytes).decode("ascii"),
-                        }
-            if res.status_code == 429 or res.status_code >= 500:
-                break
+            provider_urls = (
+                f"https://financialmodelingprep.com/image-stock/{encoded}.png",
+                f"https://assets.parqet.com/logos/symbol/{encoded}?format=png",
+            )
+            for url in provider_urls:
+                try:
+                    res = await client.get(url)
+                except httpx.RequestError:
+                    had_transient_failure = True
+                    continue
+                if res.status_code == 200 and res.content and len(res.content) <= _MAX_LOGO_BYTES:
+                    ctype = (res.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                    if ctype in _ALLOWED_LOGO_CONTENT_TYPES:
+                        prepared = _prepare_logo_for_light_badge(res.content, ctype)
+                        if prepared is not None:
+                            logo_bytes, logo_ctype = prepared
+                            return {
+                                "found": True,
+                                "content_type": logo_ctype,
+                                "data_b64": base64.b64encode(logo_bytes).decode("ascii"),
+                            }
+                if res.status_code == 429 or res.status_code >= 500:
+                    had_transient_failure = True
+                    continue
+    if had_transient_failure:
+        raise _TransientLogoUpstreamError(f"Transient upstream logo failure for {symbol}")
     return {"found": False}
 
 
@@ -629,7 +669,8 @@ async def public_market_logo(
         raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
 
     logo_ttl = provider_logo_ttl_seconds()
-    cache_key = f"logo:sym:v3:{cleaned}"
+    cache_key = f"logo:sym:v4:{cleaned}"
+    transient_miss = False
     try:
         payload, _, _, _, _ = await _get_or_refresh_public_module(
             key=cache_key,
@@ -638,8 +679,12 @@ async def public_market_logo(
             fetcher=lambda: _fetch_upstream_stock_logo(cleaned),
             warm_source="public_stock_logo",
         )
+    except _TransientLogoUpstreamError:
+        payload = {"found": False}
+        transient_miss = True
     except Exception:  # noqa: BLE001
         payload = {"found": False}
+        transient_miss = True
 
     if (
         isinstance(payload, dict)
@@ -661,6 +706,11 @@ async def public_market_logo(
             pass
 
     return Response(
-        status_code=404,
-        headers={"Cache-Control": "public, max-age=3600"},
+        content=_render_monogram_logo_svg(cleaned),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "public, max-age=300" if transient_miss else "public, max-age=3600",
+            "X-Logo-Fallback": "monogram",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

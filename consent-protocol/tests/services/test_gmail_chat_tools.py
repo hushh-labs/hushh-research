@@ -503,6 +503,17 @@ async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searchin
     )
     assert oob["status"] == "invalid_argument"
 
+    # Negative control: another mailbox's email is never changed through the main one.
+    state["hussh:mail_read_offer"]["ordinal_accounts"] = ["default", "acct-home", "default"]
+    for propose in (
+        mailbox_tools.propose_gmail_mailbox_change(ctx, action="archive", ordinals=[1, 2]),
+        mailbox_tools.propose_gmail_todo(tool_context=ctx, ordinals=[2]),
+    ):
+        other = await propose
+        assert other["status"] == "invalid_argument"
+        assert "Email 2 is in another connected mailbox" in other["message"]
+    del state["hussh:mail_read_offer"]["ordinal_accounts"]
+
     # Negative control: expired offer refuses cleanly.
     state["hussh:mail_read_offer"]["created_at_ms"] = 1
     expired = await mailbox_tools.propose_gmail_mailbox_change(
@@ -1100,7 +1111,12 @@ async def test_gmail_scan_receipts_autopaginates_retries_429_computes_exact_tota
     # INR: pending invoice separated cleanly!
     assert res["totals_by_currency"]["INR"]["pending_invoices_total"] == "12500.00"
     assert res["counts"]["pending_invoices"] == 1
-    assert res["pending_invoices"][0]["due_date"] == "Nov 30, 2026"
+    assert "coverage_note" not in res
+    # The answer copies these names into its table, so none of them may look like code.
+    invoice = res["pending_invoices"][0]
+    assert (invoice["type"], invoice["due"]) == ("Unpaid", "Nov 30, 2026")
+    names = {name for item in res["items"] for name in item} - {"source_ref"}
+    assert not [name for name in names if "_" in name]
 
     # Zero raw Gmail provider IDs or pagination tokens leaked into tool output!
     serialized = json.dumps(res)
@@ -1355,12 +1371,36 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
         },
     }
 
+    list_msg = {
+        "id": "m_list",
+        "threadId": "t_trust",
+        "internalDate": "1795280991000",
+        "labelIds": ["INBOX"],
+        "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+                {"name": "Received", "value": "from lists.example.net by mx.google.com with SMTP"},
+                {"name": "Received", "value": "from relay.example by mx.google.com with ESMTPS"},
+                {
+                    "name": "Authentication-Results",
+                    "value": "mx.google.com; dkim=pass header.d=lists.example.net; spf=pass",
+                },
+                {"name": "From", "value": '"editor@lists.example.net" <writer@example.org>'},
+                {"name": "Subject", "value": "Discussion digest"},
+                {"name": "List-Unsubscribe", "value": "<mailto:leave@lists.example.net>"},
+            ],
+            "body": {"data": _b64("Discussion summary.")},
+        },
+    }
+    messages = [forged_msg, legit_msg, list_msg]
+
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/threads/t_trust"):
-            return _json_response({"id": "t_trust", "messages": [forged_msg, legit_msg]})
-        if request.url.path.endswith("/messages/m_legit"):
-            return _json_response(legit_msg)
-        return _json_response(forged_msg)
+            return _json_response({"id": "t_trust", "messages": messages})
+        for message in messages:
+            if request.url.path.endswith(f"/messages/{message['id']}"):
+                return _json_response(message)
+        raise AssertionError("unexpected Gmail request")
 
     transport = httpx.MockTransport(respond)
     monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmail())
@@ -1402,6 +1442,17 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
     assert forged_auth["tls_encrypted_hops"] == 0
     assert forged_auth["trusted_received_hops"] == 1
     assert any("mail.evil.example" in w for w in forged_auth["risk_warnings"])
+
+    list_auth = by_subject["Discussion digest"]
+    assert list_auth["has_list_unsubscribe"] is True
+    assert list_auth["authserv_trusted"] is True
+    assert list_auth["from_domain"] == "example.org"
+    assert list_auth["dkim"] == "pass"
+    assert list_auth["dkim_aligned"] is False
+    assert list_auth["dkim_signing_domains"] == ["lists.example.net"]
+    assert any("third-party domain" in note for note in list_auth["risk_warnings"])
+    assert list_auth["trusted_received_hops"] == 1
+    assert list_auth["tls_encrypted_hops"] == 0
 
     legit_auth = by_subject["Receipt #101"]
     assert (legit_auth["spf"], legit_auth["dkim"], legit_auth["dmarc"]) == ("pass", "pass", "pass")
@@ -1758,6 +1809,23 @@ async def test_mailbox_insights_forward_draft_and_friendly_mailbox_aliases(monke
     assert "Please process for GST." in pending_fwd["body"]
     assert "Invoice body text." in pending_fwd["body"]
 
+    # On a pod the forward has a draft id, so sending it from its card leaves a receipt.
+    from hushh_mcp.services import pod_gmail_mailbox
+
+    forward_id = "gmod_" + "f" * 32
+    prepare = AsyncMock(return_value={"proposal_id": forward_id, "envelope_sha256": "d"})
+    monkeypatch.setattr(
+        pod_gmail_mailbox,
+        "pod_mailbox_actions",
+        lambda: SimpleNamespace(propose_prepared_draft=prepare),
+    )
+    on_pod = await chat_tools.open_gmail_forward_draft(
+        ordinal=1, to="ca@example.com", tool_context=ctx
+    )
+    assert on_pod["proposal_id"] == on_pod["draft"]["proposalId"] == forward_id
+    assert prepare.await_args.kwargs["draft_payload"]["to"] == "ca@example.com"
+    assert "proposal_id" not in fwd
+
     # Friendly mailbox aliases (star, mark_spam, not_spam) map onto SQL-safe add/remove_label!
     captured_propose: list[dict[str, Any]] = []
 
@@ -1945,15 +2013,24 @@ async def test_spam_search_counts_and_min_age_days_contracts(monkeypatch):
 
     counts_res = await chat_tools.gmail_mailbox_insights(ctx, mode="counts")
     assert counts_res["status"] == "ok"
-    assert counts_res["total_unread_messages"] == 17
-    assert counts_res["inbox_unread_messages"] == 9
-    assert counts_res["today_unread_count"] == 1
-    assert counts_res["today_unread_exact"] is True
+    # The Inbox screen counts conversations, so that number leads and emails sit apart.
+    numbers = [key for key, value in counts_res.items() if type(value) is int]
+    assert numbers == ["inbox_unread_conversations"]
+    assert counts_res["inbox_unread_conversations"] == 7
+    assert counts_res["other_unread_counts"] == {
+        "inbox_unread_emails": 9,
+        "all_mail_unread_conversations": 12,
+        "all_mail_unread_emails": 17,
+        "today_unread_emails": 1,
+        "today_unread_exact": True,
+    }
 
     seen_queries.clear()
     needs = await chat_tools.gmail_list_needs_reply(ctx, limit=5, min_age_days=3)
     assert needs["status"] == "ok"
     assert any("older_than:3d" in p.get("q", "") for p in seen_queries)
+    assert needs["untrusted_external_content"] == []
+    assert "waited 3 days or more" in needs["coverage_note"]
 
 
 async def test_reply_all_and_sent_followup_seal_typed_chat_surface_and_cc(monkeypatch):
@@ -2166,18 +2243,16 @@ async def test_gmail_list_needs_reply_internal_error_falls_back_to_recent_inbox_
         | {"internalDate": "1795284000000", "labelIds": ["INBOX", "UNREAD"]},
     }
 
+    listed = [
+        {"id": "m_auto", "threadId": "t_auto"},
+        {"id": "m_read_human", "threadId": "t_read_human"},
+        {"id": "m_unread_human", "threadId": "t_unread_human"},
+    ]
+
     def respond(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/messages"):
-            return _json_response(
-                {
-                    "messages": [
-                        {"id": "m_auto", "threadId": "t_auto"},
-                        {"id": "m_read_human", "threadId": "t_read_human"},
-                        {"id": "m_unread_human", "threadId": "t_unread_human"},
-                    ]
-                }
-            )
+            return _json_response({"messages": listed})
         mid = path.rsplit("/", 1)[-1]
         return _json_response(catalog[mid])
 
@@ -2208,6 +2283,12 @@ async def test_gmail_list_needs_reply_internal_error_falls_back_to_recent_inbox_
     items = res["untrusted_external_content"]
     # Automated sender excluded; unread human message prioritized before read human message.
     assert [i["sender"] for i in items] == ["Maya", "Arjun"]
+    # With nobody found, it still says which check ran, not the one that failed.
+    del catalog["m_read_human"], catalog["m_unread_human"]
+    del listed[1:]
+    empty = await chat_tools.gmail_list_needs_reply(_make_ctx(_owner_state("conv-none")), limit=5)
+    assert empty["untrusted_external_content"] == []
+    assert empty["coverage_note"] == empty["coverage"]["coverage_note"] == res["coverage_note"]
     assert [i["source_ref"] for i in items] == ["mail:1", "mail:2"]
     # Offer minted so follow-up "reply to #1" works immediately.
     assert state["hussh:mail_read_offer"]["message_ids"] == ["m_unread_human", "m_read_human"]
@@ -2533,3 +2614,103 @@ async def test_only_the_mailbox_that_lost_access_is_named_for_reconnect(
     assert result["status"] == "reconnect_required"
     assert result["account_email"] == named
     assert named in result["message"] and other not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monkeypatch):
+    """The main mailbox's receipts used to be the only ones without a mailbox."""
+    work, home = "work@example.test", "home@example.test"
+    services = {
+        "main": _FakeGmailService(account="sub-work", email=work),
+        "other": _FakeGmailService(account="sub-home", email=home),
+    }
+    failed = {"Uber": 0, "Lyft": 0}
+
+    class _ScanReader:
+        def __init__(self, *, gmail: Any, **_: Any) -> None:
+            self._shop = "Uber" if gmail is services["main"] else "Lyft"
+            self.account = "sub"
+
+        async def scan_messages_multipage(self, **_: Any) -> dict[str, Any]:
+            text = f"Your {self._shop} receipt. Total paid: $20.00"
+            return {
+                "messages": [
+                    {
+                        "source_ref": "mail:1",
+                        "sender": self._shop,
+                        "sender_email": "receipts@shop.example",
+                        "subject": text,
+                        "snippet": text,
+                        "body": text,
+                        "received_at": "2026-12-10T10:00:00+00:00",
+                        "attachments": [],
+                    }
+                ],
+                "message_ids": [self._shop],
+                "thread_ids": [self._shop],
+                "failed_count": failed[self._shop],
+                "all_matches_scanned": not failed[self._shop],
+            }
+
+    extra = {"account_id": "acct-home", "google_email": home}
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: services["main"])
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[extra]))
+    monkeypatch.setattr(chat_tools, "_make_additional_gmail_service", lambda *_: services["other"])
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", _ScanReader)
+    result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
+    assert {(i["from"], i["mailbox"]) for i in result["items"]} == {
+        ("Uber", work),
+        ("Lyft", home),
+    }
+    assert {card["account_email"] for card in result["live_sources"]} == {work, home}
+    assert result["accounts_checked"] == [work, home]
+    assert "coverage_note" not in result
+
+    # Emails that could not be read in the second mailbox count too.
+    failed["Lyft"] = 3
+    result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
+    assert result["scan_coverage"]["failed_to_load"] == 3
+    assert "never give a count of 0 as none" in result["coverage_note"]
+
+
+def test_an_email_not_checked_for_files_is_never_counted_as_having_none():
+    rows = [
+        {"subject": "opened", "body": "Hi"},
+        {"subject": "file", "body": "Hi", "attachments": ["plan.pdf"]},
+        {"subject": "headers only"},
+    ]
+    note = chat_tools._mark_attachments(rows, all_have_files=False)
+    assert note.startswith("1 of these emails were not checked for attachments")
+    assert rows[0]["attachments"] == [] and "attachments" not in rows[2]
+
+    assert chat_tools._mark_attachments(rows, all_have_files=True) is None
+    assert rows[2]["has_attachment"] is True
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("from:alex has:attachment", True),
+        ("(plan OR draft) has:attachment", True),
+        ("from:alex", False),
+        ("-has:attachment", False),
+        ("invoice OR has:attachment", False),
+        ("(invoice OR has:attachment)", False),
+        ('subject:"weekly plan" has:attachment', True),
+        ("from:(alex OR sam) HAS:attachment", True),
+        ('subject:"has:attachment"', False),
+        ('"how to use has:attachment in search"', False),
+        ('"(" has:attachment ")"', True),
+        ('from:alex "has:attachment', False),
+        ("subject:(plan has:attachment)", False),
+        ("((plan OR draft) OR has:attachment)", False),
+        ("-(plan (draft) has:attachment)", False),
+        ("{(plan) has:attachment}", False),
+        ("- has:attachment", False),
+        ("NOT has:attachment", False),
+        ("subject: has:attachment", False),
+        ("has:attachment-list", False),
+    ],
+)
+def test_only_a_search_for_files_proves_every_result_has_one(query, expected):
+    assert chat_tools._asks_for_files(query) is expected

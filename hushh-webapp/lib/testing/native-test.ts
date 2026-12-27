@@ -69,6 +69,8 @@ declare global {
         authGeneration: number | null;
         vaultEpoch: number;
       };
+      /** Single-use request proof. No bearer, body, URL or owner data leaves the app. */
+      consumeReviewerGoogleRead?: (digest: string) => boolean;
       reviewerAttachmentId?: string;
       vaultCryptoStage?: string;
       vaultCryptoErrorName?: string;
@@ -194,6 +196,13 @@ export function shouldSkipAmbientIdentityHydrationForAutomation(
   config: NativeTestConfig = getNativeTestConfig(),
 ): boolean {
   return isAutomatedReviewerSession(config);
+}
+
+/** A read-only walkthrough may use existing connections but cannot wake or renew them. */
+export function readOnlyReviewerBridge() {
+  const bridge = typeof window === "undefined" ? undefined : window.__HUSHH_NATIVE_TEST__;
+  return bridge?.enabled === true && bridge.autoReviewerLogin === true &&
+    bridge.reviewerMutationPolicy === "read_only" ? bridge : undefined;
 }
 
 /**

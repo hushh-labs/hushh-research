@@ -24,8 +24,10 @@ This module is pure mapping logic and is safe to unit test in isolation.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
+from hushh_mcp.services.consent_history_clear import drop_cleared_entries
 from hushh_mcp.services.one_location_agent_service import (
     COORDINATE_METADATA_KEYS,
     OneLocationAgentService,
@@ -58,6 +60,16 @@ _SHARE_KIND_SCOPE_DESCRIPTION = {
 
 def _safe_str(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _ended_at(record: dict[str, Any]) -> Any:
+    """When a finished share or link ended, or None when that is not known."""
+    status = _safe_str(record.get("status"))
+    if status == "expired":
+        return record.get("expiresAt")
+    if status in {"revoked", "denied", "cancelled"}:
+        return record.get("revokedAt") or record.get("updatedAt")
+    return None
 
 
 def _coerce_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -142,13 +154,13 @@ class OneLocationCenterContributor:
             "invites": self._invites(state, normalized_user),
         }
 
-    def counts(self, user_id: str) -> dict[str, int]:
+    def counts(self, user_id: str, cleared_at: datetime | None = None) -> dict[str, int]:
         """Surface counts for the consent summary endpoint."""
         buckets = self._collect(user_id, counts_only=True)
         return {
             "pending": len(buckets["incoming_requests"]),
             "active": len(buckets["active_grants"]),
-            "previous": len(buckets["history"]),
+            "previous": len(drop_cleared_entries(buckets["history"], cleared_at)),
         }
 
     # ----- mappers -------------------------------------------------------
@@ -360,6 +372,7 @@ class OneLocationCenterContributor:
             "counterpart_label": counterpart_label,
             "issued_at": grant.get("createdAt") or grant.get("updatedAt"),
             "expires_at": grant.get("expiresAt"),
+            "ended_at": _ended_at(grant),
             "metadata": metadata,
         }
 
@@ -452,6 +465,7 @@ class OneLocationCenterContributor:
             "counterpart_label": "Public location link",
             "issued_at": invite.get("createdAt") or invite.get("updatedAt"),
             "expires_at": invite.get("expiresAt"),
+            "ended_at": _ended_at(invite),
             "metadata": metadata,
         }
 

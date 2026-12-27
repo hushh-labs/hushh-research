@@ -50,8 +50,8 @@ RUNTIME_SA_KINDS = {
 }
 
 FANOUT_SUBSCRIPTION = "one-email-kyc-dev-push"
-FANOUT_TOPIC_PROJECT = "hushh-pda"
-FANOUT_TOPIC = "one-email-kyc-uat"
+FANOUT_TOPIC_PROJECT = "hushh-pda-dev"
+FANOUT_TOPIC = "one-email-kyc-dev"
 
 DEV_DOMAIN = "dev.one.hushh.ai"
 BACKEND_SERVICE = "consent-protocol"
@@ -133,12 +133,14 @@ def check_secrets(dev: str, uat: str) -> None:
     if not uat_names:
         record("secrets", "fail", f"could not list UAT secrets in {uat}")
         return
+    uat_names -= {"PLAID_SECRET", "PLAID_PRODUCTION_SECRET"}
+    uat_names = {name for name in uat_names if not name.startswith("HUSHH_UAT_PHONE_TEST_")}
     missing = sorted(uat_names - dev_names)
     if missing:
         record("secrets", "fail", f"{len(missing)} UAT secret(s) missing in dev: {', '.join(missing[:10])}",
                "replicate via consent-protocol/docs/reference/dev-environment-setup.md Phase 3")
     else:
-        record("secrets", "pass", f"all {len(uat_names)} UAT secret names present in dev")
+        record("secrets", "pass", f"all {len(uat_names)} applicable UAT secret names present in dev")
 
     def secret_value(project: str, name: str) -> str | None:
         code, out = run(["gcloud", "secrets", "versions", "access", "latest",
@@ -352,7 +354,11 @@ def check_pubsub_fanout(dev_number: str | None) -> None:
                f"subscription {FANOUT_SUBSCRIPTION} missing in {FANOUT_TOPIC_PROJECT}",
                "see runbook Phase 6b (gcloud pubsub subscriptions create ...)")
         return
-    topic_ok = sub.get("topic", "").endswith(FANOUT_TOPIC)
+    topic_ok = sub.get("topic") == f"projects/{FANOUT_TOPIC_PROJECT}/topics/{FANOUT_TOPIC}"
+    oidc = sub.get("pushConfig", {}).get("oidcToken", {})
+    topic_ok = topic_ok and oidc.get("serviceAccountEmail") == (
+        "one-email-pubsub-push@hushh-pda-dev.iam.gserviceaccount.com"
+    )
     endpoint = sub.get("pushConfig", {}).get("pushEndpoint", "")
     endpoint_ok = dev_number is None or dev_number in endpoint
     if topic_ok and endpoint_ok:

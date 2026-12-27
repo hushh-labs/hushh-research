@@ -204,7 +204,6 @@ export function CapabilityCinematicIntroGate({
           effect="fill"
           size="prominent"
           fullWidth
-          className={capabilityId === "gmail" ? "min-h-[50px]" : undefined}
           onClick={() => {
             markCapabilityIntroSeen(capabilityId);
             setShouldFocusCapabilityBody(true);

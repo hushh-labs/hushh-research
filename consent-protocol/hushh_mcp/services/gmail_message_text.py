@@ -12,12 +12,16 @@ import base64
 import binascii
 import codecs
 import re
+from collections.abc import Container, Iterator
 from email.message import Message
+from html import escape
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlsplit
 
 _MAX_PARTS = 200
+# Gmail itself clips a message near 102 KB. A larger one than this is shown as text.
+_MAX_HTML_CHARS = 500_000
 _MAX_DEPTH = 12
 _BLOCK_TAGS = frozenset(
     {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table"}
@@ -214,32 +218,40 @@ def _normalize(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def _message_text_projection(
-    payload: Any, *, preserve_links: bool, preserve_tables: bool = False
-) -> tuple[str, list[dict[str, str]]]:
-    """Read an authorized body once, optionally retaining bounded HTML links."""
+def _written_parts(payload: Any) -> Iterator[tuple[str, dict[str, Any], bool]]:
+    """Each part that is not an attachment, in document order: its type, the part, and whether it is
+    one of several versions of the same words."""
     if not isinstance(payload, dict):
         raise MessageTextError("invalid_payload")
-    plain: list[str] = []
-    html: list[str] = []
-    links: list[dict[str, str]] = []
-    stack: list[tuple[Any, int]] = [(payload, 0)]
+    stack: list[tuple[Any, int, bool]] = [(payload, 0, False)]
     visited = 0
     while stack:
-        part, depth = stack.pop()
+        part, depth, version = stack.pop()
         visited += 1
         if not isinstance(part, dict) or visited > _MAX_PARTS or depth > _MAX_DEPTH:
             raise MessageTextError("invalid_payload")
+        mime_type = str(part.get("mimeType") or "").lower()
         children = part.get("parts")
         if children is not None:
             if not isinstance(children, list):
                 raise MessageTextError("invalid_payload")
             # Reversed onto a stack so parts are read in document order.
-            stack.extend((child, depth + 1) for child in reversed(children))
+            version = version or mime_type == "multipart/alternative"
+            stack.extend((child, depth + 1, version) for child in reversed(children))
             continue
         if part.get("filename"):
             continue  # An attachment, even a text one, is not the message body.
-        mime_type = str(part.get("mimeType") or "").lower()
+        yield mime_type, part, version
+
+
+def _message_text_projection(
+    payload: Any, *, preserve_links: bool, preserve_tables: bool = False
+) -> tuple[str, list[dict[str, str]]]:
+    """Read an authorized body once, optionally retaining bounded HTML links."""
+    plain: list[str] = []
+    html: list[str] = []
+    links: list[dict[str, str]] = []
+    for mime_type, part, _ in _written_parts(payload):
         if mime_type == "text/plain":
             plain.append(_decode(part))
         elif mime_type == "text/html":
@@ -277,6 +289,29 @@ def message_text_with_links(payload: Any) -> tuple[str, list[dict[str, str]]]:
     return _message_text_projection(payload, preserve_links=True)
 
 
+def message_html(payload: Any) -> str:
+    """The body as the sender formatted it, or "" when it has none or is too large.
+
+    Untrusted markup, returned as written. Only the owner's screen may have it, in a frame that runs
+    no scripts; a model is given `message_text`, which leaves out what the sender hid.
+    """
+    written: list[str] = []
+    formatted = False
+    try:
+        for mime_type, part, version in _written_parts(payload):
+            if mime_type == "text/html":
+                written.append(_decode(part))
+                formatted = formatted or bool(written[-1].strip())
+            elif mime_type == "text/plain" and not version:
+                # Words of their own, such as a mailing list's footer, not a copy of the page.
+                words = escape(_decode(part))
+                written.append(f'<div style="white-space:pre-wrap">{words}</div>')
+    except MessageTextError:
+        return ""
+    html = "".join(written)
+    return html if formatted and len(html) <= _MAX_HTML_CHARS else ""
+
+
 def attachment_filenames(payload: Any, *, max_files: int = 8) -> list[str]:
     """Return bounded, sanitized attachment filenames without reading attachment bytes."""
     if not isinstance(payload, dict) or max_files <= 0:
@@ -308,3 +343,42 @@ def cap_utf8(text: str, maximum: int) -> tuple[str, bool]:
     if len(encoded) <= maximum:
         return text, False
     return encoded[:maximum].decode("utf-8", errors="ignore").rstrip(), True
+
+
+# Shorter lines repeat by chance ("Thanks", a name), so they never decide a cut on their own.
+_REPEATED_LINE_CHARS = 20
+REPEATED_TEXT_MARK = "[repeats earlier messages]"
+
+
+def bare_text(text: str) -> str:
+    """Without quote marks and spacing, which every mail app adds differently."""
+    return re.sub(r"[\s>]+", "", text)
+
+
+def without_repeated_tail(body: str, earlier: str, earlier_lines: Container[str]) -> str:
+    """Drop the end of a reply that only repeats earlier messages of the same thread.
+
+    Compares words, not reply markers, so it works in any language. ``earlier`` is the `bare_text`
+    of those messages and ``earlier_lines`` that of each line. A quoted line may have been wrapped
+    again, so it matches anywhere. A line without a quote mark must be a whole earlier line, and
+    one alone is kept: "I approve the request" is an answer, even when it was asked for in those words.
+    """
+    lines = body.split("\n")
+    cut = len(lines)
+    own_place = False
+    unquoted = 0
+    for index in range(len(lines) - 1, -1, -1):
+        line = bare_text(lines[index])
+        quoted = lines[index].lstrip().startswith(">")
+        if quoted and own_place:
+            return body  # Words under a quote are the answer, even when they repeat.
+        if line and line not in (earlier if quoted else earlier_lines):
+            break
+        own_place = own_place or bool(line and not quoted)
+        if len(line) >= _REPEATED_LINE_CHARS:
+            unquoted += not quoted
+            if quoted or unquoted > 1:
+                cut = index
+    if cut == len(lines) or not "".join(lines[:cut]).strip():
+        return body  # A reply that only repeats is still what the person wrote.
+    return "\n".join(lines[:cut]).rstrip() + f"\n{REPEATED_TEXT_MARK}"

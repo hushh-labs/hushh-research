@@ -52,7 +52,21 @@ STATUS_CONNECTED = "connected"
 STATUS_NEEDS_REAUTH = "needs_reauth"
 STATUS_ABSENT = "absent"
 HUB_BRIDGED_PROFILE = "hub_bridged"
-_HUB_GRANT_TTL_S = 0.0
+
+
+def _parse_hub_grant_ttl_s(raw: Optional[str], *, default: float = 0.0) -> float:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = float(raw.strip())
+    except ValueError:
+        return default
+    return max(0.0, min(parsed, 300.0))
+
+
+# Default 0.0 preserves immediate revocation semantics on every read; set
+# HUSHH_POD_HUB_GRANT_TTL_S (e.g. 30) to enable bounded short-TTL grant caching.
+_HUB_GRANT_TTL_S = _parse_hub_grant_ttl_s(os.getenv("HUSHH_POD_HUB_GRANT_TTL_S"), default=0.0)
 _HUB_GRANT_CACHE: dict[str, tuple[Optional["ConnectorCredential"], float]] = {}
 _APPEND_ATTEMPTS = 3
 
@@ -473,6 +487,8 @@ def _refresh_active(*, connector: str, credential: Optional[ConnectorCredential]
     # Replace, never edit in place: ``read_login`` may be reading from a worker thread.
     remaining = {name: held for name, held in _ACTIVE.items() if name != connector}
     _ACTIVE = remaining if credential is None else {**_ACTIVE, connector: credential}
+    base_connector = connector.split(":", 1)[0]
+    clear_hub_bridged_credential_cache(base_connector)
 
 
 def set_active_connector_credentials(
@@ -483,6 +499,12 @@ def set_active_connector_credentials(
     _ACTIVE = dict(credentials)
     _KNOWN_CONNECTORS = {*credentials, *known_connector_ids}
     _LOAD_FAILED = False
+    clear_hub_bridged_credential_cache()
+
+
+def _hub_grant_slot(connector_id: str, account_id: str = "") -> str:
+    clean_account = "" if not account_id or account_id == "default" else account_id
+    return f"{connector_id}:{clean_account}" if clean_account else connector_id
 
 
 def clear_hub_bridged_credential_cache(
@@ -491,13 +513,23 @@ def clear_hub_bridged_credential_cache(
     if connector_id is None:
         _HUB_GRANT_CACHE.clear()
         return
-    target = credential_key(connector_id, account_id or "")
+    target = _hub_grant_slot(connector_id, account_id or "")
     for key in [
         k
         for k in _HUB_GRANT_CACHE
         if k == target or (account_id is None and k.startswith(f"{connector_id}:"))
     ]:
         _HUB_GRANT_CACHE.pop(key, None)
+
+
+invalidate_hub_grant_cache = clear_hub_bridged_credential_cache
+
+
+def _effective_hub_grant_ttl_s() -> float:
+    raw = os.getenv("HUSHH_POD_HUB_GRANT_TTL_S")
+    if raw is not None and raw.strip():
+        return _parse_hub_grant_ttl_s(raw, default=_HUB_GRANT_TTL_S)
+    return max(0.0, float(_HUB_GRANT_TTL_S))
 
 
 def _hub_bridge_active() -> bool:
@@ -533,18 +565,19 @@ def _hub_bridged_credential(
     if connector_id not in {"calendar", "gmail", "drive"} or not _hub_bridge_active():
         return None
     from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-        PodHubClient,
         PodHubUnavailable,
+        get_pod_hub_client,
     )
 
-    slot = credential_key(connector_id, account_id)
+    slot = _hub_grant_slot(connector_id, account_id)
     now = time.monotonic()
-    if _HUB_GRANT_TTL_S > 0.0:
+    ttl_s = _effective_hub_grant_ttl_s()
+    if ttl_s > 0.0:
         cached = _HUB_GRANT_CACHE.get(slot)
         if cached is not None and cached[1] > now:
             return cached[0]
     try:
-        body = PodHubClient().broker_google_connector_token(
+        body = get_pod_hub_client().broker_google_connector_token(
             service=connector_id,
             action="grant",
             account_id=account_id or "default",
@@ -553,8 +586,8 @@ def _hub_bridged_credential(
         raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
-        if _HUB_GRANT_TTL_S > 0.0:
-            _HUB_GRANT_CACHE[slot] = (None, now + min(5.0, _HUB_GRANT_TTL_S))
+        if ttl_s > 0.0:
+            _HUB_GRANT_CACHE[slot] = (None, now + min(5.0, ttl_s))
         else:
             _HUB_GRANT_CACHE.pop(slot, None)
         return None
@@ -574,8 +607,8 @@ def _hub_bridged_credential(
         account_id=account_id or "",
         account_email=str(body.get("accountEmail") or ""),
     )
-    if _HUB_GRANT_TTL_S > 0.0:
-        _HUB_GRANT_CACHE[slot] = (bridged, now + _HUB_GRANT_TTL_S)
+    if ttl_s > 0.0:
+        _HUB_GRANT_CACHE[slot] = (bridged, now + ttl_s)
     else:
         _HUB_GRANT_CACHE.pop(slot, None)
     return bridged
@@ -841,12 +874,14 @@ __all__ = [
     "active_connector_credential",
     "advance_credential",
     "clear_connector_credential",
+    "clear_hub_bridged_credential_cache",
     "connector_account_credentials",
     "connector_states",
     "connector_permissions",
     "credentials_from_records",
     "ensure_loaded",
     "held_connector_ids",
+    "invalidate_hub_grant_cache",
     "known_connector_ids",
     "load_connector_credentials",
     "read_connector_credentials",

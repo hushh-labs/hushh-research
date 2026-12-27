@@ -159,8 +159,10 @@ _GROUPED_FEED_PAGE_SELECT = """
   SELECT id, source_domain, event_type, actor_label, metadata, source_row_id, created_at,
     CASE WHEN displayed_unread_count > 0 THEN NULL ELSE COALESCE(read_at, created_at) END AS read_at,
     thread_key, thread_revision, thread_message_count, thread_unread_count, displayed_unread_count, feed_silent
-  FROM grouped WHERE (CAST(:cursor AS bigint) IS NULL OR (created_at,id) < (
-    SELECT created_at,id FROM keyed WHERE id=CAST(:cursor AS bigint)))
+  FROM grouped WHERE (CAST(:cursor AS bigint) IS NULL OR CASE
+    WHEN EXISTS (SELECT 1 FROM feed_events a WHERE a.user_id=:user_id AND a.id=CAST(:cursor AS bigint))
+    THEN (created_at,id) < (SELECT a.created_at,a.id FROM feed_events a WHERE a.user_id=:user_id AND a.id=CAST(:cursor AS bigint))
+    ELSE id < CAST(:cursor AS bigint) END)
   ORDER BY created_at DESC,id DESC LIMIT :page_size
 """
 _GROUPED_FEED_COUNT_SELECT = """

@@ -22,11 +22,20 @@ export function useRetainedTabActive(): boolean {
   return useContext(RetainedTabActiveContext);
 }
 
-/**
- * Keeps at most one `<main>` landmark in the DOM while `RetainedPrimaryTabDeck`
- * retains inactive primary tabs mounted via `<Activity mode="hidden">`.
- */
+const DeckOwnsMain = createContext(false);
+
+// One stable landmark for the deck. Switching main ↔ div at each page shell
+// would unmount every row below it, even inside a retained React Activity.
+export function RetainedDeckMain(props: ComponentPropsWithoutRef<"main">) {
+  return (
+    <DeckOwnsMain.Provider value={true}>
+      <main {...props} />
+    </DeckOwnsMain.Provider>
+  );
+}
+
 export function RetainedMainElement(props: ComponentPropsWithoutRef<"main">) {
+  const deckOwnsMain = useContext(DeckOwnsMain);
   const active = useRetainedTabActive();
-  return active ? <main {...props} /> : <div {...props} />;
+  return deckOwnsMain || !active ? <div {...props} /> : <main {...props} />;
 }

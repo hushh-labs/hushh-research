@@ -3,7 +3,9 @@
 import { describe, expect, it } from "vitest";
 import {
   answerRequestReference,
+  formatAnswerRequestInboxPreview,
   formatAnswerRequestReference,
+  formatAnswerRequestStatusLabel,
   formatInfoRequestReference,
   formatLocationShareReference,
   infoRequestReference,
@@ -71,5 +73,38 @@ describe("People Messaging opaque share-content contract (#10600 Phase 1a)", () 
     expect(connectionMessagePreview(formatAnswerRequestReference(UUID_V7))).toBe("Document request");
     expect(connectionMessagePreview(formatInfoRequestReference(UUID_V7))).toBe("Information request");
     expect(connectionMessagePreview(formatLocationShareReference(UUID_V7))).toBe("Shared location");
+  });
+
+  it("shares AnswerRequestCard status labels and never mislabels non-pending states as Pending", () => {
+    for (const pendingStatus of ["awaiting_owner_engagement", "pending_resolution", "awaiting_owner"]) {
+      expect(formatAnswerRequestStatusLabel(pendingStatus)).toBe("Pending");
+    }
+    const cases: Array<[string, string]> = [
+      ["revoked", "Revoked"],
+      ["not_found", "Not found"],
+      ["approved", "Approved"],
+      ["answering", "Preparing"],
+      ["answered", "Answered"],
+      ["cancelled", "Cancelled"],
+      ["declined", "Declined"],
+      ["expired", "Expired"],
+    ];
+    for (const [status, expectedLabel] of cases) {
+      expect(formatAnswerRequestStatusLabel(status)).toBe(expectedLabel);
+      expect(
+        formatAnswerRequestInboxPreview({
+          formatPreference: "pdf",
+          requestStatus: status,
+          senderIsViewer: true,
+        }),
+      ).toBe(`You: Document request · ${expectedLabel}`);
+      expect(
+        formatAnswerRequestInboxPreview({
+          formatPreference: "text",
+          requestStatus: status,
+          senderIsViewer: false,
+        }),
+      ).toBe(`Question request · ${expectedLabel}`);
+    }
   });
 });

@@ -368,7 +368,9 @@ def test_preflight_fails_closed_with_a_clear_reason(
         assert "build-from-source" in result.stderr
 
 
-def _build_step(tmp_path: Path, uat_ref: str, described_digest: str):
+def _build_step(tmp_path: Path, uat_ref: str, described_digest: str, *, serving_gate=True):
+    labels = {"ai.hussh.push-serving-gate": "v1"} if serving_gate else {}
+    image = json.dumps({"config": {"Labels": labels}})
     manifest, digest = _direct_manifest()
     add_tag_log = tmp_path / "add-tag.txt"
     script = str(_step(BUILD)["run"])
@@ -386,7 +388,9 @@ def _build_step(tmp_path: Path, uat_ref: str, described_digest: str):
         f"'container images describe') printf '%s' '{described_digest}' ;; "
         "'auth configure-docker '*) return 0 ;; "
         "*) echo UNEXPECTED_CLOUD_COMMAND >&2; return 95 ;; esac; };\n"
-        f"docker() {{ printf '%s' '{manifest}'; }};\n"
+        "docker() { "
+        f"if [[ $4 == '{PROD_REPOSITORY}@{described_digest}' && $5 == --format ]]; then "
+        f"printf '%s' '{image}'; else printf '%s' '{manifest}'; fi; }};\n"
         f"python3() {{ '{Path(sys.executable).as_posix()}' \"$@\"; }};\n"
     )
     output = tmp_path / "github-output"
@@ -431,6 +435,16 @@ def test_promotion_copies_and_deploys_the_exact_uat_digest(tmp_path: Path) -> No
         f"image_reference={PROD_REPOSITORY}@{digest}",
         "image_source=promote-from-uat",
     ]
+
+
+def test_promotion_refuses_missing_push_serving_gate(tmp_path: Path) -> None:
+    _, digest = _direct_manifest()
+    result, outputs, _, _ = _build_step(
+        tmp_path, f"{UAT_REPOSITORY}@{digest}", digest, serving_gate=False
+    )
+    assert result.returncode != 0
+    assert "Live image lacks push serving gate" in result.stderr
+    assert outputs == []
 
 
 def test_promotion_refuses_a_copy_whose_digest_changed(tmp_path: Path) -> None:

@@ -45,7 +45,7 @@ describe("FilesShareAccessDialog", () => {
     expect(await screen.findByText("Only you have access to this file right now.")).toBeInTheDocument();
     expect(state.listLiveFileGrants).toHaveBeenCalledWith("firebase-token", "file-abc-123");
     expect(screen.getByRole("link", { name: "Share in Messages" })).toHaveAttribute("href", "/one/messages");
-    expect(screen.getByRole("link", { name: "Open Consent Center" })).toHaveAttribute("href", "/one/consent");
+    expect(screen.getByRole("link", { name: "Open Access" })).toHaveAttribute("href", "/one/consent");
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);

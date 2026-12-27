@@ -4,10 +4,9 @@ import { ROUTES } from "@/lib/navigation/routes";
 import type { LiveMirrorViewState } from "@/lib/pkm/use-live-mirror-view";
 import {
   CORE_AGENT_MARKDOWN_META,
-  coreAgentMarkdownIds,
+  CORE_AGENT_MARKDOWN_IDS,
   peekCoreAgentMarkdownFile,
 } from "@/lib/pkm/agent-core-markdown-files";
-import { peekMemoryFormat } from "@/lib/pkm/memory-format";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import { formatCommerceMoney } from "@/lib/services/scope-commerce-service";
 import type { MemoryCommerceSummaryModel } from "./memory-commerce-summary";
@@ -75,7 +74,7 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
     ),
   ], "Wiki");
 
-  group("core-docs", coreAgentMarkdownIds(peekMemoryFormat(model.ownerId)).map((docId) => {
+  group("core-docs", CORE_AGENT_MARKDOWN_IDS.map((docId) => {
     const meta = CORE_AGENT_MARKDOWN_META[docId];
     const warm = model.ownerId ? peekCoreAgentMarkdownFile(model.ownerId, docId) : null;
     const key =

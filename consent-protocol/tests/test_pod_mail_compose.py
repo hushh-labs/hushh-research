@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock
@@ -17,6 +18,7 @@ from hushh_mcp.agents.email.draft_compose import (
     EmailDraftComposeError,
     compose_email_draft_from_instruction,
 )
+from hushh_mcp.hushh_adk.single_turn import decode_single_turn_output
 
 
 @pytest.mark.asyncio
@@ -56,6 +58,33 @@ async def test_compose_email_draft_from_instruction_normalizes_structured_output
     assert captured["model"] == "fake-pod-model"
     assert "Kushal" in captured["prompt"]
     assert "Email Pat about launch notes" in captured["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_compose_says_which_field_a_missing_address_belongs_in():
+    lee = {"field": "bcc", "name": "Lee", "question": "What is Lee's address?"}
+
+    async def fake_runner(**kwargs: Any) -> dict[str, Any]:
+        value = {
+            "to": [],
+            "cc": [],
+            "bcc": [],
+            "subject": "Venue",
+            "body": "Hi Pat",
+            "missing_details": ["Which day?"],
+            "missing_recipients": [lee, {"field": "to", "name": "", "question": " "}],
+        }
+        return decode_single_turn_output(json.dumps(value), kwargs["output_schema"])
+
+    draft = await compose_email_draft_from_instruction(
+        instruction="Email Pat and bcc Lee",
+        user_id="owner-1",
+        consent_token="local-consent-ref",  # noqa: S106
+        runner=fake_runner,
+    )
+    assert draft["missing_recipients"] == [lee]
+    # An older app shows only these, so the question is among them too.
+    assert draft["missing_details"] == ["Which day?", "What is Lee's address?"]
 
 
 @pytest.mark.asyncio
@@ -162,6 +191,37 @@ def test_pod_gmail_draft_route_composes_via_owner_pod_model(monkeypatch: pytest.
     assert response.json()["body"] == "Hi Pat,\n\nHere is the update."
     assert seen["user_id"] == "owner-1"
     assert seen["model"] == "owner-model"
+
+
+@pytest.mark.parametrize(("signer", "signed"), [("Sam Rivera", "Sam Rivera"), ("x@y.test", None)])
+def test_a_draft_for_the_mail_window_is_plain_text_with_a_real_name_or_none(
+    monkeypatch: pytest.MonkeyPatch, signer: str, signed: str | None
+):
+    from hushh_mcp.agents.email import draft_compose
+
+    client = _pod_client(monkeypatch)
+    prompts: list[str] = []
+
+    async def gene(**kwargs: Any) -> dict[str, Any]:
+        prompts.append(kwargs["prompt"])
+        return {"to": [], "cc": [], "bcc": [], "subject": "Hall", "body": "Hi,\n\nIs it free?"}
+
+    monkeypatch.setattr(pod_mail_compose, "private_workspace_model", lambda: "owner-model")
+    monkeypatch.setattr(
+        pod_mail_compose,
+        "compose_email_draft_from_instruction",
+        lambda **kwargs: draft_compose.compose_email_draft_from_instruction(runner=gene, **kwargs),
+    )
+    response = client.post(
+        "/api/one/pod/gmail/draft",
+        json={"instruction": "Ask if the hall is free", "plain": True, "signer": signer},
+        headers={"Authorization": "Bearer pst1.owner"},
+    )
+
+    assert response.status_code == 200, response.text
+    (prompt,) = prompts
+    assert prompt.endswith("Write the body in plain text. Use no Markdown or other markup.")
+    assert (signed in prompt) if signed else (signer not in prompt)
 
 
 def test_pod_gmail_draft_route_validates_payload_and_maps_compose_errors(

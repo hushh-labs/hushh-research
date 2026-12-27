@@ -345,3 +345,45 @@ async def test_chat_stream_without_terminal_event_is_not_reported_ok(
         assert f"route=chat phase=stream outcome={outcome} status=200" in event
     finally:
         await manager.aclose()
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("busy", "owner_slots_full"),
+        ("stopped", "pod_not_running"),
+        ("waking", "pod_waking"),
+        ("start_failed", "pod_start_failed"),
+        ("agent_own_answer", "-"),
+    ],
+)
+async def test_each_503_names_who_refused_and_why(caplog, monkeypatch, timing_events, case, reason):
+    caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
+    manager, app = _gateway()
+    path = _PATH
+    if case == "busy":
+        monkeypatch.setattr(edge, "OWNER_INFLIGHT_LIMIT", 0)
+    elif case == "stopped":
+        manager._leases.clear()
+        path = f"/u/{_MARKER}/api/one/pod/connectors/drive"
+    elif case in {"waking", "start_failed"}:
+        error = TimeoutError(_MARKER) if case == "waking" else edge.SandboxActivationError(_MARKER)
+        monkeypatch.setattr(manager, "ensure_owner_lease", AsyncMock(side_effect=error))
+
+    async def send(request, **kwargs):
+        return httpx.Response(503, json={"code": _MARKER}, request=request)
+
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://edge.test"
+        ) as client:
+            method = "GET" if case == "stopped" else "POST"
+            response = await client.request(method, path, headers=_auth_header())
+    finally:
+        await manager.aclose()
+    assert response.status_code == 503
+    summary = [event for event in timing_events if "sandbox_edge.request" in event]
+    assert len(summary) == 1
+    assert summary[0].endswith(f" reason={reason}")
+    _events(caplog)

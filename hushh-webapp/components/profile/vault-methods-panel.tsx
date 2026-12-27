@@ -169,7 +169,8 @@ export function VaultMethodsPanel({
             disabled={disabled || comboboxOptions.length === 0}
             placeholder={defaultPlaceholder}
             options={comboboxOptions}
-            className="max-w-full justify-end"
+            className="max-w-full justify-end max-sm:min-h-11"
+            contentClassName="max-sm:[&_[role=option]]:min-h-11 max-sm:[&_[data-slot=morphy-combobox-search]]:h-12 max-sm:[&_[data-slot=morphy-combobox-search]_button]:size-11"
             onValueChange={(id) => {
               const option = thisDevice.find((candidate) => candidate.id === id);
               if (option && !disabled && !isPrimary(option.wrapper)) {
@@ -239,7 +240,7 @@ export function VaultMethodsPanel({
             trailing={
               <ChevronDownIcon
                 className={cn(
-                  "size-4 text-muted-foreground transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                  "size-4 text-muted-foreground transition-transform motion-reduce:transition-none",
                   otherDevicesOpen && "rotate-180",
                 )}
                 aria-hidden="true"

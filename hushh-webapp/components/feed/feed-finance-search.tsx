@@ -44,6 +44,10 @@ type FinanceSearchOptions = {
 
 export function FeedFinanceSearch(options: FinanceSearchOptions = {}) {
   const { capture, ready, session } = useFinanceShareContext();
+  const { onResultCount } = options;
+  useEffect(() => {
+    if (!ready) onResultCount?.(0);
+  }, [ready, onResultCount]);
   return ready ? <UnlockedFinanceSearch key={session} capture={capture} {...options} /> : null;
 }
 

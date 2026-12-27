@@ -9,6 +9,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -881,12 +882,114 @@ def _news_published_at(value: Any) -> str:
     return stamp.astimezone(timezone.utc).isoformat() if stamp.tzinfo else stamp.isoformat()
 
 
+_NEWS_TICKER_ALIASES: dict[str, tuple[str, ...]] = {
+    "AAPL": ("apple", "iphone", "ipad", "macbook", "tim cook"),
+    "NVDA": ("nvidia", "jensen huang", "geforce", "blackwell", "cuda"),
+    "MSFT": ("microsoft", "azure", "satya nadella", "xbox", "copilot"),
+    "AMZN": ("amazon", "aws", "prime video", "andy jassy"),
+    "GOOGL": ("google", "alphabet", "youtube", "waymo", "deepmind"),
+    "GOOG": ("google", "alphabet", "youtube", "waymo", "deepmind"),
+    "META": ("meta platforms", "facebook", "instagram", "whatsapp", "mark zuckerberg"),
+    "TSLA": ("tesla", "elon musk", "cybertruck", "supercharger"),
+    "BRK.B": ("berkshire", "berkshire hathaway", "warren buffett"),
+    "BRK-B": ("berkshire", "berkshire hathaway", "warren buffett"),
+    "JNJ": ("johnson & johnson", "johnson and johnson"),
+    "COST": ("costco",),
+    "JPM": ("jpmorgan", "jp morgan", "jamie dimon", "chase bank"),
+    "XOM": ("exxon", "exxonmobil", "exxon mobil"),
+    "CVX": ("chevron",),
+    "VOO": ("vanguard s&p 500", "s&p 500 etf"),
+    "SPY": ("spdr s&p 500", "s&p 500 etf"),
+    "QQQ": ("invesco qqq", "nasdaq 100", "nasdaq-100"),
+    "SCHD": ("schwab u.s. dividend", "schwab us dividend"),
+    "AMD": ("advanced micro devices", "lisa su"),
+    "INTC": ("intel",),
+    "NFLX": ("netflix",),
+    "DIS": ("disney", "walt disney"),
+    "WMT": ("walmart",),
+    "UNH": ("unitedhealth", "united health"),
+    "BAC": ("bank of america",),
+    "BA": ("boeing",),
+    "ORCL": ("oracle",),
+    "CRM": ("salesforce",),
+    "AVGO": ("broadcom",),
+    "V": ("visa",),
+    "MA": ("mastercard",),
+    "KO": ("coca-cola", "coca cola"),
+    "PEP": ("pepsico", "pepsi"),
+    "PG": ("procter & gamble", "procter and gamble"),
+    "LLY": ("eli lilly", "lilly"),
+}
+
+
+def _text_mentions_symbol(text: str, symbol: str) -> bool:
+    clean_sym = str(symbol or "").strip().upper()
+    if not clean_sym or not text:
+        return False
+    lowered = text.lower()
+    # Explicit $TICKER or uppercase/word-boundary ticker match (avoid false positives on short English words like "V" or "A")
+    if len(clean_sym) >= 2:
+        if re.search(rf"(?<![A-Za-z0-9]){re.escape(clean_sym)}(?![A-Za-z0-9])", text):
+            return True
+    elif re.search(rf"\${re.escape(clean_sym)}(?![A-Za-z0-9])", text):
+        return True
+    for alias in _NEWS_TICKER_ALIASES.get(clean_sym, ()):
+        if re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", lowered):
+            return True
+    return False
+
+
+def _resolve_news_article_symbol(
+    *,
+    requested_symbol: str,
+    title: str,
+    summary: str,
+    allowed_symbols: set[str] | None = None,
+) -> str | None:
+    """Verify the article genuinely belongs to requested_symbol or re-attribute to the primary headline match."""
+    clean_req = str(requested_symbol or "").strip().upper()
+    if not clean_req or clean_req in {"MARKET", "GENERAL", "NEWS", "MACRO"}:
+        return clean_req or "MARKET"
+
+    # Match headline first (strongest signal), then summary.
+    if _text_mentions_symbol(title, clean_req):
+        return clean_req
+
+    # Check if the headline explicitly focuses on a different well-known ticker
+    headline_other_matches: list[str] = []
+    for candidate in _NEWS_TICKER_ALIASES:
+        if candidate == clean_req:
+            continue
+        if _text_mentions_symbol(title, candidate):
+            headline_other_matches.append(candidate)
+
+    if _text_mentions_symbol(summary, clean_req):
+        # If the headline is exclusively about another allowed symbol (e.g. Amazon article
+        # inside MSFT's upstream feed), attribute to the headline's primary stock instead.
+        if headline_other_matches:
+            for alt in headline_other_matches:
+                if allowed_symbols is None or alt in allowed_symbols:
+                    return alt
+        return clean_req
+
+    # Neither headline nor summary mentions requested_symbol: only keep if headline directly
+    # matches another requested/owned symbol, otherwise drop unrelated ticker noise (e.g. RMX Industries).
+    if headline_other_matches and allowed_symbols:
+        for alt in headline_other_matches:
+            if alt in allowed_symbols:
+                return alt
+    return None
+
+
 def _normalize_market_news_rows(
     rows: list[dict[str, Any]],
     *,
     symbol: str,
+    allowed_symbols: set[str] | None = None,
+    require_symbol_relevance: bool = False,
 ) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
+    generic_fallback: list[dict[str, Any]] = []
     for article in rows:
         if not isinstance(article, dict):
             continue
@@ -894,27 +997,47 @@ def _normalize_market_news_rows(
         url = str(article.get("url") or "").strip()
         if not title or not url:
             continue
+        summary = str(article.get("description") or "").strip()
+        resolved_symbol = _resolve_news_article_symbol(
+            requested_symbol=symbol,
+            title=title,
+            summary=summary,
+            allowed_symbols=allowed_symbols,
+        )
         source = article.get("source")
         source_name = str(source.get("name") or "").strip() if isinstance(source, dict) else ""
-        normalized.append(
-            {
-                "symbol": symbol,
-                "title": title,
-                "summary": str(article.get("description") or "").strip() or None,
-                "url": url,
-                "published_at": _news_published_at(article.get("publishedAt")),
-                "source_name": source_name or "Market news",
-                "source_logo_url": _market_news_publisher_logo(article),
-                "provider": str(article.get("provider") or "unknown"),
-                "image_url": _market_news_image_url(article),
-                "image_thumbnail_url": _market_news_image_url(
-                    {"image_url": article.get("image_thumbnail_url")}
-                ),
-                "sentiment_hint": None,
-                "degraded": False,
-            }
-        )
-    return normalized
+        row_payload = {
+            "symbol": resolved_symbol or (str(symbol or "").strip().upper() or "MARKET"),
+            "title": title,
+            "summary": summary or None,
+            "url": url,
+            "published_at": _news_published_at(article.get("publishedAt")),
+            "source_name": source_name or "Market news",
+            "source_logo_url": _market_news_publisher_logo(article),
+            "provider": str(article.get("provider") or "unknown"),
+            "image_url": _market_news_image_url(article),
+            "image_thumbnail_url": _market_news_image_url(
+                {"image_url": article.get("image_thumbnail_url")}
+            ),
+            "sentiment_hint": None,
+            "degraded": False,
+        }
+        if not resolved_symbol:
+            if require_symbol_relevance:
+                # Keep generic entity-free updates only as a last-resort fallback when
+                # an entire feed has zero ticker-matched rows (e.g. closed-market stubs),
+                # while always rejecting unrelated named tickers/companies (e.g. RMX, SpaceX).
+                has_unrelated_ticker = bool(re.search(r"\b[A-Z]{2,5}\b", title))
+                has_other_company = any(
+                    _text_mentions_symbol(title, cand) for cand in _NEWS_TICKER_ALIASES
+                )
+                if not has_unrelated_ticker and not has_other_company:
+                    generic_fallback.append(row_payload)
+                continue
+        normalized.append(row_payload)
+    if normalized:
+        return normalized
+    return generic_fallback
 
 
 def _canonical_market_news_url(raw_url: str) -> str:
@@ -1108,11 +1231,19 @@ async def _get_market_news_feed_page(
                 )
                 return symbol, articles, status_value
 
+        allowed_feed_symbols = {str(sym).strip().upper() for sym in symbols if sym}
         for symbol, articles, status_value in await asyncio.gather(
             *(fetch_symbol_news(symbol) for symbol in symbols)
         ):
             statuses[f"news:{symbol}"] = status_value
-            rows.extend(_normalize_market_news_rows(articles, symbol=symbol))
+            rows.extend(
+                _normalize_market_news_rows(
+                    articles,
+                    symbol=symbol,
+                    allowed_symbols=allowed_feed_symbols,
+                    require_symbol_relevance=True,
+                )
+            )
 
         deduped, duplicate_count = _round_robin_market_news_rows(
             rows,
@@ -3072,36 +3203,19 @@ async def _get_market_insights_payload(
                 *(fetch_symbol_news(symbol) for symbol in news_symbols)
             )
             degraded_news: list[str] = []
+            allowed_news_symbols = {str(sym).strip().upper() for sym in news_symbols if sym}
             for symbol, articles, status_value in news_results:
                 statuses[f"news:{symbol}"] = status_value
                 if status_value not in {"ok", "partial"}:
                     degraded_news.append(f"{symbol}:{status_value}")
-                for article in articles[:4]:
-                    rows.append(
-                        {
-                            "symbol": symbol,
-                            "title": str(article.get("title") or "").strip(),
-                            "summary": str(article.get("description") or "").strip() or None,
-                            "url": str(article.get("url") or "").strip(),
-                            "published_at": _news_published_at(article.get("publishedAt")),
-                            "source_name": str(
-                                (
-                                    (article.get("source") or {})
-                                    if isinstance(article.get("source"), dict)
-                                    else {}
-                                ).get("name")
-                                or "Unknown"
-                            ),
-                            "provider": str(article.get("provider") or "unknown"),
-                            "source_logo_url": _market_news_publisher_logo(article),
-                            "image_url": _market_news_image_url(article),
-                            "image_thumbnail_url": _market_news_image_url(
-                                {"image_url": article.get("image_thumbnail_url")}
-                            ),
-                            "sentiment_hint": None,
-                            "degraded": False,
-                        }
-                    )
+                rows.extend(
+                    _normalize_market_news_rows(
+                        articles[:8],
+                        symbol=symbol,
+                        allowed_symbols=allowed_news_symbols,
+                        require_symbol_relevance=True,
+                    )[:4]
+                )
             if degraded_news:
                 logger.warning(
                     "[Kai Market] news bundle degraded for %s symbols: %s",
@@ -4099,9 +4213,7 @@ async def get_stock_preview(
         "symbol": normalized_symbol,
         "active_pick_source": resolved_pick_source,
         "pick_sources": pick_sources,
-        "quote": stock_preview_quote(
-            quote_payload, normalized_symbol, _safe_float, _safe_int, _now_iso
-        ),
+        "quote": stock_preview_quote(quote_payload, normalized_symbol, _safe_float, _safe_int),
         "list_match": {
             "in_list": bool(matched_row),
             "source_id": resolved_pick_source,

@@ -11,8 +11,11 @@
  * This component never submits by itself: `onSend` is the caller's existing
  * send path, so there is exactly one way a request is created.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronRight, ConsentAgentIcon, Minus, Search } from "@/components/icons";
+import { AlwaysAllowToggle } from "@/components/agent/always-allow";
+import { AskProposalMessageContext, AskProposalRegistryContext } from "@/lib/agent/ask-proposal-registry";
+import { confirmAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
@@ -351,31 +354,46 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
     [],
   );
 
-  // Hands-free voice & free-text confirmation hook: when the owner says or
-  // types "yes send" / "send it" / "confirm" while this card is pending,
-  // settle the exact current draft (including user edits & price binding).
-  const latestSubmitRef = useRef<(() => boolean) | null>(null);
+  const paid = Boolean(price && price.totalCoins > 0);
+  const submit = () => {
+    if (canSend) onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding });
+  };
+  // Chat's approval router sends the current draft for a typed yes. Kept fresh on every render,
+  // so what goes out is what the card shows now.
+  const registry = useContext(AskProposalRegistryContext);
+  const messageId = useContext(AskProposalMessageContext);
+  const [key] = useState(() => Symbol("ask-proposal"));
+  const [dismissed, setDismissed] = useState(() => Boolean(messageId && registry?.dismissed.has(messageId)));
   useEffect(() => {
-    latestSubmitRef.current = () => {
-      if (!canSend) return false;
-      onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding });
-      return true;
-    };
-  }, [canSend, durationHours, onSend, price?.binding, reason, scopes]);
+    if (!registry || !messageId || dismissed) return;
+    registry.open.set(key, {
+      conversationId: registry.conversationId, messageId, personName,
+      label: price && paid ? `Reserve & Send · ${formatCommerceMoney(price.totalCoins)}` : "Send",
+      ready: canSend, sending: Boolean(sending), paid, submit,
+      dismiss: () => { registry.dismissed.add(messageId); setDismissed(true); },
+    });
+    return () => { registry.open.delete(key); };
+  });
+  const unchangedFree = Boolean(personRef) && price?.totalCoins === 0 && !touched.size && !extras.length &&
+    !changing && reason === proposal.reasonSuggestion && durationHours === proposal.durationHours;
+  const standingAttempt = useRef<string | null>(null);
+  // "Always allow information requests" sends the free request One prepared, unchanged.
   useEffect(() => {
-    const handler = (event: Event) => {
-      const custom = event as CustomEvent<{ handled?: boolean; personName?: string }>;
-      if (custom.detail?.handled) return;
-      if (latestSubmitRef.current?.()) {
-        if (custom.detail) {
-          custom.detail.handled = true;
-          custom.detail.personName = personName;
-        }
-      }
-    };
-    window.addEventListener("hushh:confirm-active-ask-proposal", handler);
-    return () => window.removeEventListener("hushh:confirm-active-ask-proposal", handler);
-  }, [personName]);
+    if (!registry || !messageId || dismissed || !canSend || !unchangedFree ||
+        proposal.alwaysAllowed !== true || standingAttempt.current === messageId) return;
+    let active = true;
+    void confirmAlwaysAllowed(registry.ownerId, "consent.request").then((allowed) => {
+      const card = registry.open.get(key);
+      if (!active || !allowed || !card?.ready || card.paid || card.messageId !== messageId ||
+          !registry.claimStanding(messageId)) return;
+      standingAttempt.current = messageId;
+      registry.onStandingSend(messageId);
+      card.submit();
+    });
+    return () => { active = false; };
+  }, [registry, messageId, dismissed, canSend, unchangedFree, proposal.alwaysAllowed, personName, key]);
+
+  if (dismissed) return null;
 
   return (
     <section
@@ -466,7 +484,8 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
           size="default"
           className="!min-h-11 w-full justify-center px-4"
           disabled={!canSend}
-          onClick={() => onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding })}
+          data-testid="ask-proposal-send"
+          onClick={submit}
         >
           {sending
             ? "Sending…"
@@ -477,6 +496,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
                 : "Send"}
         </MorphyButton>
       </div>
+      {registry && unchangedFree ? <AlwaysAllowToggle ownerId={registry.ownerId} category="info_requests" /> : null}
     </section>
   );
 }

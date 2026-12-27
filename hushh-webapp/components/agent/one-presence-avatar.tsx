@@ -378,7 +378,6 @@ function PresenceVideoLayer({ pose, src, poster, play, useWhiteKeyBackdrop, laye
       if (playing.current) {
         // Back to the first frame while hidden, so the next start needs no seek.
         playing.current = false;
-        video.pause();
         rewind(video, startSec);
       }
       return;
@@ -428,6 +427,10 @@ function PresenceVideoLayer({ pose, src, poster, play, useWhiteKeyBackdrop, laye
       window.clearTimeout(restTimer);
       video.removeEventListener("ended", onPassEnded);
       video.removeEventListener("loadedmetadata", begin);
+      // Activity disconnects effects while keeping the video mounted. Pause
+      // here even when no play=false render follows. That render still owns
+      // the parked pose's rewind, so retain the playing flag until then.
+      video.pause();
     };
   }, [play, pose, rate, restSec, startSec]);
 

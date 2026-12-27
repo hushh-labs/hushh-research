@@ -55,11 +55,11 @@ function props(accountId: string, onConnectMail: (accountId: string) => Promise<
 
 describe("Follow-ups wording", () => {
   it("keeps the unlock instruction and hides nothing else behind a generic failure", () => {
-    expect(followupErrorText(new Error("Unlock One to check your email again."))).toBe("Unlock One to check your email again.");
+    expect(followupErrorText(new Error("Unlock your vault to check your email again."))).toBe("Unlock your vault to check your email again.");
     expect(followupErrorText(new Error("FOLLOWUPS_DISABLED"))).toBe("Follow-ups are not available yet. Try again later.");
     expect(followupErrorText(new Error("mail_grant_changed"))).toBe("Follow-ups could not be checked. Try again.");
     expect(coverageNotice({ coverage: "needs_attention", attention: "reconnect_mail", waiting_source_count: 0, exhausted_source_count: 0, unreadable_count: 0 }, false))
-      .toEqual({ tone: "quiet", text: "Unlock One to check your email.", action: null });
+      .toEqual({ tone: "quiet", text: "Unlock your vault to check your email.", action: null });
   });
 
   const document = bList.conversations[0]!.preview_requests[0]!;
@@ -104,7 +104,7 @@ describe("Follow-ups wording", () => {
     expect(coverageNotice({ coverage: "needs_attention", attention: "reconnect_mail", ...base })?.action).toBe("reconnect");
     expect(coverageNotice({ coverage: "needs_attention", attention: "retry_needed", ...base })?.text).toBe("Checking remaining email in the background.");
     expect(coverageNotice({ coverage: "needs_attention", attention: "provider_unavailable", ...base })?.text).toBe("Email sync paused. Retrying automatically.");
-    expect(coverageNotice({ coverage: "catching_up", attention: null, ...base }, false)?.text).toMatch(/Unlock One/);
+    expect(coverageNotice({ coverage: "catching_up", attention: null, ...base }, false)?.text).toMatch(/Unlock your vault/);
   });
 });
 
@@ -415,7 +415,7 @@ describe("Calendar Insights Follow-ups card", () => {
     await waitFor(() => expect(service.resolve).toHaveBeenCalledWith(
       "owner", "account_notification", documentId, "synthetic-id-token", expect.anything(),
     ));
-    expect(screen.queryByText(/Unlock One/)).toBeNull();
+    expect(screen.queryByText(/Unlock your vault/)).toBeNull();
   });
 
   it("shows one 15-conversation page at a time with server offsets", async () => {
@@ -611,7 +611,7 @@ describe("Calendar Insights Follow-ups card", () => {
     render(<CalendarFollowups {...props("account_renewal")} />);
     await screen.findByText("Send the research document");
     expect(service.list).toHaveBeenCalledWith("owner", "account_renewal", "synthetic-id-token", expect.any(AbortSignal), 0, "all");
-    expect(screen.queryByText(/Unlock One/)).toBeNull();
+    expect(screen.queryByText(/Unlock your vault/)).toBeNull();
   });
 
   it("does not open details after sign-out during ID-token retrieval", async () => {

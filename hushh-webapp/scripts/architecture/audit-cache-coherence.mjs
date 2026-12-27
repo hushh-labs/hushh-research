@@ -459,7 +459,6 @@ function refreshTriggerFor(route, screenClass) {
 function isPkmEpochRoute(route) {
   return (
     route === "/one/pkm" ||
-    route === "/one/pkm/recent" ||
     route === "/one/pkm/location" ||
     route === "/one/pkm/location/detail" ||
     route === "/one/profile/my-data" ||

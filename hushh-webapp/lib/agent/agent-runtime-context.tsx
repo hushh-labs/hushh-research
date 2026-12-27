@@ -42,6 +42,7 @@ import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-
 import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
+import { useAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
 import { resolveEffectiveDisabledDomains } from "@/lib/agent/voice-engine-domains";
 import {
   readVoicePreferences,
@@ -331,6 +332,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
     if (!uid) return;
     return subscribeVoicePreferences(uid, setVoicePreferences);
   }, [uid]);
+  const alwaysAllow = useAlwaysAllow(uid);
 
   const availablePersonas = useMemo(() => {
     const personas = new Set<Persona>([activePersona]);
@@ -443,6 +445,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
           disabledDomains: resolveEffectiveDisabledDomains(
             voicePreferences.disabledDomains,
           ),
+          alwaysAllow,
         },
         onboarding: {
           phase: (path === ROUTES.GETTING_STARTED || path === ROUTES.LOGIN || path === ROUTES.PHONE_MANDATE || path.startsWith(ROUTES.ONE_SETUP))
@@ -512,6 +515,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
       localHandlerRevision,
       a2uiSurfaces,
       voicePreferences,
+      alwaysAllow,
     ]
   );
 

@@ -6,8 +6,9 @@
 
 Managed chat, PWM, Live, and embeddings now resolve the checked-in
 [managed AI profile](../../../consent-protocol/config/managed-ai-runtime.json).
-The checked-in Dev, UAT and production managed profiles select
-`hushh-gemini-bridge`. The separate `hushh-vertex-personal54` exception is an
+Each hosted profile uses its own Vertex project. Dev and UAT default to
+`gemini-helium` and production defaults to `gemini-4-hydrogen`. All three use
+the `global` text endpoint. The separate `hushh-vertex-personal54` exception is an
 identity-bound BYOC dev bridge, not the shared managed default. The explicit hosted
 dev `hosted_pod_adc` binding may use the dev profile's model project with the pod's
 own workload identity; it does not enable hosted provisioning or move custody.

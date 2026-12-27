@@ -149,3 +149,39 @@ def test_expired_sms_is_silent_on_every_transport(deadline):
         else:
             assert wire["webpush"]["headers"]["TTL"] == "0"
             assert "notification" not in wire["webpush"]
+
+
+@pytest.mark.parametrize("platform", ["web", "android", "ios"])
+@pytest.mark.parametrize(
+    ("notification_type", "sounds_alarm"),
+    [("location_sos_safe_stopped", False), ("location_share_created", True)],
+)
+def test_only_a_new_sos_sounds_the_emergency_alarm(
+    platform: str, notification_type: str, sounds_alarm: bool
+) -> None:
+    from firebase_admin import messaging
+
+    delivery_target = "recipient-device-id"
+    message = build_push_message(
+        messaging,
+        token=delivery_target,
+        platform=platform,
+        data={"type": notification_type, "share_kind": "sos"},
+        title="Save My Soul",
+        body="Alex",
+        request_url="/one/location",
+        notification_tag="sos",
+        show_alert=True,
+    )
+
+    assert message.notification is not None
+    if platform == "ios":
+        assert (message.apns.payload.aps.sound != "default") is sounds_alarm
+        assert (message.apns.payload.aps.category is not None) is sounds_alarm
+    elif platform == "android":
+        notification = message.android.notification
+        assert (notification.channel_id == "one_location_sms_emergency_v1") is sounds_alarm
+        assert (notification.priority == "max") is sounds_alarm
+    else:
+        assert message.webpush.notification.renotify is sounds_alarm
+        assert (message.webpush.notification.vibrate is not None) is sounds_alarm

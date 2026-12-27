@@ -27,7 +27,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
-from typing import Any
+from typing import Any, cast
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
@@ -96,7 +96,7 @@ def decrypt_scoped_export_package(
         ciphertext_bytes + _b64decode(str(tag_b64)),
         canonical_aad_bytes(envelope.aad) if envelope else None,
     )
-    return json.loads(plaintext)
+    return cast(dict[str, Any], json.loads(plaintext))
 
 
 def _extract_path_value(value: Any, segments: list[str]) -> Any:
@@ -138,15 +138,15 @@ def _merge_projected_values(current: Any, incoming: Any) -> Any:
             )
         return merged
     if isinstance(current, list) and isinstance(incoming, list):
-        merged: list[Any] = []
+        merged_list: list[Any] = []
         for index in range(max(len(current), len(incoming))):
             if index >= len(current):
-                merged.append(copy.deepcopy(incoming[index]))
+                merged_list.append(copy.deepcopy(incoming[index]))
             elif index >= len(incoming):
-                merged.append(copy.deepcopy(current[index]))
+                merged_list.append(copy.deepcopy(current[index]))
             else:
-                merged.append(_merge_projected_values(current[index], incoming[index]))
-        return merged
+                merged_list.append(_merge_projected_values(current[index], incoming[index]))
+        return merged_list
     return copy.deepcopy(incoming)
 
 

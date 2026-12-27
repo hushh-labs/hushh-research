@@ -60,6 +60,7 @@ from hushh_mcp.constants import ConsentScope
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.consent_center_service import ConsentCenterService
 from hushh_mcp.services.consent_db import ConsentDBService, VaultOwnerRenewalRejected
+from hushh_mcp.services.consent_history_clear import save_cleared_at
 from hushh_mcp.services.consent_lifecycle_service import (
     ConsentLifecycleError,
     ConsentLifecycleService,
@@ -583,6 +584,92 @@ class ConsentApprovalPayload(BaseModel):
         if isinstance(values, dict) and "version" not in values:
             values = {**values, "version": 1}
         return values
+
+
+_CONSENT_BUNDLE_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    flags=re.IGNORECASE,
+)
+
+
+async def _notify_consent_approval_requester(
+    *,
+    subject_user_id: str,
+    request_id: str,
+    requested_scope: str,
+    bundle_id: str,
+    metadata: dict[str, Any] | None,
+) -> None:
+    """Emit feed event + Zero-PII push for non-bundle person-to-person consent approvals.
+
+    UUID bundle approvals receive their Zero-PII push from ``consent_listener``
+    (``information_request_updated``); non-bundle approvals emit a Zero-PII
+    ``consent_granted`` push here with no plaintext ``scope_desc`` or raw ``user_id``.
+    """
+    from hushh_mcp.services.consent_db import resolve_approval_requester_notification_target_sync
+
+    notification_target = await run_in_threadpool(
+        resolve_approval_requester_notification_target_sync,
+        bundle_id=bundle_id,
+        metadata=metadata,
+        subject_user_id=subject_user_id,
+    )
+    if not notification_target:
+        return
+    requester_user_id = notification_target["requester_user_id"]
+    subject_display_name = notification_target["subject_display_name"]
+    subject_person_ref = notification_target["subject_person_ref"]
+    subject_photo_url = notification_target["subject_photo_url"]
+    scope_desc = get_dynamic_scope_description(requested_scope) or requested_scope
+
+    from hushh_mcp.services.feed_service import FeedService
+
+    try:
+        await run_in_threadpool(
+            FeedService().record_event,
+            user_id=requester_user_id,
+            source_domain="consent",
+            event_type="consent_granted",
+            actor_label=subject_display_name,
+            metadata={
+                "person_ref": subject_person_ref,
+                "display_name": subject_display_name,
+                "counterpart_photo_url": subject_photo_url,
+                "scope": requested_scope,
+                "scope_description": scope_desc,
+                "request_id": request_id,
+                "bundle_id": bundle_id,
+            },
+            source_row_id=request_id,
+        )
+    except Exception as feed_exc:  # noqa: BLE001
+        logger.warning("consent.approve.feed_event_failed error=%s", feed_exc)
+
+    if not _CONSENT_BUNDLE_UUID_RE.fullmatch(bundle_id):
+        from hushh_mcp.services.push_notifications import send_user_data_push
+
+        deep_link = (
+            f"/people/{subject_person_ref}?section=shared"
+            if subject_person_ref
+            else "/one/consent?tab=history"
+        )
+        await run_in_threadpool(
+            send_user_data_push,
+            requester_user_id,
+            notification_type="consent_granted",
+            title="Access request approved",
+            body="Your access request was approved in One. Tap to view.",
+            deep_link=deep_link,
+            notification_tag=f"consent-granted:{request_id}",
+            notification_category="CONSENT_GRANTED",
+            data={
+                "request_id": request_id,
+                "subagent_key": "consent",
+                **({"person_ref": subject_person_ref} if subject_person_ref else {}),
+            },
+            show_alert=True,
+            include_user_id=False,
+        )
 
 
 @router.post("/pending/approve")
@@ -1147,55 +1234,13 @@ async def approve_consent(
     # Notify requester via feed and push notification if this was a person-to-person request
     bundle_id = str(metadata.get("bundle_id") or "").strip() if isinstance(metadata, dict) else ""
     try:
-        from hushh_mcp.services.consent_db import (
-            resolve_approval_requester_notification_target_sync,
-        )
-
-        notification_target = await run_in_threadpool(
-            resolve_approval_requester_notification_target_sync,
-            bundle_id=bundle_id,
-            metadata=metadata,
+        await _notify_consent_approval_requester(
             subject_user_id=userId,
+            request_id=requestId,
+            requested_scope=requested_scope,
+            bundle_id=bundle_id,
+            metadata=metadata if isinstance(metadata, dict) else None,
         )
-        if notification_target:
-            requester_user_id = notification_target["requester_user_id"]
-            subject_display_name = notification_target["subject_display_name"]
-            subject_person_ref = notification_target["subject_person_ref"]
-            subject_photo_url = notification_target["subject_photo_url"]
-            scope_desc = get_dynamic_scope_description(requested_scope) or requested_scope
-
-            from hushh_mcp.services.feed_service import FeedService
-            from hushh_mcp.services.push_notifications import send_user_data_push
-
-            FeedService().create_event(
-                user_id=requester_user_id,
-                source_domain="consent",
-                event_type="consent_granted",
-                actor_label=subject_display_name,
-                metadata={
-                    "person_ref": subject_person_ref,
-                    "display_name": subject_display_name,
-                    "counterpart_photo_url": subject_photo_url,
-                    "scope": requested_scope,
-                    "scope_description": scope_desc,
-                    "request_id": requestId,
-                    "bundle_id": bundle_id,
-                },
-                source_row_id=requestId,
-            )
-
-            if subject_person_ref:
-                send_user_data_push(
-                    user_id=requester_user_id,
-                    notification_type="consent_granted",
-                    title=f"{subject_display_name} shared information with you",
-                    body=f"Granted access to {scope_desc}. Tap to view.",
-                    deep_link=f"/people/{subject_person_ref}?section=shared",
-                    notification_tag=f"consent:granted:{requestId}",
-                    notification_category="consent_granted",
-                    data={"person_ref": subject_person_ref, "request_id": requestId},
-                    show_alert=True,
-                )
     except Exception as exc:  # noqa: BLE001
         logger.warning("consent.approve.notification_dispatch_failed error=%s", exc)
 
@@ -1291,7 +1336,7 @@ async def get_consent_center_summary(
     mode: str = Query(default="consents", max_length=50),
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    service = ConsentCenterService(read_only=True)
+    service = ConsentCenterService(read_only=True, hide_cleared_history=True)
     return await service.get_center_summary(firebase_uid, actor=actor, mode=mode)
 
 
@@ -1323,7 +1368,11 @@ async def get_consent_center_list(
     source_read: bool = Query(default=False),
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    service = ConsentCenterService(require_complete=True) if source_read else ConsentCenterService()
+    service = (
+        ConsentCenterService(require_complete=True)
+        if source_read
+        else ConsentCenterService(hide_cleared_history=True)
+    )
     return await service.list_center(
         firebase_uid,
         actor=actor,
@@ -1337,17 +1386,15 @@ async def get_consent_center_list(
     )
 
 
-@router.post("/history/clear-system-logs")
-async def clear_consent_history_system_logs(
-    firebase_uid: str = Depends(require_firebase_auth),
-):
-    """Delete legacy routine personal_agent POD_ACCESS_ALLOWED noise from owner history.
-
-    Preserves all real consent grants, denials, revocations, fail-closed denials,
-    and the immutable consent_audit_receipts chain.
-    """
-    result = await ConsentDBService().clear_system_pod_access_logs(firebase_uid)
-    return result
+@router.post("/history/clear")
+async def clear_consent_history(firebase_uid: str = Depends(require_firebase_auth)):
+    """Hide the signed-in owner's finished History entries. No record is deleted."""
+    try:
+        cleared_at = await run_in_threadpool(save_cleared_at, firebase_uid)
+    except Exception as exc:
+        logger.warning("consent.history_clear_failed type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="History could not be cleared") from None
+    return {"cleared_at": cleared_at}
 
 
 @router.get("/requests/outgoing")

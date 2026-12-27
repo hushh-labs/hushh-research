@@ -15,6 +15,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  KeyRound,
   Loader2,
   Share2,
   UserPlus,
@@ -41,6 +42,7 @@ import {
   READY_PANEL_CLASSNAME,
   READY_SURFACE_CLASSNAME,
 } from "@/components/one-location/onboarding/ready-panel-layout";
+import { COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME } from "@/components/one-location/onboarding/save-location-sheet-layout";
 import { resolveOnboardingFinaleMapPoint } from "@/lib/one-location/onboarding-map-point";
 import { normalizeCircleCode } from "@/lib/one-location/pending-circle-join";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
@@ -155,10 +157,8 @@ type OneLocationOnboardingFlowProps = {
    */
   /** Where to centre the finale map. Null renders the stylised fallback. */
   mapPoint?: { lat: number; lng: number } | null;
-  /** Acquire a foreground fix on entry, or when the owner retries. */
-  onPrepareLocation?: (reason: "entry" | "retry") => Promise<boolean>;
-  /** A foreground return observed usable, granted location permission. */
-  locationResumeAttempt?: number;
+  /** Acquire only on an explicit request, including retry after an interrupted request. */
+  onPrepareLocation?: (reason: "retry") => Promise<boolean>;
   /** A completed save retained by the account-scoped page through auth gates. */
   savedPlace?: boolean;
   /** Existing saved-place transaction and account-scoped draft state. */
@@ -190,8 +190,7 @@ type OneLocationOnboardingFlowProps = {
   onAcceptCircleCode?: (code: string) => Promise<void>;
   /**
    * Find-or-create the person's first Circle and return its active,
-   * member-visible invite code. Called when the Invite screen opens so a
-   * brand-new person always has a code to copy/share.
+   * member-visible invite code only when the owner asks for one.
    */
   onPrepareOnboardingCircleInvite?: () => Promise<OnboardingCircleInvite>;
   /** Copy the invite code to the clipboard (parent owns the toast). */
@@ -534,7 +533,7 @@ function ContactsScreen({
                   ? state.summary ||
                     "Only part of your contact list was checked. "
                   : "ONE users with an exact verified phone match connect automatically unless they are hidden, opted out, or were previously disconnected. "}
-                Use the circle code above to invite anyone you want here.
+                Get a circle code to invite anyone you want here.
               </p>
               <div className="mt-4 flex flex-col items-center gap-2">
                 {showGoogleAccountSwitcher && onSyncDifferentGoogleAccount ? (
@@ -617,7 +616,7 @@ function ReadyScreen({
   loading,
   error,
   copied,
-  onRetry,
+  onPrepareCode,
   onCopy,
   onShare,
   onBack,
@@ -661,7 +660,7 @@ function ReadyScreen({
   loading: boolean;
   error: string | null;
   copied: boolean;
-  onRetry: () => void;
+  onPrepareCode?: () => void;
   onCopy: () => void;
   onShare: () => void;
   onBack: () => void;
@@ -709,11 +708,15 @@ function ReadyScreen({
       data-testid="one-location-onboarding-ready-surface"
     >
       <header className="col-span-full shrink-0">
-        <div className="flex min-h-11 items-center gap-3">
+        <div className="flex min-h-11 items-center justify-between gap-2 sm:gap-3">
           <button type="button" onClick={onBack} disabled={leaving || completing || joinBusy || contactState.kind === "busy" || addingContactIds.length > 0} className={cn(SHELL_ICON_BUTTON_CLASSNAME, "!h-11 !w-11 shrink-0")} aria-label="Go back">
             <ArrowLeft className="h-5 w-5" aria-hidden />
           </button>
-          <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
+          <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-center text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
+          <div aria-hidden="true" className="flex shrink-0 items-center justify-end gap-1.5 sm:w-11">
+            <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-accent)]/40" />
+            <span className="h-1.5 w-5 rounded-full bg-[color:var(--app-accent)]" />
+          </div>
         </div>
       </header>
 
@@ -721,36 +724,48 @@ function ReadyScreen({
         className={READY_PANEL_CLASSNAME}
         data-testid="one-location-onboarding-ready-panel"
       >
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-px py-1">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-1">
           <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
           <div
-            className="rounded-[20px] border border-[#e4e6e9] bg-[#f8f9fb] p-4 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-primary-surface)]"
+            className={cn(
+              "shrink-0 border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none",
+              COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+            )}
             data-testid="one-location-onboarding-invite-card"
             data-one-ready-code
           >
             {loading ? (
-              <div data-location-type-role="row-description" className="flex min-h-24 items-center justify-center gap-2 text-sm text-[#777d86] dark:text-[color:var(--app-secondary-label)]">
+              <div data-location-type-role="row-description" className="flex min-h-20 items-center justify-center gap-2 text-sm text-[color:var(--app-secondary-label)]">
                 <Loader2 className="h-5 w-5 animate-spin" /> Getting your code
               </div>
             ) : error ? (
-              <div className="flex min-h-24 flex-col items-center justify-center gap-3 text-center">
-                <p data-location-type-role="row-description" className="max-w-[260px] text-sm leading-5 text-[#6f7580] dark:text-[color:var(--app-secondary-label)]">
+              <div className="flex min-h-20 flex-col items-center justify-center gap-3 text-center">
+                <p data-location-type-role="row-description" className="max-w-[280px] text-sm leading-5 text-[color:var(--app-secondary-label)]">
                   {error}
                 </p>
                 <Button data-location-type-role="compact-action"
                   type="button"
-                  size="compact"
-                  onClick={onRetry}
-                  className="bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
+                  size="action"
+                  onClick={onPrepareCode}
+                  disabled={leaving || completing}
+                  className="w-full"
                 >
                   Try again
                 </Button>
               </div>
             ) : invite ? (
               <>
-                <p data-location-type-role="row-title" className="text-[13px] font-medium leading-[18px] text-[#6E6E73] dark:text-[color:var(--app-secondary-label)]">
-                  Your circle code
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p data-location-type-role="row-title" className="text-one-label font-medium text-[color:var(--app-secondary-label)]">
+                    Your circle code
+                  </p>
+                  {/* Kept, shortened. The expiry changes what the person does with
+                    the code, so it stays; "You can get a fresh one any time" is a
+                    reassurance about a screen they have not reached yet. */}
+                  <p data-location-type-role="row-description" className="shrink-0 text-one-caption text-[color:var(--app-secondary-label)]">
+                    Expires in 72 hours
+                  </p>
+                </div>
                 <p data-location-type-exception="invitation-code"
                   className={READY_CODE_CLASSNAME}
                   data-testid="one-location-onboarding-invite-code"
@@ -760,24 +775,18 @@ function ReadyScreen({
                 >
                   {formattedCode}
                 </p>
-                {/* Kept, shortened. The expiry changes what the person does with
-                  the code, so it stays; "You can get a fresh one any time" is a
-                  reassurance about a screen they have not reached yet. */}
-                <p data-location-type-role="row-description" className="mt-2 text-[12px] leading-[18px] text-[#96999e] dark:text-[color:var(--app-secondary-label)]">
-                  Expires in 72 hours
-                </p>
-                <div className="mt-4 grid grid-cols-2 items-center gap-2.5">
+                <div className="mt-3.5 grid grid-cols-2 items-center gap-2.5">
                   <Button data-location-type-role="utility-action"
                     type="button"
                     variant="outline"
-                    size="standard"
+                    size="action"
                     onClick={onCopy}
-                    className="border-[#d5d9df] bg-white text-[#1f2b3d] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
+                    className="w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
                   >
                     {copied ? (
-                      <Check className="h-5 w-5" strokeWidth={2.5} />
+                      <Check className="h-4 w-4" strokeWidth={2.5} />
                     ) : (
-                      <Copy className="h-5 w-5" strokeWidth={2} />
+                      <Copy className="h-4 w-4" strokeWidth={2} />
                     )}
                     {copied ? "Copied" : "Copy"}
                   </Button>
@@ -785,190 +794,224 @@ function ReadyScreen({
                   <Button data-location-type-role="utility-action"
                     type="button"
                     variant="outline"
-                    size="standard"
+                    size="action"
                     onClick={onShare}
+                    className="w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)]"
                   >
-                    <Share2 className="h-5 w-5" strokeWidth={2} />
+                    <Share2 className="h-4 w-4" strokeWidth={2} />
                     Share
                   </Button>
                 </div>
               </>
-            ) : (
-              <p data-location-type-role="row-description" className="flex min-h-24 items-center justify-center px-2 text-center text-sm leading-5 text-[#6f7580] dark:text-[color:var(--app-secondary-label)]">
-                {/* Where to get it is the button at the bottom of this screen,
-                  which already says "Open One Location". Saying it again here
-                  is the paragraph this card used to be. */}
-                Your code isn&apos;t ready yet.
-              </p>
-            )}
+            ) : onPrepareCode ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5 text-left">
+                    <p data-location-type-role="row-title" className="text-[14px] font-semibold leading-5 text-[color:var(--app-label)]">
+                      Invite people to your circle
+                    </p>
+                    <p data-location-type-role="row-description" className="text-[12px] leading-4 text-[color:var(--app-secondary-label)]">
+                      Creates a circle if you don&apos;t have one.
+                    </p>
+                  </div>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]" aria-hidden="true">
+                    <KeyRound className="h-4 w-4" />
+                  </span>
+                </div>
+                <Button
+                  data-location-type-role="compact-action"
+                  type="button"
+                  size="action"
+                  onClick={onPrepareCode}
+                  disabled={leaving || completing}
+                  className="w-full"
+                >
+                  Get circle code
+                </Button>
+              </div>
+            ) : null}
           </div>
 
-          {joinEnabled ? (
-            <div data-testid="onboarding-join-circle">
-              <button
-                type="button"
-                onClick={() => onToggleDisclosure("join")}
-                aria-expanded={activeDisclosure === "join"}
-                aria-controls="onboarding-join-circle-panel"
-                aria-haspopup="dialog"
-                className="press-scale flex min-h-12 w-full items-center gap-3 rounded-[18px] border border-[#e4e6e9] bg-white px-4 text-left text-[15px] font-bold text-[#1f2b3d] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
-                data-testid="onboarding-join-circle-toggle"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
-                  <UserPlus className="h-4 w-4" aria-hidden />
-                </span>
-                <span data-location-type-role="utility-action" className="min-w-0 flex-1">Join a circle with a code</span>
-                <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-              </button>
-              <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join a circle with a code" busy={joinBusy} centered>
-                <div
-                  id="onboarding-join-circle-panel"
-                  className="mt-3"
-                  data-testid="onboarding-join-circle-panel"
-                >
-                  {joinAccepted ? (
-                    <p data-location-type-role="status"
-                      className="flex items-center gap-2 rounded-[18px] border border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent-soft)] px-4 py-3 text-[14px] font-medium leading-5 text-[#1f2b3d] dark:bg-[color:var(--app-accent-tint)] dark:text-[color:var(--app-label)]"
-                      role="status"
-                    >
-                      <Check
-                        className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]"
-                        strokeWidth={2.5}
-                        aria-hidden
-                      />
-                      You&apos;ll join {joinPreview?.name ?? "their circle"}{" "}
-                      after setup.
-                    </p>
-                  ) : joinPreview ? (
+          {joinEnabled || contactsAvailable ? (
+            <div
+              data-testid="onboarding-ready-actions-card"
+              className={cn(
+                "shrink-0 overflow-hidden border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none",
+                COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
+              )}
+            >
+              {joinEnabled ? (
+                <div data-testid="onboarding-join-circle">
+                  <button
+                    type="button"
+                    onClick={() => onToggleDisclosure("join")}
+                    aria-expanded={activeDisclosure === "join"}
+                    aria-controls="onboarding-join-circle-panel"
+                    aria-haspopup="dialog"
+                    className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
+                    data-testid="onboarding-join-circle-toggle"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                      <KeyRound className="h-4 w-4" aria-hidden />
+                    </span>
+                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 truncate">Join a circle with a code</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </button>
+                  <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join a circle with a code" busy={joinBusy} centered>
                     <div
-                      className="rounded-[18px] border border-[#e4e6e9] bg-[#f8f9fb] p-4 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-primary-surface)]"
-                      data-testid="onboarding-join-circle-preview"
+                      id="onboarding-join-circle-panel"
+                      className="mt-3"
+                      data-testid="onboarding-join-circle-panel"
                     >
-                      <p data-location-type-role="row-title" className="break-words text-[15px] font-bold leading-5 text-[#151b26] dark:text-[color:var(--app-label)]">
-                        {joinPreview.name}
-                      </p>
-                      <p data-location-type-role="row-description" className="mt-1 break-words text-[13px] leading-[18px] text-[#73777f] dark:text-[color:var(--app-secondary-label)]">
-                        {joinPreview.ownerDisplayName} &middot;{" "}
-                        {joinPreview.memberCount}{" "}
-                        {joinPreview.memberCount === 1 ? "person" : "people"}
-                      </p>
-                      {joinPreview.alreadyMember ? (
-                        <p data-location-type-role="row-description" className="mt-3 text-[13px] text-muted-foreground">
-                          Already in this circle.
+                      {joinAccepted ? (
+                        <p data-location-type-role="status"
+                          className="flex items-center gap-2 rounded-[18px] border border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent-soft)] px-4 py-3 text-[14px] font-medium leading-5 text-[#1f2b3d] dark:bg-[color:var(--app-accent-tint)] dark:text-[color:var(--app-label)]"
+                          role="status"
+                        >
+                          <Check
+                            className="h-4 w-4 shrink-0 text-[color:var(--app-accent)]"
+                            strokeWidth={2.5}
+                            aria-hidden
+                          />
+                          You&apos;ll join {joinPreview?.name ?? "their circle"}{" "}
+                          after setup.
                         </p>
-                      ) : null}
-                      <div className="mx-auto mt-3 flex w-full max-w-[224px] flex-col gap-2">
-                        {!joinPreview.alreadyMember ? (
-                          <button data-location-type-role="primary-action"
+                      ) : joinPreview ? (
+                        <div
+                          className="rounded-[18px] border border-[#e4e6e9] bg-[#f8f9fb] p-4 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-primary-surface)]"
+                          data-testid="onboarding-join-circle-preview"
+                        >
+                          <p data-location-type-role="row-title" className="break-words text-[15px] font-bold leading-5 text-[#151b26] dark:text-[color:var(--app-label)]">
+                            {joinPreview.name}
+                          </p>
+                          <p data-location-type-role="row-description" className="mt-1 break-words text-[13px] leading-[18px] text-[#73777f] dark:text-[color:var(--app-secondary-label)]">
+                            {joinPreview.ownerDisplayName} &middot;{" "}
+                            {joinPreview.memberCount}{" "}
+                            {joinPreview.memberCount === 1 ? "person" : "people"}
+                          </p>
+                          {joinPreview.alreadyMember ? (
+                            <p data-location-type-role="row-description" className="mt-3 text-[13px] text-muted-foreground">
+                              Already in this circle.
+                            </p>
+                          ) : null}
+                          <div className="mx-auto mt-3 flex w-full max-w-[224px] flex-col gap-2">
+                            {!joinPreview.alreadyMember ? (
+                              <button data-location-type-role="primary-action"
+                                type="button"
+                                onClick={onAcceptJoinCode}
+                                disabled={joinBusy || leaving}
+                                className="press-scale inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[color:var(--app-accent)] px-3 text-[15px] font-bold text-[color:var(--app-accent-fg)] disabled:opacity-60"
+                              >
+                                {joinBusy ? (
+                                  <Loader2
+                                    className="h-4 w-4 shrink-0 animate-spin"
+                                    aria-hidden
+                                  />
+                                ) : null}
+                                Join circle
+                              </button>
+                            ) : null}
+                            <button data-location-type-role="primary-action"
+                              type="button"
+                              onClick={onClearJoinPreview}
+                              disabled={joinBusy || leaving}
+                              className="press-scale min-h-11 w-full px-3 text-[14px] font-bold text-[color:var(--app-accent-deep)] disabled:opacity-50"
+                              data-testid="onboarding-join-circle-reset"
+                            >
+                              Use a different code
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid gap-2 min-[420px]:grid-cols-[minmax(0,1fr)_auto]">
+                          <input data-location-type-exception="invitation-code"
+                            value={joinCode}
+                            onChange={(event) =>
+                              onJoinCodeChange(event.target.value)
+                            }
+                            placeholder="Enter their code"
+                            aria-label="Circle code"
+                            autoCapitalize="characters"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            aria-describedby={
+                              joinError ? "onboarding-join-code-error" : undefined
+                            }
+                            className="h-11 w-full min-w-0 rounded-full border border-[#d5d9df] bg-white px-4 font-mono text-[15px] uppercase tracking-[0.08em] text-[#151b26] outline-none focus:border-[color:var(--app-accent)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
+                          />
+                          <button data-location-type-role="utility-action"
                             type="button"
-                            onClick={onAcceptJoinCode}
-                            disabled={joinBusy || leaving}
-                            className="press-scale inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[color:var(--app-accent)] px-3 text-[15px] font-bold text-[color:var(--app-accent-fg)] disabled:opacity-60"
+                            onClick={onPreviewJoinCode}
+                            disabled={joinBusy || !joinCode.trim() || leaving}
+                            className="press-scale inline-flex min-h-11 max-w-full items-center justify-center gap-2 justify-self-center rounded-full border border-[#d5d9df] bg-white px-4 text-[15px] font-bold text-[#1f2b3d] disabled:opacity-50 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
                           >
                             {joinBusy ? (
                               <Loader2
-                                className="h-4 w-4 shrink-0 animate-spin"
+                                className="h-4 w-4 animate-spin"
                                 aria-hidden
                               />
                             ) : null}
-                            Join circle
+                            Preview circle
                           </button>
-                        ) : null}
-                        <button data-location-type-role="primary-action"
-                          type="button"
-                          onClick={onClearJoinPreview}
-                          disabled={joinBusy || leaving}
-                          className="press-scale min-h-11 w-full px-3 text-[14px] font-bold text-[color:var(--app-accent-deep)] disabled:opacity-50"
-                          data-testid="onboarding-join-circle-reset"
+                        </div>
+                      )}
+                      {joinError ? (
+                        <p data-location-type-role="row-description"
+                          id="onboarding-join-code-error"
+                          className="mt-2 text-center text-[13px] leading-[18px] text-[color:var(--app-destructive)]"
+                          role="alert"
                         >
-                          Use a different code
-                        </button>
-                      </div>
+                          {joinError}
+                        </p>
+                      ) : null}
                     </div>
-                  ) : (
-                    <div className="grid gap-2 min-[420px]:grid-cols-[minmax(0,1fr)_auto]">
-                      <input data-location-type-exception="invitation-code"
-                        value={joinCode}
-                        onChange={(event) =>
-                          onJoinCodeChange(event.target.value)
-                        }
-                        placeholder="Enter their code"
-                        aria-label="Circle code"
-                        autoCapitalize="characters"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        aria-describedby={
-                          joinError ? "onboarding-join-code-error" : undefined
-                        }
-                        className="h-11 w-full min-w-0 rounded-full border border-[#d5d9df] bg-white px-4 font-mono text-[15px] uppercase tracking-[0.08em] text-[#151b26] outline-none focus:border-[color:var(--app-accent)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
-                      />
-                      <button data-location-type-role="utility-action"
-                        type="button"
-                        onClick={onPreviewJoinCode}
-                        disabled={joinBusy || !joinCode.trim() || leaving}
-                        className="press-scale inline-flex min-h-11 max-w-full items-center justify-center gap-2 justify-self-center rounded-full border border-[#d5d9df] bg-white px-4 text-[15px] font-bold text-[#1f2b3d] disabled:opacity-50 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
-                      >
-                        {joinBusy ? (
-                          <Loader2
-                            className="h-4 w-4 animate-spin"
-                            aria-hidden
-                          />
-                        ) : null}
-                        Preview circle
-                      </button>
-                    </div>
-                  )}
-                  {joinError ? (
-                    <p data-location-type-role="row-description"
-                      id="onboarding-join-code-error"
-                      className="mt-2 text-center text-[13px] leading-[18px] text-[color:var(--app-destructive)]"
-                      role="alert"
-                    >
-                      {joinError}
-                    </p>
-                  ) : null}
+                  </OnboardingOptionSheet>
                 </div>
-              </OnboardingOptionSheet>
-            </div>
-          ) : null}
+              ) : null}
 
-          {contactsAvailable ? (
-            <div data-testid="onboarding-contacts-disclosure">
-              <button
-                type="button"
-                onClick={() => onToggleDisclosure("contacts")}
-                aria-expanded={activeDisclosure === "contacts"}
-                aria-controls="onboarding-contacts-panel"
-                aria-haspopup="dialog"
-                className="press-scale flex min-h-12 w-full items-center gap-3 rounded-[18px] border border-[#e4e6e9] bg-white px-4 text-left text-[15px] font-bold text-[#1f2b3d] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-surface)] dark:text-[color:var(--app-label)]"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
-                  <UserPlus className="h-4 w-4" aria-hidden />
-                </span>
-                <span data-location-type-role="utility-action" className="min-w-0 flex-1">Find contacts</span>
-                <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-              </button>
-              <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "contacts"} onClose={() => onCloseDisclosure("contacts")} title="Find contacts" busy={contactState.kind === "busy" || addingContactIds.length > 0}>
-                <div id="onboarding-contacts-panel" className="-mt-2">
-                  <ContactsScreen
-                    embedded
-                    state={contactState}
-                    source={contactsSource}
-                    matches={contactMatches}
-                    addedUserIds={addedContactIds}
-                    addingUserIds={addingContactIds}
-                    onSync={onSyncContacts}
-                    onAdd={onAddContact}
-                    onOpenSettings={onOpenContactSettings}
-                    showGoogleAccountSwitcher={showGoogleAccountSwitcher}
-                    onSyncDifferentGoogleAccount={onSyncDifferentGoogleAccount}
-                    onBack={() => undefined}
-                    onSkip={() => undefined}
-                    onContinue={() => undefined}
-                    leaving={leaving}
-                  />
+              {joinEnabled && contactsAvailable ? (
+                <div aria-hidden="true" className="mx-4 h-px bg-[color:var(--app-separator)]" />
+              ) : null}
+
+              {contactsAvailable ? (
+                <div data-testid="onboarding-contacts-disclosure">
+                  <button
+                    type="button"
+                    onClick={() => onToggleDisclosure("contacts")}
+                    aria-expanded={activeDisclosure === "contacts"}
+                    aria-controls="onboarding-contacts-panel"
+                    aria-haspopup="dialog"
+                    className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left text-[15px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]/60 active:bg-[color:var(--app-neutral-fill)]"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                      <UserPlus className="h-4 w-4" aria-hidden />
+                    </span>
+                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 truncate">Find contacts</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </button>
+                  <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "contacts"} onClose={() => onCloseDisclosure("contacts")} title="Find contacts" busy={contactState.kind === "busy" || addingContactIds.length > 0}>
+                    <div id="onboarding-contacts-panel" className="-mt-2">
+                      <ContactsScreen
+                        embedded
+                        state={contactState}
+                        source={contactsSource}
+                        matches={contactMatches}
+                        addedUserIds={addedContactIds}
+                        addingUserIds={addingContactIds}
+                        onSync={onSyncContacts}
+                        onAdd={onAddContact}
+                        onOpenSettings={onOpenContactSettings}
+                        showGoogleAccountSwitcher={showGoogleAccountSwitcher}
+                        onSyncDifferentGoogleAccount={onSyncDifferentGoogleAccount}
+                        onBack={() => undefined}
+                        onSkip={() => undefined}
+                        onContinue={() => undefined}
+                        leaving={leaving}
+                      />
+                    </div>
+                  </OnboardingOptionSheet>
                 </div>
-              </OnboardingOptionSheet>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -977,10 +1020,10 @@ function ReadyScreen({
             by a second hand-picked hex. When the panel moved to the semantic
             token and this did not, dark mode showed the panel at #1c1c1e and
             its own footer at #14171d -- one card with a seam across it. */}
-        <footer className="relative z-10 shrink-0 pt-3">
+        <footer className="relative z-10 shrink-0 border-t border-[color:var(--app-separator)] pt-3">
           {settlementRetryCount > 0 ? (
             <p data-location-type-role="status"
-              className="mb-3 text-center text-[13px] leading-5 text-[#96999e] dark:text-[color:var(--app-secondary-label)]"
+              className="mb-3 text-center text-[13px] leading-5 text-[color:var(--app-secondary-label)]"
               role="status"
             >
               That didn&apos;t save. Tap again.
@@ -992,7 +1035,7 @@ function ReadyScreen({
               outcome. Retrying the code lives inside the card above. */}
           <PrimaryButton
             voiceControlId={completeControlId}
-            className="mx-auto flex max-w-[244px] rounded-[9px]"
+            className="min-h-11 max-w-none rounded-full"
             onClick={onContinue}
             busy={completing}
             disabled={leaving}
@@ -1034,13 +1077,13 @@ export function OneLocationOnboardingFlow({
   nativeTest,
   onBack,
   onComplete,
+  onSkip,
   completeLabel = "Open One Location",
   completeControlId,
   mapPoint = null,
   contactsStepAvailable = true,
   contactsSource = "device",
   onPrepareLocation,
-  locationResumeAttempt = 0,
   place,
   savedPlace = false,
   onSyncOnboardingContacts,
@@ -1089,7 +1132,6 @@ export function OneLocationOnboardingFlow({
     null,
   );
   const [circleInviteCopied, setCircleInviteCopied] = useState(false);
-  const circleInvitePreparedRef = useRef(false);
   const circleInviteInFlightRef = useRef(false);
   const circleInviteCopiedTimerRef = useRef<ReturnType<
     typeof setTimeout
@@ -1127,10 +1169,9 @@ export function OneLocationOnboardingFlow({
   const [locationPreparing, setLocationPreparing] = useState(false);
   const [captureRevision, setCaptureRevision] = useState(0);
   const locationPreparingRef = useRef(false);
-  const autoLocationAttemptedRef = useRef(false);
-  const lastLocationResumeRef = useRef(locationResumeAttempt);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationDenied, setLocationDenied] = useState(false);
+  const [retryCheckedMessage, setRetryCheckedMessage] = useState<string | null>(null);
   const [completionBusy, setCompletionBusy] = useState(false);
   const [settlementRetryCount, setSettlementRetryCount] = useState(0);
   const [activeReadyDisclosure, setActiveReadyDisclosure] = useState<
@@ -1156,7 +1197,6 @@ export function OneLocationOnboardingFlow({
     setCircleInviteError(null);
     try {
       const prepared = await onPrepareOnboardingCircleInvite();
-      circleInvitePreparedRef.current = true;
       setCircleInvite(prepared);
     } catch (error) {
       setCircleInvite(null);
@@ -1173,18 +1213,9 @@ export function OneLocationOnboardingFlow({
     }
   }, [onPrepareOnboardingCircleInvite]);
 
-  // Provision the invite code once, the first time the Invite screen opens.
   useEffect(() => {
     screensSeenRef.current.add(screen);
   }, [screen]);
-
-  useEffect(() => {
-    if (screen !== "ready") return;
-    if (circleInvitePreparedRef.current || circleInviteInFlightRef.current) {
-      return;
-    }
-    void prepareCircleInvite();
-  }, [prepareCircleInvite, screen]);
 
   useEffect(() => {
     return () => {
@@ -1455,22 +1486,30 @@ export function OneLocationOnboardingFlow({
     }
   };
 
-  const requestLocation = useCallback((reason: "entry" | "retry" = "retry") => {
+  const requestLocation = useCallback(() => {
     if (leaving || locationPreparingRef.current || placeSaveInFlightRef.current || !onPrepareLocation) return;
-    autoLocationAttemptedRef.current = true;
+    const wasAlreadyBlocked = Boolean(place?.locationAccessBlocked || locationDenied);
     locationPreparingRef.current = true;
     setLocationError(null);
-    setLocationDenied(false);
+    setRetryCheckedMessage(null);
     setLocationPreparing(true);
     void (async () => {
       try {
-        if (await onPrepareLocation(reason)) {
+        if (await onPrepareLocation("retry")) {
+          setLocationDenied(false);
+          setRetryCheckedMessage(null);
           setCaptureRevision((revision) => revision + 1);
           return;
+        }
+        if (wasAlreadyBlocked) {
+          setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
         }
       } catch (error) {
         if (isLocationPermissionDeniedError(error)) {
           setLocationDenied(true);
+          if (wasAlreadyBlocked) {
+            setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
+          }
         }
         // The same recovery is available for a rejected acquisition.
       } finally {
@@ -1479,32 +1518,20 @@ export function OneLocationOnboardingFlow({
       }
       setLocationError("Couldn't find your location. Try again, or check that location access is enabled.");
     })();
-  }, [leaving, onPrepareLocation]);
+  }, [leaving, locationDenied, onPrepareLocation, place?.locationAccessBlocked]);
 
-  useEffect(() => {
-    if (lastLocationResumeRef.current === locationResumeAttempt) return;
-    lastLocationResumeRef.current = locationResumeAttempt;
-    // Resume only a failed setup read. Never replace a chosen point or retry
-    // while the original permission sheet/acquisition is still settling.
-    if (screen !== "features" || leaving || !locationError || placeSaved) return;
-    requestLocation();
-  }, [locationResumeAttempt, screen, leaving, locationError, placeSaved, requestLocation]);
-
-  // Ask once when the place screen is ready. Returning from the next screen,
-  // a rerender, or Strict Mode must not repeatedly prompt after a refusal.
-  useEffect(() => {
-    if (screen !== "features" || leaving || !onPrepareLocation || autoLocationAttemptedRef.current) return;
-    if (placeSaved) {
-      autoLocationAttemptedRef.current = true;
-      return;
+  // Deferral exits the journey. Advancing to the invite screen is not a skip.
+  const deferSetup = async () => {
+    if (leaving || completionInFlightRef.current || placeSaveInFlightRef.current || locationPreparingRef.current) return;
+    if (!onSkip) return runBack();
+    setLeaving(true);
+    try {
+      await onSkip();
+      reportOutcome("skip");
+    } catch {
+      setLeaving(false);
     }
-    // Defer until mount effects have settled so a Strict Mode cleanup cannot
-    // invalidate the account session while its first capture is starting.
-    const timer = window.setTimeout(() => {
-      if (!autoLocationAttemptedRef.current) requestLocation("entry");
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [screen, leaving, onPrepareLocation, placeSaved, requestLocation]);
+  };
 
   // All Back surfaces unwind the same local flow, including native Back and
   // legacy/controlled entries that start directly on the feature screen.
@@ -1556,9 +1583,10 @@ export function OneLocationOnboardingFlow({
           requestingLocation={locationPreparing}
           locationError={locationError}
           locationAccessBlocked={Boolean(place?.locationAccessBlocked || locationDenied)}
+          lastLocationCheckedMessage={place?.lastLocationCheckedMessage ?? retryCheckedMessage}
           onboardingPlaceSaved={placeSaved}
           onContinue={() => setScreen("ready")}
-          onSkip={() => setScreen("ready")}
+          onSkip={() => void deferSetup()}
           onSave={async (...args) => {
             if (placeSaveInFlightRef.current || !place) return false;
             placeSaveInFlightRef.current = true;
@@ -1583,7 +1611,7 @@ export function OneLocationOnboardingFlow({
             loading={circleInviteLoading}
             error={circleInviteError}
             copied={circleInviteCopied}
-            onRetry={() => void prepareCircleInvite()}
+            onPrepareCode={onPrepareOnboardingCircleInvite ? () => void prepareCircleInvite() : undefined}
             onCopy={handleCopyCircleInvite}
             onShare={handleShareCircleInvite}
             onBack={handleFlowBack}

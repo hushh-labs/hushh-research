@@ -119,13 +119,23 @@ def market_home_response(
     return payload
 
 
+def _quote_observed_timestamp(quote: Any) -> str | None:
+    if not isinstance(quote, dict):
+        return None
+    for key in ("quoted_at", "as_of", "observed_at"):
+        raw = quote.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
 def quote_observation_fields(
     quote, unavailable_status="unavailable", *, stale=False
 ) -> dict[str, Any]:
     """Quote provenance is provider observation time, never retrieval time."""
     value = quote or {}
     stale = bool(stale or value.get("is_stale"))
-    observed = value.get("quoted_at") if isinstance(value.get("quoted_at"), str) else None
+    observed = _quote_observed_timestamp(value)
     return {
         "as_of": observed,
         "quoted_at": observed,
@@ -138,15 +148,12 @@ def quote_observation_fields(
 
 
 def stock_preview_quote(
-    quote_payload, normalized_symbol, _safe_float, _safe_int, _now_iso
+    quote_payload, normalized_symbol, _safe_float, _safe_int, _now_iso=None
 ) -> dict[str, Any]:
     quote_price = _safe_float(quote_payload.get("price"))
     quote_change_pct = _safe_float(quote_payload.get("change_percent"))
-    quote_as_of = (
-        quote_payload.get("fetched_at")
-        if isinstance(quote_payload.get("fetched_at"), str)
-        else _now_iso()
-    )
+    # Never fabricate provider observation time from retrieval time (`fetched_at`) or wall clock.
+    quote_as_of = _quote_observed_timestamp(quote_payload)
 
     return {
         "price": quote_price,

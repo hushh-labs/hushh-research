@@ -20,15 +20,15 @@ type LifecycleEmailModel = ReturnType<typeof useLifecycleEmailPreference>;
 
 export const ACTION_REMINDERS_TITLE = "Action and request reminders";
 export const ACTION_REMINDERS_DESCRIPTION =
-  "Pending location, document, access, wallet, and advisor requests, Circle invites, and expiring calendar holds.";
+  "Pending requests, invites, and expiring holds.";
 
 export const NUDGES_AND_GUIDES_TITLE = "Tips and follow-ups";
 export const NUDGES_AND_GUIDES_DESCRIPTION =
-  "Rate a place after a visit, wrap up a check-in, finish something you started, and short guides.";
+  "Occasional follow-ups and short tips.";
 
 export const QUIET_HOURS_TITLE = "Quiet hours";
 export const QUIET_HOURS_DESCRIPTION =
-  "Pause non-urgent reminder emails from 10:00 PM to 8:00 AM in your local time zone.";
+  "Pause reminder emails from 10 PM to 8 AM.";
 
 function QuietHoursTimeZoneSelect({ model }: { model: LifecycleEmailModel }) {
   const [tzMenu, setTzMenu] = useState<{
@@ -89,7 +89,7 @@ function QuietHoursTimeZoneSelect({ model }: { model: LifecycleEmailModel }) {
           </SelectContent>
         </Select>
       }
-      description="Evaluated strictly in your selected local time zone."
+      description="Used for quiet hours."
     />
   );
 }

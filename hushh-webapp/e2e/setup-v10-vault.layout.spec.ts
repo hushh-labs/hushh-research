@@ -116,6 +116,49 @@ test("locked-vault recovery stays compact and the quick-unlock description fits 
   }
 });
 
+for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, theme: "dark" }, { width: 1280, theme: "light" }, { width: 1280, theme: "dark" }]) {
+  test(`a filled password unlocks with a tap and deletion stays closed at ${width}px ${theme}`, async ({ page, browserName }, testInfo) => {
+    test.skip(browserName !== "chromium", "The browser's own autofill state is set over the DevTools protocol.");
+    await page.setViewportSize({ width, height: 852 });
+    await page.setContent(`<html class="${theme === "dark" ? "dark" : ""}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root" data-flow="unlock" data-sign-out data-email="you@gmail.com"></div></body></html>`);
+    await page.evaluate(() => {
+      if (!crypto.randomUUID) Object.defineProperty(crypto, "randomUUID", { value: () => "visual-unlock-attempt" });
+    });
+    await page.addScriptTag({ content: script });
+    await awaitProductFont(page);
+    const password = page.getByLabel("Vault password");
+    const unlock = page.getByRole("button", { name: "Unlock", exact: true });
+    await expect(password).toBeVisible();
+    await expect(unlock).toBeDisabled();
+
+    // The field shows a saved password while its value still reads empty to the page.
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send("DOM.enable");
+    await devtools.send("CSS.enable");
+    const { root } = await devtools.send("DOM.getDocument");
+    const { nodeId } = await devtools.send("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-vault-password]" });
+    await devtools.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["autofill"] });
+    await expect(unlock).toBeEnabled();
+    await expect(password).toHaveValue("");
+
+    const question = page.getByRole("button", { name: "Lost every way in?" });
+    const remove = page.getByRole("button", { name: "Delete account and start fresh" });
+    await expect(question).toHaveAttribute("aria-expanded", "false");
+    await expect(remove).toHaveCount(0);
+    expect((await question.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: testInfo.outputPath(`unlock-closed-${width}-${theme}.png`) });
+    await question.click();
+    await expect(remove).toBeVisible();
+    expect((await remove.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: testInfo.outputPath(`unlock-open-${width}-${theme}.png`) });
+
+    // Released by the tap without an input event, as password managers do.
+    await password.evaluate(element => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, "visual-fixture-password"));
+    await unlock.click();
+    await expect(page.getByRole("heading", { name: "Enable quicker unlock?" })).toBeVisible();
+  });
+}
+
 test("deletion verification shows the centered Google mark beside its label", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 393, height: 852 });
   await page.setContent(`<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root" data-flow="delete"></div></body></html>`);
@@ -179,7 +222,7 @@ for (const scenario of scenarios) {
     const create = page.locator("[data-vault-create-cta]");
     await expect(surface).toBeVisible();
     await expect(page.getByRole("button", { name: "Account actions" })).toBeVisible();
-    await expect(heading).toHaveText("Set a lock");
+    await expect(heading).toHaveText("Create your vault");
     await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
     await expect(password).toHaveCSS("font-size", "16px");
     const identity = page.getByRole("img", { name: scenario.brand, exact: true });

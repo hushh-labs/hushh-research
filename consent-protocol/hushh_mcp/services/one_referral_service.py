@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 from sqlalchemy import text
 
@@ -36,6 +38,7 @@ from hushh_mcp.operons.referral.slug import (
     is_valid_slug,
     normalize_slug,
 )
+from hushh_mcp.runtime_settings import get_app_runtime_settings
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.one_referral_scoring_service import enqueue_scoring_work
 
@@ -77,17 +80,67 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_CANONICAL_PRODUCTION_APP_URL = "https://one.hussh.si"
+_CAMPAIGN_SAFE_RE = re.compile(r"[^\w.\-/ ]+")
+_HOST_SAFE_RE = re.compile(r"^[a-z0-9.-]{1,255}$")
+_CAMPAIGN_NEW_ACCOUNT_GRACE = timedelta(hours=24)
+
+
 def referral_base_url() -> str:
     """Where a referral link points.
 
     Read from runtime env, never from the browser's own origin: a link built
     from `window.location.origin` inside the native app is `App://localhost`,
-    which is dead the moment it is shared.
+    which is dead the moment it is shared. When runtime env vars are unset,
+    fall back to canonical production (`https://one.hussh.si`), never a UAT or
+    legacy-spelling host.
     """
     configured = (
-        os.getenv("HUSHH_ONE_PUBLIC_APP_URL") or os.getenv("NEXT_PUBLIC_APP_URL") or ""
+        os.getenv("HUSHH_ONE_PUBLIC_APP_URL")
+        or os.getenv("NEXT_PUBLIC_APP_URL")
+        or get_app_runtime_settings().app_frontend_origin
+        or ""
     ).strip()
-    return configured.rstrip("/") or "https://uat.one.hushh.ai"
+    return configured.rstrip("/") or _CANONICAL_PRODUCTION_APP_URL
+
+
+def _sanitize_campaign_token(
+    value: str | None, *, max_len: int = 100, lowercase: bool = True
+) -> str | None:
+    if not value:
+        return None
+    cleaned = _CAMPAIGN_SAFE_RE.sub("", str(value).strip())[:max_len].strip()
+    if not cleaned:
+        return None
+    return cleaned.lower() if lowercase else cleaned
+
+
+def _sanitize_landing_route(value: str | None) -> str | None:
+    if not value:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    # Strip query string and fragment so tokens or bearer params can never be persisted.
+    path = raw.split("?", 1)[0].split("#", 1)[0].strip()
+    if not path.startswith("/") or path.startswith("//"):
+        return None
+    return path[:256]
+
+
+def _sanitize_referrer_host(value: str | None) -> str | None:
+    if not value:
+        return None
+    raw = str(value).strip().lower()
+    if not raw:
+        return None
+    if "://" in raw:
+        host = (urlparse(raw).hostname or "").strip().lower()
+    else:
+        host = raw.split("/", 1)[0].split(":", 1)[0].strip().lower()
+    if not host or not _HOST_SAFE_RE.match(host) or ".." in host:
+        return None
+    return host[:255]
 
 
 def _row_to_policy(row) -> ReferralPolicy:
@@ -450,9 +503,9 @@ def resolve_slug_for_attribution(
             {
                 "code_id": code.id,
                 "owner": code.owner_user_id,
-                "source": (source or None),
-                "campaign": (campaign or None),
-                "landing_route": (landing_route or None),
+                "source": _sanitize_campaign_token(source, max_len=64),
+                "campaign": _sanitize_campaign_token(campaign, max_len=64),
+                "landing_route": _sanitize_landing_route(landing_route),
                 "install_hash": (installation_reference_hash or None),
                 "version": policy.version,
                 "window_days": policy.attribution_window_days,
@@ -573,6 +626,139 @@ def bind_attribution(attribution_id: str, user_id: str) -> dict:
             )
 
     logger.info("referral.attribution_bound", extra={"policy_version": attribution.policy_version})
+    return {"status": "bound"}
+
+
+def bind_campaign_attribution(
+    user_id: str,
+    *,
+    utm_source: str | None = None,
+    utm_medium: str | None = None,
+    utm_campaign: str | None = None,
+    utm_content: str | None = None,
+    utm_term: str | None = None,
+    referrer_host: str | None = None,
+    landing_route: str | None = None,
+    referral_attribution_id: str | None = None,
+    first_seen_at: datetime | None = None,
+) -> dict:
+    """Bind first-touch campaign and landing attribution once at account creation.
+
+    First touch wins: an account that already has a recorded campaign attribution
+    is never overwritten, and an existing account created prior to the campaign
+    visit is not retroactively relabeled as a newly acquired signup.
+    """
+    clean_source = _sanitize_campaign_token(utm_source, max_len=100)
+    clean_medium = _sanitize_campaign_token(utm_medium, max_len=100)
+    clean_campaign = _sanitize_campaign_token(utm_campaign, max_len=100)
+    clean_content = _sanitize_campaign_token(utm_content, max_len=100)
+    clean_term = _sanitize_campaign_token(utm_term, max_len=100)
+    clean_referrer = _sanitize_referrer_host(referrer_host)
+    clean_landing = _sanitize_landing_route(landing_route)
+    clean_referral_id = str(referral_attribution_id).strip() if referral_attribution_id else None
+
+    # The referral itself is saved by bind_attribution. A row here needs its own
+    # signal, because deleting the referral clears referral_attribution_id.
+    if not any(
+        (clean_source, clean_medium, clean_campaign, clean_content, clean_term, clean_referrer)
+    ):
+        return {"status": "empty"}
+
+    seen_at = first_seen_at
+    if seen_at is not None and seen_at.tzinfo is None:
+        seen_at = seen_at.replace(tzinfo=timezone.utc)
+
+    now = _now()
+    if seen_at is not None and seen_at > now + timedelta(minutes=5):
+        seen_at = now
+
+    try:
+        with get_db_connection() as connection:
+            profile = connection.execute(
+                text("SELECT created_at FROM actor_profiles WHERE user_id = :uid LIMIT 1"),
+                {"uid": user_id},
+            ).fetchone()
+            if profile is None:
+                return {"status": "unavailable"}
+
+            existing = connection.execute(
+                text(
+                    """
+                    SELECT 1
+                      FROM one_signup_campaign_attributions
+                     WHERE user_id = :uid
+                     LIMIT 1
+                    """
+                ),
+                {"uid": user_id},
+            ).fetchone()
+            if existing is not None:
+                return {"status": "already_attributed"}
+
+            profile_created = getattr(profile, "created_at", None)
+            if profile_created is not None:
+                if profile_created.tzinfo is None:
+                    profile_created = profile_created.replace(tzinfo=timezone.utc)
+                cutoff = seen_at if seen_at is not None else (now - _CAMPAIGN_NEW_ACCOUNT_GRACE)
+                if profile_created < cutoff:
+                    return {"status": "existing_user"}
+
+            verified_referral_id: str | None = None
+            if clean_referral_id:
+                owned = connection.execute(
+                    text(
+                        """
+                        SELECT id
+                          FROM one_referral_attributions
+                         WHERE id = CAST(:aid AS UUID) AND bound_user_id = :uid
+                         LIMIT 1
+                        """
+                    ),
+                    {"aid": clean_referral_id, "uid": user_id},
+                ).fetchone()
+                if owned is not None:
+                    verified_referral_id = str(owned.id)
+
+            inserted = connection.execute(
+                text(
+                    """
+                    INSERT INTO one_signup_campaign_attributions
+                      (user_id, utm_source, utm_medium, utm_campaign, utm_content,
+                       utm_term, referrer_host, landing_route,
+                       referral_attribution_id, first_seen_at)
+                    VALUES
+                      (:uid, :utm_source, :utm_medium, :utm_campaign, :utm_content,
+                       :utm_term, :referrer_host, :landing_route,
+                       CAST(:referral_attribution_id AS UUID), :first_seen_at)
+                    ON CONFLICT (user_id) DO NOTHING
+                    RETURNING user_id
+                    """
+                ),
+                {
+                    "uid": user_id,
+                    "utm_source": clean_source,
+                    "utm_medium": clean_medium,
+                    "utm_campaign": clean_campaign,
+                    "utm_content": clean_content,
+                    "utm_term": clean_term,
+                    "referrer_host": clean_referrer,
+                    "landing_route": clean_landing,
+                    "referral_attribution_id": verified_referral_id,
+                    "first_seen_at": seen_at,
+                },
+            ).fetchone()
+            if inserted is None:
+                return {"status": "already_attributed"}
+    except Exception as exc:
+        if "one_signup_campaign_attributions" in str(exc) and "does not exist" in str(exc):
+            logger.warning("[referrals] signup_campaign_table_not_yet_migrated")
+            return {"status": "unavailable"}
+        raise
+
+    logger.info(
+        "referral.campaign_attribution_bound",
+        extra={"has_source": bool(clean_source), "has_campaign": bool(clean_campaign)},
+    )
     return {"status": "bound"}
 
 

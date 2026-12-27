@@ -1,0 +1,342 @@
+/* Sizes are the phone's. On a desktop One, the board and its shadows are 1.3 times as large. */
+.ride {
+  --round: 776px;
+  --round-time: 16.4;
+  --still-at: 346px;
+  --enter-from: -416px;
+  --enter-time: 2s;
+  --leave-to: 1110px;
+  --sway-time: 2.73s;
+
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+[data-device='desktop'] .ride {
+  --round: 1800px;
+  --round-time: 30;
+  --still-at: 900px;
+  --enter-from: -855px;
+  --enter-time: 2.6s;
+  --leave-to: 2376px;
+  --sway-time: 5s;
+}
+
+/* On a first visit One rolls in from the left. After Next or Back the ride is already going. */
+.enter {
+  position: absolute;
+  inset: 0;
+  /* motion-gate: allow raw-cubic-bezier -- exact designer skateboard entrance curve */
+  animation: enter var(--enter-time) cubic-bezier(0.2, 0.65, 0.35, 1) backwards;
+}
+
+.ride[data-way='next'] .enter,
+.ride[data-way='back'] .enter {
+  animation: none;
+}
+
+.ride[data-leaving] .enter {
+  /* motion-gate: allow raw-cubic-bezier -- exact designer skateboard exit curve */
+  animation: leave 1.5s cubic-bezier(0.55, 0.02, 0.8, 0.5) forwards;
+}
+
+/* People who ask for less motion see One standing here. */
+.belt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  translate: var(--still-at) 0;
+}
+
+.copy {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+
+.oneRoundBack {
+  left: calc(var(--round) * -1);
+}
+
+/* The next round is hidden until this one is over, so the banners never overlap. */
+.oneRoundAhead {
+  left: var(--round);
+  opacity: 0;
+  animation: show 0.01s linear calc((var(--round-time) - var(--from)) * 1s) forwards;
+}
+
+/* ---------- One on the board ---------- */
+
+.skater {
+  position: absolute;
+  left: -169px;
+  top: 72.8px;
+  width: 344px;
+  height: 344px;
+}
+
+.board {
+  position: absolute;
+  left: 40px;
+  top: 272.6px;
+  width: 260px;
+  height: 90px;
+}
+
+.boardPicture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.shadow {
+  --strong: 0.42;
+  --soft: 0.19;
+  position: absolute;
+  top: 350.2px;
+  width: 50px;
+  height: 9px;
+  background: radial-gradient(
+    50% 50% at 50% 50%,
+    rgba(var(--cl-shade), var(--strong)) 0,
+    rgba(var(--cl-shade), var(--soft)) 50%,
+    rgba(var(--cl-shade), 0) 100%
+  );
+}
+
+.ground {
+  --strong: 0.3;
+  --soft: 0.14;
+  left: 62px;
+  top: 345.8px;
+  width: 214px;
+  height: 17px;
+}
+
+.backWheel {
+  left: 84.4px;
+}
+
+.frontWheel {
+  left: 209.7px;
+}
+
+.hub {
+  position: absolute;
+  display: block;
+  width: 17px;
+  height: 17px;
+  transform: scale(0.985, 0.95);
+}
+
+.hubBack {
+  left: 21.9%;
+  top: 66.7%;
+}
+
+.hubFront {
+  left: 70.1%;
+  top: 69.7%;
+}
+
+.spin {
+  composes: spin from './motion.module.css';
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.spin svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+[data-device='desktop'] .skater {
+  left: -219.7px;
+  top: 64.6px;
+  width: 447.2px;
+  height: 447.2px;
+}
+
+[data-device='desktop'] .board {
+  left: 52px;
+  top: 354.4px;
+  width: 338px;
+  height: 117px;
+}
+
+[data-device='desktop'] .shadow {
+  top: 455.2px;
+  width: 65px;
+  height: 11.7px;
+}
+
+[data-device='desktop'] .ground {
+  left: 80.6px;
+  top: 449.5px;
+  width: 278.2px;
+  height: 22.1px;
+}
+
+[data-device='desktop'] .backWheel {
+  left: 109.7px;
+}
+
+[data-device='desktop'] .frontWheel {
+  left: 272.6px;
+}
+
+[data-device='desktop'] .hub {
+  width: 22.2px;
+  height: 22.2px;
+}
+
+/* Small bumps in the road, a slow lean, and a little breath. The picture itself never changes. */
+.bump,
+.sway,
+.puff {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.bump {
+  animation: bump 4.4s ease-in-out infinite;
+}
+
+.sway {
+  transform: skewX(-2.5deg);
+  transform-origin: 50% 90.5%;
+  animation: sway var(--sway-time) ease-in-out infinite;
+}
+
+.puff {
+  transform-origin: 50% 90.5%;
+  animation: puff 1.3s ease-in-out infinite alternate;
+}
+
+/* ---------- the banners ---------- */
+
+.towLine {
+  position: absolute;
+  display: block;
+  overflow: visible;
+  font-family: var(--cl-font);
+}
+
+/* After Next or Back the new banners roll open from their rods, one after the other. */
+.ride:is([data-way='next'], [data-way='back']) .cloth {
+  /* motion-gate: allow raw-cubic-bezier -- exact designer banner unroll curve */
+  animation: unroll 0.8s cubic-bezier(0.3, 0.7, 0.3, 1) 0.22s backwards;
+}
+
+.ride:is([data-way='next'], [data-way='back']) .cloth[data-order='1'] {
+  animation-delay: 0.35s;
+}
+
+.ride:is([data-way='next'], [data-way='back']) .cloth[data-order='2'] {
+  animation-delay: 0.48s;
+}
+
+/* The old ones come loose and fly away. */
+.loose {
+  opacity: 0;
+  transform-origin: 100% 50%;
+}
+
+.ride[data-way='next'] .fromNext,
+.ride[data-way='back'] .fromBack {
+  /* motion-gate: allow raw-cubic-bezier -- exact designer banner fly-away curve */
+  animation: loose 0.6s cubic-bezier(0.35, 0.1, 0.7, 0.7) backwards;
+}
+
+@keyframes enter {
+  0% {
+    translate: var(--enter-from) 0;
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+
+@keyframes leave {
+  to {
+    translate: var(--leave-to) 0;
+  }
+}
+
+@keyframes show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bump {
+  0%,
+  7%,
+  52%,
+  57%,
+  100% {
+    translate: 0 0;
+  }
+  2% {
+    translate: 0 -1.6px;
+  }
+  4.5% {
+    translate: 0 0.6px;
+  }
+  54% {
+    translate: 0 -1.2px;
+  }
+}
+
+@keyframes sway {
+  0%,
+  100% {
+    transform: skewX(-3.6deg);
+  }
+  50% {
+    transform: skewX(-1.4deg);
+  }
+}
+
+@keyframes puff {
+  to {
+    scale: 1.007 0.988;
+  }
+}
+
+@keyframes unroll {
+  0% {
+    transform: scaleX(0);
+  }
+  55% {
+    transform: scaleX(1.05);
+  }
+  78% {
+    transform: scaleX(0.985);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes loose {
+  0% {
+    opacity: 1;
+    translate: 0 0;
+    rotate: 0deg;
+  }
+  100% {
+    opacity: 0;
+    translate: -90px -46px;
+    rotate: -7deg;
+  }
+}

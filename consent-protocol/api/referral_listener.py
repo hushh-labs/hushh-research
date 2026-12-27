@@ -160,6 +160,23 @@ def _broadcast(message: Dict[str, Any]) -> None:
 def _deliver(user_id: str, message: Dict[str, Any]) -> None:
     if user_id:
         _push(user_id, message)
+        reason = str(message.get("reason") or "").strip().lower()
+        if any(
+            tok in reason for tok in ("join", "qualif", "milestone", "reward", "award", "signup")
+        ):
+            try:
+                from hushh_mcp.services.push_notifications import send_referral_activity_push
+
+                loop = _serving_loop
+                if loop is not None and loop.is_running():
+                    loop.run_in_executor(
+                        None, lambda: send_referral_activity_push(user_id, reason=reason)
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(
+                    "referral_listener.push_dispatch_skipped error_type=%s",
+                    type(exc).__name__,
+                )
     else:
         _broadcast(message)
 

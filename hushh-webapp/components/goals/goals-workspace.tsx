@@ -13,7 +13,9 @@ import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
-import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
+import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
+import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
+import { GoalDetailExtensions } from "./goal-detail-extensions";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
 import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
@@ -24,7 +26,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
-import { trackRouteReadinessCompleted } from "@/lib/observability/client";
+import { trackEvent, trackRouteReadinessCompleted } from "@/lib/observability/client";
 import { readGoalsPlanFromPodCustody } from "@/lib/services/pod-goals-plan-sync";
 import { TODO_LIST_PKM_DOMAIN, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -32,6 +34,7 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 import type { GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { ManualGoalEditor } from "./manual-goal-editor";
 import { GoalSteps, goalProgress } from "./goal-steps";
+import { useEndedFocusSteps } from "./use-ended-focus-steps";
 import { GoalUnlockAction } from "./goal-unlock-action";
 import { Input } from "@/components/ui/input";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
@@ -47,7 +50,28 @@ const STATUS_LABEL = { active: "Active", completed: "Completed", archived: "Arch
 const TARGET_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 
 function targetDateLabel(value: string): string {
-  return "Target " + TARGET_DATE_FORMAT.format(new Date(value + "T12:00:00Z"));
+  const trimmed = value.trim();
+  if (!trimmed) return "Target";
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}T12:00:00Z`)
+    : new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return `Target ${trimmed}`;
+  }
+  return "Target " + TARGET_DATE_FORMAT.format(parsed);
+}
+
+function matchesGoalFilter(goal: Goal, query: string, activeZoneFilter: GoalZoneId | "all"): boolean {
+  if (activeZoneFilter !== "all" && goal.zoneId !== activeZoneFilter) {
+    return false;
+  }
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return (
+    goal.title.toLocaleLowerCase().includes(needle) ||
+    goal.outcome.toLocaleLowerCase().includes(needle) ||
+    (goal.category?.toLocaleLowerCase().includes(needle) ?? false)
+  );
 }
 
 function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
@@ -311,6 +335,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState(requestedId);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [activeZoneFilter, setActiveZoneFilter] = useState<GoalZoneId | "all">("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -376,11 +401,16 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const goals = useMemo(() => (workspace?.goals ?? [])
     .filter(goal => goal.status !== "deleted")
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [workspace]);
+  useEffect(() => {
+    if (activeZoneFilter !== "all" && !goals.some((goal) => goal.zoneId === activeZoneFilter)) {
+      setActiveZoneFilter("all");
+    }
+  }, [activeZoneFilter, goals]);
   const selected = goals.find(goal => goal.id === selectedId);
   const goalRuns = useGoalScheduledRuns(credentials.userId,
     selected?.id ?? null);
   const tasks = useMemo(() => (workspace?.tasks ?? []).filter(task => task.status !== "deleted"), [workspace]);
-  const tasksById = new Map(tasks.map(task => [task.id, task]));
+  const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
 
   function cancelDraft() {
     if (inFlight.current || pendingReadback.current) return;
@@ -520,6 +550,44 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     });
   }
 
+  function logGoalEntry(
+    goal: Goal,
+    entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string },
+  ) {
+    const previousRevision = goal.revision;
+    const previousCount = goal.entries?.length ?? 0;
+    const expectedNote = entry.note.trim();
+    return write(
+      async (isCurrent) =>
+        (
+          await GoalsPkmService.appendEntry({
+            ...credentials,
+            confirmedByUser: true,
+            isCurrent,
+            goalId: goal.id,
+            expectedRevision: goal.revision,
+            entry,
+          })
+        ).success,
+      (refreshed) => {
+        const updated = refreshed.goals.find((saved) => saved.id === goal.id);
+        const latestEntry = updated?.entries?.at(-1);
+        const verified =
+          Boolean(updated) &&
+          (updated?.revision ?? 0) > previousRevision &&
+          (updated?.entries?.length ?? 0) === Math.min(100, previousCount + 1) &&
+          latestEntry?.kind === entry.kind &&
+          latestEntry?.note === expectedNote;
+        if (!verified) {
+          setError("Your entry was saved, but could not be confirmed yet. Refresh before trying again.");
+          return false;
+        }
+        morphyToast.success("Entry logged.");
+        return true;
+      },
+    );
+  }
+
   function saveSteps(goal: Goal, taskIds: string[], steps?: string[]) {
     return write(async isCurrent => (await GoalsPkmService.savePlan({ ...credentials, confirmedByUser: true, isCurrent,
       goalId: goal.id, expectedRevision: goal.revision, plan: { ...goal, taskIds, steps } })).success, () => undefined);
@@ -533,6 +601,24 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         : await TodoListPkmService.update({ ...credentials, taskId: task.id, update: { title }, expectedRevision: task.revision, isCurrent });
       return result.success;
     }, () => undefined);
+  }
+
+  const selectedSteps = useMemo(() => selected?.status === "active"
+    ? selected.taskIds.flatMap(id => tasksById.get(id) ?? []) : [], [selected, tasksById]);
+  const endedFocus = useEndedFocusSteps(selectedSteps, !loadError);
+  const prompted = useRef(new Set<string>());
+  useEffect(() => {
+    for (const id of endedFocus) {
+      if (prompted.current.has(id)) continue;
+      prompted.current.add(id);
+      trackEvent("one_calendar_action", { route_id: "one_goals", action: "focus_step_prompted", result: "success" });
+    }
+  }, [endedFocus]);
+
+  async function confirmEndedStep(task: TodoItem) {
+    const saved = await changeStep(task);
+    trackEvent("one_calendar_action", { route_id: "one_goals", action: "focus_step_completed", result: saved ? "success" : "error" });
+    return saved;
   }
 
   const tasksHref = goalTasksHref(selected?.id);
@@ -561,7 +647,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         </>
       ) : null}>
       {!draft && !selectedId && goals.length ? <Input aria-label="Search goals" placeholder="Search goals" value={query} onChange={event => setQuery(event.target.value)} /> : null}
-      {(loadError || readbackPending && error) && !confirm && !draft ? (
+      {(loadError || (readbackPending && error)) && !confirm && !draft ? (
         <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
           <HelperText as="p" role="alert">{readbackPending ? error : "Your goals could not refresh."}</HelperText>
           <Button variant="none" disabled={saving} onClick={() => { if (pendingReadback.current) void retryReadback(); else void reload(); }}>Retry</Button>
@@ -593,13 +679,14 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           <SurfaceCard className="overflow-hidden p-0">
             <div className="space-y-4 p-5 sm:p-6">
               <div className="flex items-start justify-between gap-3">
-                <h2 className="min-w-0 break-words text-[22px] font-semibold leading-7 tracking-[-0.02em] text-foreground">
+                <h2 data-one-type-role="title" className="min-w-0 break-words text-one-title font-semibold tracking-[-0.02em] text-foreground">
                   {selected.title}
                 </h2>
                 <span
                   data-goal-status-pill={selected.status}
+                  data-one-type-role="caption"
                   className={cn(
-                    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold",
+                    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-one-caption font-semibold",
                     selected.status === "completed"
                       ? "bg-[color:var(--app-success-tint)] text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]"
                       : selected.status === "active"
@@ -638,7 +725,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 </div>
               ) : null}
               <div className="space-y-2 pt-0.5">
-                <div className="flex items-center justify-between gap-2 text-[13px]">
+                <div data-one-type-role="caption" className="flex items-center justify-between gap-2 text-one-caption">
                   <p role="status" className="font-medium text-[color:var(--app-secondary-label)]">
                     {goalProgress(selected, tasksById)}
                   </p>
@@ -664,19 +751,27 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             </div>
             {selectedNextStep ? (
               <div className="border-t border-border/70 bg-[color:var(--app-accent-tint)]/45 px-5 py-3 sm:px-6">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                <p data-one-type-role="caption" className="text-one-caption font-semibold uppercase tracking-[0.04em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
                   Next step
                 </p>
-                <p className="mt-0.5 break-words text-sm font-medium text-foreground">
+                <p data-one-type-role="body" className="mt-0.5 break-words text-one-body font-medium text-foreground">
                   {selectedNextStep.title}
                 </p>
               </div>
             ) : null}
           </SurfaceCard>
           <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} showSummary={false} saving={saving || loadError || readbackPending}
+            endedFocus={endedFocus} onConfirmEnded={confirmEndedStep}
             onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
             onAdd={title => saveSteps(selected, selected.taskIds, [title])}
             onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
+          <GoalDetailExtensions
+            key={selected.id}
+            goal={selected}
+            tasksById={tasksById}
+            saving={saving || loadError || readbackPending}
+            onLogEntry={(entry) => logGoalEntry(selected, entry)}
+          />
           <SurfaceCard className="overflow-hidden p-0">
             <Link
               href={tasksHref}
@@ -691,10 +786,10 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 <ClipboardList className="size-5" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-semibold leading-5 text-foreground">
+                <span data-one-type-role="label" className="block text-one-label font-semibold leading-5 text-foreground">
                   Open Tasks
                 </span>
-                <span className="mt-0.5 block text-[13px] leading-4 text-[color:var(--app-secondary-label)]">
+                <span data-one-type-role="caption" className="mt-0.5 block text-one-caption leading-4 text-[color:var(--app-secondary-label)]">
                   {selectedRemainingCount === 0
                     ? "Manage this goal’s steps in Tasks"
                     : selectedRemainingCount === 1
@@ -761,8 +856,33 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         </SurfaceCard>
       ) : goals.length ? (
         <div className="space-y-5">
+          {goals.some((goal) => Boolean(goal.zoneId)) ? (
+            <div role="group" aria-label="Filter by zone" className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="compact"
+                variant={activeZoneFilter === "all" ? undefined : "plain"}
+                onClick={() => setActiveZoneFilter("all")}
+              >
+                All
+              </Button>
+              {GOAL_ZONES.filter((zone) => goals.some((goal) => goal.zoneId === zone.id)).map((zone) => (
+                <Button
+                  key={zone.id}
+                  type="button"
+                  size="compact"
+                  variant={activeZoneFilter === zone.id ? undefined : "plain"}
+                  onClick={() => setActiveZoneFilter(zone.id)}
+                >
+                  {zone.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           {(["active", "completed", "archived"] as const).map(status => {
-            const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+            const matches = goals.filter(
+              goal => goal.status === status && matchesGoalFilter(goal, query, activeZoneFilter),
+            );
             return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
               <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
               <ul className="space-y-2">{matches.map(goal => <li key={goal.id}>
@@ -776,7 +896,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               </li>)}</ul>
             </section> : null;
           })}
-          {!goals.some(goal => goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <HelperText>No goals match your search.</HelperText> : null}
+          {!goals.some(goal => matchesGoalFilter(goal, query, activeZoneFilter)) ? <HelperText>No goals match your search.</HelperText> : null}
         </div>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
@@ -790,13 +910,13 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             <AlertDialogTitle>{confirm === "delete" ? "Delete this goal?" : "Mark this goal complete?"}</AlertDialogTitle>
             <AlertDialogDescription>{confirm === "delete" ? "The goal will be removed. Its tasks stay in Tasks." : "Unfinished steps will stay in Tasks. You can reopen this goal later."}</AlertDialogDescription>
           </AlertDialogHeader>
-          {error ? <div className="space-y-2">
+          {error ? <div className="space-y-2 text-center">
             <HelperText role="alert">{error}</HelperText>
             {readbackPending ? <Button variant="none" disabled={saving} onClick={() => void retryReadback()}>Retry refresh</Button> : null}
           </div> : null}
           <AlertDialogFooter>
-            <AlertDialogCancel size="action" disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
-            <AlertDialogAction size="flow" variant={confirm === "delete" ? "destructive" : "default"} disabled={saving || readbackPending} onClick={event => {
+            <AlertDialogCancel size="standard" disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction size="standard" variant={confirm === "delete" ? "destructive" : "default"} disabled={saving || readbackPending} onClick={event => {
               event.preventDefault();
               if (selected) setStatus(selected, confirm === "delete" ? "deleted" : "completed");
             }}>{confirm === "delete" ? "Delete" : "Mark complete"}</AlertDialogAction>
@@ -813,7 +933,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     { key: "new", label: "New goal", web: true, enabled: !saving, run: () => openEditor(null) },
   ] }];
   for (const status of ["active", "completed", "archived"] as const) {
-    const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    const matches = goals.filter(goal => goal.status === status && matchesGoalFilter(goal, query, activeZoneFilter));
     if (matches.length) sections.push({ key: status, title: STATUS_LABEL[status], rows: matches.map(goal => ({
       key: `goal:${goal.id}`, label: goal.title, detail: goalProgress(goal, tasksById),
       trailing: goal.targetDate ? targetDateLabel(goal.targetDate) : undefined,

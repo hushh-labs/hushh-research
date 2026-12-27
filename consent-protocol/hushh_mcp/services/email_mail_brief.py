@@ -305,6 +305,8 @@ def _finding_line(finding: dict[str, Any], row: dict[str, Any]) -> str:
     source = f"**{sender}** · {link}" if sender else link
     state = finding.get("state")
     state_tag = f" [{state}]" if state in {"completed", "cancelled", "rescheduled"} else ""
+    if state == "unclear":
+        state_tag = " [may need you]"
     return f"**{_ITEM_LABELS[finding['category']]}** · {source}{state_tag}: {detail}"
 
 

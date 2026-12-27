@@ -315,14 +315,52 @@ export function OneVoiceReadinessProvider({
             return;
           }
 
-          // 2. Real remote owner pod ADK Live Voice readiness (zero legacy fallback).
-          const remotePod = await readPod(
-            JSON.stringify([hostingMode, deploymentTarget, hosting.hushhId]),
-            ApiService,
-          );
+          // 2. If hosting already reports the private pod is asleep/scaled to zero,
+          // resolve voice readiness directly as wake-on-tap without firing a noisy 503 probe.
+          const hostingState = String(hosting.state || "").trim().toLowerCase();
+          const hostingHealth = String(hosting.health || "").trim().toLowerCase();
+          const podAlreadyAsleep =
+            hostingState === "asleep" ||
+            hostingState === "sleeping" ||
+            hostingState === "hibernating" ||
+            hostingState === "scaled_to_zero" ||
+            hostingState === "stopped" ||
+            hostingHealth === "asleep" ||
+            hostingHealth === "sleeping";
+          const hostingKey = JSON.stringify([hostingMode, deploymentTarget, hosting.hushhId]);
+          if (podAlreadyAsleep && !(awake?.key === hostingKey && awake.enabled === false)) {
+            const ownerPod = await import("@/lib/services/owner-pod-endpoint");
+            const pin = await ownerPod.loadPinnedEndpoint(uid).catch(() => null);
+            const podBaseUrl = pin?.url ? pin.url.trim().replace(/\/+$/, "") : null;
+            if (!current()) return;
+            if (podBaseUrl) {
+              setObservation({
+                uid,
+                generation: captured.generation,
+                value: {
+                  status: "resolved",
+                  liveEnabled: true,
+                  serverStatus: "ready",
+                  model: null,
+                  location: null,
+                  wsPath: "/api/one/pod/live/ws",
+                  microphoneOwner: "pod_live",
+                  hostingMode,
+                  deploymentTarget,
+                  podBaseUrl,
+                  localFlociPod: false,
+                  transport: "adk_live",
+                  agentAsleep: true,
+                },
+              });
+              return;
+            }
+          }
+
+          // 3. Real remote owner pod ADK Live Voice readiness (zero legacy fallback).
+          const remotePod = await readPod(hostingKey, ApiService);
           if (!current()) return;
 
-          const hostingKey = JSON.stringify([hostingMode, deploymentTarget, hosting.hushhId]);
           const asleepButVoiceOn =
             remotePod?.asleep === true &&
             !(awake?.key === hostingKey && awake.enabled === false);

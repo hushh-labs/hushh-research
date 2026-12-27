@@ -34,7 +34,7 @@ def _has_tool_result(content: Any) -> bool:
 
 
 _SKIP_SUMMARIZATION_COMPLETED_TOOLS = frozenset(
-    {"propose_location_action", "suggest_follow_ups", "react_to_message"}
+    {"propose_location_action", "suggest_follow_ups", "offer_file_download", "react_to_message"}
 )
 
 
@@ -48,6 +48,8 @@ def _is_completed_skip_summarization_event(event: Any) -> bool:
         if (
             response is not None
             and getattr(response, "name", None) in _SKIP_SUMMARIZATION_COMPLETED_TOOLS
+            # A file asked for before the answer is written leaves that answer to come.
+            and (getattr(response, "response", None) or {}).get("status") != "ready"
         ):
             return True
     return False

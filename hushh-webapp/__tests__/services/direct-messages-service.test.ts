@@ -541,8 +541,30 @@ describe("preflight sendMessage validation errors", () => {
     expect(apiFetch).not.toHaveBeenCalled();
   });
 
+  it.each([1, 3981, 3982, 4000])("preserves attribution on a %i-character forwarded edit", async length => {
+    const content = "x".repeat(length);
+    const { id: messageId, conversationId } = conversation.latestMessage;
+    apiFetch.mockImplementationOnce(async (_url, init) => {
+      const wire = JSON.parse(init.body).content;
+      expect(wire).toBe(FORWARDED_MESSAGE_PREFIX + content);
+      return Response.json({ message: { ...conversation.latestMessage, content: wire } });
+    });
+    const edited = await DirectMessagesService.editMessage({
+      idToken: "fixture", conversationId, messageId, content, forwarded: true,
+    });
+    expect(edited).toMatchObject({ content, forwarded: true });
+  });
+
+  it("rejects a 4001-character forwarded edit before sending", async () => {
+    await expect(DirectMessagesService.editMessage({
+      idToken: "fixture", conversationId: "chat", messageId: "msg",
+      content: "x".repeat(4001), forwarded: true,
+    })).rejects.toThrow(/characters/);
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
   it("encodes and unwraps forwarded message markers cleanly", async () => {
-    const wire = `${FORWARDED_MESSAGE_PREFIX}Hello forwarded`;
+    const wire = FORWARDED_MESSAGE_PREFIX + "x".repeat(4000);
     apiFetch.mockResolvedValueOnce(
       Response.json({
         conversation: { ...conversation, latestMessage: { ...conversation.latestMessage, content: wire } },
@@ -552,7 +574,7 @@ describe("preflight sendMessage validation errors", () => {
     const result = await DirectMessagesService.sendMessage({
       idToken: "firebase-token",
       recipientPersonRef: "person-public-ref",
-      content: "Hello forwarded",
+      content: "x".repeat(4000),
       forwarded: true,
     });
     expect(apiFetch).toHaveBeenLastCalledWith(
@@ -562,9 +584,9 @@ describe("preflight sendMessage validation errors", () => {
         body: expect.stringContaining(JSON.stringify(wire)),
       }),
     );
-    expect(result.message.content).toBe("Hello forwarded");
+    expect(result.message.content).toBe("x".repeat(4000));
     expect(result.message.forwarded).toBe(true);
-    expect(result.conversation.latestMessage?.content).toBe("Hello forwarded");
+    expect(result.conversation.latestMessage?.content).toBe("x".repeat(4000));
     expect(result.conversation.latestMessage?.forwarded).toBe(true);
   });
 });

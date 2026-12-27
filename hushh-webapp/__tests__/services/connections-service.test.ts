@@ -22,6 +22,22 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe("ConnectionsService", () => {
   beforeEach(() => mockApiFetch.mockReset());
 
+  it("keeps pending card references out of URLs and caches", async () => {
+    const result = { id: "pending", incoming: true, scopes: false };
+    mockApiFetch.mockResolvedValue(jsonResponse(result));
+    const signal = new AbortController().signal;
+    expect(await ConnectionsService.pendingCard({
+      idToken: "token", personRef: "sealed", conversationId: "chat", signal,
+    })).toEqual(result);
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/one/connections/requests/pending-card", {
+      method: "GET", signal, cache: "no-store",
+      headers: expect.objectContaining({
+        Authorization: "Bearer token", "X-Connection-Person-Ref": "sealed",
+        "X-Agent-Conversation-Id": "chat",
+      }),
+    });
+  });
+
   it("sends network discovery, permission and visibility through the authenticated no-store API owner", async () => {
     mockApiFetch.mockResolvedValue(jsonResponse({ person: null, items: [], page: 2, hasMore: false }));
     await ConnectionsService.listNetwork({ idToken: "token", degree: 3, query: " A & B ", page: 2, includeSuggestions: true });

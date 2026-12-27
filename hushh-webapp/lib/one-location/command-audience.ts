@@ -1,3 +1,4 @@
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import {
   canonicalActionBinding,
   type LocalActionPreparation,
@@ -58,7 +59,7 @@ export async function prepareLocationAudience(input: {
     return {
       status: "blocked",
       gate: "input",
-      summary: "Unlock One to choose the audience.",
+      summary: vaultUnlockPrompt("to choose the audience."),
     };
   if (input.continuation) {
     const original = input.continuation.originalBinding;

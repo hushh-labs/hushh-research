@@ -18,6 +18,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services.pod_connector_credentials import read_login
@@ -110,12 +111,14 @@ def _calendar_event(event: dict, owner: str, account: str) -> dict:
     return result
 
 
-async def run_calendar_events(window: CalendarWindow, **door: Any) -> dict:
+async def run_calendar_events(
+    window: CalendarWindow, *, cached_only: bool = False, **door: Any
+) -> dict:
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
     from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
     owner = await _admit(door)
-    service = pod_calendar_service()
+    service = pod_calendar_service(cached_only=cached_only)
     if service is None:
         raise _refuse(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     try:
@@ -214,24 +217,52 @@ async def _door(x_consent_token: str | None, authorization: str | None) -> dict:
     return await owner_local_door(x_consent_token, authorization, scope=SCOPE_PKM_READ, held=True)
 
 
-@router.post("/calendar/events")
-async def calendar_events_route(
-    request: Request,
-    x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
-    authorization: str | None = Header(default=None),
-) -> JSONResponse:
-    door = await _door(x_consent_token, authorization)
-    await _admit(door)
+async def calendar_body(request: Request, model: type[BaseModel], *, max_body: int) -> Any:
     body = bytearray()
     async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > 2048:
+        if len(body) + len(chunk) > max_body:
             raise _refuse(413, "CALENDAR_WINDOW_INVALID")
+        body.extend(chunk)
     try:
-        window = CalendarWindow.model_validate_json(body)
+        return model.model_validate_json(body)
     except (ValidationError, ValueError):
         raise _refuse(422, "CALENDAR_WINDOW_INVALID") from None
-    return JSONResponse(await run_calendar_events(window, **door), headers=_HEADERS)
+
+
+def register_calendar_read(
+    target: APIRouter, path: str, model: type[BaseModel], run: Any, *, max_body: int
+) -> None:
+    """Bind token policy at registration. No request field can change it."""
+    base_name = path.strip("/").replace("/", "_") + "_route"
+
+    def endpoint(cached_only: bool):
+        fn_name = ("read_only_" if cached_only else "") + base_name
+
+        async def handle(
+            request: Request,
+            x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
+            authorization: str | None = Header(default=None),
+        ) -> JSONResponse:
+            door = await _door(x_consent_token, authorization)
+            await _admit(door)
+            window = await calendar_body(request, model, max_body=max_body)
+            return JSONResponse(
+                await run(window, cached_only=cached_only, **door), headers=_HEADERS
+            )
+
+        handle.__name__ = fn_name
+        handle.__qualname__ = fn_name
+        return limiter.limit("120/minute")(handle)
+
+    target.add_api_route(path, endpoint(False), methods=["POST"], name=base_name)
+    target.add_api_route(
+        "/read-only" + path, endpoint(True), methods=["POST"], name="read_only_" + base_name
+    )
+
+
+register_calendar_read(
+    router, "/calendar/events", CalendarWindow, run_calendar_events, max_body=2048
+)
 
 
 @router.get("/gmail/todos")

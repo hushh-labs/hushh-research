@@ -169,6 +169,36 @@ describe("Vault methods privacy and mutation authority", () => {
     view.unmount();
   });
 
+  it("withholds a stale default from both renderers until a failed refresh recovers", async () => {
+    const view = renderHook(() => {
+      const model = useProfileVaultMethodsModel(modelPorts);
+      const native = useNativeVaultMethods(model, true, true, "web");
+      const rows = native.pages[0]!.sections[0]!.rows;
+      return { model, defaultLabel: rows.find(row => row.trailing === "Default")?.label };
+    });
+    await waitFor(() => expect(view.result.current.defaultLabel).toBe("Password"));
+    modelMocks.getVaultState.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { await view.result.current.model.refresh(); });
+    const { model, defaultLabel } = view.result.current;
+    expect(defaultLabel).toBeUndefined();
+    expect(model.wrappers).toHaveLength(3);
+    const panel = render(createElement(VaultMethodsPanel, {
+      wrappers: model.wrappers, primaryMethod: model.primaryMethod, primaryWrapperId: model.primaryWrapperId,
+      mutable: true, busy: model.busy, needsRefresh: model.needsRefresh, currentPlatform: "web",
+      onSelect: model.select, onRemove: model.requestRemove, onChangePassphrase: model.openPassword,
+      onRefresh: model.refresh,
+    }));
+    const picker = screen.getByRole("combobox", { name: "Default unlock" });
+    expect(picker).toHaveTextContent("Refresh to confirm");
+    expect(picker).toBeDisabled();
+    await act(async () => { await model.select(passkeyWrapper); });
+    expect(modelMocks.select).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh methods" }));
+    await waitFor(() => expect(view.result.current.defaultLabel).toBe("Password"));
+    panel.unmount();
+    view.unmount();
+  });
+
   it("reconciles an uncertain write with a post-attempt fresh read without replaying the change", async () => {
     const view = renderHook(({ active }) => useProfileVaultMethodsModel({ ...modelPorts, active }), { initialProps: { active: true } });
     await waitFor(() => expect(view.result.current.owner).toBe(modelPorts.userId));

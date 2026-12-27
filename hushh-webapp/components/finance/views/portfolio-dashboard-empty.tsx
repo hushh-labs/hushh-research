@@ -10,7 +10,7 @@ export function PortfolioDashboardEmpty({
   ...props
 }: ComponentProps<typeof PortfolioImportView> & { showSharing?: boolean }) {
   return (
-    <div className={financeStyles.workspace + " mx-auto w-full max-w-[880px] space-y-4"}>
+    <div className={financeStyles.workspace + " mx-auto w-full min-w-0 max-w-[880px] space-y-4"}>
       <PortfolioImportView {...props} presentation="dashboard" />
       {showSharing ? <FinancePortfolioSharing /> : null}
     </div>

@@ -138,7 +138,17 @@ function fixtureEvents(day: string, variant: "standard" | "long" | "empty" | "bu
   return variant === "long" ? events.map(event => event.calendar_id === "primary" && event.id === "shared-id"
     ? { ...event, title: privateLongTitle, location: privateLongLocation } : event) : events;
 }
-export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, workPhoto: "normal" | "broken" | "transparent" = "normal") {
+export function combinedMeetings(account_id: string, archive: unknown[] = [], activity: unknown[] = []) {
+  const data = { account_id, complete: true, memory_complete: true, next_offset: null };
+  return { account_id, activity: { ...data, events: activity }, archive: { ...data, events: archive } };
+}
+
+export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, options: {
+  workPhoto?: "normal" | "broken" | "transparent";
+  workMeetingTitle?: string;
+  beforeOpen?: () => Promise<void>;
+} = {}) {
+  const { workPhoto = "normal", workMeetingTitle, beforeOpen } = options;
   // Settle the previous fixture before registering the next fixture's error
   // collector: navigating away intentionally cancels its pending reads.
   await page.goto("about:blank");
@@ -210,15 +220,20 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return route.fulfill({ json: { model_ran: true, items: overlaps.length ? [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both need you in the room.", meeting_refs: overlaps[0] }] : [] } });
     }
     if (boardMode && routePath.endsWith("/meetings/workspace")) return route.fulfill({ json: { event: {}, availability: null, discovery: "checked", complete: true, has_notes: false, occurrence_ref: null, earlier_dates: [], original: null, developments: null } });
+    if (boardMode && routePath.endsWith("/meetings") && body.mode === "combined") {
+      return route.fulfill({ json: combinedMeetings(String(body.account_id)) });
+    }
     if (boardMode && routePath.endsWith("/meetings") && (body.mode === "activity" || body.mode === "archive")) {
       return route.fulfill({ json: { account_id: body.account_id, events: [], complete: true, memory_complete: true, next_offset: null } });
     }
     if (boardMode && routePath.endsWith("/meetings")) return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, date: body.date, time_zone: body.time_zone, account_id: body.account_id, limitations: [], checked_events: 0, meetings: [], meeting_file_access: "ready" } });
     if (boardMode && routePath.endsWith("/board/day")) {
-      return route.fulfill({ json: { ...calendarBoardDayFixture({
+      const board = calendarBoardDayFixture({
         day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),
         now: qaNow, busy: variant === "busy", instant,
-      }), people: { "qa-work@example.com": { userId: "qa-work", displayName: "QA Work", photoUrl: workPhotoUrl } } } });
+      });
+      if (workMeetingTitle) board.accounts.find(account => account.account_id === "work")!.events[0]!.title = workMeetingTitle;
+      return route.fulfill({ json: { ...board, people: { "qa-work@example.com": { userId: "qa-work", displayName: "QA Work", photoUrl: workPhotoUrl } } } });
     }
     if (boardMode && routePath.endsWith("/conflicts/workspace/review")) {
       const keep = body.keep as Record<string, string>;
@@ -346,6 +361,7 @@ export async function openFixture(page: Page, width: number, locked = false, var
     unexpectedRequests.push(routePath);
     return route.fulfill({ status: 500, json: { detail: "Unexpected fixture request" } });
   });
+  await beforeOpen?.();
   const query = boardMode ? "?board=1" : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
   await page.goto(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   expect(page.url()).toBe(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
@@ -362,12 +378,13 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return (nextVariant: typeof variant) => { scheduleVariant = nextVariant; scheduleGate = null; release(); };
     } };
 }
+export const disconnectCalendarButton = (page: Page) =>
+  page.getByRole("button", { name: "Disconnect Google Calendar", exact: true });
+
 export async function assertActionsClearChrome(page: Page, width: number, suffix: string) {
   await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
   const fixed = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
-  for (const name of ["Disconnect Calendar"]) {
-    const bounds = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(fixed.y);
-  }
+  const bounds = (await disconnectCalendarButton(page).boundingBox())!;
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(fixed.y);
   await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-actions${suffix === "today" ? "" : "-free"}-${width}.png`) });
 }

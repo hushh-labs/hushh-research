@@ -264,6 +264,95 @@ function notificationTapTarget(data) {
       ? `/?informationRequest=${encodeURIComponent(bundleId)}`
       : "/";
   }
+  if (type === "one_reply") {
+    const conversationId = String(data?.conversation_id || "").trim();
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)
+      ? `/?conversation=${encodeURIComponent(conversationId)}`
+      : "/";
+  }
+  if (type === "one_feed_attention") {
+    const feedItemId = String(data?.feed_item_id || "").trim();
+    return /^[0-9]{1,20}$/.test(feedItemId) ? `/?feedAttention=${feedItemId}` : "/one/feed";
+  }
+  const safeItemId = (value) => {
+    const cleaned = String(value || "").trim();
+    return cleaned && !cleaned.includes("..") && /^[A-Za-z0-9._:-]{1,128}$/.test(cleaned)
+      ? cleaned
+      : null;
+  };
+  if (type === "habit.morning_brief") return "/?brief=morning";
+  if (type === "winback.7d") return "/?brief=weekly_return";
+  if (type === "calendar.meeting_prep_15m") return "/one/calendar";
+  if (type === "location.checkin_expired") return "/one/location?action=ratings";
+  if (type === "wallet_card_request" || type === "wallet_card_shared" || type === "wallet_card_revoked") {
+    const reqId = safeItemId(data?.request_id);
+    return reqId ? `/one/wallet?requestId=${encodeURIComponent(reqId)}` : "/one/wallet";
+  }
+  if (type === "kai_analysis_completed" || type === "portfolio_import_ready") {
+    return "/one/finance";
+  }
+  if (type === "world_model_ready") {
+    const draftId = safeItemId(data?.draft_id);
+    return draftId
+      ? `/one/profile/world-model?draft_id=${encodeURIComponent(draftId)}`
+      : "/one/profile/world-model";
+  }
+  if (type === "advisor_review_updated") {
+    const reviewId = safeItemId(data?.advisor_review_id);
+    return reviewId
+      ? `/one/connect?advisorReviewId=${encodeURIComponent(reviewId)}`
+      : "/one/connect";
+  }
+  if (type === "answer_request_payment_ready") {
+    const reqId = safeItemId(data?.request_id);
+    return reqId ? `/one/feed?answerPaymentRequestId=${encodeURIComponent(reqId)}` : "/one/feed";
+  }
+  if (type === "answer_delivered") {
+    const reqId = safeItemId(data?.request_id);
+    return reqId ? `/one/feed?answerRequestId=${encodeURIComponent(reqId)}` : "/one/feed";
+  }
+  if (type === "career_resume_ready") return "/one/career";
+  if (type === "referral_joined" || type === "referral_milestone_reached") return "/one/referrals";
+  if (type === "personal_agent_ready" || type === "personal_agent_updated" || type === "personal_agent_failed") {
+    return "/";
+  }
+  if (type === "location_access_request") {
+    const reqId = String(data?.request_id || "").trim();
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reqId)) {
+      return `/one/location?section=approvals&requestId=${encodeURIComponent(reqId)}`;
+    }
+  }
+  if (
+    type === "location_circle_code_joined" ||
+    type === "location_circle_member_invite_accepted" ||
+    type === "location_circle_member_added"
+  ) {
+    const circleId = String(data?.circle_id || "").trim();
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(circleId)
+      ? `/one/location?view=people&action=circle-detail&circleId=${encodeURIComponent(circleId)}`
+      : "/one/location?view=people";
+  }
+  if (type.startsWith("habit.") || type.startsWith("winback.") || type.startsWith("checkpoint.")) {
+    const SUBAGENT_SW_ROUTES = {
+      one: "/",
+      connect: "/one/connect?tab=circles",
+      mail: "/one/email",
+      calendar: "/one/calendar",
+      finance: "/one/finance",
+      location: "/one/location",
+      files: "/one/files",
+      memory: "/one/pkm",
+      wallet: "/one/wallet",
+      consent: "/one/consent",
+      career: "/one/career",
+      scheduled: "/one/tasks",
+      referrals: "/one/referrals",
+    };
+    const sub = String(data?.subagent_key || "").trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(SUBAGENT_SW_ROUTES, sub)
+      ? SUBAGENT_SW_ROUTES[sub]
+      : "/";
+  }
   if (type !== "consent_request") {
     return self.__HUSHH_FCM_DEFAULT_TARGET__;
   }

@@ -12,17 +12,20 @@ from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from api.routes.one.pod_todo_sources import _admit, _door, _refuse, private_workspace_model
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+from hushh_mcp.services.mail_email_images import EmailImages, email_images
 from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.pod_mail_followups import (
     AccountSelection,
     BriefSelection,
     Document,
     Draft,
+    InboxPage,
     OpenMessage,
     Reconcile,
     Search,
@@ -33,12 +36,13 @@ from hushh_mcp.services.pod_mail_followups import (
     run_mail,
 )
 
-router = APIRouter(prefix="/api/one/pod/gmail/followups", route_class=PrivateNoStoreRoute)
+router = APIRouter(prefix="/api/one/pod", route_class=PrivateNoStoreRoute)
 
 
 MailOperation = Literal[
     "brief",
     "recent",
+    "inbox",
     "account",
     "search",
     "overview-search",
@@ -49,10 +53,12 @@ MailOperation = Literal[
     "draft",
     "document",
     "reconcile",
+    "images",
 ]
-REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
+REQUEST_TYPES: dict[MailOperation, type[BaseModel]] = {
     "brief": BriefSelection,
     "recent": Selection,
+    "inbox": InboxPage,
     "account": AccountSelection,
     "search": Search,
     "overview-search": Search,
@@ -63,6 +69,7 @@ REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
     "draft": Draft,
     "document": Document,
     "reconcile": Reconcile,
+    "images": EmailImages,
 }
 
 
@@ -71,6 +78,8 @@ async def mail_followups(
     request: Request,
     authorization: str | None = Header(default=None),
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
+    *,
+    cached_only: bool = False,
 ):
     try:
         async with asyncio.timeout(45):
@@ -90,6 +99,13 @@ async def mail_followups(
                 selection = REQUEST_TYPES[operation].model_validate_json(data)
             except ValidationError:
                 raise _refuse(422, "INVALID_MAIL_REQUEST") from None
+
+            if isinstance(selection, EmailImages):
+                images = await email_images(selection.urls)
+                await check()
+                return JSONResponse(
+                    {"images": images}, headers={"Cache-Control": "private, no-store"}
+                )
 
             async def free_time(day: str, zone: str):
                 from api.routes.one.pod_calendar_schedule import FreeTime, run_free_time
@@ -126,6 +142,7 @@ async def mail_followups(
                 check=check,
                 consent_token=door["consent_token"],
                 model_factory=private_workspace_model,
+                cached_only=cached_only,
                 **({"free_time": free_time} if operation == "draft" else {}),
                 **({"progressive": True} if stream else {}),
             )
@@ -151,6 +168,9 @@ async def mail_followups(
             )
             raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
         raise _refuse(409, "MAIL_" + exc.code.upper()) from None
+    except GmailDeliveryError as exc:
+        # The email cannot be answered from here, such as one the owner sent to themselves. Asking again changes nothing.
+        raise _refuse(exc.status_code, exc.code) from None
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "private_mail_read operation=%s code=unexpected %s", operation, _failure_of(exc)
@@ -270,18 +290,27 @@ async def draft_events(run):
             await asyncio.gather(task, return_exceptions=True)
 
 
-def register(operation: MailOperation) -> None:
+def register(operation: MailOperation, *, cached_only: bool = False) -> None:
     async def handle(
         request: Request,
         authorization: str | None = Header(default=None),
         x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
     ):
-        return await mail_followups(operation, request, authorization, x_consent_token)
+        return await mail_followups(
+            operation, request, authorization, x_consent_token, cached_only=cached_only
+        )
 
+    prefix = "/read-only" if cached_only else ""
     router.add_api_route(
-        "/" + operation, handle, methods=["POST"], name="mail_followup_" + operation
+        prefix + "/gmail/followups/" + operation,
+        handle,
+        methods=["POST"],
+        name=("read_only_" if cached_only else "") + "mail_followup_" + operation,
     )
 
 
 for operation in REQUEST_TYPES:
     register(operation)
+
+register("account", cached_only=True)
+register("inbox", cached_only=True)

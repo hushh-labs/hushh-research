@@ -48,7 +48,7 @@ export type AttentionProof = { people_count: number; scope: string; money: Atten
 export type AttentionCase = {
   id: string; material_version: string; intent: string; object_id: string; session_id: string;
   agent: string; category: string; person_key: string | null; is_favourite?: boolean; tier: number; why: string;
-  state: string; needs_you: boolean; protected: boolean; at: string; expires_at: string | null;
+  state: string; needs_you: boolean; protected: boolean; is_urgent?: boolean; at: string; expires_at: string | null;
   destination: string; next_action: string | null; child_count: number; children: AttentionChild[]; unread: boolean;
   proof?: AttentionProof;
 };
@@ -59,10 +59,11 @@ export type AttentionSellerDigest = {
   window_days: number;
 };
 export type AttentionPage = { items: AttentionCase[]; live: AttentionCase[]; next_cursor: string | null;
+  remaining_count?: number; total_count?: number; urgent_count?: number;
   revision: string; view: AttentionView; overflow_count: number; following_count?: number; needs_you_count: number; unread_count: number;
   needs_you_preview?: AttentionCase[];
   seller_digest?: AttentionSellerDigest | null;
-  covered_operation_keys: string[]; config: { snooze_days: number } };
+  covered_operation_keys: string[]; config: { snooze_days: number; act_today_cap?: number } };
 type RequestScope = { idToken: string; isCurrent: () => boolean; signal?: AbortSignal };
 
 async function request<T>(
@@ -84,11 +85,16 @@ async function request<T>(
   return value as T;
 }
 
+export const FEED_ATTENTION_MAX_LIMIT = 50;
+
 export const FeedAttentionService = {
   capabilities: (scope: RequestScope) => request<AttentionCapabilities>("/capabilities", scope),
-  page: (scope: RequestScope, view: AttentionView, cursor?: string | null) => {
+  page: (scope: RequestScope, view: AttentionView, cursor?: string | null, limit?: number) => {
     const query = new URLSearchParams({ view });
     if (cursor) query.set("cursor", cursor);
+    if (typeof limit === "number" && Number.isFinite(limit) && limit >= 1) {
+      query.set("limit", String(Math.min(FEED_ATTENTION_MAX_LIMIT, Math.floor(limit))));
+    }
     return request<AttentionPage>(`?${query}`, scope);
   },
   detail: (scope: RequestScope, id: string) => request<AttentionCase>(`/${encodeURIComponent(id)}`, scope),
@@ -99,7 +105,9 @@ export const FeedAttentionService = {
     });
     if (!scope.isCurrent()) return;
     CacheSyncService.onFeedChanged(owner);
-    bumpFeedPresentationRevision(owner);
+    if (operation !== "seen") {
+      bumpFeedPresentationRevision(owner);
+    }
     dispatchFeedStateChanged(operation === "seen" ? "read" : "action");
   },
   preferences: (scope: RequestScope) => request<AttentionPreferences>("/preferences", scope),

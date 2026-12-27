@@ -10,12 +10,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.calendar_booking_store import BookingStore, Seal
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
-from hushh_mcp.services.pod_log_fold import fold_kinds
+from hushh_mcp.services.pod_log_fold import FoldStillRunning, fold_kinds
 
 _POD_KIND = "calendar.insights.v1"
 _POD_KINDS = frozenset({_POD_KIND})
+_ID_PREFIX = "calendar-insights-v1-"
+_CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
+# How long a page waits for a first read of saved history before showing without it.
+_HISTORY_WAIT_SECONDS = 4.0
+HISTORY_LOADING = "calendar_history_loading"
 CHANGE_PROPERTY = "husshInsightsChange"
 FOCUS_PROPERTY = "husshFocusBlock"
 
@@ -57,7 +63,7 @@ class CalendarInsightsMemory:
     @property
     def _prefix(self) -> str:
         digest = hashlib.sha256(json.dumps([self.account, self.subject]).encode()).hexdigest()
-        return f"calendar-insights-v1-{digest}-"
+        return f"{_ID_PREFIX}{digest}-"
 
     @staticmethod
     def _pod_log() -> Any:
@@ -74,7 +80,9 @@ class CalendarInsightsMemory:
             # Fold only records added since the last read instead of decrypting
             # the whole history on every Calendar activity request.
             owner = self.owner
+            log = self._pod_log()
 
+            # Every account's notes are folded together, so one checkpoint serves all.
             def reduce(
                 base: dict[str, dict[str, Any]], records: Sequence[dict[str, Any]]
             ) -> dict[str, dict[str, Any]]:
@@ -85,21 +93,47 @@ class CalendarInsightsMemory:
                     if (
                         value.get("owner") == owner
                         and isinstance(key, str)
-                        and key.startswith(prefix)
+                        and key.startswith(_ID_PREFIX)
                     ):
                         entries[key] = value
                 return entries
 
+            def decode(saved: Any, _cursor: Any) -> dict[str, dict[str, Any]]:
+                if not isinstance(saved, dict) or any(
+                    not isinstance(value, dict)
+                    or value.get("id") != key
+                    or value.get("owner") != owner
+                    for key, value in saved.items()
+                ):
+                    raise ValueError("Calendar history checkpoint")
+                return saved
+
             folded: dict[str, dict[str, Any]]
-            folded, _ = await fold_kinds(
-                self._pod_log(),
-                kinds=_POD_KINDS,
-                key=("calendar_insights_memory", owner, prefix),
-                initial={},
-                reducer=reduce,
-            )
+            try:
+                folded, _ = await fold_kinds(
+                    log,
+                    kinds=_POD_KINDS,
+                    key=("calendar_insights_memory", owner),
+                    initial={},
+                    reducer=reduce,
+                    checkpoint=pod_fold_checkpoint.FoldCheckpoint(
+                        log,
+                        key=pod_fold_checkpoint.CALENDAR_INSIGHTS_KEY,
+                        owner=owner,
+                        hushh_id=getattr(log, "_owner_id", "") or "",
+                        max_bytes=_CHECKPOINT_MAX_BYTES,
+                        decode=decode,
+                    ),
+                    wait_seconds=_HISTORY_WAIT_SECONDS,
+                )
+            except FoldStillRunning:
+                raise GoogleConnectionError(
+                    "Calendar history is still loading. Try again in a minute.",
+                    status_code=503,
+                    reason_code=HISTORY_LOADING,
+                ) from None
             # The fold is shared with later readers; hand out copies.
-            return copy.deepcopy(list(folded.values()))
+            return copy.deepcopy([value for key, value in folded.items() if key.startswith(prefix)])
         async with BookingStore().session(self.owner) as records:
             rows = await records.conn.fetch(
                 """SELECT record_id, sealed FROM calendar_booking_records

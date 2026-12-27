@@ -84,7 +84,7 @@ async function confirmPuppyTarget(signal: AbortSignal, onConnecting: () => void)
   if (link.state === "revoked" || link.state === "unlinked") throw new Error("PUPPY_REVOKED");
   // A failed read says nothing about the Mac, so never blame it.
   if (link.state === "unavailable") throw new Error("PUPPY_LINK_UNAVAILABLE");
-  if (!link.device?.id || (link.state !== "live" && link.state !== "quiet")) throw new Error("PUPPY_OFFLINE");
+  if (!link.device?.id || link.state !== "live") throw new Error("PUPPY_OFFLINE");
   window.performance.mark("puppy.turn.device-confirmed");
   return { hushhId: status.hushhId, deviceId: link.device.id };
 }

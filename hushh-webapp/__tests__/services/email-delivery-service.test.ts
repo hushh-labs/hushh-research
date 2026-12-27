@@ -83,6 +83,20 @@ describe("EmailDeliveryService", () => {
     ).rejects.toMatchObject({ code: "DRAFT_INVALID", status: 502 });
   });
 
+  it("asks the pod for a plain draft, and an older pod that refuses the fields still writes one", async () => {
+    placement.mockResolvedValue(true);
+    vi.mocked(ApiService.ownerPodRequest)
+      .mockResolvedValueOnce(new Response("{}", { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ to: [], cc: [], bcc: [], subject: "Hall", body: "Is it free?", missing_details: [] }), { status: 200 }));
+    await expect(EmailDeliveryService.draft({ ...AUTH, instruction: "Ask about the hall", plain: { signer: "Sam Rivera" } }))
+      .resolves.toMatchObject({ subject: "Hall", body: "Is it free?" });
+    const asked = vi.mocked(ApiService.ownerPodRequest).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(asked).toEqual([
+      { instruction: "Ask about the hall", plain: true, signer: "Sam Rivera" },
+      { instruction: "Ask about the hall" },
+    ]);
+  });
+
   it("refuses source-bound replies in private mode before any proposal can drop the binding", async () => {
     placement.mockResolvedValue(true);
     await expect(EmailDeliveryService.prepare({ ...AUTH, draft: replyDraft(), idempotencyKey: "reply-review" }))
@@ -203,6 +217,13 @@ describe("EmailDeliveryService", () => {
         "X-Hushh-Consent": "Bearer vault-owner-token",
       }) },
     );
+  });
+
+  it("names the stored schedule when another device asked for the same email first", async () => {
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(Response.json(
+      { action_id: ACTION_ID, stored_action_id: "first-device", state: "scheduled" }));
+    await expect(EmailDeliveryService.sendStatus({ firebaseIdToken: "t", vaultOwnerToken: "v", actionId: ACTION_ID }))
+      .resolves.toEqual({ actionId: "first-device", state: "scheduled" });
   });
 
   it("keeps only same-owner opaque send action IDs across reload and forgets settled attempts", () => {

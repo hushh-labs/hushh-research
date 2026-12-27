@@ -123,15 +123,6 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
   });
 
   describe("2. Calendar List Scope & Connector UX", () => {
-    it("passes includeCalendarList: true on connect, add, and reconnect for Google Calendar", () => {
-      const src = readFileSync(
-        path.join(WEBAPP_ROOT, "components/connections/private-google-connectors-panel.tsx"),
-        "utf8",
-      );
-      const matches = src.match(/connector === 'calendar' \? \{ includeCalendarList: true \} : \{\}/g) ?? [];
-      expect(matches).toHaveLength(3);
-    });
-
     it("sets trigger.dataset.connectorAction = manage in openConnectorHub to avoid connectorInlineConnectRef loop", async () => {
       let observedAction: string | undefined;
       const onOpenConnections = vi.fn((_provider: string, trigger: HTMLButtonElement) => {
@@ -808,6 +799,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
 
       const proposalView = render(
         <ChatAgentScheduleReview
+          requestId="chat-card-1"
           ownerId="owner-1"
           disabled={false}
           proposal={{

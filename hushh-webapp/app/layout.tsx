@@ -2,6 +2,7 @@ import { NetworkStatusBanner } from "@/components/system/network-status-banner";
 import { BootSurface } from "@/components/app-ui/boot-surface";
 import { JsonLd } from "@/components/seo/json-ld";
 import { ThemeProvider } from "@/components/theme-provider";
+import { browserTitlePrefix } from "@/lib/app-env";
 import { oneShareMetadata } from "@/lib/seo/one-share";
 import { SITE_URL } from "@/lib/seo/site";
 import { buildOrganizationGraph } from "@/lib/seo/structured-data";
@@ -30,7 +31,7 @@ const webReleaseSha = (() => {
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  ...oneShareMetadata("home"),
+  ...oneShareMetadata("home", browserTitlePrefix()),
   keywords: [
     "AI agents",
     "private AI",

@@ -999,3 +999,68 @@ source deploy/drive/verify_hashcoin_config.sh hushh-pda-uat
         check=False,
     )
     assert result.returncode == expected, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        ({}, 0),
+        ({"KEY_STATE": "DISABLED"}, 1),
+        ({"WEBHOOK_STATE": "MISSING"}, 1),
+        ({"PROJECT": "hushh-pda-uat"}, 1),
+        ({"_DEPLOY_ENV": "uat"}, 1),
+        ({"_STRIPE_MODE": "test"}, 1),
+        ({"_STRIPE_CONNECT_MODE": "test"}, 1),
+        ({"_STRIPE_SECRET_KEY_SECRET": "STRIPE_LIVE_SECRET_KEY"}, 1),
+        ({"_STRIPE_WEBHOOK_SECRET_SECRET": "STRIPE_LIVE_WEBHOOK_SECRET"}, 1),
+        ({"_STRIPE_CONNECT_SECRET_KEY_SECRET": "STRIPE_SECRET_KEY"}, 1),
+        ({"_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET": "STRIPE_WEBHOOK_SECRET"}, 1),
+        ({"_STRIPE_CONNECT_TEST_WEBHOOK_SECRET_SECRET": "TEST_WEBHOOK"}, 1),
+        ({"_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED": "true"}, 1),
+        ({"_DRIVE_REQUEST_HASHCOINS_ENABLED": "true"}, 1),
+        ({"_DRIVE_REQUEST_HASHCOINS_LIVE_ENABLED": "true"}, 1),
+        ({"_DRIVE_REQUEST_HASHCOINS_ENABLED": ""}, 1),
+    ],
+)
+def test_production_checkout_without_connect(override, expected):
+    script = """
+set -euo pipefail
+gcloud() {
+  case "$*" in
+    "secrets versions describe latest --secret=STRIPE_SECRET_KEY --project=hushh-pda --format=value(state)")
+      echo "$KEY_STATE" ;;
+    "secrets versions describe latest --secret=STRIPE_WEBHOOK_SECRET --project=hushh-pda --format=value(state)")
+      [[ "$WEBHOOK_STATE" != MISSING ]] || return 1
+      echo "$WEBHOOK_STATE" ;;
+    *) return 2 ;;
+  esac
+}
+source deploy/drive/verify_hashcoin_config.sh "$PROJECT"
+echo continued
+"""
+    result = subprocess.run(  # noqa: S603 - fixed repository-owned preflight script
+        ["bash", "-c", script],
+        cwd=ROOT,
+        env={
+            "PROJECT": "hushh-pda",
+            "KEY_STATE": "ENABLED",
+            "WEBHOOK_STATE": "ENABLED",
+            "_DEPLOY_ENV": "production",
+            "_STRIPE_MODE": "live",
+            "_STRIPE_CONNECT_MODE": "live",
+            "_STRIPE_SECRET_KEY_SECRET": "STRIPE_SECRET_KEY",
+            "_STRIPE_WEBHOOK_SECRET_SECRET": "STRIPE_WEBHOOK_SECRET",
+            "_STRIPE_CONNECT_SECRET_KEY_SECRET": "",
+            "_STRIPE_CONNECT_TEST_WEBHOOK_SECRET_SECRET": "",
+            "_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET": "STRIPE_CONNECT_WEBHOOK_SECRET",
+            "_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED": "false",
+            "_DRIVE_REQUEST_HASHCOINS_ENABLED": "false",
+            "_DRIVE_REQUEST_HASHCOINS_LIVE_ENABLED": "false",
+            **override,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected, result.stderr
+    assert result.stdout.strip() == ("continued" if not expected else "")

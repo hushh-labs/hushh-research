@@ -118,6 +118,26 @@ describe("when the browser is blocking location", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/iphone settings is blocking/i)).toBeInTheDocument();
   });
+
+  it("supports compact onboarding mode without filler copy or a duplicate Check again button", () => {
+    setUserAgent(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/352.0.715557964 Mobile/15E148 Safari/604.1",
+    );
+    render(
+      <LocationPermissionRecoveryCard
+        blocked
+        compact
+        hideRetryButton
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/google app is blocking location/i)).toBeInTheDocument();
+    expect(screen.queryByText(/we can’t turn this on for you/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /check again/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("location-permission-recovery-steps").querySelectorAll("li"),
+    ).toHaveLength(3);
+  });
 });
 
 describe("healing itself", () => {

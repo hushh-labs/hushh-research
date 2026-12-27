@@ -6,7 +6,14 @@ import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
 import { isOneProductionAlias, ONE_PRODUCTION_ORIGIN } from "./lib/one/app-origin";
 import { applyWebSecurityHeaders } from "./lib/security/headers";
-import { ROUTES, isPublicRoute } from "./lib/navigation/routes";
+import { ROUTES, buildOneChatEntry, buildKaiMarketRoute, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
+import {
+  DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
+  PENDING_ATTRIBUTION_COOKIE_NAME,
+  PENDING_ATTRIBUTION_QUERY_PARAM,
+  resolveSharedAttributionCookieDomain,
+  sanitizePendingAttributionId,
+} from "./lib/referral/pending-attribution";
 import { resolveProfileRouteState } from "./lib/navigation/profile-routes";
 import { commerceReturnAttempt } from "./lib/services/scope-commerce-return";
 import {
@@ -67,22 +74,30 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/kai/analysis": ROUTES.KAI_ANALYSIS,
   "/one/finance/portfolio": ROUTES.KAI_PORTFOLIO,
   "/one/finance/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/history": buildKaiMarketRoute("analysis", { view: "history" }),
+  "/one/kai/history": buildKaiMarketRoute("analysis", { view: "history" }),
+  "/kai/history": buildKaiMarketRoute("analysis", { view: "history" }),
   "/one/finance/stocks": "/one/finance?tab=analysis",
   "/one/finance/market": ROUTES.KAI_HOME,
   // Canonical onboarding and hosting-setup aliases so deep links and bookmarks
   // always land inside the governed setup and Back-navigation graph.
-  "/onboarding": ROUTES.ONE_SETUP,
-  "/one/onboarding": ROUTES.ONE_SETUP,
-  "/setup": ROUTES.ONE_SETUP,
+  "/one/setup": ROUTES.HOME,
+  "/one/setup/index.html": ROUTES.HOME,
+  "/onboarding": ROUTES.HOME,
+  "/one/onboarding": ROUTES.HOME,
+  "/setup": ROUTES.HOME,
   "/one/setup/hosting": ROUTES.ONE_SETUP_CLOUD,
   "/one/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
   "/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
+  [ROUTES.PROFILE_ACCESS]: ROUTES.CONSENTS,
+  "/profile/access": ROUTES.CONSENTS,
   [ROUTES.PROFILE_RECEIPTS]: ROUTES.GMAIL,
   "/profile/receipts": ROUTES.GMAIL,
   [ROUTES.PROFILE_PKM]: ROUTES.PKM,
   "/profile/pkm": ROUTES.PKM,
   [ROUTES.PROFILE_REFERRALS]: ROUTES.ONE_REFERRALS,
   "/profile/referrals": ROUTES.ONE_REFERRALS,
+  [ROUTES.PKM_RECENT]: ROUTES.PKM,
   [ROUTES.PKM_LOGINS]: "/one/vault?tab=logins",
 };
 
@@ -139,6 +154,10 @@ function routeRequest(request: NextRequest) {
   const legacyRedirectTarget = LEGACY_ROUTE_REDIRECTS[legacyRedirectPath];
   if (legacyRedirectTarget) {
     const url = request.nextUrl.clone();
+    if (["/one/setup", "/one/setup/index.html", "/setup", "/one/onboarding", "/onboarding"].includes(legacyRedirectPath)) {
+      const target = buildOneChatEntry(url.searchParams.get("return_to"));
+      return NextResponse.redirect(new URL(target, url));
+    }
     const [targetPath = legacyRedirectTarget, targetSearch] = legacyRedirectTarget.split("?");
     url.pathname = targetPath;
     if (targetSearch) {
@@ -257,6 +276,28 @@ function routeRequest(request: NextRequest) {
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
   const response = canonicalEntry(request) ?? routeRequest(request);
+  const incomingPath = request.nextUrl.pathname;
+  if (!incomingPath.startsWith(API_PREFIX) && !isAnalyticsExemptRoute(incomingPath)) {
+    const attId = sanitizePendingAttributionId(
+      request.nextUrl.searchParams.get(PENDING_ATTRIBUTION_QUERY_PARAM),
+    );
+    if (attId) {
+      const ttlMs = DEFAULT_PENDING_ATTRIBUTION_TTL_MS;
+      const domain = resolveSharedAttributionCookieDomain(
+        request.headers.get("x-forwarded-host") ||
+          request.headers.get("host") ||
+          request.nextUrl.hostname,
+      );
+      response.cookies.set(PENDING_ATTRIBUTION_COOKIE_NAME, `${attId}|${Date.now() + ttlMs}`, {
+        httpOnly: false,
+        sameSite: "lax",
+        secure: request.nextUrl.protocol === "https:",
+        maxAge: Math.floor(ttlMs / 1000),
+        path: "/",
+        ...(domain ? { domain } : {}),
+      });
+    }
+  }
   applyWebSecurityHeaders(request, response);
   const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   if (/^[a-f0-9]{40}$/.test(deploySha)) {

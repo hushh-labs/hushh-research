@@ -63,7 +63,7 @@ describe("agent chat action confirmation", () => {
     // A label chosen by `authorize && !receipt` always read "Authorize" first,
     // because authorize was always set and receipt always started undefined.
     expect(workspace).toContain(
-      'confirmLabel={pendingAppAction.event.label || "Run"}',
+      'confirmLabel={pending.event.label || "Run"}',
     );
     expect(workspace).not.toContain('? "Authorize"');
   });
@@ -72,7 +72,7 @@ describe("agent chat action confirmation", () => {
     // The early return is the whole defect: the person confirmed, and nothing
     // happened. If a future step needs to run before execute(), it must still
     // end in execute() on that same tap.
-    expect(workspace).toContain("await pending.execute();");
+    expect(workspace).toMatch(/await pending\.execute\([^)]*\);/);
     expect(workspace).not.toMatch(/Authorized\.\s*Tap/);
   });
 });
@@ -188,6 +188,15 @@ describe("task directives in chat", { timeout: 15_000 }, () => {
       status: "failed",
       summary: "I couldn’t remove this task from Chat.",
     });
+  });
+
+  it("says a reminder moved only when the saved one did", async () => {
+    const success = vi.spyOn(morphyToast, "success");
+    const failure = vi.spyOn(morphyToast, "error");
+    // Nothing saved matches here, so there is nothing to move.
+    await sendTask({ actionId: "tasks.reschedule", type: "tasks.rescheduled", taskId: "task_1", title: "Prepare notes", dueAt: "2030-01-02T09:00:00+00:00" });
+    await waitFor(() => expect(failure).toHaveBeenCalledWith("I couldn’t move this reminder. Try again from Tasks."));
+    expect(success).not.toHaveBeenCalled();
   });
 
   it.each([

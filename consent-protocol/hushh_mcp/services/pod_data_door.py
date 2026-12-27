@@ -223,7 +223,7 @@ async def read_attendee_freebusy(
 
 
 class CalendarReadOptions(BaseModel):
-    """Bounded primary-calendar reads; never owner selection or mutations."""
+    """Bounded calendar reads. No caller-specified account, owner or mutation."""
 
     model_config = ConfigDict(extra="forbid")
     operation: Literal["events", "availability", "openings"] = "events"
@@ -232,6 +232,7 @@ class CalendarReadOptions(BaseModel):
     duration_minutes: int | None = Field(default=None, ge=5, le=720)
     limit: int = Field(default=3, ge=1, le=20)
     event_limit: int = Field(default=100, ge=1, le=250)
+    all_accounts: bool = False
     query: str | None = Field(default=None, max_length=512)
     attendee_emails: list[str] | None = Field(default=None, max_length=_MAX_FREEBUSY_ATTENDEES)
 
@@ -240,6 +241,14 @@ class CalendarReadOptions(BaseModel):
         window = self.end_at - self.start_at
         if not timedelta(0) < window <= timedelta(days=31):
             raise ValueError("calendar window must be positive and at most 31 days")
+        # A day brief covers today and tomorrow, including a possible DST fallback.
+        if self.all_accounts and (
+            self.operation != "events"
+            or self.query is not None
+            or self.event_limit > 100
+            or window > timedelta(hours=49)
+        ):
+            raise ValueError("all-account reads require a bounded day brief")
         if self.operation == "openings" and self.duration_minutes is None:
             raise ValueError("opening duration required")
         if self.operation != "openings" and self.duration_minutes is not None:
@@ -553,12 +562,37 @@ def project_calendar_state(raw: dict[str, Any]) -> dict[str, Any]:
 
 def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> dict[str, Any]:
     """Project only the selected read, with explicit query coverage."""
+    if options.all_accounts:
+        from hushh_mcp.services.calendar_event_facts import same_events_once
+
+        # Use participant replies and occurrence keys only inside the hub. No
+        # event handles, account labels or attendee details cross the door.
+        events = same_events_once(raw.get("events") or [])
+        raw = {**raw, "events": events[: options.event_limit]}
     result = project_calendar_state(raw)
     result.update(
         range_start=options.start_at.isoformat(),
         range_end=options.end_at.isoformat(),
         operation=options.operation,
     )
+    if options.all_accounts:
+        statuses = [
+            {"status": account["status"]}
+            for account in raw.get("accounts") or []
+            if account.get("status") in {"checked", "partial", "unavailable"}
+        ]
+        truncated = len(events) > options.event_limit or any(
+            item["status"] == "partial" for item in statuses
+        )
+        complete = result["connected"] and raw.get("complete") is True and not truncated
+        result.update(
+            accounts=statuses,
+            complete=complete,
+            coverage_complete=complete,
+            returned_count=len(result["events"]),
+            truncated=truncated,
+        )
+        return result
     if options.operation == "events":
         result["coverage_complete"] = bool(result["connected"] and raw.get("has_more") is False)
         result["returned_count"] = len(result["events"])
@@ -1457,6 +1491,9 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
                 or "Circle",
                 "kind": _bounded_str(circle.get("kind") or "other", limit=32, field="circle.kind")
                 or "other",
+                "isSystem": _bounded_bool(
+                    circle.get("isSystem"), field="circle.isSystem", default=False
+                ),
                 "systemKind": _bounded_str(
                     circle.get("systemKind"), limit=32, field="circle.systemKind"
                 ),
@@ -1563,6 +1600,26 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
             ]
         else:
             safe_specialties = []
+        raw_certs = adv.get("certifications")
+        if isinstance(raw_certs, list):
+            safe_certs = [
+                str(item).strip()[:40]
+                for item in raw_certs[:12]
+                if item is not None and str(item).strip()
+            ]
+        else:
+            safe_certs = []
+        raw_rating = adv.get("rating")
+        safe_rating: float | None = None
+        if isinstance(raw_rating, (int, float)) and not isinstance(raw_rating, bool):
+            parsed_rating = float(raw_rating)
+            if 0.0 <= parsed_rating <= 5.0:
+                safe_rating = round(parsed_rating, 2)
+        raw_review_count = adv.get("reviewCount") or adv.get("review_count") or 0
+        try:
+            safe_review_count = max(0, min(100000, int(raw_review_count)))
+        except (TypeError, ValueError):
+            safe_review_count = 0
         raw_person_ref = adv.get("personRef")
         raw_ria_profile_id = adv.get("riaProfileId") or adv.get("ria_profile_id")
         raw_profile_url_in = adv.get("profileUrl")
@@ -1625,6 +1682,11 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                 "specialties": _bounded_str_list(
                     safe_specialties, field="advisor.specialties", max_items=20, item_limit=80
                 ),
+                "certifications": _bounded_str_list(
+                    safe_certs, field="advisor.certifications", max_items=12, item_limit=40
+                ),
+                "rating": safe_rating,
+                "reviewCount": safe_review_count,
                 "feeStructure": _bounded_str(
                     _normalize_fee_structure(
                         adv.get("feeStructure"),
@@ -2013,7 +2075,18 @@ async def _read_calendar(
     end_at = options.end_at.isoformat() if options else (now + _CALENDAR_HORIZON).isoformat()
     try:
         service = get_google_calendar_service()
-        if options and options.operation == "availability":
+        if options and options.all_accounts:
+            from hushh_mcp.agents.calendar.tools import read_account_event_facts
+
+            listed = await read_account_event_facts(
+                owner_id,
+                service,
+                start_at=start_at,
+                end_at=end_at,
+                query=None,
+                limit=options.event_limit,
+            )
+        elif options and options.operation == "availability":
             listed = await service.freebusy(user_id=owner_id, start_at=start_at, end_at=end_at)
             if options.attendee_emails:
                 attendee_entries, _ = await read_attendee_freebusy(
@@ -2397,58 +2470,66 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
             latest_sequence = 0
             muted = False
             recent_messages: list[dict[str, Any]] = []
-            try:
-                chat_state = chat_svc.state(owner_id, cid, include_messages=True)
-                unread_count = int(chat_state.get("unreadCount") or 0)
-                latest_sequence = int(chat_state.get("latestSequence") or 0)
-                muted = bool(chat_state.get("muted"))
-                latest = chat_state.get("latest")
-                if isinstance(latest, dict):
-                    senders_raw = latest.get("senders") or {}
-                    sender_names: dict[str, str] = {}
-                    if isinstance(senders_raw, dict):
-                        for uid, info in senders_raw.items():
-                            if isinstance(info, dict):
-                                sender_names[str(uid)] = str(info.get("name") or "Circle member")
-                    elif isinstance(senders_raw, list):
-                        for info in senders_raw:
-                            if isinstance(info, dict) and info.get("userId"):
-                                sender_names[str(info["userId"])] = str(
-                                    info.get("name") or "Circle member"
-                                )
-                    for msg in (latest.get("items") or latest.get("messages") or [])[-25:]:
-                        if not isinstance(msg, dict):
-                            continue
-                        sender_uid = str(msg.get("senderUserId") or msg.get("sender_user_id") or "")
-                        sender_name = str(
-                            msg.get("senderName")
-                            or sender_names.get(sender_uid)
-                            or ("You" if sender_uid == owner_id else "Circle member")
-                        )
-                        recent_messages.append(
-                            {
-                                "id": str(msg.get("id") or ""),
-                                "sequence": int(msg.get("sequence") or 0),
-                                "senderName": sender_name,
-                                "createdAt": msg.get("createdAt") or msg.get("created_at"),
-                                "editedAt": msg.get("editedAt") or msg.get("edited_at"),
-                                "deleted": bool(
-                                    msg.get("deletedForEveryoneAt")
-                                    or msg.get("deleted_for_everyone_at")
-                                    or msg.get("deleted")
-                                ),
-                                "encrypted": True,
-                                "content": None,
-                            }
-                        )
-            except Exception:  # noqa: BLE001
-                pass
+            # Trusted/SMS system circles exclude group chat; skip chat state reads for them.
+            is_system_circle = bool(circle.get("isSystem") or circle.get("systemKind"))
+            if not is_system_circle:
+                try:
+                    chat_state = chat_svc.state(owner_id, cid, include_messages=True)
+                    unread_count = int(chat_state.get("unreadCount") or 0)
+                    latest_sequence = int(chat_state.get("latestSequence") or 0)
+                    muted = bool(chat_state.get("muted"))
+                    latest = chat_state.get("latest")
+                    if isinstance(latest, dict):
+                        senders_raw = latest.get("senders") or {}
+                        sender_names: dict[str, str] = {}
+                        if isinstance(senders_raw, dict):
+                            for uid, info in senders_raw.items():
+                                if isinstance(info, dict):
+                                    sender_names[str(uid)] = str(
+                                        info.get("name") or "Circle member"
+                                    )
+                        elif isinstance(senders_raw, list):
+                            for info in senders_raw:
+                                if isinstance(info, dict) and info.get("userId"):
+                                    sender_names[str(info["userId"])] = str(
+                                        info.get("name") or "Circle member"
+                                    )
+                        for msg in (latest.get("items") or latest.get("messages") or [])[-25:]:
+                            if not isinstance(msg, dict):
+                                continue
+                            sender_uid = str(
+                                msg.get("senderUserId") or msg.get("sender_user_id") or ""
+                            )
+                            sender_name = str(
+                                msg.get("senderName")
+                                or sender_names.get(sender_uid)
+                                or ("You" if sender_uid == owner_id else "Circle member")
+                            )
+                            recent_messages.append(
+                                {
+                                    "id": str(msg.get("id") or ""),
+                                    "sequence": int(msg.get("sequence") or 0),
+                                    "senderName": sender_name,
+                                    "createdAt": msg.get("createdAt") or msg.get("created_at"),
+                                    "editedAt": msg.get("editedAt") or msg.get("edited_at"),
+                                    "deleted": bool(
+                                        msg.get("deletedForEveryoneAt")
+                                        or msg.get("deleted_for_everyone_at")
+                                        or msg.get("deleted")
+                                    ),
+                                    "encrypted": True,
+                                    "content": None,
+                                }
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
 
             projected_circles.append(
                 {
                     "circleId": cid,
                     "name": str(circle.get("name") or "Circle"),
                     "kind": str(circle.get("kind") or "other"),
+                    "isSystem": bool(circle.get("isSystem")),
                     "systemKind": circle.get("systemKind"),
                     "role": str(circle.get("role") or "member"),
                     "memberCount": max(int(circle.get("memberCount") or 0), len(members)),
@@ -2528,6 +2609,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     if isinstance(raw_services, list)
                     else []
                 )
+                raw_certs_item = item.get("certifications")
+                clean_certs = (
+                    [
+                        str(cert).strip()[:40]
+                        for cert in raw_certs_item[:12]
+                        if cert is not None and str(cert).strip()
+                    ]
+                    if isinstance(raw_certs_item, list)
+                    else []
+                )
+                raw_item_rating = item.get("rating")
+                clean_rating: float | None = None
+                if isinstance(raw_item_rating, (int, float)) and not isinstance(
+                    raw_item_rating, bool
+                ):
+                    parsed_r = float(raw_item_rating)
+                    if 0.0 <= parsed_r <= 5.0:
+                        clean_rating = round(parsed_r, 2)
+                raw_item_reviews = item.get("reviewCount") or item.get("review_count") or 0
+                try:
+                    clean_review_count = max(0, min(100000, int(raw_item_reviews)))
+                except (TypeError, ValueError):
+                    clean_review_count = 0
                 sec_val = item.get("secNumber")
                 advisors.append(
                     {
@@ -2544,6 +2648,9 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                         "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
                         "specialties": clean_specialties,
+                        "certifications": clean_certs,
+                        "rating": clean_rating,
+                        "reviewCount": clean_review_count,
                         "feeStructure": _normalize_fee_structure(
                             item.get("feeStructure"),
                             fallback=item.get("feeSummary"),

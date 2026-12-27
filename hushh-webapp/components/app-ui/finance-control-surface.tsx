@@ -60,7 +60,9 @@ export function KaiControlSurface({
       presentation={presentation}
       desktopMaxWidthClassName={desktopMaxWidthClassName ?? "sm:!max-w-[min(42rem,calc(100vw-4.5rem))] lg:!max-w-[min(46rem,calc(100vw-8rem))]"}
     >
-      {children}
+      <div className="contents" data-one-type-scale="16-14-12">
+        {children}
+      </div>
     </AdaptiveDetailSurface>
   );
 }

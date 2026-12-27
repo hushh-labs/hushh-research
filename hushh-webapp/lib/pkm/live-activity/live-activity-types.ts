@@ -103,6 +103,12 @@ function normalizeQuantity(value: unknown): number | null {
   return Math.min(Math.floor(value), MAX_QUANTITY);
 }
 
+// Both the journal and Today render the timestamp as an ISO date. Finite
+// numbers outside the JavaScript Date range would throw during rendering.
+function isActivityTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(new Date(value).getTime());
+}
+
 /** The only path from caller input to a journal event: invalid input is dropped. */
 export function normalizeLiveActivityInput(input: unknown, now = Date.now()): Required<LiveActivityInput> | null {
   if (!input || typeof input !== "object") return null;
@@ -112,7 +118,8 @@ export function normalizeLiveActivityInput(input: unknown, now = Date.now()): Re
   if (subject !== undefined && subject !== null && (typeof subject !== "string" || !SUBJECT_PATTERN.test(subject))) {
     return null;
   }
-  const at = typeof candidate.at === "number" && Number.isFinite(candidate.at) ? candidate.at : now;
+  const at = candidate.at === undefined ? now : candidate.at;
+  if (!isActivityTimestamp(at)) return null;
   return {
     kind: candidate.kind,
     subject: typeof subject === "string" ? subject : null,
@@ -137,5 +144,5 @@ export function isLiveActivityEvent(value: unknown): value is LiveActivityEvent 
     (event.label === null || (typeof event.label === "string" && event.label.length <= MAX_LABEL_CHARS)) &&
     (event.quantity === null || (typeof event.quantity === "number" && Number.isFinite(event.quantity))) &&
     Number.isSafeInteger(event.count) && (event.count as number) >= 1 &&
-    typeof event.firstAt === "number" && typeof event.lastAt === "number";
+    isActivityTimestamp(event.firstAt) && isActivityTimestamp(event.lastAt);
 }

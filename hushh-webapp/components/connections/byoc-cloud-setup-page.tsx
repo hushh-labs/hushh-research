@@ -1,4 +1,5 @@
 "use client";
+import { VAULT_CREATE_TITLE, VAULT_SETUP_REMINDER } from "@/lib/vault/vault-copy";
 import { useFinanceShareContextForVault } from "@/lib/finance-sharing/use-finance-share-context";
 import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
 
@@ -40,7 +41,6 @@ import { SetupExperienceStrip } from "@/components/onboarding/setup/setup-experi
 import { Button } from "@/components/ui/button";
 import { VaultFlow } from "@/components/vault/vault-flow";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
-import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { notifyGeminiRuntimeConfigurationChanged } from "@/lib/connections/gemini-runtime-configuration";
 import { useAuth } from "@/lib/firebase/auth-context";
 import {
@@ -175,7 +175,6 @@ function OwnerCloudSetupPage({
   const vaultOwnerToken = vaultContext?.vaultOwnerToken ?? null;
   const isVaultUnlocked = vaultContext?.isVaultUnlocked ?? false;
   const { capture: capturePortfolioReviewOwner } = useFinanceShareContextForVault(vaultContext);
-  const queueEntryWelcome = useOneConversationSession((state) => state.queueEntryWelcome);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [pendingDirectVaultFinish, setPendingDirectVaultFinish] = useState(false);
   const [finalizingSetup, setFinalizingSetup] = useState(false);
@@ -783,7 +782,6 @@ function OwnerCloudSetupPage({
         vaultKey,
         vaultOwnerToken,
       });
-      queueEntryWelcome(ownerId);
       await completion;
       setVaultDialogOpen(false);
       setPendingDirectVaultFinish(false);
@@ -819,7 +817,6 @@ function OwnerCloudSetupPage({
     ownerCurrent,
     capturePortfolioReviewOwner,
     ownerId,
-    queueEntryWelcome,
     resolveDirectOnboardingHref,
     router,
     vaultKey,
@@ -882,7 +879,7 @@ function OwnerCloudSetupPage({
           }
           return {
             status: "started" as const,
-            summary: "One step left: set a lock.",
+            summary: VAULT_SETUP_REMINDER,
           };
         }
         try {
@@ -1703,7 +1700,7 @@ function OwnerCloudSetupPage({
           }}
           dismissible={false}
           enableGeneratedDefault
-          title="Set a lock"
+          title={VAULT_CREATE_TITLE}
           description="Encrypts your vault and approves live requests. Not even hussh can read it."
           onSuccess={() => undefined}
         />

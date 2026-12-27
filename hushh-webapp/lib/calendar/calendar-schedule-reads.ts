@@ -316,10 +316,11 @@ export type PrivateMeetingArtifact = {
 };
 export type PrivateMeetingFiles = { event: { id: string }; availability: Partial<Record<"recording" | "notes", string>>; discovery: string | null; complete: boolean; artifacts: PrivateMeetingArtifact[] };
 
-export async function readPrivateMeetingLibrary(params: ReadAuth & { date: string; timeZone: string; accountId?: string; cursor?: string | null }): Promise<PrivateMeetingLibrary> {
+export async function readPrivateMeetingLibrary(params: ReadAuth & { date: string; timeZone: string; accountId?: string; cursor?: string | null; days?: number }): Promise<PrivateMeetingLibrary> {
   const result = await privateScheduleRead<PrivateMeetingLibrary>("calendar/meetings/library", {
     date: params.date, time_zone: params.timeZone, ...accountField(params.accountId || "default"),
     ...(params.cursor ? { cursor: params.cursor } : {}),
+    ...(params.days && params.days > 1 ? { days: params.days } : {}),
   }, params);
   if (!result || result.date !== params.date || !Array.isArray(result.meetings)) throw invalid("Meeting files could not be checked.");
   return result;

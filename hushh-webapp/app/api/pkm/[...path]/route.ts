@@ -6,8 +6,10 @@ import {
   resolveRequestId,
   withRequestIdJson,
 } from "@/app/api/_utils/request-id";
+import { fetchRepeatableRead } from "@/app/api/_utils/repeatable-read";
 import { createHotGetJsonCache } from "@/app/api/_utils/hot-get-json-cache";
 import { CURRENT_PKM_MODEL_VERSION } from "@/lib/personal-knowledge-model/upgrade-contracts";
+import { isRequestTimeoutError } from "@/lib/utils/request-timeouts";
 
 export const dynamic = "force-dynamic";
 const metadataHotGet = createHotGetJsonCache({
@@ -213,8 +215,10 @@ async function proxyPkmRequest(
           : pathStr.startsWith("upgrade/status/")
             ? PKM_UPGRADE_STATUS_PROXY_TIMEOUT_MS
           : PKM_PROXY_TIMEOUT_MS;
+      // Metadata can also settle an upgrade, so it is not read twice at once.
+      const repeatable = method === "GET" && pathStr.startsWith("domain-data/");
       const attemptFetch = async (): Promise<Response> =>
-        fetch(backendUrl, {
+        (repeatable ? fetchRepeatableRead : fetch)(backendUrl, {
           method,
           headers,
           body,
@@ -231,10 +235,7 @@ async function proxyPkmRequest(
           response = await attemptFetch();
         }
       } catch (firstError) {
-        const isAbort =
-          firstError instanceof Error &&
-          (firstError.name === "TimeoutError" || firstError.name === "AbortError");
-        if (method !== "GET" || isAbort) {
+        if (method !== "GET" || isRequestTimeoutError(firstError)) {
           throw firstError;
         }
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -309,7 +310,8 @@ async function proxyPkmRequest(
     return withRequestIdJson(
       requestId,
       { error: "Failed to proxy request to backend" },
-      { status: 500 }
+      // The backend did not fail here, it did not answer in time.
+      { status: isRequestTimeoutError(error) ? 504 : 500 }
     );
   } finally {
     if (hotCacheKey && load) {

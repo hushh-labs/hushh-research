@@ -70,17 +70,15 @@ function cadence(signal: AbortSignal, earliest: number): Promise<void> {
   });
 }
 
-export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", circleDetailsHref, onBackToCircles, headerActionsHost, onOpenCircleDetails }: {
+export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", onBackToCircles, headerActionsHost }: {
   session: CircleChatSession; circleName: string; initialOpen?: boolean; onOpenIntentConsumed?: () => void;
   onAccessLost?: () => void;
   active?: boolean; collapsible?: boolean;
   readingBlocked?: boolean;
   chatLane?: boolean;
   chatLaneTheme?: "light" | "dark";
-  circleDetailsHref?: string;
   onBackToCircles?: () => void;
   headerActionsHost?: HTMLElement | null;
-  onOpenCircleDetails?: () => void;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [started, setStarted] = useState(initialOpen);
@@ -307,7 +305,6 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       </>
     ) : null}
     {started && state && !revoked ? <div hidden={!open || !paneActive} className={chatLane ? "min-h-0 flex-1" : inlineStyles.thread}><CircleChatThread key={`${threadScope.current.revision}:${state.membershipJoinedAt ?? "legacy"}`} circleName={circleName} session={session} membershipJoinedAt={state.membershipJoinedAt} initialPage={state.latest} visible={open && paneActive} readingBlocked={readingBlocked} chatLane={chatLane} chatLaneTheme={chatLaneTheme}
-      circleDetailsHref={circleDetailsHref} onOpenCircleDetails={onOpenCircleDetails}
       galleryOpen={galleryOpen} onGalleryOpenChange={setGalleryOpen}
       onRead={(sequence) => { acknowledgedRead.current = Math.max(acknowledgedRead.current, sequence); setState((old) => old && old.latestSequence <= sequence ? { ...old, unreadCount: 0 } : old); }}
       onRevoked={() => { accessLost.current?.(); setRevoked(true); setState(null); setOpen(false); }} /></div> : null}
@@ -315,13 +312,11 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
   </>;
 }
 
-function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, circleDetailsHref, onOpenCircleDetails, galleryOpen, onGalleryOpenChange }: {
+function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, galleryOpen, onGalleryOpenChange }: {
   session: CircleChatSession; visible: boolean; onRead: (sequence: number) => void; onRevoked: () => void;
   membershipJoinedAt?: string;
   initialPage?: CircleChatPage;
   circleName: string; readingBlocked: boolean; chatLane: boolean; chatLaneTheme: "light" | "dark";
-  circleDetailsHref?: string;
-  onOpenCircleDetails?: () => void;
   galleryOpen: boolean;
   onGalleryOpenChange: (open: boolean) => void;
 }) {
@@ -787,7 +782,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     const next = input.files?.[0];
     if (!next) return;
     const selection = ++attachmentSelection.current;
-    if (!next.size || next.size > MAX_CHAT_IMAGE_BYTES) { setError("Choose a file up to 5 MB."); clearFileInputs(); return; }
+    if (next.size > MAX_CHAT_IMAGE_BYTES) { setError("File exceeds the 5 MB limit. Choose a smaller file."); clearFileInputs(); return; }
+    if (!next.size) { setError("This file is empty. Choose a file up to 5 MB."); clearFileInputs(); return; }
     setError(null);
     try {
       const bytes = new Uint8Array(await next.arrayBuffer());
@@ -1053,23 +1049,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           onJump={jump}
           onViewerChange={viewerChanged} onMediaError={handleMediaError} />;
         })}</ol></div>
-      {!loading && !error && !messages.length && !outgoing ? (
-        <div className={`flex flex-col items-center gap-3 text-center ${membershipEvents.length ? "py-4" : "py-8"}`}>
-          {!membershipEvents.length ? (
-            <p className="text-[12px] text-muted-foreground">Start the conversation. Say hello or share a file.</p>
-          ) : null}
-          {!sending && !pending ? (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button type="button" className={quietStyles.action} onClick={() => composerEditor.current?.focus()}>Write a message</button>
-              <button type="button" className={quietStyles.action} onClick={() => fileInput.current?.click()}>Share photo</button>
-              <button type="button" className={quietStyles.action} onClick={() => documentInput.current?.click()}>Share document</button>
-              {chatLane && (circleDetailsHref || onOpenCircleDetails) ? (
-                onOpenCircleDetails ? <button type="button" className={quietStyles.action} onClick={onOpenCircleDetails}>Circle details</button>
-                  : <Link href={circleDetailsHref!} className={quietStyles.action}>Circle details</Link>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+      {!loading && !error && !messages.length && !outgoing && !membershipEvents.length ? (
+        <p className="py-8 text-center text-one-caption text-muted-foreground">Say hello to start</p>
       ) : null}
       <div ref={bottom} className="h-1" />
     </div>
@@ -1115,13 +1096,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}><Plus aria-hidden="true" className="size-5" /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
-          <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => fileInput.current?.click()}>
             <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => videoInput.current?.click()}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => videoInput.current?.click()}>
             <Play className="h-4 w-4" aria-hidden="true" /> Video
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => documentInput.current?.click()}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => documentInput.current?.click()}>
             <FileText className="h-4 w-4" aria-hidden="true" /> Document
           </DropdownMenuItem>
           <p className="px-2 pb-0.5 pt-1 text-[12px] text-muted-foreground">Up to 5 MB</p>

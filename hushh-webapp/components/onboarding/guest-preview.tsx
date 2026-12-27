@@ -7,6 +7,7 @@ import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { AgentOneOnboardingFlow, type Handover } from "./agent-one-intro";
 import { IntroV2Carousel } from "./IntroV2Carousel";
 import { OneWelcomeStory } from "./OneWelcomeStory";
 import introStyles from "./IntroV2Carousel.module.css";
@@ -60,9 +61,12 @@ export function GuestPreview({
   locationTypography?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }) {
-  // Step zero is the existing public welcome screen. Steps one to four are V2.
+  // Step zero is the public welcome screen. Steps one to four are the carousel.
   const [step, setStep] = useState(0);
+  const [handover, setHandover] = useState<Handover | undefined>(undefined);
+  const useAgentOneIntro = Boolean(publicLinks && !referral && !invitation);
   const headingRef = useRef<HTMLDivElement>(null);
+  const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
   const motionEnabled = usePreviewMotionPreference();
 
@@ -74,17 +78,18 @@ export function GuestPreview({
     if (previousStepRef.current === step) return;
     previousStepRef.current = step;
     const heading = step === 0
-      ? headingRef.current
+      ? useAgentOneIntro ? introHeadingRef.current : headingRef.current
       : document.querySelector<HTMLElement>('[data-intro-v2-active-heading="true"]');
     const scrollRoot =
       heading?.closest('[data-app-scroll-root="true"]') ??
       document.scrollingElement;
     if (scrollRoot) scrollRoot.scrollTop = 0;
     heading?.focus({ preventScroll: true });
-  }, [step]);
+  }, [step, useAgentOneIntro]);
 
-  function moveTo(next: number) {
+  function moveTo(next: number, nextHandover?: Handover) {
     if (next < 0 || next > 4) return;
+    setHandover(next === 0 ? undefined : nextHandover);
     setStep(next);
   }
 
@@ -130,7 +135,7 @@ export function GuestPreview({
   return (
     <FullscreenFlowShell
       width="expanded"
-      className={step === 0 ? welcomeStyles.shell : introStyles["intro-shell"]}
+      className={useAgentOneIntro || step === 0 ? welcomeStyles.shell : introStyles["intro-shell"]}
       style={{ maxWidth: "none" }}
       data-testid="guest-preview"
       data-location-type-scale={locationTypography ? "connect" : undefined}
@@ -138,8 +143,18 @@ export function GuestPreview({
       data-preview-step={step + 1}
       data-has-invitation={Boolean(invitation)}
       data-referral={referral ? "" : undefined}
+      data-agent-one-intro-shell={useAgentOneIntro ? "true" : undefined}
     >
-      {step === 0 ? (
+      {useAgentOneIntro ? (
+        <AgentOneOnboardingFlow
+          step={step}
+          handover={handover}
+          headingRef={introHeadingRef}
+          motionEnabled={motionEnabled}
+          onStep={moveTo}
+          onFinish={onStart}
+        />
+      ) : step === 0 ? (
         <div className={welcomeStyles.stage}>
           <OneWelcomeStory
             headingRef={headingRef}

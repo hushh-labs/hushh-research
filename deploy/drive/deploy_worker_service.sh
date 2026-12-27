@@ -65,16 +65,16 @@ record_stage_timing() {
 }
 
 # Creation-only policy: accepted requests retain their sealed search contract.
-DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED="${DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED:-true}"
+DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED="${DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED:-false}"
 case "${DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED}" in
-  true|false) ;;
-  *) echo "Drive semantic request enrollment must be true or false" >&2; exit 1 ;;
+  false) ;;
+  *) echo "Drive semantic request enrollment must stay off" >&2; exit 1 ;;
 esac
 readonly DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED
 source deploy/drive/activity_policy_flags.sh
 DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER_UAT="${DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER_UAT:-gemini}"
 case "${DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER_UAT}" in
-  gemini|azure_openai) ;;
+  gemini) ;;
   *) echo "Invalid Documents semantic provider" >&2; exit 1 ;;
 esac
 readonly DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER_UAT

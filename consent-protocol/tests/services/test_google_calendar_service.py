@@ -1234,6 +1234,35 @@ def test_a_new_guest_list_is_reviewed_as_exact_adds_and_removes() -> None:
     ]
 
 
+def test_a_guest_edit_names_only_what_changes_so_a_newer_guest_stays() -> None:
+    # The owner saw a@ when they opened the meeting; b@ and c@ were added in Google since.
+    service, requests, _ = _reschedule_harness(_event())
+    review = asyncio.run(
+        service.propose(
+            user_id="user-1",
+            action="reschedule",
+            payload={
+                "event_id": "evt-1",
+                "time_zone": "Asia/Kolkata",
+                "add_attendees": ["new@example.com"],
+                "remove_attendees": ["A@example.com"],
+            },
+        )
+    )
+    assert review["plan"]["preserve_time"] is True
+    assert review["plan"]["attendee_change"]["added"] == ["new@example.com"]
+    assert review["plan"]["attendee_change"]["removed"] == ["a@example.com"]
+    asyncio.run(
+        service.execute(
+            user_id="user-1", proposal_id=review["proposal_id"], client_review_contract=1
+        )
+    )
+    patch = next(call for call in requests if call["method"] == "PATCH")
+    emails = {guest["email"] for guest in patch["payload"]["attendees"]}
+    assert {"b@example.com", "c@example.com", "new@example.com"} <= emails
+    assert "a@example.com" not in emails
+
+
 def test_an_attendee_change_that_differs_from_the_review_is_refused() -> None:
     service, requests, stored = _reschedule_harness(_event())
     _reschedule(service, attendees=["a@example.com"])

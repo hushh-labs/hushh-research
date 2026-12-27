@@ -383,6 +383,7 @@ def _policy() -> dict:
     from github_team_authority import project_policy
     # Retained rollout fixtures use explicit historical sample identities; no
     # runtime membership is derived from this test data or committed policy.
+    policy.pop("authorization", None)  # Retained historical rollout fixtures.
     maintainers = ["kushaltrivedi5", "ankitkumarsingh1702", "RGlodAkshat", "imsharukhan", "parthmawai", "DamriaNeelesh", "azfx"]
     policy = project_policy(policy, {
         "allowed-maintainers-to-approve": maintainers,
@@ -390,7 +391,6 @@ def _policy() -> dict:
         "deploy-dev": maintainers, "deploy-uat": maintainers,
         "deploy-production": maintainers[:4],
     })
-    policy.pop("authorization", None)  # Retained historical rollout fixtures.
     return policy
 
 
@@ -1530,7 +1530,8 @@ def test_native_review_patterns_and_owner_bypass_are_exact(module) -> None:
     assert set(grouped[0][2]) == {"/" + path + ("**" if path.endswith("/") else "") for path in policy["main"]["protected_pipeline_paths"][30:38]}
     assert set(grouped[0][5]) == {"/" + path + ("**" if path.endswith("/") else "") for path in policy["main"]["protected_pipeline_paths"][53:54]}
     assert set(grouped[0][6]) == {"/" + path + ("**" if path.endswith("/") else "") for path in policy["main"]["protected_pipeline_paths"][54:55]}
-    assert "/config/release-version.json" in set(grouped[0][7])
+    assert grouped[0][7] == ["/config/release-version.json"]
+    assert {"/.agents/**", "/hushh-webapp/AGENTS.md", "/llms.txt"} <= set(grouped[0][8])
     assert "config/release-version.json" not in policy["main"]["protected_pipeline_paths"][:55]
     assert desired_rules[half]["conditions"]["ref_name"]["include"] == ["refs/heads/integration/pr-train", "refs/heads/uat-isolated"]
     assert desired["conditions"]["ref_name"]["include"] == ["refs/heads/main", "refs/heads/dev", "refs/heads/uat"]
@@ -1542,7 +1543,8 @@ def test_native_review_patterns_and_owner_bypass_are_exact(module) -> None:
     assert rule["required_approving_review_count"] == 0 and rule["require_code_owner_review"] is False
     reviewer = rule["required_reviewers"][0]
     assert reviewer["minimum_approvals"] == 1 and reviewer["reviewer"] == {"id": 42, "type": "Team"}
-    positive = [".github/workflows/check.yml", ".github/workflows/nested/check.yml", "scripts/ci/guard.py", "scripts/ci/nested/guard.py", "AGENTS.md", ".agents/config.toml", ".agents/config.json", ".agents/skills/any-new-skill/SKILL.md", "config/release-version.json"]
+    positive = ["hushh-webapp/AGENTS.md", "llms.txt", ".agents/evals/new/check.json",
+                ".agents/imports/new/source.md", ".agents/environment.json", ".github/workflows/check.yml", ".github/workflows/nested/check.yml", "scripts/ci/guard.py", "scripts/ci/nested/guard.py", "AGENTS.md", ".agents/config.toml", ".agents/config.json", ".agents/skills/any-new-skill/SKILL.md", "config/release-version.json"]
     negative = [".GITHUB/workflows/check.yml", "scripts/CI/guard.py", "unrelated/scripts/ci/guard.py", "agents.md", "hushh-webapp/app/page.tsx"]
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     with tempfile.TemporaryDirectory(prefix="native-review-patterns-") as scratch:

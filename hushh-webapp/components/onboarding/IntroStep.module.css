@@ -17,6 +17,13 @@
 }
 
 .shell[data-preview-step="1"] { padding: 0; }
+.shell[data-agent-one-intro-shell="true"] {
+  padding: 0;
+  color-scheme: only light;
+  background: #fdf9fa;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
 .stage { width: 100%; min-height: 100%; flex: 1; }
 .composition {
   display: grid;

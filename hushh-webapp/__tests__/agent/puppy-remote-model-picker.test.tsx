@@ -295,4 +295,34 @@ describe("Puppy remote model picker", () => {
     expect(screen.getByRole("button", { name: /^Choose Puppy model/ })).toBeEnabled();
     expect(screen.getByText("memory grant row")).toBeInTheDocument();
   });
+
+  const localModels = (count: number) => api.getPuppyDirectModels.mockResolvedValue({
+    status: "available", defaultModel: "local/model-1", catalogVersion: "catalog-1",
+    models: Array.from({ length: count }, (_, index) => ({ id: `local/model-${index + 1}` })),
+  });
+  const openLocal = async () => {
+    render(<PuppyRemoteModelPicker {...owner} chatModel={null} busy={false} hasTurns={false} onChatModel={vi.fn()} onGlobalModel={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("puppy-header-chip"));
+    await screen.findByRole("button", { name: /local\/model-2/ });
+  };
+
+  it("lists four local models without a search", async () => {
+    localModels(4);
+    await openLocal();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("searches five local models and opens the choice for the match", async () => {
+    localModels(5);
+    await openLocal();
+    const search = screen.getByRole("searchbox", { name: "Search models" });
+    fireEvent.change(search, { target: { value: "none" } });
+    expect(screen.getByText("No matches found")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "MODEL-4" } });
+    expect(screen.queryByRole("button", { name: /local\/model-2/ })).toBeNull();
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(screen.getByRole("button", { name: /local\/model-4/ })).toHaveFocus();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByText("Use local/model-4?")).toBeInTheDocument();
+  });
 });

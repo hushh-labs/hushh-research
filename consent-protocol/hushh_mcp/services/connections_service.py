@@ -391,6 +391,24 @@ class ConnectionsService:
         )
 
     # ---- DB seam ----
+    def admit_request(self, owner: str, *, chat: str = "", write: bool = False) -> None:
+        from time import monotonic
+
+        from hushh_mcp.services.connection_budget import admit, deadline
+
+        self._deadline = deadline.get() or monotonic() + 7
+        self._remaining()
+        admit(get_db(), owner, chat, "write" if write else "read")
+        self._remaining()
+
+    def _remaining(self) -> int:
+        from time import monotonic
+
+        remaining = int((self._deadline - monotonic()) * 1000)
+        if remaining <= 0:
+            raise ConnectionsError("CONNECTION_TIMEOUT", "Please try again.", status_code=504)
+        return remaining
+
     def _execute_one(self, sql: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         active_connection = getattr(self, "_transaction_connection", None)
         if active_connection is not None:
@@ -521,9 +539,15 @@ class ConnectionsService:
             yield
             return
         with engine.begin() as connection:
+            bounded = hasattr(self, "_deadline")
+            if bounded:
+                connection.execute(text(f"SET LOCAL statement_timeout = {self._remaining()}"))
+                connection.execute(text("SET LOCAL lock_timeout = 1500"))
             self._transaction_connection = connection
             try:
                 yield
+                if bounded:
+                    self._remaining()
             finally:
                 self._transaction_connection = None
 
@@ -1109,6 +1133,10 @@ class ConnectionsService:
             """,
             {"request_id": request_id},
         )
+        return self._scope_items(rows)
+
+    @staticmethod
+    def _scope_items(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [
             {
                 "id": str(row.get("id") or ""),
@@ -1358,7 +1386,118 @@ class ConnectionsService:
             "scopes": self._proposal_items(request_id) if request_id else [],
         }
 
+    def pending_from_ref(self, owner: str, person_ref: str, chat: str) -> dict[str, Any]:
+        """Bind an existing request to the participant and the time this card was issued."""
+        from hushh_mcp.services.connect_person_ref import (
+            ConnectRefError,
+            chat_digest,
+            open_connect_person,
+        )
+
+        try:
+            person = open_connect_person(person_ref, owner=owner, chat=chat_digest(chat))
+        except ConnectRefError:
+            raise ConnectionsError(
+                "CONNECTION_CARD_EXPIRED", "Ask again.", status_code=410
+            ) from None
+        incoming = person.relationship == "pending_incoming"
+        if not incoming and person.relationship != "pending_outgoing":
+            raise ConnectionsError("CONNECTION_NOT_PENDING", "No pending request.", status_code=409)
+        row = self._execute_one(
+            """
+            SELECT id, EXISTS (
+                SELECT 1 FROM connection_scope_proposals p
+                WHERE p.connection_request_id = cr.id AND p.status = 'pending'
+            ) AS scopes
+            FROM connection_requests cr
+            WHERE cr.requester_user_id = :sender AND cr.addressee_user_id = :receiver
+              AND cr.status = 'pending' AND cr.created_at <= to_timestamp(:issued / 1000.0)
+            LIMIT 1
+            """,
+            {
+                "sender": person.target if incoming else owner,
+                "receiver": owner if incoming else person.target,
+                "issued": person.issued_at_ms,
+            },
+        )
+        if not row:
+            raise ConnectionsError("CONNECTION_CHANGED", "This request changed.", status_code=409)
+        return {"id": str(row["id"]), "incoming": incoming, "scopes": bool(row["scopes"])}
+
     # ---- Writes ----
+    def request_from_ref(
+        self, requester_user_id: str, *, person_ref: str, conversation_id: str
+    ) -> dict[str, Any]:
+        """Send the request behind a chat profile card, checking everything again.
+
+        The reference only names a person. Whether they can still be found, the relationship
+        and earlier requests are read now, the last two under the same lock as the send.
+        """
+        from hushh_mcp.services.connect_person_ref import (
+            ConnectRefError,
+            chat_digest,
+            open_connect_person,
+        )
+
+        try:
+            person = open_connect_person(
+                person_ref, owner=requester_user_id, chat=chat_digest(conversation_id)
+            )
+        except ConnectRefError:
+            raise ConnectionsError(
+                "CONNECTION_CARD_EXPIRED",
+                "This card has expired. Ask One to find them again.",
+                status_code=410,
+            ) from None
+        if person.relationship != "none":
+            raise ConnectionsError("CONNECTION_CHANGED", "This request changed.", status_code=409)
+        self._assert_directory_visible(requester_user_id, person.target)
+        return self.create_request(
+            requester_user_id,
+            addressee_user_id=person.target,
+            card_issued_at_ms=person.issued_at_ms,
+        )
+
+    def _assert_card_unused(
+        self,
+        requester_user_id: str,
+        target: str,
+        *,
+        issued_at_ms: int,
+        pending: dict[str, Any] | None,
+    ) -> None:
+        """Refuse a card tap that would answer their request, or send a second one.
+
+        Runs inside ``create_request``'s transaction, after its lock and its wait for a
+        request someone is answering, so two taps can't both pass. A second tap still
+        returns the request already waiting.
+        """
+        if pending:
+            if str(pending.get("requester_user_id") or "") != requester_user_id:
+                raise ConnectionsError(
+                    "CONNECTION_REQUEST_INCOMING",
+                    "They already sent you a request. You can accept it in Connect.",
+                    status_code=409,
+                )
+            return
+        used = self._execute_one(
+            """
+            SELECT id
+            FROM connection_requests
+            WHERE requester_user_id = :a
+              AND addressee_user_id = :b
+              AND created_at >= to_timestamp(CAST(:card_issued_at_ms AS DOUBLE PRECISION) / 1000)
+            LIMIT 1
+            """,
+            {"a": requester_user_id, "b": target, "card_issued_at_ms": issued_at_ms},
+        )
+        if used:
+            raise ConnectionsError(
+                "CONNECTION_CARD_USED",
+                "This card was already used. Ask One to find them again.",
+                status_code=409,
+            )
+
     def create_request(
         self,
         requester_user_id: str,
@@ -1368,6 +1507,7 @@ class ConnectionsService:
         message: str | None = None,
         requested_scope_handles: list[str] | None = None,
         offered_scope_handles: list[str] | None = None,
+        card_issued_at_ms: int | None = None,
     ) -> dict[str, Any]:
         requester_user_id = (requester_user_id or "").strip()
         if not requester_user_id:
@@ -1450,6 +1590,13 @@ class ConnectionsService:
                 """,
                 {"a": requester_user_id, "b": target},
             )
+            if card_issued_at_ms is not None:
+                self._assert_card_unused(
+                    requester_user_id,
+                    target,
+                    issued_at_ms=card_issued_at_ms,
+                    pending=existing,
+                )
             if existing:
                 # A pending request is idempotent only when it represents the
                 # same bilateral scope envelope. Returning an older request
@@ -3104,6 +3251,9 @@ class ConnectionsService:
                 raise ConnectionsError(
                     "CONNECTION_NOT_REQUESTER", "Only the requester can cancel.", status_code=403
                 )
+            receipt = {"status": "cancelled", "requestId": str(req["id"])}
+            if req["status"] == "cancelled":
+                return receipt
             cancelled_row = self._execute_one(
                 """
                 UPDATE connection_requests
@@ -3113,30 +3263,32 @@ class ConnectionsService:
                 """,
                 {"id": req.get("id")},
             )
+            if not cancelled_row:
+                raise ConnectionsError(
+                    "CONNECTION_REQUEST_RESOLVED", "This request already changed.", status_code=409
+                )
             self._resolve_pending_scope_proposals(
                 str(req.get("id") or ""),
                 status="declined",
                 actor_user_id=user_id,
                 reason="connection_cancelled",
             )
-            if cancelled_row:
-                requester = str(req.get("requester_user_id") or "")
-                addressee = str(req.get("addressee_user_id") or "")
-                for owner, counterpart in ((requester, addressee), (addressee, requester)):
-                    self._record_connection_feed_transition(
-                        owner_user_id=owner,
-                        counterpart_user_id=counterpart,
-                        actor_user_id=requester,
-                        event_type="connection_withdrawn",
-                        source_row_id=str(req["id"]),
-                    )
-        if cancelled_row:
-            self._notify_request_cancelled(
-                str(req.get("addressee_user_id") or ""),
-                user_id,
-                connection_request_id=str(req.get("id") or ""),
-            )
-        return {"status": "cancelled", "requestId": req.get("id")}
+            requester = str(req.get("requester_user_id") or "")
+            addressee = str(req.get("addressee_user_id") or "")
+            for owner, counterpart in ((requester, addressee), (addressee, requester)):
+                self._record_connection_feed_transition(
+                    owner_user_id=owner,
+                    counterpart_user_id=counterpart,
+                    actor_user_id=requester,
+                    event_type="connection_withdrawn",
+                    source_row_id=str(req["id"]),
+                )
+        self._notify_request_cancelled(
+            str(req.get("addressee_user_id") or ""),
+            user_id,
+            connection_request_id=str(req.get("id") or ""),
+        )
+        return receipt
 
     # ---- Reads ----
     def list_requests(
@@ -3145,13 +3297,14 @@ class ConnectionsService:
         *,
         direction: str,
         include_resolved: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         """List one participant's requests without exposing capability values.
 
-        The default remains the existing pending-inbox behavior. The consent
-        review surface can opt into the bounded lifecycle history so it can
-        render an explicit proposal as pending, active, or previous without
-        falling back to advisor/investor relationship metadata.
+        Consent Center needs the full history, including pending requests
+        older than any resolved page. PostgreSQL LIMIT NULL keeps that read
+        complete. Chat and paged routes pass an explicit bound.
         """
         user_id = (user_id or "").strip()
         if direction == "incoming":
@@ -3187,10 +3340,29 @@ class ConnectionsService:
             FROM connection_requests cr
             LEFT JOIN actor_identity_cache a ON a.user_id = {counterpart_col}
             WHERE {where} {status_clause}
-            ORDER BY cr.created_at DESC
+            ORDER BY cr.created_at DESC, cr.id DESC
+            LIMIT :limit OFFSET :offset
             """,  # nosec B608
-            {"user_id": user_id},
+            {
+                "user_id": user_id,
+                "limit": None if limit is None else max(1, min(201, limit)),
+                "offset": max(0, offset),
+            },
         )
+        scopes: dict[str, list[dict[str, Any]]] = {}
+        if rows:
+            proposals = self._execute_many(
+                """
+                SELECT connection_request_id, id, scope_handle, capability_key, direction,
+                       status, created_at, expires_at, resolved_at
+                FROM connection_scope_proposals
+                WHERE connection_request_id = ANY(CAST(:ids AS uuid[]))
+                ORDER BY connection_request_id, direction, created_at, id
+                """,
+                {"ids": [str(row["id"]) for row in rows]},
+            )
+            for proposal in proposals:
+                scopes.setdefault(str(proposal["connection_request_id"]), []).append(proposal)
         return [
             {
                 "id": str(r.get("id") or ""),
@@ -3202,7 +3374,7 @@ class ConnectionsService:
                 "counterpartUserId": str(r.get("counterpart_user_id") or ""),
                 "counterpartDisplayName": r.get("counterpart_display_name"),
                 "counterpartPhotoUrl": r.get("counterpart_photo_url"),
-                "scopes": self._proposal_items(str(r.get("id") or "")),
+                "scopes": self._scope_items(scopes.get(str(r["id"]), [])),
             }
             for r in rows
         ]
@@ -3343,6 +3515,7 @@ class ConnectionsService:
         name_only: bool = False,
         typed_search: bool = False,
         exclude_connected: bool = False,
+        require_unique_identity: bool = False,
         rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search visible people; name resolvers opt out of contact-only matches."""
@@ -3386,7 +3559,8 @@ class ConnectionsService:
                 rotation_seed=rotation_seed,
             )
             people = directory_page.get("items") or []
-            has_more = bool(directory_page.get("hasMore"))
+            more = directory_page.get("hasMore")
+            has_more = more is not False if require_unique_identity else bool(more)
             if audience_applied:
                 audience_pending = False
             if exclude_applied:
@@ -3544,6 +3718,11 @@ class ConnectionsService:
             people = self._filter_people_by_audience(people, audience)
         if exclude_pending and excluded_connected_set:
             people = [p for p in people if str(p.get("userId") or "") not in excluded_connected_set]
+
+        # A display group can span multiple accounts. Only a complete, single
+        # candidate page can identify a recipient for a fresh chat review.
+        if require_unique_identity and (page != 1 or has_more or len(people) != 1):
+            return {"items": [], "page": page, "hasMore": has_more, "audience": audience}
 
         # Annotate only the returned page. Reading the caller's entire pending
         # and connected graph here made a 20-row directory page scale with all

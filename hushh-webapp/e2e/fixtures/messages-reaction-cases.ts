@@ -53,6 +53,8 @@ export function registerMessagesReactionCases({ mount, fixture, holdMessage }: {
           await expect(picker).toBeVisible();
           await expect(picker.getByRole("tab", { name: "Animals and nature", exact: true })).toBeVisible();
           const box = (await picker.boundingBox())!;
+          expect(box.width, "compact reaction picker width").toBeLessThanOrEqual(352);
+          expect(box.height, "compact reaction picker height").toBeLessThanOrEqual(352);
           expect(box.x).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width).toBeLessThanOrEqual(width);
           expect(box.y).toBeGreaterThanOrEqual(0);

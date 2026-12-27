@@ -1,4 +1,5 @@
-import { StrictMode } from "react";
+import { Capacitor } from "@capacitor/core";
+import { StrictMode, type ReactElement } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,7 +32,7 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/components/onboarding/AuthStep", () => ({
-  AuthStep: ({ redirectPath }: { redirectPath: string }) => (
+  AuthStep: ({ redirectPath, browserHandoff }: { redirectPath: string; browserHandoff?: ReactElement }) => browserHandoff ?? (
     <div data-testid="redirect-path">{redirectPath || "organic"}</div>
   ),
 }));
@@ -42,6 +43,7 @@ vi.mock("@/components/app-ui/native-route-marker", () => ({
 
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: vi.fn() }));
 
+import { clearPendingAttribution, readPendingAttribution } from "@/lib/referral/pending-attribution";
 import LoginPage from "@/app/login/page";
 
 describe("login terminal-session notice", () => {
@@ -56,6 +58,38 @@ describe("login terminal-session notice", () => {
     mocks.toastSuccess.mockReset();
     mocks.search = "";
     mocks.optionalAuth = null;
+  });
+
+  it("offers a clean handoff on mobile web but never intercepts Capacitor", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone) Mobile Instagram 332");
+    const native = vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    mocks.search = "redirect=%2Fone%2Ffiles&code=private&state=transient";
+    const view = render(<LoginPage />);
+    expect(screen.getByTestId("redirect-path")).toHaveTextContent("/one/files");
+    expect(screen.queryByRole("link", { name: "Open in Safari" })).toBeNull();
+
+    native.mockReturnValue(false);
+    view.rerender(<LoginPage />);
+    const link = window.location.origin + "/login?redirect=%2Fone%2Ffiles";
+    expect(screen.getByRole("link", { name: "Open in Safari" })).toHaveAttribute("href", "x-safari-" + link);
+    // Embedded browsers may have no clipboard permission.
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(await screen.findByRole("textbox")).toHaveValue(link);
+  });
+
+  it("restores the pending referral in a fresh browser and removes only its fragment", () => {
+    const id = "896515a9-4daf-4355-87c7-b3c1a4d15689";
+    mocks.search = "redirect=%2Fone";
+    const path = "/login?" + mocks.search;
+    window.history.pushState(null, "", path + "#referral=" + id);
+    try {
+      render(<LoginPage />);
+      expect(readPendingAttribution()).toBe(id);
+      expect(mocks.historyReplace).toHaveBeenCalledExactlyOnceWith(window.history.state, "", path);
+    } finally {
+      clearPendingAttribution();
+      window.history.pushState(null, "", "/");
+    }
   });
 
   it("shows account-not-found once and consumes only its query parameter", async () => {

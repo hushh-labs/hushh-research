@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 
 from db.migration_authority import _replay_sql, build_manifest_entries
 from hushh_mcp.services import one_referral_activity_service as activity
@@ -26,6 +27,7 @@ from hushh_mcp.services import one_referral_program_settings_service as settings
 from hushh_mcp.services import one_referral_rewards_service as rewards
 from hushh_mcp.services import one_referral_scoring_service as scoring
 from hushh_mcp.services import one_referral_service as referrals
+from hushh_mcp.services.account_service import AccountService
 
 pytestmark = pytest.mark.db
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,9 +81,19 @@ def db(monkeypatch):
                 358,
                 480,
                 481,
+                500,
+                501,
             ):
+                if number == 500:
+                    # Migration 201 owns the real installer; this suite does not test it.
+                    conn.exec_driver_sql(
+                        "CREATE FUNCTION install_account_deletion_write_guards()"
+                        " RETURNS void LANGUAGE sql AS 'SELECT'"
+                    )
                 path = next((ROOT / "db/migrations").glob(f"{number:03d}_*.sql"))
                 conn.connection.cursor().execute(path.read_text(encoding="utf-8"))
+                if number == 500:
+                    conn.exec_driver_sql("DROP FUNCTION install_account_deletion_write_guards()")
 
         @contextmanager
         def connection():
@@ -784,6 +796,131 @@ def test_account_deletion_rebuilds_surviving_parent_chains(db):
         network.get_network_circle("carol")["circle_id"]
         != network.get_network_circle("alice")["circle_id"]
     )
+
+
+def _campaign_rows(db):
+    with db.connect() as conn:
+        return {
+            row.user_id: (row.utm_source, row.referral_attribution_id)
+            for row in conn.execute(
+                text(
+                    "SELECT user_id,utm_source,referral_attribution_id"
+                    " FROM one_signup_campaign_attributions"
+                )
+            )
+        }
+
+
+def _erase_account(db, monkeypatch, uid):
+    """Run the referral part of account deletion, then remove the account itself."""
+    service = AccountService()
+    # The production lookup is pinned to the public schema; this suite owns its own.
+    monkeypatch.setattr(
+        service,
+        "_table_exists",
+        lambda conn, table: bool(
+            conn.execute(text("SELECT to_regclass(:name)"), {"name": table}).scalar()
+        ),
+    )
+    with db.begin() as conn:
+        service._delete_one_referral_graph(conn, params={"user_id": uid}, results={})
+        conn.execute(text("DELETE FROM actor_profiles WHERE user_id=:uid"), {"uid": uid})
+
+
+def test_referral_only_signup_keeps_the_referral_and_saves_no_campaign_row(db):
+    _actor(db, "alice")
+    attribution_id = _invite(db, "alice", "bob")
+
+    result = referrals.bind_campaign_attribution(
+        "bob", referral_attribution_id=attribution_id, landing_route="/r/alice"
+    )
+
+    assert result == {"status": "empty"}
+    assert _campaign_rows(db) == {}
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                text(
+                    "SELECT referrer_user_id FROM one_referral_relationships"
+                    " WHERE referred_user_id='bob'"
+                )
+            ).scalar_one()
+            == "alice"
+        )
+
+
+@pytest.mark.parametrize("signal", [{"utm_source": "instagram"}, {"referrer_host": "example.com"}])
+def test_campaign_row_survives_referrer_deletion_without_the_referral_link(db, monkeypatch, signal):
+    _actor(db, "alice")
+    attribution_id = _invite(db, "alice", "bob")
+    assert referrals.bind_campaign_attribution(
+        "bob", referral_attribution_id=attribution_id, **signal
+    ) == {"status": "bound"}
+    assert str(_campaign_rows(db)["bob"][1]) == attribution_id
+
+    _erase_account(db, monkeypatch, "alice")
+
+    assert _campaign_rows(db) == {"bob": (signal.get("utm_source"), None)}
+
+
+def test_referred_account_deletion_removes_its_campaign_row(db, monkeypatch):
+    _actor(db, "alice")
+    attribution_id = _invite(db, "alice", "bob")
+    referrals.bind_campaign_attribution(
+        "bob", utm_source="instagram", referral_attribution_id=attribution_id
+    )
+
+    _erase_account(db, monkeypatch, "bob")
+
+    assert _campaign_rows(db) == {}
+
+
+@pytest.mark.parametrize("leaving", ["alice", "bob"])
+def test_referral_only_rows_block_deletion_until_the_forward_migration(db, monkeypatch, leaving):
+    """Migration 500 let a referral be the only signal, so clearing it broke deletion."""
+    migrations = ROOT / "db/migrations"
+    forward = "501_one_signup_campaign_attributions_erasure_safe.sql"
+
+    def apply(path):
+        with db.begin() as conn:
+            conn.connection.cursor().execute(path.read_text(encoding="utf-8"))
+
+    apply(migrations / "rollback" / forward.replace(".sql", ".rollback.sql"))
+    _actor(db, "alice")
+    attribution_id = _invite(db, "alice", "bob")
+    _actor(db, "carol")
+    with db.begin() as conn:
+        conn.execute(
+            text("""
+            INSERT INTO one_signup_campaign_attributions(user_id,utm_source,referral_attribution_id)
+            VALUES('bob',NULL,CAST(:aid AS UUID)),('carol','instagram',NULL)
+        """),
+            {"aid": attribution_id},
+        )
+    with pytest.raises(IntegrityError, match="one_signup_campaign_attributions_has_signal"):
+        _erase_account(db, monkeypatch, leaving)
+
+    for _ in range(2):  # Dev replays applied migrations, so a second run must be harmless.
+        apply(migrations / forward)
+
+    assert _campaign_rows(db) == {"carol": ("instagram", None)}
+    with pytest.raises(IntegrityError, match="one_signup_campaign_attributions_has_signal"):
+        with db.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO one_signup_campaign_attributions(user_id,referral_attribution_id)"
+                    " VALUES('bob',CAST(:aid AS UUID))"
+                ),
+                {"aid": attribution_id},
+            )
+    _erase_account(db, monkeypatch, leaving)
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                text("SELECT COUNT(*) FROM actor_profiles WHERE user_id=:uid"), {"uid": leaving}
+            ).scalar_one()
+            == 0
+        )
 
 
 def test_unready_users_cannot_starve_usage_reconciliation(db):

@@ -11,7 +11,7 @@ its provider id: a caller can only act on an invitation a list read already show
 event is found again by re-reading its window and matching the digest. An invitation carries its
 title, times, the organizer's address and name, the organizer's own words (description, up to 4,000
 characters), the place, the owner's reply and the titles and times of the owner's meetings that
-overlap it. It carries no guest list, no guest address and no provider identifier.
+overlap it. It carries guest display names and reply states, never guest addresses or provider IDs.
 
 The day-view door reads one local day for proposing a new time: the owner's own busy time across every
 connected account, and the busy time of the other people on the invitation (chosen from the invitation
@@ -26,9 +26,10 @@ own answer (and its one-line reason as the response comment); it sends no email 
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
     _ACCOUNT,
@@ -50,6 +52,21 @@ from api.routes.one.pod_calendar_schedule import (
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.calendar_invitation_review import series_review
+from hushh_mcp.services.calendar_read_runtime import (
+    lookup_event_digest,
+    remember_event_digest,
+)
+from hushh_mcp.services.calendar_rsvp_batch import (
+    InvitationBatch,
+    InvitationList,
+    InvitationWindow,
+    ReviewRefused,
+    _instant,
+    execute,
+    restore_receipts,
+)
+from hushh_mcp.services.calendar_schedule_service import whole_local_day
 from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
@@ -61,38 +78,40 @@ router = APIRouter(
 )
 
 _MAX_BODY = 4096
-_MAX_WINDOW = timedelta(days=93)
+# A person answering meetings, not a loop: enough for a full day of replies.
+_ACTION_LIMIT = "30/minute"
+_READ_LIMIT = "120/minute"
 _DEFAULT_WINDOW = timedelta(days=60)
 _MAX_CONFLICTS = 20
 
 
-def _instant(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("offset required")
-    return parsed
+async def run_invitation_batch(batch: InvitationBatch, **door: Any) -> dict[str, Any]:
+    from hushh_mcp.services.pod_memory_service import _resolve_log
 
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule(batch.account_id)
+    try:
+        async with asyncio.timeout(42):
+            held = await read_login(calendar.connections.require_current)
 
-class InvitationWindow(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+            async def current():
+                if (
+                    await _admit_act(door) != owner
+                    or (await read_login(calendar.connections.require_current)).account_subject
+                    != held.account_subject
+                ):
+                    raise _refuse(403, "POD_OWNER_CHANGED")
 
-    account_id: str = Field(default="default", pattern=_ACCOUNT)
-    time_zone: str = Field(min_length=1, max_length=128)
-    start_at: str | None = Field(default=None, max_length=64)
-    end_at: str | None = Field(default=None, max_length=64)
-
-    @model_validator(mode="after")
-    def bounded(self) -> InvitationWindow:
-        try:
-            ZoneInfo(self.time_zone)
-        except (ValueError, KeyError, OSError):
-            raise ValueError("Choose a valid time zone") from None
-        if (self.start_at is None) != (self.end_at is None):
-            raise ValueError("Give both ends of the window or neither")
-        if self.start_at and self.end_at:
-            if not timedelta(0) < _instant(self.end_at) - _instant(self.start_at) <= _MAX_WINDOW:
-                raise ValueError("Invitation window must be up to 93 days")
-        return self
+            log = await asyncio.to_thread(_resolve_log)
+            result = await execute(log, owner, batch, schedule, current)
+            await current()
+            return {"results": result["results"]}
+    except HTTPException:
+        raise
+    except ReviewRefused as exc:
+        raise _refuse(exc.status, "CALENDAR_REVIEW_UNAVAILABLE") from None
+    except Exception:
+        raise _refuse(503, "CALENDAR_RESPONSE_UNCONFIRMED") from None
 
 
 class InvitationRef(InvitationWindow):
@@ -124,6 +143,27 @@ class InvitationReply(InvitationRef):
     reason: str = Field(default="", max_length=500)
     accept_conflicts: StrictBool = False
     expected_account_email: str | None = Field(default=None, max_length=512)
+
+
+class MeetingReply(BaseModel):
+    """The owner's answer on a meeting opened from the Schedule. It can be changed at any time."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
+    time_zone: str = Field(min_length=1, max_length=128)
+    event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    response_status: Literal["accepted", "declined", "tentative"]
+
+    @model_validator(mode="after")
+    def real_day(self) -> MeetingReply:
+        try:
+            ZoneInfo(self.time_zone)
+        except (ValueError, KeyError, OSError):
+            raise ValueError("Choose a valid time zone") from None
+        datetime.fromisoformat(self.date)  # 2026-02-30 is a ValueError, not a day to read.
+        return self
 
 
 class _OfferedTime(BaseModel):
@@ -173,24 +213,50 @@ def _bounds(window: InvitationWindow) -> tuple[str, str]:
 
 
 def _invitation(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_invitation_review import display, people, person_name
+
     shaped = _event(item, owner, account)
+    shaped["title"] = display(item.get("title")) or "Invitation"
+    guests = people(item)
+    shaped["attendees"] = guests[:250]
+    shaped["attendee_count"] = len(guests)
+    shaped["attendees_omitted"] = len(guests) > 250 or bool(item.get("attendees_omitted"))
+    for field in (
+        "next_time",
+        "review_ref",
+        "review_revision",
+        "series_available",
+        "instance_count",
+        "recurrence_summary",
+        "conflict_summary",
+        "daily_block",
+    ):
+        if field in item:
+            shaped[field] = item[field]
     raw_organizer = item.get("organizer")
     organizer: dict[str, Any] = raw_organizer if isinstance(raw_organizer, dict) else {}
     person = _person({**organizer, "response_status": None})
     shaped["organizer"] = (
         {key: person[key] for key in ("email", "display_name") if key in person} if person else None
     )
+    if organizer:
+        shaped["organizer"] = {
+            **(shaped["organizer"] or {}),
+            "display_name": person_name(organizer),
+        }
     status = item.get("response_status")
     shaped["response_status"] = status if status in _RESPONSES else "needsAction"
     shaped["can_respond"] = item.get("can_respond") is True
     description, location = item.get("description"), item.get("location")
-    shaped["description"] = description[:4000] if isinstance(description, str) else None
-    shaped["location"] = location[:500] if isinstance(location, str) else None
+    shaped["description"] = (
+        display(description, 4000, markup=True) if isinstance(description, str) else None
+    )
+    shaped["location"] = display(location, 500) if isinstance(location, str) else None
     name = item.get("conference_name")
     shaped["conference_name"] = name[:120] if isinstance(name, str) else None
     shaped["conflicts"] = [
         {
-            "title": str(conflict.get("title") or "Busy")[:200],
+            "title": display(conflict.get("title")) or "Busy",
             "start": conflict.get("start"),
             "end": conflict.get("end"),
         }
@@ -229,6 +295,45 @@ def _provider_ids(
     return str(item["calendar_id"]), str(item["id"])
 
 
+def _remember_snapshot_digests(
+    snapshot: dict[str, Any], *, owner: str, account_id: str, subject: str
+) -> None:
+    for item in snapshot.get("events") or []:
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and isinstance(item.get("calendar_id"), str)
+        ):
+            digest = _key(owner, subject, f"{item['calendar_id']}:{item['id']}")
+            remember_event_digest(
+                user_id=owner,
+                account_id=account_id,
+                subject=subject,
+                digest=digest,
+                calendar_id=item["calendar_id"],
+                event_id=item["id"],
+            )
+
+
+async def _resolve_provider_ids(
+    schedule: Any,
+    *,
+    owner: str,
+    account_id: str,
+    subject: str,
+    window: InvitationWindow,
+    digest: str,
+) -> tuple[str, str]:
+    cached = lookup_event_digest(
+        user_id=owner, account_id=account_id, subject=subject, digest=digest
+    )
+    if cached is not None:
+        return (str(cached[0]), str(cached[1]))
+    snapshot = await _snapshot(schedule, owner, window)
+    _remember_snapshot_digests(snapshot, owner=owner, account_id=account_id, subject=subject)
+    return _provider_ids(snapshot, owner, subject, digest)
+
+
 async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
     calendar, schedule = _schedule(window.account_id)
@@ -237,12 +342,28 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
         snapshot = await _snapshot(schedule, owner, window)
         await _admit(door)
         await read_login(calendar.connections.require_current)
+        _remember_snapshot_digests(
+            snapshot, owner=owner, account_id=window.account_id, subject=held.account_subject
+        )
         events = snapshot.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
+        receipts, review = [], None
+        if isinstance(window, InvitationList) and window.review_card and window.review_chat:
+            from hushh_mcp.services.pod_memory_service import _resolve_log
+
+            log = await asyncio.to_thread(_resolve_log)
+            if log is not None:
+                receipts = await restore_receipts(log, owner, window, events)
+            await _admit(door)
+        else:
+            review = await series_review(schedule, owner, window.account_id, snapshot)
         shaped = [_invitation(item, owner, held.account_subject) for item in events]
         return {
             "events": shaped,
+            "receipts": receipts,
+            "review": review,
+            "complete": snapshot.get("complete", True),
             "account_email": snapshot.get("account_email"),
             "pending_count": sum(item["response_status"] == "needsAction" for item in shaped),
             "time_zone": window.time_zone,
@@ -360,8 +481,14 @@ async def run_invitation_decision(ref: InvitationDecision, **door: Any) -> dict[
     calendar, schedule = _schedule(ref.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, ref)
-        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, ref.id)
+        calendar_id, event_id = await _resolve_provider_ids(
+            schedule,
+            owner=owner,
+            account_id=ref.account_id,
+            subject=held.account_subject,
+            window=ref,
+            digest=ref.id,
+        )
         decided = await schedule.invitation_decision(
             user_id=owner,
             event_id=event_id,
@@ -450,8 +577,14 @@ async def run_invitation_day_view(ref: InvitationDayView, **door: Any) -> dict[s
     calendar, schedule = _schedule(ref.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, ref)
-        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, ref.id)
+        calendar_id, event_id = await _resolve_provider_ids(
+            schedule,
+            owner=owner,
+            account_id=ref.account_id,
+            subject=held.account_subject,
+            window=ref,
+            digest=ref.id,
+        )
         viewed = await schedule.invitation_day_view(
             user_id=owner,
             event_id=event_id,
@@ -494,8 +627,14 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
     calendar, schedule = _schedule(reply.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, reply)
-        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, reply.id)
+        calendar_id, event_id = await _resolve_provider_ids(
+            schedule,
+            owner=owner,
+            account_id=reply.account_id,
+            subject=held.account_subject,
+            window=reply,
+            digest=reply.id,
+        )
         result = await schedule.respond_direct(
             user_id=owner,
             event_id=event_id,
@@ -520,19 +659,79 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
         raise _failure(exc) from None
 
 
+async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
+    """Set the owner's answer on one meeting of their day. Calendar only; no email is sent."""
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule(reply.account_id)
+    try:
+        held = await read_login(calendar.connections.require_current)
+        known = {
+            "user_id": owner,
+            "account_id": reply.account_id,
+            "subject": held.account_subject,
+            "digest": reply.event_ref,
+        }
+        # The Schedule read that showed this meeting already named it; read the day only if not.
+        ids = lookup_event_digest(**known)
+        if ids is None:
+            # A declined meeting stays answerable, so the day is read with hidden invitations.
+            day = await schedule.today(
+                user_id=owner,
+                date=reply.date,
+                time_zone=reply.time_zone,
+                include_hidden_invitations=True,
+            )
+            _remember_snapshot_digests(
+                day, owner=owner, account_id=reply.account_id, subject=held.account_subject
+            )
+            ids = lookup_event_digest(**known)
+        if ids is None:
+            raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
+        calendar_id, event_id = ids
+        result = await schedule.respond_direct(
+            user_id=owner,
+            event_id=event_id,
+            calendar_id=calendar_id,
+            response_status=reply.response_status,
+            time_zone=reply.time_zone,
+            # The meeting is already on the owner's calendar; any clash is shown on their day.
+            accept_conflicts=True,
+            allow_change=True,
+        )
+        await _admit_act(door)
+        await read_login(calendar.connections.require_current)
+        return {
+            "calendar": result.get("calendar"),
+            "email": "not_sent",
+            "calendar_error": result.get("calendar_error"),
+            "email_error": None,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
 _OFFER_HORIZON = timedelta(days=60)
 _OFFER_LENGTH = (timedelta(minutes=5), timedelta(hours=12))
 
 
-def _offered(start: str, end: str) -> tuple[datetime, datetime]:
-    """The offered instants. The owner types both ends, so a sensible length; in the future, within the horizon."""
+def _offered(start: str, end: str, zone: str) -> tuple[datetime, datetime]:
+    """The offered instants, in the future and within the horizon.
+
+    The owner types both ends, so any sensible length; or one whole local day, which is what an
+    all-day invitation is answered with.
+    """
     try:
         first, last = _instant(start), _instant(end)
     except ValueError:
         raise _refuse(422, "CALENDAR_OFFER_INVALID") from None
     now = datetime.now(UTC)
     if (
-        not _OFFER_LENGTH[0] <= last - first <= _OFFER_LENGTH[1]
+        not (
+            _OFFER_LENGTH[0] <= last - first <= _OFFER_LENGTH[1]
+            or whole_local_day(first, last, zone)
+        )
         or first <= now
         or first > now + _OFFER_HORIZON
     ):
@@ -564,7 +763,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
         email, name = _organizer(item)
         offered = None
         if draft.offer_start and draft.offer_end:
-            offered = _offered(draft.offer_start, draft.offer_end)
+            offered = _offered(draft.offer_start, draft.offer_end, draft.time_zone)
         composed = await compose_calendar_response(
             user_id=owner,
             operation_id=secrets.token_hex(12),
@@ -615,18 +814,22 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
         item = _find(snapshot, owner, held.account_subject, offer.id)
         if item.get("response_status") != "needsAction" or item.get("can_respond") is not True:
             raise _refuse(409, "CALENDAR_INVITATION_NOT_OPEN")
-        first, last = _offered(offer.offer_start, offer.offer_end)
+        first, last = _offered(offer.offer_start, offer.offer_end, offer.time_zone)
         email, _name = _organizer(item)
         zone = ZoneInfo(offer.time_zone)
         local_first, local_last = first.astimezone(zone), last.astimezone(zone)
-        if local_first.date() != local_last.date():
+        # An offer that ends exactly at the next midnight still ends that day.
+        to_midnight = local_last.time() == time() and (
+            local_last.date() == local_first.date() + timedelta(days=1)
+        )
+        if local_first.date() != local_last.date() and not to_midnight:
             raise _refuse(422, "CALENDAR_OFFER_INVALID")
         proposed = await schedule._proposed_time(
             user_id=owner,
             date=local_first.date().isoformat(),
             time_zone=offer.time_zone,
             start_time=local_first.strftime("%H:%M"),
-            end_time=local_last.strftime("%H:%M"),
+            end_time="24:00" if to_midnight else local_last.strftime("%H:%M"),
         )
         if proposed["conflicts"]:
             raise _refuse(409, "CALENDAR_HOLD_CONFLICT")
@@ -754,7 +957,7 @@ async def _body(request: Request, model: type[BaseModel]) -> Any:
     raw = bytearray()
     async for chunk in request.stream():
         raw.extend(chunk)
-        if len(raw) > _MAX_BODY:
+        if len(raw) > (65536 if model is InvitationBatch else _MAX_BODY):
             raise _refuse(413, "CALENDAR_WINDOW_INVALID")
     try:
         return model.model_validate_json(raw)
@@ -774,7 +977,7 @@ def _read_route(path: str, model: type[BaseModel], run: Any) -> None:
         return JSONResponse(await run(body, **door), headers=_HEADERS)
 
     handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
-    router.post(path)(handler)
+    router.post(path)(limiter.limit(_READ_LIMIT)(handler))
 
 
 def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
@@ -793,14 +996,16 @@ def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
         return JSONResponse(await run(body, **door), headers=_HEADERS)
 
     handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
-    router.post(path)(handler)
+    router.post(path)(limiter.limit(_ACTION_LIMIT)(handler))
 
 
-_read_route("/calendar/invitations", InvitationWindow, run_invitations)
+_read_route("/calendar/invitations", InvitationList, run_invitations)
 _read_route("/calendar/invitations/decision", InvitationDecision, run_invitation_decision)
 _read_route("/calendar/invitations/day-view", InvitationDayView, run_invitation_day_view)
 _read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
+_act_route("/actions/calendar/invitation-batch", InvitationBatch, run_invitation_batch)
 _act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
+_act_route("/actions/calendar/meeting-response", MeetingReply, run_meeting_reply)
 _act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)
 _act_route("/actions/calendar/holds", HoldsRead, run_holds)
 _act_route("/actions/calendar/holds/release", HoldRelease, run_hold_release)

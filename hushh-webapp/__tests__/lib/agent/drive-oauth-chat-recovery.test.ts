@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DRIVE_CHAT_RECOVERY_TTL_MS,
+  hasPendingDriveChatRecovery,
   markDriveChatRecoveryReturned,
   readDriveChatRecoveryHandoff,
   saveCustomConnectorSettingsHandoff,
@@ -31,6 +32,28 @@ beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 
 describe("Drive chat recovery capsule", () => {
+  it("skips recovery when return storage is empty or inaccessible", () => {
+    const ownerUserId = owner();
+    const take = vi.spyOn(SecureResourceCacheService, "take");
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(false);
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(false);
+    expect(take).not.toHaveBeenCalled();
+  });
+
+  it("recognizes an opaque native return after the handoff is lost", async () => {
+    const ownerUserId = owner();
+    await saveDriveChatRecovery({
+      ownerUserId, vaultKey, attemptId, reason: "native_picker", state,
+    });
+    sessionStorage.clear();
+    expect(markDriveChatRecoveryReturned({ attemptId, reason: "native_picker" })).toBe(true);
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(true);
+    expect(await takeDriveChatRecovery({ ownerUserId, vaultKey })).toEqual(state);
+  });
+
   it("keeps a Settings sign-in handoff owner-bound without inventing a Chat draft", async () => {
     const ownerUserId = owner();
     const customConnector = { connectorId: `custom_${"a".repeat(32)}`, revision: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa" };
@@ -60,15 +83,20 @@ describe("Drive chat recovery capsule", () => {
     expect(JSON.stringify(raw)).not.toContain("Private unsent draft");
     expect(JSON.stringify(raw)).not.toContain("Private pasted attachment");
     // An unrelated same-owner remount cannot consume the saved draft.
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(false);
     expect(await takeDriveChatRecovery({ ownerUserId, vaultKey })).toBeNull();
     expect(markDriveChatRecoveryReturned({ attemptId, reason: "web_full_page" })).toBe(true);
-    expect(await takeDriveChatRecovery({ ownerUserId: owner(), vaultKey })).toBeNull();
+    const otherOwner = owner();
+    expect(hasPendingDriveChatRecovery(otherOwner)).toBe(false);
+    expect(await takeDriveChatRecovery({ ownerUserId: otherOwner, vaultKey })).toBeNull();
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(true);
     const [first, second] = await Promise.all([
       takeDriveChatRecovery({ ownerUserId, vaultKey }),
       takeDriveChatRecovery({ ownerUserId, vaultKey }),
     ]);
     expect([first, second].filter(Boolean)).toHaveLength(1);
     expect(first ?? second).toEqual(state);
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(false);
   });
 
   it("fails closed when the encrypted draft is too large or malformed", async () => {
@@ -96,12 +124,12 @@ describe("Drive chat recovery capsule", () => {
 
   it("expires after fifteen minutes without restoring stale chat", async () => {
     const ownerUserId = owner();
-    const now = Date.now();
     await saveDriveChatRecovery({
       ownerUserId, vaultKey, attemptId, reason: "native_oauth", state,
     });
     expect(markDriveChatRecoveryReturned({ attemptId, reason: "native_oauth" })).toBe(true);
-    vi.spyOn(Date, "now").mockReturnValue(now + DRIVE_CHAT_RECOVERY_TTL_MS + 1);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + DRIVE_CHAT_RECOVERY_TTL_MS);
+    expect(hasPendingDriveChatRecovery(ownerUserId)).toBe(false);
     expect(await takeDriveChatRecovery({ ownerUserId, vaultKey })).toBeNull();
   });
 

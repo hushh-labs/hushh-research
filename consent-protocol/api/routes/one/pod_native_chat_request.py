@@ -39,6 +39,7 @@ ForwardedKey = Literal[
     "personSelectionHandle",
     "emailDraftContract",
     "pendingEmailDraft",
+    "mailChoices",
     "calendarReviewContract",
     "emailReadReceiptContract",
     "portfolioSwitchContract",

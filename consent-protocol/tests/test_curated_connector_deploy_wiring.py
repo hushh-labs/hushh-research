@@ -123,7 +123,7 @@ def test_the_coverage_check_sees_the_generic_binding():
 def test_empty_default_secret_binding_retains_missing_lane_enforcement(
     tmp_path, monkeypatch, capsys
 ):
-    secret = "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET"
+    secret = "_RATE_LIMIT_STORAGE_URI_SECRET"
     assert secret in coverage_check.bound_substitutions()
     assert coverage_check.main() == 0
 
@@ -142,21 +142,10 @@ def test_empty_default_secret_binding_retains_missing_lane_enforcement(
     assert f"deploy-dev.yml: {secret} is bound" in capsys.readouterr().err
 
 
-def test_the_uat_lane_passes_the_derived_names_and_checks_they_exist():
-    assert "_CURATED_CONNECTOR_SECRETS=${{ steps.curated-secrets.outputs.names }}" in UAT_WORKFLOW
-    assert "scripts/ci/curated_connector_secrets.py" in UAT_WORKFLOW
-    # An enabled latest version, not just an existing secret shell.
-    assert "gcloud secrets versions describe latest" in UAT_WORKFLOW
-    assert '"${state}" != "ENABLED"' in UAT_WORKFLOW
-    assert "HUBSPOT" not in UAT_WORKFLOW and "NOTION" not in UAT_WORKFLOW
-
-
-def test_the_rollout_flag_still_gates_the_secret_names():
-    step = UAT_WORKFLOW.split("Resolve curated connector secrets", 1)[1].split(
-        "Deploy backend using Cloud Build", 1
-    )[0]
-    assert 'CURATED_CONNECTORS_ENABLED}" = "true"' in step
-    assert "vars.CURATED_MCP_CONNECTORS_UAT" in step
+def test_shared_uat_has_no_curated_client_mounts():
+    assert "_CURATED_CONNECTOR_SECRETS=" not in UAT_WORKFLOW
+    assert "scripts/ci/curated_connector_secrets.py" not in UAT_WORKFLOW
+    assert "UAT_CURATED_MCP_CONNECTORS: 'false'" in UAT_WORKFLOW
 
 
 def test_production_uses_its_own_opt_in_and_fails_before_deploy_on_missing_clients():

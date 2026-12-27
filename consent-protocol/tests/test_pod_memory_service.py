@@ -280,9 +280,11 @@ def test_a_wrong_key_refuses_rather_than_returning_garbage():
 def test_plaintext_never_appears_in_the_sealed_blob():
     from hushh_mcp.services.pod_memory_service import _seal
 
-    blob = _seal(_key(), "my bank balance is 12345", owner="hushh-1")
-    assert "bank" not in blob
-    assert "12345" not in blob
+    bank = "canary-bank-name"
+    balance = "canary-balance-12345-secret"
+    blob = _seal(_key(), f"my {bank} balance is {balance}", owner="hushh-1")
+    assert bank not in blob
+    assert balance not in blob
 
 
 # -- schema 2 vocabulary --------------------------------------------------------------

@@ -10,6 +10,7 @@ get a fixed drain window to close open chat streams if they must stop.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,3 +43,23 @@ def test_spot_setting_is_validated() -> None:
     script = _script()
     assert 'SANDBOX_SPOT="${SANDBOX_SPOT:-${DEFAULT_SANDBOX_SPOT}}"' in script
     assert "invalid SANDBOX_SPOT" in script
+
+
+def test_edge_request_limit_outlives_the_sandbox_idle_lease() -> None:
+    """A Puppy relay socket is one Edge request, so a shorter limit drops a live link."""
+    script = _script()
+    lease = int(re.search(r'HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS: "(\d+)"', script).group(1))
+    start = script.index("EDGE_TIMEOUT=300")
+    settings = script[start : script.index('echo "Reconciling Cloud Run', start)]
+    for lane, expected in (("dev", 1000), ("uat", 1000), ("production", 1000), ("other", 300)):
+        result = subprocess.run(  # noqa: S603
+            ["/bin/bash", "-euc", settings + '\necho "$EDGE_TIMEOUT"'],
+            env={"DEPLOY_ENV": lane},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert int(result.stdout) == expected
+        assert lane == "other" or expected > lease
+    assert '--timeout="${EDGE_TIMEOUT}"' in script
+    assert "--max-instances=1" in script

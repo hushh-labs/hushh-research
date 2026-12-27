@@ -1,0 +1,1 @@
+DRIVE FILE TO READ NOW: they connected Drive so you could read the file you offered. Without searching first, call read_google_drive(tool_name="read_file_content", arguments={{arguments}}), then answer in the shape its result asks for.

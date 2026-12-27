@@ -756,6 +756,23 @@ def qualified_provider(providers, configured, *, trust_failed=False):
     return None
 
 
+def revision_provider(env, labels):
+    """A revision has either a complete qualified override or a pinned image default."""
+    text = "HUSHH_UAT_MANAGED_TEXT_PROVIDER"
+    ai = "HUSHH_UAT_MANAGED_AI_PROVIDER"
+    if text in env or ai in env:
+        if env.get(text) not in PROVIDERS or env.get(ai) != env.get(text):
+            raise ValueError("Candidate managed provider flags disagree")
+        return env[text]
+    document = json.loads(
+        (ROOT / "consent-protocol/config/managed-ai-runtime.json").read_text()
+    )
+    configured = configured_provider(document)
+    if labels.get("managed-default") != configured:
+        raise ValueError("Candidate managed default is absent or stale")
+    return configured
+
+
 def worker_provider(sha, image, run_id, account):
     """Inherit the promoted API's binding; never choose a second worker policy."""
     common = ["--project=hushh-pda-uat", "--region=us-central1"]
@@ -778,7 +795,7 @@ def worker_provider(sha, image, run_id, account):
         if len(containers) == 1
         else {}
     )
-    provider = env.get("HUSHH_UAT_MANAGED_TEXT_PROVIDER")
+    provider = revision_provider(env, observed.get("metadata", {}).get("labels", {}))
     if (
         observed.get("metadata", {}).get("name") != revision
         or len(containers) != 1
@@ -787,8 +804,6 @@ def worker_provider(sha, image, run_id, account):
         or env.get("HUSHH_DEPLOY_SHA") != sha
         or env.get("HUSHH_DEPLOY_RUN_ID") != run_id
         or env.get("HUSHH_DEPLOY_ENV") != "uat"
-        or provider not in PROVIDERS
-        or env.get("HUSHH_UAT_MANAGED_AI_PROVIDER") != provider
         or not any(
             v.get("type") == "Ready" and v.get("status") == "True"
             for v in observed.get("status", {}).get("conditions", [])
@@ -829,12 +844,8 @@ def candidate(service, expected, tag):
         raise ValueError(
             "Managed provider selection requires the exact no-traffic candidate"
         )
-    selected = env.get("HUSHH_UAT_MANAGED_TEXT_PROVIDER")
-    if (
-        selected not in PROVIDERS
-        or env.get("HUSHH_UAT_MANAGED_AI_PROVIDER") != selected
-    ):
-        raise ValueError("Candidate managed provider flags disagree")
+    labels = service["spec"]["template"].get("metadata", {}).get("labels", {})
+    selected = revision_provider(env, labels)
     return revision, selected
 
 

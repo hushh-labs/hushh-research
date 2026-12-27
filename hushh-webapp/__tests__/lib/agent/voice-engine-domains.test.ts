@@ -6,6 +6,10 @@ import {
 } from "@/lib/agent/voice-engine-domains";
 
 describe("VOICE_ENGINE_DOMAINS", () => {
+  it("names the consent domain Access without changing the stored key", () => {
+    expect(VOICE_ENGINE_DOMAINS.find((domain) => domain.key === "consent")?.label).toBe("Access");
+  });
+
   it("supports exactly Location and Connections today", () => {
     // Pinned deliberately. Turning a domain back on is a one-line change and
     // should be, but it should be a decision somebody made on purpose rather

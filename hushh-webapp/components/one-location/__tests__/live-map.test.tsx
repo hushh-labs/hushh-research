@@ -476,5 +476,41 @@ describe("LiveMap", () => {
       });
       expect(screen.queryByTestId("live-map-recenter")).toBeNull();
     });
+
+    it("holds a calm loading overlay until Google Maps tilesloaded fires", () => {
+      let tilesLoadedHandler: (() => void) | null = null;
+      const MapWithTiles = vi.fn(function () {
+        return {
+          panTo: mapPanToSpy,
+          addListener: vi.fn((event: string, cb: () => void) => {
+            if (event === "tilesloaded") tilesLoadedHandler = cb;
+            return { remove: vi.fn() };
+          }),
+        };
+      });
+      // @ts-expect-error test global
+      globalThis.google.maps.Map = MapWithTiles;
+
+      render(<LiveMap point={point} />);
+      expect(screen.getByTestId("live-map-tiles-loading")).toBeInTheDocument();
+      expect(tilesLoadedHandler).toBeTypeOf("function");
+
+      act(() => {
+        tilesLoadedHandler!();
+      });
+      expect(screen.queryByTestId("live-map-tiles-loading")).toBeNull();
+    });
+
+    it("falls back to the native unavailable card if Maps construction throws", () => {
+      const BrokenMap = vi.fn(function () {
+        throw new Error("maps constructor failed");
+      });
+      // @ts-expect-error test global
+      globalThis.google.maps.Map = BrokenMap;
+
+      render(<LiveMap point={point} />);
+      expect(screen.getByTestId("live-map-fallback")).toBeInTheDocument();
+      expect(screen.getByText("Interactive map unavailable")).toBeInTheDocument();
+    });
   });
 });

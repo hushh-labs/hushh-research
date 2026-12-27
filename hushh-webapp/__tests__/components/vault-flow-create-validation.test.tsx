@@ -415,12 +415,12 @@ describe("VaultFlow create validation", () => {
   it("opens fresh vault creation directly in the canonical credential layout", async () => {
     render(<VaultFlow user={user} onSuccess={vi.fn()} />);
 
-    // "Set a lock", not "Create your passphrase": the heading names the job,
+    // "Create your vault", not "Create your passphrase": the heading names the job,
     // not the mechanism, and it is the same phrase one-setup-hub already passes
     // as this dialog's accessible title — the screen used to announce one name
     // and show another. "Password" still labels the fields, where it belongs.
     expect(
-      await screen.findByRole("heading", { name: "Set a lock" }),
+      await screen.findByRole("heading", { name: "Create your vault" }),
     ).toBeTruthy();
     expect(screen.getByLabelText("Password")).toBeTruthy();
     expect(screen.getByLabelText("Confirm password")).toBeTruthy();
@@ -516,11 +516,11 @@ describe("VaultFlow create validation", () => {
     expect(screen.getByRole("button", { name: "Passkey" })).toBeTruthy();
     const recoveryButton = screen.getByRole("button", { name: "Recovery key" });
     expect(recoveryButton).toHaveClass(
-      "h-11",
       "min-h-11",
-      "items-start",
+      "h-auto",
+      "items-center",
       "rounded-none",
-      "py-0",
+      "py-2",
     );
     expect(recoveryButton).not.toHaveClass("w-full");
     expect(recoveryButton).not.toHaveClass("border");
@@ -562,11 +562,11 @@ describe("VaultFlow create validation", () => {
     expect(screen.queryByText("Use another method")).toBeNull();
     const passphraseButton = screen.getByRole("button", { name: "Password" });
     expect(passphraseButton).toHaveClass(
-      "h-11",
       "min-h-11",
-      "items-start",
+      "h-auto",
+      "items-center",
       "rounded-none",
-      "py-0",
+      "py-2",
     );
     expect(passphraseButton).not.toHaveClass("border");
     expect(passphraseButton).not.toHaveClass("self-start");
@@ -652,7 +652,7 @@ describe("VaultFlow create validation", () => {
     expect(await screen.findByText(/Unlocking with passkey/i)).toBeTruthy();
     const signOutEscape = screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement;
     expect(signOutEscape.disabled).toBe(false);
-    expect(signOutEscape).toHaveClass("inline-flex", "items-start", "h-11");
+    expect(signOutEscape).toHaveClass("inline-flex", "items-center", "min-h-11", "h-auto");
     expect(screen.queryByTestId("vault-unlock-method-divider")).toBeNull();
     expect(screen.getByTestId("vault-unlock-escape-group")).toHaveClass(
       "max-w-[42rem]",
@@ -668,7 +668,8 @@ describe("VaultFlow create validation", () => {
     expect(escapeGroup.textContent).toContain("Sign out");
     expect(escapeGroup.textContent?.match(/·/g)).toHaveLength(2);
     expect(screen.getByTestId("vault-use-recovery-key-escape")).toHaveClass(
-      "h-11",
+      "min-h-11",
+      "h-auto",
       "rounded-none",
     );
     expect(screen.getByTestId("vault-use-recovery-key-escape").parentElement).toHaveClass(

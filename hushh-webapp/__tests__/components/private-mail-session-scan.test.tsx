@@ -7,6 +7,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
 
 const hoisted = vi.hoisted(() => ({
@@ -64,7 +65,7 @@ function Probe() {
   const session = usePrivateMailSession();
   return (
     <p data-testid="state">
-      {session?.brief ? "brief" : session?.briefError ? "error" : session?.briefUpdating ? "checking" : "idle"}
+      {session?.brief ? "brief" : session?.briefError ? session.briefError === "no_credit" ? "no credit" : "error" : session?.briefUpdating ? "checking" : "idle"}
     </p>
   );
 }
@@ -121,6 +122,17 @@ describe("a mailbox scan", () => {
     }
     expect(hoisted.brief).toHaveBeenCalledTimes(4);
     expect(state()).toBe("error");
+  });
+});
+
+describe("a key with no credit left", () => {
+  it("is asked once, says so, and is not asked again until the owner tries", async () => {
+    hoisted.brief.mockRejectedValue(new MailOverviewError("no_credit"));
+    mount();
+    await settle(50);
+    expect(state()).toBe("no credit");
+    await settle(60 * 60_000);
+    expect(hoisted.brief).toHaveBeenCalledTimes(1);
   });
 });
 

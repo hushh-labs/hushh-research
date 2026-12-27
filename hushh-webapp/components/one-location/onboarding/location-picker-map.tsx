@@ -891,14 +891,14 @@ export function LocationPickerMap({
           )}
         </div>
 
-        <p data-location-type-role="row-description" className={cn("text-[12px] leading-[1.45] text-[#5b6472] dark:text-[#9aa6b6]", compact && "px-2")}>
+        <p data-location-type-role="row-description" className={cn("text-one-caption text-[#5b6472] dark:text-[#9aa6b6]", compact && "px-2")}>
           {accuracyHint}
         </p>
 
         {locationError ? (
           <p data-location-type-role="status"
             role="status"
-            className="rounded-xl bg-[#fff4ed] px-3 py-2 text-[12px] font-medium leading-[1.4] text-[#b54708] dark:bg-[#7a2e0e]/20 dark:text-[#fdb022]"
+            className="rounded-xl bg-[#fff4ed] px-3 py-2 text-one-caption font-medium text-[#b54708] dark:bg-[#7a2e0e]/20 dark:text-[#fdb022]"
           >
             {locationError}
           </p>

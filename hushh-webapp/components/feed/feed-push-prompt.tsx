@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
+import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { SettingsRow } from "@/components/profile/settings-ui";
@@ -33,6 +34,15 @@ export type FeedPushPromptReason = "alarm" | "quiet" | "denied" | "reconnect" | 
 const BANNER_DISMISS_PREFIX = "hushh:one-notification-banner-dismissed:v1:";
 const PERMISSION_DIALOG_SEEN_PREFIX = "hushh:one-notification-permission-prompted:v1:";
 const PERMISSION_DIALOG_SETTLE_MS = 350;
+export const ONE_FIRST_REPLY_COMPLETED_EVENT = "hushh:one_first_reply_completed";
+
+function isUserActivelyTyping(): boolean {
+  if (typeof document === "undefined") return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  const tag = active.tagName?.toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || active.isContentEditable === true;
+}
 
 const UNSUPPORTED_DELIVERY_DETAILS = new Set([
   "native_test_notifications_skipped",
@@ -191,6 +201,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
     }
     return browserPermission();
   });
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   const alarmPermissionNeeded =
     Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
@@ -203,13 +214,14 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
         ["native_chat_alerts_disabled", "native_chat_sound_disabled"].includes(deliveryDetail ?? "")));
 
   useEffect(() => {
+    setPermissionError(null);
     if (Capacitor.isNativePlatform()) {
       setPermission(deliveryMode === "push_blocked" || quietNative ? "denied" : "default");
       return undefined;
     }
     setPermission(browserPermission());
     return undefined;
-  }, [deliveryMode, quietNative]);
+  }, [deliveryMode, quietNative, alarmPermissionNeeded]);
 
   if (deliveryDetail && UNSUPPORTED_DELIVERY_DETAILS.has(deliveryDetail)) {
     return null;
@@ -221,6 +233,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
 
   const enable = async () => {
     if (isRetryingPushRegistration || isRequestingPermission) return;
+    setPermissionError(null);
     setIsRequestingPermission(true);
     try {
       if (Capacitor.isNativePlatform()) {
@@ -233,7 +246,8 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
         }
         if (permission === "denied" || quietNative) {
           const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
-          await NotificationSettingsService.open();
+          const result = await NotificationSettingsService.open();
+          if (!result?.opened) setPermissionError("Couldn’t open notification settings. Try again.");
           return;
         }
         retryPushRegistration();
@@ -251,6 +265,10 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
       }
       setPermission(result);
       if (result === "granted") retryPushRegistration();
+    } catch {
+      setPermissionError(alarmPermissionNeeded && permission !== "denied"
+        ? "Couldn’t request alarm permission. Try again."
+        : "Couldn’t open notification settings. Try again.");
     } finally {
       setIsRequestingPermission(false);
     }
@@ -314,7 +332,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
     permissionUndecidedConfirmed,
     context,
     title,
-    message,
+    message: permissionError ?? message,
     actionLabel,
     reasonKey,
   };
@@ -515,6 +533,12 @@ export function isOneNotificationBannerSuppressedRoute(
     normalizedPath === ROUTES.AGENT ||
     normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
     normalizedPath === ROUTES.ONE_HOME ||
+    normalizedPath === ROUTES.CONSENTS ||
+    normalizedPath.startsWith(`${ROUTES.CONSENTS}/`) ||
+    normalizedPath === "/one/consents" ||
+    normalizedPath.startsWith("/one/consents/") ||
+    normalizedPath === ROUTES.LEGACY_CONSENTS ||
+    normalizedPath.startsWith(`${ROUTES.LEGACY_CONSENTS}/`) ||
     normalizedPath === ROUTES.ONE_LOCATION ||
     normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`) ||
     normalizedPath === ROUTES.CONNECT ||
@@ -621,20 +645,45 @@ function OneAppNotificationBannerContent({
 
   const [dialogOpen, setDialogOpen] = useState(false);
 
+  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
+  const isCanonicalHomeChat = normalizedPath === ROUTES.HOME;
+
   useEffect(() => {
     if (!shouldOfferPermissionDialog) {
       setDialogOpen(false);
       return;
     }
-    const timer = window.setTimeout(() => {
+    const openWhenSafe = () => {
+      if (isCanonicalHomeChat && isUserActivelyTyping()) {
+        return false;
+      }
       setDialogOpen(true);
-    }, PERMISSION_DIALOG_SETTLE_MS);
+      return true;
+    };
+
+    const delayMs = PERMISSION_DIALOG_SETTLE_MS;
+    let retryTimer: number | null = null;
+    const timer = window.setTimeout(() => {
+      if (!openWhenSafe()) {
+        retryTimer = window.setTimeout(() => {
+          openWhenSafe();
+        }, 5_000);
+      }
+    }, delayMs);
+
+    const onFirstReply = () => {
+      if (isCanonicalHomeChat) {
+        openWhenSafe();
+      }
+    };
+    window.addEventListener(ONE_FIRST_REPLY_COMPLETED_EVENT, onFirstReply);
     return () => {
       window.clearTimeout(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener(ONE_FIRST_REPLY_COMPLETED_EVENT, onFirstReply);
     };
-  }, [shouldOfferPermissionDialog]);
+  }, [shouldOfferPermissionDialog, isCanonicalHomeChat]);
 
-  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
   const isLocationRoute =
     normalizedPath === ROUTES.ONE_LOCATION ||
     normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`);
@@ -658,8 +707,21 @@ function OneAppNotificationBannerContent({
     return true;
   });
 
-  if (!isSessionReady || !model) {
+  if (!isSessionReady) {
     return null;
+  }
+  if (!model) {
+    return bannerAllowed ? (
+      <div
+        className={cn(
+          "one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
+          maxWidthClassName,
+          className,
+        )}
+      >
+        <IosPwaPushInstallSheet userId={userId} />
+      </div>
+    ) : null;
   }
 
   // Keep the banner mounted in place during retries so tapping Retry updates
@@ -682,34 +744,34 @@ function OneAppNotificationBannerContent({
           <AlertDialogContent
             size="sm"
             data-testid="one-notification-permission-dialog"
-            className="max-w-[300px] gap-4 rounded-[24px] p-5 sm:max-w-[320px] sm:p-6"
+            className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
           >
-            <AlertDialogHeader className="gap-1.5 text-center sm:place-items-center sm:text-center">
+            <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
               <div
                 aria-hidden="true"
-                className="mx-auto mb-1 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
+                className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
               >
                 <Bell className="size-5" />
               </div>
-              <AlertDialogTitle className="text-center text-[17px] font-semibold leading-[22px] tracking-[-0.015em] text-[color:var(--app-primary-label)]">
+              <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
                 Allow notifications?
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-center text-[13.5px] leading-[19px] text-[color:var(--app-secondary-label)]">
-                Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.
+              <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
+                You can change this anytime in Settings.
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter className="grid grid-cols-2 gap-2.5 sm:grid sm:grid-cols-2">
+            <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
               <AlertDialogCancel
                 variant="secondary"
-                size="standard"
-                className="mt-0 w-full text-[14px] font-medium"
+                size="action"
+                className="mt-0 w-full text-[14px] font-semibold"
                 onClick={handleDismissDialog}
               >
                 Not now
               </AlertDialogCancel>
               <AlertDialogAction
                 variant="default"
-                size="standard"
+                size="action"
                 data-voice-control-id={
                   isLocationRoute ? "one-location-notification-recovery" : undefined
                 }

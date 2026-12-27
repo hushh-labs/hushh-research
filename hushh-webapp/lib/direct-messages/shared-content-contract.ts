@@ -89,3 +89,48 @@ export function peopleSharePreview(content: string): string | null {
   if (locationShareReference(content)) return "Shared location";
   return null;
 }
+
+/**
+ * Canonical status label shared by AnswerRequestCard and Messages inbox previews.
+ * Reserves "Pending" strictly for awaiting_owner_engagement, pending_resolution,
+ * and awaiting_owner so terminal/in-progress states (revoked, not_found, approved,
+ * answering) never misreport as Pending.
+ */
+export function formatAnswerRequestStatusLabel(status: string): string {
+  switch (status) {
+    case "awaiting_owner_engagement":
+    case "pending_resolution":
+    case "awaiting_owner":
+      return "Pending";
+    case "approved":
+      return "Approved";
+    case "answering":
+      return "Preparing";
+    case "answered":
+      return "Answered";
+    case "cancelled":
+      return "Cancelled";
+    case "declined":
+      return "Declined";
+    case "expired":
+      return "Expired";
+    case "not_found":
+      return "Not found";
+    case "revoked":
+      return "Revoked";
+    default:
+      return status ? status.replace(/_/g, " ") : "";
+  }
+}
+
+export function formatAnswerRequestInboxPreview(input: {
+  formatPreference?: string | null;
+  requestStatus: string;
+  senderIsViewer: boolean;
+}): string {
+  const kindLabel =
+    input.formatPreference === "pdf" ? "Document request" : "Question request";
+  const prefix = input.senderIsViewer ? "You: " : "";
+  const statusLabel = formatAnswerRequestStatusLabel(input.requestStatus);
+  return statusLabel ? `${prefix}${kindLabel} · ${statusLabel}` : `${prefix}${kindLabel}`;
+}

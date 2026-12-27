@@ -56,7 +56,7 @@ Non-owned surfaces:
 
 For concurrent changes and repeated CI runs, use the [parallel checkpoint checklist](references/parallel-checkpoints.md) before combining work or requesting another run.
 
-When GitHub Linux runners are short or down, use the [Cloud Build compute mirror](../../../docs/operations/ci/cloud-build-compute-mirror.md), run with ./bin/hushh ci cloudbuild; GitHub Actions stays the only verdict issuer.
+Run affected checks locally, then use the free GitHub Linux slots. Only when jobs are really queued or GitHub is down, use the [Cloud Build compute mirror](../../../docs/operations/ci/cloud-build-compute-mirror.md), run with ./bin/hushh ci cloudbuild; GitHub Actions stays the only verdict issuer.
 
 ## Workflow
 

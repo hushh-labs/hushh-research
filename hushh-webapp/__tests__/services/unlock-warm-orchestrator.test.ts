@@ -67,9 +67,26 @@ vi.mock("@/lib/agent/agent-pkm-memory", () => ({
   warmAgentPkmContext: (...a: unknown[]) => agentPkmWarmMock(...a),
 }));
 
+const pendingHistoryMock = vi.fn();
 const agentHistoryWarmMock = vi.fn();
 vi.mock("@/lib/agent/agent-chat-history-cache", () => ({
+  pendingAgentChatHistoryWarmup: (userId: string) => pendingHistoryMock(userId),
   warmAgentChatHistoryCache: (...a: unknown[]) => agentHistoryWarmMock(...a),
+}));
+
+const runtimeWarmMock = vi.fn();
+vi.mock("@/lib/connections/gemini-runtime-configuration", () => ({
+  warmGeminiRuntimeConnection: (...a: unknown[]) => runtimeWarmMock(...a),
+}));
+
+const migrationMock = vi.fn();
+vi.mock("@/lib/services/shared-to-ace-migration-service", () => ({
+  ensureSharedToAceMigration: (...a: unknown[]) => migrationMock(...a),
+}));
+
+const connectorWarmMock = vi.fn();
+vi.mock("@/lib/cache/connector-status-cache", () => ({
+  prewarmPrivateGoogleConnectorStatuses: (...a: unknown[]) => connectorWarmMock(...a),
 }));
 
 const oneLocationGetStateMock = vi.fn();
@@ -126,6 +143,7 @@ const appBackgroundCompleteTaskMock = vi.fn();
 const appBackgroundFailTaskMock = vi.fn();
 vi.mock("@/lib/services/app-background-task-service", () => ({
   AppBackgroundTaskService: {
+    dismissTask: vi.fn(),
     startTask: (...a: unknown[]) => appBackgroundStartTaskMock(...a),
     completeTask: (...a: unknown[]) => appBackgroundCompleteTaskMock(...a),
     failTask: (...a: unknown[]) => appBackgroundFailTaskMock(...a),
@@ -214,6 +232,9 @@ function setupDefaultMocks() {
   consentRefreshEnsureRunningMock.mockResolvedValue(undefined);
   agentPkmWarmMock.mockResolvedValue(undefined);
   agentHistoryWarmMock.mockResolvedValue(undefined);
+  runtimeWarmMock.mockResolvedValue(undefined);
+  migrationMock.mockResolvedValue(undefined);
+  connectorWarmMock.mockResolvedValue(null);
   oneLocationGetStateMock.mockResolvedValue({});
   loadFinancialForVaultMock.mockResolvedValue(null);
   refreshVaultConnectionsMock.mockResolvedValue({ refreshed: 0, needsRelink: [], failed: 0, saved: false });
@@ -386,6 +407,7 @@ describe("UnlockWarmOrchestrator", () => {
         ...BASE_PARAMS,
         routePath: "/kai",
       });
+      expect(agentHistoryWarmMock).toHaveBeenCalledWith(BASE_PARAMS);
       // market priority skips profile sync (metadata warm = false)
       expect(profileSyncMock).not.toHaveBeenCalled();
       expect(appBackgroundStartTaskMock).toHaveBeenCalledTimes(1);
@@ -476,10 +498,12 @@ describe("UnlockWarmOrchestrator", () => {
 
     it("keeps the canonical Chat unlock path free of unrelated workspace warmups", async () => {
       setupDefaultMocks();
-      const result = await UnlockWarmOrchestrator.run({
-        ...BASE_PARAMS,
-        routePath: "/",
-      });
+      vi.useFakeTimers();
+      const warming = UnlockWarmOrchestrator.run({ ...BASE_PARAMS, routePath: "/" });
+      try {
+        await vi.runAllTimersAsync();
+      } finally { vi.useRealTimers(); }
+      const result = await warming;
 
       expect(profileSyncMock).not.toHaveBeenCalled();
       expect(pkmGetMetadataMock).not.toHaveBeenCalled();
@@ -494,7 +518,54 @@ describe("UnlockWarmOrchestrator", () => {
       expect(result.consentsWarmed).toBe(false);
       expect(result.locationStateWarmed).toBe(false);
       expect(result.agentContextWarmed).toBe(true);
-      expect(agentHistoryWarmMock).toHaveBeenCalledTimes(1);
+      expect(agentHistoryWarmMock).not.toHaveBeenCalled();
+    });
+
+    it("joins the vault's list once and staggers secondary Chat work after it settles", async () => {
+      setupDefaultMocks();
+      vi.useFakeTimers();
+      try {
+        let finish!: () => void;
+        pendingHistoryMock.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+        const warming = UnlockWarmOrchestrator.run({ ...BASE_PARAMS, routePath: "/" });
+        const duplicate = UnlockWarmOrchestrator.run({ ...BASE_PARAMS, routePath: "/chat" });
+        expect(pendingHistoryMock).toHaveBeenCalledExactlyOnceWith(BASE_PARAMS.userId);
+        const tasks = [agentPkmWarmMock, runtimeWarmMock, migrationMock, connectorWarmMock];
+        await vi.advanceTimersByTimeAsync(1_000);
+        for (const task of tasks) expect(task).not.toHaveBeenCalled();
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+        for (const task of tasks) {
+          expect(task).not.toHaveBeenCalled();
+          await vi.advanceTimersToNextTimerAsync();
+          expect(task).toHaveBeenCalledTimes(1);
+        }
+        await Promise.all([warming, duplicate]);
+        expect(agentHistoryWarmMock).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("bounds a stuck list wait and cancels remaining Chat work on lock", async () => {
+      setupDefaultMocks();
+      vi.useFakeTimers();
+      try {
+        pendingHistoryMock.mockReturnValueOnce(new Promise(() => {}));
+        const params = { ...BASE_PARAMS, routePath: "/chat" };
+        const warming = UnlockWarmOrchestrator.run(params);
+        await vi.advanceTimersToNextTimerAsync();
+        await vi.advanceTimersToNextTimerAsync();
+        expect(agentPkmWarmMock).toHaveBeenCalledTimes(1);
+        advanceVaultSessionEpoch();
+        await vi.runAllTimersAsync();
+        expect((await warming).agentContextWarmed).toBe(false);
+        expect(runtimeWarmMock).not.toHaveBeenCalled();
+        expect(migrationMock).not.toHaveBeenCalled();
+        expect(connectorWarmMock).not.toHaveBeenCalled();
+        const reopened = UnlockWarmOrchestrator.run(params);
+        await vi.runAllTimersAsync();
+        expect((await reopened).agentContextWarmed).toBe(true);
+        expect(runtimeWarmMock).toHaveBeenCalledTimes(1);
+      } finally { vi.useRealTimers(); }
     });
 
     it("uses PKM priority without unrelated profile, financial, consent, or chat warmups", async () => {

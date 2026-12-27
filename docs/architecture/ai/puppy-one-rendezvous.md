@@ -2,9 +2,9 @@
 
 [Ai](README.md)
 
-**Historical proposal — September 3, 2026.** This document reviews a hub-backed
-command queue, not the current dev inference relay. The bounded direct path uses
-an owner BYOC pod and sealed device frames; see the
+**Historical proposal, September 3, 2026.** This document reviews a hub-backed
+command queue, not the current inference relay. The bounded direct path uses
+the owner's private pod and sealed device frames; see the
 [canonical relay view](../views/deployment.md#puppy-and-direct-connections)
 and [current acceptance evidence](../../operations/acceptance/private-agents.md).
 The unimplemented claims below apply to this proposal, not every Puppy capability.

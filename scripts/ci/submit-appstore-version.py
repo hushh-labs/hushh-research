@@ -159,6 +159,8 @@ def _request(method: str, url: str, token: str, body: dict | None = None) -> dic
             raw = response.read().decode("utf-8")
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
+        if url.endswith("/appStoreReviewDetail"):
+            die(f"App Store Connect API {exc.code} reading reviewer details. Submission blocked.")
         detail = exc.read().decode("utf-8", "replace")
         die(f"App Store Connect API {exc.code} for {method} {url}: {detail}")
     except urllib.error.URLError as exc:
@@ -641,8 +643,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="For read-only train selection, allow beta uploads while public review is pending.")
     parser.add_argument("--defer-if-review", action="store_true",
                         help="Train selection exits 75 while a public version is awaiting review/release.")
-    parser.add_argument("--require-reviewer-account", action="store_true",
-                        help="Require configured App Review sign-in/contact information before submission.")
+    # Accept older callers. Public submission always checks the reviewer account.
+    parser.add_argument("--require-reviewer-account", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--p8-path", default=os.environ.get("APPSTORE_CONNECT_API_KEY_PATH")
     )
@@ -889,8 +891,7 @@ def main(argv: list[str]) -> int:
     if args.evidence_path:
         Path(args.evidence_path).write_text(json.dumps(evidence), encoding="utf-8")
     if args.submit:
-        if args.require_reviewer_account:
-            verify_reviewer_account(token, version_id)
+        verify_reviewer_account(token, version_id)
         evidence["submission_attempted"] = True
         if args.evidence_path:
             Path(args.evidence_path).write_text(json.dumps(evidence), encoding="utf-8")

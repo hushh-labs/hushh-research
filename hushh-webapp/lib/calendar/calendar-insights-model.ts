@@ -154,6 +154,12 @@ export function insightAttendees(event: InsightEvent) {
   });
 }
 
+/** The person who organised a meeting, when Calendar names one the owner can write to: never a shared calendar or a room. */
+export function organiserAddress(event: InsightEvent): string {
+  const email = event.organizer?.self ? "" : event.organizer?.email?.trim() ?? "";
+  return /@(group|resource)\.calendar\.google\.com$/i.test(email) ? "" : email;
+}
+
 export function topInsightPeople(events: InsightEvent[]) {
   const counts = new Map<string, { key: string; label: string; count: number }>();
   for (const event of events) {

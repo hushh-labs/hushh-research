@@ -28,6 +28,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const ROUTE_CACHE_TTL_MS = 60 * 1000;
+const ROUTE_CACHE_MAX_ENTRIES = 256;
 const UPSTREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(20_000);
 // Extended budget for the single retry, sized to absorb a cold backend /
 // database connection pool warm-up on the first request after idle.
@@ -55,18 +56,22 @@ function writeVaultCheck(cacheKey: string, hasVault: boolean): void {
   // Never cache negative vault existence on the proxy: a fresh user setting up
   // a vault (e.g. after switching environments) must observe hasVault=true on
   // the very next request without waiting 60s for a stale negative TTL.
-  if (!hasVault) {
-    vaultCheckCache.delete(cacheKey);
-    return;
+  // Reinsert refreshes last so Map iteration follows successful write order.
+  vaultCheckCache.delete(cacheKey);
+  if (!hasVault) return;
+
+  const now = Date.now();
+  for (const [key, entry] of vaultCheckCache) {
+    const expired = now - entry.cachedAt > ROUTE_CACHE_TTL_MS;
+    if (!expired && vaultCheckCache.size < ROUTE_CACHE_MAX_ENTRIES) break;
+    vaultCheckCache.delete(key);
   }
-  vaultCheckCache.set(cacheKey, {
-    hasVault,
-    cachedAt: Date.now(),
-  });
+  vaultCheckCache.set(cacheKey, { hasVault, cachedAt: now });
 }
 
 export async function GET(request: NextRequest) {
   const requestId = resolveRequestId(request);
+  let fallbackKey: string | undefined;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -132,7 +137,8 @@ export async function GET(request: NextRequest) {
     }
 
     const backendUrl = getPythonApiUrl(request);
-    const cacheKey = `${backendUrl}:${userId}`;
+    const cacheKey = `${backendUrl}:${userId}:${authHeader ? authHeader.slice(-12) : "no-auth"}`;
+    fallbackKey = cacheKey;
     const forceFresh = searchParams.get("fresh") === "1";
 
     const cached = forceFresh ? null : readFreshVaultCheck(cacheKey);
@@ -258,10 +264,8 @@ export async function GET(request: NextRequest) {
     return withRequestIdJson(requestId, { hasVault });
   } catch (error) {
     console.error(`[API] request_id=${requestId} vault_check error:`, error);
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get("userId");
-    if (userId) {
-      const cached = readFreshVaultCheck(`${getPythonApiUrl(request)}:${userId}`);
+    if (fallbackKey !== undefined) {
+      const cached = readFreshVaultCheck(fallbackKey);
       if (cached !== null) {
         return withRequestIdJson(
           requestId,

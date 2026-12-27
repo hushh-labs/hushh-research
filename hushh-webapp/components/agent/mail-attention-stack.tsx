@@ -86,12 +86,12 @@ function AttentionCard({ item, onOpenItem, onAct }: {
         </ItemText>
       </div>
       <div className="mt-3 grid w-full grid-cols-2 items-center gap-2">
-        <Button type="button" variant="secondary" size="compact" className="h-9 min-h-9 w-full justify-center px-3" aria-label={`Remind me later: ${item.title}`}
+        <Button type="button" variant="secondary" size="compact" className="h-9 min-h-9 w-full justify-center px-3" aria-label={`Remind me later: ${item.title}, ${item.subtitle}`}
           onClick={(event) => onAct(item, "later", event.detail === 0)}>
           <Bell aria-hidden="true" />
           Remind me later
         </Button>
-        <Button type="button" variant="default" size="compact" className="h-9 min-h-9 w-full justify-center px-3" aria-label={`Mark as done: ${item.title}`}
+        <Button type="button" variant="default" size="compact" className="h-9 min-h-9 w-full justify-center px-3" aria-label={`Mark as done: ${item.title}, ${item.subtitle}`}
           onClick={(event) => onAct(item, "done", event.detail === 0)}>
           <Check aria-hidden="true" />
           Mark as done

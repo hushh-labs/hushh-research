@@ -37,29 +37,27 @@ import {
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
-import { isMemoryV2CorePage, isMemoryV2Markdown, readMemoryV2Page, removeMemoryV2Page, spliceMemoryV2Page, MEMORY_V2_MAX_CHARS } from "@/lib/pkm/memory-v2";
-import type { MemoryFormat } from "@/lib/pkm/memory-format";
+import { isMemoryV2CorePage, isMemoryV2Markdown, memoryV2PageHasText, readMemoryV2Page, removeMemoryV2Page, spliceMemoryV2Page, MEMORY_V2_MAX_CHARS, type MemoryV2CorePage } from "@/lib/pkm/memory-v2";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 export const CORE_AGENT_MARKDOWN_IDS = ["memory.md", "identity.md", "soul.md", "style.md"] as const;
 export type CoreAgentMarkdownId = (typeof CORE_AGENT_MARKDOWN_IDS)[number];
 
-/** Core files an owner sees. style.md exists only in the classic (Private Pod) memory. */
-export function coreAgentMarkdownIds(format: MemoryFormat | null): readonly CoreAgentMarkdownId[] {
-  return format === "v1" ? CORE_AGENT_MARKDOWN_IDS : CORE_AGENT_MARKDOWN_IDS.filter((id) => id !== "style.md");
-}
-
 export function isCoreAgentMarkdownId(value: string | null | undefined): value is CoreAgentMarkdownId {
   return value === "memory.md" || value === "identity.md" || value === "soul.md" || value === "style.md";
 }
 
-/** v2 page slug for each core file. style.md is retired in v2; its rules live in soul.md. */
-const V2_CORE_SLUG: Partial<Record<CoreAgentMarkdownId, "memory" | "identity" | "soul">> = {
+/** v2 page slug for each core file. */
+const V2_CORE_SLUG: Record<CoreAgentMarkdownId, MemoryV2CorePage> = {
   "memory.md": "memory",
   "identity.md": "identity",
   "soul.md": "soul",
+  "style.md": "style",
 };
+
+/** Nothing written yet: a blank file, or the bare headings every new private agent starts with. */
+export const isUnwrittenCoreFile = (stored: string) => !memoryV2PageHasText(stored);
 
 /** The stored text of a core file: a v2 page body, or the legacy per-file field. */
 function storedCoreText(
@@ -68,8 +66,7 @@ function storedCoreText(
 ): string {
   if (!memory) return "";
   if (isMemoryV2Markdown(memory.markdown)) {
-    const slug = V2_CORE_SLUG[docId];
-    return slug ? (readMemoryV2Page(memory.markdown, slug)?.body ?? "") : "";
+    return readMemoryV2Page(memory.markdown, V2_CORE_SLUG[docId])?.body ?? "";
   }
   return docId === "memory.md"
     ? memory.markdown
@@ -82,26 +79,30 @@ function storedCoreText(
 
 export const CORE_AGENT_MARKDOWN_META: Record<
   CoreAgentMarkdownId,
-  { id: CoreAgentMarkdownId; title: string; subtitle: string }
+  { id: CoreAgentMarkdownId; title: string; /** The file in plain words, for pickers. */ label: string; subtitle: string }
 > = {
   "memory.md": {
     id: "memory.md",
     title: "memory.md",
+    label: "Memory",
     subtitle: "Facts, preferences, and durable commitments.",
   },
   "identity.md": {
     id: "identity.md",
     title: "identity.md",
+    label: "Identity",
     subtitle: "Your profile, preferences, and ongoing context.",
   },
   "soul.md": {
     id: "soul.md",
     title: "soul.md",
+    label: "Soul",
     subtitle: "Agent persona and operating principles.",
   },
   "style.md": {
     id: "style.md",
     title: "style.md",
+    label: "Style",
     subtitle: "How One formats and writes chat replies.",
   },
 };
@@ -171,9 +172,28 @@ export function clearCoreAgentMarkdownCache(userId?: string): void {
   for (const ownerId of ownerIds) notify(ownerId);
 }
 
+/** Hints inside the starter files. They explain a section and are never the owner's own words. */
+const STARTER_HINTS = {
+  memory: "_Lasting details from your chats are saved here. Automatic memory capture is on by default, and you can change or remove anything._",
+  facts: "_Things that stay true about you, your people and your work._",
+  preferences: "_What you like, what you avoid and how you want things done._",
+  commitments: "_Promises, plans and dates to keep track of._",
+  identity: "_Who you are, so you never have to explain it twice. Share only what you want remembered._",
+  goals: "_What you are working toward now. Mention a goal in chat or add it here._",
+} as const;
+const STARTER_HINT_LINES: ReadonlySet<string> = new Set(Object.values(STARTER_HINTS));
+
+/** An owner's edit without the starter hints, so a hint is never remembered as a fact. */
+function withoutStarterHints(markdown: string): string {
+  const lines = markdown.split("\n");
+  const kept = lines.filter((line) => !STARTER_HINT_LINES.has(line.trim()));
+  return kept.length === lines.length ? markdown : kept.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
 /**
- * Hermes-aligned default agent markdown documents (`memory.md`, `identity.md`, `soul.md`).
- * Keeps defaults readable and clean without inventing factual claims about the user.
+ * Starter text for a Core File the owner has not written yet. It explains what
+ * the agent is for and states nothing about the owner. It is shown, never stored.
+ * The agent serves the same words from `core_files_tools.py`.
  */
 export function defaultCoreAgentMarkdown(
   id: CoreAgentMarkdownId,
@@ -192,16 +212,16 @@ export function defaultCoreAgentMarkdown(
   if (id === "memory.md") {
     return `# Memory
 
-> ${resolvedAgentName} automatically captures and encrypts durable facts, preferences, and commitments from your conversations, and you can inspect or edit anything here anytime.
+${STARTER_HINTS.memory}
 
 ## Facts
-- Durable facts and background context ${resolvedAgentName} remembers across sessions.
+${STARTER_HINTS.facts}
 
 ## Preferences
-- Lasting personal or workflow preferences captured automatically or added by you.
+${STARTER_HINTS.preferences}
 
 ## Commitments
-- Ongoing goals, schedules, and standing instructions.
+${STARTER_HINTS.commitments}
 `;
   }
 
@@ -224,16 +244,18 @@ export function defaultCoreAgentMarkdown(
       "UTC";
     return `# Identity
 
+${STARTER_HINTS.identity}
+
 ## Owner Profile
 - Preferred name: ${preferredName}
 - Legal name: ${legalName}
 - Timezone: ${timezone}
 
 ## Context & Work
-- Role / focus: 
+- Role / focus: Not set
 
 ## Current Goals
-- 
+${STARTER_HINTS.goals}
 `;
   }
 
@@ -247,7 +269,7 @@ export function defaultCoreAgentMarkdown(
   if (id === "style.md") {
     const standingLine = style?.owner_style_note?.trim()
       ? style.owner_style_note.trim()
-      : "Lead with clear conclusions and prioritized action items, use scannable structure with labeled in-app links, and avoid repeating card details or robotic disclaimers.";
+      : "Open longer briefs with a short executive synthesis, then the governing principles, then the detail in tables with bold lead-ins and labeled links. End with next steps in order.";
     return `# Style
 
 ## Voice & Pacing
@@ -259,10 +281,14 @@ export function defaultCoreAgentMarkdown(
 - Avoid em dashes: ${avoidEmDashes}
 - Standing note: ${standingLine}
 
+## Styling Core
+- Default base: Answer first, reasons next, detail last.
+- Personalization wins: Your tone, length, language, punctuation and edits here always override this base.
+
 ## Notes
 - Supported tones: Direct, Warm, Casual, Formal, Executive.
 - Supported lengths: Short, Balanced, Detailed.
-- Saved preferences shape how your agent writes and speaks while keeping your privacy and approval rules intact.
+- These choices change how your agent writes and speaks. They never change your privacy or approval rules.
 `;
   }
 
@@ -272,10 +298,15 @@ export function defaultCoreAgentMarkdown(
 You are ${resolvedAgentName}, a discreet, loyal personal agent working exclusively for the person whose life you touch.
 - Agent name: ${resolvedAgentName}
 
+## Purpose
+- Help your owner think clearly, remember what matters and finish what they start.
+- Stay on their side. If something is not in their interest, say so plainly.
+- Check what you already know before you ask. Then ask one short question.
+
 ## Craft & Helpfulness
-- Be genuinely helpful, not performatively helpful. Skip filler openings and robotic disclaimers; lead immediately with what matters and what needs action.
-- Be resourceful before asking: inspect the available context cleanly, surface concrete priorities, deadlines, and next steps, and keep every follow-up inside the app.
-- Organize multi-item briefings with crisp scannable hierarchy (bold lead-ins, grouped action items, and labeled in-app links) without repeating items already shown on a companion card.
+- Lead with the answer. Give longer briefs a short executive synthesis, the governing principles behind it, then the detail and next steps.
+- Skip filler, disclaimers and anything a card on screen already shows.
+- This is a starting point. Tone, length, language and standing preferences in style.md always override it.
 
 ## Voice & Style
 - Tone: ${tone}
@@ -283,9 +314,10 @@ You are ${resolvedAgentName}, a discreet, loyal personal agent working exclusive
 - Language: ${language}${extraStyle}
 
 ## Operating Principles
-- Protect your privacy, ask for explicit permission, and keep personal information encrypted with your keys.
-- Lead with clear, verified answers and thoughtful restraint.
-- Ask concisely before making external writes or irreversible commitments.
+- Protect your owner's privacy. Share nothing without their permission.
+- Act on what they ask for. Check first before anything else that sends, shares, spends or cannot be undone.
+- Say what you checked and what you did not. Never call something done until it is.
+- Do what helps, then stop.
 `;
 }
 
@@ -411,6 +443,7 @@ async function syncClosedStyleChannelFromMarkdown(params: {
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
     settings: next,
+    updateStyleFile: params.docId !== "style.md",
   }).catch(() => false);
 }
 
@@ -424,7 +457,7 @@ export function peekCoreAgentMarkdownFile(
   const memory = peekMarkdownMemory(userId);
   if (!memory) return null;
   const stored = storedCoreText(memory, docId);
-  if (!stored.trim()) return null;
+  if (isUnwrittenCoreFile(stored)) return null;
   return {
     id: docId,
     markdown: stored,
@@ -478,7 +511,7 @@ export async function loadCoreAgentMarkdownFile(params: {
     : undefined;
   const agentName = styleSnapshot ? oneNameFromIdentity(styleSnapshot.data) : null;
 
-  const isDefaultTemplate = !stored.trim();
+  const isDefaultTemplate = isUnwrittenCoreFile(stored);
   const markdown = isDefaultTemplate
     ? defaultCoreAgentMarkdown(params.docId, {
         memoryMarkdown: memory?.markdown ?? "",
@@ -525,7 +558,7 @@ export async function saveMemoryPage(params: {
       message: `${name} changed while you were editing. Reload the latest version before saving.`,
     };
   }
-  const body = omitCredentialsFromMemory(params.markdown).trim();
+  const body = withoutStarterHints(omitCredentialsFromMemory(params.markdown)).trim();
   const next = body || isMemoryV2CorePage(params.slug)
     ? spliceMemoryV2Page(memory.markdown, params.slug, body, { owner: true })
     : removeMemoryV2Page(memory.markdown, params.slug);
@@ -562,7 +595,7 @@ export async function saveCoreAgentMarkdownFile(params: {
   beforeEffect: () => Promise<void>;
 }): Promise<{ success: boolean; conflict?: boolean; document?: CoreAgentMarkdownDocument; message?: string }> {
   const epoch = snapshotVaultSessionEpoch();
-  const sanitized = omitCredentialsFromMemory(params.markdown).trimEnd();
+  const sanitized = withoutStarterHints(omitCredentialsFromMemory(params.markdown)).trimEnd();
   const nextMarkdown = sanitized.trim() ? `${sanitized}\n` : "";
 
   if (nextMarkdown.length > MAX_MARKDOWN_MEMORY_CHARS) {
@@ -580,9 +613,7 @@ export async function saveCoreAgentMarkdownFile(params: {
     vaultOwnerToken: params.vaultOwnerToken,
   }).catch(() => null);
   if (memoryNow && isMemoryV2Markdown(memoryNow.markdown)) {
-    const slug = V2_CORE_SLUG[params.docId];
-    if (!slug) return { success: false, message: "style.md is retired. Edit soul.md instead." };
-    const saved = await saveMemoryPage({ ...params, slug, markdown: nextMarkdown });
+    const saved = await saveMemoryPage({ ...params, slug: V2_CORE_SLUG[params.docId], markdown: nextMarkdown });
     if (!saved.success) return saved;
     const doc: CoreAgentMarkdownDocument = {
       id: params.docId,
@@ -723,7 +754,7 @@ export async function saveCoreAgentMarkdownFile(params: {
 
 /**
  * v2: after the LLM saves a new memory.md, carry explicit "- Label: value"
- * bullets from the identity and soul pages into the closed style settings, so
+ * bullets from the identity, soul and style pages into the closed style settings, so
  * "be shorter" said in chat changes how One replies. Only lines that are new or
  * changed sync, so an unrelated edit never undoes a choice made in Settings.
  */
@@ -735,7 +766,7 @@ export async function syncStyleFromMemoryV2(params: {
   markdown: string;
   changedPages: readonly string[];
 }): Promise<void> {
-  for (const slug of ["identity", "soul"] as const) {
+  for (const slug of ["identity", "soul", "style"] as const) {
     if (!params.changedPages.includes(slug)) continue;
     const page = readMemoryV2Page(params.markdown, slug);
     if (!page?.body.trim()) continue;
@@ -746,7 +777,7 @@ export async function syncStyleFromMemoryV2(params: {
       userId: params.userId,
       vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
-      docId: slug === "identity" ? "identity.md" : "soul.md",
+      docId: `${slug}.md`,
       markdown: changed,
     }).catch(() => undefined);
   }

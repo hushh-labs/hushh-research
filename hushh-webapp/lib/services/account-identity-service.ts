@@ -1,5 +1,6 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import { claimPhoneForOwner, transferPhoneForOwner } from "./account-phone-claim";
 import type { User } from "firebase/auth";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
@@ -499,16 +500,23 @@ export class AccountIdentityService {
       return null;
     }
 
+    // The httpOnly `/api/auth/session` cookie exists only on the web Next.js
+    // origin; native Capacitor builds authenticate directly against
+    // `consent-protocol`, where `/api/auth/session` is intentionally absent.
+    const sessionCookieTask = Capacitor.isNativePlatform()
+      ? Promise.resolve(undefined)
+      : ApiService.createSession({
+          userId: work.userId,
+          email: user.email || "",
+          idToken,
+          displayName: user.displayName || undefined,
+          photoUrl: user.photoURL || undefined,
+          emailVerified: user.emailVerified,
+          phoneNumber: user.phoneNumber || undefined,
+        });
+
     const [, identityResult] = await Promise.allSettled([
-      ApiService.createSession({
-        userId: work.userId,
-        email: user.email || "",
-        idToken,
-        displayName: user.displayName || undefined,
-        photoUrl: user.photoURL || undefined,
-        emailVerified: user.emailVerified,
-        phoneNumber: user.phoneNumber || undefined,
-      }),
+      sessionCookieTask,
       ApiService.refreshAccountIdentityShadow(idToken),
     ]);
 

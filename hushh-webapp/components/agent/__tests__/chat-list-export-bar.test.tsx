@@ -35,7 +35,61 @@ const THREE_ROW_TABLE = `### Weekly Mail Summary
 | Maya | Mobile Polish | Ready |
 | Legal | Partner NDA | Waiting |`;
 
+const CAPABILITY_LIST = `Here is how I can help you today:
+
+- **Mail**: Draft, search and summarize your email
+- **Calendar**: Find open times and prepare invites
+- **Location**: Share where you are for a while
+- **Goals**: Turn a goal into steps
+- **Files**: Search and organize your Drive
+- **Money**: Check balances and bills`;
+
+const CAPABILITY_TABLE = `| Area | What I can do |
+| --- | --- |
+| Mail | Draft and search your email |
+| Calendar | Find open times |
+| Goals | Turn a goal into steps |
+| Files | Search your Drive |`;
+
+const table = (columns: number, rows: number) => [
+  Array.from({ length: columns }, (_, at) => `Column ${at + 1}`),
+  Array.from({ length: columns }, () => "---"),
+  ...Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, at) => `${row + 1}.${at + 1}`)),
+].map((cells) => `| ${cells.join(" | ")} |`).join("\n");
+
+const EXPENSE_TABLE = `| Item | Amount |
+| --- | --- |
+| Hotel | $420.00 |
+| Taxi | $38.50 |
+| Dinner | $61.20 |`;
+
 describe("extractStructuredChatExport & CSV hardening", () => {
+  it.each([
+    ["a list of what One can do", CAPABILITY_LIST],
+    ["a two column table of plain words", CAPABILITY_TABLE],
+    ["a list of six tasks", SIX_ITEM_LIST],
+    ["three columns about a few guests", THREE_ROW_TABLE],
+    ["a few figures", EXPENSE_TABLE],
+    ["nine rows", table(3, 9)],
+    ["a long table of two columns", table(2, 12)],
+  ])("never offers a file for %s on its own", (_, reply) => {
+    expect(extractStructuredChatExport(reply)).toBeNull();
+    expect(extractStructuredChatExport(reply, { fileRequested: true })).not.toBeNull();
+  });
+
+  it("offers a file for a long table only when it is the whole answer", () => {
+    expect(extractStructuredChatExport(table(3, 10))?.rows).toHaveLength(10);
+    expect(extractStructuredChatExport(table(3, 10), { besideCard: true })).toBeNull();
+    expect(extractStructuredChatExport(table(3, 10), { besideCard: true, fileRequested: true })?.rows).toHaveLength(10);
+  });
+
+  it("turns even a short list or table into a file once the person asked for one", () => {
+    expect(extractStructuredChatExport("- Milk\n- Bread and eggs", { fileRequested: true })?.itemCount).toBe(2);
+    expect(extractStructuredChatExport("| Item | Amount |\n| --- | --- |\n| Hotel | $420 |", { fileRequested: true })
+      ?.rows).toHaveLength(1);
+    expect(extractStructuredChatExport("I can put that in a file.", { fileRequested: true })).toBeNull();
+  });
+
   it("returns null for short replies, 5-item lists, 2-row tables, and fenced code", () => {
     expect(extractStructuredChatExport("Sounds good, I will follow up shortly.")).toBeNull();
 
@@ -65,8 +119,8 @@ describe("extractStructuredChatExport & CSV hardening", () => {
     expect(extractStructuredChatExport(fencedOnly)).toBeNull();
   });
 
-  it("extracts a 6+ item structured list with title, slug, and item/details columns", () => {
-    const result = extractStructuredChatExport(SIX_ITEM_LIST);
+  it("extracts a requested list with title, slug, and item/details columns", () => {
+    const result = extractStructuredChatExport(SIX_ITEM_LIST, { fileRequested: true });
     expect(result).not.toBeNull();
     expect(result?.kind).toBe("list");
     expect(result?.title).toBe("Loops to close");
@@ -80,8 +134,8 @@ describe("extractStructuredChatExport & CSV hardening", () => {
     ]);
   });
 
-  it("extracts a 3+ row Markdown table with headers and normalized cells", () => {
-    const result = extractStructuredChatExport(THREE_ROW_TABLE);
+  it("extracts a requested Markdown table with headers and normalized cells", () => {
+    const result = extractStructuredChatExport(THREE_ROW_TABLE, { fileRequested: true });
     expect(result).not.toBeNull();
     expect(result?.kind).toBe("table");
     expect(result?.title).toBe("Weekly Mail Summary");
@@ -130,7 +184,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
     const { rerender } = render(<ChatListExportBar text="All clear for today." />);
     expect(screen.queryByTestId("chat-list-export-bar")).toBeNull();
 
-    rerender(<ChatListExportBar text={THREE_ROW_TABLE} />);
+    rerender(<ChatListExportBar text={THREE_ROW_TABLE} fileRequested />);
     const tile = screen.getByTestId("chat-list-export-bar");
     expect(tile).toHaveAttribute("data-export-kind", "table");
     expect(screen.getByText("Weekly Mail Summary")).toBeInTheDocument();
@@ -160,6 +214,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
           id: "stream-1",
           role: "assistant",
           text: SIX_ITEM_LIST,
+          fileOffered: true,
           timestamp: "10:00",
           status: "streaming",
         }}
@@ -173,6 +228,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
           id: "err-1",
           role: "assistant",
           text: SIX_ITEM_LIST,
+          fileOffered: true,
           timestamp: "10:00",
           status: "error",
         }}
@@ -186,6 +242,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
           id: "done-1",
           role: "assistant",
           text: SIX_ITEM_LIST,
+          fileOffered: true,
           timestamp: "10:00",
           status: "done",
         }}
@@ -193,9 +250,32 @@ describe("ChatListExportBar and AgentBubble integration", () => {
     );
     const exportBar = screen.getByTestId("chat-list-export-bar");
     expect(exportBar).toHaveAttribute("data-export-kind", "list");
+    expect(exportBar).toHaveTextContent("6 items");
     expect(screen.getByTestId("agent-message-response-actions")).toHaveAttribute(
       "data-below-cards",
       "true",
     );
+  });
+
+  it("keeps an ordinary answer free of download buttons, whatever it lists", () => {
+    render(
+      <AgentBubble
+        message={{ id: "help-1", role: "assistant", text: CAPABILITY_LIST, timestamp: "10:00", status: "done" }}
+      />,
+    );
+    expect(screen.getByText(/Find open times/)).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-list-export-bar")).toBeNull();
+  });
+
+  it.each([[false, 1], [true, 0]])("with a card waiting on the owner: %s, shows %i bar for a long table", (waiting, bars) => {
+    render(
+      <AgentBubble
+        message={{
+          id: "long-1", role: "assistant", text: table(4, 12), timestamp: "10:00", status: "done",
+          ...(waiting ? { actionCards: [{ kind: "goal", id: "goal-card-1", status: "waiting" }] as never } : {}),
+        }}
+      />,
+    );
+    expect(screen.queryAllByTestId("chat-list-export-bar")).toHaveLength(bars);
   });
 });

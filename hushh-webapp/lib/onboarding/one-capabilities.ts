@@ -307,8 +307,8 @@ export const ONE_CAPABILITIES: readonly OneCapability[] = [
     // Nav owns the consent center: approvals, revocations, and the
     // Connections tab (trusted connections are Nav's domain too).
     agentId: "agent_nav",
-    title: "Consent",
-    description: "Access requests, approvals, and revocations.",
+    title: "Access",
+    description: "Review requests and manage who can see your information.",
     href: buildConsentCenterHref("pending"),
     icon: customCapabilityIcon(ConsentAgentIcon),
     tone: "consent",

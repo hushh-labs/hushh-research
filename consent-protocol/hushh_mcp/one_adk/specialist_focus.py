@@ -111,6 +111,7 @@ def scope_email_workspace_tools(callback_context: Any, llm_request: Any) -> None
         "propose_gmail_todo",
         "list_my_connections",
         "suggest_follow_ups",
+        "offer_file_download",
         "open_screen",
         "run_app_action",
         "list_app_actions",

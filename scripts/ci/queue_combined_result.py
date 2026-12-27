@@ -264,7 +264,7 @@ def same_queue_state(recorded, observed):
     }
 
 
-def current_head_reviewers(repository, member, policy, guard):
+def current_head_reviewers(member, policy, latest):
     """Prove approval against the current head and canonical maintainer authority.
 
     Native reviewDecision is null when GitHub has no review-count requirement;
@@ -279,10 +279,6 @@ def current_head_reviewers(repository, member, policy, guard):
     require(isinstance(reviewers, list) and reviewers
             and all(isinstance(login, str) and login for login in reviewers),
             "Canonical maintainer review cohort is malformed")
-    latest = guard._latest_reviews(repository, member["number"], read=api)
-    require(not any(row["state"] == "CHANGES_REQUESTED" or (
-        row["state"] == "DISMISSED" and row["commit_id"] == member["head"]
-    ) for row in latest.values()), "Resolve the outstanding or withdrawn review")
     return sorted(login for login, row in latest.items()
                   if login in reviewers and login != member["author"]
                   and row["state"] == "APPROVED" and row["commit_id"] == member["head"])
@@ -301,6 +297,12 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
     for member in included:
         require(branch != "main" or member["requester"] in allowed,
                 "The actual queue requester is not authorized to merge Main")
+        # Both admission and finalization use Main's projected team membership.
+        # Inspect withdrawals before any owner or maintainer self-approval.
+        latest = guard.uncontested_reviews(
+            repository, member["number"], member["head"], author=member["author"],
+            owners=protected_owners, read=api,
+        )
         owner_approval = guard.owner_queue_approval(
             author=member["author"], requester=member["requester"],
             review=member["review"], main_policy=main,
@@ -316,11 +318,9 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
                            and member["requester"] in maintainers)
         self_authorized = bool(owner_approval or maintainer_self)
         independent = ([] if self_authorized else
-                       current_head_reviewers(repository, member, policy, guard))
+                       current_head_reviewers(member, policy, latest))
         require(independent or self_authorized,
                 "Queued PR needs current review or its owner's explicit self-approval")
-        if self_authorized:
-            guard.require_uncontested_owner_approval(repository, member["number"], member["head"], read=api)
         member["approval_source"] = ("owner_queue_request" if owner_approval else
                                      "maintainer_queue_request" if maintainer_self else
                                      "current_head_review")
@@ -333,9 +333,7 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
             head=member["combined"], authority=authority_revision or base, repository_root=Path.cwd(),
         )
         protected = bool(semantic) or any(guard._matches(path, rule) for path in changed for rule in protected_paths)
-        approvals = owner_approval or (guard._owner_approvals(
-            repository, member["number"], member["head"], protected_owners, read=api,
-        ) if protected else [])
+        approvals = owner_approval or (guard.approved_owners(latest, member["head"], protected_owners) if protected else [])
         require(not protected or approvals, "Protected changes need the configured pipeline editors' current-head approval")
         member["protected_approvals"] = approvals
     return included
@@ -393,35 +391,31 @@ def snapshot():
             policy_revision, policy,
         )
         decision_base = decision.get("base")
+        decision_members = decision["members"]
+        # An early Main check can see a speculative predecessor before this
+        # runner starts. Accept only its exact first-parent prefix, never a
+        # different base or a missing, reordered or replaced member.
+        if (os.environ.get("QUEUE_ADMISSION_RUN_ID") and decision_base not in chain
+                and isinstance(decision_base, str) and SHA.fullmatch(decision_base)):
+            prefix = first_parent_chain(decision_base, chain[0])
+            chain = prefix[:-1] + chain
         require(
             decision.get("repository") == repository
             and decision.get("branch") == branch
             and decision.get("head") == group["head_sha"]
-            and decision_base in chain[: chain.index(live_base) + 1],
+            and decision_base in chain[: chain.index(live_base) + 1]
+            and [m["combined"] for m in decision_members] == chain[chain.index(decision_base) + 1:],
             "Main merge permission does not match this combined source",
         )
-        decision_members = decision["members"]
-        if decision_base == live_base:
-            included = decision_members
-        else:
-            split_idx = next(
-                (idx + 1 for idx, item in enumerate(decision_members) if item.get("combined") == live_base),
-                None,
-            )
-            require(
-                split_idx is not None
-                and 0 < split_idx < len(decision_members)
-                and [
-                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
-                    for m in decision_members[split_idx:]
-                ]
-                == [
-                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
-                    for m in included
-                ],
-                "Main merge permission does not match settled predecessor prefix",
-            )
-            included = decision_members[split_idx:]
+        remaining = decision_members[chain.index(live_base) - chain.index(decision_base):]
+        # Compare all live queue fields before adding Main's approval evidence.
+        require(
+            len(remaining) == len(included)
+            and all(all(key in signed and signed[key] == value for key, value in current.items())
+                    for signed, current in zip(remaining, included, strict=True)),
+            "Main merge permission does not match current queue members",
+        )
+        included = remaining
     else:
         authorize(repository, branch, live_base, included, policy=policy, authority_revision=policy_revision)
     after_destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
@@ -658,6 +652,10 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Integration",
     "CI Status Gate",
 })
+# Preflight Checks replaced these jobs and fails unless each check succeeded.
+SPLIT_PREFLIGHT_JOBS = frozenset({
+    "Secret Scan", "DCO", "PR Base Policy", "Path filters", "UI Contracts",
+})
 AUTH_HEALTH_PATHS = frozenset({
     "deploy/observability/auth_health_job.py",
     "deploy/observability/auth_health_inventory.py",
@@ -730,7 +728,12 @@ def _api_truncated_full_matrix_reusable(receipt, state, validation, read=api):
         for job in jobs
         if job.get("status") == "completed" and job.get("conclusion") == "success"
     }
-    if not FULL_PR_MATRIX_JOBS.issubset(succeeded):
+    required = FULL_PR_MATRIX_JOBS
+    present = {str(job.get("name", "")) for job in jobs}
+    if "Preflight Checks" in present:
+        # Any split job that still ran must also have passed.
+        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
+    if not required.issubset(succeeded):
         return False
     unit_jobs = [job for job in jobs if str(job.get("name", "")).startswith("Web Unit Contracts")]
     if not unit_jobs or not all(
@@ -906,8 +909,9 @@ def owner_admin_snapshot(number, expected_head):
                           GITHUB_CI_GOVERNANCE_FILE=policy_file.name)
         subprocess.run(["bash", "scripts/ci/verify-main-branch-protection.sh"],
                        check=True, timeout=120, env=parity_env)
-    guard.require_uncontested_owner_approval(
-        repository, number, expected_head, read=api
+    guard.uncontested_reviews(
+        repository, number, expected_head, author=actor,
+        owners=guard.resolve_allowed_users(policy["main"]), read=api
     )
     query = """query($number:Int!) { repository(owner:"hushh-labs",name:"hushh-research") {
       pullRequest(number:$number) { reviewThreads(first:100) { totalCount

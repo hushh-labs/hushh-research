@@ -129,3 +129,10 @@ def update_key(item: dict[str, Any]) -> tuple:
     except ValueError:
         newest = 0
     return (tier_of(item), newest, str(item.get("id") or ""))
+
+
+def owner_acts(card: dict[str, Any]) -> bool:
+    """Whether the owner has the next move. What someone else promised is not waiting on the owner."""
+    asks = card.get("obligations") or [card]
+    open_asks = [ask for ask in asks if ask.get("status", "open") == "open"] or [card]
+    return any(ask.get("kind") == "reply" for ask in open_asks)

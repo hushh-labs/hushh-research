@@ -35,9 +35,13 @@ def test_uat_runtime_capacity_is_bounded_and_revision_safe() -> None:
     # Quiet, long-lived Feed requests can fill a worker before the default
     # 60%-of-20 scale target. Keep shared API/Voice headroom while scaling earlier.
     assert "_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20" in workflow
-    from api.routes.document_feed_stream import MAX_STREAMS_PER_WORKER
+    # Scale-out starts at four requests, before even one worker's share is full.
+    from api.routes.document_feed_stream import MAX_STREAMS_PER_INSTANCE, streams_per_worker
 
-    assert 20 * 0.20 < MAX_STREAMS_PER_WORKER
+    for workers in (1, 2):
+        assert 20 * 0.20 < streams_per_worker(str(workers))
+        # Streams can never take every request slot of an instance.
+        assert workers * streams_per_worker(str(workers)) <= MAX_STREAMS_PER_INSTANCE <= 20 - 4
 
     assert '"--memory=${_CLOUD_RUN_MEMORY}"' in frontend_build
     assert '"--concurrency=${_CLOUD_RUN_CONCURRENCY}"' in frontend_build

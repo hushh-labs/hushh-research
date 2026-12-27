@@ -55,12 +55,11 @@ def approved_binding(environment: str = "production") -> dict:
     try:
         if environment not in {"production", "uat"}:
             raise ValueError
-        name = (
-            "ONE_METRICS_UAT_ADOPTION_BINDING_JSON"
+        raw = (
+            metrics_uat_authority.setting("ADOPTION_BINDING_JSON")
             if environment == "uat"
-            else "ONE_METRICS_ADOPTION_BINDING_JSON"
+            else os.environ.get("ONE_METRICS_ADOPTION_BINDING_JSON", "")
         )
-        raw = os.environ.get(name, "")
         if not raw or len(raw) > 4000:
             raise ValueError
         row = json.loads(raw)

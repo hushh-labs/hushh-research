@@ -5,7 +5,11 @@ queries together makes the public-key ownership and revocation predicates
 reviewable across participant status, preparation, checkout and settlement.
 """
 
-PARTICIPANT_STATE = """SELECT r.owner_user_id, r.requester_user_id, r.status, r.question,
+PARTICIPANT_STATE = """SELECT r.request_id, r.owner_user_id, r.requester_user_id, r.status, r.question,
+                   r.terms_digest, r.composer_consent_digest,
+                   d.has_content AS staged_has_content,
+                   d.source_revisions AS staged_revisions,
+                   d.vault_blob_ref AS staged_vault_blob_ref,
                    r.created_at, r.expires_at, r.answered_at, r.cancelled_at, r.declined_at,
                    owner_identity.display_name AS owner_display_name,
                    owner_identity.email AS owner_email,

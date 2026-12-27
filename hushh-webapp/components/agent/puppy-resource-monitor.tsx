@@ -401,12 +401,15 @@ const PANEL_DESCRIPTION =
 export function PuppyMachineSheet({
   className,
   triggerHost,
+  settings,
   ribbon = false,
   active = true,
 }: {
   className?: string;
   /** Keep warnings and the open sheet mounted when the picker closes. */
   triggerHost?: HTMLDivElement | null;
+  /** Mounted only inside the machine dialog or sheet. */
+  settings?: ReactNode;
   /** Place warnings across the ribbon, independently of its compact trigger. */
   ribbon?: boolean;
   /**
@@ -473,7 +476,9 @@ export function PuppyMachineSheet({
     if (!open) setAsSheet(livePresentation);
   }, [livePresentation, open]);
 
-  const trigger = <PuppyMachineTrigger />;
+  const settingsOnly = Boolean(settings) && !hasAnswer && !readable;
+  const title = settingsOnly ? "Machine settings" : PANEL_TITLE;
+  const trigger = <PuppyMachineTrigger>{title}</PuppyMachineTrigger>;
   const placeTrigger = (node: ReactNode) => triggerHost === undefined
     ? node
     : triggerHost ? createPortal(node, triggerHost) : null;
@@ -481,30 +486,33 @@ export function PuppyMachineSheet({
   // The container is already the boundary. A second bordered card inside it
   // would be a box drawn around a box.
   const panel = (
-    <PuppyResourceMonitor
-      payload={payload}
-      readAt={readAt}
-      link={link}
-      onMachine={onMachine}
-      className="rounded-none border-0"
-      onRetryLink={retryLink}
-      retryingLink={retryingLink}
-      scheduled={onMachine ? (
-        <PuppyJobList
-          payload={scheduled.payload}
-          busyIds={scheduled.busyIds}
-          errors={scheduled.errors}
-          onToggle={scheduled.onToggle}
-          onMachine={onMachine}
-        />
-      ) : null}
-    />
+    <>
+      <PuppyResourceMonitor
+        payload={payload}
+        readAt={readAt}
+        link={link}
+        onMachine={onMachine}
+        className="rounded-none border-0"
+        onRetryLink={retryLink}
+        retryingLink={retryingLink}
+        scheduled={onMachine ? (
+          <PuppyJobList
+            payload={scheduled.payload}
+            busyIds={scheduled.busyIds}
+            errors={scheduled.errors}
+            onToggle={scheduled.onToggle}
+            onMachine={onMachine}
+          />
+        ) : null}
+      />
+      {settings}
+    </>
   );
 
   return (
     <div className={cn(ribbon ? "contents" : "flex min-w-0 flex-col gap-2", className)}>
       {notice ? <div className={cn("min-w-0 [overflow-wrap:anywhere]", ribbon && "col-span-2 row-start-2")}><LinkNotice state={notice} /></div> : null}
-      {hasAnswer || readable || (!onMachine && link?.state === "unavailable") ? (
+      {settingsOnly || hasAnswer || readable || (!onMachine && link?.state === "unavailable") ? (
       <div className={cn(triggerHost !== undefined ? "contents" : "flex justify-end", ribbon && "col-start-2 row-start-1 self-start")}>
         {asSheet ? (
           <Sheet open={active && open} onOpenChange={setOpen} modal>
@@ -518,7 +526,7 @@ export function PuppyMachineSheet({
               className="flex flex-col gap-0 overflow-hidden p-0"
             >
               <SheetHeader className="shrink-0 px-4 pb-2 pr-12 pt-3 text-left">
-                <SheetTitle className="text-base">{PANEL_TITLE}</SheetTitle>
+                <SheetTitle className="text-base">{title}</SheetTitle>
                 <SheetDescription>{PANEL_DESCRIPTION}</SheetDescription>
               </SheetHeader>
               {/* No padding of its own: every section inside already carries
@@ -547,7 +555,7 @@ export function PuppyMachineSheet({
               srDescription={PANEL_DESCRIPTION}
             >
               <DialogHeader className="shrink-0 px-4 pb-2 pr-12 pt-3 text-left">
-                <DialogTitle className="text-base">{PANEL_TITLE}</DialogTitle>
+                <DialogTitle className="text-base">{title}</DialogTitle>
                 <p className="text-sm text-muted-foreground" aria-hidden>
                   {PANEL_DESCRIPTION}
                 </p>

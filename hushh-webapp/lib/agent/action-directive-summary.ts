@@ -19,7 +19,9 @@
  * unit test asserts that against every branch.
  */
 
+import { isMemoryShare, memoryShareProposal } from "@/lib/agent/memory-share";
 import { chatNavigation } from "./chat-navigation";
+import { connectPersonCard } from "./connect-person-card";
 import {
   CONNECT_CONNECTIONS_LIST_HREF,
   CONNECT_SEARCH_QUERY_PARAM,
@@ -192,6 +194,16 @@ export function describeDirectiveForOwner(
       const who = text(resolved.displayName);
       return who ? `Withdraw your request to ${who}.` : "Withdraw your request.";
     }
+    case "connect.accept_request":
+      return `Accept the connection request from ${text(resolved.person) || "this person"}.`;
+    case "connect.cancel_request":
+      return `Cancel your connection request to ${text(resolved.person) || "this person"}.`;
+    case "connect.reject_request":
+      return `Decline the connection request from ${text(resolved.person) || "this person"}.`;
+    case "connect.remove_connection":
+      return `Remove your connection with ${text(resolved.person) || "this person"}.`;
+    case "tasks.remove":
+      return text(resolved.title) ? `Remove the task "${text(resolved.title)}".` : "Remove this task.";
     case "connect.send_request": {
       const who = text(
         resolved.person ??
@@ -240,6 +252,7 @@ export function coreFileReplacement(slots: Record<string, unknown>) {
 
 /** Review and sending must use the same resolved person and message. */
 export function directMessageProposal(slots: Record<string, unknown>) {
+  if (isMemoryShare(slots)) return null;
   const personRef = slots.recipientPersonRef ?? slots.recipient_person_ref;
   const name = slots.recipientName ?? slots.recipient_name;
   const body = slots.body;
@@ -481,6 +494,12 @@ export function reconcileUnverifiedActionMessage(
   return [...keptParagraphs, fallback].filter(Boolean).join("\n\n");
 }
 
+/** Actions one sentence describes completely, for when they need the owner's answer. */
+const ONE_LINE_REVIEWS: ReadonlySet<string> = new Set([
+  "connect.accept_request", "connect.cancel_request", "connect.reject_request", "connect.remove_connection",
+  "consent.deny", "consent.revoke", "consent.cancel_request", "tasks.remove",
+]);
+
 /** A label alone cannot authorize a write from a completed native turn. */
 export function nativeActionReview(actionId: string, slots: Record<string, unknown>) {
   const connectNavigation = resolveConnectNavigationProposal(actionId, slots);
@@ -490,7 +509,17 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
       details: connectNavigation.details,
     };
   }
+  if (actionId === "people.profile.connect") {
+    return { summary: "Send a request to this profile?", details: [] };
+  }
   if (actionId === "connect.send_request") {
+    if (Array.isArray(slots.people)) {
+      const card = connectPersonCard(actionId, slots);
+      return card && {
+        summary: `Connect with ${card.people.map((person) => person.name).join(", ")}?`,
+        details: [],
+      };
+    }
     const connectRequest = resolveConnectSendRequestProposal(slots);
     if (connectRequest) {
       return {
@@ -500,6 +529,8 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
     }
   }
   if (actionId === "messages.send_direct") {
+    const share = memoryShareProposal(slots);
+    if (share) return { summary: `Choose memories to share with ${share.name}.`, details: [] };
     const message = directMessageProposal(slots);
     if (message) return {
       summary: `Send a message to ${message.name}?`,
@@ -595,6 +626,9 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
         : `Send your enquiry to ${resolved.advisorName}?`,
       details,
     };
+  }
+  if (ONE_LINE_REVIEWS.has(actionId)) {
+    return { summary: describeDirectiveForOwner(actionId, "do this", slots, { requiresConfirmation: true }), details: [] };
   }
   return null;
 }

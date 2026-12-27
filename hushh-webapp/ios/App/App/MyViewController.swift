@@ -298,6 +298,9 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private var launchCoverObservation: NSKeyValueObservation?
     private let networkMonitor = NWPathMonitor()
     private var networkOnline: Bool?
+    private var pendingOfflineReport: DispatchWorkItem?
+    private var networkForegroundObservers: [NSObjectProtocol] = []
+    private static let offlineReportDelay: TimeInterval = 1.5
     private var safeAreaObservation: NSKeyValueObservation?
     private var lastPublishedSafeAreaTop: CGFloat?
     private var lastPublishedSafeAreaBottom: CGFloat?
@@ -479,6 +482,28 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         }
     }
 
+    private func applyNetworkPath(_ path: NWPath) {
+        if path.status != .unsatisfied {
+            pendingOfflineReport?.cancel()
+            pendingOfflineReport = nil
+            setNetworkOnline(true)
+        } else if networkOnline != false, pendingOfflineReport == nil {
+            // Wi-Fi, VPN and wake changes drop the path briefly. Report only a lasting loss.
+            let report = DispatchWorkItem { [weak self] in
+                self?.pendingOfflineReport = nil
+                self?.setNetworkOnline(false)
+            }
+            pendingOfflineReport = report
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.offlineReportDelay, execute: report)
+        }
+    }
+
+    private func setNetworkOnline(_ online: Bool) {
+        guard networkOnline != online else { return }
+        networkOnline = online
+        publishNetworkStatus()
+    }
+
     private func publishNetworkStatus() {
         guard let networkOnline, let webView else { return }
         // Publish a connectivity hint only. Requests still determine service availability.
@@ -494,6 +519,8 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
 
     deinit {
         networkMonitor.cancel()
+        pendingOfflineReport?.cancel()
+        networkForegroundObservers.forEach(NotificationCenter.default.removeObserver)
         #if DEBUG || HUSHH_NATIVE_HISTORY_STUDY
         if let historyQualificationObserver { NotificationCenter.default.removeObserver(historyQualificationObserver) }
         #endif
@@ -505,12 +532,19 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
     override func viewDidLoad() {
         super.viewDidLoad()
         networkMonitor.pathUpdateHandler = { [weak self] path in
-            let online = path.status != .unsatisfied
-            guard let self, self.networkOnline != online else { return }
-            self.networkOnline = online
-            self.publishNetworkStatus()
+            self?.applyNetworkPath(path)
         }
         networkMonitor.start(queue: .main)
+        networkForegroundObservers = [
+            UIApplication.willEnterForegroundNotification,
+            UIApplication.didBecomeActiveNotification,
+        ].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.networkOnline != nil else { return }
+                self.applyNetworkPath(self.networkMonitor.currentPath)
+                self.publishNetworkStatus()
+            }
+        }
 
         if let webView = self.webView {
             let forwarder = HushhMainFrameNavigationDelegate(target: webView.navigationDelegate) { [weak self] webView in

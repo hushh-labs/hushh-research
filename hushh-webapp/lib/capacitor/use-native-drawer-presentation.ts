@@ -12,7 +12,7 @@ import { nativeProfileTargetCanPrepare, type ProfilePreparationDescription } fro
 
 export type NativeDrawerPort = {
   family: NativeDrawerFamily; owner: string | null; vaultEpoch: number; ready: boolean;
-  open: boolean; title: string; searchable?: boolean; loading?: boolean; historyMessageSearch?: boolean;
+  open: boolean; title: string; searchable?: boolean; loading?: boolean; historyMessageSearch?: boolean; historyClearMain?: boolean;
   profileMenuRows?: boolean;
   enabled?: boolean;
   surfaceOpen?: boolean;
@@ -104,12 +104,14 @@ export function useNativeDrawerPresentation(port: NativeDrawerPort): "web" | "pr
       if (active) contentHandoffSupported.current = capability.profileContentHandoff === true;
       if (active) preparationSupported.current = capability.profilePreparation === true;
       if (active) setSupported(capability.contractVersion === 1 && capability.supported && capability.wholePresentation &&
-        (port.family !== "history" || capability.historyActions === true && (!port.historyMessageSearch || capability.historyMessageSearch === true)) &&
+        (port.family !== "history" || capability.historyActions === true &&
+          (!port.historyMessageSearch || capability.historyMessageSearch === true) &&
+          (!port.historyClearMain || capability.historyClearMain === true)) &&
         (port.family !== "agent-profile" || capability.agentProfileMenu === true) &&
         (!port.profileMenuRows || capability.profileMenuRows === true));
     }).catch(() => { if (active) setSupported(false); });
     return () => { active = false; removeObservation(); void observer?.remove(); };
-  }, [port.family, port.profileMenuRows, port.historyMessageSearch, interfaceRevision]);
+  }, [port.family, port.profileMenuRows, port.historyMessageSearch, port.historyClearMain, interfaceRevision]);
   const presentationAllowed = port.family === "profile" && port.open && !!port.preparation && preparationSupported.current
     ? nativeProfileTargetCanPrepare(privacy, port.preparation) : nativePrivacyCanInteract(privacy ?? undefined);
   useEffect(() => {

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from api.middleware import require_firebase_auth, verify_user_id_match
-from api.middlewares.rate_limit import limiter
+from api.middlewares.rate_limit import RateLimits, limiter, person_budget
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_calendar_service import (
@@ -28,6 +28,20 @@ router = APIRouter(
     tags=["One Calendar"],
     dependencies=[Depends(require_one_calendar_enabled)],
 )
+
+# Per signed-in person, counted on each route's own sign-in (see ``person_budget``).
+_CONNECT = [
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_firebase))
+]
+_STATUS = [Depends(person_budget("calendar:read", RateLimits.CALENDAR_READ, require_firebase_auth))]
+_DISCONNECT = [
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, require_firebase_auth))
+]
+_EVENTS = [Depends(person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_owner))]
+_AVAILABILITY = [
+    Depends(person_budget("calendar:check", RateLimits.CALENDAR_CHECK, hub_content_owner))
+]
+_CHANGE = [Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_owner))]
 
 
 class _UserRequest(BaseModel):
@@ -90,6 +104,9 @@ class CalendarProposal(_UserRequest):
     end_at: str | None = Field(default=None, max_length=64)
     time_zone: str | None = Field(default=None, max_length=128)
     attendees: list[str] = Field(default_factory=list, max_length=100)
+    # An edit names the guests it adds or removes; everyone else stays as Calendar has them.
+    add_attendees: list[str] | None = Field(default=None, max_length=100)
+    remove_attendees: list[str] | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=8000)
     location: str | None = Field(default=None, max_length=1024)
     send_updates: bool = True
@@ -152,7 +169,7 @@ def _http(exc: Exception) -> HTTPException:
     )
 
 
-@router.post("/connect/start")
+@router.post("/connect/start", dependencies=_CONNECT)
 async def start_connect(
     payload: CalendarConnectStart, firebase_uid: str = Depends(hub_content_firebase)
 ):
@@ -181,7 +198,7 @@ async def start_connect(
         raise _http(exc) from exc
 
 
-@router.post("/connect/complete")
+@router.post("/connect/complete", dependencies=_CONNECT)
 async def complete_connect(
     payload: CalendarConnectComplete, firebase_uid: str = Depends(hub_content_firebase)
 ):
@@ -200,7 +217,7 @@ async def complete_connect(
         raise _http(exc) from exc
 
 
-@router.post("/connect/native/start")
+@router.post("/connect/native/start", dependencies=_CONNECT)
 async def start_native_connect(
     payload: CalendarNativeConnectStart | None = None,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -228,7 +245,7 @@ async def start_native_connect(
         raise _http(exc) from exc
 
 
-@router.post("/connect/native/complete")
+@router.post("/connect/native/complete", dependencies=_CONNECT)
 async def complete_native_connect(
     payload: CalendarNativeConnectComplete,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -246,7 +263,7 @@ async def complete_native_connect(
         raise _http(exc) from exc
 
 
-@router.get("/status/{user_id}")
+@router.get("/status/{user_id}", dependencies=_STATUS)
 async def calendar_status(user_id: str, firebase_uid: str = Depends(require_firebase_auth)):
     verify_user_id_match(firebase_uid, user_id)
     try:
@@ -292,7 +309,7 @@ async def guest_photo_token(
         raise _http(exc) from exc
 
 
-@router.post("/disconnect")
+@router.post("/disconnect", dependencies=_DISCONNECT)
 async def disconnect(
     payload: CalendarDisconnect, firebase_uid: str = Depends(require_firebase_auth)
 ):
@@ -307,7 +324,7 @@ async def disconnect(
         raise _http(exc) from exc
 
 
-@router.post("/events")
+@router.post("/events", dependencies=_EVENTS)
 async def events(payload: CalendarRange, token: dict = Depends(hub_content_owner)):
     try:
         return await get_google_calendar_service().list_events(
@@ -317,7 +334,7 @@ async def events(payload: CalendarRange, token: dict = Depends(hub_content_owner
         raise _http(exc) from exc
 
 
-@router.post("/availability")
+@router.post("/availability", dependencies=_AVAILABILITY)
 async def availability(payload: CalendarRange, token: dict = Depends(hub_content_owner)):
     try:
         return await get_google_calendar_service().freebusy(
@@ -330,7 +347,7 @@ async def availability(payload: CalendarRange, token: dict = Depends(hub_content
         raise _http(exc) from exc
 
 
-@router.post("/proposals")
+@router.post("/proposals", dependencies=_CHANGE)
 async def proposal(payload: CalendarProposal, token: dict = Depends(hub_content_owner)):
     verify_user_id_match(token["user_id"], payload.user_id)
     try:
@@ -346,7 +363,7 @@ async def proposal(payload: CalendarProposal, token: dict = Depends(hub_content_
         raise _http(exc) from exc
 
 
-@router.delete("/proposals/{proposal_id}")
+@router.delete("/proposals/{proposal_id}", dependencies=_CHANGE)
 async def cancel_proposal(
     proposal_id: str = Path(min_length=8, max_length=256),
     token: dict = Depends(hub_content_owner),
@@ -361,7 +378,7 @@ async def cancel_proposal(
     return {"proposal_id": proposal_id, "status": status or "unknown"}
 
 
-@router.post("/proposals/execute")
+@router.post("/proposals/execute", dependencies=_CHANGE)
 async def execute(payload: CalendarExecute, token: dict = Depends(hub_content_owner)):
     verify_user_id_match(token["user_id"], payload.user_id)
     try:

@@ -81,6 +81,8 @@ type StructuredExperienceErrorBoundaryProps = {
   children: ReactNode;
   experienceType?: string | null;
   resetKey?: string | number | null;
+  /** What to show instead of the plain Retry row. */
+  fallback?: ReactNode;
 };
 
 /**
@@ -127,6 +129,7 @@ export class StructuredExperienceErrorBoundary extends Component<
     if (!this.state.hasError) {
       return this.props.children;
     }
+    if (this.props.fallback) return this.props.fallback;
     return (
       <div
         role="status"

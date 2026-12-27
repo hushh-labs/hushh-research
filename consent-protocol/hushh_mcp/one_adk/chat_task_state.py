@@ -18,12 +18,17 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from hushh_mcp.agents.calendar.guest_review import stored_rosters
+from hushh_mcp.agents.calendar.guest_review import saved_rosters, with_past_addresses
 from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_TOOL,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
 from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held, mailbox_hint
+from hushh_mcp.one_adk.person_history import (
+    mailbox_hints,
+    shown_rows,
+    without_raw_addresses,
+)
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
@@ -51,6 +56,7 @@ _PERSON_FIELDS = (
     "omitted_choices",
     "directory_matches",
     "suggestions",
+    "past_addresses",
     "searched",
     "unavailable",
     "unchecked",
@@ -58,6 +64,25 @@ _PERSON_FIELDS = (
 
 
 _NAMES = ("name", "matched_name")
+
+
+def _fact(key: str, value: Any) -> Any:
+    """One fact as saved. No email address is ever kept here, whichever source it came from.
+
+    A choice keeps a hint of its mailbox, which is enough to know which one was meant. The
+    next lookup reads the address again.
+    """
+    if isinstance(value, list):
+        hints = mailbox_hints(
+            str(row.get("email") or "") if isinstance(row, dict) else "" for row in value
+        )
+        value = [
+            {**{k: v for k, v in row.items() if k != "email"}, "mailbox_hint": hint}
+            if hint
+            else row
+            for row, hint in zip(value, hints, strict=True)
+        ]
+    return without_raw_addresses(value, instead=mailbox_hint)
 
 
 def _binding(state_getter: Callable[[str], Any]) -> list[str]:
@@ -122,7 +147,7 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
         source = _SOURCE_TOOLS.get(name)
         found = response.get("people") if isinstance(response, dict) else None
         rows = [
-            {key: row[key] for key in _PERSON_FIELDS if row.get(key)}
+            {key: _fact(key, row[key]) for key in _PERSON_FIELDS if row.get(key)}
             for row in (found if isinstance(found, list) else [])
             if isinstance(row, dict) and row.get("name") and row.get("status")
         ]
@@ -196,28 +221,25 @@ def _guest_view(guest: dict[str, Any]) -> dict[str, Any]:
             return {**view, "status": "settled"}
         # The choice lives in this process for minutes, so a restart or a pause loses it.
         return {**view, "status": "choose_this_contact_again", "still_open": True}
+    guest = with_past_addresses(guest, shown_rows)
     return {**(guest.get("lookup") or {}), "name": guest["name"], "still_open": True}
 
 
 def _calendar(state_getter: Callable[[str], Any]) -> list[dict[str, Any]]:
     views = []
-    for roster in stored_rosters(state_getter).values():
-        if (
-            not isinstance(roster, dict)
-            or [roster.get("owner_id"), roster.get("conversation_id")] != _binding(state_getter)
-            or float(roster.get("expires_at") or 0) <= time.time()
-        ):
-            continue
-        guests = [_guest_view(guest) for guest in roster.get("guests") or ()]
-        unplaced = list(roster.get("unplaced") or ())
+    for saved in saved_rosters(state_getter):
+        roster = saved.model_dump(mode="json")
+        guests = [_guest_view(guest) for guest in roster["guests"]]
+        unplaced = roster["unplaced"]
         views.append(
             {
                 "change": roster.get("action"),
                 "guests": guests,
                 **({"named_not_placed": unplaced} if unplaced else {}),
-                "left_out_by_owner": roster.get("removed") or [],
-                "revision": roster.get("revision") or 0,
-                "review_covers_everyone": bool(roster.get("proposal_id"))
+                "left_out_by_owner": saved.left_out,
+                **({"draft_not_booked": draft} if (draft := roster["draft"]) else {}),
+                "revision": roster["revision"],
+                "review_covers_everyone": bool(roster["proposal_id"])
                 and not unplaced
                 and not any("still_open" in guest for guest in guests),
             }
@@ -231,7 +253,9 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         return ""
     held = _held(state_getter)
     calendar = [
-        view for view in _calendar(state_getter) if view["guests"] or view.get("named_not_placed")
+        view
+        for view in _calendar(state_getter)
+        if view["guests"] or view.get("named_not_placed") or view["left_out_by_owner"]
     ]
     withdrawn = state_getter(STATE_REVIEW_WITHDRAWN)
     if held is None and not calendar and not withdrawn:
@@ -258,7 +282,11 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         + "\nUse it to know who a name, a pronoun or 'the other one' means, and never ask again "
         "for something settled here. The owner's newest words win over it. Everyone marked "
         "still_open or named_not_placed stays part of the request until settled or left out by the "
-        "owner. Statuses "
+        "owner. An edit changes only what the owner names: keep every other guest and the time and "
+        "title in draft_not_booked. When the owner takes a removal back, call the tool with those "
+        "people again and never ask whether to add them. When the owner says yes to an address in "
+        "past_addresses, call the tool with that person's name: it fills in the full address, so "
+        "never ask for it. Statuses "
         "can change, so call the tool again before acting. Say these facts in everyday words."
     )
 

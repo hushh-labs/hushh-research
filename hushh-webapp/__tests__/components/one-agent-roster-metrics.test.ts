@@ -12,6 +12,11 @@ import { clearMarkdownMemory, loadMarkdownMemory } from "@/lib/pkm/markdown-memo
 import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 
+const summary = vi.hoisted(() => ({ count: null as number | null }));
+vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
+  useConsentPendingSummaryCount: () => summary.count,
+}));
+
 function locationState(
   overrides: Partial<OneLocationState> = {},
 ): OneLocationState {
@@ -94,6 +99,25 @@ describe("One agent roster live indicators", () => {
         locationState({ receivedGrants: [{ status: "approved" } as any] }),
       ),
     ).toBe(false);
+  });
+
+  it("updates Access from the live summary, including a resolved zero", () => {
+    CacheService.getInstance().set(CACHE_KEYS.PENDING_CONSENTS("u-access"), [{ id: "old" }], 60_000);
+    const { result, rerender } = renderHook(() =>
+      useOneAgentRosterModel({ userId: "u-access", capabilityStatusById: {} }),
+    );
+    try {
+      summary.count = 2;
+      rerender();
+      expect(result.current.visibleModes[0]).toMatchObject({
+        id: "consent", primaryMetric: { value: "2", label: "requests" },
+      });
+      summary.count = 0;
+      rerender();
+      expect(result.current.visibleModes[0]?.primaryMetric).toEqual({ value: "0", label: "requests" });
+    } finally {
+      summary.count = null;
+    }
   });
 
   it("maps cached Mail attention counts under gmail without leaking consent requests", () => {

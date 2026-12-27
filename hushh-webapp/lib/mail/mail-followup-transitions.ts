@@ -47,6 +47,19 @@ export function appendFindings(
   return additions.length ? [...additions, ...rows] : rows;
 }
 
+const words = (quote: string) => quote.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+
+/**
+ * The model cut a saved sentence differently: the new quote is part of the saved one, or adds only a
+ * few words around it. A quote that adds more may ask for something else, so it is kept.
+ */
+function sameRequest(saved: string, found: string) {
+  const [a, b] = [words(saved), words(found)];
+  if (!a || !b) return false;
+  if (` ${a} `.includes(` ${b} `)) return true;
+  return ` ${b} `.includes(` ${a} `) && a.split(" ").length * 3 >= b.split(" ").length * 2;
+}
+
 /** The original check identity is immutable. A later actor has its own source for replies. */
 export function applyReply(
   rows: TodoItem[],
@@ -70,7 +83,17 @@ export function applyReply(
   if (asks.some((ask) => ask.waiting_on !== "owner" || ask.thread !== item.thread)) {
     throw new Error("The follow-up belongs to a different conversation.");
   }
-  const expanded = appendFindings(rows, item, asks, create);
+  // Compared with saved rows only, finished and removed ones too: one answer may list two requests
+  // where one quote holds the other.
+  const saved = rows.flatMap(({ mailFollowup: held }) =>
+    held?.account === item.account && held.connection === item.connection
+      ? [held, ...(held.next ? [held.next] : [])]
+      : [],
+  );
+  const fresh = asks.filter(
+    (ask) => !saved.some((held) => held.source === ask.source && sameRequest(held.quote, ask.quote)),
+  );
+  const expanded = appendFindings(rows, item, fresh, create);
   if (!received && (!next || next.source === item.next?.source || next.source === item.lastReplySource))
     return expanded;
   const changed = received

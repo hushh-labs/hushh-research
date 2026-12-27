@@ -258,7 +258,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
    into a substitute account. Owner/epoch changes suppress late submission. Unchanged
    uncertain retries reuse the request key and never claim an earlier request was unsent.
 8. Public owner references resolve server-side and the domain rechecks the relationship
-   under locks. B's Sent documents projection is separate from A's pending/Needs You count;
+   under locks. B's Sent projection is separate from A's pending/Needs You count;
    it reveals no private matches and remains available when creation is disabled.
 
 ## Paid Answer Receiving and Settlement Checks

@@ -337,7 +337,8 @@ def _nonproduction_export_scope(environment: Literal["dev", "uat"]):
         if uid.strip()
     }
     if (
-        os.getenv(f"ONE_PLG_{prefix}_EXPORT_ENABLED") != "true"
+        os.getenv("ONE_PLG_ACTIVITY_EXPORT_ENABLED", os.getenv(f"ONE_PLG_{prefix}_EXPORT_ENABLED"))
+        != "true"
         or os.getenv("ONE_PLG_ACTIVITY_ENABLED") != "true"
         or os.getenv(f"ONE_PLG_ACTIVITY_{prefix}_ENABLED") != "true"
         or os.getenv("ONE_PLG_ACTIVITY_ALL_REGISTERED") == "true"

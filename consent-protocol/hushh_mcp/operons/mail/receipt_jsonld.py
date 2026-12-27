@@ -294,6 +294,22 @@ def _extract_line_items(node: dict[str, Any], default_currency: str | None) -> l
     return items
 
 
+def _event(schema_type: str, node: dict[str, Any]) -> dict[str, str] | None:
+    """The day this is about: when a parcel arrives, a flight leaves or a stay begins."""
+    about = node.get("reservationFor")
+    about = about if isinstance(about, dict) else {}
+    if schema_type == "ParcelDelivery":
+        kind, raw = "delivery", node.get("expectedArrivalUntil") or node.get("expectedArrivalFrom")
+    elif schema_type == "FlightReservation":
+        kind, raw = "event", about.get("departureTime")
+    elif schema_type == "LodgingReservation":
+        kind, raw = "event", node.get("checkinTime") or node.get("checkinDate")
+    else:
+        return None
+    day = re.match(r"\d{4}-\d{2}-\d{2}", raw) if isinstance(raw, str) else None
+    return {"kind": kind, "date": day[0]} if day else None
+
+
 def _normalize_schema_entity(node: dict[str, Any]) -> dict[str, Any] | None:
     schema_type = _schema_type_name(node.get("@type"))
     if not schema_type:
@@ -343,6 +359,7 @@ def _normalize_schema_entity(node: dict[str, Any]) -> dict[str, Any] | None:
         "price_currency": price_currency,
         "line_items": line_items,
         "raw_quote": " | ".join(quote_parts),
+        "event": _event(schema_type, node),
     }
 
 

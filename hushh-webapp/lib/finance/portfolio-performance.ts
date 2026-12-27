@@ -86,3 +86,39 @@ export function positionsForBand(
 export function concentrationSummary(data: ReadonlyArray<{ symbol: string; weightPct: number }>) {
   return { count: data.length, topPct: data.reduce((sum, row) => sum + row.weightPct, 0), largest: data[0] ?? null };
 }
+
+export interface ConcentrationClassification {
+  tier: "high" | "moderate" | "diversified" | "unknown";
+  badgeLabel: string;
+  spreadDescription: string;
+}
+
+/** Single canonical concentration scale shared across Performance, Overview, and Advisor Review. */
+export function classifyConcentration(largestWeightPct: number | null | undefined): ConcentrationClassification {
+  if (typeof largestWeightPct !== "number" || !Number.isFinite(largestWeightPct) || largestWeightPct <= 0) {
+    return {
+      tier: "unknown",
+      badgeLabel: "Unknown",
+      spreadDescription: "spread across your holdings",
+    };
+  }
+  if (largestWeightPct >= 25) {
+    return {
+      tier: "high",
+      badgeLabel: "Concentrated",
+      spreadDescription: "heavily concentrated in one holding",
+    };
+  }
+  if (largestWeightPct >= 12) {
+    return {
+      tier: "moderate",
+      badgeLabel: "Moderately concentrated",
+      spreadDescription: "moderately concentrated",
+    };
+  }
+  return {
+    tier: "diversified",
+    badgeLabel: "Diversified",
+    spreadDescription: "well spread out, not concentrated",
+  };
+}

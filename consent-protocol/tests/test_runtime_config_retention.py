@@ -432,11 +432,20 @@ def test_owner_activity_settings_survive_writer_and_hydration(
     assert all(actual[key] is value for key, value in stored.items())
     assert "one_plg_export_account_ids" not in actual
     monkeypatch.setattr(runtime_settings.os, "environ", os.environ.copy())
-    for key in stored:
-        monkeypatch.delenv(key.upper(), raising=False)
+    # Storage stays lane-specific. Only the selected project's export gate is hydrated.
+    canonical = "ONE_PLG_ACTIVITY_EXPORT_ENABLED"
+    legacy = {"ONE_PLG_DEV_EXPORT_ENABLED", "ONE_PLG_UAT_EXPORT_ENABLED"}
+    expected = {key.upper(): str(value).lower() for key, value in stored.items()}
+    if environment != "production":
+        expected[canonical] = expected.pop(f"ONE_PLG_{environment.upper()}_EXPORT_ENABLED")
+    for key in expected.keys() | legacy | {canonical, "GOOGLE_CLOUD_PROJECT"}:
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("BACKEND_RUNTIME_CONFIG_JSON", writes[target])
     runtime_settings.hydrate_runtime_environment()
-    assert all(os.environ[key.upper()] == str(value).lower() for key, value in stored.items())
+    assert {key: os.environ[key] for key in expected} == expected
+    assert legacy.isdisjoint(os.environ)
+    if environment == "production":
+        assert canonical not in os.environ
 
 
 @pytest.mark.parametrize("environment", ["dev", "uat", "production"])

@@ -14,7 +14,7 @@ export const useSearchParams = () => params;
 export const usePathname = () => "/one/setup/connections";
 export const useAuth = () => ({user:{uid:"fixture"},userId:"fixture"});
 export const useVault = () => ({isVaultUnlocked:false});
-export const VaultUnlockDialog = ({open}: {open:boolean}) => open ? <div>Set a lock</div> : null;
+export const VaultUnlockDialog = ({open}: {open:boolean}) => open ? <div>Create your vault</div> : null;
 export const NativeTestBeacon = () => null;
 export const usePublishVoiceSurfaceMetadata = noop;
 export const useLocalOnboardingActionHandler = noop;

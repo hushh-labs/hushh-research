@@ -9,6 +9,7 @@ import { draftTones, type FollowupMailbox } from "@/lib/mail/mail-followup-model
 import { MailFollowupsService, type DraftTone, type DraftWriting } from "@/lib/services/mail-followups-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import styles from "./mail-review.module.css";
+import mailStyles from "./mail-workspace.module.css";
 
 type WritingProps = {
   mailbox?: FollowupMailbox;
@@ -161,7 +162,7 @@ export function MailDraftGuidance({ item, mailbox, address, onClose, onBack, ret
           <ChevronLeft size={18} aria-hidden="true" />
         </button>
       }
-      surfaceClassName={styles.surface}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${styles.surface}`}
       desktopMaxWidthClassName="sm:!max-w-[560px]"
       mobilePresentation="sheet"
       headerTextOverflow="wrap"

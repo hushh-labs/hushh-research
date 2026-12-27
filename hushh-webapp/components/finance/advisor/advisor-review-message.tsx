@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
@@ -36,7 +37,7 @@ export function AdvisorReviewMessage({ id }: { id: string }) {
         />
       ) : opened ? (
         <Link href={advisorWorkspaceHref(id)}>
-          Unlock One to open this request
+          {vaultUnlockPrompt("to open this request")}
         </Link>
       ) : null}
     </>

@@ -215,7 +215,7 @@ def _information(evidence: _Evidence, facts, metadata, kind, owner_view, now) ->
         # Only live participant-scoped permission effect receipts qualify.
         # Answer delivery has no qualified adapter here yet: fail closed.
         evidence.verified = (
-            kind == "document_share_outcome"
+            kind in {"document_share_outcome", "document_share_files_sent"}
             and type(total) is int
             and type(available) is int
             and total > 0
@@ -241,7 +241,7 @@ def _information(evidence: _Evidence, facts, metadata, kind, owner_view, now) ->
     )
     if (
         evidence.verified
-        and kind == "document_share_outcome"
+        and kind in {"document_share_outcome", "document_share_files_sent"}
         and evidence.state in {"partial", "completed"}
     ):
         evidence.source_version += f":{total}:{available}"
@@ -367,9 +367,16 @@ def source_event(
     operation = str(row.get("thread_key") or "")
     if not operation or operation.startswith("feed:"):
         return None
-    evidence = _Evidence(
-        policy.get("operation", ""), operation, operation, policy.get("scope", "one")
+    resolved_scope = (
+        POLICY.get("classified_scopes", {}).get(str(row.get("subagent_id") or ""))
+        or (
+            POLICY.get("connector_scopes", {}).get(str(metadata.get("connector_key") or ""))
+            if kind == "connector_reconnect_required"
+            else None
+        )
+        or policy.get("scope", "one")
     )
+    evidence = _Evidence(policy.get("operation", ""), operation, operation, resolved_scope)
     peer = str(facts.get("person") or row.get("attention_peer_user_id") or "")
     owner_view = facts.get("viewer_is_owner") is True
     if row["source_domain"] == "location" and metadata.get("current_location_status"):

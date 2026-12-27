@@ -99,17 +99,17 @@
 
 .title {
   color: var(--foreground);
-  font-size: 14.5px;
-  font-weight: 500;
-  line-height: 19px;
-  letter-spacing: -0.01em;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
+  letter-spacing: var(--one-type-label-tracking);
 }
 
 .description {
   color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 16px;
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
 }
 
 .trailing {
@@ -174,7 +174,7 @@
   height: 100% !important;
   border-radius: 7px !important;
   gap: 6px !important;
-  font-size: 12.5px !important;
+  font-size: var(--one-type-action-size) !important;
 }
 
 .themeControl button svg {
@@ -206,8 +206,8 @@
   border-radius: 10px !important;
   background-color: var(--app-neutral-fill) !important;
   color: var(--foreground);
-  font: 500 12.5px/1 var(--font-app-body);
-  letter-spacing: -0.01em;
+  font: var(--one-type-action-weight) var(--one-type-action-size)/1 var(--font-app-body);
+  letter-spacing: var(--one-type-action-tracking);
   box-shadow: none !important;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;

@@ -2,6 +2,7 @@ import {
   EmailDeliveryError,
   type EmailDraft,
 } from "@/lib/services/email-delivery-service";
+import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 
 /**
  * Refusals the send route makes before it touches the prepared action: the
@@ -48,6 +49,22 @@ export function deliveryFailure(cause: unknown, sendRequestStarted: boolean): Em
   return sendRequestStarted
     ? unknown()
     : new EmailDeliveryError("Mail could not be prepared. Review it and try again.", 500);
+}
+
+/** The server answered no, so nothing was scheduled. After anything else it may have been. */
+export function scheduleRefused(cause: unknown): boolean {
+  return cause instanceof PrivateGoogleUnsupportedError ||
+    (cause instanceof EmailDeliveryError && cause.status >= 400 && cause.status < 500 && cause.status !== 408);
+}
+
+// ponytail: a fixed wait, as the server may still be storing a request whose answer was lost.
+// A server-side "never store this ID" would let the person go on sooner.
+const SCHEDULE_SETTLES_MS = 120_000;
+
+/** The server does not have this schedule, and the request is too old to still arrive. */
+export function scheduleMissing(cause: unknown, askedAt: number): boolean {
+  return cause instanceof EmailDeliveryError && cause.code === "ACTION_NOT_FOUND" &&
+    Date.now() - askedAt > SCHEDULE_SETTLES_MS;
 }
 
 /** The server's address pattern, applied to each address a header names. */

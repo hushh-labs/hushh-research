@@ -183,6 +183,9 @@ class LocationCommandReadService:
                 self.user_id, query=query, page=page, limit=limit
             )
         if kind == "directory":
+            from hushh_mcp.services.connect_person_ref import card_read_chat
+
+            self._connections.admit_request(self.user_id, chat=card_read_chat(reference) or "")
             return self._connections.search_directory(
                 self.user_id, query=query, page=page, limit=limit, name_only=True
             )
@@ -299,6 +302,11 @@ class LocationCommandReadService:
                     if kind == "connections"
                     else row.get("relationship", "unknown"),
                     "role": row.get("role"),
+                    **(
+                        {"mutualConnections": int(row["mutualConnectionCount"])}
+                        if kind == "directory" and row.get("mutualConnectionCount") is not None
+                        else {}
+                    ),
                 }
             items.append(item)
         return {

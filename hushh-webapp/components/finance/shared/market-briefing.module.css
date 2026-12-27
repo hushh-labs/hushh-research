@@ -65,8 +65,21 @@
 .moverGroup { display: grid; min-width: 0; }
 .moverGroup[data-market-mover-group="gain"] { --market-mover-tone: var(--one-up, var(--app-success-deep)); }
 .moverGroup[data-market-mover-group="lose"] { --market-mover-tone: var(--one-down, var(--app-destructive-deep)); }
+.moverGroup[data-market-mover-group="active"] { --market-mover-tone: var(--primary, #2563eb); }
 :global(.dark) .moverGroup[data-market-mover-group="gain"] { --market-mover-tone: var(--one-up, var(--app-success-bright)); }
 :global(.dark) .moverGroup[data-market-mover-group="lose"] { --market-mover-tone: var(--one-down, var(--app-destructive-bright)); }
+:global(.dark) .moverGroup[data-market-mover-group="active"] { --market-mover-tone: var(--primary, #60a5fa); }
+.moverTab {
+  transition: none;
+}
+.moverTab[aria-selected="true"] {
+  background: var(--foreground) !important;
+  color: var(--background) !important;
+}
+.moverTab[aria-selected="false"] {
+  background: color-mix(in srgb, var(--muted) 75%, transparent) !important;
+  color: var(--muted-foreground) !important;
+}
 .moverHeading {
   min-height: 36px;
   margin-bottom: 4px;

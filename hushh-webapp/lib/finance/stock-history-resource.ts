@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo } from "react";
 import type { StockPriceHistory } from "@/lib/finance/price-history";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { ApiService } from "@/lib/services/api-service";
 import { CACHE_KEYS, CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 
@@ -66,7 +67,7 @@ export function createStockHistoryResource(userId: string, market: Market) {
   load.intraday = (symbol, signal) =>
     ApiService.getKaiStockPriceHistory(userId, symbol, signal, market, "1d");
   load.prefetch = symbol => {
-    if (pending.size >= 2 || document.visibilityState === "hidden" || !navigator.onLine) return;
+    if (pending.size >= 2 || document.visibilityState === "hidden" || !isNetworkOnline()) return;
     if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
     void read(symbol).catch(() => {}); // Selecting the row can retry a failed speculative load.
   };

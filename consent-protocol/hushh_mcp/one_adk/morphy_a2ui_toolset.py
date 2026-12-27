@@ -11,6 +11,7 @@ Production, and Production while keeping Vertex ``ContextCacheConfig`` enabled.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from copy import deepcopy
@@ -75,8 +76,13 @@ _SAFE_DATA_MODEL_SCALARS = frozenset(
         "priceLabel",
         "changeLabel",
         "asOfLabel",
+        "asOf",
+        "quoteCount",
+        "advisorCount",
     }
 )
+_PUBLIC_STOCK_PRICE_RE = re.compile(r"^[A-Z₹£€$+\-0-9., ]{1,32}$")
+_PUBLIC_STOCK_CHANGE_RE = re.compile(r"^[A-Za-z0-9.+%\- ]{1,32}$")
 _SAFE_NESTED_PLACEHOLDER_PARENTS = frozenset({"portfolio", "plaid", "market", "stock"})
 _PARTH_FINANCE_CATALOG_COMPONENTS = frozenset(
     {
@@ -589,15 +595,68 @@ def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
                         "losersRows": [["--", "Fetching top losers", "--", "--"]],
                     }
                 elif key == "stock":
-                    clean_data_model["stock"] = {
-                        "price": "Loading...",
-                        "change": "--",
+                    # Preserve strictly public, bounded market quote scalars while resetting
+                    # all private holding fields so the client hydrates "Your holding" locally
+                    # from the unlocked vault after reload (zero user PII in server history).
+                    raw_price = val.get("price")
+                    clean_stock_price = (
+                        raw_price.strip()
+                        if isinstance(raw_price, str)
+                        and raw_price.strip()
+                        and (
+                            _PUBLIC_STOCK_PRICE_RE.fullmatch(raw_price.strip())
+                            or raw_price.strip() in {"Unavailable", "Delayed quote", "Loading..."}
+                        )
+                        else "Loading..."
+                    )
+                    raw_change = val.get("change")
+                    clean_stock_change = (
+                        raw_change.strip()
+                        if isinstance(raw_change, str)
+                        and raw_change.strip()
+                        and _PUBLIC_STOCK_CHANGE_RE.fullmatch(raw_change.strip())
+                        else "--"
+                    )
+                    clean_points = [
+                        {"label": "Prior", "value": 100},
+                        {"label": "Latest", "value": 100},
+                    ]
+                    raw_points = val.get("points")
+                    if isinstance(raw_points, list) and 2 <= len(raw_points) <= 60:
+                        parsed_points: list[dict[str, Any]] = []
+                        for pt in raw_points:
+                            if (
+                                isinstance(pt, dict)
+                                and isinstance(pt.get("label"), str)
+                                and 0 < len(pt["label"].strip()) <= 24
+                                and isinstance(pt.get("value"), (int, float))
+                                and not isinstance(pt.get("value"), bool)
+                                and math.isfinite(float(pt["value"]))
+                            ):
+                                parsed_points.append(
+                                    {
+                                        "label": pt["label"].strip()[:24],
+                                        "value": round(float(pt["value"]), 4),
+                                    }
+                                )
+                        if len(parsed_points) >= 2:
+                            clean_points = parsed_points
+                    stock_dm: dict[str, Any] = {
+                        "price": clean_stock_price,
+                        "change": clean_stock_change,
                         "positionSummary": "Checking vault",
-                        "points": [
-                            {"label": "Prior", "value": 100},
-                            {"label": "Latest", "value": 100},
-                        ],
+                        "positionDelta": "",
+                        "points": clean_points,
                     }
+                    raw_watch = val.get("watchPrice")
+                    if (
+                        isinstance(raw_watch, (int, float))
+                        and not isinstance(raw_watch, bool)
+                        and math.isfinite(float(raw_watch))
+                        and 0 < float(raw_watch) < 1e9
+                    ):
+                        stock_dm["watchPrice"] = round(float(raw_watch), 2)
+                    clean_data_model["stock"] = stock_dm
 
     candidate: dict[str, Any] = {
         "version": "1.0",

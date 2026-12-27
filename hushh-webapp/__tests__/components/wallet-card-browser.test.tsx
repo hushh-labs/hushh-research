@@ -40,7 +40,12 @@ describe("Wallet card browser", () => {
   });
   it("unwinds the selected card before leaving Wallet and releases the handler when inactive", () => {
     const { dock, host, unmount, rerender, props } = setup();
-    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" }));
+    const profile = dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" });
+    fireEvent.click(profile);
+    for (const button of [profile, screen.getByRole("button", { name: "Back" }), screen.getByRole("button", { name: "Next card" })]) {
+      expect(button).toHaveClass("relative", "overflow-hidden");
+      expect(button.querySelectorAll(":scope > .morphy-ripple-host")).toHaveLength(1);
+    }
     const childBack = vi.fn(() => true);
     const releaseChild = registerBackLayer({ pathname: "/one/wallet", depth: 2, back: childBack });
     try {

@@ -35,6 +35,7 @@ from api.routes.one.relay_auth import one_voice_enabled
 from hushh_mcp.operons.voice.live_placement import evaluate_voice_placement
 from hushh_mcp.services.pod_ai_selection import owner_ai_in_force
 from hushh_mcp.services.pod_platform import workload_platform
+from hushh_mcp.services.pod_subject_work import SubjectRevoked, run_until_revoked
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class PodLiveTicketRecord:
     data_door_grants: dict[str, str] = field(default_factory=dict, repr=False)
     expires_at: float = 0.0
     local_floci_direct: bool = False
+    subject_id: str = ""
 
 
 _POD_LIVE_TICKETS: dict[str, PodLiveTicketRecord] = {}
@@ -77,6 +79,7 @@ def issue_pod_live_ticket(
     consent_token: str,
     data_door_grants: dict[str, str] | None = None,
     local_floci_direct: bool = False,
+    subject_id: str = "",
 ) -> tuple[str, PodLiveTicketRecord]:
     """Mint a single-use 60-second in-memory pod ticket."""
     now = time.time()
@@ -90,6 +93,7 @@ def issue_pod_live_ticket(
         data_door_grants=dict(data_door_grants or {}),
         expires_at=now + _TICKET_TTL_SECONDS,
         local_floci_direct=local_floci_direct,
+        subject_id=subject_id,
     )
     _POD_LIVE_TICKETS[ticket] = record
     return ticket, record
@@ -119,7 +123,7 @@ def _is_local_floci_sandbox_mode() -> bool:
     )
 
 
-async def _require_pod_owner(request: Request) -> tuple[str, str, bool]:
+async def _require_pod_owner(request: Request) -> tuple[str, str, bool, str]:
     """Authenticate direct pod caller via the canonical pod session authority."""
     if _is_local_floci_sandbox_mode():
         local_uid = (
@@ -127,7 +131,7 @@ async def _require_pod_owner(request: Request) -> tuple[str, str, bool]:
             or (os.getenv("HUSSH_LOCAL_FLOCI_OWNER_UID") or "local-floci-owner").strip()
         )
         local_hushh_id = (os.getenv("HUSSH_ID") or "local_floci_pod").strip()
-        return local_uid, local_hushh_id, True
+        return local_uid, local_hushh_id, True, ""
 
     from api.routes.one.pod_agent_chat import PodChatContext
     from api.routes.one.pod_turn import _require_enabled
@@ -139,7 +143,7 @@ async def _require_pod_owner(request: Request) -> tuple[str, str, bool]:
         browser_runtime=None,
     )
     await ctx.require_access()
-    return ctx.owner, ctx.hushh_id, False
+    return ctx.owner, ctx.hushh_id, False, ctx.subject_id
 
 
 class PodLiveReadinessResponse(BaseModel):
@@ -171,7 +175,7 @@ class PodLiveSessionResponse(BaseModel):
 
 @router.get("/readiness", response_model=PodLiveReadinessResponse)
 async def pod_live_readiness(
-    owner: tuple[str, str, bool] = Depends(_require_pod_owner),
+    owner: tuple[str, str, bool, str] = Depends(_require_pod_owner),
 ) -> PodLiveReadinessResponse:
     """Report honest ADK-native Live Voice availability for this owner's pod."""
     del owner
@@ -203,10 +207,10 @@ async def pod_live_readiness(
 async def create_pod_live_session(
     payload: Optional[PodLiveSessionRequest] = None,
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
-    owner: tuple[str, str, bool] = Depends(_require_pod_owner),
+    owner: tuple[str, str, bool, str] = Depends(_require_pod_owner),
 ) -> PodLiveSessionResponse:
     """Mint a single-use pod-local ticket for direct browser WS /api/one/pod/live/ws."""
-    user_id, hushh_id, is_local_floci = owner
+    user_id, hushh_id, is_local_floci, subject_id = owner
     if not voice_available():
         cap = voice_capability()
         raise HTTPException(
@@ -242,6 +246,7 @@ async def create_pod_live_session(
         consent_token=consent_tok,
         data_door_grants=bounded_grants,
         local_floci_direct=is_local_floci,
+        subject_id=subject_id,
     )
     return PodLiveSessionResponse(
         ticket=ticket,
@@ -290,6 +295,7 @@ async def pod_live_direct_websocket(websocket: WebSocket) -> None:
             consent_token=ticket_record.consent_token,
             data_door_grants=ticket_record.data_door_grants,
             local_floci_direct=ticket_record.local_floci_direct,
+            subject_id=ticket_record.subject_id,
         )
         await private.require_access()
     except Exception:
@@ -304,13 +310,18 @@ async def pod_live_direct_websocket(websocket: WebSocket) -> None:
 
     await websocket.accept()
     try:
-        await run_one_live_session(
-            websocket,
-            uid=private.user_id,
-            persona_tier="signed_unlocked",
-            directive_store=get_action_directive_store(),
-            pod_session=private,
+        await run_until_revoked(
+            private.subject_id,
+            run_one_live_session(
+                websocket,
+                uid=private.user_id,
+                persona_tier="signed_unlocked",
+                directive_store=get_action_directive_store(),
+                pod_session=private,
+            ),
         )
+    except SubjectRevoked:
+        logger.info("pod_live_direct.device_removed")
     except Exception:
         logger.debug("pod_live_direct.session_ended_with_error", exc_info=True)
     finally:

@@ -74,7 +74,10 @@ describe("header wiring", () => {
     expect(workspace).toContain("data-agent-state={agentEdgeState ?? undefined}");
     expect(workspace).toContain("aria-describedby={isPuppySurface ? undefined : agentHeaderStatusId}");
     expect(workspace).toContain("id={agentHeaderStatusId} />");
-    expect(workspace).toContain("const wakeLine = useRotatingWakeLine(isConfirmedStart);");
+    expect(workspace).toContain(
+      'const wakeStatus = useRotatingWakeLine(\n    isConfirmedStart || (!isPuppySurface && hasChatAccess && !agentFault && chatWake.livePresence === "unknown"),\n  );',
+    );
+    expect(workspace).toContain("if (isTurnReconnecting) return wakeStatus;");
     expect(workspace).toContain("if (agentFault) return AGENT_FAULT_TEXT[agentFault];");
   });
 

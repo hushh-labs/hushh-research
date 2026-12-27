@@ -590,8 +590,18 @@ function admitOrdinaryNotices(toasts: readonly ToastT[]) {
   return adopted ? toast.getToasts() : toasts;
 }
 
+/** useSonner replays store changes through a timer, so a snapshot can still show
+ * an adopted notice as Web-owned when another notice changes first. Read the
+ * canonical record, or that lag looks like a handoff and drops its callbacks. */
+function currentAdoptedRecords(toasts: readonly ToastT[]): readonly ToastT[] {
+  if (!toasts.some(value => !value.toasterId && entries.get(String(value.id))?.notice)) return toasts;
+  const native = new Map(toast.getToasts().filter(isNativeFeedbackToast).map(value => [String(value.id), value]));
+  return toasts.map(value => !value.toasterId && entries.get(String(value.id))?.notice
+    ? native.get(String(value.id)) ?? value : value);
+}
+
 export function reconcileNativeFeedback(toasts: readonly ToastT[]) {
-  toasts = admitOrdinaryNotices(toasts);
+  toasts = admitOrdinaryNotices(currentAdoptedRecords(toasts));
   reconcileNativeSinkFeedback(toasts);
   const currentIds = new Set(toasts.map(t => String(t.id)));
   for (const id of nativeSinkWebFallbackIds) if (!currentIds.has(id)) nativeSinkWebFallbackIds.delete(id);

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import TrustedDevicesPage from "@/components/profile/trusted-devices-page";
-import type { TrustedDevicesModel } from "@/components/profile/use-trusted-devices-model";
+import { PUPPY_SETUP, type TrustedDevicesModel } from "@/components/profile/use-trusted-devices-model";
 
 function makeModel(overrides: Partial<TrustedDevicesModel> = {}): TrustedDevicesModel {
   return {
@@ -68,16 +68,21 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
     expect(screen.getByText("No trusted devices are connected.")).toBeInTheDocument();
     expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Get Puppy One on GitHub" })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Puppy answers with a local model on your Mac, never a cloud one/,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("puppy-pairing-card")).toHaveTextContent("Choose a local model on your Mac");
     expect(screen.getByText("hermes model")).toBeInTheDocument();
     expect(window.sessionStorage.length).toBe(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains local setup, linking and separate approval in the settings summary", () => {
+    const steps = PUPPY_SETUP.split("\n");
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toContain("hermes model");
+    expect(steps[1]).toContain("/hussh-one connect dev");
+    expect(steps[1]).toContain("Puppy relay");
+    expect(steps[2]).toMatch(/Refresh devices.*Enable Puppy.*Test model/);
   });
 
   it("shows one connect command when the pod is ready but no Mac is linked", () => {

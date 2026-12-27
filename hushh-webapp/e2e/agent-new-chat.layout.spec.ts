@@ -26,9 +26,9 @@ test.beforeAll(async () => {
     } }],
     resolve: { alias: [
       ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/persona/persona-context",
-        "@/lib/agent/chat-onboarding/use-chat-onboarding", "@/lib/profile/gmail-connector-store",
+        "@/lib/profile/gmail-connector-store",
         "@/lib/navigation/use-root-chat-deferred-ready", "@/lib/one-voice/readiness", "@/hooks/use-effective-avatar-url",
-        "@/lib/agent/use-one-display-name", "@/lib/agent/use-entry-welcome", "@/lib/services/model-preference-service", "@/lib/agent/use-one-model-preference",
+        "@/lib/agent/use-one-display-name", "@/lib/services/model-preference-service", "@/lib/agent/use-one-model-preference",
         "@/lib/services/auth-service", "./auth-service", "@/lib/firebase/config", "@/lib/firebase", "@/components/vault/vault-unlock-dialog", "next/navigation",
       ].map(find => ({ find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: boundary })),
       { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
@@ -176,7 +176,7 @@ for (const width of [375, 1440]) {
       if (url.pathname === "/api/one/personal-agent/status") return json({ hostingMode: "shared" });
       if (url.pathname.startsWith("/api/one/agent-chat/conversations/")) {
         return json({ conversations: savedTurn ? [{
-          id: threadId, title: "Typing proof", updated_at: new Date().toISOString(),
+          id: threadId, title: "Typing proof", is_main_chat: false, status: "active", message_count: 2, updated_at: new Date().toISOString(),
         }] : [] });
       }
       if (url.pathname === `/api/one/agent-chat/history/${threadId}` && savedTurn) {
@@ -276,7 +276,7 @@ for (const width of [375, 1440]) {
       );
       await expect(transcript.getByText(firstToken, { exact: true })).toBeVisible();
       await expect(indicator).toHaveCount(0);
-      await expect(subtitle).toHaveText("Writing…");
+      await expect(subtitle).toHaveText(name === "finance" ? "Writing finance review…" : "Writing…");
       await expect(pendingRow.locator("[data-agent-streaming-cursor]")).toHaveCount(1);
       await expect(subtitle.locator(":scope > span")).toHaveCSS("opacity", "1");
       expect(Math.abs((await pendingRow.boundingBox())!.y - pendingY)).toBeLessThanOrEqual(2);
@@ -355,8 +355,10 @@ for (const width of [375, 1440]) {
         return route.fulfill({ json: { stopped: true, returned: [] } });
       });
       await openChat();
-      // Reopening One returns to the last chat, so its saved answer is already
-      // here. Wait for it, then count only the reply this scenario adds.
+      // Fresh entry opens Main. Explicitly select the saved secondary chat
+      // before replacing its next reply, just as after the reload above.
+      await page.getByRole("button", { name: "Open chat history", exact: true }).click();
+      await page.getByRole("button", { name: /^Typing proof\b/ }).click();
       await expect(transcript.getByText(savedTurn!.answer, { exact: true })).toBeVisible();
       const replies = transcript.locator('[data-message-role="assistant"]');
       await expect(replies).toHaveCount(1);
@@ -388,7 +390,18 @@ for (const width of [375, 1440]) {
       await expect(replies).toHaveCount(2);
       await expect(subtitle).toHaveText("Ready");
       await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
-      await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
+      if (await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine) and (min-width: 640px)").matches)) {
+        // The pointer layout exposes regeneration in the reply block's menu.
+        const latest = replies.last();
+        await latest.getByText("Short outline.", { exact: true }).hover();
+        await latest.getByRole("button", { name: /^More actions for / }).click();
+        const regenerate = page.getByRole("button", { name: "Regenerate", exact: true });
+        await expect(regenerate).toHaveCount(1);
+        await expect(regenerate).toBeEnabled();
+        await page.keyboard.press("Escape");
+      } else {
+        await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
+      }
       expect(stops).toBe(1);
       if (queue) await page.evaluate(() => localStorage.removeItem("CapacitorStorage.hushh_settings"));
       await page.unroute(path);
@@ -727,7 +740,203 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
   return { turns, writes, titles };
 }
 
-for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`One keeps the microphone on the left while composing at ${width}px ${theme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: theme });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== "http://localhost") return route.abort();
+      if (url.pathname === "/new-chat-fixture") return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><html class="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></html>`,
+      });
+      if (url.pathname.includes("/conversations/")) return route.fulfill({ json: { conversations: [
+        { id: "pinned-main", title: "One", status: "active", is_main_chat: true,
+          message_count: 1, updated_at: new Date().toISOString() },
+      ] } });
+      if (url.pathname.endsWith("/history/pinned-main")) return route.fulfill({ json: {
+        conversation_id: "pinned-main", messages: [
+          { id: "earlier", role: "assistant", status: "complete", conversation_id: "pinned-main", content: "What would you like to work on next?" },
+        ],
+      } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1&switch=1&bar=1");
+    await expect(page.getByText("What would you like to work on next?", { exact: true })).toBeVisible();
+    const field = page.getByPlaceholder("Ask One anything...", { exact: true });
+    const card = page.locator("[data-one-editor]");
+    const mic = card.locator('[data-agent-composer-action="mic"]');
+    const send = card.locator('[data-agent-composer-action="send"]');
+    const add = card.getByTestId("agent-chat-attach-trigger");
+    const notice = page.getByTestId("model-switch-notice");
+    const picker = page.getByTestId("agent-chat-model-picker");
+    const settle = async () => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      // One resize can replace another, so wait until none is left.
+      await card.evaluate(async node => {
+        const frame = node.parentElement?.closest('[data-agent-dock-surface="text"]') ?? node;
+        for (let running = frame.getAnimations(); running.length; running = frame.getAnimations())
+          await Promise.all(running.map(animation => animation.finished.catch(() => {})));
+      });
+    };
+    await expect(field).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await settle();
+    await expect(notice).toHaveCount(0);
+    await expect(mic).toBeVisible();
+    if (width < 640) await expect(send).toBeHidden();
+    else await expect(send).toBeVisible();
+    const idle = (await card.boundingBox())!;
+    expect(idle.height).toBeLessThan(width < 640 ? 65 : 120);
+    const seat = (await mic.boundingBox())!;
+    const box = (await field.boundingBox())!;
+    const addBox = (await add.boundingBox())!;
+    expect(seat.x).toBeLessThan(addBox.x);
+    if (width < 640) expect(seat.x + seat.width).toBeLessThanOrEqual(box.x);
+    else expect(seat.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+    await page.screenshot({ path: info.outputPath("idle.png"), animations: "disabled" });
+    // The bar on the other screens holds the microphone in the same seat.
+    const route = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-route")));
+    const orb = page.getByTestId("one-voice-agent-bar-start-icon").locator("> span").first();
+    await route();
+    await expect(orb).toBeVisible();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const bar = (await orb.boundingBox())!;
+    await page.screenshot({ path: info.outputPath("dashboard.png"), animations: "disabled" });
+    expect(Math.abs(bar.x - seat.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(bar.y - seat.y)).toBeLessThanOrEqual(2);
+    expect([bar.width, bar.height]).toEqual([seat.width, seat.height]);
+    const barColour = await orb.locator("> span").evaluate(node => getComputedStyle(node).backgroundColor);
+    await route();
+    await expect(field).toBeVisible();
+    await settle();
+    expect(await mic.boundingBox()).toEqual(seat);
+    const micColour = () => mic.evaluate(node => getComputedStyle(node, "::before").backgroundColor);
+    expect(await micColour()).toBe(barColour);
+    // One text box for every size: the same node must survive each change.
+    await field.evaluate(node => { (node as HTMLElement).dataset.kept = "yes"; });
+    await field.focus();
+    await settle();
+    if (width < 640) {
+      // Focus alone moves nothing. One line of text stays beside the actions.
+      expect(await card.boundingBox()).toEqual(idle);
+      await expect(send).toBeHidden();
+      await field.fill("Plan my day");
+      await settle();
+      await expect(send).toBeEnabled();
+      await expect(card).toHaveAttribute("data-one-editor", "draft");
+      expect(await mic.boundingBox()).toEqual(seat);
+      expect((await add.boundingBox())!.x).toBeLessThan((await send.boundingBox())!.x);
+      // Send has the accent now, so the microphone gives it up.
+      expect(await micColour()).not.toBe(barColour);
+      expect((await card.boundingBox())!.height).toBeCloseTo(idle.height, 0);
+      await page.screenshot({ path: info.outputPath("one-line.png"), animations: "disabled" });
+      // A long line opens the second row while the caret stays mid-text.
+      await field.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(4, 4));
+      // Watch every frame: growing must not move or squash the microphone.
+      await mic.evaluate(node => {
+        const seen: number[][] = [];
+        (window as unknown as { micFrames: number[][] }).micFrames = seen;
+        const watch = () => {
+          const { x, y, height } = node.getBoundingClientRect();
+          seen.push([x, y, height]);
+          if (seen.length < 240) requestAnimationFrame(watch);
+        };
+        watch();
+      });
+      await page.keyboard.type("the rest of ");
+      await page.keyboard.type("a very long and busy ");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      await expect(field).toBeFocused();
+      const frames = await page.evaluate(() => (window as unknown as { micFrames: number[][] }).micFrames);
+      expect(frames.length).toBeGreaterThan(5);
+      const drift = Math.max(...frames.map(([x, y, height]) =>
+        Math.max(Math.abs(x - seat.x), Math.abs(y - seat.y), Math.abs(height - seat.height))));
+      await info.attach("mic-drift", { body: String(drift) });
+      expect(drift).toBeLessThanOrEqual(2);
+      await expect(field).toHaveValue("Planthe rest of a very long and busy  my day");
+      expect(await field.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(37);
+      // Shorter text stays open. Only an empty box closes it.
+      await field.fill("Hi");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      expect((await mic.boundingBox())!.x).toBe(seat.x);
+      await page.screenshot({ path: info.outputPath("latched.png"), animations: "disabled" });
+      await field.fill(" ");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      await field.fill("");
+      await settle();
+      expect(await mic.boundingBox()).toEqual(seat);
+      await expect(send).toBeHidden();
+      expect((await card.boundingBox())!.height).toBeCloseTo(idle.height, 0);
+      await field.fill("a\n");
+      await settle();
+      await expect(card).toHaveAttribute("data-one-editor", "expanded");
+      await field.fill("Hi");
+      await settle();
+    } else await expect(send).toBeDisabled();
+    await expect(send).toBeVisible();
+    const blank = (await field.boundingBox())!;
+    expect(blank.width).toBeGreaterThan(idle.width - 32);
+    expect(blank.height).toBeGreaterThanOrEqual(44);
+    const rail = async () => Promise.all([mic, add, send].map(async control => (await control.boundingBox())!));
+    const positions = await rail();
+    expect(positions[0].x).toBe(seat.x);
+    expect(positions[0].y).toBeCloseTo(positions[2].y, 0);
+    expect(positions[1].x).toBeGreaterThan(idle.x + idle.width / 2);
+    expect(idle.x + idle.width - (positions[2].x + positions[2].width)).toBeLessThanOrEqual(8);
+    expect(positions[1].x).toBeGreaterThan(positions[0].x);
+    expect(positions[2].y).toBeGreaterThanOrEqual(blank.y + blank.height - 1);
+    await page.screenshot({ path: info.outputPath("focused.png"), animations: "disabled" });
+    await field.fill("Organize my notes.\nStart with today’s priorities.");
+    await expect(send).toBeEnabled();
+    await settle();
+    expect((await field.boundingBox())!.height).toBeGreaterThan(blank.height);
+    for (const [index, rect] of (await rail()).entries()) {
+      expect(rect.x).toBeCloseTo(positions[index].x, 0);
+      expect(rect.y).toBeCloseTo(positions[index].y, 0);
+    }
+    await page.screenshot({ path: info.outputPath("multiline.png"), animations: "disabled" });
+    await expect(field).toHaveAttribute("data-kept", "yes");
+    await field.blur();
+    await expect(send).toBeVisible();
+    await picker.click();
+    const hydrogen = page.getByRole("option", { name: /Gemini 4 Hydrogen/ });
+    await expect(hydrogen).toBeEnabled();
+    await page.screenshot({ path: info.outputPath("hydrogen.png"), animations: "disabled" });
+    await hydrogen.click();
+    await expect(notice).toHaveAttribute("title", "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache");
+    await expect(notice.getByText(width < 640
+      ? "Gemini 4 Hydrogen · Same thread, fresh cache"
+      : "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache", { exact: true })).toBeVisible();
+    expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await notice.boundingBox())!.y).toBeGreaterThan(420);
+    await expect(notice).toHaveCSS("font-size", "12px");
+    await expect(field).toHaveValue("Organize my notes.\nStart with today’s priorities.");
+    await page.screenshot({ path: info.outputPath("switched.png"), animations: "disabled" });
+    // Keys can queue behind a busy frame and arrive together. None may be lost.
+    await field.fill("");
+    await field.focus();
+    const burst = "please find the notes from my last meeting and tell me what I promised ".repeat(3);
+    await page.keyboard.type(burst);
+    await expect(field).toHaveValue(burst);
+    expect(errors).toEqual([]);
+    await field.fill("line\n".repeat(20));
+    await settle();
+    expect((await field.boundingBox())!.height).toBeLessThanOrEqual(220);
+    expect(await field.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await field.fill("");
+    await field.blur();
+    await settle();
+    expect((await card.boundingBox())!.height).toBeCloseTo(idle.height, 0);
+    expect(errors).toEqual([]);
+  });
+
   test(`signed-in chat suggestion and mic feedback at ${width}px ${theme}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ colorScheme: theme });
@@ -1397,6 +1606,49 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       }
       expect(patches).toEqual([{ path: history + target, body: { undo_title_revision: revision } }]);
       expect(writes).toEqual([]);
+    });
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [390, 1280]) {
+    test(`first-chat workspace ${width}px ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      await page.emulateMedia({ colorScheme: theme });
+      const errors: string[] = [];
+      const reads: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== "http://localhost") return route.abort();
+        if (url.pathname === "/new-chat-fixture") return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><html class="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></html>`,
+        });
+        if (["fetch", "xhr"].includes(route.request().resourceType())) reads.push(url.pathname);
+        return route.fulfill({ json: {} });
+      });
+      const url = "http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1";
+      await page.goto(url);
+      await expect(page.getByTestId("agent-chat-suggestions")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      const baseline = reads.splice(0);
+      await page.goto(url + "&firstChat=1");
+      const greeting = page.getByRole("region", { name: "Name your private agent" });
+      await expect(greeting).toBeInViewport({ ratio: 1 });
+      await expect(greeting.getByRole("button")).toHaveText(["One", "Jack", "Sam", "Custom"]);
+      await expect(page.getByTestId("agent-chat-composer")).toBeInViewport();
+      await page.waitForLoadState("networkidle");
+      const remaining = [...baseline];
+      for (const call of reads) {
+        expect(remaining, "first chat added " + call).toContain(call);
+        remaining.splice(remaining.indexOf(call), 1);
+      }
+      expect(errors).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const proof = process.env.ONBOARDING_PROOF_DIR;
+      if (proof) await page.screenshot({ path: `${proof}/workspace-${width}-${theme}.png` });
     });
   }
 }

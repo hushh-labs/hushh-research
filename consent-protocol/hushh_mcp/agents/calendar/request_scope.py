@@ -280,13 +280,16 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
     context.state[STATE_REQUEST_SCOPE] = store_request_secret(
         json.dumps({"key": key, "actions": []}), ttl_seconds=180
     )
+    from hushh_mcp.one_adk.agui_turn_timing import turn_stage
+
     try:
         scope_messages = (
             owner_scope_messages(context) if (untrusted_read and pending is None) else messages
         )
         if not scope_messages:
             return ()
-        scope = await assess_scope(context, scope_messages)
+        with turn_stage("scope_check"):
+            scope = await assess_scope(context, scope_messages)
         if key != _request_key(context, current_user_messages(context)):
             raise ValueError("Authenticated input changed during assessment")
         sources = {"current": scope_messages, "pending": tuple(pending.messages) if pending else ()}
@@ -351,8 +354,19 @@ def proof_current(context: Any, proof: dict[str, Any]) -> bool:
 
 
 async def require_action(context: Any, action: Action) -> dict[str, Any] | None:
-    if action in await request_scope(context) and calendar_review_admitted(context):
+    asked_for = action in await request_scope(context)
+    if asked_for and calendar_review_admitted(context):
         return None
+    if asked_for and not calendar_untrusted_read(context):
+        # The owner did ask. A calendar search called beside this one is still open, and a
+        # review is never staged while a read is. The next step may prepare it.
+        logger.info("calendar.proposal_refused reason=beside_read action=%s", action)
+        return {
+            "status": "blocked",
+            "reason_code": "calendar_review_beside_read",
+            "message": "Nothing is prepared yet: a calendar search was called beside this. Call "
+            "this again now, on its own, with the exact start_at and end_at the owner chose.",
+        }
     return scope_refusal(action, context)
 
 

@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MapPin } from "lucide-react";
@@ -8,7 +9,7 @@ import type { FeedItem } from "@/lib/services/feed-service";
 vi.mock("@/lib/feed/feed-item-renderers", () => ({
   presentFeedItem: (item: FeedItem) => ({
     icon: MapPin,
-    domainLabel: item.source_domain === "social" ? "Connect" : "Location",
+    domainLabel: item.source_domain === "connections" ? "Connect" : "Location",
     label: "Someone shared location",
     description: "A routine location share.",
     href: item.metadata.hrefEnabled ? "/one/location" : null,
@@ -109,7 +110,7 @@ describe("FeedRow", () => {
     const { container } = render(
       <FeedRow
         item={feedItem({
-          source_domain: "social",
+          source_domain: "connections",
           metadata: {
             person: { displayName: "Manish Kumar Gupta", photoUrl: photo },
           },
@@ -160,6 +161,52 @@ describe("FeedRow", () => {
 
     screen.getByRole("button", { name: /Open Someone shared location/i }).click();
     expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("mounts swipe feedback only during horizontal movement and preserves focus across reversal", () => {
+    render(<FeedRow item={feedItem()} onOpen={() => {}} onRemove={vi.fn()} removeDirection="right" />);
+    const row = screen.getByTestId("feed-row");
+    const button = screen.getByRole("button", { name: /Remove Someone shared location/i });
+    button.focus();
+    const reveals = () => row.querySelectorAll('[data-slot^="feed-swipe-"]');
+    expect(reveals()).toHaveLength(0);
+    pointer(button, "pointerdown", 1, 150, 60);
+    pointer(button, "pointermove", 1, 149, 120);
+    expect(reveals()).toHaveLength(0);
+    pointer(button, "pointerup", 1, 149, 120);
+
+    pointer(button, "pointerdown", 2, 150, 60);
+    pointer(button, "pointermove", 2, 230, 60);
+    const first = reveals();
+    expect(first).toHaveLength(2);
+    expect(row.style.getPropertyValue("--feed-swipe-x")).toBe("80");
+    pointer(button, "pointermove", 2, 150, 60);
+    pointer(button, "pointermove", 2, 90, 60);
+    expect(reveals()[0]).toBe(first[0]);
+    expect(row.style.getPropertyValue("--feed-swipe-x")).toBe("-60");
+    pointer(button, "pointercancel", 2, 90, 60);
+    expect(reveals()).toHaveLength(0);
+    expect(button).toHaveFocus();
+  });
+
+  it("drops a held pointer when the retained tab hides and accepts a fresh wheel gesture", () => {
+    const remove = vi.fn();
+    const renderTab = (mode: "hidden" | "visible") => (
+      <Activity mode={mode}>
+        <FeedRow item={feedItem()} onOpen={() => {}} onRemove={remove} />
+      </Activity>
+    );
+    const view = render(renderTab("visible"));
+    const button = screen.getByRole("button", { name: /Remove Someone shared location/i });
+    pointer(button, "pointerdown", 1, 180, 60);
+    pointer(button, "pointermove", 1, 75, 60);
+    view.rerender(renderTab("hidden"));
+    view.rerender(renderTab("visible"));
+    const row = screen.getByTestId("feed-row");
+    expect(row.querySelector('[data-slot="feed-swipe-remove"]')).toBeNull();
+    fireEvent.wheel(row, { deltaX: 30 });
+    expect(row.querySelector('[data-slot="feed-swipe-remove"]')).toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("removes through its callback after a committed left swipe", () => {
@@ -216,9 +263,11 @@ describe("FeedRow", () => {
     const remove = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 100 });
     fireEvent(row, remove);
     expect(remove.defaultPrevented).toBe(true);
+    expect(row.querySelector('[data-slot="feed-swipe-remove"]')).toBeInTheDocument();
     expect(onRemove).not.toHaveBeenCalled();
     await act(async () => { vi.advanceTimersByTime(140); });
     expect(onRemove).toHaveBeenCalledOnce();
+    expect(row.querySelector('[data-slot="feed-swipe-remove"]')).toBeNull();
 
     fireEvent.wheel(row, { deltaX: 120 });
     await act(async () => { vi.advanceTimersByTime(140); });
@@ -250,6 +299,7 @@ describe("FeedRow", () => {
       <FeedRow item={feedItem({ id: "second" })} onOpen={() => {}} onRemove={onRemove} />
     </>);
     const [first, second] = screen.getAllByTestId("feed-row");
+    if (!first || !second) throw new Error("Both history rows must be mounted");
     fireEvent.wheel(first, { deltaX: 100 });
     act(() => vi.advanceTimersByTime(50));
     fireEvent.wheel(second, { deltaX: 100 });

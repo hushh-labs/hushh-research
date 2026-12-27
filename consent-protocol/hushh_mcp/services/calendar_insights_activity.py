@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from hushh_mcp.services.calendar_insights_memory import (
+    HISTORY_LOADING,
     CalendarInsightsMemory,
     confirmed_change,
     event_revision,
@@ -95,6 +96,7 @@ def activity_event(
     description = str(event.get("description") or "").strip()
     conference_url = str(event.get("conference_url") or "").strip()
     location = str(event.get("location") or "").strip()
+    organizer = event.get("organizer")
     return {
         "id": event_id,
         "calendar_id": calendar_id,
@@ -125,6 +127,12 @@ def activity_event(
             else {}
         ),
         **({"attachments": attachments} if attachments else {}),
+        # Who to ask for a meeting's notes or recording; the same kind of address as an attendee.
+        **(
+            {"organizer": {key: organizer.get(key) for key in ("email", "displayName", "self")}}
+            if isinstance(organizer, dict)
+            else {}
+        ),
         "attendees": [
             {key: person.get(key) for key in ("email", "display_name", "self", "response_status")}
             for person in attendees[:100]
@@ -175,6 +183,8 @@ async def read_activity(
                 )
                 return memory, await memory.read(), True
             except GoogleConnectionError as exc:
+                if exc.reason_code == HISTORY_LOADING:
+                    return None, [], False  # Still reading; the next visit has it.
                 # A private pod without optional commit-log persistence configured has no
                 # stored change receipts; that is not a degraded Google Calendar read.
                 if exc.status_code == 503 and "storage is unavailable" in str(exc):
@@ -300,6 +310,146 @@ async def read_activity(
         "memory_complete": memory_complete,
         "complete": complete,
         "next_offset": next_offset,
+    }
+
+
+async def read_activity_combined(
+    service: CalendarInsightsService,
+    *,
+    owner: str,
+    day: str,
+    zone: str,
+    offset: int,
+    present: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Read both activity and archive slices in one request sharing memory and read cache."""
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+    binding = await service.schedule._read_binding(owner)
+
+    async def read_memory_once() -> tuple[
+        CalendarInsightsMemory | None, list[dict[str, Any]], bool
+    ]:
+        current_binding = binding
+        for attempt in range(_MEMORY_READ_ATTEMPTS):
+            try:
+                memory = await insights_memory(
+                    service.calendar, owner, service.account_id, current_binding
+                )
+                return memory, await memory.read(), True
+            except GoogleConnectionError as exc:
+                if exc.reason_code == HISTORY_LOADING:
+                    return None, [], False
+                if exc.status_code == 503 and "storage is unavailable" in str(exc):
+                    return None, [], True
+                if attempt + 1 < _MEMORY_READ_ATTEMPTS:
+                    await asyncio.sleep(_MEMORY_RETRY_DELAY_S)
+                    try:
+                        current_binding = await service.schedule._read_binding(owner)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    continue
+                return None, [], False
+            except Exception:  # noqa: BLE001
+                if attempt + 1 < _MEMORY_READ_ATTEMPTS:
+                    await asyncio.sleep(_MEMORY_RETRY_DELAY_S)
+                    continue
+                return None, [], False
+        return None, [], False
+
+    memory_task = asyncio.create_task(read_memory_once())
+    saved: dict[str, Any] = {"memory_complete": True, "outcomes": {}}
+
+    async def settle_receipts() -> tuple[list[dict[str, Any]], bool]:
+        memory, records, saved["memory_complete"] = await memory_task
+        saved["outcomes"] = {
+            (record["calendar_id"], record["event_id"]): record.get("text")
+            for record in records
+            if record["kind"] == "outcome"
+        }
+        if memory is None:
+            return [], True
+        try:
+            return await _cancellation_receipts(service, memory), True
+        except Exception:  # noqa: BLE001
+            saved["memory_complete"] = False
+            return [], True
+
+    def archive_row(event: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **present(event),
+            "outcome": saved["outcomes"].get((event["calendar_id"], event["id"])),
+        }
+
+    today = date.fromisoformat(day)
+    monday = today - timedelta(days=today.weekday())
+    start, _ = day_window((monday - timedelta(days=7)).isoformat(), zone)
+    _, end = day_window(
+        max(monday + timedelta(days=6), today + timedelta(days=7)).isoformat(), zone
+    )
+
+    (
+        (_, records, memory_complete),
+        (activity_events, activity_complete),
+        archive_result,
+    ) = await asyncio.gather(
+        memory_task,
+        service.events(user_id=owner, start=start, end=end, canonical_primary=True),
+        calendar_history(
+            service.schedule,
+            owner=owner,
+            binding=binding,
+            day=day,
+            zone=zone,
+            query="",
+            offset=offset,
+            receipts=[],
+            present=archive_row,
+            canonical_primary=True,
+            pending_receipts=settle_receipts(),
+        ),
+    )
+    changes: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in records:
+        if record["kind"] == "change":
+            key = record["calendar_id"], record["event_id"]
+            changes.setdefault(key, []).append(record)
+    activity_rows: list[dict[str, Any]] = []
+    for event in activity_events:
+        if not event.get("id") or not event.get("calendar_id"):
+            continue
+        row = present(event)
+        change = next(
+            (
+                entry
+                for entry in changes.get((event["calendar_id"], event["id"]), [])
+                if confirmed_change(entry, row.get("revision"), event)
+            ),
+            None,
+        )
+        if change:
+            row["change"] = {
+                key: change[key] for key in ("start_at", "end_at", "agent", "changed_at")
+            }
+        activity_rows.append(row)
+
+    await service.calendar._check_read_binding(owner, binding)
+    return {
+        "account_id": service.account_id,
+        "activity": {
+            "account_id": service.account_id,
+            "events": activity_rows,
+            "memory_complete": memory_complete,
+            "complete": activity_complete,
+            "next_offset": None,
+        },
+        "archive": {
+            "account_id": service.account_id,
+            "events": archive_result["meetings"],
+            "memory_complete": saved["memory_complete"],
+            "complete": archive_result["complete"],
+            "next_offset": archive_result["next_offset"],
+        },
     }
 
 

@@ -336,3 +336,35 @@ def test_active_period_rules_replace_legacy_amounts_without_rewriting_settings(a
     assert result["streak_rules"]["bonus_points"] == 0
     assert result["flash_bonus_enabled"] is False
     assert settings.points["pkm_daily_points"] == 15
+
+
+def test_campaign_attribution_route_requires_auth_rejects_extra_fields_and_forwards_owner(
+    app, monkeypatch
+):
+    write = Mock(return_value={"status": "bound"})
+    monkeypatch.setattr(routes, "bind_campaign_attribution", write)
+    client = TestClient(app)
+    payload = {
+        "utm_source": "instagram",
+        "utm_medium": "bio",
+        "utm_campaign": "launch",
+        "referrer_host": "www.hussh.si",
+        "landing_route": "/",
+    }
+    assert client.post("/api/one/referrals/attribution", json=payload).status_code == 401
+    app.dependency_overrides[routes.require_firebase_auth] = lambda: "verified-owner"
+    assert (
+        client.post(
+            "/api/one/referrals/attribution", json={**payload, "user_id": "other"}
+        ).status_code
+        == 422
+    )
+    write.assert_not_called()
+    response = client.post("/api/one/referrals/attribution", json=payload)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.json() == {"status": "bound"}
+    assert write.call_args.args == ("verified-owner",)
+    assert write.call_args.kwargs["utm_source"] == "instagram"
+    assert write.call_args.kwargs["utm_campaign"] == "launch"
+    assert write.call_args.kwargs["referrer_host"] == "www.hussh.si"

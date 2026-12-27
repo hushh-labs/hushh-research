@@ -17,8 +17,10 @@ from tests.scope_commerce_contract_harness import (
     HANDLE,
     SCOPE,
     PaidContract,
+    additional_purchase,
     approved_quote,
     encrypted_package,
+    existing_free_grant,
     funded_reservation,
     staged_purchase,
 )
@@ -174,13 +176,6 @@ async def test_active_buyer_nonuse_cannot_cancel_and_owner_revocation_is_immedia
     assert (await ctx.post(path, operation, "owner")).status_code == 200
     assert await paid_admission.paid_grant_is_admitted(paid.grant.token, paid.metadata) is False
     assert await paid.grant.exports() == [None] * 4
-    async with ctx.pool.acquire() as conn:
-        stored = await conn.fetchrow(
-            "SELECT encrypted_data,expires_at FROM consent_exports WHERE grant_id=$1",
-            paid.grant.request_id,
-        )
-    assert stored["encrypted_data"] == encrypted_package(paid.context)["ciphertext"]
-    assert int(stored["expires_at"].timestamp() * 1000) == paid.grant.expires_at_ms
     assert (await ctx.service.balance(payer_user_id="payer"))["balanceCents"] == 50
 
     account = (await ctx.get("/account")).json()
@@ -202,6 +197,84 @@ async def test_active_buyer_nonuse_cannot_cancel_and_owner_revocation_is_immedia
         charge_id="ch_contract", dispute_id="dp_contract", amount_cents=50
     )
     assert (await ctx.get("/account")).json()["funding_lots"][0]["refundable_cents"] == 0
+
+
+async def _stored_exports(ctx: PaidContract) -> dict[str, str]:
+    async with ctx.pool.acquire() as conn:
+        rows = await conn.fetch("SELECT grant_id,encrypted_data FROM consent_exports")
+    return {row["grant_id"]: row["encrypted_data"] for row in rows}
+
+
+@pytest.mark.parametrize("activated", [False, True], ids=["cancelled", "revoked"])
+async def test_ending_a_purchase_deletes_only_its_own_stored_export(
+    paid_contract: PaidContract, monkeypatch: pytest.MonkeyPatch, activated: bool
+):
+    ctx = paid_contract
+    free = await existing_free_grant(ctx)
+    ended = await staged_purchase(ctx)
+    kept = await additional_purchase(ctx)
+    before = await _stored_exports(ctx)
+    assert set(before) == {free.request_id, ended.grant.request_id, kept.grant.request_id}
+    assert before[ended.grant.request_id] == encrypted_package(ended.context)["ciphertext"]
+    suffix, identity = ("cancel", "payer")
+    path = f"/purchases/{ended.reservation.purchase_id}"
+    operation = {"idempotency_key": str(uuid4())}
+    if activated:
+        await ctx.activate(ended, monkeypatch)
+        # A refused end changes nothing: the buyer cannot cancel active access.
+        assert (await ctx.post(f"{path}/cancel", operation, "payer")).status_code == 409
+        suffix, identity = ("revoke", "owner")
+    assert (await ctx.post(f"{path}/{suffix}", operation, "stranger")).status_code == 404
+    assert await _stored_exports(ctx) == before
+
+    response = await ctx.post(f"{path}/{suffix}", operation, identity)
+    assert response.status_code == 200, response.text
+    remaining = {key: value for key, value in before.items() if key != ended.grant.request_id}
+    assert await _stored_exports(ctx) == remaining
+
+    # Already absent, then left behind by an older release: both end the same way.
+    for leftover in (False, True):
+        if leftover:
+            async with ctx.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE consent_exports SET grant_id=$1 WHERE grant_id=$2",
+                    ended.grant.request_id,
+                    kept.grant.request_id,
+                )
+            remaining = {free.request_id: before[free.request_id]}
+        repeated = await ctx.post(f"{path}/{suffix}", operation, identity)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["status"] == "revoked"
+        assert await _stored_exports(ctx) == remaining
+
+
+async def test_a_failed_export_delete_leaves_the_purchase_and_money_unchanged(
+    paid_contract: PaidContract, monkeypatch: pytest.MonkeyPatch
+):
+    ctx = paid_contract
+    paid = await staged_purchase(ctx)
+    await ctx.activate(paid, monkeypatch)
+    before = await _stored_exports(ctx)
+    async with ctx.pool.acquire() as conn:
+        await conn.execute("""CREATE FUNCTION refuse_delete() RETURNS TRIGGER LANGUAGE plpgsql
+            AS $$ BEGIN RAISE EXCEPTION 'synthetic delete failure'; END $$;
+            CREATE TRIGGER refuse_delete BEFORE DELETE ON consent_exports
+            FOR EACH ROW EXECUTE FUNCTION refuse_delete();""")
+    with pytest.raises(Exception, match="synthetic delete failure"):
+        await paid_admission.end_paid_purchase(
+            "owner", str(paid.reservation.purchase_id), as_owner=True
+        )
+    # No half-ended purchase: refund, status and copy roll back together, so a retry works.
+    purchase = await ctx.service.lookup_by_request(paid.reservation.request_id)
+    assert purchase["status"] == "active"
+    assert (await ctx.service.balance(payer_user_id="payer"))["balanceCents"] == 49
+    assert await _stored_exports(ctx) == before
+    async with ctx.pool.acquire() as conn:
+        await conn.execute("DROP TRIGGER refuse_delete ON consent_exports")
+    await paid_admission.end_paid_purchase(
+        "owner", str(paid.reservation.purchase_id), as_owner=True
+    )
+    assert await _stored_exports(ctx) == {}
 
 
 @pytest.mark.parametrize("activated", [False, True], ids=["cancelled", "revoked"])

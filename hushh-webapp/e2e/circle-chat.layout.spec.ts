@@ -809,7 +809,7 @@ test("Messages Circle members opens interactive Add people, Rename and Invite sh
   }));
   await page.goto("http://localhost/one/messages?lane=1&members=1");
   await mountFixtureScript(page);
-  await page.getByRole("button", { name: "Circle details", exact: true }).click();
+  await page.getByRole("button", { name: /^Open .* circle details$/ }).click();
   const members = page.getByRole("dialog", { name: "Circle members", exact: true });
   await expect(members).toBeVisible();
   await members.getByRole("button", { name: "Back to chat", exact: true }).click({ trial: true });

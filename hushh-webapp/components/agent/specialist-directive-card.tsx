@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import React from "react";
 import { useEffect, useId, useState } from "react";
 import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, WalletAgentIcon } from "@/components/icons";
@@ -43,6 +44,7 @@ export type SpecialistCardProps = {
   cancelWhileBusy?: boolean;
   reviewPulse?: boolean;
   reviewNudge?: string | null;
+  footer?: ReactNode;
 };
 
 export function SpecialistDirectiveCard({
@@ -58,6 +60,7 @@ export function SpecialistDirectiveCard({
   cancelWhileBusy = false,
   reviewPulse = false,
   reviewNudge = null,
+  footer,
 }: SpecialistCardProps) {
   return (
     <div
@@ -109,6 +112,7 @@ export function SpecialistDirectiveCard({
         cancelWhileBusy={cancelWhileBusy}
         reviewPulse={reviewPulse}
       />
+      {footer}
     </div>
   );
 }

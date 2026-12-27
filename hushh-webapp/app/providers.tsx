@@ -96,6 +96,7 @@ import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
 import { Toaster } from "@/components/ui/sonner";
+import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { StatusBarManager } from "@/components/status-bar-manager";
 import { KeyboardInsetManager } from "@/components/keyboard-inset-manager";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -112,6 +113,7 @@ import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { Capacitor } from "@capacitor/core";
 import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from "@/lib/capacitor/native-navigation";
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
+import { AttributionLifecycleBridge } from "@/components/referral/attribution-lifecycle-bridge";
 import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
   useKaiBottomChromeProgressCssVar,
@@ -262,6 +264,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
               <AccountLifecycleStepBridge />
               <NativePrivateGoogleConnectorHandoff />
               <LiveActivityBridge />
+              <CalendarReminderHost />
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
           </PrivateMailSessionProvider>
@@ -422,13 +425,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     shellPathname === ROUTES.ONE_LOCATION &&
     (focusedLocationBottomTask ||
       locationAction === "sms-contacts" ||
-      locationAction === "create-circle" ||
-      locationAction === "circle-detail");
+      locationAction === "create-circle");
+  const connectCircleAction = searchParams?.get("action") ?? null;
   const focusedConnectCircleChromeFlow =
     shellPathname === ROUTES.CONNECT &&
+    connectCircleAction !== "circle-detail" &&
     isFocusedConnectCircleTask(
       searchParams?.get("tab") ?? null,
-      searchParams?.get("action") ?? null,
+      connectCircleAction,
       searchParams?.get("circleId") ?? null,
     );
   const productionVoiceRouteHidden = isProductionVoiceBarSuppressedRoute({
@@ -568,6 +572,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === ROUTES.AGENT ||
     normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
   const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
+  const isConsentSurfaceRoute =
+    normalizedShellPathname === ROUTES.CONSENTS ||
+    normalizedShellPathname.startsWith(`${ROUTES.CONSENTS}/`) ||
+    normalizedShellPathname === "/one/consents" ||
+    normalizedShellPathname.startsWith("/one/consents/") ||
+    normalizedShellPathname === ROUTES.LEGACY_CONSENTS ||
+    normalizedShellPathname.startsWith(`${ROUTES.LEGACY_CONSENTS}/`);
   const isConnectSurfaceRoute =
     normalizedShellPathname === ROUTES.CONNECT ||
     normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
@@ -589,6 +600,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
+    !isConsentSurfaceRoute &&
     !isProfileSurfaceRoute &&
     !focusedLocationMap &&
     !focusedLocationChromeFlow &&
@@ -602,6 +614,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !shouldLockFullscreenRoot &&
     !isChatSurfaceRoute &&
     !isOneHomeSurfaceRoute &&
+    !isConsentSurfaceRoute &&
     !isConnectSurfaceRoute &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&
@@ -1198,8 +1211,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               fallback={
                 <>
                   {/* Flex container for proper scroll behavior */}
+                  {/* infinity-scroll-edge stamps active/edge attributes imperatively
+                      from AmbientChromeController before suspended routes finish hydrating. */}
                   <div
                     className="flex flex-col flex-1 min-h-0"
+                    suppressHydrationWarning
                     data-infinity-scroll-stage={
                       !isCanonicalChatRoute &&
                       !hideGlobalChrome &&
@@ -1263,8 +1279,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   />
                   {activeRetainedSlot === null ? (
                     /* Flex container for proper scroll behavior */
+                    /* infinity-scroll-edge stamps active/edge attributes imperatively
+                       from AmbientChromeController before suspended routes finish hydrating. */
                     <div
                       className="flex flex-col flex-1 min-h-0"
+                      suppressHydrationWarning
                       data-infinity-scroll-stage={
                         !isCanonicalChatRoute &&
                         !hideGlobalChrome &&
@@ -1356,6 +1375,7 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
           <AzureReturnBootRecovery />
           <AuthenticatedFeedStream />
           <ObservabilityRouteObserver />
+          <AttributionLifecycleBridge />
           {/* Session-scoped voice actions ("log me out") live here rather than
               on Profile: a local handler is only offered while it is mounted,
               so a page-scoped registration would make the action depend on
@@ -1375,26 +1395,8 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </RenderPerfProfiler>
           </Suspense>
         </AuthProvider>
-        <ResponsiveToaster />
+        <Toaster visibleToasts={2} closeButton />
       </StepProgressProvider>
     </>
-  );
-}
-
-/**
- * Every notice drops in at the top centre of the screen, over the header, on a phone and on a
- * desktop alike. Only the device safe area sits above it.
- */
-const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + 12px)";
-
-function ResponsiveToaster() {
-  return (
-    <Toaster
-      position="top-center"
-      visibleToasts={2}
-      closeButton
-      offset={{ top: TOAST_TOP_OFFSET }}
-      mobileOffset={{ top: TOAST_TOP_OFFSET, left: "1rem", right: "1rem" }}
-    />
   );
 }

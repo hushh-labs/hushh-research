@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
+import urllib.error
 import pathlib
 import tempfile
 import unittest
@@ -336,6 +338,73 @@ class AppStoreReleaseReadbackTests(unittest.TestCase):
         ]:
             with self.subTest(changed=changed), self.assertRaises(SystemExit):
                 self.verify(**changed)
+
+    def test_submit_guard_is_mandatory_and_preparation_remains_independent(self):
+        for flags, configured in [
+            ([], False),
+            (["--submit"], False),
+            (["--submit"], True),
+            (["--submit", "--require-reviewer-account"], False),
+        ]:
+            with (
+                self.subTest(flags=flags, configured=configured),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(RELEASE, "read_pbxproj_values", return_value=(1, "1.4.0")),
+                patch.object(RELEASE, "mint_jwt", return_value="synthetic"),
+                patch.object(RELEASE, "resolve_app_id", return_value="app"),
+                patch.object(RELEASE, "ensure_app_store_version", return_value={"id": "version"}),
+                patch.object(RELEASE, "wait_for_build", return_value={"id": "build"}),
+                patch.object(RELEASE, "attach_build"),
+                patch.object(RELEASE, "set_whats_new"),
+                patch.object(RELEASE, "verify_release_state", side_effect=lambda *_: {}),
+                patch.object(RELEASE, "submit_for_review", return_value="submission") as submit,
+                patch.object(RELEASE, "asc_get") as readback,
+                redirect_stderr(io.StringIO()) as logs,
+            ):
+                evidence = pathlib.Path(tmp) / "state.json"
+
+                def reviewer_detail(url, token):
+                    self.assertTrue(url.endswith("/appStoreVersions/version/appStoreReviewDetail"))
+                    self.assertFalse(json.loads(evidence.read_text())["submission_attempted"])
+                    submit.assert_not_called()
+                    return {"data": {"attributes": {
+                        "demoAccountRequired": True,
+                        "contactFirstName": "first",
+                        "contactLastName": "last",
+                        "contactEmail": "review@example.invalid",
+                        "contactPhone": "phone",
+                        "demoAccountName": "private-fixture",
+                        "demoAccountPassword": "private-fixture" if configured else "  ",
+                    }}}
+
+                readback.side_effect = reviewer_detail
+                argv = [
+                    "--p8-path", "/dev/null", "--key-id", "synthetic", "--issuer-id", "synthetic",
+                    "--marketing-version", "1.4.0", "--build-number", "1",
+                    "--whats-new", "Notes", "--evidence-path", str(evidence), *flags,
+                ]
+                if flags and not configured:
+                    with self.assertRaises(SystemExit):
+                        RELEASE.main(argv)
+                else:
+                    self.assertEqual(RELEASE.main(argv), 0)
+                self.assertEqual(readback.call_count, int(bool(flags)))
+                self.assertEqual(submit.call_count, int(configured))
+                self.assertIs(json.loads(evidence.read_text())["submission_attempted"], configured)
+                self.assertNotIn("private-fixture", logs.getvalue() + evidence.read_text())
+
+    def test_reviewer_http_errors_do_not_print_response_bodies(self):
+        error = urllib.error.HTTPError(
+            "https://example.invalid", 403, "denied", {}, io.BytesIO(b"private-fixture")
+        )
+        with (
+            patch.object(RELEASE.urllib.request, "urlopen", side_effect=error),
+            redirect_stderr(io.StringIO()) as logs,
+            self.assertRaises(SystemExit),
+        ):
+            RELEASE.verify_reviewer_account("synthetic", "version")
+        self.assertIn("403", logs.getvalue())
+        self.assertNotIn("private-fixture", logs.getvalue())
 
     def test_unverified_preparation_cannot_submit_for_review(self):
         with (

@@ -522,7 +522,12 @@ export function SwipeViews({
   const [emblaRef, emblaApi] = useEmblaCarousel({
     loop: false,
     dragFree: false,
-    containScroll: "trimSnaps",
+    // Every pane rests with its own left edge on the viewport's. Embla's
+    // defaults centre a pane and pull the last one back to the end of the
+    // content, which is the same place only while a pane is exactly as wide as
+    // the viewport. `panelGap` makes it wider, and moved those stops.
+    align: "start",
+    containScroll: false,
     // Query-backed panes must feel like a direct workspace selection rather
     // than a second route transition. Embla's duration is its spring-like
     // snap parameter (not milliseconds); 16 is deliberately quicker than
@@ -574,6 +579,9 @@ export function SwipeViews({
   // retain that intent rather than restoring the previous URL's selection.
   const selectionValueRef = useRef(activeValue);
   const gestureStartValueRef = useRef(activeValue);
+  // The pane this gesture has already been reported for, so the final settle
+  // never reports the same arrival twice.
+  const arrivedValueRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     selectionValueRef.current = activeValue;
   }, [activeValue]);
@@ -996,6 +1004,25 @@ export function SwipeViews({
     }
   }, [emblaApi, onSelectionChange, options]);
 
+  // Reports the pane a swipe came to rest on, once per gesture.
+  const reportArrival = useCallback((index: number) => {
+    const newValue = options[index]?.value;
+    if (!newValue || arrivedValueRef.current === newValue) return;
+    arrivedValueRef.current = newValue;
+    if (newValue !== lastReportedValueRef.current) {
+      lastReportedValueRef.current = newValue;
+      onSelectionChange?.(newValue);
+    }
+    if (newValue !== gestureStartValueRef.current) {
+      selectionValueRef.current = newValue;
+      onSelectionCommit?.(newValue);
+    }
+  }, [onSelectionChange, onSelectionCommit, options]);
+  // The scroll listener below clears the live gesture when it re-subscribes, so
+  // it reads the current reporter here instead of depending on it.
+  const reportArrivalRef = useRef(reportArrival);
+  useLayoutEffect(() => { reportArrivalRef.current = reportArrival; }, [reportArrival]);
+
   // A settle can only reconcile a snap that changed after selection (for
   // example a cancelled drag); it never owns the first route update.
   const onSettle = useCallback(() => {
@@ -1014,21 +1041,12 @@ export function SwipeViews({
     hasMovedSincePointerDownRef.current = false;
     setTopShellTabSwipeState(tabSetId, currentIdx, false);
     releaseHeightFloor();
-    const newValue = options[currentIdx]?.value;
-    if (userSwipe && newValue && newValue !== lastReportedValueRef.current) {
-      lastReportedValueRef.current = newValue;
-      onSelectionChange?.(newValue);
-    }
-    if (userSwipe && newValue && newValue !== gestureStartValueRef.current) {
-      selectionValueRef.current = newValue;
-      onSelectionCommit?.(newValue);
-    }
+    if (userSwipe) reportArrival(currentIdx);
   }, [
     emblaApi,
-    options,
-    onSelectionChange,
-    onSelectionCommit,
+    options.length,
     releaseHeightFloor,
+    reportArrival,
     tabSetId,
   ]);
 
@@ -1044,7 +1062,44 @@ export function SwipeViews({
 
     let frame: number | null = null;
     let pendingAfterGesture = false;
+    // What decides where the pager starts: the root (keyboard, orientation,
+    // chrome), every ancestor between it and the pager, and whatever sits above
+    // the pager inside those ancestors. The last group matters because a page
+    // column that already fills the root keeps its own size when a notice above
+    // the pager closes. Only the notice reports that change, and without it the
+    // pager stayed short and the space below it took no swipe.
+    const observed = new Set<Element>();
+    const watchLayout = () => {
+      if (!observer) return;
+      for (const element of observed) {
+        if (element.isConnected) continue;
+        observer.unobserve(element);
+        observed.delete(element);
+      }
+      // Observing an element again reports it again, so each is added once.
+      const watch = (element: Element) => {
+        if (observed.has(element)) return;
+        observed.add(element);
+        observer.observe(element);
+      };
+      watch(scrollRoot);
+      for (
+        let node: HTMLElement | null = viewport;
+        node && node !== scrollRoot;
+        node = node.parentElement
+      ) {
+        if (node !== viewport) watch(node);
+        for (
+          let above = node.previousElementSibling;
+          above;
+          above = above.previousElementSibling
+        ) {
+          watch(above);
+        }
+      }
+    };
     const measure = () => {
+      watchLayout();
       if (isDraggingRef.current || isAnimatingRef.current) {
         pendingAfterGesture = true;
         return;
@@ -1070,27 +1125,17 @@ export function SwipeViews({
       }
     };
 
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     measure();
     emblaApi.on("settle", onSettleFill);
-    if (typeof ResizeObserver === "undefined") {
+    if (!observer) {
       window.addEventListener("resize", measure, { passive: true });
       return () => {
         emblaApi.off("settle", onSettleFill);
         if (frame !== null) window.cancelAnimationFrame(frame);
         window.removeEventListener("resize", measure);
       };
-    }
-    // The root (keyboard, orientation, chrome) and every ancestor between it
-    // and the pager: a banner appearing above the pager grows that ancestor,
-    // and the pager's offset moves with it.
-    const observer = new ResizeObserver(measure);
-    observer.observe(scrollRoot);
-    for (
-      let node = viewport.parentElement;
-      node && node !== scrollRoot;
-      node = node.parentElement
-    ) {
-      observer.observe(node);
     }
     return () => {
       emblaApi.off("settle", onSettleFill);
@@ -1155,8 +1200,22 @@ export function SwipeViews({
       if (slideWidth > 0 && offsetPx <= ARRIVED_TOLERANCE_PX) {
         releaseHeightFloor();
       }
+      // A released swipe is final once its own destination is in place. The
+      // spring still has an imperceptible tail to run, and is left to run it,
+      // but the page must not wait for that tail to learn where the person is.
+      const arrivedIndex = Math.round(position);
+      if (
+        isDraggingRef.current && hasMovedSincePointerDownRef.current &&
+        !programmaticSelectionRef.current && slideWidth > 0 &&
+        !emblaApi.internalEngine?.().dragHandler?.pointerDown?.() &&
+        Math.abs(position - arrivedIndex) * slideWidth <= ARRIVED_TOLERANCE_PX &&
+        isSelectionTargeted(emblaApi, arrivedIndex, options.length)
+      ) {
+        reportArrivalRef.current(arrivedIndex);
+      }
     };
     const onPointerDown = () => {
+      arrivedValueRef.current = null;
       dragClickPending.current = false;
       suppressDraggedControlClickUntilRef.current = 0;
       gestureStartValueRef.current = selectionValueRef.current;
@@ -1365,9 +1424,15 @@ export function SwipeViews({
       data-swipe-views-height-mode={heightMode}
       data-no-auto-fade="true"
       className={cn(
+        // Embla reads each pane's stop as the difference between two
+        // `offsetLeft` values. The track is a transformed box, so panes measure
+        // from it, but the track measures from ITS nearest positioned ancestor.
+        // `relative` makes that ancestor always this viewport; without it a
+        // centred page's left margin lands in every middle stop.
+        //
         // Hidden overflow still scrolls when a field gains focus mid-flight,
         // creating a second horizontal offset outside Embla's ownership.
-        "w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
+        "relative w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
         className,
       )}
       ref={emblaRef}

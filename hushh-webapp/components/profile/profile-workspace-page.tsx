@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel, PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
@@ -12,6 +13,7 @@ import {
   QUIET_HOURS_DESCRIPTION,
   QUIET_HOURS_TITLE,
 } from "@/components/account/lifecycle-email-preference-panel";
+import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-service";
 
@@ -40,6 +42,7 @@ import accountStyles from "@/components/profile/profile-your-account.module.css"
 import auxiliaryTabStyles from "@/components/profile/profile-auxiliary-tabs.module.css";
 import secondaryTypographyStyles from "@/components/profile/profile-secondary-typography.module.css";
 import { AgentSettingsPanel } from "@/components/profile/agent-settings-panel";
+import { ChatHelpGuide } from "@/components/profile/chat-help-guide";
 import { ByocCloudSetupPage } from "@/components/connections/byoc-cloud-setup-page";
 import { useNativeProfileFeatures } from "./use-native-profile-features";
 import { NativeProfilePresentation } from "./native-profile-menu";
@@ -53,6 +56,7 @@ import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./pr
 import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
@@ -97,7 +101,8 @@ import {
   type ProfileStackEntry,
 } from "@/components/profile/profile-stack-navigator";
 import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-finance-preferences-panel";
-import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
+import { SuggestedWritingStyleSection } from "@/components/profile/communication-preferences-section";
+import { MEMORY_PAGES_HREF } from "@/lib/agent/memory-removal-receipt";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
 import { GeminiRuntimeSettingsView, useGeminiRuntimeSettingsModel } from "@/components/connections/gemini-runtime-settings-card";
@@ -113,7 +118,6 @@ import {
 } from "@/components/profile/profile-legal-section";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { ProfileAppearancePreferences } from "@/components/profile/profile-appearance-preferences";
-import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { ProfileAppearanceControls } from "@/components/profile/profile-appearance-controls";
 import { ExperimentalNativeInterface } from "@/components/profile/experimental-native-interface";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -1324,7 +1328,18 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: grant => handleRevoke(grant.scope, grant.requestId, { quiet: true, counterpartId: grant.counterpartUserId ?? null }),
+    revoke: async grant => {
+      const generation = nativePrivacyObservation().state?.generation;
+      stopProfileSharing({
+        scope: grant.scope,
+        requestId: grant.requestId ?? null,
+        counterpartId: grant.counterpartUserId ?? null,
+        counterpartLabel: selectedConnection?.requesterLabel || "this person",
+      }, () => {
+        const state = nativePrivacyObservation().state;
+        return Boolean(state?.appIsActive && !state.shielded && state.generation === generation);
+      });
+    },
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -1339,6 +1354,7 @@ function ProfilePageContent({
     userId: applicationOwnerId ?? null, vaultKey, vaultOwnerToken,
     onGemini: () => updateProfileView({ panel: "preferences", detail: "gemini" }, "push"),
     onVoice: () => updateProfileView({ panel: "preferences", detail: "voice" }, "push"),
+    onCoreFiles: () => router.push(MEMORY_PAGES_HREF),
   });
   const [nativeVoiceAvailable, setNativeVoiceAvailable] = useState(false);
   const voiceParent = profilePanelParentForPresentation("preferences", panePresentation?.history);
@@ -1632,6 +1648,27 @@ function ProfilePageContent({
       void refreshConsentCenter(true);
     },
   });
+
+  useEffect(() => { setPendingAccessStop(null); }, [applicationOwnerId]);
+
+  function stopProfileSharing(
+    stop: Pick<NonNullable<typeof pendingAccessStop>, "scope" | "requestId" | "counterpartId" | "counterpartLabel">,
+    current = () => true,
+  ) {
+    scheduleConsentStop({
+      userId: applicationOwnerId,
+      name: stop.counterpartLabel,
+      canSend: () => current() && Boolean(getVaultOwnerToken()),
+      grants: [{
+        key: stop.requestId || stop.scope,
+        send: () => handleRevoke(stop.scope, stop.requestId, {
+          quiet: true,
+          counterpartId: stop.counterpartId,
+        }),
+      }],
+      success: "Stopped sharing with " + stop.counterpartLabel + ".",
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -2150,36 +2187,13 @@ function ProfilePageContent({
       setGmailActionBusy("disconnect");
       const next = await gmail.disconnectGmail();
       if (!next) return;
-      morphyToast.success("Gmail disconnected. Receipts deleted.");
+      morphyToast.success("Gmail disconnected.");
     } catch (error) {
       const message = sanitizeGmailUserMessage(error, {
         fallback:
           "We couldn't disconnect Gmail right now. Please try again in a moment.",
       });
       console.error("[ProfilePage] Failed to disconnect Gmail:", error);
-      morphyToast.error(message);
-    } finally {
-      setGmailActionBusy(null);
-    }
-  }
-
-  async function handleSyncGmailNow() {
-    if (!applicationOwnerId) return;
-    try {
-      setGmailActionBusy("sync");
-      const payload = await gmail.syncNow();
-      if (!payload?.run?.run_id) {
-        morphyToast.custom("We're already syncing your receipts.");
-        return;
-      }
-      morphyToast.custom("Syncing your receipts now.");
-    } catch (error) {
-      const message = sanitizeGmailUserMessage(error, {
-        fallback:
-          "We couldn't sync your receipts. Please try again in a moment.",
-        authFallback: "Reconnect Gmail to continue syncing your receipts.",
-      });
-      console.error("[ProfilePage] Failed to start Gmail sync:", error);
       morphyToast.error(message);
     } finally {
       setGmailActionBusy(null);
@@ -2235,7 +2249,7 @@ function ProfilePageContent({
       ? "This permanently removes encrypted records."
       : vaultUnlockReason === "reset_account"
         ? "Saved details reset. Account and vault stay."
-        : "Unlock to continue.";
+        : vaultUnlockPrompt("to continue.");
 
   const displayedUnlockMethod = effectiveVaultMethod ?? vaultMethod;
   const recommendedQuickMethod =
@@ -2370,7 +2384,7 @@ function ProfilePageContent({
       },
       {
         id: "profile_access",
-        label: "Access & sharing",
+        label: PROFILE_LABELS.consent,
         purpose: "opens consent-backed access and sharing controls.",
         actionId: "route.profile_access_panel",
         role: "card",
@@ -2428,11 +2442,11 @@ function ProfilePageContent({
       },
       {
         id: "profile_gmail",
-        label: "Mail receipts",
-        purpose: "opens Mail receipt sync and receipt-memory management.",
+        label: "Mail",
+        purpose: "opens the Mail connection.",
         actionId: "route.profile_receipts",
         role: "card",
-        voiceAliases: ["gmail receipts", "receipts"],
+        voiceAliases: ["gmail", "mail"],
       },
       {
         id: "profile_referrals",
@@ -2518,7 +2532,7 @@ function ProfilePageContent({
           activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -2532,7 +2546,7 @@ function ProfilePageContent({
                       : activePanel === "security"
                         ? PROFILE_LABELS.security
                         : activePanel === "gmail"
-                          ? "Mail receipts"
+                          ? "Mail"
                           : PROFILE_LABELS.support,
           ...(activeDetail ? [activeDetail] : []),
         ]
@@ -2543,9 +2557,9 @@ function ProfilePageContent({
           "Agent updates",
           "Payments and earnings",
           "Request pricing",
-          "Access & sharing",
+          PROFILE_LABELS.consent,
           ...(localCrmEnabled ? ["Connected Systems"] : []),
-          "Mail receipts",
+          "Mail",
           PROFILE_LABELS.security,
           "Trusted devices",
           PROFILE_LABELS.referrals,
@@ -2557,12 +2571,9 @@ function ProfilePageContent({
         ? []
         : activePanel === "gmail"
           ? [
-              gmailPresentation.isConnected
-                ? "Sync Mail receipts"
-                : gmailPresentation.state === "needs_reauthentication"
-                  ? "Reconnect Gmail"
-                  : "Connect Gmail",
-              "Open receipts",
+              ...(gmailPresentation.isConnected ? []
+                : [gmailPresentation.state === "needs_reauthentication" ? "Reconnect Gmail" : "Connect Gmail"]),
+              "Open Mail",
               ...(gmailPresentation.isConnected ? ["Disconnect Gmail"] : []),
             ]
           : activePanel === "support"
@@ -2613,7 +2624,7 @@ function ProfilePageContent({
           ? activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -2627,7 +2638,7 @@ function ProfilePageContent({
                   : activePanel === "security"
                     ? PROFILE_LABELS.security
                     : activePanel === "gmail"
-                      ? "Mail receipts"
+                      ? "Mail"
                       : activePanel === "hosting"
                         ? "Hosting"
                         : activePanel === "software-updates"
@@ -3645,7 +3656,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.review}
           iconTone="capability"
-          title="Consent Center"
+          title={PROFILE_LABELS.consent}
           description="Review sharing."
           trailing={<Badge variant="secondary">Manage</Badge>}
           chevron
@@ -3858,6 +3869,13 @@ function ProfilePageContent({
   const appearanceControls = <ProfileAppearanceControls value={appAccent} nativeContext={preferenceChrome} />;
   const preferencesContent = (
     <div className="profile-preferences-content space-y-4">
+      <SuggestedWritingStyleSection
+        nativeScene={presentation === "native-page"}
+        userId={applicationOwnerId ?? null}
+        vaultKey={vaultKey}
+        vaultOwnerToken={vaultOwnerToken}
+        onRequestUnlock={() => requestVaultUnlock("profile_data")}
+      />
       {isPanePresentation && (!isNative() || !nativeControlsEligible) ? (
         <ProfileAppearancePreferences
           accent={appAccent}
@@ -3871,6 +3889,7 @@ function ProfilePageContent({
           onVoiceClick={() =>
             updateProfileView({ panel: "preferences", detail: "voice" }, "push")
           }
+          onCoreFilesClick={() => router.push(MEMORY_PAGES_HREF)}
         />
       ) : (
       <>
@@ -3899,6 +3918,14 @@ function ProfilePageContent({
             updateProfileView({ panel: "preferences", detail: "voice" }, "push")
           }
         />
+        <SettingsRow
+          icon={PROFILE_ICONS.guide}
+          iconTone="capability"
+          title="Style and core files"
+          description="Purpose, writing and memory."
+          chevron
+          onClick={() => router.push(MEMORY_PAGES_HREF)}
+        />
       </SettingsGroup>
       </>
       )}
@@ -3906,19 +3933,12 @@ function ProfilePageContent({
       <ProfileDisclosureGroup
         icon={PROFILE_ICONS.preferences}
         title="More preferences"
-        description="Send key, interface options, and response style."
+        description="Send key and interface options."
         testId="preferences-more-toggle"
       >
         <div className="space-y-4 p-3">
           <ChatSendPreference />
           <ExperimentalNativeInterface />
-          <CommunicationPreferencesSection
-            nativeScene={presentation === "native-page"}
-            userId={applicationOwnerId ?? null}
-            vaultKey={vaultKey}
-            vaultOwnerToken={vaultOwnerToken}
-            onRequestUnlock={() => requestVaultUnlock("profile_data")}
-          />
         </div>
       </ProfileDisclosureGroup>
     </div>
@@ -3967,14 +3987,14 @@ function ProfilePageContent({
               id="support-success-heading"
               ref={supportSuccessHeadingRef}
               tabIndex={-1}
-              className="text-[20px] font-semibold leading-[25px] text-foreground outline-none"
+              className="text-one-title font-semibold text-foreground outline-none"
             >
               {
                 SUPPORT_INTENT_PRESENTATION[supportComposerState.kind]
                   .successTitle
               }
             </h2>
-            <p className="text-[15px] leading-5 text-muted-foreground">
+            <p className="text-one-caption text-muted-foreground">
               {supportComposerState.kind === "support_request" &&
               effectiveReplyEmail
                 ? supportReplyLine
@@ -3987,7 +4007,7 @@ function ProfilePageContent({
             variant="none"
             effect="fill"
             showRipple={false}
-            className="h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-[17px] font-semibold leading-[22px] text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             onClick={() => {
               setSupportComposerState({ status: "editing" });
               updateProfileView({ panel: null, detail: null }, "replace");
@@ -4007,7 +4027,7 @@ function ProfilePageContent({
           <div className="space-y-2">
             <p
               id="support-intent-label"
-              className="text-[15px] font-semibold leading-5 text-foreground"
+              className="text-one-label font-semibold text-foreground"
             >
               What do you need?
             </p>
@@ -4039,7 +4059,7 @@ function ProfilePageContent({
           <div className="mt-5 space-y-1.5">
             <label
               htmlFor="support-message"
-              className="text-[15px] font-semibold leading-5 text-foreground"
+              className="text-one-label font-semibold text-foreground"
             >
               Message
             </label>
@@ -4060,23 +4080,23 @@ function ProfilePageContent({
                   ? supportSendStatusId
                   : null,
               )}
-              className="min-h-[176px] resize-y rounded-[12px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard)] px-4 py-3 text-[16px] leading-[22px] shadow-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+              className="min-h-[176px] resize-y rounded-[12px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard)] px-4 py-3 text-one-body shadow-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             />
             {supportMessageError ? (
               <p
                 id={supportMessageErrorId}
                 role="alert"
-                className="px-1 text-[13px] leading-[18px] text-destructive"
+                className="px-1 text-one-caption text-destructive"
               >
                 {supportMessageError}
               </p>
             ) : null}
           </div>
 
-          <p className="mt-3 text-[13px] leading-[18px] text-muted-foreground">
+          <p className="mt-3 text-one-caption text-muted-foreground">
             {supportReplyLine}
           </p>
-          <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">
+          <p className="mt-1 text-one-caption text-muted-foreground">
             Your message goes to One support, with an internal copy to our
             support lead. No automatic receipt is sent.
           </p>
@@ -4085,7 +4105,7 @@ function ProfilePageContent({
             <p
               id={supportSendStatusId}
               role="alert"
-              className="mt-3 text-[13px] leading-[18px] text-destructive"
+              className="mt-3 text-one-caption text-destructive"
             >
               {supportComposerState.message}
             </p>
@@ -4098,7 +4118,7 @@ function ProfilePageContent({
             effect="fill"
             showRipple={false}
             loading={sendingSupportMessage}
-            className="mt-5 h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-[17px] font-semibold leading-[22px] text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+            className="mt-5 min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             aria-describedby={
               supportComposerState.status === "error"
                 ? supportSendStatusId
@@ -4111,6 +4131,7 @@ function ProfilePageContent({
           </Button>
         </form>
       )}
+      <ChatHelpGuide />
     </div>
   );
 
@@ -4141,7 +4162,7 @@ function ProfilePageContent({
           icon={PROFILE_ICONS.refresh}
           iconTone="capability"
           title="Actions"
-          description="Sync, receipts, or disconnect."
+          description="Open, refresh or disconnect."
           chevron
           onClick={() =>
             updateProfileView(
@@ -4268,20 +4289,6 @@ function ProfilePageContent({
                 : "No Mail inbox connected yet."
           }
         />
-        <SettingsRow
-          icon={PROFILE_ICONS.refresh}
-          iconTone="capability"
-          title="Latest sync"
-          description={gmailLastSyncText}
-          trailing={
-            gmail.syncRun?.status || gmailPresentation.latestSyncBadge ? (
-              <Badge variant="secondary">
-                {gmail.syncRun?.status || gmailPresentation.latestSyncBadge}
-              </Badge>
-            ) : undefined
-          }
-          stackTrailingOnMobile
-        />
       </SettingsGroup>
       {gmail.statusError ? (
         <SurfaceInset className="space-y-2 px-3.5 py-3.5 text-sm text-muted-foreground sm:px-4 sm:py-4">
@@ -4301,10 +4308,9 @@ function ProfilePageContent({
       needsReauthentication={gmailPresentation.state === "needs_reauthentication"}
       configured={gmail.status?.configured !== false}
       busy={gmailActionsBusy}
-      onSync={() => void handleSyncGmailNow()}
       onConnect={() => router.push(ROUTES.GMAIL)}
       onRefresh={() => void gmail.refreshStatus({ force: true })}
-      onOpenReceipts={() => router.push(ROUTES.GMAIL)}
+      onOpenMail={() => router.push(ROUTES.GMAIL)}
       onDisconnect={() => void handleDisconnectGmail()}
     />
   );
@@ -4519,7 +4525,7 @@ function ProfilePageContent({
     // pane reads even though it is mounted beside the provider.
     profileStackEntries.push({
       key: "panel:world-model",
-      title: "Personal World Model",
+      title: PROFILE_LABELS.worldModel,
       content: (
         <div
           className={cn(
@@ -4644,7 +4650,7 @@ function ProfilePageContent({
     if (activeDetail === "sharing") {
       profileStackEntries.push({
         key: "detail:sharing",
-        title: "Access & sharing",
+        title: PROFILE_LABELS.consent,
         description: "Review live access.",
         content: accessContent,
       });
@@ -4693,9 +4699,7 @@ function ProfilePageContent({
                 const stop = pendingAccessStop;
                 setPendingAccessStop(null);
                 if (stop) {
-                  void handleRevoke(stop.scope, stop.requestId, {
-                    counterpartId: stop.counterpartId,
-                  });
+                  stopProfileSharing(stop);
                 }
               }}
             />
@@ -4834,22 +4838,22 @@ function ProfilePageContent({
   } else if (!routeBlockedByVault && activePanel === "gmail") {
     profileStackEntries.push({
       key: "panel:gmail",
-      title: "Mail receipts",
-      description: "Receipts and sync.",
+      title: "Mail",
+      description: "Connection and actions.",
       content: gmailContent,
     });
     if (activeDetail === "gmail-connection") {
       profileStackEntries.push({
         key: "detail:gmail-connection",
         title: "Connection",
-        description: "Inbox and sync.",
+        description: "Status and inbox.",
         content: gmailConnectionContent,
       });
     } else if (activeDetail === "gmail-actions") {
       profileStackEntries.push({
         key: "detail:gmail-actions",
         title: "Actions",
-        description: "Sync, receipts, or disconnect.",
+        description: "Open, refresh or disconnect.",
         content: gmailActionsContent,
       });
     }
@@ -4869,7 +4873,7 @@ function ProfilePageContent({
     });
   }
 
-  const menuGroups = profileMenuGroups(canShowPkmAgentLab);
+  const menuGroups = profileMenuGroups(canShowPkmAgentLab, pendingConsents);
   const menuActions: ProfileMenuActions = {
     hosting: () => updateProfileView({ panel: "hosting", detail: null }, "push"),
     "software-updates": () => updateProfileView({ panel: "software-updates", detail: null }, "push"),
@@ -4956,7 +4960,7 @@ function ProfilePageContent({
                   title={entry.label}
                   chevron
                   tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
-                  trailing={"localOnly" in entry ? <Badge variant="secondary">Local</Badge> : undefined}
+                  trailing={entry.trailing ? <Badge variant="secondary">{entry.trailing}</Badge> : undefined}
                   testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
                   voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
                   voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}
@@ -5256,7 +5260,7 @@ function ProfilePageContent({
             continueAccountDeletion={cloudCleanupProvider === "gcp"}
             onUnlock={() => { setShowDeleteConfirm(false); requestVaultUnlock("delete_account"); }}
             onFinish={handleDeleteAccount} onLeave={handleSignOut} /> : null}
-          <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <AlertDialogFooter className="flex-col-reverse gap-2 !border-t-0 sm:flex-row">
             <AlertDialogCancel
               size="action"
               disabled={isDeleting}
@@ -5294,7 +5298,7 @@ function ProfilePageContent({
               {resetDialogDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <AlertDialogFooter className="flex-col-reverse gap-2 !border-t-0 sm:flex-row">
             <AlertDialogCancel
               size="action"
               disabled={isResetting}
@@ -5605,19 +5609,9 @@ function ProfilePageContent({
 }
 
 function NotificationsPreferenceGroup() {
-  const pushPrompt = useFeedPushPrompt("settings");
   return (
     <SettingsGroup title="Notifications">
-      {pushPrompt ? (
-        <FeedPushPromptView model={pushPrompt} />
-      ) : (
-        <SettingsRow
-          icon={PROFILE_ICONS.bell}
-          iconTone="capability"
-          title="Device alerts"
-          description="Messages, shares, and requests"
-        />
-      )}
+      <PushNotificationPreferencePanel />
     </SettingsGroup>
   );
 }

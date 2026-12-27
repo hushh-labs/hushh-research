@@ -60,6 +60,15 @@ export type BindResult = {
     | "existing_user";
 };
 
+export type CampaignAttributionBindResult = {
+  status:
+    | "bound"
+    | "already_attributed"
+    | "existing_user"
+    | "empty"
+    | "unavailable";
+};
+
 export type ReferralPolicy = {
   scoring_period?: {
     period_id: string; starts_at: string; points_per_completion: 10;
@@ -238,11 +247,20 @@ export const ReferralService = {
    * server BEFORE the person is sent into sign-in, so nothing downstream has to
    * trust a slug the client hands back afterwards.
    */
-  async resolve(slug: string, landingRoute?: string): Promise<ResolveResult> {
+  async resolve(
+    slug: string,
+    landingRoute?: string,
+    attribution?: { source?: string; campaign?: string },
+  ): Promise<ResolveResult> {
     return apiJson<ResolveResult>("/api/one/referrals/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug, landing_route: landingRoute }),
+      body: JSON.stringify({
+        slug,
+        landing_route: landingRoute,
+        ...(attribution?.source ? { source: attribution.source } : {}),
+        ...(attribution?.campaign ? { campaign: attribution.campaign } : {}),
+      }),
     });
   },
 
@@ -255,6 +273,41 @@ export const ReferralService = {
         Authorization: `Bearer ${opts.idToken}`,
       },
       body: JSON.stringify({ attribution_id: opts.attributionId }),
+    });
+  },
+
+  /** Bind first-touch campaign and landing attribution at account creation. */
+  async bindCampaignAttribution(opts: {
+    idToken: string;
+    utmSource?: string;
+    utmMedium?: string;
+    utmCampaign?: string;
+    utmContent?: string;
+    utmTerm?: string;
+    referrerHost?: string;
+    landingRoute?: string;
+    referralAttributionId?: string;
+    firstSeenAt?: string;
+  }): Promise<CampaignAttributionBindResult> {
+    return apiJson<CampaignAttributionBindResult>("/api/one/referrals/attribution", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${opts.idToken}`,
+      },
+      body: JSON.stringify({
+        ...(opts.utmSource ? { utm_source: opts.utmSource } : {}),
+        ...(opts.utmMedium ? { utm_medium: opts.utmMedium } : {}),
+        ...(opts.utmCampaign ? { utm_campaign: opts.utmCampaign } : {}),
+        ...(opts.utmContent ? { utm_content: opts.utmContent } : {}),
+        ...(opts.utmTerm ? { utm_term: opts.utmTerm } : {}),
+        ...(opts.referrerHost ? { referrer_host: opts.referrerHost } : {}),
+        ...(opts.landingRoute ? { landing_route: opts.landingRoute } : {}),
+        ...(opts.referralAttributionId
+          ? { referral_attribution_id: opts.referralAttributionId }
+          : {}),
+        ...(opts.firstSeenAt ? { first_seen_at: opts.firstSeenAt } : {}),
+      }),
     });
   },
 

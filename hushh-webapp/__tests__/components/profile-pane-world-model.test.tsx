@@ -407,7 +407,9 @@ describe("Profile pane: Personal World Model", () => {
       <ProfilePage presentation="pane" paneLocation={{ panel: null, detail: null }} />,
     );
     await act(async () => {});
-    const row = await within(activeScreen()!).findByText("Personal World Model");
+    const menu = within(activeScreen()!);
+    const row = await menu.findByText("Personal research");
+    expect(menu.queryByText("Personal World Model")).toBeNull();
     await act(async () => {
       row.click();
     });

@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from hushh_mcp.one_adk.action_card_history import turn_action_cards
 from hushh_mcp.one_adk.browser_activity_history import restored_browser_activity
 from hushh_mcp.one_adk.connector_continuation import hidden_continuation_invocations
 from hushh_mcp.one_adk.consent_continuation import CONSENT_OUTCOME_LABELS, continued_outcomes
@@ -15,6 +16,8 @@ from hushh_mcp.one_adk.drive_result_privacy import _safe_result as safe_connecto
 from hushh_mcp.one_adk.external_read_boundary import READ_TOOLS
 from hushh_mcp.one_adk.external_read_projection import redacted_read_receipt
 from hushh_mcp.one_adk.feed_attention import FEED_ATTENTION_LABEL, opened_feed_items
+from hushh_mcp.one_adk.file_offer import offers_file
+from hushh_mcp.one_adk.follow_up_suggestions import split_next_steps, turn_next_steps
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
@@ -294,6 +297,7 @@ _ACTIVITY_TOOLS = frozenset(
         "calendar_calendars",
         "calendar_event_detail",
         "calendar_events",
+        "read_my_day",
         "calendar_availability",
         "calendar_schedules",
         "calendar_booking_links",
@@ -333,6 +337,7 @@ _ACTIVITY_TOOLS = frozenset(
         "list_tasks",
         "create_task",
         "complete_task",
+        "reschedule_task",
         "propose_remove_task",
         "list_feed_activity",
         "dismiss_feed_item",
@@ -519,7 +524,16 @@ def _is_model_text_event(event: Any) -> bool:
     return getattr(content, "role", None) == "model"
 
 
+# Marks a stored event that only offered a card. It never leaves this module.
+_HOLDS_ACTION_CARD = "holdsActionCard"
+
+
+def _newest_turn(events: list[Any]) -> str | None:
+    return next((event.invocation_id for event in reversed(events) if event.invocation_id), None)
+
+
 def _index_turns(events: list[Any], project_event: Callable) -> tuple:
+    newest_turn = _newest_turn(events)
     receipts: dict[str, dict[str, Any]] = {}
     last_answer: dict[str, int] = {}
     last_card: dict[str, int] = {}
@@ -547,6 +561,13 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
                 receipt = redacted_read_receipt(response.response)
                 if isinstance(receipt.get("structured"), dict):
                     receipts[event.invocation_id] = receipt["structured"]
+        if (
+            not text
+            and not metadata
+            and event.author != "user"
+            and turn_action_cards([event], latest=event.invocation_id == newest_turn)
+        ):
+            metadata = {_HOLDS_ACTION_CARD: True}
         projected.append((text, metadata))
         if event.invocation_id:
             turn_events.setdefault(event.invocation_id, []).append(event)
@@ -583,7 +604,7 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
                     for existing in bucket
                 ):
                     bucket.append(prop)
-        if cards or proposals_in_meta:
+        if cards or proposals_in_meta or metadata.get(_HOLDS_ACTION_CARD):
             folded_indices.add(index)
     return (
         projected,
@@ -595,6 +616,73 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
         folded_location_proposals,
         folded_indices,
     )
+
+
+def _stock_preview_richness(create: dict[str, Any], dm: dict[str, Any]) -> tuple[int, int]:
+    raw_stock = dm.get("stock")
+    stock: dict[str, Any] = raw_stock if isinstance(raw_stock, dict) else {}
+    raw_watch = stock.get("watchPrice")
+    has_watch = 1 if isinstance(raw_watch, (int, float)) and not isinstance(raw_watch, bool) else 0
+    raw_components = create.get("components")
+    components: list[Any] = raw_components if isinstance(raw_components, list) else []
+    has_verdict = 0
+    for comp in components:
+        if isinstance(comp, dict) and comp.get("component") == "SurfaceCard":
+            subtitle = str(comp.get("subtitle") or "")
+            if any(
+                marker in subtitle
+                for marker in ("· Buy", "· Hold", "· Sell", "· Strong Buy", "· Reduce")
+            ):
+                has_verdict = 1
+                break
+    return (has_watch, has_verdict)
+
+
+def _dedupe_turn_a2ui_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse duplicate Finance A2UI cards within a single turn on history reload.
+
+    When one turn calls both ``get_cached_stock_verdict("AAPL")`` and single-ticker
+    ``get_market_quotes(["AAPL"])``, live streaming shows one preview card while raw
+    tool folding would emit two. Keep the richer verdict/alert card per ticker.
+    """
+    out: list[dict[str, Any]] = []
+    stock_index: dict[str, tuple[int, tuple[int, int]]] = {}
+    singleton_index: dict[tuple[str, str], int] = {}
+    for card in cards:
+        if not isinstance(card, dict) or card.get("activityType") != "one.a2ui_surface.v1":
+            out.append(card)
+            continue
+        raw_content = card.get("content")
+        content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
+        raw_message = content.get("message")
+        message: dict[str, Any] = raw_message if isinstance(raw_message, dict) else {}
+        raw_create = message.get("createSurface")
+        create: dict[str, Any] = raw_create if isinstance(raw_create, dict) else {}
+        raw_dm = create.get("dataModel")
+        dm: dict[str, Any] = raw_dm if isinstance(raw_dm, dict) else {}
+        surface_kind = str(dm.get("surfaceKind") or "").strip()
+        if surface_kind == "stock_preview":
+            ticker = str(dm.get("ticker") or "").strip().upper()
+            if ticker:
+                score = _stock_preview_richness(create, dm)
+                existing = stock_index.get(ticker)
+                if existing is not None:
+                    prev_pos, prev_score = existing
+                    if score >= prev_score:
+                        out[prev_pos] = card
+                        stock_index[ticker] = (prev_pos, score)
+                    continue
+                stock_index[ticker] = (len(out), score)
+                out.append(card)
+                continue
+        if surface_kind in {"market_quotes", "verified_advisors", "finance_portfolio"}:
+            key = (surface_kind, str(dm.get("section") or "").strip().lower())
+            if key in singleton_index:
+                out[singleton_index[key]] = card
+                continue
+            singleton_index[key] = len(out)
+        out.append(card)
+    return out
 
 
 def project_conversation_history(
@@ -631,6 +719,7 @@ def project_conversation_history(
     browser_receipts, browser_anchors = restored_browser_activity(
         events, browser_activity_snapshots
     )
+    newest_turn = _newest_turn(events)
     # A turn's cards and Activity belong with its answer, as they were shown
     # live. Card-only tool events fold into the answer (whether before or after
     # it); a turn without an answer keeps its last card message as the anchor.
@@ -639,6 +728,14 @@ def project_conversation_history(
             continue
         text, metadata = projected[index]
         turn = event.invocation_id
+        if metadata and _HOLDS_ACTION_CARD in metadata:
+            # Only the turn's anchor carries the card; other card events stay hidden.
+            # So does a card the turn settled itself, unless the row still marks shared access.
+            keeps_row = index == last_card.get(turn) and (
+                turn in by_invocation
+                or turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            )
+            metadata = {"kind": "action_card"} if keeps_row else None
         browser_anchor = last_answer.get(turn, last_card.get(turn, browser_anchors.get(turn)))
         if turn in browser_receipts and index == browser_anchor:
             metadata = {**(metadata or {}), "compactActivityReceipts": browser_receipts[turn]}
@@ -661,10 +758,12 @@ def project_conversation_history(
             and index == (answer_index if answer_index is not None else last_card.get(turn))
         )
         if is_anchor:
-            cards = [
-                *held_cards.pop(turn, []),
-                *((metadata or {}).get("structuredExperiences") or []),
-            ]
+            cards = _dedupe_turn_a2ui_cards(
+                [
+                    *held_cards.pop(turn, []),
+                    *((metadata or {}).get("structuredExperiences") or []),
+                ]
+            )
             activity = _safe_turn_activity(turn_events.get(turn, []))
             if cards:
                 metadata = {
@@ -699,6 +798,35 @@ def project_conversation_history(
                         "locationChatProposal": combined_props[0],
                         "locationChatProposals": combined_props,
                     }
+            action_cards = turn_action_cards(
+                turn_events.get(turn, []), latest=turn == newest_turn, include_records=True
+            )
+            if action_cards:
+                metadata = {**(metadata or {}), "actionCards": action_cards}
+            if is_model_text and answer_index == index:
+                for source in reversed(turn_events.get(turn, [])):
+                    locator = (getattr(source, "custom_metadata", None) or {}).get(
+                        "calendarReplyLookup"
+                    )
+                    if isinstance(locator, dict):
+                        metadata = {**(metadata or {}), "calendarReplyLookup": locator}
+                        break
+                results = [
+                    part.function_response
+                    for turn_event in turn_events.get(turn, [])
+                    for part in getattr(turn_event.content, "parts", None) or []
+                    if part.function_response
+                ]
+                if any(offers_file(result) for result in results):
+                    metadata = {**(metadata or {}), "fileOffered": True}
+                # Only the newest answer still has a choice open, and an answer built
+                # from a private receipt keeps its buttons in the live chat only.
+                if (
+                    turn == newest_turn
+                    and turn not in receipts
+                    and (steps := turn_next_steps(results))
+                ):
+                    metadata = {**(metadata or {}), **split_next_steps(steps)}
             if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:

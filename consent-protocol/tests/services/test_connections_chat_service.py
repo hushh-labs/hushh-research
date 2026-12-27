@@ -213,7 +213,7 @@ async def test_list_pending_requests_tool_flow():
         ],
     )
     out = await svc.handle_turn(user_id="u1", message="any pending requests", consent_token=_TOKEN)
-    fake.list_requests.assert_called_once_with("u1", direction="incoming")
+    fake.list_requests.assert_called_once_with("u1", direction="incoming", limit=101)
     assert "Sam Lee" in out["response"]
 
 

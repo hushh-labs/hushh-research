@@ -115,7 +115,8 @@ export function ProfilePage({ paneLocation }: { paneLocation?: ProfilePaneLocati
       <ProfileAppearanceControls value={accent} nativeContext={{ owner: null, context: "synthetic-preferences", eligible: false }} /> :
       <ProfileAppearancePreferences accent={accent} onAccentChange={writeAccent}
         onGeminiClick={() => updateView({ panel: "preferences", detail: "gemini" })}
-        onVoiceClick={() => updateView({ panel: "preferences", detail: "voice" })} /> });
+        onVoiceClick={() => updateView({ panel: "preferences", detail: "voice" })}
+        onCoreFilesClick={() => document.body.setAttribute("data-core-files-opened", "true")} /> });
   }
   return (
     <SettingsPresentationProvider density="compact">

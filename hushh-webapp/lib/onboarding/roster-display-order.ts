@@ -1,12 +1,12 @@
 /** Shared display order for the One dashboard and its onboarding preview. */
 const ROSTER_DISPLAY_ORDER: readonly string[] = [
+  "consent",
   "location",
   "gmail",
   "calendar",
   "finance",
   "ria",
   "wallet",
-  "consent",
   "pkm",
   "files",
   "messages",

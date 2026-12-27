@@ -1,3 +1,4 @@
+import { measureCalendarPager, swipeCalendar } from "./calendar-swipe";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
@@ -351,6 +352,16 @@ describe("CalendarConnectedWorkspace", () => {
     expect(screen.getByText("owner@example.com")).toBeInTheDocument();
     expect(mocks.availability).not.toHaveBeenCalled();
     expect(mocks.onConnect).not.toHaveBeenCalled();
+  });
+
+  it("swipes the Schedule body to Invitations and keeps the shell in sync", async () => {
+    measureCalendarPager();
+    render(workspace());
+    await waitFor(() => expect(mocks.today).toHaveBeenCalledOnce());
+    swipeCalendar(screen.getByRole("tabpanel", { name: "Schedule" }));
+    expect(screen.getByRole("tab", { name: "Invitations" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Invitations" })).toContainElement(screen.getByRole("heading", { name: "Booking Links" }));
+    expect(mocks.insights).not.toHaveBeenCalled();
   });
 
   it("supports keyboard main-tab changes and shows the Invitations board without filters", async () => {

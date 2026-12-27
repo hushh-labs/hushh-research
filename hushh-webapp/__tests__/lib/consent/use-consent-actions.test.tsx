@@ -250,6 +250,10 @@ describe("useConsentActions grouped decisions", () => {
   // now runs at most BUNDLE_DECISION_CONCURRENCY at once, settles every item,
   // and says how many went through when some did not.
   it("allows every item with bounded concurrency and one progress state", async () => {
+    // Active is read first, then what is still waiting.
+    mocks.listEntries
+      .mockResolvedValueOnce({ items: [], has_more: false })
+      .mockResolvedValueOnce({ items: [{ request_id: "req-4", status: "pending" }], has_more: false });
     let inFlight = 0;
     let maxInFlight = 0;
     mocks.approvePendingConsent.mockImplementation(async (input: { requestId: string }) => {
@@ -258,7 +262,7 @@ describe("useConsentActions grouped decisions", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       inFlight -= 1;
       return input.requestId === "req-4"
-        ? new Response("{}", { status: 500 })
+        ? new Response("{}", { status: 400 })
         : new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
 
@@ -664,7 +668,7 @@ describe("useConsentActions owner-facing toasts", () => {
     );
     const shown = renderError(options, error as Error);
     expect(shown).not.toMatch(/token/i);
-    expect(shown).toBe("Your unlock expired, so sharing did not stop. Unlock One, then try again.");
+    expect(shown).toBe("Your unlock expired, so sharing did not stop. Unlock your vault, then try again.");
   });
 
   it("falls back when the revoke route hands over an envelope it cannot unwrap", async () => {
@@ -776,7 +780,7 @@ describe("useConsentActions quiet rejections", () => {
     );
 
     expect(error.message).toBe(
-      "Your unlock expired, so sharing did not stop. Unlock One, then try again.",
+      "Your unlock expired, so sharing did not stop. Unlock your vault, then try again.",
     );
     expect(error.message).not.toMatch(/[{}"]|detail|token/i);
     expect(((error.cause as Error).cause as Error).message).toBe("Token validation failed.");
@@ -909,6 +913,24 @@ describe("useConsentActions quiet rejections", () => {
     );
   });
 
+  it("says it could not confirm when stopping the renewed grant gets no answer", async () => {
+    mocks.revokeConsent
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(new Response("{}", { status: 504 }));
+    mocks.listEntries.mockResolvedValueOnce(
+      activePage([{ scope: "attr.profile.city", request_id: "req_new", counterpart_id: "sam" }]),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", "req_old", { quiet: true, counterpartId: "sam" }),
+    );
+
+    expect(error.message).toBe(
+      "We could not confirm whether sharing stopped. Check Active, then try again.",
+    );
+  });
+
   it("asks which person when a scope-only stop matches several people", async () => {
     mocks.revokeConsent.mockResolvedValueOnce(
       new Response(
@@ -984,5 +1006,124 @@ describe("useConsentActions quiet rejections", () => {
       ),
     );
     expect(err.message).toContain("Reconnect or refresh your linked bank");
+  });
+});
+
+describe("useConsentActions when the answer is lost", () => {
+  type Row = Record<string, unknown>;
+  const APPROVED = "Allowed. They can open it now.";
+  const NOT_SHARED = "Could not allow this. Nothing was shared.";
+  const UNCONFIRMED =
+    "We could not confirm whether this was shared. Check Active before you try again.";
+
+  function serverHas(rows: { active?: Row[]; pending?: Row[]; more?: boolean } | "offline") {
+    mocks.listEntries.mockImplementation(async ({ surface }: { surface: "active" | "pending" }) => {
+      if (rows === "offline") throw new Error("offline");
+      return { items: rows[surface] ?? [], has_more: rows.more ?? false };
+    });
+  }
+  const live = { request_id: "req-1", scope: "crm.profile.update", status: "active" };
+  const waiting = { ...live, status: "pending" };
+  const group = (mine: string) => ({
+    request_id: null,
+    status: "pending",
+    bundle_items: [
+      { request_id: "req-1", status: mine },
+      { request_id: "req-9", status: "pending" },
+    ],
+  });
+  const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+  const status = (code: number) => () => Promise.resolve(new Response("{}", { status: code }));
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.getIdToken.mockResolvedValue("id-token");
+  });
+
+  async function outcome(run: (actions: ReturnType<typeof useConsentActions>) => Promise<void>) {
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+    let caught: unknown;
+    await act(async () => {
+      await run(result.current).catch((error: unknown) => {
+        caught = error;
+      });
+    });
+    return caught ? (caught as Error).message : "ok";
+  }
+  const allow = (actions: ReturnType<typeof useConsentActions>) =>
+    actions.handleApprove(consent("req-1"), { quiet: true });
+
+  it.each([
+    ["the connection dropped and it is shared", lost, { active: [live] }, "ok"],
+    ["the gateway timed out and it is shared", status(504), { active: [live] }, "ok"],
+    ["a second try is refused because the first worked", status(404), { active: [live] }, "ok"],
+    ["the connection dropped and it still waits", lost, { pending: [waiting] }, UNCONFIRMED],
+    ["the server failed and it still waits", status(500), { pending: [waiting] }, UNCONFIRMED],
+    ["the server refused it and it still waits", status(409), { pending: [waiting] }, NOT_SHARED],
+    ["it had expired", status(410), {}, NOT_SHARED],
+    ["it may have been decided already and nothing can be read", status(409), "offline", UNCONFIRMED],
+    ["the server refused it", status(400), "offline", NOT_SHARED],
+    ["the connection dropped and nothing can be read", lost, "offline", UNCONFIRMED],
+    ["the server failed and the list is incomplete", status(500), { more: true }, UNCONFIRMED],
+    ["it is in neither list", lost, {}, UNCONFIRMED],
+  ] as const)("allowing: %s", async (_name, answer, rows, expected) => {
+    mocks.approvePendingConsent.mockImplementation(answer);
+    serverHas(rows as Parameters<typeof serverHas>[0]);
+    expect(await outcome(allow)).toBe(expected);
+  });
+
+  it("shows the owner that it was allowed after a lost answer", async () => {
+    mocks.approvePendingConsent.mockImplementation(lost);
+    serverHas({ active: [{ request_id: null, status: "active", bundle_items: [{ request_id: "req-1", status: "active" }] }] });
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+    await act(async () => {
+      await result.current.handleApprove(consent("req-1"));
+    });
+    expect(await lastToastPromise().promise).toBe(APPROVED);
+
+    // The caller's own wording survives the same recovery.
+    await act(async () => {
+      await result.current.handleApprove(consent("req-1"), { successMessage: "Dev can now see your name." });
+    });
+    expect(await lastToastPromise().promise).toBe("Dev can now see your name.");
+  });
+
+  it("never says nothing was shared for a group with one unconfirmed item", async () => {
+    mocks.approvePendingConsent
+      .mockImplementationOnce(status(400))
+      .mockImplementationOnce(lost);
+    serverHas("offline");
+    expect(
+      await outcome((actions) =>
+        actions.handleApproveBundle([consent("req-1"), consent("req-2")], { quiet: true }),
+      ),
+    ).toBe(UNCONFIRMED);
+  });
+
+  it.each([
+    ["it is gone", {}, "ok"],
+    ["it was allowed elsewhere", { active: [live] }, "This was already allowed. Open Active to stop sharing."],
+    ["it still waits", { pending: [waiting] }, "Could not decline this. Try again."],
+    ["its group still waits on another item", { pending: [group("denied")] }, "ok"],
+    ["it still waits in its group", { pending: [group("pending")] }, "Could not decline this. Try again."],
+    ["its group cannot be read", { pending: [group("unavailable")] }, "Could not decline this. Try again."],
+    ["nothing can be read", "offline", "Could not decline this. Try again."],
+  ] as const)("declining without an answer: %s", async (_name, rows, expected) => {
+    mocks.denyPendingConsent.mockImplementation(lost);
+    serverHas(rows as Parameters<typeof serverHas>[0]);
+    expect(await outcome((actions) => actions.handleDeny("req-1", { quiet: true }))).toBe(expected);
+  });
+
+  it.each([
+    ["it stopped", {}, "ok"],
+    ["it is still on", { active: [live] }, "Sharing is still on. Try again."],
+    ["it is still on under a newer request", { active: [{ ...live, request_id: "req-2", chain_request_ids: ["req-2", "req-1"] }] }, "Sharing is still on. Try again."],
+    ["nothing can be read", "offline", "We could not confirm whether sharing stopped. Check Active, then try again."],
+  ] as const)("stopping without an answer: %s", async (_name, rows, expected) => {
+    mocks.revokeConsent.mockImplementation(lost);
+    serverHas(rows as Parameters<typeof serverHas>[0]);
+    expect(
+      await outcome((actions) => actions.handleRevoke("crm.profile.update", "req-1", { quiet: true })),
+    ).toBe(expected);
   });
 });

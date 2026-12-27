@@ -733,7 +733,7 @@ class AttachedRenderPerfTest {
 
     /** The vault gate is on screen: its heading, or its enabled-or-not Unlock button. */
     private fun gateUp(): Boolean =
-        device.hasObject(By.text("Unlock One")) ||
+        device.hasObject(By.text("Unlock your vault")) ||
             device.hasObject(By.text("Unlock").clazz("android.widget.Button"))
 
     /** Empties the focused field with key events (setText would skip the page's handlers). */

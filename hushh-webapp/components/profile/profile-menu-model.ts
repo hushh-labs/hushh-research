@@ -9,23 +9,23 @@ export const PROFILE_LABELS = {
   security: "Security & privacy", referrals: "Invite friends",
   support: "Help & feedback", developerTools: "Developer tools",
   accountAccess: "Account access", setup: "Set up One",
-  consent: "Consent",
+  consent: "Access", worldModel: "Personal research",
 } as const;
 
 /** One authored roster for React and the native presentation. Callbacks and
  * availability remain with Profile; this model grants no operation authority. */
 export const PROFILE_MENU_GROUPS = [
   { id: "settings", title: "Your settings", entries: [
+    // Who can see my information, what needs my decision, how to stop it: one
+    // tap from Profile, with the same name as the Dashboard tile.
+    { id: "consent", label: PROFILE_LABELS.consent, icon: PROFILE_ICONS.review, symbol: "hand.raised" },
     { id: "account", label: PROFILE_LABELS.account, icon: PROFILE_ICONS.account, symbol: "person" },
     { id: "connectors", label: "Connectors", icon: PROFILE_ICONS.connectors, nativeIcon: ProfilePaneConnectorsIcon, symbol: "powerplug" },
     { id: "preferences", label: PROFILE_LABELS.preferences, icon: PROFILE_ICONS.preferences, symbol: "slider.horizontal.3" },
     { id: "hosting", label: "Hosting", icon: PROFILE_ICONS.hosting, symbol: "cloud" },
     { id: "security", label: PROFILE_LABELS.security, icon: PROFILE_ICONS.security, symbol: "checkmark.shield" },
-    // Who can see my information, what needs my decision, how to stop it: one
-    // tap from Profile, with the same name as the Dashboard tile.
-    { id: "consent", label: PROFILE_LABELS.consent, icon: PROFILE_ICONS.review, symbol: "hand.raised" },
     { id: "devices", label: "Trusted devices", icon: PROFILE_ICONS.devices, symbol: "laptopcomputer" },
-    { id: "world-model", label: "Personal World Model", icon: PROFILE_ICONS.worldModel, symbol: "globe", voiceControlId: "profile_world_model", voiceActionId: "route.profile_world_model", voicePurpose: "Opens your Personal World Model." },
+    { id: "world-model", label: PROFILE_LABELS.worldModel, icon: PROFILE_ICONS.worldModel, symbol: "globe", voiceControlId: "profile_world_model", voiceActionId: "route.profile_world_model", voicePurpose: "Opens personal research so you can review what public pages say about you." },
     { id: "payouts", label: "Payouts", icon: PROFILE_ICONS.payouts, nativeIcon: NativeStaticProfileAccountBankIcon, symbol: "building.columns", voiceControlId: "profile_payouts", voiceActionId: "route.profile_payouts", voicePurpose: "Opens bank setup and transaction history." },
     { id: "request-pricing", label: "Request pricing", icon: PROFILE_ICONS.pricing, symbol: "tag", voiceControlId: "profile_request_pricing", voiceActionId: "route.profile_request_pricing", voicePurpose: "Opens your default document request price." },
     { id: "invite", label: PROFILE_LABELS.referrals, icon: PROFILE_ICONS.invite, symbol: "person.2" },
@@ -46,8 +46,15 @@ export type ProfileMenuItem = (typeof PROFILE_MENU_GROUPS)[number]["entries"][nu
 export type ProfileMenuId = ProfileMenuItem["id"];
 export type ProfileMenuActions = Record<ProfileMenuId, () => void | Promise<void>>;
 
-export function profileMenuGroups(developerToolsAvailable: boolean) {
+export function profileMenuGroups(developerToolsAvailable: boolean, pendingRequests: number | null = null) {
   return PROFILE_MENU_GROUPS.map(group => ({ ...group,
-    entries: group.entries.filter(entry => !("localOnly" in entry) || developerToolsAvailable),
+    entries: group.entries
+      .filter(entry => !("localOnly" in entry) || developerToolsAvailable)
+      .map(entry => ({
+        ...entry,
+        trailing: "localOnly" in entry ? "Local"
+          : entry.id === "consent" && pendingRequests !== null && pendingRequests > 0
+            ? `${pendingRequests} pending` : undefined,
+      })),
   }));
 }

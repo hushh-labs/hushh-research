@@ -67,7 +67,7 @@ describe("Finance detailed analysis", () => {
     expect(screen.getByText("Moat retained")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Strategy, risks & action plan" }));
     expect(screen.getByText("Action retained")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Debate evidence & sources" }));
+    fireEvent.click(screen.getByRole("button", { name: "Research evidence & sources" }));
     expect(screen.getByText("Independent dissent retained")).toBeVisible();
     expect(screen.getByRole("link", { name: "Evidence source" })).toHaveAttribute("href", "https://example.com/evidence");
   });

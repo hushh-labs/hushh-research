@@ -683,3 +683,34 @@ def test_long_title_shares_only_the_same_participant_and_keeps_both_rows(link):
     assert result["obligations"][1]["title"] == tasks[1]["title"]
     tasks[1]["title"] = "Send the floor maps to Uma"
     assert mail_card_copy.finish_card({"obligations": tasks})["title"].endswith("1 more")
+
+
+def test_a_reason_never_opens_with_an_email_address():
+    """Chat hides addresses, so this read "an email address asked you this"."""
+    sender = "billing@example.test"
+    told = "The sender asked you this on 17 December."
+    asked = date(2026, 12, 17)
+    assert (
+        mail_card_copy.compose_reason(person=sender, kind="reply", asked_on=asked, due_label=None)
+        == told
+    )
+    saved = {
+        "person": sender,
+        "kind": "reply",
+        "summary": "Kept as written.",
+        "reason": f"{sender} asked you this on 17 December.",
+        "evidence": [{"on": "2026-12-17"}],
+    }
+    assert mail_card_copy.finish_card(saved)["reason"] == told
+
+
+@pytest.mark.parametrize(
+    ("person", "reason", "shown"),
+    [
+        ("Sam @ Notion", "Sam @ Notion asked you to sign.", "Sam @ Notion asked you to sign."),
+        ("bill@example.com", "bill@example.com asked you to pay.", "The sender asked you to pay."),
+    ],
+)
+def test_only_an_address_is_replaced_and_the_rest_of_the_reason_stays(person, reason, shown):
+    row = {"kind": "task", "title": "Pay", "reason": reason, "evidence": [{"on": "2026-12-17"}]}
+    assert mail_card_copy._finish_one(row, person=person)["reason"] == shown

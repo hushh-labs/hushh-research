@@ -32,6 +32,11 @@ function DrawerClose({
   return <DrawerPrimitive.Close data-slot="drawer-close" {...props} />
 }
 
+// Vaul times its own open and close at 500 ms from a stylesheet it injects at
+// runtime, so these win by importance. Its drag release keeps Vaul's settle.
+const DRAWER_MOTION_CLASS =
+  "data-[state=open]:[animation-duration:var(--morphy-spring-route-modal-duration)]! data-[state=open]:[animation-timing-function:var(--morphy-spring-route-modal-ease)]! data-[state=closed]:[animation-duration:var(--morphy-spring-route-pop-duration)]! data-[state=closed]:[animation-timing-function:var(--morphy-spring-route-pop-ease)]!"
+
 function DrawerOverlay({
   className,
   ref,
@@ -44,6 +49,7 @@ function DrawerOverlay({
       className={cn(
         // Blur/scrim rides the overlay lifecycle so it fades OUT on close.
         "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-(--z-sheet-overlay) touch-none bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)] [-webkit-backdrop-filter:var(--app-scrim-filter)]",
+        DRAWER_MOTION_CLASS,
         className
       )}
       {...props}
@@ -93,6 +99,7 @@ function DrawerContent({
         className={cn(
           typographyScope,
           "group/drawer-content bg-background fixed z-(--z-sheet) flex h-auto flex-col",
+          DRAWER_MOTION_CLASS,
           "data-[vaul-drawer-direction=top]:inset-x-0 data-[vaul-drawer-direction=top]:top-0 data-[vaul-drawer-direction=top]:mb-24 data-[vaul-drawer-direction=top]:max-h-[80vh] data-[vaul-drawer-direction=top]:rounded-b-lg data-[vaul-drawer-direction=top]:border-b",
           // bottom-anchored drawers lift above the on-screen keyboard by
           // --kb-height (KeyboardInsetManager; 0 on desktop → inert). Lifting the

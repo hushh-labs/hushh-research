@@ -58,7 +58,7 @@ When `non_breaking_companion_pr` is non-empty for the active target branch:
 
 1. **UAT TestFlight Freeze Guard:** If targeting `uat` and `uat_signing_input_caution` is `true` (or an active `ship-ios-testflight.yml` preflight/ship run is in flight), land the companion PR on `main` and `dev` first and hold `uat` until TestFlight completes so UAT tip and signing-input parity never drift mid-release.
 2. **Ephemeral Governed Worktree:**
-   - Run `~/.local/bin/worktree-hygiene --check` first.
+   - Run `python3 .agents/skills/repo-operations/scripts/worktree_hygiene.py --check` first.
    - Create an isolated worktree at `~/.local/share/hushh-task-worktrees/sec-patch-<target>` from `origin/<target>` on branch `fix/security-advisories-<target>`.
    - Never fold lockfile bumps into an unrelated feature branch.
 3. **Apply Minimum Patched Version Only:**

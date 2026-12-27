@@ -11,10 +11,25 @@ if [[ "${live_enabled}" == true && "${_DRIVE_REQUEST_HASHCOINS_ENABLED:-false}" 
   exit 1
 fi
 
-# A live Connect account can be verified while redemption remains off. Checkout
-# and Connect must belong to the same Stripe platform before either API or
-# worker receives the live key. Secret values are never read into this shell.
-if [[ "${_STRIPE_CONNECT_MODE:-}" == live ]]; then
+# Production uses the ordinary live Checkout names. Its live mode does not
+# imply a Connect rollout. Only accept the reviewed Checkout-only bindings.
+if [[ "${_DEPLOY_ENV:-}" == production || "$project" == hushh-pda ]]; then
+  if [[ "${_DEPLOY_ENV:-}" != production || "$project" != hushh-pda \
+    || "${_STRIPE_MODE:-}" != live || "${_STRIPE_CONNECT_MODE:-}" != live \
+    || "${_STRIPE_SECRET_KEY_SECRET:-}" != STRIPE_SECRET_KEY \
+    || "${_STRIPE_WEBHOOK_SECRET_SECRET:-}" != STRIPE_WEBHOOK_SECRET \
+    || "${_DRIVE_REQUEST_HASHCOINS_ENABLED:-}" != false \
+    || "${_DRIVE_REQUEST_HASHCOINS_LIVE_ENABLED:-}" != false \
+    || "${_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED:-}" != false \
+    || -n "${_STRIPE_CONNECT_SECRET_KEY_SECRET:-}" \
+    || -n "${_STRIPE_CONNECT_TEST_WEBHOOK_SECRET_SECRET:-}" \
+    || "${_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET:-}" != STRIPE_CONNECT_WEBHOOK_SECRET ]]; then
+    echo "Production requires live Checkout with Hashcoins and owner payouts disabled." >&2
+    exit 1
+  fi
+  stripe_required_secrets=(STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET)
+elif [[ "${_STRIPE_CONNECT_MODE:-}" == live ]]; then
+  # UAT can verify live Connect before enabling redemption.
   if [[ "${_STRIPE_MODE:-}" != live \
     || "${_STRIPE_SECRET_KEY_SECRET:-}" != STRIPE_LIVE_SECRET_KEY \
     || "${_STRIPE_CONNECT_SECRET_KEY_SECRET:-}" != "${_STRIPE_SECRET_KEY_SECRET}" \
@@ -22,17 +37,21 @@ if [[ "${_STRIPE_CONNECT_MODE:-}" == live ]]; then
     echo "Live Connect requires live Checkout, its same-platform key, and the live Connect webhook." >&2
     exit 1
   fi
-  for required_secret in "${_STRIPE_CONNECT_SECRET_KEY_SECRET}" "${_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET}"; do
-    state="$(gcloud secrets versions describe latest --secret="${required_secret}" \
-      --project="${project}" --format='value(state)' 2>/dev/null)" || state=""
-    if [[ "${state}" != ENABLED ]]; then
-      echo "Live Connect requires enabled key and webhook secret versions in the deploy project." >&2
-      exit 1
-    fi
-  done
+  stripe_required_secrets=("${_STRIPE_CONNECT_SECRET_KEY_SECRET}" "${_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET}")
 elif [[ "${live_enabled}" == true ]]; then
   echo "Live Hashcoin redemption requires live Connect." >&2
   exit 1
+fi
+
+if [[ "${_STRIPE_CONNECT_MODE:-}" == live ]]; then
+  for required_secret in "${stripe_required_secrets[@]}"; do
+    state="$(gcloud secrets versions describe latest --secret="${required_secret}" \
+      --project="${project}" --format='value(state)' 2>/dev/null)" || state=""
+    if [[ "${state}" != ENABLED ]]; then
+      echo "Live Stripe requires enabled key and webhook secret versions in the deploy project." >&2
+      exit 1
+    fi
+  done
 fi
 
 if [[ "${_DRIVE_REQUEST_HASHCOINS_ENABLED:-false}" == true \

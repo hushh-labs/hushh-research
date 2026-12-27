@@ -470,6 +470,9 @@ jobs:
       - name: Materialize frontend contract + native Firebase config
         shell: bash
         env:
+          ONE_MAIL_PROD_ENABLED: "${{ (vars.ONE_MAIL_PROD_ENABLED == '' || vars.ONE_MAIL_PROD_ENABLED == 'true' || vars.ONE_MAIL_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_CALENDAR_PROD_ENABLED: "${{ (vars.ONE_CALENDAR_PROD_ENABLED == '' || vars.ONE_CALENDAR_PROD_ENABLED == 'true' || vars.ONE_CALENDAR_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_MAIN_CHAT_LOCATION_PROD_ENABLED: "${{ (vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == 'true' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '1') && 'true' || 'false' }}"
           PUPPY_ONE_PRODUCTION_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
           PUPPY_ONE_UAT_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: |
@@ -528,6 +531,9 @@ jobs:
             GOOGLE_IOS_CONNECTOR_ID="${PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
+            ONE_MAIL_ENABLED="${ONE_MAIL_PROD_ENABLED:-true}"
+            ONE_CALENDAR_ENABLED="${ONE_CALENDAR_PROD_ENABLED:-true}"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="${ONE_MAIN_CHAT_LOCATION_PROD_ENABLED:-true}"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_PRODUCTION_ENABLED:-0}"
           else
             BACKEND_URL="$(get BACKEND_URL)"
@@ -550,6 +556,9 @@ jobs:
             GOOGLE_IOS_CONNECTOR_ID="$(get GOOGLE_IOS_CONNECTOR_CLIENT_ID)"
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
+            ONE_MAIL_ENABLED="true"
+            ONE_CALENDAR_ENABLED="true"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="true"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_UAT_ENABLED:-0}"
           fi
           if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
@@ -591,7 +600,9 @@ jobs:
           put NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY "$MAPS_IOS_KEY"
           put NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
           put NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED "true"
-          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "true"
+          put NEXT_PUBLIC_ONE_MAIL_ENABLED "$ONE_MAIL_ENABLED"
+          put NEXT_PUBLIC_ONE_CALENDAR_ENABLED "$ONE_CALENDAR_ENABLED"
+          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "$ONE_MAIN_CHAT_LOCATION_ENABLED"
           put NEXT_PUBLIC_OBSERVABILITY_ENABLED "true"
           put NEXT_PUBLIC_OBSERVABILITY_DEBUG "false"
           put NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE "1"

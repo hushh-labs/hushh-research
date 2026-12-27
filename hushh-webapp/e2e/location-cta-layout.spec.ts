@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { awaitProductFont, productFontStyle } from "./fixtures/product-font";
 import {
@@ -49,7 +50,7 @@ const COMPACT_CELL_OFF_CLASSNAME = cn(
 async function buildFixture(): Promise<string> {
   const webappRoot = process.cwd();
   const { compile } = (await import(
-    path.join(webappRoot, "node_modules/tailwindcss/dist/lib.mjs")
+    pathToFileURL(path.join(webappRoot, "node_modules/tailwindcss/dist/lib.mjs")).href
   )) as {
     compile: (
       css: string,
@@ -75,7 +76,7 @@ async function buildFixture(): Promise<string> {
 
   const harnessClasses =
     "p-4 p-5 mx-auto w-full max-w-[560px] flex items-center gap-3 h-11 w-11 " +
-    "min-w-0 flex-1 whitespace-nowrap text-one-title font-semibold inline-flex justify-center h-8 w-[51px] rounded-full";
+    "min-w-0 flex-1 whitespace-nowrap text-one-title font-semibold inline-flex justify-center h-8 w-[51px] rounded-full grid grid-cols-2 gap-3 h-12 min-h-11";
   const classes = [
     PUBLIC_LINK_CREATE_FORM_CLASSNAME,
     PUBLIC_LINK_DURATION_GROUP_CLASSNAME,
@@ -149,13 +150,14 @@ async function buildFixture(): Promise<string> {
   <section data-share-card class="mx-auto w-full max-w-[560px] p-5">
     <div data-share-options class="${DURATION_COMPACT_GRID_CLASS}">${compactOptions}</div>
   </section>
-  <div data-share-actions class="${SHARE_CONFIRM_ACTIONS_CLASSNAME}">
-    <button data-share-cta class="${SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME} inline-flex items-center justify-center">Start sharing</button>
+  <div data-share-actions class="${cn(SHARE_CONFIRM_ACTIONS_CLASSNAME, "mx-auto max-w-[560px] grid grid-cols-2 gap-3")}">
+    <button data-share-cancel class="h-12 min-h-11 w-full rounded-full inline-flex items-center justify-center">Cancel</button>
+    <button data-share-cta class="${cn(SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME, "h-12 min-h-11 inline-flex items-center justify-center")}">Start sharing</button>
   </div>
   <div class="mx-auto w-full max-w-[560px]">${headers}</div>
 </main></body></html>`,
   );
-  return `file://${path.join(dir, "fixture.html")}`;
+  return pathToFileURL(path.join(dir, "fixture.html")).href;
 }
 
 test.describe("One Location compact CTA layout", () => {
@@ -189,6 +191,7 @@ test.describe("One Location compact CTA layout", () => {
         ).map((node) => node.getBoundingClientRect());
         const shareActions = box("[data-share-actions]");
         const shareCta = box("[data-share-cta]");
+        const shareCancel = box("[data-share-cancel]");
         const shareCtaBorderRadius = Number.parseFloat(
           getComputedStyle(
             document.querySelector<HTMLElement>("[data-share-cta]")!,
@@ -250,6 +253,7 @@ test.describe("One Location compact CTA layout", () => {
           shareCells: shareCells.map((value) => value.toJSON()),
           shareActions: shareActions.toJSON(),
           shareCta: shareCta.toJSON(),
+          shareCancel: shareCancel.toJSON(),
           shareCtaBorderRadius,
           headers,
           overflow:
@@ -324,15 +328,19 @@ test.describe("One Location compact CTA layout", () => {
         ).toBeLessThanOrEqual(1);
       }
 
-      expect(result.shareActions.width).toBeLessThanOrEqual(288.5);
-      expect(result.shareCta.height).toBeCloseTo(50, 0);
-      expect(result.shareCta.width).toBeCloseTo(result.shareActions.width, 0);
+      expect(result.shareActions.width).toBeCloseTo(
+        Math.min(560, width - 32),
+        0,
+      );
+      expect(result.shareCta.height).toBeCloseTo(48, 0);
+      expect(result.shareCancel.height).toBeCloseTo(48, 0);
+      expect(result.shareCta.width).toBeCloseTo(result.shareCancel.width, 0);
+      expect(result.shareCancel.left).toBeCloseTo(result.shareActions.left, 0);
+      expect(result.shareCta.right).toBeCloseTo(result.shareActions.right, 0);
+      expect(result.shareCta.left - result.shareCancel.right).toBeCloseTo(12, 0);
       expect(result.shareCtaBorderRadius).toBeGreaterThanOrEqual(
         result.shareCta.height / 2,
       );
-      if (width >= 430) {
-        expect(result.shareCta.width).toBeLessThan(result.shareCard.width - 30);
-      }
 
       for (const header of result.headers) {
         expect(header.actions.right).toBeLessThanOrEqual(

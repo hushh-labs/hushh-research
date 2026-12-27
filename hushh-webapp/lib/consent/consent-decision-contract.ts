@@ -17,8 +17,9 @@ import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
  * undo behavior, and links stay identical everywhere.
  */
 
-/** How long the Undo toast holds a decline before it is sent. */
-export const CONSENT_DECLINE_UNDO_MS = 5000;
+/** How long an owner can undo a decline or a confirmed stop before dispatch. */
+export const CONSENT_DECISION_UNDO_MS = 5000;
+export const CONSENT_DECLINE_UNDO_MS = CONSENT_DECISION_UNDO_MS;
 
 /** How long a decision confirmation toast stays visible when it offers a View link. */
 export const CONSENT_DECISION_FEEDBACK_MS = 6000;

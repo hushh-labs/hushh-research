@@ -35,7 +35,7 @@
 - [docs/architecture/modules/sharing.md](docs/architecture/modules/sharing.md): Unified Zero-Knowledge Information Exchange, Secrets sharing, and MCP surface
 - [docs/architecture/modules/hosting.md](docs/architecture/modules/hosting.md): Private Sandbox (GKE), BYOC, and Local Puppy placement lifecycle
 - [docs/architecture/modules/browser.md](docs/architecture/modules/browser.md): Owner-supervised Chromium browser runtime and saved logins
-- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, private Puppy threads, model readiness, Dev Private Sandbox relay, owner-cloud inference and qualification
+- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, private Puppy threads, model readiness, Private Sandbox relay, owner-cloud inference and qualification
 - [docs/architecture/modules/finance.md](docs/architecture/modules/finance.md): Kai finance specialist and accuracy contracts
 - [docs/architecture/modules/delivery.md](docs/architecture/modules/delivery.md): Exact-SHA validation, Merge Queue admission, and explicit release pipeline
 
@@ -48,6 +48,7 @@
 
 - [docs/development/README.md](docs/development/README.md): Development hub
 - [docs/development/guides/getting-started.md](docs/development/guides/getting-started.md): Local bootstrap and prerequisites
+- [docs/development/worktree-and-dependency-hygiene.md](docs/development/worktree-and-dependency-hygiene.md): Local disk, worktree and shared dependency care
 - [docs/development/repository-map.md](docs/development/repository-map.md): Monorepo package layout
 - [docs/development/contracts/api-contracts.md](docs/development/contracts/api-contracts.md): Backend and proxy API contracts
 - [docs/development/contracts/api-route-catalog.md](docs/development/contracts/api-route-catalog.md): Complete route-by-route backend API inventory
@@ -68,6 +69,7 @@
 - [docs/operations/README.md](docs/operations/README.md): Operations hub and runbook index
 - [docs/operations/environments.md](docs/operations/environments.md): Local, Dev, UAT, and Production environment profiles
 - [docs/operations/releases/ci.md](docs/operations/releases/ci.md): CI gates, Merge Queue, and deployment contracts
+- [docs/operations/ci/gke-spot-arc-nvme-runners.md](docs/operations/ci/gke-spot-arc-nvme-runners.md): Disabled Linux CI burst pool, isolation, cache contract and rollback
 - [docs/operations/ci/cloud-build-compute-mirror.md](docs/operations/ci/cloud-build-compute-mirror.md): Backup Linux CI compute on Cloud Build, parallel queues, developer access, and full outage mode
 - [docs/operations/releases/branch-governance.md](docs/operations/releases/branch-governance.md): Protected branch and release authority model
 - [docs/operations/releases/release-control-and-versioning.md](docs/operations/releases/release-control-and-versioning.md): Worktree and release map, dark staging isolation, source and traffic verification, uniform YY.M.N versioning and UTC release clock

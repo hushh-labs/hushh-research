@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupDocument } from "@/components/gmail/mail-followup-document";
 import { MailFollowupsBoard } from "@/components/gmail/mail-followups-board";
+import { drawFollowups } from "../utils/followups-page";
 import { checkMailFollowup, confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 
@@ -94,6 +95,9 @@ describe("a promised file arrives", () => {
   });
 });
 
+const rest = { onDraft: vi.fn(), onMarkDone: vi.fn(), onMove: vi.fn(), onSnooze: vi.fn(), onDismiss: vi.fn() };
+const openDone = () => fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+
 describe("a later email in another conversation settles or moves the request", () => {
   const later = sid("later");
 
@@ -125,10 +129,10 @@ describe("a later email in another conversation settles or moves the request", (
       ...(task as object), status: "done", completedAt: new Date().toISOString(),
       mailFollowup: { ...item, watching: false, received: { source: later, filename: null, outcome: "cancelled" } },
     } as never;
-    render(<MailFollowupsBoard tasks={[withdrawn]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    render(<MailFollowupsBoard tasks={[withdrawn]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    openDone();
     const done = screen.getByRole("region", { name: "Done" });
     expect(within(done).getByText("A later email withdrew the request.")).toBeVisible();
-    expect(within(done).getByRole("button", { name: "View email" })).toBeVisible();
   });
 });
 
@@ -138,23 +142,24 @@ describe("how the owner sees it", () => {
     mailFollowup: { ...item, watching: false, received: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf", ...(review ? { review: true } : {}) } },
   }) as never;
 
-  it("keeps a file it could not read in To Do, for the owner to check", () => {
+  it("keeps a file it could not read in Needs you, for the owner to check", () => {
     const waiting = { ...(task as object), mailFollowup: { ...item, arrived: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf" } } } as never;
-    render(<MailFollowupsBoard tasks={[waiting]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
-    const toDo = screen.getByRole("region", { name: "To Do" });
+    render(<MailFollowupsBoard tasks={[waiting]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    const toDo = screen.getByRole("region", { name: "Needs you" });
     expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
     expect(within(toDo).getByRole("button", { name: "Review docs" })).toBeVisible();
-    fireEvent.click(screen.getByRole("tab", { name: "Done" }));
-    expect(within(screen.getByRole("region", { name: "Done" })).queryByText("A file arrived. Check it is the right one.")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Done" })).toBeNull();
   });
 
   it("says the owner confirmed a file that is in Done, and never that it still needs checking", () => {
-    render(<MailFollowupsBoard tasks={[done(true)]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    render(<MailFollowupsBoard tasks={[done(true)]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    openDone();
     expect(within(screen.getByRole("region", { name: "Done" })).getByText("You confirmed the file is the right one.")).toBeVisible();
   });
 
   it("says the requested document arrived when it was confirmed", () => {
-    render(<MailFollowupsBoard tasks={[done(false)]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    render(<MailFollowupsBoard tasks={[done(false)]} mailboxes={[box]} draw={drawFollowups} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} {...rest} />);
+    openDone();
     expect(screen.getByText("The requested document arrived.")).toBeVisible();
   });
 

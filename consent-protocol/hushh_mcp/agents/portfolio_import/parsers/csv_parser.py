@@ -255,7 +255,7 @@ class CSVParser:
             source="csv",
         )
 
-        logger.info("CSV Parser: %d holdings, %.2f total value", len(holdings), total_value)
+        logger.info("CSV Parser: %d holdings", len(holdings))
         return portfolio
 
     def _parse_schwab_csv(self, content: str) -> EnhancedPortfolio:

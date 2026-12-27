@@ -1,20 +1,22 @@
 "use client";
 
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
 } from "@hushh/morphy/ui/searchable-combobox";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
-import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
+import type { MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
-import { compactRange, dayLabel, intervalOf, organizerName, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
+import { compactRange, dayLabel, intervalOf, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
-import { CalendarJoinLink } from "./calendar-join-link";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
+import { seriesSummary } from "@/lib/calendar/invitation-series";
+import type { Scope } from "@/lib/calendar/invitation-review";
+import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
+import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 
@@ -22,6 +24,8 @@ import styles from "./calendar-invitations-board.module.css";
 export function Sheet({ title, onClose, busy, footer, wide, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; /** A sheet that holds a whole day beside its form: up to 72rem on a wide screen, the same frame on a phone. */ wide?: boolean; children: ReactNode }) {
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" srDescription={title}
+      // The window itself takes focus, so opening one never drops a phone into a date or message field.
+      onOpenAutoFocus={event => { event.preventDefault(); (event.target as HTMLElement | null)?.focus({ preventScroll: true }); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle className={styles.sheetTitle}>{title}</DialogTitle>
       <div className={styles.sheetBody}>{children}</div>
@@ -34,33 +38,11 @@ function Stamp({ text }: { text: string }) {
   return <div className={styles.stamp}><InvitationGlyph name="invite" size={17} /><span>{text}</span></div>;
 }
 
-function Row({ icon, label, children }: { icon: "calendar" | "people" | "video"; label: string; children: ReactNode }) {
-  return <div className={styles.detailRow}><InvitationGlyph name={icon} size={18} /><div><dt>{label}</dt><dd>{children}</dd></div></div>;
-}
-
 function ClashList({ clashes, zone }: { clashes: InvitationClash[]; zone: string }) {
   return <ul className={styles.evidence}>{clashes.map((clash, index) => {
     const span = intervalOf(clash.start, clash.end);
     return <li key={`${clash.title}:${index}`}><strong>{clash.title}</strong>{span ? <span>{dayLabel(span.start, zone)} · {compactRange(span, zone)}</span> : null}</li>;
   })}</ul>;
-}
-
-export function OriginalSheet({ event, zone, accountEmail, clashes, onClose }: { event: CalendarInvitation; zone: string; accountEmail?: string | null; clashes: InvitationClash[]; onClose: () => void }) {
-  const span = intervalOf(event.start, event.end);
-  const place = event.conference_name || event.location || null;
-  return <Sheet title="Original invitation" onClose={onClose} footer={<button type="button" className={styles.primary} onClick={onClose}>Done</button>}>
-    <div className={styles.paper}>
-      <Stamp text="Calendar invitation" />
-      <h3>{event.title}</h3>
-      {event.description ? <p className={styles.original}>{event.description}</p> : null}
-    </div>
-    <dl className={styles.detailList}>
-      {span ? <Row icon="calendar" label="When">{dayLabel(span.start, zone, { weekday: "short", day: "numeric", month: "short" })} · {compactRange(span, zone)}</Row> : null}
-      {event.organizer?.email ? <Row icon="people" label="Organizer">{organizerName(event.organizer)}{event.organizer.displayName ? ` · ${event.organizer.email}` : ""}</Row> : null}
-      {place || event.conference_url ? <Row icon="video" label="Where">{place}{place && event.conference_url ? " · " : ""}<CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link} /></Row> : null}
-    </dl>
-    {clashes.length ? <><h3 className={styles.detailLabel}>Overlapping events</h3><ClashList clashes={clashes} zone={zone} /></> : null}
-  </Sheet>;
 }
 
 export function OverlapSheet({ title, when, clashes, zone, onClose }: { title: string; when: string; clashes: InvitationClash[]; zone: string; onClose: () => void }) {
@@ -80,31 +62,26 @@ export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose
   </Sheet>;
 }
 
-function Notice({ text }: { text: string | null }) {
-  return text ? <p role="alert" className={styles.notice}>{text}</p> : null;
+/** The owner's answer to a repeating invitation: every date, or only the next one. Only a tap here sends it. */
+export function SeriesReplySheet({ event, response, incomplete, started, busy, onConfirm, onClose }: {
+  event: CalendarInvitation; response: "accepted" | "tentative";
+  /** Some calendars could not be read, so accepting every date at once would be a guess. */
+  incomplete: boolean; started: boolean; busy: boolean; onConfirm: (scope: Scope) => void; onClose: () => void;
+}) {
+  const accepting = response === "accepted", blocked = accepting && incomplete;
+  const [scope, setScope] = useState<Scope>(blocked && !started ? "instance" : "series");
+  const verb = accepting ? "Accept" : "Maybe for";
+  return <Sheet title={accepting ? "Accept invitation" : "Reply Maybe"} onClose={onClose} busy={busy}
+    footer={<><button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending…" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button></>}>
+    <p className={styles.sheetCopy}><strong>{event.title}</strong><br />{seriesSummary(event)}</p>
+    <SeriesScope event={event} scope={scope} started={started} seriesDisabled={blocked} busy={busy} onScope={setScope} />
+    {accepting && event.conflicts.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
+    {blocked ? <p className={styles.sheetCopy}>Some calendars couldn’t be checked, so the whole series can’t be accepted right now.</p> : null}
+  </Sheet>;
 }
 
-export function DeclineReasonSheet({ title, organizer, initial, busy, notice, onDraft, onDeclineOnly, onClose }: {
-  title: string; organizer: string; initial: string; busy: boolean; notice: string | null;
-  onDraft: (reason: string) => void; onDeclineOnly: (reason: string) => void; onClose: () => void;
-}) {
-  const field = useId();
-  const [reason, setReason] = useState(initial);
-  const line = reason.trim();
-  const submit = (event: FormEvent) => { event.preventDefault(); if (line) onDraft(line); };
-  return <Sheet title={`Decline ${title}`} onClose={onClose} busy={busy}
-    footer={<>
-      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !line}>{busy ? "Drafting…" : "Draft reply"}</button>
-      <button type="button" className={styles.link} disabled={busy} onClick={() => onDeclineOnly(line)}>Decline without email</button>
-    </>}>
-    <div className={styles.paper}><Stamp text={`Reply to ${organizer}`} /></div>
-    <form id={`${field}-form`} className={styles.form} onSubmit={submit}>
-      <label htmlFor={field}>Reason (one line)</label>
-      <input id={field} name="reason" maxLength={Math.min(240, MAX_REASON)} required autoComplete="off" placeholder="I have another commitment." value={reason} onChange={event => setReason(event.target.value)} />
-      <p className={styles.hint}>Only the organizer gets your email.</p>
-    </form>
-    <Notice text={notice} />
-  </Sheet>;
+function Notice({ text }: { text: string | null }) {
+  return text ? <p role="alert" className={styles.notice}>{text}</p> : null;
 }
 
 /** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */
@@ -116,11 +93,11 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, ma
 }) {
   const field = useId();
   const [body, setBody] = useState(draft.body);
-  return <Sheet title="Review your reply" onClose={onClose} busy={busy}
-    footer={<>
-      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>}
+  return <Sheet title="Mail draft" onClose={onClose} busy={busy}
+    footer={<div className={styles.approveFooter}>
       <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
-    </>}>
+      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : "Approve and send"}</button>}
+    </div>}>
     <dl className={styles.envelope}>
       {draft.senderLabel ? <div><dt>From</dt><dd>{draft.senderLabel}</dd></div> : null}
       <div><dt>To</dt><dd>{draft.recipient}</dd></div>

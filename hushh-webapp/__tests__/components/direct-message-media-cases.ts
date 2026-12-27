@@ -413,6 +413,50 @@ export function registerDirectMessageVoiceCases({ mocks, validVoiceWav }: VoiceC
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:voice");
   });
 
+  it.each(["leaving the chat", "a new recording"])("stops a voice message that is still starting on %s", async (reason) => {
+    const player = { paused: true, playbackRate: 1, src: "blob:voice", pause: vi.fn(), play: vi.fn(() => new Promise<void>(() => undefined)) };
+    vi.stubGlobal("Audio", vi.fn(function () { return player; }));
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = vi.fn(() => "blob:voice");
+      static revokeObjectURL = revokeObjectURL;
+    });
+    const view = render(createElement(DirectMessageVoicePlayer, { durationMs: 1000,
+      loadAudio: async () => ({ arrayBuffer: async () => validVoiceWav().buffer }) as Blob }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Play voice message" })); });
+    expect(player.play).toHaveBeenCalledOnce();
+    if (reason === "a new recording") {
+      const recording = appInteractionCoordinator.acquireVoiceLease({ owner: "new-recording", onRevoked: vi.fn() });
+      expect(player.pause).toHaveBeenCalledOnce();
+      recording.release();
+    }
+    view.unmount();
+    expect(player.pause).toHaveBeenCalled();
+    expect(player.src).toBe("");
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:voice");
+  });
+
+  it("loads a voice message again after playback fails to start", async () => {
+    const play = vi.fn().mockRejectedValueOnce(new Error("decode")).mockResolvedValue(undefined);
+    vi.stubGlobal("Audio", vi.fn(function () { return { paused: true, playbackRate: 1, src: "", pause: vi.fn(), play }; }));
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = vi.fn(() => "blob:voice"); static revokeObjectURL = vi.fn(); });
+    const loadAudio = vi.fn(async () => ({ arrayBuffer: async () => validVoiceWav().buffer }) as Blob);
+    render(createElement(DirectMessageVoicePlayer, { durationMs: 1000, loadAudio }));
+    const button = screen.getByRole("button", { name: "Play voice message" });
+    await act(async () => { fireEvent.click(button); });
+    await act(async () => { fireEvent.click(button); });
+    expect(loadAudio).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers Discard while recording and keeps the granted microphone for the next recording", async () => {
+    render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded: vi.fn(), onRecordingChange: vi.fn() }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    expect(mocks.captureInstances).toHaveLength(1);
+  });
+
   it("validates a bounded WAV before handing it to the send owner and releases the microphone", async () => {
     mocks.captureFinish.mockResolvedValue({ audioBase64: btoa(String.fromCharCode(...validVoiceWav())), mimeType: "audio/wav" });
     const onRecorded = vi.fn(), onRecordingChange = vi.fn();

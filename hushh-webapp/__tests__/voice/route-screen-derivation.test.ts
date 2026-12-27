@@ -6,6 +6,7 @@ describe("deriveVoiceRouteScreen", () => {
   it.each([
     ["/one/welcome", "one_welcome"],
     ["/one/messages", "one_messages"],
+    ["/one/pkm/recent", "pkm"],
     ["/one/pkm/logins", "pkm"],
     ["/one/wallet-card", "one_wallet_card"],
     ["/one/connected-systems/customer-crm", "connected_systems"],

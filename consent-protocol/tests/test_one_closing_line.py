@@ -1,0 +1,191 @@
+"""One closes an answer with a line; the person sees buttons or a Connect card, never the line."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from types import SimpleNamespace
+
+import pytest
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
+from google.genai import types
+
+from hushh_mcp.one_adk.closing_line import _HELD, closing_line_after_model
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.workspace_toolsets import STATE_MISSING_WORKSPACE_PROVIDERS
+from tests.test_one_follow_up_suggestions import _results, _run_turn, _text
+
+ANSWER = "Two things are open today."
+LINE = "[[next: Draft the reply to Asha | Show me tomorrow]]"
+CHOICES = ["Draft the reply to Asha", "Show me tomorrow"]
+
+
+def _call(name: str, **args) -> types.Part:
+    return types.Part(function_call=types.FunctionCall(name=name, args=args))
+
+
+def _response(*parts: types.Part, partial: bool = False) -> LlmResponse:
+    return LlmResponse(content=types.Content(role="model", parts=list(parts)), partial=partial)
+
+
+def _after(
+    response: LlmResponse, *, surface: str = "typed_chat", run: str = "run", missing: tuple = ()
+) -> LlmResponse:
+    state = {STATE_EXECUTION_SURFACE: surface, STATE_MISSING_WORKSPACE_PROVIDERS: list(missing)}
+    context = SimpleNamespace(state=state, invocation_id=run)
+    assert closing_line_after_model(context, response) is None
+    return response
+
+
+def _words(response: LlmResponse) -> str:
+    return "".join(part.text or "" for part in response.content.parts)
+
+
+def _calls(response: LlmResponse) -> list[tuple[str, dict]]:
+    calls = [part.function_call for part in response.content.parts if part.function_call]
+    return [(call.name, dict(call.args or {})) for call in calls]
+
+
+@pytest.mark.asyncio
+async def test_the_line_becomes_buttons_in_the_same_model_call():
+    model, events, session = await _run_turn([[types.Part(text=f"{ANSWER}\n\n{LINE}")]])
+
+    assert model.calls == 1
+    assert _text(events) == ANSWER
+    assert [step["label"] for step in _results(events)[0]["nextActions"]] == CHOICES
+    saved = " ".join(
+        part.text or ""
+        for event in session.events
+        if event.content
+        for part in event.content.parts or []
+    )
+    assert "[[next" not in saved
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_line_is_never_shown(monkeypatch):
+    """The words arrive in small pieces, so the line is held back before it is complete."""
+    whole = f"{ANSWER}\n\n{LINE}"
+
+    async def streamed(self, llm_request: LlmRequest, stream: bool = False) -> AsyncGenerator:
+        del llm_request, stream
+        self.calls += 1
+        for start in range(0, len(whole), 4):
+            yield _response(types.Part(text=whole[start : start + 4]), partial=True)
+        yield _response(types.Part(text=whole))
+
+    from tests import test_one_follow_up_suggestions as harness
+
+    monkeypatch.setattr(harness._ScriptedLlm, "generate_content_async", streamed)
+    model, events, _ = await _run_turn([[]])
+
+    assert model.calls == 1
+    assert _text(events).strip() == ANSWER
+    assert [step["label"] for step in _results(events)[0]["nextActions"]] == CHOICES
+    assert not _HELD
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_one_usable_choice_ends_the_turn_without_buttons():
+    model, events, _ = await _run_turn(
+        [[types.Part(text=f"{ANSWER}\n[[next: Show me tomorrow | {'x' * 200}]]")]]
+    )
+
+    assert model.calls == 1
+    assert _text(events) == ANSWER
+    assert _results(events)[0]["status"] == "ignored"
+
+
+def test_ordinary_brackets_still_stream():
+    shown = [
+        _words(_after(_response(types.Part(text=piece), partial=True), run="brackets"))
+        for piece in ("See [", "1] and [[ne", "ws]] and [[con", "tents]] today")
+    ]
+    assert "".join(shown) == "See [1] and [[news]] and [[contents]] today"
+    _after(
+        _response(types.Part(text="See [1] and [[news]] and [[contents]] today")), run="brackets"
+    )
+    assert not _HELD
+
+
+@pytest.mark.parametrize(
+    "cut", ["[[next: Draft the reply | Show", "[[NEXT: Draft the reply | Show"]
+)
+def test_a_cut_off_line_never_reaches_the_person(cut):
+    response = _after(_response(types.Part(text=f"{ANSWER}\n{cut}")))
+    assert _words(response) == ANSWER
+
+
+def test_voice_gets_the_words_without_the_line_or_a_call():
+    response = _after(_response(types.Part(text=f"{ANSWER}\n{LINE}")), surface="voice")
+    assert _words(response) == ANSWER
+    assert _calls(response) == []
+
+
+def test_a_line_beside_a_real_tool_is_dropped():
+    """One is still working, so what comes next is not known yet."""
+    response = _after(
+        _response(types.Part(text=f"Checking.\n{LINE}"), _call("calendar_events", days=1))
+    )
+    assert _words(response) == "Checking."
+    assert _calls(response) == [("calendar_events", {"days": 1})]
+
+
+def test_the_models_own_call_is_not_repeated():
+    own = _call("suggest_follow_ups", suggestions=["One", "Two"])
+    response = _after(_response(types.Part(text=f"{ANSWER}\n{LINE}"), own))
+    assert _words(response) == ANSWER
+    assert _calls(response) == [("suggest_follow_ups", {"suggestions": ["One", "Two"]})]
+
+
+def test_a_reaction_beside_the_answer_keeps_both():
+    response = _after(
+        _response(types.Part(text=f"{ANSWER}\n{LINE}"), _call("react_to_message", emoji="👍"))
+    )
+    assert _calls(response) == [
+        ("react_to_message", {"emoji": "👍"}),
+        ("suggest_follow_ups", {"suggestions": CHOICES}),
+    ]
+
+
+def test_an_answer_without_a_line_is_untouched():
+    response = _after(_response(types.Part(text=ANSWER)))
+    assert _words(response) == ANSWER
+    assert _calls(response) == []
+
+
+@pytest.mark.parametrize("asked", ["gmail", "Gmail | calendar", "calendar|gmail| gmail"])
+def test_a_missing_account_gets_its_connect_card(asked):
+    text = f"Connecting Gmail lets me find who is waiting on you.\n[[connect: {asked}]]"
+    response = _after(_response(types.Part(text=text)), missing=("gmail",))
+    assert _words(response) == "Connecting Gmail lets me find who is waiting on you."
+    assert _calls(response) == [("manage_connector", {"provider": "gmail"})]
+
+
+@pytest.mark.parametrize(
+    ("asked", "missing"),
+    [("gmail", ()), ("gmail", ("calendar",)), ("stripe", ("gmail",)), ("", ("gmail",))],
+)
+def test_no_card_for_an_account_this_turn_did_not_find_missing(asked, missing):
+    response = _after(
+        _response(types.Part(text=f"{ANSWER}\n[[connect: {asked}]]")), missing=missing
+    )
+    assert _words(response) == ANSWER
+    assert _calls(response) == []
+
+
+def test_a_connect_card_stands_alone():
+    response = _after(
+        _response(types.Part(text=f"{ANSWER}\n[[connect: gmail | drive]]\n{LINE}")),
+        missing=("gmail", "drive"),
+    )
+    assert _words(response) == ANSWER
+    assert [name for name, _ in _calls(response)] == ["manage_connector", "manage_connector"]
+
+
+def test_the_models_own_connect_card_is_not_repeated():
+    own = _call("manage_connector", provider="gmail")
+    response = _after(
+        _response(types.Part(text=f"{ANSWER}\n[[connect: gmail]]"), own), missing=("gmail",)
+    )
+    assert _calls(response) == [("manage_connector", {"provider": "gmail"})]

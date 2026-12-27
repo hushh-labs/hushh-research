@@ -9,6 +9,7 @@ import lightStyles from "./AuthStepLight.module.css";
 import { AuthService, type AuthResult } from "@/lib/services/auth-service";
 import { EmailSignInSection } from "@/components/onboarding/EmailSignInSection";
 import { InitialContactsOnboardingService } from "@/lib/services/initial-contacts-onboarding-service";
+import { hasEnterpriseSsoCallbackParams } from "@/lib/auth/enterprise-sso";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -37,7 +38,10 @@ import {
   setOnboardingRequiredCookie,
 } from "@/lib/services/onboarding-route-cookie";
 import {
+  buildInitialContactsWelcomeRoute,
+  buildOneChatEntry,
   buildWelcomeRoute,
+  initialContactsWelcomeDestination,
   isFirebaseSessionOnlyRoute,
   normalizeInternalRouteHref,
   ROUTES,
@@ -137,13 +141,15 @@ function signInDestinationLabel(redirectPath: string): string | null {
 
 export function AuthStep({
   redirectPath,
+  browserHandoff,
 }: {
+  browserHandoff?: React.ReactElement | null;
   redirectPath: string;
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
-  const [findInitialContacts, setFindInitialContacts] = useState(true);
-  const initialContactsEnabled = AuthService.canRequestInitialGoogleContacts();
+  const [findInitialContacts, setFindInitialContacts] = useState(false);
+  const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
   const router = useRouter();
   const {
@@ -216,10 +222,10 @@ export function AuthStep({
   }, []);
 
   useEffect(() => {
-    if (isWeb()) {
+    if (isWeb() && !browserHandoff) {
       void preloadGoogleSignupAuth().catch(() => undefined);
     }
-  }, []);
+  }, [browserHandoff]);
 
   useEffect(() => () => providerAbortRef.current?.abort(), []);
 
@@ -353,7 +359,6 @@ export function AuthStep({
           redirectPath: explicitTargetPath ?? undefined,
           idToken: resolvedIdToken,
           phoneNumber,
-          enableFirstRunSetupGate: true,
         });
         if (!stillCurrent()) return undefined;
 
@@ -363,7 +368,7 @@ export function AuthStep({
         const nextPath = resumeImportFlow ? ROUTES.KAI_IMPORT : resolvedPath;
 
         const firebaseSessionOnly = isFirebaseSessionOnlyRoute(nextPath);
-        if (!firebaseSessionOnly) {
+        if (!firebaseSessionOnly && nextPath !== ROUTES.HOME && !nextPath.startsWith("/?")) {
           await PreVaultUserStateService.syncOnboardingJourney({
             userId,
             phase:
@@ -393,7 +398,7 @@ export function AuthStep({
         if (!stillCurrent()) return undefined;
         console.warn("[AuthStep] Failed to resolve post-auth route:", error);
         const safeFallbackPath =
-          targetPath === ROUTES.ONE_SETUP ||
+          targetPath === ROUTES.ONE_SETUP ? ROUTES.HOME :
           targetPath === ROUTES.ONE_SETUP_FINANCE ||
           targetPath === ROUTES.KAI_IMPORT
             ? ROUTES.KAI_HOME
@@ -656,9 +661,16 @@ export function AuthStep({
         });
       void ApiService.notifyFirstWelcome({ idToken });
       void LegalAcceptanceService.recordSignInAcceptance(result.user, true);
-      if (method === "google" || method === "apple") {
-        void InitialContactsOnboardingService.begin(result, method, attemptId,
-          initialContactsEnabled && findInitialContacts).catch(() => undefined);
+      let destination = resumeRoute;
+      if (method === "google" && initialContactsEnabled && findInitialContacts) {
+        const enrolled = await InitialContactsOnboardingService.begin(result, method, attemptId, true).catch(() => false);
+        // Carry explicit consent through phone and vault entry. Never replace
+        // a provider callback or setup child with a fallback to home.
+        if (enrolled && initialContactsWelcomeDestination(resumeRoute) === resumeRoute) {
+          destination = buildOneChatEntry(buildInitialContactsWelcomeRoute(resumeRoute));
+        }
+      } else {
+        delete result.contactsGrant;
       }
       if (growthJourney) {
         trackGrowthFunnelStepCompleted({ journey: growthJourney, step: "auth_completed",
@@ -666,7 +678,7 @@ export function AuthStep({
           dedupeKey: `growth:${growthJourney}:auth_completed:${method}`, dedupeWindowMs: 5_000 });
       }
       if (signal?.aborted) return undefined;
-      return await resolveAndNavigate(ownerId, idToken, result.user.phoneNumber, resumeRoute,
+      return await resolveAndNavigate(ownerId, idToken, result.user.phoneNumber, destination,
         () => !signal?.aborted && canContinue());
     } finally { completePostAuthSettlement(settlementId); }
   }, [beginPostAuthSettlement, admitPostAuthSettlement, completePostAuthSettlement, initialContactsEnabled, findInitialContacts, growthEntrySurface, growthJourney, resolveAndNavigate]);
@@ -699,6 +711,12 @@ export function AuthStep({
         directiveId?: string | null;
       },
     ) => {
+      if (browserHandoff) {
+        return Promise.resolve({
+          status: "blocked" as const,
+          summary: "Open this page in your browser to use that sign-in option.",
+        });
+      }
       const active = providerAttemptRef.current;
       if (emailExpanded || emailBusyRef.current || (active && active.phase !== "attention_required")) {
         return Promise.resolve({
@@ -823,6 +841,7 @@ export function AuthStep({
     [
       initialContactsEnabled,
       findInitialContacts,
+      browserHandoff,
       emailExpanded,
       finishAuthentication,
       publishProviderAttempt,
@@ -878,7 +897,7 @@ export function AuthStep({
       purpose:
         `This is the sign-in screen. Help the person sign in with ${microsoftOffered ? "Apple, Google or Microsoft" : "Apple or Google"} so they can open their private vault. Terms and Privacy Policy open as their own pages.`,
       actions: [
-        ...(!providerBusy && !emailExpanded
+        ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth.sign_in_google",
@@ -929,7 +948,7 @@ export function AuthStep({
           : []),
       ],
       controls: [
-        ...(!providerBusy && !emailExpanded
+        ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth_google",
@@ -1010,6 +1029,8 @@ export function AuthStep({
     );
   }
 
+  // An existing SSO return still owns its single-use callback and URL cleanup.
+  const showSso = !browserHandoff || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search));
   const authOptions = isAndroid()
     ? [
         {
@@ -1159,7 +1180,7 @@ export function AuthStep({
                     sign-in option securely.
                   </p>
                 ) : null}
-                {!emailExpanded && authOptions.map((option) => (
+                {!emailExpanded && (browserHandoff ?? authOptions.map((option) => (
                   <AuthProviderButton
                     key={option.id}
                     label={option.label}
@@ -1174,8 +1195,8 @@ export function AuthStep({
                       lightStyles.providerButton,
                     )}
                   />
-                ))}
-                {!emailExpanded ? <EnterpriseSsoSection
+                )))}
+                {!emailExpanded && showSso ? <EnterpriseSsoSection
                   redirectPath={redirectPath}
                   disabled={providerBusy}
                 /> : null}

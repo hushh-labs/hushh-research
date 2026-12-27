@@ -59,6 +59,7 @@ from hushh_mcp.one_adk.memory_review_tools import (
     MemoryReviewSink,
     build_review_tools,
 )
+from hushh_mcp.one_adk.memory_telemetry import record_memory_event, safe_provider
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,11 @@ REVIEW_INSTRUCTION = (
     "their preferences, relationships, standing facts about their life, and "
     "corrections they stated. Save nothing operational: no reminders, no one-off "
     "tasks, no secrets, no passwords or account numbers, no commentary about the "
-    "agent itself.\n\n"
+    "agent itself. A request to meet, invite, email, message, connect or share is a task, "
+    "not a fact: never record that One planned, scheduled, sent or shared something. What the "
+    "person says about their own life is a fact, such as a flight they booked. "
+    "A line marked [Unfinished request] was said beside a task nobody finished: keep what "
+    "it says about the person, never the task.\n\n"
     "Use the tools, never prose, to record what you keep:\n"
     "- remember(fact): a new durable fact, one plain third-person sentence.\n"
     "- supersede(memory_id, fact): an existing fact is now wrong; give the corrected "
@@ -385,6 +390,11 @@ class AdditiveOnlyReviewSink(MemoryReviewSink):
         )
 
 
+def _source(sink: MemoryReviewSink, text: str) -> dict[str, bool]:
+    """Seal with a fact that the review saw where its claim came from."""
+    return {"sourced": True} if text in sink.sourced else {}
+
+
 async def _apply_sink(
     memory_service: Any,
     sink: MemoryReviewSink,
@@ -404,13 +414,17 @@ async def _apply_sink(
     """
     if may_retire:
         for old, text in sink.supersedes:
-            await memory_service.supersede(old, text, review_seq=review_seq_hint)
+            await memory_service.supersede(
+                old, text, review_seq=review_seq_hint, **_source(sink, text)
+            )
         if sink.forgets:
             await memory_service.revoke(
                 sink.forgets, reason_code="review_forget", requested_by=REVIEW_AGENT_NAME
             )
     for text in sink.remembers:
-        await memory_service.remember(text, review_seq=review_seq_hint, source_seqs=source_seqs)
+        await memory_service.remember(
+            text, review_seq=review_seq_hint, source_seqs=source_seqs, **_source(sink, text)
+        )
 
 
 async def _sync_sink_to_optional_pod_wiki(
@@ -632,18 +646,31 @@ async def run_memory_review(
         # never reach a log line. ``authority`` and ``authority_refused`` are
         # named as their own fields rather than left inside ``ops``: a consent
         # denial has to be greppable without parsing a dict.
+        record_memory_event(
+            "memory_review",
+            result.outcome,
+            sum(
+                result.ops.get(key, 0)
+                for key in ("remember", "forget", "supersede", "pkm_proposals")
+            ),
+            result.elapsed_ms,
+            provider=provider,
+            model=model_name,
+        )
         logger.info(
-            "one_memory_review outcome=%s reason=%s records=%d through_seq=%d ops=%s "
+            "one_memory_review outcome=%s reason=%s records=%d ops=%s "
             "authority=%s may_retire=%s authority_refused=%d provider=%s elapsed_ms=%d",
             result.outcome,
-            result.reason,
+            result.reason if result.reason in ("close", "catch_up") else "unknown",
             result.records,
-            result.through_seq,
             result.ops,
-            str(review_policy.authority)[:32],
+            review_policy.authority
+            if review_policy.authority
+            in ("binding_scope", "binding_narrowed", "hub_consent", "unstated")
+            else "unknown",
             may_retire,
             int(result.ops.get("authority_refused", 0) or 0),
-            result.provider,
+            safe_provider(result.provider),
             result.elapsed_ms,
         )
         return result
@@ -662,7 +689,12 @@ async def run_memory_review(
     source_seqs = [int(r["seq"]) for r in records]
     facts = await memory_service.fact_index(limit=_FACT_INDEX_LIMIT)
     sink_type = MemoryReviewSink if may_retire else AdditiveOnlyReviewSink
-    sink = sink_type(known_ids=frozenset(str(f["memory_id"]) for f in facts))
+    sink = sink_type(
+        known_ids=frozenset(str(f["memory_id"]) for f in facts),
+        lines=[
+            (r.get("author"), str(r.get("text") or ""), bool(r.get("receipt"))) for r in records
+        ],
+    )
 
     from google.adk.agents.run_config import RunConfig, StreamingMode  # noqa: PLC0415
     from google.adk.apps import App  # noqa: PLC0415

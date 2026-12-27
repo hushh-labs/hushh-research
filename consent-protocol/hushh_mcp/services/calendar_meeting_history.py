@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -16,6 +17,16 @@ from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 # meeting history, so it is out of scope here rather than a failure to retry.
 _READABLE_ROLES = frozenset({"owner", "writer", "reader", "writerWithoutPrivateAccess"})
 _SCOPE_EXEMPT_ROLES = frozenset({"freeBusyReader"})
+# Holidays, birthdays and status entries are on the calendar but are not meetings.
+# The Schedule's counts follow the same rule.
+_HOLIDAY_CALENDAR = re.compile(r"[a-zA-Z0-9_.-]+#holiday@group\.v\.calendar\.google\.com")
+_NOT_A_MEETING = frozenset({"birthday", "focusTime", "fromGmail", "outOfOffice", "workingLocation"})
+
+
+def _is_meeting(event: dict[str, Any]) -> bool:
+    return event.get("event_type") not in _NOT_A_MEETING and not _HOLIDAY_CALENDAR.fullmatch(
+        str(event.get("calendar_id") or "")
+    )
 
 
 async def calendar_history(
@@ -187,7 +198,7 @@ async def _calendar_history(
             rows[key] = event
 
     items = []
-    for event in rows.values():
+    for event in filter(_is_meeting, rows.values()):
         if event.get("cancel_reason") is None:
             try:
                 _, finish = event_bounds(event, zone)

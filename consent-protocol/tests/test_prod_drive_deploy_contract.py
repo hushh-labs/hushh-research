@@ -569,6 +569,8 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
                 "resolve-cloud-run-serving-state.py",
                 "verify-prod-places-readiness.py",
                 "verify_release_cycle_guard.py",
+                "dark_stage_schema.py",
+                "mixed_writer_erasure_adoption.py",
                 "passkey-domain-aliases.json",
             )
         ):
@@ -642,6 +644,12 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
     ).read_text()
     assert (runner / "release-tools/verify_release_cycle_guard.py").read_text() == (
         ROOT / "scripts/ci/verify_release_cycle_guard.py"
+    ).read_text()
+    assert (runner / "release-tools/dark_stage_schema.py").read_text() == (
+        ROOT / "scripts/ops/dark_stage_schema.py"
+    ).read_text()
+    assert (runner / "release-tools/db/mixed_writer_erasure_adoption.py").read_text() == (
+        ROOT / "consent-protocol/db/mixed_writer_erasure_adoption.py"
     ).read_text()
     assert (repo / "scripts/ci/process_group.py").read_text() == (
         ROOT / "scripts/ci/process_group.py"

@@ -112,7 +112,7 @@ async def get_pod_goals_plan(
     pod_cfg = state.config
     effective = state.plan or store.PodGoalsPlanPayload()
     return {
-        "goals": [g.model_dump() for g in effective.goals],
+        "goals": [store.dump_projected_goal(g) for g in effective.goals],
         "tasks": [t.model_dump() for t in effective.tasks],
         "sourceUpdatedAt": effective.source_updated_at,
         "recordedAtMs": state.recorded_at_ms,

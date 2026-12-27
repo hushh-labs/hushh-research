@@ -94,7 +94,7 @@ class TestIsVoiceEntirelyDisabled:
 class TestVoiceDomainLabel:
     def test_known_domains_get_a_human_label(self):
         assert voice_domain_label("connected_systems") == "Connected Systems"
-        assert voice_domain_label("consent") == "Consent Center"
+        assert voice_domain_label("consent") == "Access"
 
     def test_unknown_domain_falls_back_to_the_raw_key(self):
         assert voice_domain_label("not_a_real_domain") == "not_a_real_domain"

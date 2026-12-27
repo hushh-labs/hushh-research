@@ -59,6 +59,22 @@ Domain rehearsals import the harness and add only their domain assertions. They 
 PWM restricted rehearsals read existing checkpoints with `observe({ readOnly: true })` on cold entry or reload.
 Only explicit Check for updates may start research, through the unchanged mutation-admission guard.
 
+For a read-only Google check, attach the selected, already unlocked reviewer
+page with a current app session, a running Pod and already usable local Google
+tokens. A fresh browser context lacks the stored Pod session. Record a cold
+refusal as unavailable. Never prime a token, wake the Pod or repeat through a
+regular POST to make the check pass.
+
+Only five exact POSTs under `/api/one/pod/read-only/` qualify. Calendar supports
+`calendar/events`, `calendar/schedule/today` and `calendar/schedule/availability`.
+Mail supports `gmail/followups/account` and `gmail/followups/inbox`. The app checks
+the current signed Hub endpoint against the previously admitted owner pin. The
+selected reviewer main frame consumes a one-use match for the reviewer, exact
+URL, authorization and body. Do not log these inputs or their digest. The Pod
+checks session authority and uses only cached credentials. Verify the actual
+response, correct account and absence of writes independently. Mail brief scans,
+imports, session admission and all legacy query POSTs remain outside this grant.
+
 Private Memory preparation may opt into `admitOwnerPodMemoryPreparation` together
 with `allowMemoryPreparation`. This filters only non-navigation HTTPS
 `POST /api/one/pod/memory/proposals`, without URL credentials, query or fragment.

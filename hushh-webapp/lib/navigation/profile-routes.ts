@@ -393,7 +393,7 @@ export function buildProfileRoute(params?: {
       );
     }
     if (detail === "sharing") {
-      return appendQuery(ROUTES.PROFILE_ACCESS, {}, params?.searchParams);
+      return appendQuery(ROUTES.PKM, { tab: "sharing" }, params?.searchParams);
     }
     return appendQuery(ROUTES.PROFILE_MY_DATA, {}, params?.searchParams);
   }
@@ -547,6 +547,9 @@ export function resolveProfileRouteState(
     return { panel: "security", detail: "session" };
   }
 
+  if (normalizedPath === ROUTES.PKM && (query.get("tab") ?? query.get("detail")) === "sharing") {
+    return { panel: "my-data", detail: "sharing" };
+  }
   if (normalizedPath === ROUTES.PROFILE_MY_DATA) {
     return { panel: "my-data", detail: null };
   }

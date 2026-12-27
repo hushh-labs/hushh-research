@@ -246,7 +246,7 @@ describe("Jhumma Dec 16 Live UAT Retest — all 9 items regression suite", () =>
       const fee = formatAdvisorNumericFee(advisor);
       expect(fee).toMatch(/\d+(?:\.\d+)?%|\$\d/);
       const ratingState = formatAdvisorRatingState(advisor, false);
-      expect(ratingState).toBe("SEC/FINRA verified · No client reviews yet");
+      expect(ratingState).toBe("SEC/FINRA verified");
       const fit = buildAdvisorPersonaFitLine(advisor, "careful");
       expect(fit).toContain("Careful fit:");
     }
@@ -270,7 +270,7 @@ describe("Jhumma Dec 16 Live UAT Retest — all 9 items regression suite", () =>
     const trustText = screen.getByTestId("advisor-profile-trust-summary").textContent ?? "";
     expect(trustText).toContain("CRD 847934");
     expect(trustText).toMatch(/\d+\.\d+%/);
-    expect(trustText).toContain("SEC/FINRA verified · No client reviews yet");
+    expect(trustText).toContain("SEC/FINRA verified");
     expect(screen.getByTestId("advisor-profile-fit-line")).toBeTruthy();
   });
 

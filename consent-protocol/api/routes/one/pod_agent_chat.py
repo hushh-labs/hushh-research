@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
@@ -41,21 +43,25 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.one_adk.agui_factory import _authenticated_capabilities
+from hushh_mcp.one_adk.card_answer import STATE_WAITING_CARD, admit_waiting_card
 from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
 )
 from hushh_mcp.one_adk.conversation_identity import (
     REQUEST_MAIN_CHAT,
+    canonical_main_chat_id,
     chat_counts,
     main_chat_role,
     recent_chats,
+    resolved_main_chat_role,
 )
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
     search_conversations,
 )
+from hushh_mcp.one_adk.email_specialist_context import STATE_MAIL_CHOICES, admit_mail_choices
 from hushh_mcp.one_adk.encrypted_session_service import ConversationTitleConflict, title_revision
 from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
 from hushh_mcp.one_adk.finance_chat_cards import STATE_PORTFOLIO_SWITCH_ENABLED
@@ -114,6 +120,7 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
 from hushh_mcp.one_adk.pod_chat_transport import (
     attach_pod_chat_frames,
     conversation_owned_by_other,
+    step_may_have_finished,
     stop_active_turn,
     subscribe_owner_run_events,
     turn_is_preparing,
@@ -126,6 +133,7 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
     portfolio_context_parameters,
     portfolio_context_version,
 )
+from hushh_mcp.one_adk.prompt_kernel import FIRST_CHAT_QUESTION, STATE_FIRST_CHAT_QUESTION
 from hushh_mcp.one_adk.queued_input import QueuedInputError
 from hushh_mcp.one_adk.queued_input import registry as queued_input_registry
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
@@ -153,6 +161,8 @@ from hushh_mcp.one_adk.wiki_turn_admission import (
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
 from hushh_mcp.services.message_feedback_service import MessageFeedbackError
+from hushh_mcp.services.pod_owner_receipts import keep_receipt, new_receipt
+from hushh_mcp.services.pod_subject_work import subject_revoked
 
 router = APIRouter(
     prefix="/api/one/pod/agent-chat", tags=["personal-agent"], route_class=PrivateConnectorRoute
@@ -304,6 +314,11 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         # This pod accepts `pendingEmailDraft` in forwardedProps so open mail
         # draft cards can be revised across native and AG-UI follow-up turns.
         "pendingEmailDraftVersion": 1,
+        # `pendingEmailDraft.others` too. A pod without this could send one of several open
+        # drafts on a typed "send it", so the app tells such a pod about none of them.
+        "severalEmailDraftsVersion": 1,
+        # This pod accepts `mailChoices`, so a brief leaves out what the owner put away.
+        "mailChoicesVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
         # already-shipped Production App Store / TestFlight binaries (v1) so pod
         # upgrades never break existing clients. Newer additive versions live in
@@ -480,6 +495,12 @@ def _trusted_turn_state(
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
         STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
+        STATE_MAIL_CHOICES: admit_mail_choices(forwarded),
+        STATE_FIRST_CHAT_QUESTION: bool(
+            isinstance(screen_context, dict)
+            and screen_context.get("first_chat_question") == FIRST_CHAT_QUESTION
+        ),
+        STATE_WAITING_CARD: admit_waiting_card(forwarded),
     }
     return state, options
 
@@ -527,6 +548,9 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state[_STATE_NATIVE_ADK_CHAT] = True
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
+    from hushh_mcp.services.pod_chat_approvals import admit
+
+    await admit(owner, state)
     in_pod_financial_mirror = None
     from hushh_mcp.one_adk.native_portfolio_context import (
         STATE_IN_POD_PORTFOLIO_MIRROR,
@@ -771,6 +795,11 @@ PodChatRequest = Annotated[
 
 @router.post("")
 async def chat(input: PodChatRequest, owner: PodChatContext = Depends(context)):
+    from hushh_mcp.services.pod_chat_message_delete import finish_deletes
+
+    # A message deleted while One was replying leaves before the model reads this chat again.
+    if not _turn_running(owner, input.thread_id):
+        await finish_deletes(owner, app_name=ONE_APP_NAME, conversation_id=input.thread_id)
     if isinstance(input, NativePodChatRequest):
         return await _native_chat(input, owner)
     return await _legacy_chat(input, owner)
@@ -790,6 +819,9 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
         raise HTTPException(400, detail={"code": exc.code}) from None
     forwarded = input.forwarded_props if isinstance(input.forwarded_props, dict) else {}
     await owner.require_access()
+    from hushh_mcp.services.pod_chat_approvals import admit
+
+    await admit(owner, state)
     try:
         state[STATE_RECEIPT_RESULT] = await admit_receipt_continuation(
             forwarded,
@@ -841,7 +873,9 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
     agent = await owner.build_agent(options)
     # Never merge client state or forward credentials into SDK/session state.
     admitted = input.model_copy(update={"state": state, "forwarded_props": {}})
-    return _stream_response(pod_chat_events(agent, admitted, owner_id=owner.owner))
+    return _stream_response(
+        pod_chat_events(agent, admitted, owner_id=owner.owner, subject_id=owner.subject_id)
+    )
 
 
 @router.post("/search")
@@ -858,6 +892,9 @@ async def search_chat_history(
             owner.owner, session.state, lookup=PodConsentReadPort(owner).lookup
         )
 
+    async def without_deleted(session):
+        return (await _without_deleted_messages(owner, session.id, session, settled=False))[:2]
+
     try:
         result = await search_conversations(
             input,
@@ -866,6 +903,7 @@ async def search_chat_history(
             consent=consent,
             check_access=owner.require_access,
             disconnected=request.is_disconnected,
+            without_deleted=without_deleted,
         )
     except InvalidSearchCursor:
         raise HTTPException(400, detail="Invalid search continuation") from None
@@ -878,12 +916,22 @@ async def conversations(
 ):
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
-    response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
+    try:
+        response = await owner.sessions.list_sessions(
+            app_name=ONE_APP_NAME, user_id=owner.owner, limit=limit
+        )
+    except TypeError:
+        response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
     owner.prepare_first_reply()
-    sessions = recent_chats(response.sessions, limit)
-    # Old clients could stamp multiple rows as Main. Keep all readable,
-    # without choosing one by recency or changing any sealed record.
-    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
+    from hushh_mcp.services.pod_chat_message_delete import readable_sessions
+
+    sessions = await readable_sessions(
+        getattr(owner, "log", None), owner.owner, recent_chats(response.sessions, limit)
+    )
+    # Old clients could stamp multiple rows as Main. Deterministically expose the
+    # newest Main as canonical and keep older conflicting legacy Mains readable as
+    # secondary chats so Main always resolves and zero history is lost.
+    canonical_main_id = canonical_main_chat_id(response.sessions)
     return {
         "user_id": owner.owner,
         **chat_counts(response),
@@ -892,7 +940,7 @@ async def conversations(
                 "id": session.id,
                 "title": _session_title(session),
                 "title_revision": title_revision(session),
-                "is_main_chat": None if conflict and role else role,
+                "is_main_chat": resolved_main_chat_role(session, canonical_main_id),
                 "category": category,
                 "category_source": category_source,
                 "status": "active",
@@ -903,10 +951,62 @@ async def conversations(
                 "last_message_at": session.last_update_time,
             }
             for session in sessions
-            for role in [main_chat_role(session)]
             for category, category_source in [_session_category_projection(session)]
         ],
     }
+
+
+class AddressReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    handle: str = Field(pattern="^[a-f0-9]{32}$")
+
+
+@router.post("/conversations/{conversation_id}/review-address")
+async def review_address(
+    conversation_id: str, body: AddressReview, owner: PodChatContext = Depends(context)
+):
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.address_review import reveal
+
+    try:
+        async with asyncio.timeout(6):
+            session = await owner.sessions.get_session(
+                app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+            )
+            if session is not None:
+                session, _, _ = await _without_deleted_messages(
+                    owner, conversation_id, session, settled=False
+                )
+                turn = SimpleNamespace(
+                    user_id=owner.owner,
+                    state={
+                        "hussh:user_id": owner.owner,
+                        "hussh:conversation_id": conversation_id,
+                        "temp:one_execution_surface": "typed_chat",
+                        "hussh:consent_token": store_request_secret(
+                            owner.authority.local_token(owner.claims), ttl_seconds=10
+                        ),
+                    },
+                )
+                address = await reveal(
+                    turn,
+                    session.state,
+                    owner.owner,
+                    conversation_id,
+                    body.handle,
+                    live_turns={e.invocation_id for e in session.events if e.invocation_id},
+                )
+                if address:
+                    await owner.require_access()
+                    return JSONResponse(
+                        {"address": address}, headers={"Cache-Control": "private, no-store"}
+                    )
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 - connector failures must not surface private data
+        pass
+    raise HTTPException(410, "Ask again to review this address.")
 
 
 @router.get("/history/{conversation_id}")
@@ -931,6 +1031,9 @@ async def history(
                 "turn": {"pending": True},
             }
         raise HTTPException(404, detail="Conversation not found.")
+    session, deleted_ids, answered_cards = await _without_deleted_messages(
+        owner, conversation_id, session, settled=not pending_before_read
+    )
     submitted = {source for event in session.events if (source := _submitted_source_id(event))}
     providers = _call_providers(session.events)
     from hushh_mcp.one_adk.consent_chat_admission import consent_history_access
@@ -961,13 +1064,7 @@ async def history(
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
-    from hushh_mcp.services.pod_chat_message_delete import (
-        deleted_message_ids_for_conversation,
-    )
-
-    deleted_ids = await deleted_message_ids_for_conversation(
-        getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
-    )
+    result["answeredCards"] = sorted(answered_cards)
     if deleted_ids and isinstance(result.get("messages"), list):
         result["messages"] = [
             item
@@ -1008,6 +1105,36 @@ async def history(
         if value["reference"]["pendingHandle"] not in legacy_handles
     ]
     return result
+
+
+async def _without_deleted_messages(
+    owner: PodChatContext, conversation_id: str, session: Any, *, settled: bool
+) -> tuple[Any, frozenset[str], set[str]]:
+    """The conversation as the owner left it, finishing any delete that was only marked."""
+    from hushh_mcp.one_adk.chat_exchange_removal import without_deleted
+    from hushh_mcp.services.pod_chat_message_delete import (
+        finish_deletes,
+        history_marks_for_conversation,
+    )
+
+    log = getattr(owner, "log", None)
+    deleted, answered = await history_marks_for_conversation(
+        log, owner_id=owner.owner, conversation_id=conversation_id
+    )
+    changed = (
+        without_deleted(session, exchanges=deleted.exchanges, single_messages=deleted.one_side)
+        if deleted.message_ids and session.events
+        else None
+    )
+    if changed is None:
+        return session, deleted.message_ids, answered
+    if settled:
+        # When a turn is saving instead, this read already leaves the messages out.
+        with contextlib.suppress(RuntimeError):
+            await finish_deletes(
+                owner, app_name=ONE_APP_NAME, conversation_id=conversation_id, deleted=deleted
+            )
+    return changed[0], deleted.message_ids, answered
 
 
 class BrowserActivityHistoryRequest(BaseModel):
@@ -1141,8 +1268,64 @@ async def delete_message(
     message_id: str,
     owner: PodChatContext = Depends(owner_context),
 ):
-    """Record an encrypted per-message tombstone for one owner conversation."""
-    from hushh_mcp.services.pod_chat_message_delete import tombstone_chat_message
+    """Remove one whole exchange: this message, its paired side, and One's work between them."""
+    from hushh_mcp.services.chat_key import request_has_chat_key
+    from hushh_mcp.services.pod_chat_message_delete import delete_exchange
+
+    # An app that sends no chat key cannot open the chat here; the next one that does finishes it.
+    rewrite = request_has_chat_key(owner.owner) and not _turn_running(owner, conversation_id)
+
+    receipt = await _seal_chat_mark(
+        owner,
+        conversation_id,
+        lambda: delete_exchange(
+            owner,
+            app_name=ONE_APP_NAME,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            rewrite=rewrite,
+        ),
+        invalid_code="POD_CHAT_MESSAGE_ID_INVALID",
+    )
+    return {
+        "conversation_id": receipt["conversation_id"],
+        "message_id": receipt["message_id"],
+        "deleted_message_ids": receipt["deleted_message_ids"],
+        "deleted_invocation_ids": receipt["deleted_invocation_ids"],
+        "deleted": True,
+    }
+
+
+@router.put("/conversations/{conversation_id}/answered-cards/{card_id}")
+async def answer_card(
+    conversation_id: str,
+    card_id: str,
+    owner: PodChatContext = Depends(owner_context),
+):
+    """Remember that the owner finished with one card, so a reload never offers it again."""
+    from hushh_mcp.services.pod_chat_message_delete import record_answered_card
+
+    return await _seal_chat_mark(
+        owner,
+        conversation_id,
+        lambda: record_answered_card(
+            owner.log,
+            owner_id=owner.owner,
+            conversation_id=conversation_id,
+            card_id=card_id,
+        ),
+        invalid_code="POD_CHAT_CARD_ID_INVALID",
+    )
+
+
+async def _seal_chat_mark(
+    owner: PodChatContext,
+    conversation_id: str,
+    seal: Callable[[], Awaitable[dict[str, Any]]],
+    *,
+    invalid_code: str,
+) -> dict[str, Any]:
+    """Seal one mark on a conversation this owner has, under a live turn permit."""
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
 
     exists = False
@@ -1163,23 +1346,11 @@ async def delete_message(
     try:
         await owner.require_access()
         try:
-            receipt = await tombstone_chat_message(
-                owner.log,
-                owner_id=owner.owner,
-                conversation_id=conversation_id,
-                message_id=message_id,
-            )
+            return await seal()
         except ValueError as exc:
-            raise HTTPException(
-                400, detail={"code": "POD_CHAT_MESSAGE_ID_INVALID", "message": str(exc)}
-            ) from None
+            raise HTTPException(400, detail={"code": invalid_code, "message": str(exc)}) from None
     finally:
         await permit.release()
-    return {
-        "conversation_id": receipt["conversation_id"],
-        "message_id": receipt["message_id"],
-        "deleted": True,
-    }
 
 
 def _turn_running(owner: PodChatContext, conversation_id: str) -> bool:
@@ -1260,9 +1431,15 @@ async def enqueue_queued_input(
     payload: EnqueueQueuedInput,
     owner: PodChatContext = Depends(owner_context),
 ):
+    if subject_revoked(owner.subject_id):
+        raise HTTPException(403, detail={"code": "POD_CHAT_SESSION_CHANGED"})
     try:
         receipt = queued_input_registry.enqueue(
-            owner.owner, conversation_id, payload.client_message_id, payload.text
+            owner.owner,
+            conversation_id,
+            payload.client_message_id,
+            payload.text,
+            subject_id=owner.subject_id,
         )
     except QueuedInputError as exc:
         raise HTTPException(400, detail=str(exc)) from None
@@ -1296,7 +1473,7 @@ async def queued_input_status(
 @router.get("/events")
 async def stream_owner_run_events(owner: PodChatContext = Depends(owner_context)):
     """Lightweight per-owner turn lifecycle events for live cross-device mirroring."""
-    return _stream_response(subscribe_owner_run_events(owner.owner))
+    return _stream_response(subscribe_owner_run_events(owner.owner, subject_id=owner.subject_id))
 
 
 @router.get("/runs/{conversation_id}/stream")
@@ -1304,7 +1481,7 @@ async def attach_agent_turn_stream(
     conversation_id: str, owner: PodChatContext = Depends(owner_context)
 ):
     """Attach a live mirror observer to an in-flight turn (replays frames + live tail)."""
-    attached = attach_pod_chat_frames(owner.owner, conversation_id)
+    attached = attach_pod_chat_frames(owner.owner, conversation_id, subject_id=owner.subject_id)
     if attached is None:
         return Response(status_code=204)
     transport, frames = attached
@@ -1318,21 +1495,39 @@ async def attach_agent_turn_stream(
     )
 
 
+async def _keep_stop_receipt(transport_status: str, uncertain: bool) -> None:
+    """Only the press that ended a reply reads "cancelled"; a repeat or a late one does not."""
+    if transport_status == "cancelled":
+        await keep_receipt(new_receipt("reply_stopped", step_may_have_finished=uncertain))
+
+
 @router.post("/runs/{conversation_id}/stop")
 async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(owner_context)):
-    """Cancel an active running or preparing turn and settle it promptly; idempotent when idle."""
+    """Cancel an active running or preparing turn and settle it promptly; idempotent when idle.
+
+    ``stepMayHaveFinished`` is present when a step was already running: what it sent
+    cannot be pulled back, so the app must not say that nothing happened.
+    """
+    uncertain = (
+        {"stepMayHaveFinished": True}
+        if step_may_have_finished(owner.owner, conversation_id)
+        else {}
+    )
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is not None:
         transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=True)
+        await _keep_stop_receipt(transport_status, bool(uncertain))
         reason = "settling" if transport_status == "settling" else "cancelled"
         return {
             "stopped": True,
             "returned": list(settlement.returned),
             "reason": reason,
+            **uncertain,
         }
     transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=False)
+    await _keep_stop_receipt(transport_status, bool(uncertain))
     if transport_status in ("cancelled", "settling"):
-        return {"stopped": True, "returned": [], "reason": transport_status}
+        return {"stopped": True, "returned": [], "reason": transport_status, **uncertain}
     if queued_input_registry.has_settled_conversation(owner.owner, conversation_id):
         return {"stopped": True, "returned": [], "reason": "already_idle"}
     if conversation_owned_by_other(
@@ -1340,6 +1535,51 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     ) or queued_input_registry.has_other_owner_conversation(owner.owner, conversation_id):
         return {"stopped": False, "returned": [], "reason": "not_owner"}
     return {"stopped": True, "returned": [], "reason": "already_idle"}
+
+
+class ApprovalChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: int = Field(ge=0)
+    category: Literal[
+        "connect_requests", "info_requests", "location_requests", "direct_messages", "all"
+    ]
+    enabled: bool
+
+
+@router.get("/approvals")
+async def read_approvals(response: Response, owner: PodChatContext = Depends(owner_context)):
+    from hushh_mcp.services.pod_chat_approvals import current
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        record, _ = await asyncio.wait_for(current(owner), timeout=3)
+        await owner.require_access()
+        return record
+    except TimeoutError:
+        raise HTTPException(503, "Preferences unavailable.") from None
+
+
+@router.put("/approvals")
+async def update_approvals(
+    body: ApprovalChange, response: Response, owner: PodChatContext = Depends(owner_context)
+):
+    from api.routes.one.pod_session import verified_session
+    from hushh_mcp.services.pod_chat_approvals import change
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_session_authority import ROLE_APP, SCOPE_POD_CONFIG
+
+    verified_session(owner.authorization, role=ROLE_APP, scope=SCOPE_POD_CONFIG)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await asyncio.wait_for(
+            change(owner, body.revision, body.category, body.enabled), timeout=4
+        )
+    except ValueError:
+        raise HTTPException(422, "Choose one permission.") from None
+    except PodLogConflict:
+        raise HTTPException(409, "Preferences changed. Try again.") from None
+    except TimeoutError:
+        raise HTTPException(503, "Preferences unavailable.") from None
 
 
 # ── Ratings: ids and two closed enums, stored in this pod (pod_message_feedback) ──

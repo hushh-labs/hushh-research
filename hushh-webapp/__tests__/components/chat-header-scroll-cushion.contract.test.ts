@@ -151,15 +151,19 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     ).toBeGreaterThanOrEqual(2);
   });
 
-  it("ends the One portrait dim at the compacted identity pill, from the shared lift tokens", () => {
+  it("keeps the veil opaque through the moving pill using its live translation and scale", () => {
     expect(rule(CHAT_DIM)).toContain(
       "var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)",
     );
     const centered = rule(
       '[data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"]::before',
     );
-    expect(centered).toContain("var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px)");
-    expect(centered).toContain("var(--one-header-pill-height, 0px) * var(--one-header-pill-compact-scale, 1)");
+    expect(centered).toContain("var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) * var(--one-header-compact, 0)");
+    expect(centered).toContain(
+      "var(--one-header-pill-height, 0px) * (1 - (1 - var(--one-header-pill-compact-scale, 1)) * var(--one-header-compact, 0))",
+    );
+    expect(centered).toContain("--top-veil-matte-color: var(--top-veil-surface);");
+    expect(centered).toContain("var(--top-veil-matte-color) 0% var(--top-veil-chrome-bottom),");
     // The compaction transform reads the same tokens, so the two cannot drift.
     expect(styles).toContain(
       "transform: translate3d(0, calc(var(--one-header-pill-lift) * -1 * var(--one-header-compact, 0)), 0)",

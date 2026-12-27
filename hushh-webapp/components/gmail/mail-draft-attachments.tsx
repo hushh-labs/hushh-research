@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
-import { FileText, Paperclip, X } from "@/components/icons";
+import { Archive, FileText, ImageIcon, Paperclip, Table, X } from "@/components/icons";
 import {
   MAX_ATTACHMENT_FILES,
   MAX_ATTACHMENT_TOTAL_BYTES,
@@ -15,14 +15,37 @@ import {
 import type { MailAttachment } from "@/lib/mail/mail-followup-model";
 import styles from "./mail-draft-attachments.module.css";
 
-type Pending = { key: string; name: string; size: number; controller: AbortController };
+type Pending = { key: string; name: string; mime: string; size: number; controller: AbortController };
 type Problem = { key: string; name: string; reason: string };
+
+/** The kinds a glance should tell apart. The rest look like the page of text they mostly are. */
+const ICONS: Record<string, typeof FileText> = { Image: ImageIcon, Spreadsheet: Table, Archive };
+
+/** A picture still on this device shows itself. Any other file shows its kind. */
+function FileFace({ name, mime, file }: { name: string; mime: string; file?: File }) {
+  const [url, setUrl] = useState("");
+  const picture = mime.startsWith("image/") ? file : undefined;
+  useEffect(() => {
+    if (!picture) return;
+    const made = URL.createObjectURL(picture);
+    setUrl(made);
+    return () => { URL.revokeObjectURL(made); setUrl(""); };
+  }, [picture]);
+  const Icon = ICONS[typeLabel(name, mime)] ?? FileText;
+  return (
+    <span className={styles.icon} aria-hidden="true">
+      {/* A type this browser cannot draw goes back to its icon. */}
+      {/* eslint-disable-next-line @next/next/no-img-element -- a file on this device, never fetched */}
+      {url ? <img src={url} alt="" onError={() => setUrl("")} /> : <Icon size={18} />}
+    </span>
+  );
+}
 
 let counter = 0;
 const nextKey = () => `a${(counter += 1)}`;
 
 /**
- * Files on a reply. Choosing, dropping or picking a file hands it to the owner's own pod, which
+ * Files on an email. Choosing, dropping or picking a file hands it to the owner's own pod, which
  * holds it until the email is sent; this shows each one as a compact row (name, type, size, state)
  * with Preview where the browser can show it, and Remove. A file that cannot be attached says why
  * and is never skipped silently. The files themselves are never kept here after the page closes.
@@ -37,12 +60,13 @@ export function MailDraftAttachments({
   onAdd,
   onRemove,
   onBusyChange,
+  tools,
   children,
 }: {
   attachments: MailAttachment[];
   /** Nothing can change now (saving or sending). */
   disabled?: boolean;
-  /** Files cannot be added here, but those already on the reply can still be removed. */
+  /** Files cannot be added here, but those already on the email can still be removed. */
   addDisabled?: boolean;
   /** Shown beside the paperclip, for example why files cannot be added now. */
   notice?: string;
@@ -51,6 +75,8 @@ export function MailDraftAttachments({
   onAdd: (attachment: MailAttachment) => void;
   onRemove: (id: string) => void;
   onBusyChange?: (busy: boolean) => void;
+  /** Shown before Attach, on the same line. */
+  tools?: ReactNode;
   /** The message area. Files dropped anywhere on it are attached. */
   children?: ReactNode;
 }) {
@@ -80,7 +106,7 @@ export function MailDraftAttachments({
     const { accepted, refused } = admit(counted, chosen);
     if (refused.length) setProblems((rows) => [...rows, ...refused.map((item) => ({ key: nextKey(), ...item }))].slice(-3));
     for (const file of accepted) {
-      const item: Pending = { key: nextKey(), name: file.name, size: file.size, controller: new AbortController() };
+      const item: Pending = { key: nextKey(), name: file.name, mime: file.type, size: file.size, controller: new AbortController() };
       pendingRef.current = [...pendingRef.current, item];
       setPending(pendingRef.current);
       upload(file, item.controller.signal)
@@ -158,7 +184,7 @@ export function MailDraftAttachments({
         <ul className={styles.list} aria-label="Attachments">
           {attachments.map((file) => (
             <li key={file.id} className={styles.row} data-testid="attachment-row">
-              <span className={styles.icon} aria-hidden="true"><FileText size={18} /></span>
+              <FileFace name={file.name} mime={file.mime} file={local.get(file.id) ?? chosenFiles.find(file.id)} />
               <span className={styles.text}>
                 <span className={styles.name}>{file.name}</span>
                 <span className={styles.meta}>{typeLabel(file.name, file.mime)} · {formatBytes(file.size)}</span>
@@ -181,7 +207,7 @@ export function MailDraftAttachments({
           ))}
           {pending.map((file) => (
             <li key={file.key} className={styles.row} data-testid="attachment-pending">
-              <span className={styles.icon} aria-hidden="true"><FileText size={18} /></span>
+              <FileFace name={file.name} mime={file.mime} />
               <span className={styles.text}>
                 <span className={styles.name}>{file.name}</span>
                 <span className={styles.meta} role="status">Attaching… {formatBytes(file.size)}</span>
@@ -213,6 +239,7 @@ export function MailDraftAttachments({
         </p>
       ))}
       <div className={styles.bar}>
+        {tools}
         <button
           type="button"
           className={styles.attach}
@@ -223,7 +250,7 @@ export function MailDraftAttachments({
           <Paperclip size={18} aria-hidden="true" />
           <span>Attach</span>
         </button>
-        <span className={styles.hint}>{notice || (attachments.length || pending.length ? "" : `Up to ${formatBytes(MAX_ATTACHMENT_TOTAL_BYTES)} in all`)}</span>
+        <span className={styles.hint}>{notice || (tools || attachments.length || pending.length ? "" : `Up to ${formatBytes(MAX_ATTACHMENT_TOTAL_BYTES)} in all`)}</span>
         <input
           ref={input}
           type="file"

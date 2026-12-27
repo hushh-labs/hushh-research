@@ -900,3 +900,13 @@ def test_missing_provider_comment_does_not_claim_success_or_send(monkeypatch):
     assert result["calendar"] == "unknown"
     assert result["email"] == "not_sent"
     assert not mail.sends
+
+
+def test_a_message_is_signed_once_with_the_owners_name():
+    from hushh_mcp.services.calendar_schedule_service import signed_message
+
+    body = "Hi Maya,\n\nI can't make our call."
+    signed = f"{body}\n\nBest regards,\nSam"
+    assert signed_message(body, "Sam") == signed
+    assert signed_message(signed, "Sam") == signed
+    assert signed_message(body, "  ") == body

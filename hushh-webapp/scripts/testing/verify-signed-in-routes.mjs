@@ -14,6 +14,7 @@ import {
   resolveReviewerTestIdentity,
 } from "./reviewer-test-identity.mjs";
 import { createReviewerSessionHarness, waitForReviewerVaultAdmission } from "../../../.agents/skills/reviewer-app-testing/scripts/reviewer-session-harness.mjs";
+import { observeQualificationApiResponses } from "./qualification-api-responses.mjs";
 import { summarizeReviewerRoutes, verifyReviewerRoute } from "./reviewer-route-outcomes.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1856,6 +1857,7 @@ async function runViewportSweep(viewport, contract, observations) {
   let context = null;
   let page = null;
   let capture = null;
+  let apiResponses;
   let readOnlyGuard = null;
   const browser = await reviewerSession.chromium.launch({ headless: true });
 
@@ -1866,6 +1868,10 @@ async function runViewportSweep(viewport, contract, observations) {
       REVIEWER_BOOTSTRAP_ROUTE,
       {
         requireVaultUnlocked: true,
+        onPageCreated(sessionPage) {
+          apiResponses?.dispose();
+          apiResponses = observeQualificationApiResponses(sessionPage, appOrigin, NAVIGATION_TIMEOUT_MS);
+        },
         viewport: { width: viewport.width, height: viewport.height },
         isMobile: viewport.isMobile,
       },
@@ -1883,16 +1889,19 @@ async function runViewportSweep(viewport, contract, observations) {
         `→ [${viewport.name}] ${route.route} (same-session shell)\n`,
       );
       const result = await verifyReviewerRoute(spec, () => verifyRoute(page, viewport.name, spec), ROUTE_OVERRIDES[route.route]);
+      await apiResponses.assertHealthy();
       observations.push({ viewport: viewport.name, lane: "sameSession", route: route.route, ...result });
       process.stdout.write(`${result.status === "passed" ? "✓" : "↷"} [${viewport.name}] ${route.route}${result.status === "skipped" ? " (requires cold-entry verification)" : ""}\n`);
     }
 
     if (shouldRunExtraFlow("ria")) {
       await verifyRiaWorkspaceFlow(page, viewport.name);
+      await apiResponses.assertHealthy();
       process.stdout.write(`✓ [${viewport.name}] ria workspace flow\n`);
     }
     if (shouldRunExtraFlow("marketplace")) {
       const passed = await verifyMarketplaceFlow(page, viewport.name);
+      await apiResponses.assertHealthy();
       if (passed) process.stdout.write(`✓ [${viewport.name}] marketplace workspace flow\n`);
       else observations.push({ viewport: viewport.name, lane: "flow", route: "marketplace-workspace-flow", status: "skipped", reason: "no-eligible-workspace" });
     }
@@ -1903,12 +1912,15 @@ async function runViewportSweep(viewport, contract, observations) {
         `→ [${viewport.name}] ${route.route} (direct entry in reviewer session)\n`,
       );
       const result = await verifyReviewerRoute(spec, () => verifyRoute(page, viewport.name, spec), ROUTE_OVERRIDES[route.route]);
+      await apiResponses.assertHealthy();
       observations.push({ viewport: viewport.name, lane: "directEntry", route: route.route, ...result });
       process.stdout.write(`${result.status === "passed" ? "✓" : "↷"} [${viewport.name}] ${route.route}${result.status === "skipped" ? " (requires cold-entry verification)" : ""}\n`);
     }
+    await apiResponses.assertHealthy();
     capture.assertNoCriticalApiFailures(`signed-in ${viewport.name} route sweep`);
     readOnlyGuard.assertNoBlockedMutation();
   } finally {
+    apiResponses?.dispose();
     capture?.dispose();
     if (context) {
       await context.close().catch(() => {});

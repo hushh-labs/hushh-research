@@ -68,13 +68,12 @@ import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
 import {
   CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
-  coreAgentMarkdownIds,
   defaultCoreAgentMarkdown,
   loadCoreAgentMarkdownFile,
   peekCoreAgentMarkdownFile,
   type CoreAgentMarkdownId,
 } from "@/lib/pkm/agent-core-markdown-files";
-import { memoryPageFilename, memoryPagePreview } from "@/lib/pkm/memory-pages";
+import { memoryPageFilename } from "@/lib/pkm/memory-pages";
 import { isMemoryV2CorePage } from "@/lib/pkm/memory-v2";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
@@ -133,6 +132,14 @@ const ACCEPTED_DEVICE_FILES = [
   ".html",
 ].join(",");
 
+const untrackedOperation = (operation: Promise<void>) => operation;
+
+/** Where a page lives, in plain words ("Career"), for a picker row. */
+function wikiFolderLabel(folder: string | null | undefined): string {
+  const name = folder?.trim();
+  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)}` : "Personal Wiki";
+}
+
 export function AgentAttachmentLeadingControls({
   disabled,
   vaultUnlocked,
@@ -146,6 +153,7 @@ export function AgentAttachmentLeadingControls({
   wikiOnly = false,
   popoverAlign = "end",
   onOpenChatTasks,
+  trackOperation = untrackedOperation,
   onSelectLocalFiles,
   onSelectOneFile,
   onRequireVault,
@@ -162,6 +170,8 @@ export function AgentAttachmentLeadingControls({
   wikiOnly?: boolean;
   popoverAlign?: "start" | "center" | "end";
   onOpenChatTasks?: () => void;
+  // Native pickers can close the menu before the selected file is staged.
+  trackOperation?: (operation: Promise<void>) => Promise<void>;
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
   onRequireVault?: () => void;
@@ -192,7 +202,7 @@ export function AgentAttachmentLeadingControls({
   const shownWikiPages: WikiSummaryPage[] = memoryFormat === "v2"
     ? memoryPageList.filter((page) => !isMemoryV2CorePage(page.slug)).map((page) => ({
         pageId: page.slug, title: page.title, folder: page.folder ?? "notes",
-        tldr: memoryPagePreview(page), revision: 1, updatedAt: 0,
+        tldr: "", revision: 1, updatedAt: 0,
       }))
     : wikiPages;
   const [wikiError, setWikiError] = useState<string | null>(null);
@@ -481,7 +491,7 @@ export function AgentAttachmentLeadingControls({
       });
       setMenuOpen(false);
     } catch {
-      toast.error(`Could not attach ${docId}.`);
+      toast.error(`Could not attach ${CORE_AGENT_MARKDOWN_META[docId].label}.`);
     } finally {
       setWikiAttachingId(null);
     }
@@ -643,13 +653,13 @@ export function AgentAttachmentLeadingControls({
     }
     switch (nativeAttachRequest.kind) {
       case "camera":
-        void triggerCamera();
+        void trackOperation(triggerCamera());
         break;
       case "photos":
-        void triggerPhotos();
+        void trackOperation(triggerPhotos());
         break;
       case "files":
-        void triggerDeviceFiles();
+        void trackOperation(triggerDeviceFiles());
         break;
       case "one-files":
         if (!ensureUnlocked()) return;
@@ -668,6 +678,7 @@ export function AgentAttachmentLeadingControls({
     ensureUnlocked,
     loadOneFilesEntries,
     nativeAttachRequest,
+    trackOperation,
     triggerCamera,
     triggerDeviceFiles,
     triggerPhotos,
@@ -767,14 +778,14 @@ export function AgentAttachmentLeadingControls({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-(--motion-curve-enter) group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
       >
         <Plus
           className={cn(
-            "size-4 transition-transform duration-150 ease-(--motion-curve-enter) motion-reduce:transition-none",
+            "size-4 transition-transform motion-reduce:transition-none",
             menuOpen && "rotate-45",
           )}
           aria-hidden="true"
@@ -816,7 +827,7 @@ export function AgentAttachmentLeadingControls({
         data-ui-role="grouped-card"
         className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
       >
-        {coreAgentMarkdownIds(memoryFormat).map((docId) => {
+        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const busy = wikiAttachingId === docId;
           return (
@@ -825,7 +836,7 @@ export function AgentAttachmentLeadingControls({
               type="button"
               data-testid={`attach-wiki-core-${docId}`}
               disabled={atLimit || wikiAttachingId !== null}
-              onClick={() => void attachCoreWikiFile(docId)}
+              onClick={() => void trackOperation(attachCoreWikiFile(docId))}
               className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
@@ -837,7 +848,7 @@ export function AgentAttachmentLeadingControls({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
-                  {meta.title}
+                  {meta.label}
                 </span>
                 <span className="block truncate text-[12px] leading-4 text-muted-foreground">
                   {meta.subtitle}
@@ -873,7 +884,7 @@ export function AgentAttachmentLeadingControls({
                 type="button"
                 data-testid={`attach-wiki-page-${page.pageId}`}
                 disabled={atLimit || wikiAttachingId !== null}
-                onClick={() => void attachWikiPage(page)}
+                onClick={() => void trackOperation(attachWikiPage(page))}
                 className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-foreground/[0.055] text-foreground dark:bg-white/[0.08]">
@@ -888,7 +899,8 @@ export function AgentAttachmentLeadingControls({
                     {page.title}
                   </span>
                   <span className="block truncate text-[12px] leading-4 text-muted-foreground">
-                    {page.tldr || page.folder || "Personal Wiki"}
+                    {/* Where the page lives, never a line of what it says: a picker can be open in front of others. */}
+                    {wikiFolderLabel(page.folder)}
                   </span>
                 </span>
                 <MaterialRipple variant="none" effect="fade" disableHover />
@@ -1005,7 +1017,7 @@ export function AgentAttachmentLeadingControls({
           title="Camera"
           subtitle="Capture a document, whiteboard, or photo"
           disabled={atLimit}
-          onClick={() => void triggerCamera()}
+          onClick={() => void trackOperation(triggerCamera())}
         />
       ) : null}
       {showNativePhotosSource ? (
@@ -1015,7 +1027,7 @@ export function AgentAttachmentLeadingControls({
           title="Photos"
           subtitle="Choose images from your library"
           disabled={atLimit}
-          onClick={() => void triggerPhotos()}
+          onClick={() => void trackOperation(triggerPhotos())}
         />
       ) : null}
       <AttachSourceRow
@@ -1028,7 +1040,7 @@ export function AgentAttachmentLeadingControls({
             : "Images, PDF, audio, CSV, Excel, Markdown, code, or ZIP"
         }
         disabled={atLimit}
-        onClick={() => void triggerDeviceFiles()}
+        onClick={() => void trackOperation(triggerDeviceFiles())}
       />
       <AttachSourceRow
         testId="attach-source-one-files"
@@ -1169,7 +1181,7 @@ function AttachSourceRow({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "relative flex w-full items-center gap-3 overflow-hidden rounded-[12px] px-3 py-2.5 text-left transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+        "relative flex w-full items-center gap-3 overflow-hidden rounded-[12px] px-3 py-2.5 text-left transition-colors",
         "hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.075]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)]/50",
         "disabled:cursor-not-allowed disabled:opacity-45",

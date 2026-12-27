@@ -45,6 +45,7 @@ EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
     "finance-and-wallet",
     "gmail-correspondence",
     "goals-and-schedules",
+    "how-to-help",
     "location-and-safety",
     "vault-memory-and-secrets",
 )
@@ -64,6 +65,7 @@ SKILL_TRACE_PROVIDERS: dict[str, str] = {
     "finance-and-wallet": "finance",
     "gmail-correspondence": "gmail",
     "goals-and-schedules": "memory",
+    "how-to-help": "one",
     "location-and-safety": "location",
     "vault-memory-and-secrets": "memory",
 }
@@ -94,6 +96,16 @@ def load_voice_gateway_skill_instructions() -> str:
     for skill in load_one_domain_skills():
         if skill.name == "app-navigation-and-voice-gateway":
             return _sanitize_punctuation(skill.instructions).strip()
+    return ""
+
+
+@lru_cache(maxsize=1)
+def load_goal_planning_playbook() -> str:
+    """The typed Chat planning guide, for the load_tools path that skips the skill."""
+    for skill in load_one_domain_skills():
+        if skill.name == "goals-and-schedules":
+            text = skill.resources.get_reference("planning-in-chat.md")
+            return _sanitize_punctuation(text).strip() if isinstance(text, str) else ""
     return ""
 
 
@@ -164,6 +176,7 @@ __all__ = [
     "SkillRegistry",
     "SkillToolset",
     "is_one_skill_tool",
+    "load_goal_planning_playbook",
     "load_one_domain_skills",
     "load_voice_gateway_skill_instructions",
 ]

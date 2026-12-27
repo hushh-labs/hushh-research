@@ -636,6 +636,51 @@ async def test_recovered_expired_checkout_never_advertises_stale_url(answer_engi
     )
 
 
+@pytest.mark.parametrize(
+    ("status", "refund", "after_clear", "hidden"),
+    [
+        ("cancelled", "queued", False, False),
+        ("expired", "manual_review", False, False),
+        ("cancelled", "succeeded", False, True),
+        ("cancelled", "succeeded", True, False),
+        ("declined", "reconciliation", False, False),
+        ("answered", None, False, False),
+        ("declined", "no order", False, True),
+    ],
+)
+async def test_clear_history_keeps_an_answer_until_its_refund_settles(
+    answer_engine, status, refund, after_clear, hidden
+):
+    from hushh_mcp.services.consent_history_clear import drop_cleared_entries
+    from hushh_mcp.services.pkm_answer_center_contributor import PkmAnswerCenterContributor
+
+    service, request, digest = await _approved(answer_engine)
+    if refund != "no order":
+        _mark_paid(answer_engine, request, digest)
+
+    def run(sql):
+        with answer_engine.begin() as c:
+            return c.execute(text(sql), {"r": request, "value": refund, "status": status})
+
+    run("""UPDATE pkm_answer_requests SET status=:status,updated_at=clock_timestamp(),
+        answered_at=CASE WHEN :status='answered' THEN clock_timestamp() END WHERE request_id=:r""")
+    settle = """INSERT INTO pkm_answer_payment_refunds(request_id,reason,status,first_dispatch_at)
+        VALUES (:r,'requester_cancelled',:value,clock_timestamp())"""
+    if refund == "reconciliation":
+        run("""UPDATE pkm_answer_payment_orders SET reconciliation_required=TRUE,
+            reconciliation_reason='request_closed',reconciliation_at=clock_timestamp()
+            WHERE request_id=:r""")
+    elif refund not in {None, "no order"} and not after_clear:
+        run(settle)
+    cleared_at = run("SELECT clock_timestamp()").scalar_one()
+    if after_clear:
+        run(settle)
+    for user in (OWNER, REQUESTER):
+        history = (await PkmAnswerCenterContributor(requests=service).collect(user))["history"]
+        assert len(history) == 1
+        assert drop_cleared_entries(history, cleared_at) == ([] if hidden else history)
+
+
 async def test_answer_center_role_status_isolation_and_single_row_per_request(answer_engine):
     from hushh_mcp.services.pkm_answer_center_contributor import PkmAnswerCenterContributor
 

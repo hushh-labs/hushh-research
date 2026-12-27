@@ -66,6 +66,32 @@ describe("a draft where the owner takes over", () => {
   });
 });
 
+describe("the reply window", () => {
+  it("opens with the email's own recipient and subject, and no words", async () => {
+    const box = fresh();
+    pod.mockResolvedValueOnce(Response.json({ to: "desk@example.test", from: box.address, subject: "Re: Venue", body: "", cc: [], reply_all_cc: ["lee@example.test"] }));
+    await expect(MailFollowupsService.blankReply(box, sid("w"), signal())).resolves.toEqual({ to: "desk@example.test", subject: "Re: Venue", replyAllCc: ["lee@example.test"] });
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).toMatchObject({ source: sid("w"), blank: true });
+  });
+
+  it("never asks an older pod for a draft in place of the empty window", async () => {
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "INVALID_MAIL_REQUEST" } }, { status: 422 }));
+    await expect(MailFollowupsService.blankReply(fresh(), sid("w"), signal())).rejects.toThrow();
+    expect(pod).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on why an email cannot be answered", async () => {
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "REPLY_TARGET_IS_OWNER" } }, { status: 422 }));
+    await expect(MailFollowupsService.blankReply(fresh(), sid("w"), signal())).rejects.toThrow("This email is from you. Write a new email instead.");
+  });
+
+  it("asks for a draft that stays with the person being answered", async () => {
+    pod.mockResolvedValueOnce(written());
+    await MailFollowupsService.draft(fresh(), sid("w"), "Reply", signal(), { direct: true, fresh: true });
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).toMatchObject({ direct: true, fresh: true });
+  });
+});
+
 describe("a draft for the person who must act", () => {
   it("is marked as a message to that person, with the address the pod found, and is not a reply", async () => {
     const box = fresh();
@@ -84,10 +110,11 @@ describe("a draft for the person who must act", () => {
       to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", cc: [], reply_all_cc: [],
       delegate: { name: "Raj", found: false }, missing: ["I could not find Raj's email address in this conversation or your mailbox."],
     }));
-    let notes: { missing: string[] } | undefined;
+    let notes: { missing: string[]; missingPeople?: object[] } | undefined;
     const draft = await MailFollowupsService.draft(box, sid("d2"), "Reply", signal(), { onNotes: (n) => { notes = n; } });
     expect(draft).toMatchObject({ to: "", delegate: true });
     expect(notes?.missing[0]).toMatch(/could not find Raj's email address/);
+    expect(notes?.missingPeople).toEqual([{ field: "to", name: "Raj", question: notes?.missing[0] }]);
   });
 
   it("asks the pod for a new one only when the owner chose to write a new draft", async () => {

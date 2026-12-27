@@ -436,3 +436,63 @@ def test_idle_closed_reason_uses_plain_recovery_copy():
     reason = plain_reason(snap)
     assert reason == "This session timed out. Continue where you left off."
     assert "idle for too long" not in reason.lower()
+
+
+async def test_what_the_owner_typed_keeps_the_result_on_their_card(monkeypatch):
+    """After a manual sign-in the pages may be private, so One gets no page text."""
+    from hushh_mcp.services.pod_browser.contracts import BrowserAction
+
+    f = _conversation_fixture(monkeypatch, summary="Your balance is $1,204.11")
+    snapshot = await approved_task(f)
+    task_id = snapshot.binding.task_id
+    task = f.runtime._tasks[task_id]
+    taken = await f.runtime.control(f.owner, task_id, "takeover", snapshot.control_epoch)
+    await f.runtime.submit_input(
+        f.owner,
+        task_id,
+        BrowserAction(
+            operation="type",
+            sequence=taken.next_sequence,
+            control_epoch=taken.control_epoch,
+            x=1,
+            y=1,
+            text="synthetic",
+        ),
+    )
+    back = await f.runtime.read(f.owner, task_id)
+    await f.runtime.control(f.owner, task_id, "resume", back.control_epoch)
+    f.model.release.set()
+    await asyncio.wait_for(task.worker, 2)
+    [item] = await f.runtime.await_findings(f.owner, budget_seconds=0)
+    assert item.findings is None and item.findings_withheld is True and item.sources == ()
+    # The owner still reads the result on their own card.
+    assert (await f.runtime.read(f.owner, task_id)).summary == "Your balance is $1,204.11"
+    await f.runtime.drain()
+
+
+async def test_scrolling_and_clicking_do_not_hide_a_public_result(monkeypatch):
+    from hushh_mcp.services.pod_browser.contracts import BrowserAction
+
+    f = _conversation_fixture(monkeypatch)
+    snapshot = await approved_task(f)
+    task_id = snapshot.binding.task_id
+    task = f.runtime._tasks[task_id]
+    taken = await f.runtime.control(f.owner, task_id, "takeover", snapshot.control_epoch)
+    await f.runtime.submit_input(
+        f.owner,
+        task_id,
+        BrowserAction(
+            operation="scroll",
+            sequence=taken.next_sequence,
+            control_epoch=taken.control_epoch,
+            direction="down",
+            magnitude=100,
+        ),
+    )
+    back = await f.runtime.read(f.owner, task_id)
+    await f.runtime.control(f.owner, task_id, "resume", back.control_epoch)
+    f.model.release.set()
+    await asyncio.wait_for(task.worker, 2)
+    [item] = await f.runtime.await_findings(f.owner, budget_seconds=0)
+    assert item.findings and item.findings_withheld is False
+    await f.runtime.drain()

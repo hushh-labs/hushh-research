@@ -1,6 +1,8 @@
 "use client";
 
+import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismissals";
+import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
@@ -61,6 +63,9 @@ export class UserLocalStateService {
 
   static async clearForUser(userId: string, options: { deleteDurableReceipts?: boolean } = {}): Promise<void> {
     if (!userId) return;
+    // The encrypted chat keeps the record, so the next sign-in still knows.
+    forgetChatCardLedger(userId);
+    forgetSends(userId, { deleted: options.deleteDurableReceipts });
     const messageDraftCleanup = MessagesDraftService.clearForUser(userId);
     void messageDraftCleanup.catch(() => undefined);
 

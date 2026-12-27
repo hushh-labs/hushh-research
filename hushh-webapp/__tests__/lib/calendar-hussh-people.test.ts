@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarEventPeople, calendarHusshPeople, calendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
+import { calendarEventPeople, calendarHusshPeople, calendarHusshPerson, invitationGuestAddress } from "@/lib/calendar/calendar-hussh-people";
 import type { AccountEmailAlias } from "@/lib/services/account-service";
 import type { ConnectionSummaryEntry } from "@/lib/services/connections-service";
 
@@ -101,4 +101,34 @@ describe("Calendar HUSSH identity resolution", () => {
     expect(calendarHusshPerson(calendarEventPeople(known, {}, "owner"), "owner@example.test")?.photoUrl).toBe(husshPhoto);
   });
 
+  it("uses verified Connections for a private agent, whose reads carry no matches", () => {
+    const known = resolve([connection("peer", "peer@example.test", husshPhoto)]);
+    const people = calendarEventPeople(known, undefined, "owner", { privateAgent: true });
+    expect(calendarHusshPerson(people, "peer@example.test")?.photoUrl).toBe(husshPhoto);
+    // A read that does bring matches stays the authority, private or not.
+    expect(calendarHusshPerson(calendarEventPeople(known, {}, "owner", { privateAgent: true }), "peer@example.test")).toBeNull();
+  });
+
+});
+
+describe("finding the address behind a name in the free and busy list", () => {
+  // The shapes the server sends: Google's organizer says `displayName`, every guest `display_name`.
+  const event = {
+    organizer: { email: "jhumma@work.example", displayName: "Jhumma" },
+    attendees: [
+      { email: "jhumma@work.example", display_name: "Jhumma" },
+      { email: "Ankit@work.example", display_name: "Ankit" },
+      { email: "sam.a@work.example", display_name: "Sam" },
+      { email: "sam.b@work.example", display_name: "Sam" },
+    ],
+  };
+  it("matches the organizer and other guests by the name shown", () => {
+    expect(invitationGuestAddress(event, "Jhumma")).toBe("jhumma@work.example");
+    expect(invitationGuestAddress(event, "Ankit")).toBe("ankit@work.example");
+  });
+  it("takes an address shown as the name, and guesses nothing when two people share a name", () => {
+    expect(invitationGuestAddress(event, "priya@work.example")).toBe("priya@work.example");
+    expect(invitationGuestAddress(event, "Sam")).toBeNull();
+    expect(invitationGuestAddress(event, "Nobody")).toBeNull();
+  });
 });

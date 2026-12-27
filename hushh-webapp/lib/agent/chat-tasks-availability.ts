@@ -22,7 +22,7 @@ export function chatTasksAvailable(): boolean {
   if (process.env.NEXT_PUBLIC_APP_ENV !== environment) return false;
 
   if (Capacitor.isNativePlatform()) {
-    if (Capacitor.getPlatform() !== "ios" || flag !== "1") return false;
+    // iOS and Android follow one rule: a UAT or stage build talking to its own backend.
     const backend = resolveRuntimeBackendUrl();
     return environment === "uat"
       ? backend === "https://api.uat.hushh.ai" || backend === "https://consent-protocol-f2gsa4kfsq-uc.a.run.app"

@@ -66,7 +66,13 @@ export interface A2uiInputContext {
    * that turn's results, so they are hidden instead of left as a dead bar.
    */
   followUpsRetired?: boolean;
+  /** Stable host ids for commitment buttons, keyed by intent. */
+  hostControls?: A2uiHostControls;
 }
+
+export type A2uiHostControls = Readonly<
+  Record<string, { testId?: string; voiceControlId?: string; voiceActionId?: string }>
+>;
 
 /**
  * True for surfaces inside a chat message that a newer message has replaced.
@@ -82,8 +88,15 @@ function renderActionButton(
     uniformSize?: "compact" | "standard" | "prominent";
     fullWidth?: boolean;
     pendingIntent?: string | null;
+    hostControls?: A2uiHostControls;
   },
 ) {
+  const hostControl = options?.hostControls?.[action.intent];
+  const hostAttributes = {
+    "data-testid": hostControl?.testId,
+    "data-voice-control-id": hostControl?.voiceControlId,
+    "data-voice-action-id": hostControl?.voiceActionId,
+  };
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
   const isBusy = Boolean(options?.pendingIntent);
   const isThisPending = options?.pendingIntent === action.intent;
@@ -109,6 +122,7 @@ function renderActionButton(
         disabled={isDisabled}
         aria-busy={isThisPending || undefined}
         data-a2ui-intent={action.intent}
+        {...hostAttributes}
         className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
       >
@@ -138,6 +152,7 @@ function renderActionButton(
       disabled={isDisabled}
       aria-busy={isThisPending || undefined}
       data-a2ui-intent={action.intent}
+      {...hostAttributes}
       className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
     >
@@ -437,19 +452,12 @@ export function renderA2uiInputPrimitive(
           data-symmetric-pair={isPair ? "true" : undefined}
           data-pair-layout={isPair ? (bothFitSideBySide ? "inline" : "responsive-stack") : undefined}
           className={cn(
-            "pt-1",
-            bothFitSideBySide
-              ? "grid w-full grid-cols-2 items-center gap-2"
-              : isPair
-                ? "flex w-full flex-col gap-2 sm:grid sm:grid-cols-2"
-                : cn(
-                    "flex flex-wrap items-center gap-2",
-                    node.align === "end"
-                      ? "justify-end"
-                      : node.align === "between"
-                        ? "justify-between"
-                        : "justify-start",
-                  ),
+            "flex w-full flex-wrap items-center gap-2 pt-1",
+            node.align === "start"
+              ? "justify-start"
+              : node.align === "between"
+                ? "justify-between"
+                : "justify-end",
           )}
         >
           {node.actions.map((action, index) =>
@@ -459,8 +467,9 @@ export function renderA2uiInputPrimitive(
               action.id ?? `${action.intent}-${index}`,
               {
                 uniformSize: resolveStockButtonSize(action.density),
-                fullWidth: isPair,
+                fullWidth: false,
                 pendingIntent: ctx.pendingIntent,
+                hostControls: ctx.hostControls,
               },
             ),
           )}
@@ -539,6 +548,7 @@ export function renderA2uiInputPrimitive(
               value={current}
               placeholder={node.placeholder}
               required={node.required}
+              className="border-foreground/[0.1] bg-foreground/[0.035] dark:border-white/[0.12] dark:bg-white/[0.05]"
               onChange={(event) => ctx.setFieldValue(node.fieldName, event.target.value)}
             />
           )}
@@ -616,7 +626,7 @@ export function renderA2uiInputPrimitive(
       return (
         <div
           data-slot="a2ui-switch-row"
-          className="flex items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-3 py-2.5"
+          className="flex items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-foreground/[0.08] bg-foreground/[0.04] px-3 py-2.5 dark:border-white/[0.1] dark:bg-white/[0.05]"
         >
           <div className="min-w-0 space-y-0.5">
             <RowLabel>{label}</RowLabel>
@@ -648,6 +658,7 @@ export function renderA2uiInputPrimitive(
                     id={itemId}
                     checked={isChecked}
                     disabled={opt.disabled}
+                    className="mt-0.5 shrink-0 border-foreground/35 bg-background/70 dark:border-white/35 dark:bg-white/[0.06]"
                     onCheckedChange={(next) => {
                       const updated = next
                         ? [...selected, opt.value]
@@ -655,8 +666,8 @@ export function renderA2uiInputPrimitive(
                       ctx.setFieldValue(node.fieldName, updated);
                     }}
                   />
-                  <div className="min-w-0 space-y-0.5 leading-none">
-                    <Label htmlFor={itemId} className="text-sm font-medium">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label htmlFor={itemId} className="block cursor-pointer text-sm font-medium leading-5 text-foreground">
                       {opt.label}
                     </Label>
                     {opt.description ? <RowDescription>{opt.description}</RowDescription> : null}
@@ -680,15 +691,20 @@ export function renderA2uiInputPrimitive(
           <RadioGroup
             value={current}
             onValueChange={(next) => ctx.setFieldValue(node.fieldName, next)}
-            className="space-y-2"
+            className="space-y-2.5"
           >
             {node.options.map((opt) => {
               const itemId = `${ctx.surfaceId}-${node.id}-${opt.value}`;
               return (
                 <div key={opt.value} className="flex items-start gap-2.5">
-                  <RadioGroupItem id={itemId} value={opt.value} disabled={opt.disabled} />
-                  <div className="min-w-0 space-y-0.5 leading-none">
-                    <Label htmlFor={itemId} className="text-sm font-medium">
+                  <RadioGroupItem
+                    id={itemId}
+                    value={opt.value}
+                    disabled={opt.disabled}
+                    className="mt-0.5 shrink-0 border-foreground/40 bg-background/70 text-[color:var(--app-accent)] data-[state=checked]:border-[color:var(--app-accent)] dark:border-white/40 dark:bg-white/[0.06]"
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <Label htmlFor={itemId} className="block cursor-pointer text-sm font-medium leading-5 text-foreground">
                       {opt.label}
                     </Label>
                     {opt.description ? <RowDescription>{opt.description}</RowDescription> : null}

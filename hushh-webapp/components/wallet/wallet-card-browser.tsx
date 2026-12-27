@@ -4,6 +4,7 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, Plus } from "@/components/icons";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Button } from "@/components/ui/button";
 import { NativeWalletBrowser } from "./native-wallet-browser";
 import { NativeWorkspacePresentationOwner } from "@/lib/capacitor/native-workspace-presence";
@@ -162,8 +163,9 @@ function WebWalletCardBrowser({ cards, selectedNumber, cardholderNames = {}, art
   const dock = <nav aria-label="Wallet card switcher" className={`${styles.dock} sr-only`} data-testid="wallet-card-switcher">
     <Button variant="ghost" size="compact" aria-pressed={mode === "all"} disabled={isBusy} onClick={showAll} className={styles.allButton}>All <span>({collection.length})</span></Button>
     <div className={styles.thumbnails} data-swipe-views-horizontal-scroll>
-      {collection.map((card, cardIndex) => <button key={card.cardId} type="button" disabled={isBusy} aria-label={isAgentWalletCard(card.cardId) ? `Open ${card.nickname}` : `Open ${card.nickname || cardNetworkLabel(card.brand)}, ending ${card.last4}`} aria-pressed={mode === "card" && selected.cardId === card.cardId} onClick={() => choose(card.cardId)} className={styles.thumbnailButton}>
+      {collection.map((card, cardIndex) => <button key={card.cardId} type="button" disabled={isBusy} aria-label={isAgentWalletCard(card.cardId) ? `Open ${card.nickname}` : `Open ${card.nickname || cardNetworkLabel(card.brand)}, ending ${card.last4}`} aria-pressed={mode === "card" && selected.cardId === card.cardId} onClick={() => choose(card.cardId)} className={`${styles.thumbnailButton} relative isolate overflow-hidden`}>
         <span className={styles.thumbnail} data-finish={cardIndex % 3} aria-hidden="true"><span>{cardNetworkLabel(card.brand)}</span><i /><small>{card.last4}</small></span>
+        <MaterialRipple variant="none" effect="glass" disabled={isBusy} disableHover />
       </button>)}
     </div>
     <Button variant="secondary" size="compact" disabled={isBusy || addDisabled} aria-label="Add a card" onClick={onAdd} className={styles.plus}><Plus aria-hidden="true" className="size-5" /></Button>
@@ -184,7 +186,7 @@ function WebWalletCardBrowser({ cards, selectedNumber, cardholderNames = {}, art
         <Button variant="secondary" size="compact" className={`${styles.addAction} ${presentationStyles.quietAction}`} data-testid="one-wallet-add" onClick={onAdd} disabled={isBusy || addDisabled}><Plus aria-hidden="true" className="size-4" />{cards.length ? "Add another card" : "Add a payment card"}</Button>
       </div>
     </> : <div key={selected.cardId} className="motion-step-enter space-y-5" data-testid="wallet-selected-card">
-      <div className={styles.detailNavigation}><Button variant="ghost" size="compact" showRipple={false} onClick={() => unwindBackLayer(ROUTES.ONE_WALLET)} disabled={isBusy}><ArrowLeft aria-hidden="true" className="size-4" />Back</Button><span>{index + 1} / {collection.length}</span><Button variant="ghost" size="compact" showRipple={false} disabled={isBusy || index === collection.length - 1} aria-label="Next card" onClick={() => { const next = collection[index + 1]; if (next) choose(next.cardId); }}><ArrowRight aria-hidden="true" className="size-4" /></Button></div>
+      <div className={styles.detailNavigation}><Button variant="ghost" size="compact" onClick={() => unwindBackLayer(ROUTES.ONE_WALLET)} disabled={isBusy}><ArrowLeft aria-hidden="true" className="size-4" />Back</Button><span>{index + 1} / {collection.length}</span><Button variant="ghost" size="compact" disabled={isBusy || index === collection.length - 1} aria-label="Next card" onClick={() => { const next = collection[index + 1]; if (next) choose(next.cardId); }}><ArrowRight aria-hidden="true" className="size-4" /></Button></div>
       <div data-swipe-views-horizontal-scroll onTouchStart={(event) => { const point = event.touches[0]; gesture.current = event.touches.length === 1 && point ? { x: point.clientX, y: point.clientY } : null; }} onTouchEnd={finishSwipe} onTouchCancel={() => { gesture.current = null; }} className={styles.selectedFace}>
         {isAgentWalletCard(selected.cardId) ? <WalletDemoCardFace summary={selected} profile={demoProfile} /> : <WalletCardFace summary={selected} revealed={active && selected.cardId === selectedCardId && selectedNumber ? { pan: selectedNumber, cardholderName: cardholderNames[selected.cardId] ?? "" } : null} artwork={artworks[selected.cardId]} artworkPending={pendingArtworkIds?.has(selected.cardId)} cardholderName={cardholderNames[selected.cardId]} collection />}
       </div>

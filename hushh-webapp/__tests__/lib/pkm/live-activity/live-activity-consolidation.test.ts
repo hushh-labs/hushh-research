@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   prepare: vi.fn(),
   stage: vi.fn(),
   load: vi.fn(),
+  asks: false,
 }));
 
 vi.mock("@/lib/pkm/live-activity/live-activity-journal", () => ({
@@ -34,6 +35,7 @@ vi.mock("@/lib/pkm/markdown-memory", async (importOriginal) => ({
   markdownMemoryFactText: (await importOriginal<typeof import("@/lib/pkm/markdown-memory")>()).markdownMemoryFactText,
   findMarkdownMemoryBullet: (await importOriginal<typeof import("@/lib/pkm/markdown-memory")>()).findMarkdownMemoryBullet,
   MAX_MARKDOWN_MEMORY_CHARS: 18_000,
+  asksBeforeSavingMemory: () => m.asks,
   peekMarkdownMemory: () => ({ markdown: m.markdown }),
   loadMarkdownMemory: (...args: unknown[]) => m.load(...args),
   soulMemoryCandidates: (markdown: string) => markdown.split("\n").filter(line => line.startsWith("- ")).map((line, index) => ({
@@ -101,6 +103,7 @@ describe("consolidateLiveActivity", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     publishValidatedAuthSessionOwner("owner-a");
+    m.asks = false;
     m.statements = ["On 29 Oct 2026 I used Location (5 times) in One."];
     m.markdown = "# memory.md\n\n- Lives in Pune\n";
     m.batch = { userId: "owner-a", events: [activity("s", 1, NOW)], through: { s: 1 }, attempt: 0, attemptKey: "s:1" };
@@ -140,6 +143,25 @@ describe("consolidateLiveActivity", () => {
       },
     });
     expect(m.settle).toHaveBeenCalledWith(expect.objectContaining({ batch: m.batch, outcome: "consolidated" }));
+  });
+
+  it("leaves activity waiting while the owner wants to be asked before saving", async () => {
+    m.asks = true;
+
+    await expect(run()).resolves.toEqual({ outcome: "skipped", saved: 0, more: false });
+
+    for (const call of [m.load, m.prepare, m.stage, m.settle]) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("honors the setting when another device turned it on", async () => {
+    m.load.mockImplementation(async () => {
+      m.asks = true;
+      return { markdown: m.markdown };
+    });
+
+    await expect(run()).resolves.toEqual({ outcome: "skipped", saved: 0, more: false });
+
+    for (const call of [m.prepare, m.stage, m.settle]) expect(call).not.toHaveBeenCalled();
   });
 
   it.each([

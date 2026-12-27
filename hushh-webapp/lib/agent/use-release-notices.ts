@@ -16,6 +16,8 @@ export function useReleaseNoticeController(ownerId: string | null) {
   const epoch = useMemo(() => ({ ownerId }), [ownerId]);
   const lifecycle = useRef({ active: false, epoch });
   const pending = useRef<PendingNotice | null>(null);
+  // One announcement per person per visit. Another waits, unread, for the next.
+  const announced = useRef(new Set<string>());
   useEffect(() => {
     const lifetime = { active: true, epoch };
     lifecycle.current = lifetime;
@@ -28,14 +30,15 @@ export function useReleaseNoticeController(ownerId: string | null) {
     // A distinct cosmetic lock never blocks pod admission; sibling tabs check
     // acknowledgement inside the lock. It is held until the dialog closes.
     await withOwnerPodSessionLock(`release-notice:${expectedOwner}`, async () => {
-      if (!current() || await OnboardingLocalService.hasSeenRelease(expectedOwner, notice.id)) return;
-      if (!current()) return;
+      if (!current() || announced.current.has(expectedOwner)) return;
+      if (await OnboardingLocalService.hasSeenRelease(expectedOwner, notice.id) || !current()) return;
       let acknowledgement = Promise.resolve();
       await new Promise<void>((resolve) => {
         pending.current = {
           close: resolve,
           presented: () => {
             if (current()) {
+              announced.current.add(expectedOwner);
               acknowledgement = OnboardingLocalService.markReleaseSeen(expectedOwner, notice.id);
             }
           },

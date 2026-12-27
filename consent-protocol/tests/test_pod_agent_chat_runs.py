@@ -50,6 +50,7 @@ def registry(monkeypatch):
 def _client(owner_id: str = "owner-a", log: FakeLog | None = None) -> TestClient:
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id="hushh-a",
         log=log or FakeLog(),
         require_access=AsyncMock(),
@@ -249,6 +250,7 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
         assert caps["singleMemoryVersion"] == 1
         assert caps["chatMessageMaxChars"] == 64_000
         assert caps["pendingEmailDraftVersion"] == 1
+        assert caps["severalEmailDraftsVersion"] == 1
         assert caps["nativeA2uiVersion"] == 1
         assert caps["nativeA2uiCatalogId"] == "hussh.ai:morphy-one/v1"
         assert caps["nativeFinanceVisualVersion"] == 2
@@ -401,7 +403,7 @@ def _turn(**forwarded):
 
 def _owner():
     authority = SimpleNamespace(environment="uat", local_token=lambda claims: "local-token")
-    return SimpleNamespace(owner="owner-a", authority=authority, claims={})
+    return SimpleNamespace(owner="owner-a", authority=authority, claims={}, subject_id="tdv_a")
 
 
 async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
@@ -1039,11 +1041,33 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     sessions.list_sessions.return_value.sessions.append(duplicate)
     result = await pod_agent_chat.conversations("owner", limit=4, owner=owner)
     assert {item["id"]: item["is_main_chat"] for item in result["conversations"]} == {
-        "duplicate": None,
-        "main": None,
+        "duplicate": True,
+        "main": False,
         "legacy": None,
         "other": False,
     }
+    assert result["total_count"] == 4
+    assert result["focused_count"] == 3
+    # Equal update timestamps still select one deterministic canonical Main by session id.
+    tied = row("tied-z", 4, {"hussh:is_main_chat": True})
+    sessions.list_sessions.return_value.sessions.append(tied)
+    tied_result = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    assert {item["id"]: item["is_main_chat"] for item in tied_result["conversations"]} == {
+        "tied-z": True,
+        "duplicate": False,
+        "main": False,
+        "legacy": None,
+        "other": False,
+    }
+    # Even when limit=2 and newer secondary chats fill the window, the canonical Main stays pinned.
+    newest_secondary = row("newest", 10, {"hussh:is_main_chat": False})
+    newer_secondary = row("newer", 9, {"hussh:is_main_chat": False})
+    sessions.list_sessions.return_value.sessions.extend([newest_secondary, newer_secondary])
+    capped_multi_main = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
+    assert [(item["id"], item["is_main_chat"]) for item in capped_multi_main["conversations"]] == [
+        ("newest", False),
+        ("tied-z", True),
+    ]
     for target in (main, legacy):
         sessions.get_session.return_value = target
         with pytest.raises(HTTPException) as refused:
@@ -1224,6 +1248,8 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     first = frames(previous)
     assert await anext(first) == b"partial"
     await first.aclose()  # The browser can detach before the Pod releases its writer.
+    receipt = AsyncMock()
+    monkeypatch.setattr(pod_agent_chat, "keep_receipt", receipt)
     stranger = await pod_agent_chat.stop_agent_turn(thread, SimpleNamespace(owner="other"))
     assert not stranger["stopped"]
     assert not cancelled.is_set()
@@ -1239,6 +1265,8 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
             clock.setattr(transport, "time", SimpleNamespace(monotonic=lambda: expired))
             repeat_res = await pod_agent_chat.stop_agent_turn(thread, owner)
             assert repeat_res["stopped"] and repeat_res["reason"] == "settling"
+            # A stranger's press and a repeat leave the owner no second receipt.
+            receipt.assert_awaited_once()
             assert await asyncio.wait_for(send(), 1) == [b"busy"]
         disconnected = asyncio.create_task(send())
         await asyncio.sleep(0)
@@ -1527,3 +1555,69 @@ async def test_sigterm_ends_an_open_native_turn_as_a_retryable_restart(monkeypat
     assert [frame async for frame in turn("next-thread")] == [
         b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
     ]
+
+
+def test_standing_approval_endpoint_is_private_scoped_and_conditional(monkeypatch):
+    from api.routes.one import pod_session
+
+    log = FakeLog()
+    owner = SimpleNamespace(
+        owner="owner-a",
+        hushh_id="pod",
+        authorization="session",
+        log=log,
+        require_access=AsyncMock(),
+    )
+    client = _client()
+    client.app.dependency_overrides[owner_context] = lambda: owner
+    endpoint = "/api/one/pod/agent-chat/approvals"
+    assert client.get(endpoint).json() == {"revision": 0, "allowed": []}
+    update = {"revision": 0, "category": "connect_requests", "enabled": True}
+    assert client.put(endpoint, json={**update, "category": "unknown"}).status_code == 422
+    assert client.put(endpoint, json={**update, "owner": "other"}).status_code == 422
+    assert not log.records
+
+    def verify(token, *, role, scope):
+        assert token == "session" and role == "app" and scope == "pod.config"
+        return None
+
+    monkeypatch.setattr(pod_session, "verified_session", verify)
+    response = client.put(endpoint, json=update)
+    assert response.status_code == 200
+    assert client.get(endpoint).headers["cache-control"] == "no-store"
+    assert client.get(endpoint).json() == {"revision": 1, "allowed": ["connect_requests"]}
+    assert client.put(endpoint, json={**update, "enabled": False}).status_code == 409
+    assert len(log.records) == 1
+
+
+def test_address_review_uses_keyed_session_and_excludes_deleted_turns(monkeypatch):
+    from hushh_mcp.one_adk import address_review as review
+    from hushh_mcp.one_adk import person_history, person_lookup
+
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    state = {"hussh:conversation_id": "chat", "temp:one_execution_surface": "typed_chat"}
+    tool = SimpleNamespace(state=state, invocation_id="live")
+    row = {"name": "Lani", "email": "lani@studio.example", "source": "past_meeting"}
+    person = person_lookup.PersonLookup(name="Lani", status="address_from_history", history=(row,))
+    monkeypatch.setattr(review, "grant", AsyncMock(return_value=("synthetic",)))
+    monkeypatch.setattr(person_history, "_meetings", AsyncMock(return_value={"Lani": [row]}))
+    import asyncio
+
+    assert asyncio.run(review.offer(tool, owner.owner, [person]))
+    session = SimpleNamespace(state=state, events=[SimpleNamespace(invocation_id="live")])
+    owner.sessions = SimpleNamespace(get_session=AsyncMock(return_value=session))
+    monkeypatch.setattr(
+        pod_agent_chat, "_without_deleted_messages", AsyncMock(return_value=(session, [], []))
+    )
+    client = _client()
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+    endpoint = "/api/one/pod/agent-chat/conversations/chat/review-address"
+    body = {"handle": state[review.DIRECTIVE]["payload"]["slots"]["choices"][0]["id"]}
+    response = client.post(endpoint, json=body)
+    assert response.json() == {"address": row["email"]}
+    assert "no-store" in response.headers["cache-control"]
+    owner.require_access.assert_awaited()
+    session.events.clear()
+    assert client.post(endpoint, json=body).status_code == 410
+    assert client.post(endpoint, json={**body, "purpose": "send"}).status_code == 422

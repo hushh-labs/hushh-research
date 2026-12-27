@@ -58,7 +58,8 @@ it("keeps a flexible meeting separate from the document ask until a time is revi
   fireEvent.click(dialog.getByRole("button", { name: "Schedule" }));
   expect(review).not.toHaveBeenCalled();
   fireEvent.change(dialog.getByLabelText("Date"), { target: { value: "2099-10-14" } });
-  fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "15:30" } });
+  fireEvent.change(dialog.getByLabelText("Start"), { target: { value: "15:30" } });
+  expect(dialog.getByLabelText("End")).toHaveValue("16:00");
   fireEvent.click(dialog.getByRole("button", { name: "Schedule" }));
   expect(review).toHaveBeenCalledWith(request, "2099-10-14T15:30:00.000Z", "2099-10-14T16:00:00.000Z", "UTC");
 });

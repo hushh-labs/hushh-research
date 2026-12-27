@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { TrendingDown, TrendingUp } from "@/components/icons";
 import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
 import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { classifyConcentration } from "@/lib/finance/portfolio-performance";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { cn } from "@/lib/utils";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -113,20 +114,15 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
       ? (sortedPositions.slice(0, 5).reduce((sum, p) => sum + p.marketValue, 0) / totalValue) * 100
       : null;
 
+  const concentrationInfo = classifyConcentration(largestWeight);
   const concentrationLabel =
-    largestWeight === null
-      ? "Unavailable"
-      : largestWeight >= 25
-        ? "High concentration"
-        : largestWeight >= 15
-          ? "Moderate focus"
-          : "Well spread";
+    concentrationInfo.tier === "unknown" ? "Unavailable" : concentrationInfo.badgeLabel;
   const concentrationTone =
-    largestWeight === null
+    concentrationInfo.tier === "unknown"
       ? "text-muted-foreground"
-      : largestWeight >= 25
+      : concentrationInfo.tier === "high"
         ? "text-rose-600 dark:text-rose-400"
-        : largestWeight >= 15
+        : concentrationInfo.tier === "moderate"
           ? "text-amber-600 dark:text-amber-400"
           : "text-emerald-600 dark:text-emerald-400";
 
@@ -226,12 +222,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
 
   const largest = topPositions[0]!;
   const listedWeightSum = topPositions.reduce((sum, row) => sum + row.weightPct, 0);
-  const spreadAssessment =
-    largest.weightPct >= 25
-      ? "heavily concentrated in one holding"
-      : largest.weightPct >= 12
-        ? "moderately concentrated"
-        : "well spread out, not concentrated";
+  const spreadAssessment = classifyConcentration(largest.weightPct).spreadDescription;
   const showScaleBars = largest.weightPct >= 12;
 
   return (

@@ -8,7 +8,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 /**
  * The Calendar tab strip lives in the fixed top bar and the Schedule cards live in the page.
  * Both take their measure from a width token, so they only line up while the two agree.
- * "profile" gave the top bar the 54rem reading measure (864px) against the page's 55rem agent
+ * "profile" gave the top bar the reading measure, then 54rem (864px), against the page's 55rem agent
  * measure (880px): the strip and header sat 16px narrower than the hero card.
  */
 describe("Calendar top bar measure", () => {

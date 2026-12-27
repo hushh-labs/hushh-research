@@ -417,7 +417,7 @@ steps:
         fi
 
         stage_backend_env=""
-        if [[ "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then
+        if [[ "${_TRAFFIC_POSTURE}" == stage_dark && "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then
           backend_run_url="$(gcloud run services describe "consent-protocol" \
             --project="$PROJECT_ID" --region="${_REGION}" \
             --format='value(status.url)' 2>/dev/null || true)"
@@ -428,7 +428,7 @@ steps:
 
         if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then
           [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1
-          frontend_min_flags=("--min-instances=0")
+          frontend_min_flags=("--min-instances=1")
         elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then
           frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"
           frontend_min_flags=(

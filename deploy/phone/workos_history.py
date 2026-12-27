@@ -94,6 +94,60 @@ def service_completion_nonce_filter(project, service, start, until, nonces):
     )
 
 
+def unnamed_request_generation(event):
+    """Return the generation a nameless v1 ReplaceService request produces, or None.
+
+    A manual ``gcloud run services update`` clears the template name and sends no
+    Knative nonce. The request still carries the generation it replaces, and
+    Cloud Run records the result as the next one.
+    """
+    payload = (event.get("protoPayload") if isinstance(event, dict) else None) or {}
+    if payload.get("methodName") != "google.cloud.run.v1.Services.ReplaceService":
+        return None
+    svc = (payload.get("request") or {}).get("service")
+    template = (
+        (svc.get("spec") or {}).get("template") if isinstance(svc, dict) else None
+    )
+    if not isinstance(template, dict):
+        return None
+    metadata = template.get("metadata") or {}
+    if metadata.get("name") or (metadata.get("labels") or {}).get(
+        "client.knative.dev/nonce"
+    ):
+        return None
+    generation = (svc.get("metadata") or {}).get("generation")
+    if type(generation) is not int or generation < 1:
+        return None
+    return generation + 1
+
+
+def unnamed_request_generations(events):
+    if not isinstance(events, list):
+        return []
+    return sorted({unnamed_request_generation(event) for event in events} - {None})
+
+
+def service_completion_generation_filter(project, service, start, until, generations):
+    if not generations or any(
+        type(generation) is not int or generation < 1 for generation in generations
+    ):
+        raise ValueError("workos_service_completion_unqualified")
+    clause = " OR ".join(
+        f"protoPayload.response.metadata.generation={generation}"
+        for generation in generations
+    )
+    return (
+        f'logName="projects/{project}/logs/cloudaudit.googleapis.com%2Fsystem_event" '
+        'protoPayload.serviceName="run.googleapis.com" '
+        f'resource.labels.service_name="{service}" '
+        '(protoPayload.methodName="/Services.ReplaceService" '
+        'OR protoPayload.methodName="/Services.CreateService" '
+        'OR protoPayload.methodName="/Services.UpdateService") '
+        f'protoPayload.response.kind="Service" ({clause}) '
+        f'timestamp>="{start}" timestamp<="{until}"'
+    )
+
+
 def retired_capable_revisions(
     events, inventory, *, service, check, excluded=frozenset()
 ):

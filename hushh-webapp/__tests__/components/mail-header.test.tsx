@@ -1,23 +1,26 @@
 /**
- * The mailbox menu: every mailbox with what needs the owner, the chosen one checked, and Add account
- * only while another mailbox still fits. A lapsed mailbox is never selected: choosing it signs it in again.
- * Disconnect and Reconnect are not in the menu: with several mailboxes a row could not say which one it affects.
+ * The mailbox menu: a switch for every mailbox with what needs the owner, and Add account only while another
+ * mailbox still fits. A lapsed mailbox has no switch: choosing it signs it in again. Disconnect and Reconnect are
+ * not in the menu.
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MailHeader, type MailHeaderAccount } from "@/components/gmail/mail-header";
+import { TopBarRouteAccessoryHost } from "@/components/app-ui/top-bar-route-accessory";
+import { MailAddress, MailboxProvider, MailboxSwitch, type MailHeaderAccount, type MailHeaderProps } from "@/components/gmail/mail-header";
 
 const box = (id: string, over: Partial<MailHeaderAccount> = {}): MailHeaderAccount => ({ id, email: `${id}@example.test`, ...over });
 
-function open(accounts: MailHeaderAccount[], extra: Partial<Parameters<typeof MailHeader>[0]> = {}) {
-  const handlers = { onChoose: vi.fn(), onAddAccount: vi.fn(), onReconnectAccount: vi.fn() };
-  render(<MailHeader email="a@example.test" attentionCount={4} accounts={accounts} selectedId="a" counts={{ a: 4, b: 2 }} {...handlers} {...extra} />);
-  fireEvent.keyDown(screen.getByTestId("mail-account-chip"), { key: "Enter" });
+function open(accounts: MailHeaderAccount[], extra: Partial<MailHeaderProps> = {}) {
+  const handlers = { onShow: vi.fn(), onAddAccount: vi.fn(), onReconnectAccount: vi.fn() };
+  render(<MailboxProvider value={{ accounts, shown: ["a"], counts: { a: 4, b: 2 }, ...handlers, ...extra }}><MailboxSwitch /></MailboxProvider>);
+  press();
   return handlers;
 }
 afterEach(cleanup);
+const press = () => fireEvent.keyDown(screen.getByTestId("mail-account-chip"), { key: "Enter" });
 
 describe("the mailbox menu", () => {
   it("offers Add account only below three mailboxes, counts a lapsed one toward the three, and has no Disconnect or Reconnect", async () => {
@@ -30,28 +33,100 @@ describe("the mailbox menu", () => {
     expect(screen.queryByTestId("mail-add-account")).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /Disconnect|Reconnect/ })).toBeNull();
     expect(screen.queryByText(/Reconnect/)).toBeNull();
+    expect(screen.getByTestId("mail-account-lapsed")).toHaveTextContent("c@example.testNeeds sign-in");
     fireEvent.click(screen.getByTestId("mail-account-lapsed"));
     expect(three.onReconnectAccount).toHaveBeenCalledWith("c");
-    expect(three.onChoose).not.toHaveBeenCalled();
+    expect(three.onShow).not.toHaveBeenCalled();
   });
 
-  it("leads with All Mail when several mailboxes can be read, shows the total, and chooses it as all", async () => {
-    const menu = open([box("a"), box("b")], { email: "All Mail", selectedId: "all", allMail: { count: 6 } });
-    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("All Mail");
-    const all = await screen.findByTestId("mail-account-all");
-    expect(all).toHaveTextContent("All Mail");
-    expect(all).toHaveTextContent("6");
-    // It is the first thing in the list, ahead of every mailbox, and is the one marked selected.
-    const rows = await screen.findAllByRole("menuitemradio");
-    expect(rows[0]).toBe(all);
-    expect(all.querySelector('[aria-label="Selected"]')).not.toBeNull();
-    fireEvent.click(rows[1]!);
-    expect(menu.onChoose).toHaveBeenCalledWith("a");
+  const rows = () => screen.getAllByRole("menuitemcheckbox");
+  const on = () => rows().map((row) => row.getAttribute("aria-checked") === "true");
+  const close = () => fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+  it("tells Mail at each switch, stays open, and never switches the last one off", async () => {
+    const onShow = vi.fn();
+    function Live() {
+      const [shown, setShown] = useState<readonly string[]>(["a", "b", "c"]);
+      return (
+        <MailboxProvider value={{ accounts: [box("a"), box("b"), box("c")], shown, counts: { a: 1, b: 2 }, onShow: (ids) => { onShow(ids); setShown(ids); } }}>
+          <MailboxSwitch />
+        </MailboxProvider>
+      );
+    }
+    render(<Live />);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("All mailboxes");
+    press();
+    expect(rows().map((row) => row.textContent)).toEqual(["a@example.test1 needs you", "b@example.test2 need you", "c@example.test"]);
+    const menu = screen.getByRole("menu", { name: "Mailboxes" });
+    fireEvent.click(rows()[1]!);
+    expect(onShow).toHaveBeenLastCalledWith(["a", "c"]);
+    fireEvent.click(rows()[0]!);
+    expect(onShow).toHaveBeenLastCalledWith(["c"]);
+    expect(screen.getByRole("menu")).toBe(menu);
+    expect(on()).toEqual([false, false, true]);
+    expect(rows()[2]).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(rows()[2]!);
+    expect(onShow).toHaveBeenCalledTimes(2);
+    close();
+    expect(screen.queryByRole("menu")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("mail-account-chip")).toHaveFocus());
   });
 
-  it("has no All Mail row for a single mailbox", async () => {
-    open([box("a")]);
-    await screen.findAllByTestId("mail-account-option");
-    expect(screen.queryByTestId("mail-account-all")).toBeNull();
+  it("shortens a long address before the @ and says all of it", () => {
+    render(<MailAddress email="maximiliana.featherstonehaugh@northfold.example.com" />);
+    expect(screen.getByText("@northfold.example.com")).toBeInTheDocument();
+    expect(screen.getByTitle("maximiliana.featherstonehaugh@northfold.example.com")).toBeInTheDocument();
+  });
+
+  it("names one mailbox by its address, and some of them by how many", () => {
+    open([box("a"), box("b"), box("c")], { shown: ["b"] });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("b@example.test");
+    cleanup();
+    open([box("a"), box("b"), box("c")], { shown: ["a", "c"] });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("2 mailboxes");
+  });
+
+  it("opens Manage mailboxes once the menu has given its focus back", async () => {
+    const onManage = vi.fn(() => expect(screen.getByTestId("mail-account-chip")).toHaveFocus());
+    open([box("a")], { onManage });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage mailboxes" }));
+    await waitFor(() => expect(onManage).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("does not say All mailboxes while one of them cannot be read, and names the one that was chosen", () => {
+    const accounts = [box("a"), box("b"), box("c", { needsReconnect: true })];
+    render(<MailboxProvider value={{ accounts, shown: ["a", "b"], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("2 mailboxes");
+    cleanup();
+    render(<MailboxProvider value={{ accounts, shown: [], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("c@example.test");
+  });
+
+  it("names a single mailbox in full, offers another one, and never switches it off", async () => {
+    const one = open([box("a")]);
+    expect(screen.getByRole("menuitemcheckbox")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("menuitemcheckbox"));
+    expect(one.onShow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("mail-add-account"));
+    expect(one.onAddAccount).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mailbox a@example.test. Change" })).toBeVisible());
+  });
+
+  it("names a single mailbox that needs sign-in, and signs it in when chosen", () => {
+    const one = open([box("a", { needsReconnect: true })], { shown: [] });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("a@example.test");
+    fireEvent.click(screen.getByTestId("mail-account-lapsed"));
+    expect(one.onReconnectAccount).toHaveBeenCalledWith("a");
+  });
+
+  it("shows nothing before there is a mailbox", () => {
+    render(<MailboxProvider value={{ accounts: [], shown: [], onAddAccount: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("sits in the top bar beside the profile picture", () => {
+    render(<><div data-testid="bar"><TopBarRouteAccessoryHost /></div><MailboxProvider value={{ accounts: [box("a")], shown: ["a"] }}><MailboxSwitch /></MailboxProvider></>);
+    expect(screen.getByTestId("bar")).toContainElement(screen.getByTestId("mail-account-chip"));
   });
 });

@@ -6,28 +6,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
-import type { ColorVariant, ComponentEffect } from "@hushh/morphy/ui/types"
-
-// Map the shadcn Button variant used by AlertDialog actions onto the closest
-// Morphy ripple palette so the Material 3 press feedback matches the surface.
-function rippleVariantForButtonVariant(
-  variant: React.ComponentProps<typeof Button>["variant"],
-): { variant: ColorVariant; effect: ComponentEffect } {
-  switch (variant) {
-    case "destructive":
-      return { variant: "destructive", effect: "fill" }
-    case "default":
-      return { variant: "gradient", effect: "fill" }
-    case "outline":
-    case "ghost":
-    case "secondary":
-      return { variant: "none", effect: "fade" }
-    default:
-      return { variant: "none", effect: "fade" }
-  }
-}
 
 function AlertDialog({
   ...props
@@ -189,12 +168,12 @@ function AlertDialogAction({
   variant = "default",
   size = "default",
   children,
+  disabled,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
   Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
-  const ripple = rippleVariantForButtonVariant(variant)
   return (
-    <Button variant={variant} size={size} asChild showRipple={false}>
+    <Button variant={variant} size={size} asChild disabled={disabled}>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
         className={cn("relative isolate overflow-hidden", className)}
@@ -203,7 +182,6 @@ function AlertDialogAction({
         <span className="relative z-10 inline-flex items-center justify-center gap-2">
           {children}
         </span>
-        <MaterialRipple variant={ripple.variant} effect={ripple.effect} className="z-0" />
       </AlertDialogPrimitive.Action>
     </Button>
   )
@@ -215,12 +193,12 @@ function AlertDialogCancel({
   size = "default",
   disableHoverRipple = false,
   children,
+  disabled,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> &
   Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "disableHoverRipple">) {
-  const ripple = rippleVariantForButtonVariant(variant)
   return (
-    <Button variant={variant} size={size} asChild showRipple={false}>
+    <Button variant={variant} size={size} asChild disabled={disabled} disableHoverRipple={disableHoverRipple}>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
         className={cn("relative isolate overflow-hidden", className)}
@@ -229,7 +207,6 @@ function AlertDialogCancel({
         <span className="relative z-10 inline-flex items-center justify-center gap-2">
           {children}
         </span>
-        <MaterialRipple variant={ripple.variant} effect={ripple.effect} disableHover={disableHoverRipple} className="z-0" />
       </AlertDialogPrimitive.Cancel>
     </Button>
   )

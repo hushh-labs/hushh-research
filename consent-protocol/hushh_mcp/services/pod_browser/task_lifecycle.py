@@ -148,7 +148,9 @@ class BrowserTaskLifecycle:
             # signed-in page means the result may hold private values, so One
             # is told a result exists but never receives its text.
             task.findings = result.summary
-            task.findings_private = bool(task.private_context or task.request.fields)
+            task.findings_private = bool(
+                task.private_context or task.request.fields or task.owner_typed
+            )
             if (
                 task.phase == "completed"
                 and task.control.downloads

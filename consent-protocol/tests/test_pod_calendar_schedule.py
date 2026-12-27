@@ -293,6 +293,8 @@ def test_range_read_carries_identity_without_provider_ids_or_guest_addresses(own
     assert response.json()["through"] == through
     assert len(event["recurring_event_id"]) == 64 and event["self_response"] == "declined"
     assert event["attendee_count"] == 2
+    # The invitation can still be answered from the day.
+    assert event["can_decline"] is True
     for private in ["series-1", "occurrence-1", "private@example.com", "me@example.com"]:
         assert private not in response.text
 
@@ -388,3 +390,50 @@ def test_pod_schedule_today_requests_hidden_invitations(owner_app):
     assert event_calls and any(
         req.url.params.get("showHiddenInvitations") == "true" for req in event_calls
     )
+
+
+@pytest.mark.parametrize("path", [TODAY, FREE])
+def test_read_only_schedule_requires_both_cached_calendar_scopes(owner_app, monkeypatch, path):
+    from unittest.mock import AsyncMock, Mock
+
+    from hushh_mcp.services import pod_connector_credentials as store
+    from hushh_mcp.services import pod_connector_tokens as tokens
+    from hushh_mcp.services import pod_memory_service
+
+    path = path.replace("/pod/", "/pod/read-only/")
+    body = {"date": DAY, "time_zone": "UTC"}
+    if path.endswith("availability"):
+        body["duration_minutes"] = 30
+    source = tokens.PodGoogleTokenSource(clock=lambda: 100)
+    refresh = AsyncMock(side_effect=AssertionError("must not renew"))
+    monkeypatch.setattr(source, "_refresh", refresh)
+    monkeypatch.setattr(tokens, "_SOURCE", source)
+    held = store.active_connector_account("calendar", "")
+    owner_app.google.on("GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [_event()]})
+    owner_app.google.on(
+        "POST", f"{h.CALENDAR}/freeBusy", {"calendars": {OWNER_CALENDAR: {"busy": []}}}
+    )
+    assert _post(owner_app, path, body).status_code == 503
+    assert not owner_app.google.requests
+    for level in ("read_calendar_list", "read"):
+        scopes = tokens.required_scopes("calendar", level, held.granted_scopes)
+        source._cache["calendar", scopes] = (held.credential_id, held.generation, "warm", 500)
+    response = _post(owner_app, path, body)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert owner_app.google.requests
+    refresh.assert_not_called()
+
+    # The local projection can become unreadable while Google is answering.
+    # Binding rechecks must refuse instead of recovering through key custody.
+    resolve_log = Mock(side_effect=AssertionError("must not resolve custody"))
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", resolve_log)
+
+    def fail_projection(_request):
+        monkeypatch.setattr(store, "_LOAD_FAILED", True)
+        return {"items": []}
+
+    owner_app.google.on("GET", f"{h.CALENDAR}/users/me/calendarList", fail_projection)
+    assert _post(owner_app, path, body).status_code == 503
+    resolve_log.assert_not_called()
+    refresh.assert_not_called()

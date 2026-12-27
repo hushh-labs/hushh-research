@@ -21,11 +21,14 @@ export type ConnectorContinuationProvider =
   | "stripe"
   | "location"
   | "custom"
-  | "browser";
+  | "browser"
+  | "connections";
 
 export type ConnectorContinuationWirePayload = {
   provider: ConnectorContinuationProvider;
   hidden: true;
+  /** Sealed people the owner said No thanks to on a connection card. */
+  declined?: string[];
 };
 
 export type ConnectorContinuationSpec = ConnectorContinuationWirePayload & {
@@ -142,6 +145,18 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       hidden: true,
       prompt:
         "Location access is now allowed. Answer my previous question using my current location.",
+    }),
+  },
+  connections: {
+    provider: "connections",
+    label: "Connections",
+    profileConnectorId: null,
+    supportsInlineDirectiveConnect: false,
+    // Asks for nothing and agrees to nothing: the server reads the person's new state itself.
+    buildContinuation: () => ({
+      provider: "connections",
+      hidden: true,
+      prompt: "What do you still need from me?",
     }),
   },
   browser: {

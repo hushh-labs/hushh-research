@@ -1,6 +1,6 @@
 /*
- * Insights sheets and dialogs. Same three sizes as the page: 16px titles, 14px main lines,
- * 12px for dates, counts and labels. A bottom sheet on a phone, a centred dialog (460px or 720px for libraries) from 768px.
+ * Insights dialogs. Same three sizes as the page: 16px titles, 14px main lines, 12px for dates,
+ * counts and labels. A centred dialog on every screen, up to 460px (720px for lists) wide.
  */
 .frame {
   position: relative;
@@ -31,6 +31,7 @@
 
 .body {
   display: grid;
+  grid-auto-rows: max-content;
   align-content: start;
   gap: 12px;
   min-height: 0;
@@ -68,7 +69,7 @@
   transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .dateChip:active { background: var(--ins-soft); }
-.dateChip:focus-visible, .clear:focus-visible, .addOutcome:focus-visible, .fact:focus-visible, .libraryRow:focus-visible, .emailRow:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
+.dateChip:focus-visible, .clear:focus-visible, .libraryRow:focus-visible, .emailRow:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
 .clear { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--ins-blue); font: inherit; font-size: 12px; line-height: 17px; font-weight: 600; cursor: pointer; border-radius: 8px; }
 .sort { margin-inline-start: auto; font-size: 12px; }
 
@@ -76,7 +77,7 @@
 .group { display: grid; gap: 8px; margin-top: 4px; }
 .groupTitle { color: var(--ins-group); }
 .frame[data-library] .head { position: relative; justify-content: center; padding: 12px 54px 20px; }
-/* The bottom sheet already provides a drag handle. */
+/* The design's handle line, only where there is room for it above the title. */
 @media (min-width: 768px) {
   .frame[data-library] .head { padding-top: 40px; }
   .frame[data-library] .head::before { content: ""; position: absolute; top: 18px; height: 4px; width: 37px; border-radius: 4px; background: var(--ins-line); }
@@ -90,6 +91,10 @@
 .libraryFiles { display: flex; gap: 4px; align-items: center; color: var(--ins-muted); font-size: 12px; }
 .libraryFiles svg { color: var(--ins-blue); }
 .libraryRow > svg { flex: none; color: var(--ins-muted); }
+.libraryItem { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.libraryItem > .libraryRow { flex: 1; min-width: 0; text-decoration: none; }
+.libraryDownload { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 999px; color: var(--ins-blue); }
+.libraryDownload:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
 .libraryRow {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-width: 0;
   padding: 12px 8px; min-height: 88px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer;
@@ -105,9 +110,6 @@
 .empty { margin: 0; padding: 12px 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
 
 /* Follow-ups */
-.followups { display: grid; margin: 0; padding: 0; list-style: none; border-radius: 20px; background: var(--ins-card); overflow: hidden; box-shadow: 0 2px 10px rgb(15 23 42 / .035); }
-.followups > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; }
-.followups > li + li { border-top: 1px solid var(--ins-line); }
 .emailRow {
   display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px;
   background: var(--ins-card); color: var(--ins-blue); font: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: pointer; justify-self: start;
@@ -150,34 +152,38 @@
 .meetingCopy { display: grid; gap: 2px; min-width: 0; }
 .meetingTitle { margin: 0; font-size: 16px; line-height: 22px; font-weight: 700; overflow-wrap: anywhere; }
 .cancelNote { margin: 0; font-size: 12px; line-height: 17px; font-weight: 600; color: var(--ins-rose-ink); }
-.facts { display: grid; border-radius: 16px; background: var(--ins-card); overflow: hidden; box-shadow: 0 2px 10px rgb(15 23 42 / .035); }
-.fact {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 16px; border: 0; background: transparent;
-  color: var(--ins-ink); font: inherit; text-align: left; cursor: pointer;
+.section { display: grid; gap: 8px; min-width: 0; justify-items: stretch; }
+.section > .sectionTitle { margin-top: 0; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A long guest list scrolls on its own, without moving the sheet under it. */
+.guestList {
+  display: grid; gap: 12px; margin: 0; padding: 12px 16px; max-height: min(264px, 40dvh); overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; list-style: none; border-radius: 16px;
+  background: var(--ins-card); box-shadow: 0 2px 10px rgb(15 23 42 / .035); font-size: 12px; line-height: 17px;
 }
-.fact:disabled, .fact[data-static] { cursor: default; }
-.fact + .fact, .guestList + .fact { border-top: 1px solid var(--ins-line); }
-.fact svg { flex: none; color: var(--ins-muted); }
-.factTitle { font-size: 14px; line-height: 20px; font-weight: 600; }
-.chevron { margin-inline-start: auto; transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1); }
-.chevron[data-open] { transform: rotate(180deg); }
-.guestList { display: grid; gap: 6px; margin: 0; padding: 4px 16px 12px 48px; list-style: none; font-size: 12px; line-height: 17px; }
-.guestList small { display: block; color: var(--ins-muted); }
-.files { min-width: 0; }
+/* The reset shrinks <small> to 80%, which made a guest's address unreadable at this size. */
+.guestList small { display: block; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
+/* The initial keeps to the page's three text sizes. */
+.guestList [data-slot="avatar"][data-size] { --calendar-avatar-font: 14px; }
+.guestRow .rowCopy { flex: 1; }
+.guestReply { flex: none; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
+.files { display: grid; gap: 8px; min-width: 0; }
+.fileCards { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.fileCard {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px;
+  background: var(--ins-card); box-shadow: 0 2px 10px rgb(15 23 42 / .035);
+}
+.fileCard .rowCopy { flex: 1 1 160px; }
+.fileIcon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--ins-library-notes); color: var(--ins-notes-icon); }
+.fileIcon[data-kind="recording"] { background: var(--ins-library-recordings); color: var(--ins-recording-icon); }
+.fileActions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.fileLink {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px;
+  background: var(--ins-soft); color: var(--ins-ink); font-size: 12px; line-height: 17px; font-weight: 600; text-decoration: none;
+}
+.fileLink:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
+@media (hover: hover) { .fileLink:hover { background: color-mix(in srgb, var(--ins-ink) 12%, var(--ins-soft)); } }
 
-.note { display: grid; gap: 8px; }
-.noteTitle { color: var(--ins-group); }
-.noteCard { display: grid; gap: 14px; padding: 16px; border-radius: 20px; background: var(--ins-card); box-shadow: 0 2px 10px rgb(15 23 42 / .035); }
-.block { display: grid; gap: 4px; }
-.block + .block { padding-top: 14px; border-top: 1px solid var(--ins-line); }
-.label { font-size: 12px; line-height: 17px; font-weight: 700; color: var(--ins-label); }
-.noteText { margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.stepActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.addOutcome { justify-self: start; min-height: 36px; padding: 0 2px; border: 0; background: none; color: var(--ins-blue); font: inherit; font-size: 12px; line-height: 17px; font-weight: 600; cursor: pointer; border-radius: 8px; }
-.outcomeForm { display: grid; gap: 8px; }
-.outcomeForm input { height: 44px; border-radius: 14px; font-size: 14px; line-height: 20px; }
-.summary { display: grid; gap: 6px; padding: 16px; border-radius: 20px; background: var(--ins-card); box-shadow: 0 2px 10px rgb(15 23 42 / .035); }
-.summaryTitle { color: var(--ins-group); }
 .problem { margin: 0; padding: 10px 14px; border-radius: 14px; background: var(--ins-rose-bg); color: var(--ins-rose-ink); font-size: 12px; line-height: 17px; }
 
 /* Screenshot 3–5 Past Meeting Detail Dialog upgrades */
@@ -232,161 +238,12 @@
   align-items: center;
   gap: 10px;
 }
-.guestAvatar {
-  width: 32px;
-  height: 32px;
-  flex: none;
-}
+.senders { display: grid; gap: 8px; }
 .guestName {
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
   color: var(--ins-ink);
-}
-.dateHeading {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 17px;
-  font-weight: 600;
-  color: var(--app-accent-deep);
-}
-:global(.dark) .dateHeading { color: var(--app-accent-bright); }
-.topicHeading {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 700;
-  color: var(--ins-ink);
-}
-.donePill {
-  background: #dcfce7 !important;
-  color: #166534 !important;
-}
-:global(.dark) .donePill {
-  background: rgb(34 197 94 / 0.18) !important;
-  color: #86efac !important;
-}
-
-.keyPointsTitle {
-  margin: 6px 0 2px;
-  font-size: 12px;
-  line-height: 17px;
-  font-weight: 600;
-  color: var(--ins-muted);
-}
-.keyPointsList {
-  margin: 0;
-  padding-inline-start: 18px;
-  display: grid;
-  gap: 4px;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--ins-ink);
-}
-
-/* Screenshot 4: Dark-navy Recording Highlight Card + Condensed Playback */
-.linkedFilesCard {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-radius: 18px;
-  background: var(--ins-card);
-  overflow: hidden;
-  box-shadow: 0 2px 10px rgb(15 23 42 / 0.035);
-}
-.linkedFilesCard > li + li {
-  border-top: 1px solid var(--ins-line);
-}
-.linkedFileBtn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 48px;
-  padding: 12px 16px;
-  border: 0;
-  background: transparent;
-  color: var(--app-accent-deep);
-  font: inherit;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-}
-:global(.dark) .linkedFileBtn { color: var(--app-accent-bright); }
-.linkedFileBtn:hover { background: color-mix(in srgb, var(--ins-ink) 4%, transparent); }
-.linkedFileBtn svg { flex: none; color: var(--ins-muted); }
-
-.otherDatesSection {
-  display: grid;
-  gap: 8px;
-}
-.otherDatesLabel {
-  margin: 0;
-  font-size: 12px;
-  line-height: 17px;
-  font-weight: 600;
-  color: var(--ins-muted);
-}
-.otherDatesList {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.otherDateCard {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
-  border-radius: 18px;
-  background: var(--ins-card);
-  color: var(--ins-ink);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  box-shadow: 0 2px 10px rgb(15 23 42 / 0.035);
-  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-}
-.otherDateCard:hover { background: color-mix(in srgb, var(--ins-ink) 3%, var(--ins-card)); }
-.otherDateCopy {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-.otherDateTitle {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 700;
-  color: var(--ins-ink);
-}
-.otherDateMeta {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--ins-muted);
-}
-.otherDateOutcome {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--ins-ink);
-}
-
-.footerUtilityPills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 4px;
 }
 
 .frame :global([data-meeting-files]) { font-size: 12px; line-height: 17px; }
@@ -402,5 +259,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .close, .search input, .dateChip, .libraryRow, .chevron { transition: none; }
+  .close, .search input, .dateChip, .libraryRow { transition: none; }
 }

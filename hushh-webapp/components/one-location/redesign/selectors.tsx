@@ -77,6 +77,7 @@ export function DurationSelector({
   allowCustom = true,
   centered = false,
   compact = false,
+  stacked = false,
   equalWidthButtons = false,
   maxWidthClassName = "max-w-[420px]",
   selectClassName,
@@ -117,6 +118,8 @@ export function DurationSelector({
   centered?: boolean;
   /** `ladder` only: render a centred, bounded 2x2 confirmation group. */
   compact?: boolean;
+  /** `ladder` only: stack duration options vertically. */
+  stacked?: boolean;
   /** `buttons` only: distribute a short option set evenly across the group. */
   equalWidthButtons?: boolean;
   /**
@@ -194,6 +197,7 @@ export function DurationSelector({
           allowCustom={allowCustom}
           centered={centered}
           compact={compact}
+          stacked={stacked}
           labelledBy={label ? labelId : undefined}
           activeClassName={activeClassName}
           {...(untilStopValue ? { untilStopValue } : {})}

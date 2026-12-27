@@ -42,7 +42,11 @@ export function PchpSpecView() {
   if (!active) return null;
 
   return (
-    <AppPageShell width="standard" className="pb-8 pt-0 sm:pb-10">
+    <AppPageShell
+      width="standard"
+      data-profile-type-scale="page"
+      className="pb-8 pt-0 sm:pb-10"
+    >
       <AppPageHeaderRegion>
         <PageHeader
           eyebrow={`PCHP · ${PCHP_SPEC_META.version}`}
@@ -54,7 +58,7 @@ export function PchpSpecView() {
       </AppPageHeaderRegion>
 
       <AppPageContentRegion className="mt-5">
-        <div className="grid gap-6 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)]">
           <SectionToc
             entries={tocEntries}
             onSelectSection={handleSelectSection}
@@ -69,22 +73,20 @@ export function PchpSpecView() {
 
           {/* Section body */}
           <article className="min-w-0">
-            <div className="mb-5 border-b border-border/60 pb-4">
-              <p
-              className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-strong"
-              >
+            <div className="mb-5 border-b border-[color:var(--app-separator)] pb-4">
+              <p className="text-one-caption font-semibold uppercase tracking-[0.16em] text-accent-strong">
                 {active.eyebrow}
               </p>
-              <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
+              <h2 className="mt-1.5 text-one-heading font-semibold text-foreground">
                 {active.label}
               </h2>
-              <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
+              <p className="mt-2 text-one-body text-muted-foreground">
                 {active.summary}
               </p>
             </div>
             <ProseMarkdown>{active.body}</ProseMarkdown>
 
-            <div className="mt-10 flex items-center justify-between border-t border-border/60 pt-5">
+            <div className="mt-10 flex items-center justify-between border-t border-[color:var(--app-separator)] pt-5">
               <PagerButton
                 sections={PCHP_SPEC_SECTIONS}
                 activeId={activeId}
@@ -129,13 +131,13 @@ function PagerButton({
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
       }}
-      className="flex flex-col text-sm text-muted-foreground transition-colors hover:text-foreground"
+      className="flex min-h-11 flex-col justify-center gap-0.5 text-one-caption text-muted-foreground transition-colors hover:text-foreground"
       style={{ textAlign: direction === "prev" ? "left" : "right" }}
     >
-      <span className="text-xs uppercase tracking-[0.12em]">
+      <span className="text-one-caption uppercase tracking-[0.12em]">
         {direction === "prev" ? "Previous" : "Next"}
       </span>
-      <span className="font-medium text-foreground">{target.label}</span>
+      <span className="text-one-label font-medium text-foreground">{target.label}</span>
     </button>
   );
 }

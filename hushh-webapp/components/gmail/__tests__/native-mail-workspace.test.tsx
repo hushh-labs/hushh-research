@@ -39,9 +39,10 @@ describe("Mail presentation contract", () => {
     expect(state.active).toBe(true);
     expect(validNativeWorkspace(content)).toBe(true);
     expect(screen.getByText("Complete React Mail")).not.toBeVisible();
-    const followups = content.tabs!.options.find(option => option.label === "Follow-ups")!;
-    await act(async () => { await state.actions.get(followups.id)!(); });
-    expect(state.select).toHaveBeenCalledWith("followups");
+    expect(content.tabs!.options.map(option => option.label)).toEqual(["Overview", "Inbox", "Follow-ups"]);
+    const inbox = content.tabs!.options.find(option => option.label === "Inbox")!;
+    await act(async () => { await state.actions.get(inbox.id)!(); });
+    expect(state.select).toHaveBeenCalledWith("inbox");
     expect(state.mounted).toBe(1);
     expect(state.unmounted).toBe(0);
     view.unmount();

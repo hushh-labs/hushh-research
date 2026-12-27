@@ -64,8 +64,23 @@ vi.mock("@/lib/finance/market-snapshot", async (importOriginal) => ({
   extractTickerMarketSnapshotFromKaiHome: () => null,
   getLatestMarketSnapshotFromCache: () => null, fetchLatestMarketSnapshot: vi.fn().mockResolvedValue(null),
 }));
-vi.mock("@/lib/services/cache-service", () => ({ CacheService: { getInstance: () => ({ subscribe: () => () => undefined }) } }));
-vi.mock("@/lib/services/api-service", () => ({ ApiService: { getKaiStockPreview: state.loadPreview } }));
+vi.mock("@/lib/services/cache-service", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/services/cache-service")>()),
+  CacheService: {
+    getInstance: () => ({
+      subscribe: () => () => undefined,
+      peek: () => null,
+      get: () => null,
+      set: () => undefined,
+    }),
+  },
+}));
+vi.mock("@/lib/services/api-service", () => ({
+  ApiService: {
+    getKaiStockPreview: state.loadPreview,
+    getKaiStockPriceHistory: vi.fn().mockResolvedValue(null),
+  },
+}));
 vi.mock("@/lib/services/finance-service", () => ({ getStockContext: state.context }));
 vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: vi.fn(), useVoiceSurfaceControlTracking: () => ({}) }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: (id: string, handler: () => unknown) => { state.actions.set(id, handler); } }));
@@ -83,6 +98,7 @@ vi.mock("@/components/app-ui/surfaces", () => {
 vi.mock("@hushh/morphy/ui", () => ({ Icon: () => null, SegmentedTabs: () => null }));
 vi.mock("@hushh/morphy/ui/swipe-views", () => ({ SwipeViews: ({ activeValue, children }: { activeValue: string; children: ReactNode }) => Children.toArray(children)[["debate", "summary", "detailed"].indexOf(activeValue)] }));
 vi.mock("@/components/finance/shared/symbol-avatar", () => ({ SymbolAvatar: () => null }));
+vi.mock("@/components/finance/charts/stock-history-panel", () => ({ StockHistoryPanel: () => null }));
 vi.mock("@/components/finance/views/round-tabs-card", () => ({ RoundTabsCard: () => null }));
 vi.mock("@/components/finance/views/finance-analysis-preview-view", () => ({ KaiAnalysisPreviewView: () => null }));
 vi.mock("@/components/finance/views/history-detail-view", () => ({ HistoryDetailView: () => <p>Saved detail</p> }));
@@ -152,7 +168,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
     state.context.mockResolvedValue({ user_risk_profile: "balanced" });
     state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
-    const start = await screen.findByRole("button", { name: "Start analysis debate" });
+    const start = await screen.findByRole("button", { name: "Start full analysis" });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
     await waitFor(() => expect(state.setAnalysisParams).toHaveBeenCalledWith(expect.objectContaining({ ticker: "TEST", launchConfirmed: true })));
@@ -179,7 +195,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
       .mockReturnValueOnce(new Promise(resolve => { finishCurrent = resolve; }));
     state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
-    const start = await screen.findByRole("button", { name: "Start analysis debate" });
+    const start = await screen.findByRole("button", { name: "Start full analysis" });
     act(() => state.navigate("/one/finance?tab=analysis&ticker=NEXT"));
     expect(state.loadPreview.mock.calls[0][0].signal.aborted).toBe(true);
     await act(async () => { finishOld({ symbol: "TEST" }); });
@@ -195,10 +211,10 @@ describe("Finance shared Back with the mounted analysis page", () => {
     state.context.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
-    const start = await screen.findByRole("button", { name: "Start analysis debate" });
+    const start = await screen.findByRole("button", { name: "Start full analysis" });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
-    expect(screen.getByRole("button", { name: "Preparing debate..." })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preparing analysis..." })).toBeDisabled();
     if (leave === "back") back();
     else act(() => state.navigate("/one/finance?tab=portfolio"));
     const destination = state.getHref();

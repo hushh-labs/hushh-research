@@ -1,0 +1,51 @@
+.lettering {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  fill: none;
+}
+
+/* The drawing appears line by line: lines, circles, outline, then the hatching. */
+.levels,
+.uprights,
+.construction,
+.outline {
+  /* motion-gate: allow raw-cubic-bezier -- exact designer curve from agent-one-onboarding */
+  animation: draw 0.9s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+.uprights {
+  animation-delay: 0.15s;
+}
+
+.construction {
+  animation-delay: 0.35s;
+}
+
+.outline {
+  animation-duration: 1.1s;
+  animation-delay: 0.6s;
+}
+
+.ink {
+  /* motion-gate: allow tailwind-ease -- exact designer ink reveal from agent-one-onboarding */
+  animation: appear 0.6s ease-out 1.3s backwards;
+}
+
+@keyframes draw {
+  from {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

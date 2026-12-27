@@ -247,8 +247,20 @@ def protected_pipeline_review_rulesets(policy: dict, *, read=gh_json) -> list[di
     installed_adoption = sorted(pattern(path) for path in paths[46:53])
     installed_skill_authoring = sorted(pattern(path) for path in paths[53:54])
     installed_skills = sorted(pattern(path) for path in paths[54:55])
-    supplemental = sorted(pattern(path) for path in paths[55:])
-    chunks = [original[:15], original[15:], installed_supplement, installed_controllers, installed_adoption, installed_skill_authoring, installed_skills] + [supplemental[i:i + 15] for i in range(0, len(supplemental), 15)]
+    # Live group 8 owns the version pin alone. Extending it would require replacing
+    # an installed ruleset, which reconciliation correctly refuses.
+    if paths[55:56] != ["config/release-version.json"]:
+        raise SystemExit("Protected review requires the installed release version partition")
+    installed_version = [pattern(paths[55])]
+    installed_maps = sorted(pattern(path) for path in paths[56:59])
+    supplemental = sorted(pattern(path) for path in paths[59:])
+    chunks = [
+        original[:15], original[15:], installed_supplement, installed_controllers,
+        installed_adoption, installed_skill_authoring, installed_skills, installed_version,
+    ]
+    if installed_maps:
+        chunks.append(installed_maps)
+    chunks.extend(supplemental[i:i + 15] for i in range(0, len(supplemental), 15))
     return [{
         "name": f"{name}{suffix} {index + 1}", "target": "branch", "enforcement": "active",
         "conditions": {"ref_name": {"include": refs, "exclude": []}},

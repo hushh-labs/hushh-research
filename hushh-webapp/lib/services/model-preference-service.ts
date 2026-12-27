@@ -20,6 +20,7 @@ export type ModelChoice = {
   model_id: string;
   label: string;
   is_default: boolean;
+  /** Marks the running model. Every model in choices is selectable. */
   is_active: boolean;
 };
 

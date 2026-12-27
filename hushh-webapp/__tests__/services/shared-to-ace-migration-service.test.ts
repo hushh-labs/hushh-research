@@ -59,6 +59,21 @@ describe("Shared to ACE client migration bridge", () => {
     expect(isOwnerPodRoute("agent-chat/migration/import")).toBe(true);
   });
 
+  it("copies nothing during a read-only review, and still migrates on a normal visit", async () => {
+    const input = { userId: OWNER_ID, vaultKey: VAULT_KEY, vaultOwnerToken: VAULT_TOKEN };
+    const status = vi.mocked(ApiService.getPersonalAgentStatus);
+    window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true, reviewerMutationPolicy: "read_only" };
+    try {
+      await expect(ensureSharedToAceMigration({ ...input, force: true })).resolves.toMatchObject({ status: "skipped", reason: "read_only_review" });
+      expect(status).not.toHaveBeenCalled();
+      expect(hasCompletedSharedToAceMigration(OWNER_ID)).toBe(false);
+    } finally {
+      window.__HUSHH_NATIVE_TEST__ = undefined;
+    }
+    const normal = await ensureSharedToAceMigration(input);
+    expect(normal.reason).not.toBe("read_only_review");
+  });
+
   it("migrates sealed chat sessions and decrypts/uploads Shared files, chunks, and wiki pages idempotently", async () => {
     const rawMasterKey = new Uint8Array(32).fill(7);
     const wrapKey = await cipher.wrappingKey(VAULT_KEY, OWNER_ID);

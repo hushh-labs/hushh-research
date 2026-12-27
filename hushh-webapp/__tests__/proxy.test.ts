@@ -46,10 +46,13 @@ describe("Next proxy root-entry contract", () => {
   });
 
   it.each([
+    ["/one/profile/access", "/one/consent", null],
+    ["/profile/access/?tab=active", "/one/consent/", "active"],
     ["/one/profile/receipts", "/one/gmail", null],
     ["/profile/receipts", "/one/gmail", null],
     ["/one/profile/pkm", "/one/pkm", null],
     ["/one/profile/referrals", "/one/referrals", null],
+    ["/one/pkm/recent", "/one/pkm", null],
     ["/one/pkm/logins", "/one/vault", "logins"],
   ])("redirects retired destination %s directly to %s without collapsing into profile_pane", (source, expectedPath, expectedTab) => {
     const response = proxy(request(source));
@@ -83,6 +86,7 @@ describe("Next proxy root-entry contract", () => {
   });
 
   it.each([
+    ["access/connection?id=demo", "my-data", "connection:demo"],
     ["preferences/kai", "preferences", "kai-preferences"],
     ["preferences/voice/changelog", "preferences", "voice"],
     ["preferences/voice/examples", "preferences", "voice"],
@@ -190,6 +194,22 @@ it("scopes API CSP strictly and preserves one-copy sandbox handler CSP", () => {
     ),
   );
   expect(oneCopyResp.headers.get("content-security-policy")).toBeNull();
+});
+
+it("mirrors a valid ?att= handle into a shared-domain first-party cookie and ignores malformed or exempt routes", () => {
+  const siReq = new NextRequest("https://one.hussh.si/login?redirect=%2Fone&att=att-handle-123");
+  const siResp = proxy(siReq);
+  const cookie = siResp.cookies.get("hussh_pending_attribution");
+  expect(cookie?.value).toMatch(/^att-handle-123\|\d+$/);
+  expect(cookie?.sameSite).toBe("lax");
+  expect(cookie?.domain).toBe(".hussh.si");
+
+  // Negative controls: malformed handle and analytics-exempt / API routes must not set the cookie.
+  const badResp = proxy(new NextRequest("https://one.hussh.si/login?att=bad%20value!"));
+  expect(badResp.cookies.get("hussh_pending_attribution")).toBeUndefined();
+
+  const apiResp = proxy(new NextRequest("https://one.hussh.si/api/one/referrals/resolve?att=att-handle-123"));
+  expect(apiResp.cookies.get("hussh_pending_attribution")).toBeUndefined();
 });
 
 describe("production One entry redirects", () => {

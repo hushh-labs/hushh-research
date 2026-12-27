@@ -119,7 +119,10 @@ export function CalendarFollowupRow({ title, description, busy, onReview, onKeep
         if (current.offset >= COMMIT_DISTANCE) onKeep();
       }}
       onPointerCancel={reset}
-      onLostPointerCapture={reset}
+      onLostPointerCapture={event => {
+        // Touch capture transfers from the pressed child to this button during a drag.
+        if (event.target === event.currentTarget && drag.current?.id === event.pointerId) reset();
+      }}
       onContextMenu={event => {
         event.preventDefault();
         onRemove(event.currentTarget);

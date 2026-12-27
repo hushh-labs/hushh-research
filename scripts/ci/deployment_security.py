@@ -13,7 +13,14 @@ import time
 from urllib.parse import quote
 
 from github_security_authority import GitHub, Refused, SHA, inventory, positive
-from github_team_authority import LOGIN, TEAM_IDS, read_teams, team_reader
+from github_team_authority import (
+    LOGIN,
+    POLICY_PATH,
+    TEAM_IDS,
+    read_teams,
+    require_owner_ring_ceiling,
+    team_reader,
+)
 
 REPOSITORY = "hushh-labs/hushh-research"
 BROKER_PATH = ".github/workflows/deployment-security.yml"
@@ -381,9 +388,9 @@ def verify_forwarded_authorization(env: dict, raw: str, surface: str, actor: str
         raise Refused("Release authorization has an invalid inline Main producer")
 
 
-def produce(env: dict, source_read, alert_read) -> dict:
+def produce(env: dict, source_read, alert_read, *, policy: dict | None = None) -> dict:
     if env.get("GITHUB_WORKFLOW_REF") == f"{REPOSITORY}/{BROKER_PATH}@refs/heads/main":
-        return produce_broker(env, source_read, alert_read)
+        return produce_broker(env, source_read, alert_read, policy=policy)
     if env.get("DEPLOY_SECURITY_REQUEST"):
         raise Refused("Cross-run requests require the Main-owned broker")
     admission = verify_run(source_read, env)
@@ -426,13 +433,17 @@ def produce(env: dict, source_read, alert_read) -> dict:
         "requested_scope": scope,
     }
     members = team_reader(env.get("CI_TEAM_MEMBERS_TOKEN", ""))
-    authorization = authorize_release(source_read, source, read_teams(members))
+    initial_teams = read_teams(members)
+    require_owner_ring_ceiling(policy, initial_teams)
+    authorization = authorize_release(source_read, source, initial_teams)
     secrets = inventory(alert_read, REPOSITORY, "secret-scanning", repo_id)
     dependencies = inventory(alert_read, REPOSITORY, "dependabot", repo_id)
     # A later attempt cannot inherit the result while the inventory is read.
+    rechecked_teams = read_teams(members)
+    require_owner_ring_ceiling(policy, rechecked_teams)
     if (
         verify_run(source_read, env) != admission
-        or authorize_release(source_read, source, read_teams(members)) != authorization
+        or authorize_release(source_read, source, rechecked_teams) != authorization
     ):
         raise Refused("Deployment authority changed during alert inventory")
     return {
@@ -456,6 +467,7 @@ def produce_broker(
     request = json.loads(raw)
     members = team_reader(env.get("CI_TEAM_MEMBERS_TOKEN", ""))
     teams = read_teams(members)
+    require_owner_ring_ceiling(policy, teams)
     source = verify_deployment_source(source_read, request)
     authorization = authorize_release(source_read, source, teams, producer=producer)
     secrets = inventory(
@@ -465,6 +477,7 @@ def produce_broker(
         alert_read, REPOSITORY, "dependabot", source["repository_id"]
     )
     current_teams = read_teams(members)
+    require_owner_ring_ceiling(policy, current_teams)
     if (
         verify_deployment_source(source_read, request) != source
         or verify_run(source_read, env, broker=True) != producer
@@ -795,9 +808,10 @@ def main() -> int:
         if args.request_broker:
             receipt = request_broker(env)
         else:
+            policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
             api = GitHub(REPOSITORY, env.get("GH_TOKEN", ""))
             alerts = GitHub(REPOSITORY, env.get("GH_SECURITY_ALERTS_TOKEN", ""))
-            receipt = produce(env, api.read, alerts.read_page)
+            receipt = produce(env, api.read, alerts.read_page, policy=policy)
         path = Path(env["RUNNER_TEMP"]) / "deployment-security.json"
         with path.open("x", encoding="utf-8") as output:
             json.dump(receipt, output, indent=2)

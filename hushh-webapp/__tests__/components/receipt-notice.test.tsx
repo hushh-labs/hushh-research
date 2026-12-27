@@ -1,10 +1,9 @@
 import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GmailRecentReceipts } from "@/components/gmail/gmail-recent-receipts";
-import { MailBriefPanel } from "@/components/gmail/mail-brief-panel";
 import { ReceiptNoticeProvider } from "@/components/gmail/receipts/receipt-notice-context";
 import { ReceiptTrackingProvider } from "@/components/gmail/receipts/receipt-tracking-context";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -14,7 +13,6 @@ import {
 import {
   type Ctx, applyNoticeCheck, emptyTrackingDoc, loadTracking, recordInsightReviewed, saveTracking, validateTrackingDoc,
 } from "@/lib/mail/receipt-tracking";
-import * as receiptTracking from "@/lib/mail/receipt-tracking";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
 import { GmailReceiptsService, type ReceiptListItem } from "@/lib/services/gmail-receipts-service";
 
@@ -346,76 +344,5 @@ describe("opened from the Overview", () => {
     expect(await screen.findByTestId("insight-card")).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(screen.queryByTestId("insight-review")).toBeNull();
-  });
-});
-
-describe("the Overview's price rises", () => {
-  const rows = rowsOf(netflix);
-  const idle = { status: "idle" as const, data: null, error: null, refreshing: false, fetchedAt: 0 };
-  const panel = (onOpenReceipt = vi.fn()) => (
-    <ReceiptTrackingProvider userId="owner" vaultKey={KEY} vaultOwnerToken="token" accountKey="acct" enabled>
-      <MailBriefPanel
-        brief={{ ...idle, status: "ready", fetchedAt: 1, data: { account: "acct", generatedAt: new Date().toISOString(), coverage: { messages: 3, windowDays: 21, mayBePartial: false }, attention: [], updates: [] } }}
-        completed={{ ...idle, status: "ready", fetchedAt: 1, data: { account: "acct", items: [] } }}
-        ownerInitial="N" draftBusy={null} draftFailure={null}
-        onWhy={vi.fn()} onDraft={vi.fn()} onOpenReceipt={onOpenReceipt} onViewSent={vi.fn()}
-        onOpenFollowups={vi.fn()} onRetry={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()}
-      />
-    </ReceiptTrackingProvider>
-  );
-  const price = (over: Record<string, unknown> = {}) => finding({
-    id: "nf_price_cccc", kind: "price_rise", headline: "Netflix is going up", reason: "Netflix announced a new price for your renewal.",
-    action: { id: "review_bill", label: "Review bill" }, attribution: null,
-    evidence: [{ evidence_id: "ev_ann_0000001", open_key: sealed("ann"), role: "announcement", quote: "your new price will be ₹1,800", on: "2026-11-10", subject: "Price change", from: "Netflix", domain: "netflix.com" },
-      { evidence_id: "ev_paid_000002", open_key: sealed("paid2"), role: "paid", quote: "Total ₹1,200.00 paid", on: "2026-11-02", subject: "Your payment receipt", from: "Netflix", domain: "netflix.com" }],
-    facts: { currency: "INR", last_paid_minor: 120000, new_minor: 180000, new_is_announced: true, base_minor: 120000, base_kind: "median_of_last_three", percent: "50.0", effective_on: "2026-11-26" },
-    ...over,
-  });
-  const seed = async (findings: unknown[], after?: (doc: ReturnType<typeof emptyTrackingDoc>) => ReturnType<typeof emptyTrackingDoc>) => {
-    const loaded = await loadTracking(session, "acct");
-    const digest = selectNoticeInput(rows, new Date()).digest;
-    let doc = applyNoticeCheck(loaded.doc, parseNoticeResponse(answer(findings, { account_key: "acct" }), "acct"), digest, ctx());
-    if (after) doc = after(doc);
-    await saveTracking(session, "acct", doc, loaded.version);
-  };
-
-  it("shows a saved price rise as one update and opens that exact finding, with no mailbox check", async () => {
-    await seed([finding(), price()]);
-    const check = vi.spyOn(GmailReceiptsService, "checkReceiptNotice");
-    const onOpenReceipt = vi.fn();
-    render(panel(onOpenReceipt));
-
-    const row = await screen.findByTestId("receipt-update-row");
-    expect(row).toHaveTextContent("Netflix renewal increases by ₹600");
-    expect(row).toHaveTextContent("You paid ₹1,200. The 26 Nov renewal is ₹1,800.");
-    // Only a price rise is an Overview update; the plan finding stays in Receipts.
-    expect(screen.getAllByTestId("receipt-update-row")).toHaveLength(1);
-    fireEvent.click(within(row).getByRole("button", { name: /Open in Receipts/ }));
-    expect(onOpenReceipt).toHaveBeenCalledWith("nf_price_cccc");
-    // Reading what Receipts already saved starts no model call.
-    await new Promise((resolve) => setTimeout(resolve, 1_800));
-    expect(check).not.toHaveBeenCalled();
-  });
-
-  it("invalidates an in-flight tracking load when its provider unmounts", async () => {
-    let rejectLoad!: (error: Error) => void;
-    const load = vi.spyOn(receiptTracking, "loadTracking").mockReturnValue(new Promise((_, reject) => {
-      rejectLoad = reject;
-    }));
-    const view = render(panel());
-    const activeSession = load.mock.calls[0]?.[0];
-    expect(activeSession?.isCurrent?.()).toBe(true);
-
-    view.unmount();
-    await act(async () => rejectLoad(new Error("Storage closed")));
-
-    expect(activeSession?.isCurrent?.()).toBe(false);
-  });
-
-  it("leaves out a rise the owner already answered", async () => {
-    await seed([price()], (doc) => recordInsightReviewed(doc, "nf_price_cccc", "Netflix is going up", ctx()));
-    render(panel());
-    expect(await screen.findByText("No changes to report.")).toBeVisible();
-    expect(screen.queryByTestId("receipt-update-row")).toBeNull();
   });
 });

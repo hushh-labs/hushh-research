@@ -39,7 +39,7 @@ TOTAL = re.compile(
     r"\b(grand\s+total|order\s+total|invoice\s+total|total\s+amount|"
     r"total\s+(?:paid|charged)|amount\s+(?:paid|charged|due)|payment\s+(?:total|received)|"
     r"total\s+(?:due|payable)|balance\s+due|(?:net|amount)\s+payable|invoice\s+amount|"
-    r"total)\b[ \t]*(?:is[ \t]*)?[:=|-]?[ \t]*(?:\r?\n[ \t]*)?(?:("
+    r"total)\b[ \t]*(?:is[ \t]*)?[:=|-]?[ \t]*(?:(?:\r?\n|\|)[ \t]*){0,4}(?:("
     + _ISO_CODE
     + r")[ \t]*)?"
     + _MONEY
@@ -55,7 +55,7 @@ SUFFIX_TOTAL = re.compile(
     + _MONEY
     + r"(?:[ \t]*("
     + _TRAILING_CURRENCY
-    + r"))?[ \t]+(Paid|Due)\b",
+    + r"))?[ \t]+(Paid|Due)\b(?!\s+date\b)",
     re.I,
 )
 # A receipt can state its transaction in prose. Keep the whole labelled phrase

@@ -9,12 +9,16 @@ its newly validated VAULT_OWNER token.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import secrets
 import threading
 import time
 
 _PREFIX = "one_secret_ref:"
 _TTL_SECONDS = 20 * 60
+# Every value lives twenty minutes at most, so this is only reached by a runaway writer. The
+# values closest to their own expiry go first, and a missing value is asked for again.
+_MAX_VALUES = 10_000
 _lock = threading.Lock()
 _values: dict[str, tuple[float, str]] = {}
 
@@ -32,6 +36,10 @@ def store_request_secret(
         expired = [key for key, (deadline, _) in _values.items() if deadline <= now]
         for key in expired:
             _values.pop(key, None)
+        if len(_values) >= _MAX_VALUES:
+            spare = len(_values) - _MAX_VALUES + 1
+            for key in heapq.nsmallest(spare, _values, key=lambda held: _values[held][0]):
+                _values.pop(key, None)
         _values[reference] = (now + min(_TTL_SECONDS, max(1, ttl_seconds)), clean)
     # Short-lived request handoffs are created on the ASGI event loop. Purge
     # abandoned credentials even when no subsequent request touches the store.
@@ -61,6 +69,13 @@ def resolve_request_secret(value: object, *, preserve_whitespace: bool = False) 
         return record[1]
 
 
+def held_request_secret(reference: object) -> str:
+    """The value behind a real reference, or nothing. Unlike the resolver, never a literal."""
+    if not isinstance(reference, str) or not reference.startswith(_PREFIX):
+        return ""
+    return resolve_request_secret(reference)
+
+
 def consume_request_secret(reference: object) -> str:
     """Strict single-use handoff; unlike the legacy resolver, never accept literals."""
     if not isinstance(reference, str) or not reference.startswith(_PREFIX):
@@ -70,4 +85,9 @@ def consume_request_secret(reference: object) -> str:
         return record[1] if record and record[0] > time.monotonic() else ""
 
 
-__all__ = ["consume_request_secret", "resolve_request_secret", "store_request_secret"]
+__all__ = [
+    "consume_request_secret",
+    "held_request_secret",
+    "resolve_request_secret",
+    "store_request_secret",
+]

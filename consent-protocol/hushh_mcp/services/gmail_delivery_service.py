@@ -25,9 +25,10 @@ import os
 import re
 import secrets
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import getaddresses
@@ -97,11 +98,18 @@ _SCHEDULED_LIST_MAX = 25
 _SCHEDULE_CANCELLED_KEY_MARK = ":cancelled:"
 _IMMEDIATE_SEND_SETTLEMENT_GRACE = timedelta(minutes=5)
 
+# On the row of a request that asked for a schedule already stored: that schedule's id.
+_SAME_SCHEDULE_PREFIX = "same_schedule:"
+
 _OWNER_SEND_ACTION_SELECT = """
     SELECT action_id, state, created_at, sent_at, gmail_message_id,
            gmail_thread_id, safe_error_code
     FROM gmail_owner_send_actions
-    WHERE action_id = $1 AND user_id = $2
+    WHERE user_id = $2 AND action_id = COALESCE((
+        SELECT split_part(safe_error_code, ':', 2) FROM gmail_owner_send_actions
+        WHERE action_id = $1 AND user_id = $2
+          AND starts_with(safe_error_code, $3)
+    ), $1)
 """
 
 
@@ -213,7 +221,9 @@ def _normalize_recipients(value: Any, *, field_name: str) -> tuple[str, ...]:
     return tuple(normalized)
 
 
-def normalize_draft(payload: dict[str, Any]) -> NormalizedEmailDraft:
+def normalize_draft(
+    payload: dict[str, Any], *, needs_recipient: bool = True
+) -> NormalizedEmailDraft:
     """Validate the exact envelope which the owner reviews and confirms."""
 
     to = _normalize_recipients(payload.get("to"), field_name="To")
@@ -222,7 +232,7 @@ def normalize_draft(payload: dict[str, Any]) -> NormalizedEmailDraft:
     # Preserve recipient role precedence and prevent accidental duplicate sends.
     cc = tuple(address for address in cc if address not in to)
     bcc = tuple(address for address in bcc if address not in to and address not in cc)
-    if not (to or cc or bcc):
+    if needs_recipient and not (to or cc or bcc):
         raise GmailDeliveryError("MISSING_RECIPIENT", "Add at least one recipient before review.")
     if len(to) + len(cc) + len(bcc) > _MAX_RECIPIENTS:
         raise GmailDeliveryError("TOO_MANY_RECIPIENTS", "An email can have at most 50 recipients.")
@@ -267,21 +277,37 @@ def paragraphs_as_html(body: str) -> str | None:
     return "<div>\n" + "\n".join(paragraphs) + "\n</div>"
 
 
+def _people(addresses: Sequence[str], names: Mapping[str, str]) -> str:
+    """Addresses for a header, each with the name the draft already had for it."""
+
+    def person(address: str) -> str:
+        name = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", names.get(address, "")).split())
+        try:
+            return str(Address(name, addr_spec=address)) if name else address
+        except (ValueError, IndexError):
+            return address  # The name is an extra. The address is what was reviewed.
+
+    return ", ".join(map(person, addresses))
+
+
 def _message_for(
     draft: NormalizedEmailDraft,
     *,
+    names: Mapping[str, str] | None = None,
     reply_context: GmailReplyContext | None = None,
     attachment: tuple[DriveBlobDescriptor, bytes] | None = None,
     files: Sequence[tuple[str, str, bytes]] = (),
 ) -> EmailMessage:
     message = EmailMessage(policy=SMTP)
     # Deliberately omit From: Gmail assigns the connected user's `me` sender.
-    message["To"] = ", ".join(draft.to)
+    names = names or {}
+    if draft.to:
+        message["To"] = _people(draft.to, names)
     if draft.cc:
-        message["Cc"] = ", ".join(draft.cc)
+        message["Cc"] = _people(draft.cc, names)
     if draft.bcc:
         # Gmail consumes Bcc from the RFC message and strips it before delivery.
-        message["Bcc"] = ", ".join(draft.bcc)
+        message["Bcc"] = _people(draft.bcc, names)
     message["Subject"] = draft.subject
     if reply_context and reply_context.in_reply_to:
         message["In-Reply-To"] = reply_context.in_reply_to
@@ -1704,6 +1730,7 @@ class GmailDeliveryService:
         payload: dict[str, Any],
         send_at: datetime,
         recipient_display: str,
+        action_id: str | None = None,
     ) -> dict[str, Any]:
         """Store one confirmed send to fire at ``send_at``, idempotently.
 
@@ -1719,7 +1746,8 @@ class GmailDeliveryService:
 
         Returns ``{"action_id", "state", "send_at", "created"}``. A second
         call for the same send returns the existing row with ``created`` False.
-        The insert commits before this returns.
+        The insert commits before this returns. A caller's own ``action_id`` is
+        the primary key, so one attempt can never store two sends.
         """
         user_id = _text(user_id)
         if not user_id:
@@ -1802,7 +1830,8 @@ class GmailDeliveryService:
                 )
             )
         )
-        action_id = str(uuid.uuid4())
+        asked_id = action_id
+        action_id = action_id or str(uuid.uuid4())
         try:
             payload_sealed = self.seal_schedule_payload(
                 user_id=user_id,
@@ -1895,8 +1924,26 @@ class GmailDeliveryService:
                         "This confirmation key belongs to a different draft.",
                         status_code=409,
                     )
+                stored_id = _text(row.get("action_id"))
+                if asked_id and asked_id != stored_id:
+                    # Its answer may be lost too. This lets its own id find the stored schedule.
+                    await conn.execute(
+                        """
+                        INSERT INTO gmail_owner_send_actions (
+                            action_id, user_id, envelope_hmac, idempotency_hmac,
+                            recipient_count, state, expires_at, safe_error_code
+                        ) VALUES ($1, $2, $3, $4, $5, 'cancelled', NOW(), $6)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        asked_id,
+                        user_id,
+                        envelope_hmac,
+                        f"{_SAME_SCHEDULE_PREFIX}{asked_id}",
+                        draft.recipient_count,
+                        f"{_SAME_SCHEDULE_PREFIX}{stored_id}",
+                    )
                 return {
-                    "action_id": _text(row.get("action_id")),
+                    "action_id": stored_id,
                     "state": _text(row.get("state")),
                     "send_at": row.get("send_at"),
                     "created": False,
@@ -2012,7 +2059,9 @@ async def get_owner_send_action(*, user_id: str, action_id: str) -> dict[str, An
         return None
     pool = await get_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(_OWNER_SEND_ACTION_SELECT, action_id, user_id)
+        row = await conn.fetchrow(
+            _OWNER_SEND_ACTION_SELECT, action_id, user_id, _SAME_SCHEDULE_PREFIX
+        )
     return dict(row) if row is not None else None
 
 
@@ -2044,7 +2093,21 @@ async def reconcile_owner_send_action(*, user_id: str, action_id: str) -> dict[s
                 user_id,
                 cutoff,
             )
-            row = await conn.fetchrow(_OWNER_SEND_ACTION_SELECT, action_id, user_id)
+            # Nothing can send it once it has expired, so say so instead of "prepared" forever.
+            await conn.execute(
+                """
+                UPDATE gmail_owner_send_actions
+                SET state = 'expired', updated_at = NOW()
+                WHERE action_id = $1 AND user_id = $2
+                  AND state = 'prepared' AND expires_at <= NOW()
+                  AND send_at IS NULL
+                """,
+                action_id,
+                user_id,
+            )
+            row = await conn.fetchrow(
+                _OWNER_SEND_ACTION_SELECT, action_id, user_id, _SAME_SCHEDULE_PREFIX
+            )
     return dict(row) if row is not None else None
 
 

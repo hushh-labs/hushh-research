@@ -143,6 +143,7 @@ POST /api/connectors/registrations
 
 NETWORK_INVENTORY = """
 [NETWORK]
+POST /api/one/calendar/people/connections
 GET,PUT /api/one/area-discovery/me
 POST /api/one/area-discovery/search
 DELETE /api/one/location/circle-types
@@ -247,6 +248,7 @@ GET,PATCH /api/one/connections/network/visibility
 GET,PUT /api/one/connections/directory-presence
 POST /api/one/connections/link-circle-invite
 GET,POST /api/one/connections/requests
+GET /api/one/connections/requests/pending-card
 POST /api/one/connections/requests/{request_id}/accept
 POST /api/one/connections/requests/{request_id}/cancel
 POST /api/one/connections/requests/{request_id}/reject
@@ -376,6 +378,7 @@ POST /api/one/messages/calls/{operation}
 POST /api/one/messages
 POST /api/one/messages/route-token
 DELETE,POST /api/one/messages/blocks
+POST /api/one/messages/conversations/{conversation_id}/safety
 GET /api/one/messages/conversations
 GET /api/one/messages/conversations/search
 GET /api/one/messages/conversations/{conversation_id}/messages
@@ -401,6 +404,7 @@ POST /api/one/profile-discovery/claim
 POST /api/one/profile-discovery/claim/prepare
 GET /api/one/profile-discovery/review
 POST /api/one/profile-discovery/start
+POST /api/one/referrals/attribution
 POST /api/one/referrals/bind
 GET /api/one/referrals/events
 POST /api/one/referrals/resolve

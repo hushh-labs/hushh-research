@@ -55,7 +55,7 @@ describe("OneGmailPageClient", () => {
     await waitFor(() => expect(replace).not.toHaveBeenCalled());
   });
 
-  it.each(["followups", "receipts"])("opens the %s tab from a link", (workspace) => {
+  it.each(["inbox", "overview", "followups", "sent", "drafts", "receipts"])("opens %s from a link", (workspace) => {
     workspaceQuery = new URLSearchParams(`workspace=${workspace}`);
     render(<OneGmailPageClient />);
     expect(screen.getByText(`Gmail workspace: ${workspace}`)).toBeTruthy();

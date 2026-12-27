@@ -67,7 +67,7 @@ describe("decideProfileOpen", () => {
       decideProfileOpen({ pathname: "/one/location", detail: "access" }),
     ).toEqual({
       kind: "route",
-      href: "/one/profile/access?from=%2Fone%2Flocation",
+      href: "/one/consent?tab=pending&from=%2Fone%2Flocation",
     });
     expect(
       decideProfileOpen({

@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -6,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth
 from api.routes.one.connections import router
-from hushh_mcp.services.connections_service import ConnectionsError
+from hushh_mcp.services.connect_person_ref import chat_digest, seal_connect_person
+from hushh_mcp.services.connections_service import ConnectionsError, ConnectionsService
 from hushh_mcp.services.directory_identity_service import DirectoryIdentityUnavailableError
 
 
@@ -189,6 +191,81 @@ def test_create_request_returns_request_payload():
         resp = client.post("/api/one/connections/requests", json={"addressee_user_id": "user-b"})
     assert resp.status_code == 200
     assert resp.json()["request"]["id"] == "req-1"
+
+
+def _card(owner="user-a", conversation="chat-1"):
+    return seal_connect_person(
+        owner=owner,
+        chat=chat_digest(conversation),
+        target="user-b",
+        query="Q",
+        relationship="none",
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"conversation_id": None},
+        {"conversation_id": "  "},
+        {"person_ref": None},
+        {"person_ref": "  "},
+        {"addressee_user_id": "user-c"},
+        {"query": "Kushal"},
+        {"message": "hi"},
+        {"requested_scope_handles": ["scope"]},
+        {"offered_scope_handles": ["scope"]},
+    ],
+)
+def test_a_profile_card_request_takes_the_card_and_its_chat_only(change):
+    body = {"person_ref": _card(), "conversation_id": "chat-1", **change}
+    body = {key: value for key, value in body.items() if value is not None}
+    with patch("api.routes.one.connections.ConnectionsService") as svc_cls:
+        resp = _client().post("/api/one/connections/requests", json=body)
+    assert resp.status_code == 422
+    svc_cls.return_value.request_from_ref.assert_not_called()
+    svc_cls.return_value.create_request.assert_not_called()
+
+
+class _RequestTable:
+    """The request rows as the send's own statements see them, with no lock to wait for."""
+
+    def __init__(self, *rows):
+        self.rows, self.sent = list(rows), []
+
+    def execute_raw(self, sql, params=None):
+        if "INSERT INTO connection_request_budgets" in sql:
+            return SimpleNamespace(data=[{"used": 1, "is_owner": owner} for owner in (True, False)])
+        if "INSERT INTO connection_requests" in sql:
+            self.sent.append(params)
+            return SimpleNamespace(data=[{"id": "req-1"}])
+        if "card_issued_at_ms" in sql:
+            return SimpleNamespace(data=[r for r in self.rows if r["status"] != "pending"])
+        return SimpleNamespace(data=[r for r in self.rows if r["status"] == "pending"])
+
+
+@pytest.mark.parametrize(
+    ("card", "rows", "status", "code"),
+    [
+        ({"owner": "user-z"}, [], 410, "CONNECTION_CARD_EXPIRED"),
+        ({"conversation": "chat-2"}, [], 410, "CONNECTION_CARD_EXPIRED"),
+        ({}, [("user-b", "pending")], 409, "CONNECTION_REQUEST_INCOMING"),
+        ({}, [("user-a", "rejected")], 409, "CONNECTION_CARD_USED"),
+        ({}, [], 200, None),
+    ],
+)
+def test_a_profile_card_is_checked_again_when_it_is_sent(monkeypatch, card, rows, status, code):
+    table = _RequestTable(*({"id": "old", "requester_user_id": r, "status": s} for r, s in rows))
+    monkeypatch.setattr("hushh_mcp.services.connections_service.get_db", lambda: table)
+    monkeypatch.setattr(ConnectionsService, "_assert_directory_visible", lambda *_: None)
+    monkeypatch.setattr(ConnectionsService, "_notify_new_request", lambda *_: None)
+    resp = _client().post(
+        "/api/one/connections/requests",
+        json={"person_ref": _card(**card), "conversation_id": "chat-1"},
+    )
+    assert resp.status_code == status
+    assert (resp.json().get("detail") or {}).get("code") == code
+    assert len(table.sent) == (status == 200)
 
 
 def test_create_request_returns_typed_conflict_when_pair_is_already_connected():
@@ -388,3 +465,114 @@ def test_directory_browse_and_search_keep_separate_bounded_daily_budgets(monkeyp
             assert client.get(path, params={"query": "name"}).status_code == 429
     finally:
         limiter.reset()
+
+
+def test_request_page_never_claims_a_partial_page_is_complete():
+    with patch("api.routes.one.connections.ConnectionsService") as factory:
+        service = factory.return_value
+        service.list_requests.return_value = [{"id": i} for i in range(101)]
+        response = _client().get("/api/one/connections/requests?direction=outgoing&offset=100")
+        assert response.status_code == 200
+        assert len(response.json()["items"]) == 100
+        assert response.json()["hasMore"] is True
+        service.list_requests.assert_called_once_with(
+            "user-a", direction="outgoing", limit=101, offset=100
+        )
+
+
+def test_timed_out_admission_does_not_mutate():
+    with patch("api.routes.one.connections.ConnectionsService") as factory:
+        service = factory.return_value
+        service.admit_request.side_effect = ConnectionsError(
+            "CONNECTION_TIMEOUT", "Please try again.", status_code=504
+        )
+        response = _client().post("/api/one/connections/requests/test/cancel")
+        assert response.status_code == 504
+        service.cancel_request.assert_not_called()
+
+
+def test_pending_card_lookup_is_an_owner_scoped_uncached_read():
+    client = _client()
+    path = "/api/one/connections/requests/pending-card"
+    headers = {"X-Agent-Conversation-Id": "chat", "X-Connection-Person-Ref": "sealed"}
+    with patch("api.routes.one.connections._service") as factory:
+        service = factory.return_value
+        service.pending_from_ref.return_value = {"id": "request", "incoming": True, "scopes": False}
+        assert client.get(path, params=headers).status_code == 422
+        service.pending_from_ref.assert_not_called()
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        service.admit_request.assert_called_once_with(
+            "user-a", chat=chat_digest("chat"), write=False
+        )
+        service.pending_from_ref.assert_called_once_with("user-a", "sealed", "chat")
+
+
+@pytest.mark.asyncio
+async def test_bounded_connection_route_uses_anyio_and_propagates_the_deadline():
+    import anyio.to_thread
+
+    from api.routes.one.connections import _bounded
+    from hushh_mcp.services.connection_budget import deadline
+
+    @_bounded
+    def read(*, value):
+        return value, deadline.get()
+
+    with patch("anyio.to_thread.run_sync", wraps=anyio.to_thread.run_sync) as worker:
+        value, expires = await read(value="ok")
+    assert value == "ok" and expires is not None and deadline.get() is None
+    assert worker.call_args.kwargs["abandon_on_cancel"] is True
+
+
+def test_chat_review_uses_only_a_bounded_new_name_lookup():
+    url = "/api/one/connections/directory"
+    params = {"review": "1", "query": "Menasri Vale", "name_only": True, "limit": 2}
+    client = _client()
+    with (
+        patch("api.routes.one.connections._admitted") as admitted,
+        patch("hushh_mcp.services.connect_person_ref.seal_connect_person", return_value="new"),
+    ):
+        assert client.get(url, params=params).status_code == 400
+        admitted.assert_not_called()
+        person = {"displayName": "Menasri Vale", "userId": "synthetic", "relationship": "none"}
+        admitted.return_value.search_directory.return_value = {"items": [person], "hasMore": False}
+        response = client.get(url, params={**params, "chat": chat_digest("sample")})
+        admitted.assert_called_once_with("user-a", chat_digest("sample"), write=False)
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.json() == {
+            "review": {"name": "Menasri Vale", "relationship": "none", "personRef": "new"}
+        }
+
+
+@pytest.mark.parametrize("identities,more", [(1, False), (2, False), (1, True), (1, None)])
+def test_chat_review_checks_identity_before_directory_grouping(identities, more):
+    name = "Menasri Vale"
+    people = [{"userId": f"synthetic-{i}", "displayName": name} for i in range(identities)]
+    service = ConnectionsService(
+        directory_search=lambda *_args, **_kwargs: {"items": people, "hasMore": more}
+    )
+    with (
+        patch("api.routes.one.connections._admitted", return_value=service),
+        patch.object(service, "_execute_many", return_value=[]),
+        patch("hushh_mcp.services.connections_service.ConnectionRowMetadata") as metadata,
+        patch(
+            "hushh_mcp.services.connect_person_ref.seal_connect_person", return_value="new"
+        ) as seal,
+    ):
+        metadata.return_value.settle.return_value = {
+            p["userId"]: {"relationship": "none"} for p in people
+        }
+        params = {"query": name, "name_only": True, "limit": 2, "chat": chat_digest("sample")}
+        url = "/api/one/connections/directory"
+        client = _client()
+        assert len(client.get(url, params=params).json()["items"]) == 1
+        response = client.get(url, params={**params, "review": "1"})
+        assert response.status_code == 200
+        if identities == 2 or more is not False:
+            assert response.json() == {"review": None}
+            seal.assert_not_called()
+        else:
+            assert response.json()["review"]["personRef"] == "new"
+            assert seal.call_args.kwargs["target"] == "synthetic-0"

@@ -377,7 +377,7 @@ describe("PkmAccessConnectionDetailPanel", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
 
     expect(onRevokeAccess).toHaveBeenCalledWith("attr.food.*", "req_alice");
   });

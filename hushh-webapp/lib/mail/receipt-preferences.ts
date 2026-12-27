@@ -162,6 +162,8 @@ export function normalizeMerchantOverrideKey(merchant: string | null | undefined
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ")
+    // Names used to keep the comma PayPal cuts at, and saved choices still do.
+    .replace(/[\s,]+$/, "")
     .slice(0, 100);
 }
 

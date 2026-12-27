@@ -578,6 +578,8 @@ it("keeps the reminder on screen, with no timer, until the owner acts, and acros
 });
 
 it("Snooze saves a new time for an Overview reminder, offers the Overview's ready times, and does only that", async () => {
+  // Late in the day "Later today" is not offered, so the clock stands at ten in the morning.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 23, 10, 0, 0, 0) });
   mocks.decide.mockResolvedValue({ success: true });
   const { prompt, pending } = await dueOverviewReminder();
   fireEvent.click(within(prompt).getByTestId("reminder-prompt-snooze"));
@@ -597,6 +599,7 @@ it("Snooze saves a new time for an Overview reminder, offers the Overview's read
 });
 
 it("Snooze on a tracked follow-up's reminder gives that task a new time", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 23, 10, 0, 0, 0) });
   const pending = { ...task, title: promise.title, personalReminder: reminder };
   const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
   mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });

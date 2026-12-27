@@ -154,7 +154,7 @@ for (const { width, height, dark } of [
     const tabs = page.getByRole("tablist", { name: "Message lanes" });
     const people = tabs.getByRole("tab", { name: "People 0" });
     await expect(people).toHaveAttribute("aria-selected", "true");
-    await expect(tabs).toHaveCSS("height", "32px");
+    await expect(tabs).toHaveCSS("height", "36px");
     await expect(people).toHaveCSS("font-size", "13px");
     await expect(people).toHaveCSS("font-weight", "500");
     if (!dark) {
@@ -692,6 +692,13 @@ test.describe("touch emoji sending", () => {
       }
       expect.soft(geometry.targets.every(Boolean), "all categories and initial emoji choices can receive a real tap").toBe(true);
       const box = (await picker.boundingBox())!;
+      expect(box.width, "picker width fits desktop or mobile cap").toBeLessThanOrEqual(width <= 464 ? 352 : 456);
+      expect(box.height, "picker height fits single-scroll cap").toBeLessThanOrEqual(416);
+      if (width === 320) {
+        const recent = picker.getByRole("region", { name: "Recently used emoji" }).getByRole("button").last();
+        await recent.focus();
+        await expect(recent).toBeInViewport();
+      }
       const form = (await page.locator("form").filter({ has: composer }).boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);

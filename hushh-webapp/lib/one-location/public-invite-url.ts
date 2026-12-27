@@ -61,3 +61,32 @@ export function publicInviteUrlLabel(value: string): string {
   if (!/^https?:\/\//i.test(origin)) return canonical;
   return new URL(canonical, origin).toString();
 }
+
+/**
+ * Short display form of a public live-location link for owner-facing UI.
+ *
+ * Keeps the origin and `/view/<slug-prefix>..` readable without exposing the
+ * long opaque token string visually; copy/share/href actions still receive the
+ * full canonical URL from `publicInviteUrlLabel`.
+ */
+export function formatPublicInviteDisplayUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  const viewMatch = trimmed.match(/^(https?:\/\/[^?#]+\/view\/)([^/?#]+)/i);
+  if (viewMatch) {
+    const prefix = viewMatch[1]!;
+    const slug = viewMatch[2]!;
+    const dotIndex = slug.indexOf(".");
+    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
+    return `${prefix}${visibleSlug}..`;
+  }
+  const relativeViewMatch = trimmed.match(/^(\/one\/location\/view\/)([^/?#]+)/i);
+  if (relativeViewMatch) {
+    const prefix = relativeViewMatch[1]!;
+    const slug = relativeViewMatch[2]!;
+    const dotIndex = slug.indexOf(".");
+    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
+    return `${prefix}${visibleSlug}..`;
+  }
+  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
+}

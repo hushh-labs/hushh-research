@@ -63,6 +63,18 @@ afterEach(() => {
 });
 
 describe("agent-core-markdown-files", () => {
+  it.each(["soul.md", "identity.md", "style.md", "memory.md"] as const)("fills every section of a new %s in plain words", (id) => {
+    const text = defaultCoreAgentMarkdown(id, { timezone: "UTC" });
+    const sections = text.split(/^## /m).slice(1);
+    expect(sections.length).toBeGreaterThanOrEqual(3);
+    for (const section of sections) {
+      const lines = section.split("\n").slice(1).filter((line) => line.trim());
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(line.trim()).not.toMatch(/^-$|:$/);
+    }
+    expect(text).not.toMatch(/[\u2014\u2013]|\[!NOTE\]/);
+  });
+
   it("builds clean Hermes-aligned defaults without inventing facts", () => {
     const memory = defaultCoreAgentMarkdown("memory.md");
     const identity = defaultCoreAgentMarkdown("identity.md", {
@@ -80,6 +92,22 @@ describe("agent-core-markdown-files", () => {
     expect(soul).toContain("# Soul");
     expect(soul).toContain("- Tone: Direct");
     expect(soul).toContain("- Response length: Short");
+    expect(soul).toContain("executive synthesis");
+    expect(soul).toContain("governing principles");
+    expect(soul).toContain("always override it");
+    expect(soul).not.toMatch(/[\u2014\u2013]/);
+
+    const style = defaultCoreAgentMarkdown("style.md");
+    expect(style).toContain("## Styling Core");
+    expect(style).toContain("executive synthesis");
+    expect(style).toContain("always override this base");
+    expect(style).not.toMatch(/[\u2014\u2013]/);
+
+    const customStyle = defaultCoreAgentMarkdown("style.md", {
+      styleSettings: { tone: "executive", owner_style_note: "Keep reports ultra-tight." },
+    });
+    expect(customStyle).toContain("- Tone: Executive");
+    expect(customStyle).toContain("- Standing note: Keep reports ultra-tight.");
   });
 
   it("loads stored identity.md and soul.md separately from memory.md and clears on cache invalidation", async () => {

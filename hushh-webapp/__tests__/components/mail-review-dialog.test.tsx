@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { MailConversation } from "@/components/gmail/mail-conversation";
 import { MailReviewDialog } from "@/components/gmail/mail-review-dialog";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 
@@ -101,22 +100,3 @@ it("ignores a late answer and keeps custom text when the new tone cannot load", 
   expect(screen.getByRole("textbox")).toHaveValue("Ask about the lab.");
 });
 
-it("opens exact evidence first and binds each attachment to its own email", () => {
-  const download = vi.fn();
-  const original = {
-    source: "original", sender: "Sam", body: "The original message", body_truncated: false,
-    files: ["Terms.txt"], subject: "Terms", to: "owner@example.test",
-  };
-  const reply = { ...original, source: "reply", sender: "Owner", body: "The later reply" };
-  render(<MailConversation source="original" title="Review the terms" address="owner@example.test"
-    page={{ items: [original, reply], truncated: true }} busy={false} onDownload={download} />);
-  expect(screen.getByText("The original message")).toBeVisible();
-  expect(screen.getByText("The later reply")).not.toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent("Showing part");
-  fireEvent.click(screen.getByRole("button", { name: "Terms.txt" }));
-  expect(download).toHaveBeenCalledWith("Terms.txt", "original");
-  fireEvent.click(screen.getByRole("button", { name: "Owner" }));
-  expect(screen.getByText("The later reply")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Terms.txt" }));
-  expect(download).toHaveBeenLastCalledWith("Terms.txt", "reply");
-});

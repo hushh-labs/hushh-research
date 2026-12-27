@@ -38,6 +38,7 @@ import json
 import re
 from functools import lru_cache
 from itertools import pairwise
+from typing import Any, cast
 
 from hushh_mcp.services.generated_contracts import generated_contract_path
 
@@ -62,9 +63,9 @@ _PERSONAL_ID_KEYS = frozenset({"student_id"})
 
 
 @lru_cache(maxsize=1)
-def _contract() -> dict:
+def _contract() -> dict[str, Any]:
     with _CONTRACT_PATH.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
+        return cast(dict[str, Any], json.load(handle))
 
 
 @lru_cache(maxsize=1)

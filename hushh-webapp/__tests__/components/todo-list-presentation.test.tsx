@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { groupByDate, groupTasksForWorkspace, TodoRow, TodoRows, type DueReceiptItem } from "@/components/todos/todo-list-presentation";
+import { groupByDate, groupTasksForWorkspace, TodoRow, TodoRows } from "@/components/todos/todo-list-presentation";
 import { TodoCompactRow } from "@/components/todos/todo-compact-row";
 import { TodoTaskDetail } from "@/components/todos/todo-task-detail";
 import { todoDueDateError } from "@/lib/todos/todo-due-date";
@@ -39,7 +39,7 @@ describe("TodoRows presentation", () => {
     const detail = render(<TodoTaskDetail task={task} busy={false} onBack={vi.fn()} onToggle={vi.fn()} onRemove={vi.fn()} />);
     expect(screen.getByRole("heading", { name: task.title })).toBeVisible();
     detail.unmount();
-    render(<TodoRows tasks={[task, valid]} dueReceipts={[]} savingTaskIds={new Set()} onToggle={vi.fn()} onDelete={vi.fn()} />);
+    render(<TodoRows tasks={[task, valid]} savingTaskIds={new Set()} onToggle={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByText(task.title)).toBeVisible();
     expect(screen.getByText(valid.title)).toBeVisible();
     expect(screen.queryByText("Invalid Date")).not.toBeInTheDocument();
@@ -67,23 +67,9 @@ describe("TodoRows presentation", () => {
       },
     ];
 
-    const dueReceipts: DueReceiptItem[] = [
-      {
-        id: "rec-1",
-        merchantName: "Acme Cloud",
-        title: "Monthly hosting",
-        amount: "$49.00",
-        date: "Oct 18",
-        status: "overdue",
-        statusLabel: "Payment overdue",
-        href: "/one/gmail?workspace=receipts",
-      },
-    ];
-
     const { container } = render(
       <TodoRows
         tasks={tasks}
-        dueReceipts={dueReceipts}
         savingTaskIds={new Set()}
         onToggle={vi.fn()}
         onDelete={vi.fn()}
@@ -91,16 +77,12 @@ describe("TodoRows presentation", () => {
     );
 
     const sections = container.querySelectorAll("section");
-    expect(sections).toHaveLength(3);
+    expect(sections).toHaveLength(2);
 
     expect(sections[0]).toHaveTextContent("Any time");
     expect(sections[0]).toHaveTextContent("Anytime task");
 
-    expect(sections[1]).toHaveTextContent("Receipts & Due Payments");
-    expect(sections[1]).toHaveTextContent("Acme Cloud");
-    expect(sections[1]).toHaveTextContent("$49.00");
-
-    expect(sections[2]).toHaveTextContent("Tomorrow task");
+    expect(sections[1]).toHaveTextContent("Tomorrow task");
   });
 
   it("places a tick button beside delete for pending tasks, a restore circle for done tasks, and renders a lightweight Join link", () => {

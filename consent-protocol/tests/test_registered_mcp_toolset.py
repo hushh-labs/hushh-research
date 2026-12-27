@@ -285,6 +285,94 @@ async def test_vault_catalog_replaces_private_db_definitions(registry):
         scope.acquire.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("app", "provider"),
+    [
+        (" Google  Drive ", "drive"),
+        ("Gmail", "gmail"),
+        ("Calendar", "calendar"),
+        ("Contacts", "contacts"),
+        ("Plaid", "plaid"),
+        ("Stripe", "stripe"),
+        ("Location", "location"),
+    ],
+)
+async def test_first_party_setup_does_not_require_custom_vault(app, provider):
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    async with mcp_turn_scope(
+        "thread", owner_id="owner", owner_admission=AsyncMock(return_value=True)
+    ):
+        result = await module.inspect_private_connectors(app, context())
+    assert result["status"] == "setup_available"
+    assert result["provider"] == provider
+    assert "manage_connector" in result["next_step"]
+    cards = _enriched_tool_a2ui_surfaces("inspect_private_connectors", result)
+    assert len(cards) == 1
+    assert cards[0]["createSurface"]["dataModel"]["provider"] == provider
+
+
+async def test_curated_setup_uses_registry_and_manifests_without_custom_card():
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    async with mcp_turn_scope(
+        "thread", owner_id="owner", owner_admission=AsyncMock(return_value=True)
+    ) as scope:
+        scope.registry_definitions = [definition("sample", owner=None), definition("private")]
+        for name, provider in [
+            ("Notion", "notion"),
+            ("ATTIO", "attio"),
+            ("HubSpot", "hubspot"),
+            ("Synthetic connector", "sample"),
+        ]:
+            result = await module.inspect_private_connectors(name, context())
+            assert result["status"] == "curated_setup"
+            assert result["provider"] == provider
+            assert "/one/profile/connectors" in result["next_step"]
+            assert not _enriched_tool_a2ui_surfaces("inspect_private_connectors", result)
+        assert (await module.inspect_private_connectors("private", context()))[
+            "status"
+        ] == "not_supported"
+
+
+async def test_locked_custom_setup_and_named_app_checks_preserve_admission():
+    admitted = AsyncMock(return_value=True)
+    async with mcp_turn_scope("thread", owner_id="owner", owner_admission=admitted):
+        assert (await module.inspect_private_connectors(tool_context=context()))[
+            "status"
+        ] == "unavailable"
+        assert (await module.inspect_private_connectors("GitHub", context()))[
+            "status"
+        ] == "not_supported"
+        admitted.return_value = False
+        for app in ("Gmail", "Notion", "GitHub"):
+            assert (await module.inspect_private_connectors(app, context()))["status"] == "blocked"
+    assert (await module.inspect_private_connectors())["status"] == "blocked"
+
+
+@pytest.mark.parametrize("app", ["GitHub", "Slack", "Jira", "Linear", "an app nobody made"])
+@pytest.mark.parametrize("gmail", [True, False])
+async def test_an_app_one_cannot_connect_gets_a_plain_no_and_no_card(monkeypatch, app, gmail):
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+    from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
+
+    monkeypatch.setattr(
+        turn_module, "validate_first_party_owner_token", AsyncMock(return_value=True)
+    )
+    candidate = context()
+    candidate.state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["gmail"] if gmail else []
+    async with mcp_turn_scope("thread", owner_id="owner", configurations=[]):
+        refused = await module.inspect_private_connectors(app, candidate)
+        setup = await module.inspect_private_connectors("custom", candidate)
+    assert refused["status"] == "not_supported" and refused["app"] == app
+    # One offers only what it can do on the next turn. Gmail counts when it is connected.
+    assert any("Gmail" in one for one in refused["can_do"]) is gmail
+    assert not _enriched_tool_a2ui_surfaces("inspect_private_connectors", refused)
+    # Only a custom connection the owner asked for opens its setup card.
+    assert setup["status"] == "setup_available"
+    assert _enriched_tool_a2ui_surfaces("inspect_private_connectors", setup)
+
+
 async def test_private_connector_setup_is_owner_bound_and_exposes_only_safe_metadata(monkeypatch):
     record = {
         "version": 1,
@@ -304,7 +392,7 @@ async def test_private_connector_setup_is_owner_bound_and_exposes_only_safe_meta
     candidate = context()
     candidate.state["hussh:consent_token"] = "synthetic-owner-token"
     async with mcp_turn_scope("thread", owner_id="owner", configurations=[record]):
-        result = await module.inspect_private_connectors(candidate)
+        result = await module.inspect_private_connectors(tool_context=candidate)
         assert result == {
             "status": "setup_available",
             "provider": "custom",
@@ -316,11 +404,11 @@ async def test_private_connector_setup_is_owner_bound_and_exposes_only_safe_meta
         assert "synthetic-private-token" not in str(result)
         authority.assert_awaited_once_with("owner", "synthetic-owner-token")
         candidate.state["hussh:conversation_id"] = "other-thread"
-        assert (await module.inspect_private_connectors(candidate))["status"] == "blocked"
+        assert (await module.inspect_private_connectors("custom", candidate))["status"] == "blocked"
         candidate.state["hussh:conversation_id"] = "thread"
         candidate.user_id = "other"
-        assert (await module.inspect_private_connectors(candidate))["status"] == "blocked"
-    assert (await module.inspect_private_connectors(context()))["status"] == "unavailable"
+        assert (await module.inspect_private_connectors("custom", candidate))["status"] == "blocked"
+    assert (await module.inspect_private_connectors("custom", context()))["status"] == "unavailable"
 
 
 def typed(text):
@@ -366,9 +454,11 @@ async def test_private_connector_setup_does_not_claim_an_unavailable_vault_catal
     candidate = context()
     candidate.state["hussh:consent_token"] = "synthetic-owner-token"
     async with mcp_turn_scope("thread", owner_id="owner", configurations=[]):
-        assert (await module.inspect_private_connectors(candidate))["status"] == "blocked"
+        assert (await module.inspect_private_connectors("custom", candidate))["status"] == "blocked"
     async with mcp_turn_scope("thread"):
-        assert (await module.inspect_private_connectors(candidate))["status"] == "unavailable"
+        assert (await module.inspect_private_connectors("custom", candidate))[
+            "status"
+        ] == "unavailable"
 
 
 @pytest.mark.parametrize("private_pod", [False, True])
@@ -459,7 +549,7 @@ async def test_vault_connector_joins_native_discovery_review_refresh_and_disable
         if private_pod:
             with pytest.raises(ExternalMcpError, match="Connector unavailable"):
                 await scope.resolve_connection(candidate, "curated-not-supplied")
-            assert (await module.inspect_private_connectors(candidate))[
+            assert (await module.inspect_private_connectors("custom", candidate))[
                 "status"
             ] == "setup_available"
             admission.return_value = False

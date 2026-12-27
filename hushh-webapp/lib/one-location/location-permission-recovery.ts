@@ -41,6 +41,16 @@ export type LocationRecoveryTarget =
   | "chromium-android"
   | "safari-desktop"
   | "safari-ios"
+  /** Google app on iPhone/iPad (GSA) — has its own iOS Location Services toggle and no Safari aA menu. */
+  | "google-ios"
+  /** Chrome on iPhone/iPad (CriOS) — has its own iOS Location Services toggle and address-bar control. */
+  | "chrome-ios"
+  /** Edge on iPhone/iPad (EdgiOS) — has its own iOS Location Services toggle. */
+  | "edge-ios"
+  /** Firefox on iPhone/iPad (FxiOS) — has its own iOS Location Services toggle. */
+  | "firefox-ios"
+  /** Embedded iOS in-app WebViews (WhatsApp, Slack, Instagram, LinkedIn, Gmail, etc.). */
+  | "ios-inapp"
   | "firefox"
   /** Our own iOS app. Here a Settings button genuinely works. */
   | "ios-app"
@@ -92,15 +102,23 @@ export function detectLocationRecoveryTarget(
 
   if (!ua) return "browser";
 
-  // Every iPhone/iPad browser is Safari's engine and shares Safari's settings,
-  // so CriOS/FxiOS deliberately land here too.
-  if (/iphone|ipad|ipod/.test(ua)) return "safari-ios";
+  // On iPhone/iPad, each browser app (Google app, Chrome, Edge, Firefox,
+  // in-app WebViews, and Safari) has its own iOS Location Services switch and
+  // different address-bar UI — never send non-Safari iOS users to Safari's aA menu.
+  if (/iphone|ipad|ipod/.test(ua)) {
+    if (/\bgsa\//.test(ua)) return "google-ios";
+    if (/\bcrios\//.test(ua)) return "chrome-ios";
+    if (/\bedgios\//.test(ua)) return "edge-ios";
+    if (/\bfxios\//.test(ua)) return "firefox-ios";
+    if (!/\bsafari\//.test(ua)) return "ios-inapp";
+    return "safari-ios";
+  }
 
-  if (/firefox|fxios/.test(ua)) return "firefox";
+  if (/firefox/.test(ua)) return "firefox";
 
   // Edge and Opera announce Chrome as well; treat the whole family alike
   // because they share the address-bar control this advice points at.
-  const chromium = /chrome|chromium|crios|edg\//.test(ua);
+  const chromium = /chrome|chromium|edg\//.test(ua);
   if (chromium) return /android/.test(ua) ? "chromium-android" : "chromium-desktop";
 
   if (/safari/.test(ua)) return "safari-desktop";
@@ -139,9 +157,54 @@ const GUIDES: Record<LocationRecoveryTarget, Omit<LocationRecoveryGuide, "target
   "safari-ios": {
     title: "Safari is blocking location for this site",
     steps: [
-      "Tap the aA icon in the address bar, then Website Settings.",
+      "Tap the icon in the address bar (aA or Page Menu), then Website Settings.",
       "Set Location to Allow.",
-      "If it is still off, open Settings, then Privacy & Security, then Location Services, and turn on Safari Websites.",
+      "If still off, open Settings, then Privacy & Security, then Location Services, then Safari Websites.",
+    ],
+    canOpenSettings: false,
+  },
+  "google-ios": {
+    title: "Google app is blocking location for this site",
+    steps: [
+      "Open iPhone Settings, then Privacy & Security, then Location Services, then Google, and allow While Using the App.",
+      "Or tap the share icon and open this page in Safari.",
+      "Come back here — it turns on by itself.",
+    ],
+    canOpenSettings: false,
+  },
+  "chrome-ios": {
+    title: "Chrome is blocking location for this site",
+    steps: [
+      "Open iPhone Settings, then Privacy & Security, then Location Services, then Chrome, and allow While Using the App.",
+      "Return to Chrome, tap the icon left of the web address, and turn Location on.",
+      "Come back here — it turns on by itself.",
+    ],
+    canOpenSettings: false,
+  },
+  "edge-ios": {
+    title: "Edge is blocking location for this site",
+    steps: [
+      "Open iPhone Settings, then Privacy & Security, then Location Services, then Edge, and allow While Using the App.",
+      "Return to Edge, tap the icon in the address bar, and allow Location.",
+      "Come back here — it turns on by itself.",
+    ],
+    canOpenSettings: false,
+  },
+  "firefox-ios": {
+    title: "Firefox is blocking location for this site",
+    steps: [
+      "Open iPhone Settings, then Privacy & Security, then Location Services, then Firefox, and allow While Using the App.",
+      "Return to Firefox and reload this page to allow Location.",
+      "Come back here — it turns on by itself.",
+    ],
+    canOpenSettings: false,
+  },
+  "ios-inapp": {
+    title: "This in-app browser is blocking location",
+    steps: [
+      "Tap the share or menu button and choose Open in Safari.",
+      "Allow location when Safari asks.",
+      "Or allow Location for this app in iPhone Settings, then Privacy & Security, then Location Services — it turns on by itself.",
     ],
     canOpenSettings: false,
   },

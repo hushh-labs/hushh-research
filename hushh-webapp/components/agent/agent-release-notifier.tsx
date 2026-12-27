@@ -9,7 +9,7 @@ import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { useManagedReleaseNotice, usePodReleaseNotice, useReleaseNoticeController } from "@/lib/agent/use-release-notices";
 
 /** App announcements and verified pod receipts share presentation, not authority. */
-export function AgentReleaseNotifier() {
+export function AgentReleaseNotifier({ paused = false }: { paused?: boolean }) {
   const { userId, loading } = useAuth();
   const { hasVaultAccess, onboardingActive } = useAgentRuntimeState();
   const pathname = normalizeStaticExportPathname(usePathname() ?? "");
@@ -17,9 +17,11 @@ export function AgentReleaseNotifier() {
   // information, or works in the framed Location map. The owner epoch retires
   // queued work without marking it seen.
   const reviewingInformation = pathname === ROUTES.CONSENTS || pathname.startsWith("/people/") || isFocusedLocationMapRoute(pathname);
-  const ownerId = !loading && hasVaultAccess && !onboardingActive && !reviewingInformation ? userId ?? null : null;
+  const ownerId = !loading && hasVaultAccess && !onboardingActive && !paused && !reviewingInformation ? userId ?? null : null;
   const controller = useReleaseNoticeController(ownerId);
   useManagedReleaseNotice(ownerId, controller.present);
   usePodReleaseNotice(ownerId, controller.present);
+  // The dialog reads the search params, so Chat, which is prerendered, leaves it out.
+  if (paused) return null;
   return <ReleaseNoticeDialog notice={controller.notice} onPresented={controller.presented} onClose={controller.close} />;
 }

@@ -89,7 +89,10 @@ WITH participants AS (
     drive_share_requests.preparation_next_at AS automatic_queued_at,
     {owner_search_waiting_since} AS owner_search_waiting_since,
     {owner_evaluation_waiting_since} AS owner_evaluation_waiting_since,
-    {trusted_sharing_waiting_since} AS trusted_sharing_waiting_since
+    {trusted_sharing_waiting_since} AS trusted_sharing_waiting_since,
+    GREATEST(drive_share_requests.updated_at,{refund_updated_at},
+      CASE WHEN drive_share_requests.status IN ('pending','preparing','review_ready')
+        THEN drive_share_requests.expires_at END) AS changed_at
   FROM drive_share_requests
   {identity_joins}
   WHERE drive_share_requests.user_id=:user
@@ -99,7 +102,8 @@ WITH participants AS (
     NULL::text,NULL::text,NULL::text,FALSE,FALSE,FALSE,FALSE,NULL::text,NULL::integer,NULL::text,NULL::boolean,FALSE,NULL::timestamptz,FALSE,
     FALSE,FALSE,FALSE,NULL::integer,NULL::integer,NULL::boolean,FALSE,NULL::boolean,
     NULL::timestamptz,NULL::text,NULL::text,NULL::integer,NULL::boolean,FALSE,NULL::integer,FALSE,FALSE,
-    NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,NULL::timestamptz
+    NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,
+    private_request_erased_at
   FROM drive_share_management_contexts
   WHERE user_id=:user AND private_request_erased_at IS NOT NULL{queries}
 ), classified AS (
@@ -148,9 +152,51 @@ WITH participants AS (
     OR (source='query' AND (strpos(lower('Drive question'),:query)>0
       OR strpos(lower('Google Drive question'),:query)>0
       OR strpos(lower('DRIVE_QUERY_REVIEW'),:query)>0))
-  )
+  ){cleared}
 )
 """
+
+# Hides what ended by the owner's clear mark. A file still shared, a removal
+# Google has not confirmed and money still being settled are not finished.
+# OFFSET 0 keeps each check a lookup by request. Without it the planner joins
+# them to every owner's rows.
+_CLEARED = """ AND NOT (
+    bucket='history' AND changed_at<=:cleared_at
+    AND payment_reconciliation_required IS NOT TRUE
+    AND (refund_status IS NULL OR refund_status='succeeded')
+    AND NOT EXISTS (
+      SELECT 1 FROM drive_share_permission_operations g
+      LEFT JOIN drive_share_permission_operations r
+        ON r.parent_operation_id=g.operation_id AND r.kind='revoke'
+      WHERE g.request_id=entries.request_id AND g.kind='grant'
+        AND (GREATEST(g.updated_at,r.updated_at)>:cleared_at
+          OR g.state IN ('queued','dispatching','unknown')
+          OR r.state IN ('queued','dispatching','unknown')
+          OR (g.state IN ('succeeded','preexisting','present_unattributed')
+            AND NOT EXISTS (
+              SELECT 1 FROM drive_share_permission_operations done
+              WHERE done.parent_operation_id=g.operation_id AND done.kind='revoke'
+                AND done.state IN ('succeeded','absent')))) OFFSET 0)
+    {bulk_shared}
+  )"""
+# Automatic sharing completes into History while its files are still shared. Its
+# removals outlive the shares when the other person deletes their account.
+_BULK_SHARED = """AND NOT EXISTS (
+      SELECT 1 FROM drive_request_bulk_removals r
+      WHERE r.request_id=entries.request_id
+        AND (r.state NOT IN ('removed','absent') OR r.updated_at>:cleared_at) OFFSET 0)
+    AND NOT EXISTS (
+      SELECT 1 FROM drive_share_requests q
+      JOIN drive_bulk_shares b ON b.user_id=q.user_id AND b.origin_request_id=q.request_id
+      WHERE q.request_id=entries.request_id AND EXISTS (
+        SELECT 1 FROM drive_bulk_share_effects e
+        WHERE e.share_id=b.share_id
+          AND (e.safe_error_code='permission_outcome_unknown' OR e.state IN ('queued',
+            'dispatching','unknown','succeeded','preexisting','present_unattributed'))
+          AND NOT EXISTS (
+            SELECT 1 FROM drive_request_bulk_removals r WHERE r.share_id=e.share_id
+              AND r.position=e.position AND r.recipient_user_id=e.recipient_user_id OFFSET 0)
+        OFFSET 0) OFFSET 0)"""
 
 # Questions carry no provider operations, so they never classify as active grants.
 _QUERIES = """
@@ -167,7 +213,9 @@ _QUERIES = """
     NULL::text,NULL::text,NULL::text,FALSE,FALSE,FALSE,FALSE,NULL::text,NULL::integer,NULL::text,NULL::boolean,FALSE,NULL::timestamptz,FALSE,
     FALSE,FALSE,FALSE,NULL::integer,NULL::integer,NULL::boolean,FALSE,NULL::boolean,
     NULL::timestamptz,NULL::text,NULL::text,NULL::integer,NULL::boolean,FALSE,NULL::integer,FALSE,FALSE,
-    NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,NULL::timestamptz
+    NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,
+    GREATEST(updated_at,CASE WHEN status IN ('pending','running') THEN expires_at END,
+      CASE WHEN status='running' THEN decided_at+interval '300 seconds' END)
   FROM drive_live_query_requests WHERE user_id=:user OR requester_user_id=:user"""
 
 _OWNER_SEARCH_STATE = """(
@@ -326,6 +374,8 @@ _REFUND_STATUS = """(SELECT refund.status FROM drive_request_payment_refunds ref
   WHERE refund.request_id=drive_share_requests.request_id
     AND drive_share_requests.recipient_user_id=:user)"""
 
+_REFUND_UPDATED_AT = _REFUND_STATUS.replace("refund.status", "refund.updated_at")
+
 _REFUND_AMOUNT_CENTS = """(SELECT refund.amount_cents FROM drive_request_payment_refunds refund
   WHERE refund.request_id=drive_share_requests.request_id
     AND drive_share_requests.recipient_user_id=:user)"""
@@ -376,8 +426,11 @@ def _projection(
     packages: bool = False,
     v1_live: bool = False,
     evaluations: bool = False,
+    cleared: bool = False,
 ) -> str:
     projection = _PROJECTION.replace("{queries}", _QUERIES if queries else "")
+    projection = projection.replace("{cleared}", _CLEARED if cleared else "")
+    projection = projection.replace("{bulk_shared}", _BULK_SHARED if bulk else "")
     projection = projection.replace("{identity_joins}", _IDENTITY_JOINS if identity_cache else "")
     projection = projection.replace(
         "{counterpart_label}",
@@ -499,6 +552,7 @@ def _projection(
         if payments
         else "NULL::text",
         "refund_status": _REFUND_STATUS if payments else "NULL::text",
+        "refund_updated_at": _REFUND_UPDATED_AT if payments else "NULL::timestamptz",
         "refund_amount_cents": _REFUND_AMOUNT_CENTS
         if payments and payout_projection
         else "NULL::integer",
@@ -1058,7 +1112,7 @@ class DriveSharingCenterContributor(ExternalConnectorLifecycleStore):
             "background_disclosure": LIVE_BACKGROUND_DISCLOSURE,
         }
 
-    async def counts(self, user_id: str) -> dict[str, int]:
+    async def counts(self, user_id: str, *, cleared_at: datetime | None = None) -> dict[str, int]:
         if not self._supports_projection():
             return {**dict.fromkeys(BUCKETS, 0), "schema_available": False}
 
@@ -1082,10 +1136,11 @@ class DriveSharingCenterContributor(ExternalConnectorLifecycleStore):
                         packages=capabilities.packages,
                         v1_live=capabilities.v1_live,
                         evaluations=capabilities.evaluations,
+                        cleared=cleared_at is not None,
                     )  # nosec B608
                     + "SELECT bucket,count(*) AS total FROM filtered GROUP BY bucket"
                 ),
-                self._params(user_id),
+                {**self._params(user_id), "cleared_at": cleared_at},
             ).mappings()
             return {
                 **dict.fromkeys(BUCKETS, 0),
@@ -1096,7 +1151,14 @@ class DriveSharingCenterContributor(ExternalConnectorLifecycleStore):
         return cast(dict[str, int], await self._transaction(operation))
 
     async def page(
-        self, user_id: str, *, bucket: str, limit: int, offset: int = 0, query: str = ""
+        self,
+        user_id: str,
+        *,
+        bucket: str,
+        limit: int,
+        offset: int = 0,
+        query: str = "",
+        cleared_at: datetime | None = None,
     ) -> dict[str, Any]:
         if bucket not in BUCKETS or not 1 <= limit <= 100000 or not 0 <= offset <= 100000:
             raise ValueError("invalid_document_projection_page")
@@ -1125,6 +1187,7 @@ class DriveSharingCenterContributor(ExternalConnectorLifecycleStore):
                             packages=capabilities.packages,
                             v1_live=capabilities.v1_live,
                             evaluations=capabilities.evaluations,
+                            cleared=cleared_at is not None,
                         )  # nosec B608
                         + """
                         SELECT totals.total,page.* FROM (SELECT count(*) AS total FROM filtered) totals
@@ -1138,6 +1201,7 @@ class DriveSharingCenterContributor(ExternalConnectorLifecycleStore):
                         **self._params(user_id, query=query.strip().lower(), bucket=bucket),
                         "limit": limit,
                         "offset": offset,
+                        "cleared_at": cleared_at,
                     },
                 ).mappings()
             )

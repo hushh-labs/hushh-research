@@ -11,8 +11,12 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ownerPodRequest } from "@/lib/services/pod-app-access";
+import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import * as ownerPod from "@/lib/services/owner-pod-endpoint";
 import { endpointBody, FakeWorld, json, POD_URL, USER, verifyDer } from "../fixtures/owner-pod";
+
+vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: USER }) } }));
 
 describe("owner pod endpoint", () => {
   let world: FakeWorld;
@@ -98,6 +102,86 @@ describe("owner pod endpoint", () => {
     } finally {
       window.__HUSHH_NATIVE_TEST__ = previous;
     }
+  });
+
+  it("shares cold discovery across 14 Calendar reads without combining their actual work", async () => {
+    publishValidatedAuthSessionPrincipal({ firebaseUid: USER, ownerId: USER, accountGeneration: 0 });
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => json({}));
+    const ports = { transport: async () => world.transport(), fetch };
+    try {
+      const enrollment = ownerPod.ensureAppEnrollment(USER, world.transport());
+      await Promise.all(Array.from({ length: 14 }, () =>
+        ownerPodRequest("calendar/schedule/today", { method: "POST" }, ports),
+      ));
+      await enrollment;
+      expect(world.calls.filter(call => call.url.endsWith("/personal-agent/endpoint"))).toHaveLength(1);
+      expect(world.calls.filter(call => call.url === "/api/account/trusted-devices/self-enroll")).toHaveLength(1);
+      expect(world.admitted).toHaveLength(1);
+      expect(fetch).toHaveBeenCalledTimes(14);
+      const sessions = fetch.mock.calls.map(([, init]) => new Headers(init.headers).get("Authorization"));
+      expect(new Set(sessions).size).toBe(1);
+      expect(sessions[0]).toMatch(/^Bearer pst1\./);
+      expect(fetch.mock.calls.every(([url]) => url === POD_URL + "/api/one/pod/calendar/schedule/today")).toBe(true);
+      // A late caller that observed a missing pin before admission reuses the verified revision.
+      await ownerPod.refreshEndpointFromHub(USER, world.transport(), "if-missing");
+      expect(world.calls.filter(call => call.url.endsWith("/personal-agent/endpoint"))).toHaveLength(1);
+    } finally {
+      publishValidatedAuthSessionPrincipal(null);
+    }
+  });
+
+  it("honors a forced refresh and a queued replacement even during cold discovery", async () => {
+    const discover = () => ownerPod.refreshEndpointFromHub(USER, world.transport(), "if-missing");
+    const first = discover();
+    const clear = ownerPod.clearPinnedPodEndpoint(USER);
+    const replacement = discover();
+    await Promise.all([first, clear, replacement]);
+    expect(world.calls.filter(call => call.url.endsWith("/personal-agent/endpoint"))).toHaveLength(2);
+    expect(await ownerPod.loadPinnedEndpoint(USER)).not.toBeNull();
+    world.endpoint = endpointBody({ endpointVersion: 2 });
+    await expect(ownerPod.refreshEndpointFromHub(USER, world.transport())).resolves.toMatchObject({ endpointVersion: 2 });
+    await expect(discover()).resolves.toMatchObject({ endpointVersion: 2 });
+    expect(world.calls.filter(call => call.url.endsWith("/personal-agent/endpoint"))).toHaveLength(3);
+  });
+
+  it("shares a refusal only within one owner session and retries immediately", async () => {
+    const hub = vi.fn(async () => json({}, 503));
+    const discover = (id = USER) => ownerPod.refreshEndpointFromHub(id, { ...world.transport(), hub }, "if-missing");
+    publishValidatedAuthSessionOwner(USER);
+    try {
+      const burst = Array.from({ length: 14 }, () => discover());
+      const other = discover("other-owner");
+      publishValidatedAuthSessionOwner(null);
+      publishValidatedAuthSessionOwner(USER);
+      const results = await Promise.allSettled([...burst, other, discover()]);
+      expect(results.every(r => r.status === "rejected")).toBe(true);
+      expect(hub).toHaveBeenCalledTimes(3);
+      await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:503");
+      expect(hub).toHaveBeenCalledTimes(4);
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+    }
+  });
+
+  it("verifies a current signed reviewer pin without admitting, rotating or renewing", async () => {
+    const transport = world.transport();
+    const read = () => ownerPod.reviewerReadConnection(USER, transport);
+    await expect(read()).rejects.toThrow("POD_REVIEWER_READ_UNAVAILABLE");
+    expect(world.calls.every(call => call.target === "hub" && call.init.method === "GET")).toBe(true);
+    const pin = await ownerPod.refreshEndpointFromHub(USER, transport);
+    const admitted = await ownerPod.currentPodConnection(USER, transport);
+    world.calls.length = 0;
+    expect((await read()).session).toEqual(admitted.session);
+    const original = world.endpoint;
+    world.endpoint = endpointBody({ endpointVersion: 2 });
+    await expect(read()).rejects.toThrow("POD_REVIEWER_READ_UNAVAILABLE");
+    world.endpoint = { ...original, url: "https://other.invalid" };
+    await expect(read()).rejects.toThrow(/SIGNATURE/);
+    world.endpoint = original;
+    world.now = admitted.session.expiresAt - 15_000;
+    await expect(read()).rejects.toThrow("POD_REVIEWER_READ_UNAVAILABLE");
+    expect(await ownerPod.loadPinnedEndpoint(USER)).toEqual(pin);
+    expect(world.calls.every(call => call.target === "hub" && call.init.method === "GET")).toBe(true);
   });
 
   it("shares cold admission across concurrent requests without replacing the app identity", async () => {

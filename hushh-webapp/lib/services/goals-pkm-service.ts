@@ -6,7 +6,13 @@ import {
   goalStepTitles,
   isGoalRecord,
   readGoals,
+  sameGoalTitle,
+  validateGoalCheckin,
+  validateGoalEntryKind,
   type Goal,
+  type GoalCheckinConfig,
+  type GoalEntry,
+  type GoalEntryKind,
   type GoalInput,
   type GoalStatus,
 } from "@/lib/goals/goal-model";
@@ -192,6 +198,14 @@ export const GoalsPkmService = {
     return readGoals(data).find(goal => goal.id === goalId) ?? null;
   },
 
+  /** The goal this chat draft became, on this device or another, or one saved by typing under the same name. */
+  async findSavedDraft(params: TodoWriteParams & { draftId: string; title: string }): Promise<Goal | null> {
+    const goalId = goalIdForDraft(params.draftId);
+    const goals = readGoals(await loadDomain(params));
+    return goals.find(goal => goal.id === goalId) ??
+      goals.find(goal => goal.status === "active" && sameGoalTitle(goal.title, params.title)) ?? null;
+  },
+
   async create(input: GoalInput & { taskIds?: string[]; steps?: string[] }, params: GoalWriteParams & { draftId?: string }) {
     const fields = goalInput(input);
     const taskIds = copyTaskIds(input.taskIds ?? []);
@@ -303,7 +317,50 @@ export const GoalsPkmService = {
       status,
       completedAt: status === "completed" ? now : null,
       deletedAt: status === "deleted" ? now : null,
+      // Auto-cancel active check-ins when a goal is completed, archived, or deleted.
+      ...(status !== "active" && goal.checkin?.enabled
+        ? { checkin: { ...goal.checkin, enabled: false } }
+        : {}),
     }));
+  },
+
+  appendEntry(
+    params: GoalEditParams & {
+      entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string };
+    },
+  ) {
+    const kind = validateGoalEntryKind(params.entry.kind);
+    const note = params.entry.note.trim();
+    if (!note || note.length > 2000) throw new GoalContractError("invalid_goal");
+    const entryId = `entry_${crypto.randomUUID()}`;
+    return editGoal(params, (goal, _domain, now) => {
+      if (goal.status !== "active") throw new GoalContractError("goal_conflict");
+      const nextEntry: GoalEntry = {
+        id: entryId,
+        at: now,
+        kind,
+        note,
+        ...(typeof params.entry.value === "number" && Number.isFinite(params.entry.value)
+          ? { value: params.entry.value }
+          : {}),
+        ...(params.entry.unit?.trim() ? { unit: params.entry.unit.trim().slice(0, 32) } : {}),
+      };
+      const existing = Array.isArray(goal.entries) ? goal.entries : [];
+      return { ...goal, entries: [...existing, nextEntry].slice(-100) };
+    });
+  },
+
+  updateCheckin(params: GoalEditParams & { checkin: GoalCheckinConfig | null }) {
+    const checkin = validateGoalCheckin(params.checkin);
+    return editGoal(params, (goal) => {
+      if (checkin?.enabled && goal.status !== "active") {
+        throw new GoalContractError("goal_conflict");
+      }
+      return {
+        ...goal,
+        checkin,
+      };
+    });
   },
 
   setTaskLinks(params: GoalEditParams & { taskIds: string[] }) {

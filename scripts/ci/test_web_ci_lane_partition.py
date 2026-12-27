@@ -199,6 +199,30 @@ def _reaches_playwright(script: str, scripts: dict[str, str], seen: set[str]) ->
     )
 
 
+def test_shared_sheet_consumer_selection() -> None:
+    scripts = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))["scripts"]
+    contract = "__tests__/components/shared-sheet-consumers.contract.test.tsx"
+    assert contract in shlex.split(scripts["verify:bottom-sheet"])
+
+    with tempfile.TemporaryDirectory(dir=ROOT / "hushh-webapp/components") as tmp:
+        surface = Path(tmp) / "new [surface].tsx"
+        env = {
+            "WEB_TARGETED_CHANGED_FILES": surface.relative_to(ROOT).as_posix(),
+            "WEB_TARGETED_PART": "node",
+            "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        }
+        surface.write_text("import { Sheet } from\n  '@/components/ui/sheet';\n", encoding="utf-8")
+        code, calls, output = _run(TARGETED, env)
+        assert code == 0 and calls.count("run verify:bottom-sheet") == 1, output
+
+        code, _, output = _run(TARGETED, {**env, "NPM_STUB_FAIL": "verify:bottom-sheet"})
+        assert code != 0 and "Targeted web check failed: bottom sheet" in output, output
+
+        surface.write_text("import { Panel } from '@/components/ui/sheet-panel';\n", encoding="utf-8")
+        code, calls, output = _run(TARGETED, env)
+        assert code == 0 and "run verify:bottom-sheet" not in calls, output
+
+
 def test_targeted_legs_partition_the_matched_packs() -> None:
     changed = _one_matching_file_per_pack()
     runs: dict[str, list[str]] = {}
@@ -796,6 +820,7 @@ def main() -> int:
         test_presentation_filter_preserves_interaction_and_lifecycle_cases,
         test_web_install_preserves_shared_dependencies,
         test_build_exports_explicit_and_default_backend_origins,
+        test_shared_sheet_consumer_selection,
         test_targeted_legs_partition_the_matched_packs,
         test_functional_browser_plans_keep_chromium_from_multi_project_packs,
         test_browser_commands_report_all_failures_but_stop_on_cancellation,

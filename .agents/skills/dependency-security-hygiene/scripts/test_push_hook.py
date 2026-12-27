@@ -1,6 +1,7 @@
 """Exercise the real pre-push shell gate in a disposable repository without remotes."""
 
 import os
+import re
 import select
 import subprocess
 import sys
@@ -46,16 +47,15 @@ os.read(int(os.environ["RELEASE"]), 1)
 sys.exit(7)
 """)
         self.git("add", ".")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                 "commit", "-qm", "local fixture")
-        self.sha = self.git("rev-parse", "HEAD")
+        # The hook compares the reviewed tree. No commit, signing or remote is needed.
+        self.sha = self.git("write-tree")
         self.git("update-ref", "refs/remotes/origin/dev", self.sha)
         self.branch = f"refs/heads/topic/fixture {self.sha} refs/heads/topic/$literal;one {self.sha}\n"
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env, text=True).strip()
 
-    def invoke(self, refs, *, status=0, launches=0, **env):
+    def invoke(self, refs, *, status=0, launches=0, triggers=None, **env):
         for name in ("delegate.args", "delegate.refs", "gh.args"):
             (self.repo / name).unlink(missing_ok=True)
         # A worker waits for the hook to return. The inherited recording pipe
@@ -82,7 +82,13 @@ sys.exit(7)
                 break
             events += data
         self.assertEqual(result.returncode, status, result.stderr)
-        self.assertEqual(events, b"--on-push\n" * launches)
+        ids = re.findall(r"invocation_id=([a-f0-9]{32})\b", result.stderr)
+        self.assertEqual(len(ids), launches, result.stderr)
+        expected = "".join(
+            f"--on-push --trigger-shas {triggers or self.sha} --invocation-id {item}\n"
+            for item in ids
+        )
+        self.assertEqual(events, expected.encode())
         if "DCO_STATUS" not in env:
             self.assertEqual((self.repo / "delegate.args").read_text(), f"origin\n{remote}\n")
             self.assertEqual((self.repo / "delegate.refs").read_text(), refs)
@@ -91,8 +97,31 @@ sys.exit(7)
 
     def test_multi_ref_push_launches_once_without_waiting_for_worker_success(self):
         extra = f"refs/heads/second {self.sha} refs/heads/second {ZERO}\n"
-        self.assertIn("security/latest.json", self.invoke(self.branch + extra, launches=1))
+        other = "b" * 40
+        extra += f"refs/heads/third {other} refs/heads/third {ZERO}\n"
+        extra += f"refs/heads/skip {'c' * 40} refs/heads/codex/security-dev-npm-x {ZERO}\n"
+        triggers = f"{self.sha},{other}"
+        message = self.invoke(self.branch + extra, launches=1, triggers=triggers)
+        self.assertIn("security/latest.json", message)
+        self.assertIn(triggers, message)
+        self.assertIn(f"local origin/dev {self.sha}", message)
+        self.assertIn("Pushed heads are not verified", message)
+        self.assertNotIn("$literal", message)
         self.assertIn("topic/fixture", (self.repo / "gh.args").read_text().splitlines())
+
+    def test_repeated_push_of_identical_sha_has_distinct_receipt_ids(self):
+        first = self.invoke(self.branch, launches=1)
+        second = self.invoke(self.branch, launches=1)
+        self.assertIn("missing or mismatched ID means no proof", second)
+        self.assertNotEqual(first.split("invocation_id=")[1][:32], second.split("invocation_id=")[1][:32])
+
+    def test_many_refs_bound_trigger_metadata_without_changing_delegate_input(self):
+        shas = [f"{n:040x}" for n in range(1, 20)]
+        refs = "".join(f"refs/heads/x {sha} refs/heads/topic-{i} {ZERO}\n" for i, sha in enumerate(shas))
+        expected = ",".join(shas[:16]) + ",..."
+        message = self.invoke(refs, launches=1, triggers=expected)
+        self.assertIn(expected, message)
+        self.assertNotIn(shas[-1], message)
 
     def test_existing_failures_remain_blocking(self):
         self.invoke(self.branch, status=1, DCO_STATUS="1")
@@ -117,7 +146,8 @@ sys.exit(7)
         self.assertIn("Python 3.11+", self.invoke(self.branch))
 
     def test_detached_head_launches_only_for_noncompanion_branch(self):
-        self.git("checkout", "--quiet", "--detach")
+        # Synthetic detached ref in the disposable fixture only.
+        (self.repo / ".git/HEAD").write_text("d" * 40 + "\n")
         self.invoke(f"HEAD {self.sha} refs/heads/topic {ZERO}\n", launches=1)
         self.invoke(f"HEAD {self.sha} refs/heads/codex/security-dev-npm-abc {ZERO}\n")
 

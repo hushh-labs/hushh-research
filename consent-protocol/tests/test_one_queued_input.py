@@ -336,6 +336,36 @@ async def test_failed_session_append_never_reports_unsaved_input_as_delivered():
         )
 
 
+@pytest.mark.asyncio
+async def test_a_device_removed_during_delivery_does_not_get_its_next_message_saved():
+    registry = queued_input.registry
+    saved = []
+
+    async def append(_session, event):
+        saved.append(event.content.parts[0].text)
+        registry.return_subject("tdv_lost")  # The owner removes the device right now.
+
+    invocation = SimpleNamespace(
+        invocation_id="invocation",
+        branch="",
+        session_service=SimpleNamespace(append_event=append),
+        session=object(),
+    )
+    context = SimpleNamespace(_invocation_context=invocation, state={}, invocation_id="invocation")
+    request = SimpleNamespace(contents=[])
+    async with queued_input.run_scope(OWNER, THREAD, "run-a", accepting=True):
+        for number, device in ((1, "tdv_lost"), (2, "tdv_lost"), (3, "tdv_kept")):
+            registry.enqueue(
+                OWNER, THREAD, f"client-msg-000{number}", f"text {number}", subject_id=device
+            )
+        await queued_input.club_queued_input(context, request)
+        # The first was already being saved. The second is not run.
+        assert saved == ["text 1", "text 3"]
+        assert registry.close_run(OWNER, THREAD, "run-a") == queued_input.Settlement(
+            delivered=("client-msg-0001", "client-msg-0003"), returned=("client-msg-0002",)
+        )
+
+
 @pytest.fixture
 def queue_client(monkeypatch, active_account_lifecycle):
     from api.middleware import require_vault_owner_token

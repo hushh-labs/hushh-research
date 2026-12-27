@@ -275,7 +275,7 @@ Bounds, per backend worker:
 | lifetime through the Next proxy | 90-110 s, below the web server's request timeout (120 s production, 300 s UAT), so proxied streams rotate cleanly |
 | token re-verification | every 30 s, also before releasing a hint that raced the timer; a refusal closes the stream silently |
 | blocked send | 10 s, then the response ends and frees its subscription and slot |
-| streams | at most 6 per worker and 3 per user; a fourth evicts that user's oldest; a full worker answers 503 with `Retry-After: 60` |
+| streams | at most 16 per instance, shared equally by its workers (16 with one worker, 8 each with two), and 3 per user; a fourth evicts that user's oldest; a full worker answers 503 with `Retry-After: 60` |
 
 UAT keeps maximum API concurrency at 20 and requests earlier scale-out with a
 20% concurrency utilization target; this preserves ordinary API/Voice ingress

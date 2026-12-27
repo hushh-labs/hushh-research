@@ -41835,6 +41835,616 @@
     },
     {
       "aliases": [
+        "Open Chat",
+        "open chat",
+        "go to chat",
+        "back to chat",
+        "open one chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.one_chat",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "execution": {
+        "binding_ref": "route:/",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/"
+        }
+      },
+      "goal_id": "goal.route.one_chat",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Chat",
+      "navigation": {
+        "fallback": "/",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": false,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "chat",
+        "one",
+        "conversation"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Switch to Puppy One",
+        "switch to puppy",
+        "switch to puppy one",
+        "use on-device chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "chat.switch_to_puppy",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens Puppy One in the current Chat, including device pairing when needed. Does not start pairing automatically.",
+      "execution": {
+        "binding_ref": "semantic_action:chat.switch_to_puppy",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "chat.switch_to_puppy"
+        }
+      },
+      "goal_id": "goal.chat.switch_to_puppy",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Switch to Puppy One",
+      "navigation": {
+        "fallback": "chat.switch_to_puppy",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "puppy",
+        "on-device"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Switch to One",
+        "switch to one",
+        "switch to cloud",
+        "return to cloud chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "chat.switch_to_one",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Returns to cloud chat with the current model preference.",
+      "execution": {
+        "binding_ref": "semantic_action:chat.switch_to_one",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "chat.switch_to_one"
+        }
+      },
+      "goal_id": "goal.chat.switch_to_one",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Switch to One",
+      "navigation": {
+        "fallback": "chat.switch_to_one",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "one",
+        "cloud"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Change cloud model",
+        "switch model",
+        "switch to Gemini Helium",
+        "switch to Gemini 4 Hydrogen"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "chat.switch_model",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Switches Chat to One and requests the cloud model named by the owner. Supply the full model label or exact ID in model.",
+      "execution": {
+        "binding_ref": "semantic_action:chat.switch_model",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "chat.switch_model"
+        }
+      },
+      "goal_id": "goal.chat.switch_model",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "Which cloud model should I use?",
+            "type": "string",
+            "x-hushh-resolver": "spoken_free_text"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "Which cloud model should I use?",
+            "type": "string",
+            "x-hushh-resolver": "spoken_free_text"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Change cloud model",
+      "navigation": {
+        "fallback": "chat.switch_model",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.form",
+      "required_entities": [],
+      "search_keywords": [
+        "cloud",
+        "model",
+        "gemini"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Ask Email",
         "what needs a reply today",
         "what needs a reply",
@@ -48622,7 +49232,8 @@
         "Start Debate from Preview",
         "start debate",
         "confirm analysis preview",
-        "start analysis debate"
+        "start analysis debate",
+        "start full analysis"
       ],
       "authorization": {
         "guard_ids": [
@@ -51111,11 +51722,10 @@
       "navigation": {
         "fallback": "/one/setup/cloud",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -51265,11 +51875,10 @@
       "navigation": {
         "fallback": "/one/setup/connections",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -51416,11 +52025,10 @@
       "navigation": {
         "fallback": "/one/setup/gmail",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -51566,11 +52174,10 @@
       "navigation": {
         "fallback": "/one/setup/calendar",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -51717,11 +52324,10 @@
       "navigation": {
         "fallback": "/one/setup/location",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -51870,11 +52476,10 @@
       "navigation": {
         "fallback": "/one/setup/email",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52021,11 +52626,10 @@
       "navigation": {
         "fallback": "/one/setup/finance",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52171,11 +52775,10 @@
       "navigation": {
         "fallback": "/one/setup/ria",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52234,452 +52837,6 @@
       "settlement_proof": "validated_route_settlement",
       "side_effect": {
         "classification": "navigation"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Finish setup",
-        "i'm done setting up",
-        "finish setup"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "auth_signed_in"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "setup.hub_master_ack",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Validates the AI access choice, then requires the private vault to be created or unlocked before One opens home.",
-      "execution": {
-        "binding_ref": "semantic_action:setup.hub_master_ack",
-        "executor": {
-          "kind": "existing_ui_semantic_action",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "local_handler",
-          "status": "wired",
-          "target": "setup.hub_master_ack"
-        }
-      },
-      "goal_id": "goal.setup.hub_master_ack",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Finish setup",
-      "navigation": {
-        "fallback": "setup.hub_master_ack",
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": true,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "finish",
-        "done",
-        "vault",
-        "protect",
-        "setup"
-      ],
-      "settlement_proof": "directive_ledger_settlement",
-      "side_effect": {
-        "classification": "client_semantic_action"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Skip",
-        "skip memory import"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "auth_signed_in"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "setup.memory_import_skip",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Discards the unsubmitted draft and completes required setup without importing it.",
-      "execution": {
-        "binding_ref": "semantic_action:setup.memory_import_skip",
-        "executor": {
-          "kind": "existing_ui_semantic_action",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "local_handler",
-          "status": "wired",
-          "target": "setup.memory_import_skip"
-        }
-      },
-      "goal_id": "goal.setup.memory_import_skip",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Skip",
-      "navigation": {
-        "fallback": "setup.memory_import_skip",
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": true,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "memory",
-        "import",
-        "skip"
-      ],
-      "settlement_proof": "directive_ledger_settlement",
-      "side_effect": {
-        "classification": "client_semantic_action"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Continue",
-        "continue setup",
-        "import my memory"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "auth_signed_in"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "setup.hub_continue",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Validates phone, hosting and AI setup, then opens the optional memory import step. It does not acknowledge setup completion.",
-      "execution": {
-        "binding_ref": "semantic_action:setup.hub_continue",
-        "executor": {
-          "kind": "existing_ui_semantic_action",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "local_handler",
-          "status": "wired",
-          "target": "setup.hub_continue"
-        }
-      },
-      "goal_id": "goal.setup.hub_continue",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Continue",
-      "navigation": {
-        "fallback": "setup.hub_continue",
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": true,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "continue",
-        "memory",
-        "import",
-        "setup"
-      ],
-      "settlement_proof": "directive_ledger_settlement",
-      "side_effect": {
-        "classification": "client_semantic_action"
       },
       "supported_entrypoints": [
         "voice",
@@ -59738,7 +59895,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "935355b0b1d621d360a420d3300368cb7b03a9da711d765263ccfda4aca144ee",
+      "projection_digest": "983c989865a4b52217164cc98f6b821e90c39b22a22169fef05f7782fcb96098",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59748,7 +59905,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
+        "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
@@ -59757,7 +59914,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "dd556e3f5c52fad9",
+      "source_revision": "16744f6314b0c587",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61275,7 +61432,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "dd556e3f5c52fad9",
+    "source_revision": "16744f6314b0c587",
     "web": {
       "actions": [
         {
@@ -61318,7 +61475,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "2dbb68eb7c4e71d4073563656470b30d1413430fbd4704f6d35b02e99baa158e",
+      "projection_digest": "1da39efa6bb90b953c9195d06e0306397a14bb9f3755723fb1e948f6abfe0300",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61328,7 +61485,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
+        "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
@@ -61337,7 +61494,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "dd556e3f5c52fad9",
+      "source_revision": "16744f6314b0c587",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62894,14 +63051,26 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "dd556e3f5c52fad9",
+  "revision": "16744f6314b0c587",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
       "action_ids": [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
+        "setup.open_calendar",
+        "setup.open_cloud",
+        "setup.open_connected_systems",
+        "setup.open_connections",
+        "setup.open_email",
+        "setup.open_finance",
+        "setup.open_gmail",
+        "setup.open_location",
+        "setup.open_ria",
         "wallet.add",
         "wallet.list",
         "wallet.reveal"
@@ -64060,12 +64229,10 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.one_pkm"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/pkm/recent",
       "kind": "screen",
-      "label": "pkm_recent",
+      "label": "pkm",
       "route_pattern": "/one/pkm/recent",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
@@ -64617,23 +64784,10 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "setup.hub_continue",
-        "setup.hub_master_ack",
-        "setup.memory_import_skip",
-        "setup.open_calendar",
-        "setup.open_cloud",
-        "setup.open_connected_systems",
-        "setup.open_connections",
-        "setup.open_email",
-        "setup.open_finance",
-        "setup.open_gmail",
-        "setup.open_location",
-        "setup.open_ria"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/setup",
       "kind": "screen",
-      "label": "one_setup_hub",
+      "label": "compatibility_redirect",
       "route_pattern": "/one/setup",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
@@ -65131,16 +65285,12 @@
     }
   ],
   "semantic_diff": {
-    "added": [
-      "actions:auth.sign_in_microsoft"
-    ],
+    "added": [],
     "breaking": [],
-    "changed": [
-      "screens:screen:/login"
-    ],
+    "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "57463f369866bccb",
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },
@@ -65528,6 +65678,16 @@
         {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
+          "capability_id": "api.connections.get.resolve_pending_card",
+          "kind": "backend_api_endpoint",
+          "method": "GET",
+          "operation_name": "resolve_pending_card",
+          "path": "/api/one/connections/requests/pending-card",
+          "service_id": "connections"
+        },
+        {
+          "authorization": "firebase_auth",
+          "binding_status": "discovered_unbound",
           "capability_id": "api.connections.post.accept_connection_request",
           "kind": "backend_api_endpoint",
           "method": "POST",
@@ -65616,7 +65776,7 @@
       "executor_hierarchy": [
         {
           "action_ids": [],
-          "discovered_endpoint_count": 21,
+          "discovered_endpoint_count": 22,
           "kind": "backend_api",
           "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
           "status": "adapter_required"
@@ -67521,21 +67681,21 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
+    "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "d611c568a5d72ce53c5b8487895a194e8c296c409a5ad6591b62dc00551bb4eb",
+    "kai_action_gateway": "6b89559bff06d1e3e7c96e0a9fbbbb419a3a5ffe236765bb13229d88c1f16e4d",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "91aafb558d869163b6a9cc9ff753158b2b92405aaee0106ba9ffa26321b5c09c",
-    "route_orchestration_index": "bfad336b5d0fa720ce76ebdb02e12ea35ae701cfd255bbf35c9ede72fa855d29",
+    "product_agent_registry": "93f6cef010429758946309f389c048fbd337bd79b0c08e734a602a98a41f2135",
+    "route_orchestration_index": "0fc1c3f164791d745db8f4348e7c1e464ff425393ba266c19347ea123afe6f66",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "dd556e3f5c52fad9",
+  "source_revision": "16744f6314b0c587",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "dd556e3f5c52fad9",
+    "current_graph_revision": "16744f6314b0c587",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67551,10 +67711,12 @@
           "05b225bb370b6e59",
           "05dbc46cff0f9eaf",
           "05f5a43ac04150f7",
+          "062073a8d1236683",
           "06db6538bfac1f45",
           "076c05cd70ea69d7",
           "07974bdfcc821de5",
           "081439e95370b410",
+          "086faf0509e387fa",
           "087fe0af56da1339",
           "088870bf76e05156",
           "089dd4c9f391ecfd",
@@ -67563,18 +67725,22 @@
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
           "0b5a745ab3af9c5e",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d1f4106e4b3ae29",
           "0d62d7eee4a25fa1",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e6a579ea26b2b2f",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
           "0ed573b111c33adc",
           "0ed6343a6fd9e823",
+          "0f4d52b634c88188",
           "0f847cb897c39c4a",
           "1016f2f0efc0cbd7",
           "101c32b70ab14a4d",
@@ -67589,6 +67755,7 @@
           "14c2cf10e251484d",
           "14c6b22d359cc06b",
           "14eb52dced97297e",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -67614,10 +67781,13 @@
           "22194555a3198d88",
           "225fd9551e787568",
           "22b91ec0916f167f",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
           "237337e95eed6c93",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -67657,9 +67827,11 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -67682,6 +67854,7 @@
           "3618b09083db26c6",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -67711,8 +67884,11 @@
           "3d7452b2e4a5dbe2",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -67722,6 +67898,7 @@
           "41fcabe47a6c84ca",
           "427976fdc9c31f85",
           "4290bffc350511d9",
+          "431eea9bcdf3e3dc",
           "43c428db7505bdee",
           "43efe9fb3a1513f1",
           "43fbab2867244cf5",
@@ -67742,15 +67919,18 @@
           "46cf37005a39dd75",
           "476a8c21042e9057",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "483f2c0de996d0be",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -67766,6 +67946,7 @@
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
           "511758965444c3bb",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "514233a33ab8fa37",
           "51764a61025de685",
@@ -67774,6 +67955,7 @@
           "525e1bea6e22f1da",
           "52aa88e60c0dd4a2",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "53c411e01494034b",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
@@ -67793,6 +67975,7 @@
           "596e5e51e802662b",
           "5996287e8a4d4b35",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -67808,10 +67991,12 @@
           "5fe7cf2eaf8964c8",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
           "60f052ad508244d1",
           "60f9c47270b215a8",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6211b0f6552f51b8",
           "624cb10c4072d713",
@@ -67829,6 +68014,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -67855,6 +68041,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -67880,8 +68067,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -67988,6 +68177,7 @@
           "99f8c9ff56a09d49",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9ae223df4c27d20f",
@@ -68011,6 +68201,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a0cd8997edf6708d",
           "a15b19201b80a3b0",
@@ -68031,12 +68222,14 @@
           "a557b6e430688973",
           "a5eedaff2a0c0722",
           "a638cd4ec38b0442",
+          "a6651f880061e151",
           "a670375ba9af6300",
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -68047,6 +68240,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aaec4987307cbdee",
@@ -68072,6 +68266,7 @@
           "b255ff5e653c1324",
           "b28721bce54d8cdf",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -68086,6 +68281,7 @@
           "b95e4685d300559d",
           "b9a36b2860d0022c",
           "b9a924f682184910",
+          "b9ceaeb3c72c410b",
           "ba18c0e75894966d",
           "ba35007ae29f72d1",
           "bab8cfa1aa259f7c",
@@ -68102,13 +68298,16 @@
           "bda0bffda4ed0335",
           "bde013a82ef17e29",
           "be22fe6e0fa3f322",
+          "be453be4269d100a",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
           "c055c42ec3fc7da8",
           "c118b9582508fec4",
+          "c1792557bb14b429",
           "c19f96c7fd08b9c1",
           "c1df11d262f16eea",
           "c1f36f4bfe842dd0",
@@ -68141,11 +68340,13 @@
           "cb02b200c8592423",
           "cb10ee16c62231b2",
           "cb4b4f653c99fc16",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc8583ed18265cdb",
           "cc95c62e3c4ec559",
           "cccecbbc8438b3aa",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cd963fae74716e9b",
           "cdd3b2fec6a37894",
@@ -68161,7 +68362,9 @@
           "d09d158e6855de4f",
           "d1893c1a136dc255",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d2fb4bf373169b8d",
           "d3007ff6184e4f81",
@@ -68183,6 +68386,7 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "d71ad90b1264bb6c",
           "d82abfd03561cb0a",
           "d8d96408bbd419cb",
@@ -68192,6 +68396,7 @@
           "da2d10114db8c364",
           "da5bbff3cb5b5b94",
           "da71e0a6ad9e3e1d",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db2187647b28df19",
@@ -68206,9 +68411,11 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -68218,6 +68425,7 @@
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -68259,8 +68467,11 @@
           "ed663d3d6a6d82c5",
           "edaa00dc65d3cb12",
           "edf0ef85a69b4938",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -68278,13 +68489,18 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
           "f5ab7ee0b4be478b",
+          "f5e2bc52628a3dc2",
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -68301,6 +68517,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -68326,10 +68543,12 @@
           "04ea96d84c1cefc8",
           "05b225bb370b6e59",
           "05dbc46cff0f9eaf",
+          "062073a8d1236683",
           "06db6538bfac1f45",
           "076c05cd70ea69d7",
           "07974bdfcc821de5",
           "081439e95370b410",
+          "086faf0509e387fa",
           "088870bf76e05156",
           "089dd4c9f391ecfd",
           "090a2f19bc0592b2",
@@ -68337,14 +68556,18 @@
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d1f4106e4b3ae29",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
           "0ed6343a6fd9e823",
+          "0f4d52b634c88188",
           "101c32b70ab14a4d",
           "107ea1c45a548357",
           "12363284b3810ef5",
@@ -68352,6 +68575,7 @@
           "14b86b8e434fc15c",
           "14c2cf10e251484d",
           "14eb52dced97297e",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -68368,10 +68592,13 @@
           "21fe4f089863dfb8",
           "22194555a3198d88",
           "225fd9551e787568",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
           "237337e95eed6c93",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -68400,7 +68627,9 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "30eb302d10003cd4",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -68418,6 +68647,7 @@
           "35bb1a9b3c210f9b",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -68443,11 +68673,15 @@
           "3d7452b2e4a5dbe2",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
+          "4077b1ed3ea5e376",
           "40d33ecfbb962a88",
           "415dd51703bf0166",
           "41ce76d431046107",
           "427976fdc9c31f85",
+          "431eea9bcdf3e3dc",
           "43c428db7505bdee",
           "43efe9fb3a1513f1",
           "43fbab2867244cf5",
@@ -68464,14 +68698,17 @@
           "46cf37005a39dd75",
           "476a8c21042e9057",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "483f2c0de996d0be",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
           "4bf68648a90a733e",
@@ -68481,11 +68718,13 @@
           "4f73662d0429f94e",
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "51764a61025de685",
           "517c9930b9afa60f",
           "51c19a1b7121c147",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "53c411e01494034b",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
@@ -68502,6 +68741,7 @@
           "596e5e51e802662b",
           "5996287e8a4d4b35",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -68514,8 +68754,10 @@
           "5f7f01f13bf61e53",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6211b0f6552f51b8",
           "624cb10c4072d713",
@@ -68528,6 +68770,7 @@
           "657c474596de4d84",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a5e47527ae2308f",
           "6b2c4a08e232396b",
@@ -68540,6 +68783,7 @@
           "6e5adfcaac095f5e",
           "6e5f5a12b0a2f4ec",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
           "70d968726856f988",
@@ -68557,8 +68801,10 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -68628,6 +68874,7 @@
           "99f0472c14b82aea",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9b520324ac39c69f",
@@ -68642,6 +68889,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a15b19201b80a3b0",
           "a1d2544325f71095",
@@ -68652,9 +68900,11 @@
           "a50de53e048551a0",
           "a5eedaff2a0c0722",
           "a638cd4ec38b0442",
+          "a6651f880061e151",
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a8505f34df1fde72",
           "a86ad32deded024d",
@@ -68663,6 +68913,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aaec4987307cbdee",
@@ -68681,6 +68932,7 @@
           "b255ff5e653c1324",
           "b28721bce54d8cdf",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -68690,6 +68942,7 @@
           "b7ad52dc97b7ca88",
           "b8b9a05e1647124e",
           "b95e4685d300559d",
+          "b9ceaeb3c72c410b",
           "ba35007ae29f72d1",
           "bab8cfa1aa259f7c",
           "baecb590b02d4472",
@@ -68702,8 +68955,11 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "be453be4269d100a",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
+          "c1792557bb14b429",
           "c19f96c7fd08b9c1",
           "c1f36f4bfe842dd0",
           "c324f9d6bea53406",
@@ -68724,10 +68980,12 @@
           "ca9c471d6f7b1264",
           "caf8e02c7634370f",
           "cb02b200c8592423",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc8583ed18265cdb",
           "cc95c62e3c4ec559",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cd963fae74716e9b",
           "cdd3b2fec6a37894",
@@ -68739,7 +68997,9 @@
           "d08f8e86eff7643e",
           "d09d158e6855de4f",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d3007ff6184e4f81",
           "d32e91a7e8752b12",
@@ -68753,9 +69013,11 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "da2d10114db8c364",
           "da5bbff3cb5b5b94",
           "da71e0a6ad9e3e1d",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db2187647b28df19",
@@ -68766,9 +69028,11 @@
           "dc71ffd60b28ec25",
           "dc84beb721eb8553",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
           "dfc231f8c73ffba5",
@@ -68777,6 +69041,7 @@
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -68802,7 +69067,10 @@
           "ebdc0bba363a1784",
           "ebddcf5afa07b6bb",
           "ed663d3d6a6d82c5",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -68814,10 +69082,15 @@
           "f3633843012f1860",
           "f3bc183933dc30a8",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
+          "f5e2bc52628a3dc2",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f80bff3eac63a357",
@@ -68828,6 +69101,7 @@
           "fa8ce03e294e7564",
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -68849,20 +69123,27 @@
           "03a498f93fa0395e",
           "04ea96d84c1cefc8",
           "05dbc46cff0f9eaf",
+          "062073a8d1236683",
           "081439e95370b410",
+          "086faf0509e387fa",
           "088870bf76e05156",
           "090a2f19bc0592b2",
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
+          "0e203b99a199130c",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
+          "0f4d52b634c88188",
           "107ea1c45a548357",
           "12363284b3810ef5",
           "14c2cf10e251484d",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -68877,8 +69158,11 @@
           "21f4bb4e65c84a2b",
           "21fe4f089863dfb8",
           "225fd9551e787568",
+          "22c48e470f393b69",
           "235715f443cf1d03",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -68902,7 +69186,9 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "30eb302d10003cd4",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "3224efe806ab1cf0",
           "327879a42511d659",
@@ -68916,6 +69202,7 @@
           "359a5d0d17e20b3f",
           "35bb1a9b3c210f9b",
           "363e4905bbb538aa",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -68934,9 +69221,13 @@
           "3d337a33a77ba9e3",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
+          "4077b1ed3ea5e376",
           "40d33ecfbb962a88",
           "415dd51703bf0166",
+          "431eea9bcdf3e3dc",
           "43fbab2867244cf5",
           "4412e014cc3dba38",
           "443d82174b147695",
@@ -68946,21 +69237,26 @@
           "450b9e4b6e122eac",
           "46cf37005a39dd75",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4bc46cba7482adb6",
           "4bf68648a90a733e",
           "4c21974288ffb637",
           "4f73662d0429f94e",
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "51764a61025de685",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
@@ -68973,6 +69269,7 @@
           "589be08eb5016fc9",
           "596e5e51e802662b",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -68982,13 +69279,16 @@
           "5f122f298e673dd4",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6293e66741c03f49",
           "63d103b4ab44f723",
           "642727cf6b6b099f",
           "64ba3c32907b8fb8",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
@@ -68996,6 +69296,7 @@
           "6d5516431263c01e",
           "6da57b933e56fa50",
           "6e5adfcaac095f5e",
+          "6f8a6b9ce8f7a4b1",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
           "70d968726856f988",
@@ -69010,7 +69311,9 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -69059,6 +69362,7 @@
           "99f0472c14b82aea",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9bc57f5af30ec6a0",
@@ -69067,6 +69371,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a15b19201b80a3b0",
           "a1d2544325f71095",
@@ -69074,7 +69379,9 @@
           "a32cbafb440d4169",
           "a50de53e048551a0",
           "a5eedaff2a0c0722",
+          "a6651f880061e151",
           "a6a56849b0a87960",
+          "a6f03b9951aca785",
           "a8505f34df1fde72",
           "a86ad32deded024d",
           "a8a79111f768f1c0",
@@ -69082,6 +69389,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aba723a8b59080fc",
@@ -69092,6 +69400,7 @@
           "b0d0ca02841770a2",
           "b255ff5e653c1324",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -69100,6 +69409,7 @@
           "b7ad52dc97b7ca88",
           "b8b9a05e1647124e",
           "b95e4685d300559d",
+          "b9ceaeb3c72c410b",
           "ba35007ae29f72d1",
           "baecb590b02d4472",
           "bb6aafdd35439578",
@@ -69111,7 +69421,10 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "be453be4269d100a",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
+          "c1792557bb14b429",
           "c1f36f4bfe842dd0",
           "c324f9d6bea53406",
           "c32cf5e00a63cfc1",
@@ -69127,9 +69440,11 @@
           "ca9c471d6f7b1264",
           "caf8e02c7634370f",
           "cb02b200c8592423",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc95c62e3c4ec559",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cdd3b2fec6a37894",
           "ce1aac9a7365b169",
@@ -69137,7 +69452,9 @@
           "cf1cb84e4914c6e0",
           "d0767c6aa966b12c",
           "d08f8e86eff7643e",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d32e91a7e8752b12",
           "d3330cd60993d5f9",
@@ -69149,7 +69466,9 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "da5bbff3cb5b5b94",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db6c063629798207",
@@ -69157,14 +69476,17 @@
           "dbedaff95c8093f8",
           "dc6ce006c8528745",
           "dc71ffd60b28ec25",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
+          "dee5ef581e30d3ef",
           "df8b1ca05d72e39b",
           "dfc231f8c73ffba5",
           "dff456f3e42fe611",
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e315721117a15719",
           "e319d82ae89430c3",
@@ -69177,7 +69499,10 @@
           "e8f2acb9cf024482",
           "e96f2692148658c9",
           "e9c6dab34863c985",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -69187,16 +69512,22 @@
           "f3633843012f1860",
           "f3bc183933dc30a8",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
+          "f5e2bc52628a3dc2",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f80bff3eac63a357",
           "f85fb4034950f39f",
           "f897f9c8e8d18f06",
           "f8c88acb1765c9e4",
           "f983aa55787399ad",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -69578,7 +69909,7 @@
           "fe7124ad349b7300",
           "fed9c40b9bb74ea8"
         ],
-        "workflow_digest": "476fcbe83d3cf1b43bd8cc6956ba1d9ed7403492882c5a4aa0305c7195c99a73",
+        "workflow_digest": "2a9f764c0e6408d1edbb04d78a6df522bc8f3bcba7faf34600b699485a753efe",
         "workflow_id": "workflow.setup.connections",
         "workflow_version": 1
       },
@@ -69592,10 +69923,12 @@
           "04ea96d84c1cefc8",
           "05b225bb370b6e59",
           "05dbc46cff0f9eaf",
+          "062073a8d1236683",
           "06db6538bfac1f45",
           "076c05cd70ea69d7",
           "07974bdfcc821de5",
           "081439e95370b410",
+          "086faf0509e387fa",
           "087fe0af56da1339",
           "088870bf76e05156",
           "089dd4c9f391ecfd",
@@ -69604,16 +69937,20 @@
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
           "0b5a745ab3af9c5e",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d1f4106e4b3ae29",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
           "0ed573b111c33adc",
           "0ed6343a6fd9e823",
+          "0f4d52b634c88188",
           "0f847cb897c39c4a",
           "101c32b70ab14a4d",
           "107ea1c45a548357",
@@ -69625,6 +69962,7 @@
           "14c2cf10e251484d",
           "14c6b22d359cc06b",
           "14eb52dced97297e",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -69646,10 +69984,13 @@
           "21fe4f089863dfb8",
           "22194555a3198d88",
           "225fd9551e787568",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
           "237337e95eed6c93",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -69689,9 +70030,11 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -69713,6 +70056,7 @@
           "3618b09083db26c6",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -69741,8 +70085,11 @@
           "3d7452b2e4a5dbe2",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -69751,6 +70098,7 @@
           "41ce76d431046107",
           "427976fdc9c31f85",
           "4290bffc350511d9",
+          "431eea9bcdf3e3dc",
           "43c428db7505bdee",
           "43efe9fb3a1513f1",
           "43fbab2867244cf5",
@@ -69770,15 +70118,18 @@
           "46cf37005a39dd75",
           "476a8c21042e9057",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "483f2c0de996d0be",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -69792,12 +70143,14 @@
           "5009d0612016fd66",
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "514233a33ab8fa37",
           "51764a61025de685",
           "517c9930b9afa60f",
           "51c19a1b7121c147",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "53c411e01494034b",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
@@ -69816,6 +70169,7 @@
           "596e5e51e802662b",
           "5996287e8a4d4b35",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -69829,9 +70183,11 @@
           "5f7f01f13bf61e53",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
           "60f052ad508244d1",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6211b0f6552f51b8",
           "624cb10c4072d713",
@@ -69848,6 +70204,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a5e47527ae2308f",
@@ -69872,6 +70229,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -69894,8 +70252,10 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -69992,6 +70352,7 @@
           "99f0472c14b82aea",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9ae223df4c27d20f",
@@ -70011,6 +70372,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a0cd8997edf6708d",
           "a15b19201b80a3b0",
@@ -70027,12 +70389,14 @@
           "a557b6e430688973",
           "a5eedaff2a0c0722",
           "a638cd4ec38b0442",
+          "a6651f880061e151",
           "a670375ba9af6300",
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -70043,6 +70407,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aaec4987307cbdee",
@@ -70065,6 +70430,7 @@
           "b255ff5e653c1324",
           "b28721bce54d8cdf",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -70079,6 +70445,7 @@
           "b95e4685d300559d",
           "b9a36b2860d0022c",
           "b9a924f682184910",
+          "b9ceaeb3c72c410b",
           "ba18c0e75894966d",
           "ba35007ae29f72d1",
           "bab8cfa1aa259f7c",
@@ -70093,10 +70460,13 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "be453be4269d100a",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
+          "c1792557bb14b429",
           "c19f96c7fd08b9c1",
           "c1f36f4bfe842dd0",
           "c324f9d6bea53406",
@@ -70123,10 +70493,12 @@
           "ca9c471d6f7b1264",
           "caf8e02c7634370f",
           "cb02b200c8592423",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc8583ed18265cdb",
           "cc95c62e3c4ec559",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cd963fae74716e9b",
           "cdd3b2fec6a37894",
@@ -70139,7 +70511,9 @@
           "d08f8e86eff7643e",
           "d09d158e6855de4f",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d2fb4bf373169b8d",
           "d3007ff6184e4f81",
@@ -70159,6 +70533,7 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "d71ad90b1264bb6c",
           "d82abfd03561cb0a",
           "d8d96408bbd419cb",
@@ -70168,6 +70543,7 @@
           "da2d10114db8c364",
           "da5bbff3cb5b5b94",
           "da71e0a6ad9e3e1d",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db2187647b28df19",
@@ -70182,9 +70558,11 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -70194,6 +70572,7 @@
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -70231,8 +70610,11 @@
           "ed663d3d6a6d82c5",
           "edaa00dc65d3cb12",
           "edf0ef85a69b4938",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -70247,12 +70629,17 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
           "f5ab7ee0b4be478b",
+          "f5e2bc52628a3dc2",
           "f5e5938138c09753",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -70266,6 +70653,7 @@
           "fac4fe10478339eb",
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -70361,19 +70749,26 @@
           "04e654e3e0881a7f",
           "04ea96d84c1cefc8",
           "05dbc46cff0f9eaf",
+          "062073a8d1236683",
           "076c05cd70ea69d7",
           "081439e95370b410",
+          "086faf0509e387fa",
           "088870bf76e05156",
           "090a2f19bc0592b2",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
+          "0f4d52b634c88188",
           "107ea1c45a548357",
           "14c2cf10e251484d",
+          "1542286309328991",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
           "19ebeade48749115",
@@ -70387,9 +70782,12 @@
           "21f4bb4e65c84a2b",
           "21fe4f089863dfb8",
           "225fd9551e787568",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -70409,7 +70807,9 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "30eb302d10003cd4",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "3224efe806ab1cf0",
           "327879a42511d659",
@@ -70423,6 +70823,7 @@
           "35bb1a9b3c210f9b",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -70441,10 +70842,14 @@
           "3d337a33a77ba9e3",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
+          "4077b1ed3ea5e376",
           "40d33ecfbb962a88",
           "415dd51703bf0166",
           "41ce76d431046107",
+          "431eea9bcdf3e3dc",
           "43fbab2867244cf5",
           "4412e014cc3dba38",
           "443d82174b147695",
@@ -70456,18 +70861,23 @@
           "458153bdfb331613",
           "46cf37005a39dd75",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
+          "4a6fe58a933a01b7",
           "4bc46cba7482adb6",
           "4bf68648a90a733e",
           "4c21974288ffb637",
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
+          "5119e9dacce7f12c",
           "51764a61025de685",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
@@ -70480,6 +70890,7 @@
           "589be08eb5016fc9",
           "596e5e51e802662b",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -70489,17 +70900,21 @@
           "5f7f01f13bf61e53",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
+          "61b1ebbd75ddeb2b",
           "6293e66741c03f49",
           "63d103b4ab44f723",
           "642727cf6b6b099f",
           "64ba3c32907b8fb8",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
           "6d5516431263c01e",
           "6da57b933e56fa50",
+          "6f8a6b9ce8f7a4b1",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
           "70d968726856f988",
@@ -70513,7 +70928,9 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "79a173b700e92914",
@@ -70556,6 +70973,7 @@
           "99f0472c14b82aea",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9bc57f5af30ec6a0",
@@ -70564,6 +70982,7 @@
           "9ea5b914a24b6f47",
           "a0058ebb02de8dbf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a15b19201b80a3b0",
           "a1d2544325f71095",
@@ -70571,12 +70990,15 @@
           "a32cbafb440d4169",
           "a50de53e048551a0",
           "a5eedaff2a0c0722",
+          "a6651f880061e151",
           "a6a56849b0a87960",
+          "a6f03b9951aca785",
           "a8505f34df1fde72",
           "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a91b14169f891e80",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aba723a8b59080fc",
@@ -70587,6 +71009,7 @@
           "b0d0ca02841770a2",
           "b255ff5e653c1324",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -70595,6 +71018,7 @@
           "b7ad52dc97b7ca88",
           "b8b9a05e1647124e",
           "b95e4685d300559d",
+          "b9ceaeb3c72c410b",
           "bab8cfa1aa259f7c",
           "baecb590b02d4472",
           "bb6aafdd35439578",
@@ -70606,7 +71030,10 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "be453be4269d100a",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
+          "c1792557bb14b429",
           "c1f36f4bfe842dd0",
           "c324f9d6bea53406",
           "c32cf5e00a63cfc1",
@@ -70621,8 +71048,10 @@
           "ca9c471d6f7b1264",
           "caf8e02c7634370f",
           "cb02b200c8592423",
+          "cbe683adcf179bd6",
           "cc95c62e3c4ec559",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cdd3b2fec6a37894",
           "ce1aac9a7365b169",
@@ -70631,7 +71060,9 @@
           "d0767c6aa966b12c",
           "d08f8e86eff7643e",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d32e91a7e8752b12",
           "d3330cd60993d5f9",
@@ -70642,19 +71073,24 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "da5bbff3cb5b5b94",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db6c063629798207",
           "dba39fe0a3878e77",
           "dc71ffd60b28ec25",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
+          "dee5ef581e30d3ef",
           "df8b1ca05d72e39b",
           "dfc231f8c73ffba5",
           "dff456f3e42fe611",
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -70669,7 +71105,10 @@
           "e96761ff3e2db4d2",
           "e9c6dab34863c985",
           "eb1373a534d44b22",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -70679,15 +71118,21 @@
           "f3633843012f1860",
           "f3bc183933dc30a8",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
+          "f5e2bc52628a3dc2",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f80bff3eac63a357",
           "f897f9c8e8d18f06",
           "f8c88acb1765c9e4",
           "f983aa55787399ad",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -71146,10 +71591,12 @@
           "05b225bb370b6e59",
           "05dbc46cff0f9eaf",
           "05f5a43ac04150f7",
+          "062073a8d1236683",
           "06db6538bfac1f45",
           "076c05cd70ea69d7",
           "07974bdfcc821de5",
           "081439e95370b410",
+          "086faf0509e387fa",
           "087fe0af56da1339",
           "088870bf76e05156",
           "089dd4c9f391ecfd",
@@ -71158,18 +71605,22 @@
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
           "0b5a745ab3af9c5e",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d1f4106e4b3ae29",
           "0d62d7eee4a25fa1",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e6a579ea26b2b2f",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
           "0ed573b111c33adc",
           "0ed6343a6fd9e823",
+          "0f4d52b634c88188",
           "0f847cb897c39c4a",
           "1016f2f0efc0cbd7",
           "101c32b70ab14a4d",
@@ -71184,6 +71635,7 @@
           "14c2cf10e251484d",
           "14c6b22d359cc06b",
           "14eb52dced97297e",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -71209,10 +71661,13 @@
           "22194555a3198d88",
           "225fd9551e787568",
           "22b91ec0916f167f",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
           "237337e95eed6c93",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -71252,9 +71707,11 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -71277,6 +71734,7 @@
           "3618b09083db26c6",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -71306,8 +71764,11 @@
           "3d7452b2e4a5dbe2",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -71317,6 +71778,7 @@
           "41fcabe47a6c84ca",
           "427976fdc9c31f85",
           "4290bffc350511d9",
+          "431eea9bcdf3e3dc",
           "43c428db7505bdee",
           "43efe9fb3a1513f1",
           "43fbab2867244cf5",
@@ -71337,15 +71799,18 @@
           "46cf37005a39dd75",
           "476a8c21042e9057",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "483f2c0de996d0be",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -71361,6 +71826,7 @@
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
           "511758965444c3bb",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "514233a33ab8fa37",
           "51764a61025de685",
@@ -71369,6 +71835,7 @@
           "525e1bea6e22f1da",
           "52aa88e60c0dd4a2",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "53c411e01494034b",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
@@ -71388,6 +71855,7 @@
           "596e5e51e802662b",
           "5996287e8a4d4b35",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -71403,10 +71871,12 @@
           "5fe7cf2eaf8964c8",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
           "60f052ad508244d1",
           "60f9c47270b215a8",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6211b0f6552f51b8",
           "624cb10c4072d713",
@@ -71424,6 +71894,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -71450,6 +71921,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -71475,8 +71947,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -71583,6 +72057,7 @@
           "99f8c9ff56a09d49",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9ae223df4c27d20f",
@@ -71606,6 +72081,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a0cd8997edf6708d",
           "a15b19201b80a3b0",
@@ -71626,12 +72102,14 @@
           "a557b6e430688973",
           "a5eedaff2a0c0722",
           "a638cd4ec38b0442",
+          "a6651f880061e151",
           "a670375ba9af6300",
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -71642,6 +72120,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aaec4987307cbdee",
@@ -71667,6 +72146,7 @@
           "b255ff5e653c1324",
           "b28721bce54d8cdf",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -71681,6 +72161,7 @@
           "b95e4685d300559d",
           "b9a36b2860d0022c",
           "b9a924f682184910",
+          "b9ceaeb3c72c410b",
           "ba18c0e75894966d",
           "ba35007ae29f72d1",
           "bab8cfa1aa259f7c",
@@ -71697,13 +72178,16 @@
           "bda0bffda4ed0335",
           "bde013a82ef17e29",
           "be22fe6e0fa3f322",
+          "be453be4269d100a",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
           "c055c42ec3fc7da8",
           "c118b9582508fec4",
+          "c1792557bb14b429",
           "c19f96c7fd08b9c1",
           "c1df11d262f16eea",
           "c1f36f4bfe842dd0",
@@ -71736,11 +72220,13 @@
           "cb02b200c8592423",
           "cb10ee16c62231b2",
           "cb4b4f653c99fc16",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc8583ed18265cdb",
           "cc95c62e3c4ec559",
           "cccecbbc8438b3aa",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cd963fae74716e9b",
           "cdd3b2fec6a37894",
@@ -71756,7 +72242,9 @@
           "d09d158e6855de4f",
           "d1893c1a136dc255",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d2fb4bf373169b8d",
           "d3007ff6184e4f81",
@@ -71778,6 +72266,7 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "d71ad90b1264bb6c",
           "d82abfd03561cb0a",
           "d8d96408bbd419cb",
@@ -71787,6 +72276,7 @@
           "da2d10114db8c364",
           "da5bbff3cb5b5b94",
           "da71e0a6ad9e3e1d",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db2187647b28df19",
@@ -71801,9 +72291,11 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -71813,6 +72305,7 @@
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -71854,8 +72347,11 @@
           "ed663d3d6a6d82c5",
           "edaa00dc65d3cb12",
           "edf0ef85a69b4938",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -71873,13 +72369,18 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
           "f5ab7ee0b4be478b",
+          "f5e2bc52628a3dc2",
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -71896,6 +72397,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -71925,10 +72427,12 @@
           "05b225bb370b6e59",
           "05dbc46cff0f9eaf",
           "05f5a43ac04150f7",
+          "062073a8d1236683",
           "06db6538bfac1f45",
           "076c05cd70ea69d7",
           "07974bdfcc821de5",
           "081439e95370b410",
+          "086faf0509e387fa",
           "087fe0af56da1339",
           "088870bf76e05156",
           "089dd4c9f391ecfd",
@@ -71937,18 +72441,22 @@
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
           "0b5a745ab3af9c5e",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d1f4106e4b3ae29",
           "0d62d7eee4a25fa1",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e6a579ea26b2b2f",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
           "0ed573b111c33adc",
           "0ed6343a6fd9e823",
+          "0f4d52b634c88188",
           "0f847cb897c39c4a",
           "1016f2f0efc0cbd7",
           "101c32b70ab14a4d",
@@ -71963,6 +72471,7 @@
           "14c2cf10e251484d",
           "14c6b22d359cc06b",
           "14eb52dced97297e",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -71988,10 +72497,13 @@
           "22194555a3198d88",
           "225fd9551e787568",
           "22b91ec0916f167f",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
           "237337e95eed6c93",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -72031,9 +72543,11 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -72056,6 +72570,7 @@
           "3618b09083db26c6",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -72085,8 +72600,11 @@
           "3d7452b2e4a5dbe2",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -72096,6 +72614,7 @@
           "41fcabe47a6c84ca",
           "427976fdc9c31f85",
           "4290bffc350511d9",
+          "431eea9bcdf3e3dc",
           "43c428db7505bdee",
           "43efe9fb3a1513f1",
           "43fbab2867244cf5",
@@ -72116,15 +72635,18 @@
           "46cf37005a39dd75",
           "476a8c21042e9057",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "483f2c0de996d0be",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -72140,6 +72662,7 @@
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
           "511758965444c3bb",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "514233a33ab8fa37",
           "51764a61025de685",
@@ -72148,6 +72671,7 @@
           "525e1bea6e22f1da",
           "52aa88e60c0dd4a2",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "53c411e01494034b",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
@@ -72167,6 +72691,7 @@
           "596e5e51e802662b",
           "5996287e8a4d4b35",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -72182,10 +72707,12 @@
           "5fe7cf2eaf8964c8",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
           "60f052ad508244d1",
           "60f9c47270b215a8",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6211b0f6552f51b8",
           "624cb10c4072d713",
@@ -72203,6 +72730,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -72229,6 +72757,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -72254,8 +72783,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -72362,6 +72893,7 @@
           "99f8c9ff56a09d49",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9ae223df4c27d20f",
@@ -72385,6 +72917,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a0cd8997edf6708d",
           "a15b19201b80a3b0",
@@ -72405,12 +72938,14 @@
           "a557b6e430688973",
           "a5eedaff2a0c0722",
           "a638cd4ec38b0442",
+          "a6651f880061e151",
           "a670375ba9af6300",
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -72421,6 +72956,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aaec4987307cbdee",
@@ -72446,6 +72982,7 @@
           "b255ff5e653c1324",
           "b28721bce54d8cdf",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -72460,6 +72997,7 @@
           "b95e4685d300559d",
           "b9a36b2860d0022c",
           "b9a924f682184910",
+          "b9ceaeb3c72c410b",
           "ba35007ae29f72d1",
           "bab8cfa1aa259f7c",
           "bae648fb1e85fb89",
@@ -72475,13 +73013,16 @@
           "bda0bffda4ed0335",
           "bde013a82ef17e29",
           "be22fe6e0fa3f322",
+          "be453be4269d100a",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
           "c055c42ec3fc7da8",
           "c118b9582508fec4",
+          "c1792557bb14b429",
           "c19f96c7fd08b9c1",
           "c1df11d262f16eea",
           "c1f36f4bfe842dd0",
@@ -72514,11 +73055,13 @@
           "cb02b200c8592423",
           "cb10ee16c62231b2",
           "cb4b4f653c99fc16",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc8583ed18265cdb",
           "cc95c62e3c4ec559",
           "cccecbbc8438b3aa",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cd963fae74716e9b",
           "cdd3b2fec6a37894",
@@ -72534,7 +73077,9 @@
           "d09d158e6855de4f",
           "d1893c1a136dc255",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d3007ff6184e4f81",
           "d32e91a7e8752b12",
@@ -72555,6 +73100,7 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "d71ad90b1264bb6c",
           "d82abfd03561cb0a",
           "d8d96408bbd419cb",
@@ -72564,6 +73110,7 @@
           "da2d10114db8c364",
           "da5bbff3cb5b5b94",
           "da71e0a6ad9e3e1d",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db2187647b28df19",
@@ -72578,9 +73125,11 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -72590,6 +73139,7 @@
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -72631,8 +73181,11 @@
           "ed663d3d6a6d82c5",
           "edaa00dc65d3cb12",
           "edf0ef85a69b4938",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -72650,13 +73203,18 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
           "f5ab7ee0b4be478b",
+          "f5e2bc52628a3dc2",
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -72673,6 +73231,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -72702,10 +73261,12 @@
           "05b225bb370b6e59",
           "05dbc46cff0f9eaf",
           "05f5a43ac04150f7",
+          "062073a8d1236683",
           "06db6538bfac1f45",
           "076c05cd70ea69d7",
           "07974bdfcc821de5",
           "081439e95370b410",
+          "086faf0509e387fa",
           "087fe0af56da1339",
           "088870bf76e05156",
           "089dd4c9f391ecfd",
@@ -72714,18 +73275,22 @@
           "0989d512b728a7ca",
           "0a3470b8dbb69f7a",
           "0a5047ab9a0ead4a",
+          "0aabe8452a3f8378",
           "0b5a745ab3af9c5e",
+          "0beb6d19ca6fca33",
           "0c4e7a27e805533b",
           "0d1f4106e4b3ae29",
           "0d62d7eee4a25fa1",
           "0d77b0e0d1a2377b",
           "0dadcf083a8f8e21",
           "0e067db9029f2723",
+          "0e203b99a199130c",
           "0e6a579ea26b2b2f",
           "0e70ba5229512a9f",
           "0e9f47ccfa2c8c87",
           "0ed573b111c33adc",
           "0ed6343a6fd9e823",
+          "0f4d52b634c88188",
           "0f847cb897c39c4a",
           "1016f2f0efc0cbd7",
           "101c32b70ab14a4d",
@@ -72740,6 +73305,7 @@
           "14c2cf10e251484d",
           "14c6b22d359cc06b",
           "14eb52dced97297e",
+          "1542286309328991",
           "1607fca3c0905ff8",
           "1784e594654918a0",
           "17f5ff46730fd0a5",
@@ -72765,10 +73331,13 @@
           "22194555a3198d88",
           "225fd9551e787568",
           "22b91ec0916f167f",
+          "22c48e470f393b69",
           "22cf4ef00a31d756",
           "235715f443cf1d03",
           "237337e95eed6c93",
+          "23970d775a0d5b4c",
           "2490bc4427d25458",
+          "24d6f97a23269ea6",
           "24fb47efecc1a4bd",
           "250ef066e76d80d2",
           "261252671e5b66b1",
@@ -72808,9 +73377,11 @@
           "2f96808b470a94c9",
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
+          "303a59bc7f1d8c0b",
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -72833,6 +73404,7 @@
           "3618b09083db26c6",
           "363e4905bbb538aa",
           "366da54ed07dd315",
+          "367149aba8f2d9f0",
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
@@ -72862,8 +73434,11 @@
           "3d7452b2e4a5dbe2",
           "3d7a68497e2d7a47",
           "3d9f6bc14970ba65",
+          "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
+          "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -72873,6 +73448,7 @@
           "41fcabe47a6c84ca",
           "427976fdc9c31f85",
           "4290bffc350511d9",
+          "431eea9bcdf3e3dc",
           "43c428db7505bdee",
           "43efe9fb3a1513f1",
           "43fbab2867244cf5",
@@ -72893,15 +73469,18 @@
           "46cf37005a39dd75",
           "476a8c21042e9057",
           "48266fc45f0ded1f",
+          "483d40680654d67f",
           "483f2c0de996d0be",
           "48849ea1c3908ab5",
           "48de86cd07d2a10a",
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
+          "491b67637f33554e",
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -72917,6 +73496,7 @@
           "50618f31c3ba1499",
           "5101d77a9786ba7a",
           "511758965444c3bb",
+          "5119e9dacce7f12c",
           "5131dac7d5ab2776",
           "514233a33ab8fa37",
           "51764a61025de685",
@@ -72925,6 +73505,7 @@
           "525e1bea6e22f1da",
           "52aa88e60c0dd4a2",
           "52c5d26d83efd6ea",
+          "5375cdf8adfa3e4a",
           "53c411e01494034b",
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
@@ -72944,6 +73525,7 @@
           "596e5e51e802662b",
           "5996287e8a4d4b35",
           "5aa4f2628d570838",
+          "5b6918d84d0cbb45",
           "5c1488565a9551a0",
           "5c75b7c66296dff9",
           "5c7ad133f6e003b3",
@@ -72959,10 +73541,12 @@
           "5fe7cf2eaf8964c8",
           "6001778177b9c473",
           "6019c40d049d820e",
+          "6067f6a229d10e75",
           "609dc43634b03045",
           "60e8f221c43e5104",
           "60f052ad508244d1",
           "60f9c47270b215a8",
+          "61b1ebbd75ddeb2b",
           "6206b87e1b5ed929",
           "6211b0f6552f51b8",
           "624cb10c4072d713",
@@ -72980,6 +73564,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -73006,6 +73591,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -73031,8 +73617,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -73139,6 +73727,7 @@
           "99f8c9ff56a09d49",
           "9a4ee16f96510735",
           "9a5c97f52fe29676",
+          "9a5d32fbaf60f95b",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
           "9ae223df4c27d20f",
@@ -73162,6 +73751,7 @@
           "a0058ebb02de8dbf",
           "a03037055c8114bf",
           "a0436d5f1b01fd9f",
+          "a070da49cbeca5a1",
           "a071c38cd503c68b",
           "a0cd8997edf6708d",
           "a15b19201b80a3b0",
@@ -73182,12 +73772,14 @@
           "a557b6e430688973",
           "a5eedaff2a0c0722",
           "a638cd4ec38b0442",
+          "a6651f880061e151",
           "a670375ba9af6300",
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -73198,6 +73790,7 @@
           "a8d7ac308f0ffb1a",
           "a91b14169f891e80",
           "a9caa94f1b614e5d",
+          "aa1633be8e28db33",
           "aa6ca57f8b4607cb",
           "aa7edbe4557db09c",
           "aaec4987307cbdee",
@@ -73223,6 +73816,7 @@
           "b255ff5e653c1324",
           "b28721bce54d8cdf",
           "b3c51a0a9d2d96e8",
+          "b3fa2c7f8dd481a5",
           "b411d8ad94c6d82e",
           "b4664900ac4b6f14",
           "b4c3a2d3cb4ccdf1",
@@ -73237,6 +73831,7 @@
           "b95e4685d300559d",
           "b9a36b2860d0022c",
           "b9a924f682184910",
+          "b9ceaeb3c72c410b",
           "ba18c0e75894966d",
           "ba35007ae29f72d1",
           "bab8cfa1aa259f7c",
@@ -73253,13 +73848,16 @@
           "bda0bffda4ed0335",
           "bde013a82ef17e29",
           "be22fe6e0fa3f322",
+          "be453be4269d100a",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
           "c055c42ec3fc7da8",
           "c118b9582508fec4",
+          "c1792557bb14b429",
           "c19f96c7fd08b9c1",
           "c1df11d262f16eea",
           "c1f36f4bfe842dd0",
@@ -73292,11 +73890,13 @@
           "cb02b200c8592423",
           "cb10ee16c62231b2",
           "cb4b4f653c99fc16",
+          "cbe683adcf179bd6",
           "cc574cc25b614d5e",
           "cc8583ed18265cdb",
           "cc95c62e3c4ec559",
           "cccecbbc8438b3aa",
           "ccdb571b2df3613e",
+          "cd456221890ea614",
           "cd4defd7beaa36d5",
           "cd963fae74716e9b",
           "cdd3b2fec6a37894",
@@ -73312,7 +73912,9 @@
           "d09d158e6855de4f",
           "d1893c1a136dc255",
           "d189716db83ece80",
+          "d2414fca362648c8",
           "d26ee2d0404ce35e",
+          "d281121a59ba6c33",
           "d2a0e05106d1d884",
           "d2fb4bf373169b8d",
           "d3007ff6184e4f81",
@@ -73334,6 +73936,7 @@
           "d5e9a310061c3485",
           "d5fcc60e8e7be5bf",
           "d61eef3d4c556d6a",
+          "d62462cf53072bed",
           "d71ad90b1264bb6c",
           "d82abfd03561cb0a",
           "d8d96408bbd419cb",
@@ -73343,6 +73946,7 @@
           "da2d10114db8c364",
           "da5bbff3cb5b5b94",
           "da71e0a6ad9e3e1d",
+          "daf010d27b885a5a",
           "db02f6f70b775ace",
           "db09d5e4c64ff92f",
           "db2187647b28df19",
@@ -73357,9 +73961,11 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -73369,6 +73975,7 @@
           "e0ac3cb8963aff37",
           "e123639a583f0fc8",
           "e1838aa11337cb43",
+          "e1b60edc77bdd2de",
           "e219fc8db4c062a9",
           "e2628b6fcc6cea6f",
           "e29b1163bbf8a333",
@@ -73410,8 +74017,11 @@
           "ed663d3d6a6d82c5",
           "edaa00dc65d3cb12",
           "edf0ef85a69b4938",
+          "ee1db146f761ecfd",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -73429,13 +74039,18 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
+          "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
+          "f57633cb8891c08f",
           "f5ab7ee0b4be478b",
+          "f5e2bc52628a3dc2",
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -73452,6 +74067,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -74029,6 +74645,16 @@
         {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
+          "capability_id": "api.connections.get.resolve_pending_card",
+          "kind": "backend_api_endpoint",
+          "method": "GET",
+          "operation_name": "resolve_pending_card",
+          "path": "/api/one/connections/requests/pending-card",
+          "service_id": "connections"
+        },
+        {
+          "authorization": "firebase_auth",
+          "binding_status": "discovered_unbound",
           "capability_id": "api.connections.post.accept_connection_request",
           "kind": "backend_api_endpoint",
           "method": "POST",
@@ -74143,7 +74769,7 @@
         "executor_hierarchy": [
           {
             "action_ids": [],
-            "discovered_endpoint_count": 21,
+            "discovered_endpoint_count": 22,
             "kind": "backend_api",
             "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
             "status": "adapter_required"

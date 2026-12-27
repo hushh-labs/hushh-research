@@ -411,6 +411,7 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
         verify_release_contract,
         verify_retained_release_records,
     )
+    from tests.test_mixed_writer_erasure_postgres import verify_mixed_writer_erasure
 
     cp = MIGRATIONS_DIR.parent.parent
     server = replay_pg
@@ -513,6 +514,7 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
 
         verify_release_contract(guard, cp, "prod_core_schema")
         verify_release_contract(guard, cp, "dev_minimum_schema")
+        verify_mixed_writer_erasure(conn)
         verify_retained_release_records(conn, cp)
         verify_managed_custody_roundtrip(conn, cp)
         verify_release_contract(guard, cp, "uat_integrated_schema")

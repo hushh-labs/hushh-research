@@ -1,21 +1,26 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
-import { CameraIcon, FileText, Search, TrendingUp } from "@/components/icons";
+import { CameraIcon, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { insightAttendees } from "@/lib/calendar/calendar-insights-model";
-import { firstName, noun, savedLabel, upperMeridiem, type PastRow, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
+import { firstName, noun, savedLabel, upperMeridiem, type PastRow, type TaskPeriod, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
-import { CalendarBannerFigure, CalendarBannerLink, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
+import { CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarNotesIllustration, CalendarRecordingsIllustration } from "./calendar-insights-illustrations";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
 
 export type NextStep = { id: string; title: string; detail: string; fromMail?: boolean };
+const PERIODS = [
+  { value: "today", label: "Today" }, { value: "week", label: "This week" },
+  { value: "month", label: "This month" }, { value: "all", label: "All time" },
+] as const;
 
 /** The meetings shown on first sight. `View all meetings` opens every meeting loaded, ten to a page. */
 export const PAST_PREVIEW = 8;
@@ -57,6 +62,7 @@ export function CalendarInsightsView({
   zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
+  period, onPeriod, onOpenTasks,
 }: {
   zone: string;
   next: NextStep | null; nextBusy: boolean; partialMail?: boolean; followupsChecking: boolean; openCount: number; waitingCount: number; onOpenWaiting: () => void;
@@ -72,6 +78,8 @@ export function CalendarInsightsView({
   onViewRequest: (id: string) => void; onMarkDone: (id: string) => void; onOpenFollowups: () => void;
   onOpenNotes: () => void; onOpenRecordings: () => void; onOpenWeek: () => void; onOpenMeeting: (row: PastRow) => void;
   banner?: ReactNode;
+  /** The span the banner counts over, and the list behind the count. */
+  period: TaskPeriod; onPeriod: (value: TaskPeriod) => void; onOpenTasks: () => void;
 }) {
   const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
   const canToggle = total > 0 || canLoadEarlier;
@@ -79,9 +87,13 @@ export function CalendarInsightsView({
   // The list changes under the reader's thumb on every page: bring its top back into view.
   const turnPage = (next: number) => { onPage(next); pastTop.current?.scrollIntoView?.({ block: "start" }); };
   return <div className={`${palette.palette} ${styles.page} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
-    <CalendarHeroBanner kind="insights" trailing={<CalendarBannerLink aria-haspopup="dialog" onClick={onOpenWeek}>This week</CalendarBannerLink>}>
+    <CalendarHeroBanner kind="insights" trailing={<MorphyCombobox aria-label="Tasks period" variant="ghost" size="sm" align="end" value={period} options={PERIODS}
+      onValueChange={value => onPeriod(value as TaskPeriod)} />}>
       <CalendarBannerSummary busy={followupsChecking}
-        headline={followupsChecking ? <><CalendarBannerFigure value={null} /> tasks for you</> : `${noun(openCount, "task")} for you`}
+        headline={<button type="button" className={styles.bannerTasks} aria-haspopup="dialog" onClick={onOpenTasks}>
+          {followupsChecking ? <><CalendarBannerFigure value={null} /> tasks for you</> : `${noun(openCount, "task")} for you`}
+          <ChevronRight aria-hidden size={16} strokeWidth={2.25} />
+        </button>}
         detail={followupsChecking ? <><CalendarBannerFigure value={null} /> due today</> : `${dueToday} due today`} />
     </CalendarHeroBanner>
     {banner}

@@ -1,0 +1,40 @@
+/* The guest picker in the add and edit dialog: the box, the people under it and a short footer. */
+.picker { display: grid; gap: 6px; min-width: 0; }
+.control { position: relative; min-width: 0; }
+/* Many guests scroll inside the box, so the dialog does not keep growing. */
+.box { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; max-height: 158px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 44px 4px 12px; border: 1px solid var(--app-separator); border-radius: 22px; background: var(--app-secondary-surface); cursor: text; }
+.control:focus-within .box { border-color: var(--app-accent); box-shadow: 0 0 0 3px var(--app-focus-ring); }
+.picker .box input { flex: 1; min-width: 140px; min-height: 34px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--app-label); font-size: 14px; font-weight: 400; text-overflow: ellipsis; }
+.arrow { position: absolute; right: 2px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: transparent; color: var(--app-secondary-label); }
+.arrow svg { width: 18px; height: 18px; }
+
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 2px 2px 3px; border: 1px solid var(--app-separator); border-radius: 999px; background: var(--app-card-surface-default-solid); color: var(--app-label); font-size: 14px; line-height: 20px; }
+.chip > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip button { position: relative; display: grid; flex: none; place-items: center; width: 28px; height: 28px; border: 0; background: transparent; color: var(--app-secondary-label); }
+/* A 44px touch area around a small mark, without growing the chip. */
+.chip button::after { content: ""; position: absolute; inset: -8px; }
+.chip button svg { width: 14px; height: 14px; }
+
+.card { overflow: hidden; border: 1px solid var(--app-separator); border-radius: 18px; background: var(--app-card-surface-default-solid); box-shadow: 0 14px 36px #17243426; }
+.card ul { position: relative; max-height: 270px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 6px 0 0; list-style: none; }
+.option { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 60px; padding: 8px 16px; border: 0; background: transparent; color: var(--app-label); text-align: left; }
+.option[aria-selected="true"] { background: color-mix(in srgb, var(--app-accent) 9%, transparent); }
+.option > span:last-child { flex: 1; min-width: 0; }
+.option strong, .option small { display: block; overflow-wrap: anywhere; }
+.option strong { font-size: 14px; line-height: 20px; font-weight: 600; }
+.option small { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--app-secondary-label); }
+.empty { padding: 12px 16px; font-size: 14px; color: var(--app-secondary-label); }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 10px 16px; border-top: 1px solid var(--app-separator); background: var(--app-secondary-surface); color: var(--app-secondary-label); font-size: 12px; line-height: 18px; font-weight: 400; }
+.foot span:last-child { margin-left: auto; }
+/* A phone has no arrow or Esc keys to name. */
+@media (hover: none), (max-width: 480px) { .keys { display: none; } }
+/* iOS zooms into a field smaller than 16px. */
+@media (max-width: 620px) { .picker .box input { font-size: 16px; } }
+
+/* One colour for each person without a photo. */
+.picker .face[data-slot="avatar"][data-tone] { color: #fff; }
+.picker .face[data-slot="avatar"][data-tone="0"] { background: #a94466; }
+.picker .face[data-slot="avatar"][data-tone="1"] { background: #3f7a57; }
+.picker .face[data-slot="avatar"][data-tone="2"] { background: #3d7474; }
+.picker .face[data-slot="avatar"][data-tone="3"] { background: #6b4fb8; }
+.picker .face[data-slot="avatar"][data-tone="4"] { background: #a15d1c; }

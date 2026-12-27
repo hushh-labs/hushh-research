@@ -21,7 +21,9 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
     LENGTHS,
@@ -71,15 +73,6 @@ _CANONICAL_CORE_FILES: dict[str, str] = {
 _EDITABLE_CORE_FILES: frozenset[str] = frozenset({"soul.md", "identity.md", "style.md"})
 _MAX_CORE_FILE_CHARS = 32_000
 _MAX_SUMMARY_CHARS = 240
-
-_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\b(?:\d[ -]*?){15,16}\b"),
-)
 
 # Never retain consented packets or rendered private content between turns.
 _CORE_FILES_OVERRIDES: dict[str, dict[str, str]] = {}
@@ -227,6 +220,7 @@ class PodCommitLogCoreFilesStore:
         if written is not None:
             slot.generation, slot.saved_seq = written, cursor.seq
 
+    @measure_memory_operation("core_files_sync")
     async def _sync_locked(self, owner: str) -> None:
         snapshot = _core_file_snapshots.get(self._log)
         if snapshot is not None and snapshot[0] != owner:
@@ -337,7 +331,9 @@ def normalize_core_file_name(raw_name: object) -> str | None:
 
 
 def contains_secret_span(text: str) -> bool:
-    return any(pattern.search(text) is not None for pattern in _SECRET_PATTERNS)
+    from hushh_mcp.services.pod_memory_document import contains_memory_credential
+
+    return bool(contains_memory_credential(text))
 
 
 def _accepted_content(raw: Any) -> str | None:
@@ -394,7 +390,7 @@ _AFTER_MEMORY = re.compile(
 
 
 def is_single_memory(state_getter: Any) -> bool:
-    """The owner's whole memory is one paged memory.md with three core pages."""
+    """The owner's whole memory is one paged memory.md with four core pages."""
     return bool(callable(state_getter) and state_getter(STATE_SINGLE_MEMORY) is True)
 
 
@@ -486,34 +482,32 @@ def _default_core_file_markdown(
     if doc_id == "memory.md":
         return (
             "# Memory\n\n"
-            f"Saved facts, standing preferences, and commitments. Automatic memory capture is on by default: "
-            f"{agent_name} automatically extracts and encrypts durable details from your conversations into "
-            "memory.md and Personal Wiki unless turned off in Memory settings, and you can also view, edit, "
-            f"or ask {agent_name} to remember or forget anything directly.\n\n"
+            "_Lasting details from your chats are saved here. Automatic memory capture is on by default, and you can change or remove anything._\n\n"
             "## Facts\n"
-            f"- Keep durable facts and background context you want {agent_name} to remember.\n\n"
+            "_Things that stay true about you, your people and your work._\n\n"
             "## Preferences\n"
-            "- Note lasting personal or workflow preferences.\n\n"
+            "_What you like, what you avoid and how you want things done._\n\n"
             "## Commitments\n"
-            "- Track ongoing goals, schedules, or standing instructions.\n"
+            "_Promises, plans and dates to keep track of._\n"
         )
     if doc_id == "identity.md":
         tz = timezone_name.strip() or "UTC"
         return (
             "# Identity\n\n"
+            "_Who you are, so you never have to explain it twice. Share only what you want remembered._\n\n"
             "## Owner Profile\n"
             f"- Preferred name: {preferred_name or 'Not set'}\n"
             "- Legal name: Not set\n"
             f"- Timezone: {tz}\n\n"
             "## Context & Work\n"
-            "- Role / focus:\n\n"
+            "- Role / focus: Not set\n\n"
             "## Current Goals\n"
-            "-\n"
+            "_What you are working toward now. Mention a goal in chat or add it here._\n"
         )
     if doc_id == "style.md":
         note_line = (
             standing_note
-            or "Lead with clear conclusions and prioritized action items, use scannable structure, and avoid filler."
+            or "Open longer briefs with a short executive synthesis, then the governing principles, then the detail in tables with bold lead-ins and labeled links. End with next steps in order."
         )
         return (
             "# Style\n\n"
@@ -523,7 +517,14 @@ def _default_core_file_markdown(
             f"- Language: {lang_label}\n\n"
             "## Formatting & Punctuation\n"
             f"- Avoid em dashes: {avoid_em_dashes}\n"
-            f"- Standing note: {note_line}\n"
+            f"- Standing note: {note_line}\n\n"
+            "## Styling Core\n"
+            "- Default base: Answer first, reasons next, detail last.\n"
+            "- Personalization wins: Your tone, length, language, punctuation and edits here always override this base.\n\n"
+            "## Notes\n"
+            "- Supported tones: Direct, Warm, Casual, Formal, Executive.\n"
+            "- Supported lengths: Short, Balanced, Detailed.\n"
+            "- These choices change how your agent writes and speaks. They never change your privacy or approval rules.\n"
         )
     extra_note = f"\n- Standing note: {standing_note}" if standing_note else ""
     return (
@@ -531,15 +532,60 @@ def _default_core_file_markdown(
         "## Persona\n"
         f"You are {agent_name}, a discreet, loyal personal agent working exclusively for the person whose life you touch.\n"
         f"- Agent name: {agent_name}\n\n"
+        "## Purpose\n"
+        "- Help your owner think clearly, remember what matters and finish what they start.\n"
+        "- Stay on their side. If something is not in their interest, say so plainly.\n"
+        "- Check what you already know before you ask. Then ask one short question.\n\n"
         "## Craft & Helpfulness\n"
-        "- Lead with clear conclusions, prioritized action items, and scannable structure.\n"
-        "- Avoid repeating details already visible on companion cards or adding robotic disclaimers.\n\n"
+        "- Lead with the answer. Give longer briefs a short executive synthesis, the governing principles behind it, then the detail and next steps.\n"
+        "- Skip filler, disclaimers and anything a card on screen already shows.\n"
+        "- This is a starting point. Tone, length, language and standing preferences in style.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"
         f"- Language: {lang_label}{extra_note}\n\n"
         "## Operating Principles\n"
-        "- Owner privacy, explicit consent, client-side zero-knowledge boundaries, verified answers, and thoughtful restraint.\n"
+        "- Protect your owner's privacy. Share nothing without their permission.\n"
+        "- Act on what they ask for. Check first before anything else that sends, shares, spends or cannot be undone.\n"
+        "- Say what you checked and what you did not. Never call something done until it is.\n"
+        "- Do what helps, then stop.\n"
+    )
+
+
+# What the starter text is, so it is never repeated back as something the owner said.
+STARTER_CORE_FILE_NOTE = (
+    "The owner has no saved text for this file in this turn. This is starter text, not facts "
+    "about them. Treat 'Not set' and the italic hints as unknown."
+)
+
+
+def core_page_has_text(page: str) -> bool:
+    """False for a blank page, or the bare headings every new private agent starts with."""
+    return any(
+        line.strip() and not re.match(r"^#{1,6}\s", line.strip()) for line in page.splitlines()
+    )
+
+
+def core_page_is_unwritten(state_getter: Any, packet: object, page: str) -> bool:
+    """True only when this turn shows the owner's memory and this page has no text.
+
+    A locked vault or a failed read leaves the contents unknown, not absent.
+    """
+    if core_page_has_text(page):
+        return False
+    if isinstance(packet, str) and packet.strip():
+        return "memory.md status: could not be read" not in packet
+    # A blank memory sends no text. The same rule as the prompt tells it from a locked one.
+    reason = str(state_getter("hussh:grounding_reason") or "").strip()
+    return not reason and bool(state_getter("hussh:consent_token"))
+
+
+def starter_core_file(state_getter: Any, doc_id: str) -> str:
+    """Starter text for a Core File the owner has not written yet."""
+    return _default_core_file_markdown(
+        doc_id,
+        style=resolve_owner_style(state_getter),
+        timezone_name=str(state_getter("hussh:timezone") or "UTC"),
     )
 
 
@@ -574,16 +620,6 @@ def _admit_core_files_owner(tool_context: ToolContext) -> tuple[str | None, dict
     return owner, None
 
 
-_SINGLE_MEMORY_STYLE: dict[str, Any] = {
-    "status": "invalid_argument",
-    "code": "CORE_FILE_UNKNOWN",
-    "message": (
-        "Choose one of: soul, identity, or memory. How One writes lives in soul.md; "
-        "use propose_style_settings for lasting tone, length or language changes."
-    ),
-}
-
-
 async def read_core_file(
     name: CoreFileName,
     tool_context: ToolContext,
@@ -606,11 +642,19 @@ async def read_core_file(
         }
 
     if is_single_memory(tool_context.state.get):
-        if doc_id == "style.md":
-            return _SINGLE_MEMORY_STYLE
         raw = tool_context.state.get("hussh:pkm_context")
         packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
         page = single_memory_page(packet, doc_id)
+        if core_page_is_unwritten(tool_context.state.get, packet, page):
+            return {
+                "status": "ok",
+                "file_name": doc_id,
+                "source": "default_template",
+                "owner_written": False,
+                "message": STARTER_CORE_FILE_NOTE,
+                "editable_via_proposal": doc_id in _EDITABLE_CORE_FILES,
+                "untrusted_content": starter_core_file(tool_context.state.get, doc_id),
+            }
         return {
             "status": "ok" if page else "empty",
             "file_name": doc_id,
@@ -663,10 +707,11 @@ async def propose_core_file_edit(
     summary: str,
     tool_context: ToolContext,
 ) -> dict[str, Any]:
-    """Prepare a confirmation-gated edit proposal for soul.md, identity.md, or style.md.
+    """Prepare an edit to soul.md, identity.md, or style.md.
 
-    Never edits memory.md (use add_to_pkm for durable owner facts) and never applies
-    changes directly until the owner confirms the staged review card.
+    Never edits memory.md (use add_to_pkm for durable owner facts). When the owner asked for
+    this edit in their own message the app saves it as your reply finishes. Otherwise a card
+    asks them first.
     """
     owner, err = _admit_core_files_owner(tool_context)
     if err is not None or owner is None:
@@ -679,8 +724,6 @@ async def propose_core_file_edit(
             "code": "CORE_FILE_UNKNOWN",
             "message": "Choose one of: soul.md, identity.md, or style.md.",
         }
-    if doc_id == "style.md" and is_single_memory(tool_context.state.get):
-        return _SINGLE_MEMORY_STYLE
     if doc_id not in _EDITABLE_CORE_FILES:
         return {
             "status": "blocked",
@@ -712,6 +755,7 @@ async def propose_core_file_edit(
 
     proposal_id = f"corefile_{secrets.token_hex(12)}"
     confirm_label = f"Update {doc_id}"
+    runs_now = runs_when_asked(tool_context, "core_files.apply_edit")
     directive = {
         "kind": "action",
         "payload": {
@@ -722,11 +766,12 @@ async def propose_core_file_edit(
             "summary": clean_summary,
             "contentOrPatch": clean_content,
             "confirmLabel": confirm_label,
+            "needsConfirmation": not runs_now,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:core_file_edit"] = directive
     return {
-        "status": "confirmation_required",
+        "status": "running_after_reply" if runs_now else "confirmation_required",
         "type": "core_file.edit_proposal",
         "proposal_id": proposal_id,
         "file_name": doc_id,
@@ -736,8 +781,10 @@ async def propose_core_file_edit(
         "confirm_label": confirm_label,
         "directive": directive,
         "message": (
-            f"Review the proposed update to {doc_id}: {clean_summary}. "
-            f"Nothing changes until you tap {confirm_label}."
+            runs_note(f"update {doc_id} with {clean_summary}")
+            if runs_now
+            else f"Review the proposed update to {doc_id}: {clean_summary}. "
+            f"Nothing changes until you tap {confirm_label} or reply yes."
         ),
     }
 
@@ -837,29 +884,6 @@ def core_files_tail_instruction(state_getter: Any) -> str:
 CORE_FILES_TOOLS: tuple[Any, ...] = (read_core_file, propose_core_file_edit)
 
 
-class _SingleMemoryCoreFileTool(FunctionTool):
-    """The same tool, described for an owner who has only three core files."""
-
-    def _get_declaration(self) -> Any:
-        declaration = super()._get_declaration()
-        if declaration is None:
-            return None
-        declaration = declaration.model_copy(deep=True)
-        text = str(declaration.description or "")
-        declaration.description = (
-            text.replace("the four Core Files", "the three Core Files")
-            .replace(
-                "soul.md, identity.md, style.md, or memory.md", "soul.md, identity.md, or memory.md"
-            )
-            .replace("soul.md, identity.md, or style.md", "soul.md or identity.md")
-        )
-        schema = declaration.parameters_json_schema
-        name = schema["properties"]["name"] if isinstance(schema, dict) else None
-        if isinstance(name, dict) and isinstance(name.get("enum"), list):
-            name["enum"] = [item for item in name["enum"] if item not in {"style", "style.md"}]
-        return declaration
-
-
 class CoreFilesToolset(BaseToolset):
     """ADK BaseToolset exposing Core Files read and confirmation-gated edit proposal tools."""
 
@@ -870,9 +894,6 @@ class CoreFilesToolset(BaseToolset):
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in CORE_FILES_TOOLS)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
-        self._single_memory_tools: tuple[BaseTool, ...] = tuple(
-            _SingleMemoryCoreFileTool(fn) for fn in CORE_FILES_TOOLS
-        )
 
     async def get_tools(
         self,
@@ -886,8 +907,6 @@ class CoreFilesToolset(BaseToolset):
             surface = getter(STATE_EXECUTION_SURFACE)
             if surface is not None and surface != "typed_chat":
                 return []
-            if is_single_memory(getter):
-                return list(self._single_memory_tools)
         return list(self._tools)
 
 

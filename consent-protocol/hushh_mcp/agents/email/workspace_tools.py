@@ -327,6 +327,7 @@ async def _attach_prepared_draft_proposal(
         "proposal_id": pid,
         "draft_id": draft_id,
         "envelope_sha256": digest,
+        "prepared_in": getattr(tool_context, "invocation_id", None),
     }
     tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = updated_map
     from hushh_mcp.one_adk.tool_scoping import join_tool_families  # noqa: PLC0415
@@ -605,6 +606,16 @@ async def gmail_manage_drafts(
             # A draft saved in Gmail has no card, so with nothing on screen there is nothing the
             # owner could have edited. Any other draft must match its card exactly.
             entry = prepared_entries.get(raw_pid)
+            prepared_in = entry.get("prepared_in") if isinstance(entry, dict) else None
+            if prepared_in and prepared_in == getattr(tool_context, "invocation_id", None):
+                return {
+                    "status": "confirmation_required",
+                    "message": (
+                        "This draft was prepared in this same turn, so the owner has not confirmed "
+                        "it yet. Say who it is to and what it says, then ask them to confirm "
+                        "sending in a fresh reply."
+                    ),
+                }
             saved_in_gmail = isinstance(entry, dict) and bool(entry.get("draft_id"))
             if not (on_screen is None and saved_in_gmail) and (
                 not on_screen or on_screen != expected_digest

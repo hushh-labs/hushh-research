@@ -594,7 +594,7 @@ describe("runLocationUpdatesStep: prepare and execute", () => {
       "blocked",
       {
         status: "blocked",
-        summary: "Unlock One first.",
+        summary: "Unlock your vault first.",
         gate: "input",
       } satisfies LocalActionPreparation,
     ],

@@ -1,15 +1,20 @@
 "use client";
 
-import Link from "next/link";
-import { ROUTES } from "@/lib/navigation/routes";
-import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
-import { useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
 import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
+import { completeMailRequest, holdsMailbox, requestExpectation } from "@/lib/calendar/calendar-request-actions";
+import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { VaultContext } from "@/lib/vault/vault-context";
 import { MeetingTimeFields } from "./calendar-followup-meeting-review";
-import { Sheet } from "./calendar-invitation-sheets";
+import { RequestDetail, RequestEmail } from "./calendar-followups-dialog";
+import { InsightsFrame } from "./calendar-insights-sheets";
+import sheet from "./calendar-insights-sheets.module.css";
 
 /** Only the owner's words go to the existing Drive search in One. No mail text becomes a command. */
 export function FindDocuments({ busy }: { busy: boolean }) {
@@ -25,19 +30,76 @@ export function FindDocuments({ busy }: { busy: boolean }) {
   </div>;
 }
 
+const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
+  ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)) : "";
+
+/** One request from email, answered from Calendar: the email, a reply, a time or done. */
 export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
   request: MailRequest; zone: string; busy: boolean; onClose: () => void;
   onReview: (start: string, end: string, timeZone: string) => void;
 }) {
+  // Read without requiring either provider: only saving needs an unlocked session, and it says so.
   const mail = usePrivateMailSession();
-  return <Sheet title={request.meeting ? "Meeting from email" : "Mail follow-up"} onClose={onClose} busy={busy}>
-    <div className="space-y-2 break-words">
-      <h3 className="text-[14px] font-semibold">{request.action.title}</h3>
-      <p className="text-[12px]">{[request.person, request.detail].filter(Boolean).join(" · ")}</p>
-    </div>
-    {request.meeting && <MeetingTimeFields zone={zone} busy={busy} onReview={onReview} />}
-    {request.documents && !request.action.mail?.waiting && <FindDocuments busy={busy} />}
-    {mail && !busy && <Link href={ROUTES.GMAIL} className="inline-flex min-h-11 items-center rounded-[9px] text-[14px] font-semibold text-primary"
-      onClick={() => mail.choose(request.mailbox)}>Open in Mail</Link>}
-  </Sheet>;
+  const vault = useContext(VaultContext);
+  const [view, setView] = useState<"detail" | "email">("detail");
+  const [reply, setReply] = useState<MailComposerRequest | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState("");
+  const work = useRef<AbortController | null>(null);
+  useEffect(() => () => work.current?.abort(), []);
+  // Read again at each save, so a reconnect during one is seen.
+  const lanes = useRef(mail?.readableLanes);
+  useEffect(() => { lanes.current = mail?.readableLanes; }, [mail?.readableLanes]);
+  const { box, source, action } = request;
+  const waiting = Boolean(action.mail?.waiting);
+  const due = action.due ? shortDay(action.due) : "";
+  const from = [`${waiting ? "Waiting on" : "From"} ${request.person || "Mail"}`, shortDay(request.askedOn)].filter(Boolean).join(" · ");
+
+  /** A reply goes to the message the owner chose. Only the one that asked carries the ask with it. */
+  const draft = (target = source) => {
+    if (!target) return;
+    setReply(target === source
+      ? { kind: "reply", box, source: target, subject: action.title, to: null,
+        ask: { expectation: requestExpectation(request), obligations: [{ title: action.title, reason: request.detail, status: "open" }] } }
+      : { kind: "reply", box, source: target, subject: "", to: null });
+  };
+  const done = async () => {
+    const userId = mail?.owner, vaultKey = vault?.getVaultKey(), vaultOwnerToken = vault?.vaultOwnerToken;
+    if (!userId || !vaultKey || !vaultOwnerToken) { setFailed("Unlock your vault to save this."); return; }
+    const controller = new AbortController();
+    work.current = controller;
+    setSaving(true);
+    setFailed("");
+    try {
+      await completeMailRequest({ userId, vaultKey, vaultOwnerToken }, request, controller.signal, () => holdsMailbox(lanes.current, request.box));
+      toast("Marked done.");
+      onClose();
+    } catch (error) {
+      if (!controller.signal.aborted) setFailed(error instanceof Error ? error.message : "This could not be saved. Try again.");
+    } finally {
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  };
+
+  const answers = <>
+    {source ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${request.meeting ? sheet.soft : sheet.primary}`}
+      disabled={busy || saving} onClick={() => draft()}>{waiting ? "Draft reminder" : "Draft reply"}</MorphyButton> : null}
+    <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${sheet.soft}`}
+      disabled={busy || saving} onClick={() => void done()}>{saving ? "Saving…" : "Mark done"}</MorphyButton>
+  </>;
+
+  return <>
+    {reply ? <MailComposer request={reply} boxes={[box]} onClose={() => setReply(null)} mobilePresentation="dialog" showSender />
+      : view === "email" && source ? <RequestEmail box={box} source={source} sender={request.person} onReply={draft} onClose={() => setView("detail")} />
+      : <InsightsFrame title={action.title} onClose={onClose} plain canvas="card">
+        <RequestDetail title={action.title} from={from} quote={request.quote} note={request.detail} failed={failed}
+          sendBy={due ? `${waiting ? "Expected by" : request.meeting ? "Reply by" : request.documents ? "Send by" : "Due"} ${due}` : ""}
+          links={source ? [{ label: "View email", run: () => setView("email") }] : []}
+          actions={request.meeting ? null : answers}>
+          {request.meeting ? <MeetingTimeFields zone={zone} busy={busy || saving} onReview={onReview}
+            buttonClassName={`${sheet.pill} ${sheet.primary}`} trailing={answers} /> : null}
+          {request.documents && !waiting ? <FindDocuments busy={busy || saving} /> : null}
+        </RequestDetail>
+      </InsightsFrame>}
+  </>;
 }

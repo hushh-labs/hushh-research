@@ -239,6 +239,54 @@ export async function syncChatCompletedTaskToTodoList(
 }
 
 /**
+ * Moves a saved task or reminder to the time chosen in Chat (`tasks.reschedule`).
+ * Only its date and time change.
+ */
+export async function syncChatRescheduledTaskToTodoList(
+  input: ChatTaskSessionParams & {
+    taskId?: string | null;
+    title?: string | null;
+    dueAt?: string | null;
+  },
+): Promise<SyncChatCompletedTaskResult> {
+  const persistence = resolvePersistence(input);
+  if (!persistence) {
+    return { synced: false, reason: "vault_locked" };
+  }
+  const { date, time } = parseChatTaskDue(input.dueAt);
+  if (!date) {
+    return { synced: false, reason: "invalid_due" };
+  }
+  try {
+    const state = await TodoListPkmService.load(persistence);
+    const matched = findMatchingTodo(state.tasks, {
+      taskId: input.taskId,
+      title: input.title,
+    });
+    if (!matched) {
+      return { synced: false, reason: "not_found" };
+    }
+    const moved = { ...matched, date, time };
+    if ((matched.date ?? null) === date && (matched.time ?? null) === time) {
+      return { synced: true, todo: moved };
+    }
+    const result = await TodoListPkmService.update({
+      ...persistence,
+      taskId: matched.id,
+      update: { date, time },
+    });
+    return result.success
+      ? { synced: true, todo: moved }
+      : { synced: false, reason: "pkm_write_failed" };
+  } catch (error) {
+    return {
+      synced: false,
+      reason: error instanceof Error && error.message ? error.message : "pkm_write_error",
+    };
+  }
+}
+
+/**
  * Removes a confirmed personal task/reminder (`tasks.remove`) from the owner's
  * encrypted `one_todos` PKM domain. Returns `removed: true` strictly when a
  * matching task was located and the encrypted removal write succeeded.

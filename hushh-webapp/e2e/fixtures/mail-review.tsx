@@ -2,13 +2,15 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
-import briefStyles from "@/components/gmail/mail-brief.module.css";
-import { MailConversation } from "@/components/gmail/mail-conversation";
+import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
+import { MailFollowupsScreen } from "@/components/gmail/mail-followups-screen";
 import ui from "@/components/gmail/mail-followup-dialog.module.css";
+import { MailThread } from "@/components/gmail/mail-thread";
 import { MailReviewDialog } from "@/components/gmail/mail-review-dialog";
 import styles from "@/components/gmail/mail-review.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
+import { drawFollowups } from "@/__tests__/utils/followups-page";
+import type { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 
 const address = "neha@owner.example";
@@ -43,28 +45,25 @@ const conversation = {
   ],
 };
 
+const mail = { conversation: async () => conversation, conversationAhead: () => undefined } as unknown as typeof MailFollowupsService;
+
 function Fixture() {
   const [open, setOpen] = useState<"review" | "conversation" | "tracked" | null>("review");
-  const [request, setRequest] = useState<MailDraftRequest>();
-  const close = () => { setOpen(null); setRequest(undefined); };
+  const [request, setRequest] = useState<MailComposerRequest | null>(null);
+  const close = () => { setOpen(null); setRequest(null); };
   if (request) {
-    return <AdaptiveDetailSurface open title="Review draft" eyebrow={request.title} headerTextOverflow="wrap"
-      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${briefStyles.composerSurface}`} desktopMaxWidthClassName="sm:!max-w-[600px]"
-      mobilePresentation="sheet" onOpenChange={close}>
-      <MailFollowupsScreen account="lab" connection="grant" verifiedAddress={address} ownerName="Neha"
-        session={session} draftRequest={request} onDraftSaved={close} />
-    </AdaptiveDetailSurface>;
+    return <MailComposer request={request} boxes={[request.box]} onClose={close} />;
   }
   if (open === "tracked") {
     return <MailFollowupsScreen account="a" connection="slot-a" verifiedAddress={address}
-      ownerName="Neha" session={session} />;
+      session={session} draw={drawFollowups} />;
   }
   if (open === "review") {
     return <MailReviewDialog guidance address={address} mailbox={{ account: "lab", connection: "grant", address }}
       items={items} onClose={close} onSelect={(item, note, tone) => {
         setRequest({
-          id: item.id, sourceId: item.action.sourceId, title: item.title, expectation: item.reason,
-          writing: tone ? { tone, note, purpose: item.kind === "reply" ? "reply" : "follow_up" } : undefined,
+          kind: "reply", box: { account: "lab", connection: "grant", address }, source: item.action.sourceId, subject: "", to: null,
+          ask: { expectation: item.reason, writing: tone ? { tone, note, purpose: item.kind === "reply" ? "reply" : "follow_up" } : undefined },
         });
       }} />;
   }
@@ -78,8 +77,7 @@ function Fixture() {
       desktopMaxWidthClassName="sm:!max-w-[560px]" bodyClassName={ui.body}
       surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${styles.surface}`}
     >
-      <MailConversation page={conversation} source="sent" title="Pricing sheet sent to Priya"
-        address={address} busy={false} onDownload={close} />
+      <MailThread box={{ account: "lab", connection: "grant", address }} source="sent" marked="request" mail={mail} />
     </AdaptiveDetailSurface>
   );
 }

@@ -10,37 +10,7 @@
  * carries question ids and dates only, never an answer value.
  */
 import type { OneChatOnboardingState } from "@/lib/services/pre-vault-user-state-service";
-import {
-  CHAT_ONBOARDING_QUESTIONS,
-  type ChatOnboardingQuestionStatus,
-} from "@/lib/agent/chat-onboarding/chat-onboarding-script";
-import type { ChatOnboardingProgress } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
 import { ALL_WELCOME_PROMPTS } from "@/lib/agent/agent-welcome-prompts";
-
-export function progressToWire(progress: ChatOnboardingProgress): OneChatOnboardingState {
-  return {
-    version: 1,
-    status: progress.status,
-    answered: CHAT_ONBOARDING_QUESTIONS.filter((id) => progress.questions[id] === "answered"),
-    skipped: CHAT_ONBOARDING_QUESTIONS.filter((id) => progress.questions[id] === "skipped"),
-    completedOn: progress.completedOn,
-    tipDismissedOn: progress.tipDismissedOn,
-  };
-}
-
-export function progressFromWire(state: OneChatOnboardingState): ChatOnboardingProgress {
-  const answered = Array.isArray(state.answered) ? state.answered : [];
-  const skipped = Array.isArray(state.skipped) ? state.skipped : [];
-  const statusOf = (id: (typeof CHAT_ONBOARDING_QUESTIONS)[number]): ChatOnboardingQuestionStatus =>
-    answered.includes(id) ? "answered" : skipped.includes(id) ? "skipped" : "pending";
-  return {
-    version: 1,
-    status: state.status,
-    questions: { name: statusOf("name"), tone: statusOf("tone") },
-    completedOn: state.completedOn,
-    tipDismissedOn: state.tipDismissedOn,
-  };
-}
 
 /** The person's local calendar date, so "a tip a day" follows their day. */
 export function localCalendarDate(now: Date = new Date()): string {

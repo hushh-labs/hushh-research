@@ -89,13 +89,20 @@ function collectRowCandidate(params: {
 export function readAnalysisMarketSnapshot(value: unknown, ticker: string): TickerMarketSnapshot | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const quote = value as Record<string, unknown>;
-  const price = toFiniteNumber(quote.last_price);
+  const price = toFiniteNumber(quote.last_price) ?? toFiniteNumber(quote.price);
   if (price === null || price <= 0) return null;
+  const changePct =
+    toFiniteNumber(quote.change_pct) ??
+    toFiniteNumber(quote.change_percent_today) ??
+    toFiniteNumber(quote.change_percent);
+  const observedCandidate = [quote.observed_at, quote.as_of, quote.quoted_at].find(
+    (entry): entry is string => typeof entry === "string" && toEpoch(entry) > 0,
+  );
   return {
     ticker: ticker.trim().toUpperCase(),
     last_price: price,
-    change_pct: toFiniteNumber(quote.change_pct),
-    observed_at: typeof quote.observed_at === "string" && toEpoch(quote.observed_at) ? quote.observed_at : null,
+    change_pct: changePct,
+    observed_at: observedCandidate ?? null,
     source: typeof quote.source === "string" ? quote.source : "decision_payload.market_snapshot",
     currency: typeof quote.currency === "string" ? quote.currency.toUpperCase() : undefined,
   };

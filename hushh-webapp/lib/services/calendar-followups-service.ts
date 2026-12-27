@@ -1,4 +1,4 @@
-import { invalidateFollowupSnapshots } from "@/lib/calendar/calendar-followup-resource";
+import { invalidateFollowupSnapshots, invalidateMailActions } from "@/lib/calendar/calendar-followup-resource";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { boardBookingPayload, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import { ApiService } from "@/lib/services/api-service";
@@ -121,6 +121,8 @@ export class CalendarFollowupsService {
       throw new FollowupRequestError(typeof detail?.code === "string" ? detail.code : "FOLLOWUPS_UNAVAILABLE", response.status);
     }
     if (!isRecord(value)) throw new Error("Follow-ups response was incomplete.");
+    // Turning monitoring on or off, or reconnecting Mail, changes which requests exist.
+    if (path === "preferences" || path === "mail/connect/complete") invalidateMailActions(String(body.user_id));
     return value as T;
   }
 

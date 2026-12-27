@@ -48,6 +48,7 @@ from hushh_mcp.services.sandbox_timing import (
     EdgeRequestTiming,
     edge_failure,
     edge_phase,
+    edge_refused,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,11 +82,16 @@ _TERMINAL_HEALTH_STATUSES = frozenset(
 # Per-owner bulkhead (#9744 decision record, rule 1). The edge is one Cloud Run instance with
 # 80 request slots. On 2026-12-16 one owner's hung requests filled all 80 and every other
 # owner got 429s. No owner may hold more than this many proxied HTTP requests at once; the
-# next one is refused immediately with a retryable "waking" answer the app already handles.
+# next one waits briefly, then is refused with a retryable "waking" answer the app already handles.
 OWNER_INFLIGHT_LIMIT = 8
 # Slots only person-driven requests (chat, wake, actions) may use, so background reads can
 # never take an owner's last slots away from a chat turn.
 OWNER_RESERVED_INTERACTIVE_SLOTS = 2
+# Opening One or Calendar sends a short burst of reads, and most slots free within a second.
+# A request that finds the owner full waits this long for one before the "busy" answer. Only a
+# few may wait, so one owner can still never hold more than a small share of the instance.
+OWNER_SLOT_WAIT_S = 1.0
+OWNER_SLOT_WAITERS_LIMIT = 4
 # Background reads answer in milliseconds from a running agent. A stuck agent must not hold
 # a slot for the 240 s chat stream deadline.
 BACKGROUND_READ_TIMEOUT_S = 20.0
@@ -117,15 +123,26 @@ class BackgroundRoute:
 #                   asks POST /api/one/pod/wake, the explicit door, before reading again
 #   followups/brief lib/services/mail-followups-service.ts, same explicit-wake reader; it
 #                   streams without a heartbeat, so it keeps the stream deadline
+#   read-only       Google queries use cached credentials on an already-running pod
 BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute(
         "GET",
-        re.compile(r"api/one/pod/connectors/(?:gmail|calendar|drive|contacts)(?:/accounts)?"),
+        re.compile(r"api/one/pod/connectors/(?:gmail|drive|contacts)(?:/accounts)?"),
         BACKGROUND_READ_TIMEOUT_S,
     ),
     BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
+    BackgroundRoute(
+        "POST",
+        re.compile(r"api/one/pod/read-only/calendar/(?:events|schedule/(?:today|availability))"),
+        BACKGROUND_READ_TIMEOUT_S,
+    ),
+    BackgroundRoute(
+        "POST",
+        re.compile(r"api/one/pod/read-only/gmail/followups/(?:account|inbox)"),
+        BACKGROUND_READ_TIMEOUT_S,
+    ),
 )
 
 
@@ -399,6 +416,7 @@ class SandboxEdgeGatewayManager:
         self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
         self._owner_inflight: dict[str, int] = {}
+        self._owner_slot_waiters: dict[str, list[tuple[bool, asyncio.Future[OwnerSlot]]]] = {}
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
         self._proxy_http_client: httpx.AsyncClient | None = None
@@ -484,12 +502,48 @@ class SandboxEdgeGatewayManager:
         self._owner_inflight[hushh_id] = used + 1
         return OwnerSlot(self, hushh_id)
 
+    async def acquire_owner_slot(self, hushh_id: str, *, background: bool) -> OwnerSlot | None:
+        """Admit one request, waiting briefly for a slot when the owner is full.
+
+        ``None`` means no slot freed in ``OWNER_SLOT_WAIT_S``, or enough requests already wait.
+        """
+        slot = self.try_acquire_owner_slot(hushh_id, background=background)
+        if slot is not None:
+            return slot
+        waiters = self._owner_slot_waiters.setdefault(hushh_id, [])
+        if len(waiters) >= OWNER_SLOT_WAITERS_LIMIT:
+            return None
+        waiter = (background, asyncio.get_running_loop().create_future())
+        waiters.append(waiter)
+        try:
+            await asyncio.wait({waiter[1]}, timeout=OWNER_SLOT_WAIT_S)
+        except asyncio.CancelledError:
+            # A slot may have been handed over just before the person left. Give it back.
+            if waiter[1].done():
+                waiter[1].result().release()
+            raise
+        finally:
+            if waiter in waiters:
+                waiters.remove(waiter)
+            if not waiters and self._owner_slot_waiters.get(hushh_id) is waiters:
+                del self._owner_slot_waiters[hushh_id]
+        return waiter[1].result() if waiter[1].done() else None
+
     def _release_owner_slot(self, hushh_id: str) -> None:
         remaining = self._owner_inflight.get(hushh_id, 0) - 1
         if remaining > 0:
             self._owner_inflight[hushh_id] = remaining
         else:
             self._owner_inflight.pop(hushh_id, None)
+        # Hand the slot to who waits: the person's own requests first, then the oldest. The
+        # reserve still applies, so a background read may have to keep waiting.
+        waiters = self._owner_slot_waiters.get(hushh_id, [])
+        for waiter in sorted(waiters, key=lambda item: item[0]):
+            slot = self.try_acquire_owner_slot(hushh_id, background=waiter[0])
+            if slot is None:
+                return
+            waiters.remove(waiter)
+            waiter[1].set_result(slot)
 
     def running_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
         """The owner's lease if its agent is running now. Never claims, never renews."""
@@ -1091,13 +1145,24 @@ def _overlay_response_headers(
     resp_headers.update(cors_hdrs)
 
 
-def _b64url_decode_strict(segment: str) -> bytes | None:
+def _b64url_decode_strict(segment: str, *, hct: bool = False) -> bytes | None:
+    # issue_token retains padding on the HCT payload. Keep PST, OIDC and
+    # owner bindings unpadded, and never rewrite the forwarded credential.
+    original = segment
+    if hct:
+        segment = segment.rstrip("=")
     if not segment or not _B64URL_RE.fullmatch(segment):
         return None
     try:
-        return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
-    except Exception:  # noqa: BLE001
+        decoded = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    except ValueError:
         return None
+    if hct:
+        # Reject partial/excess padding and aliases with nonzero unused bits.
+        canonical = base64.urlsafe_b64encode(decoded).decode("ascii")
+        if original not in (canonical, canonical.rstrip("=")):
+            return None
+    return decoded
 
 
 def _parse_ed25519_public_keys(raw: str) -> dict[str, bytes]:
@@ -1128,13 +1193,15 @@ def _parse_ed25519_public_keys(raw: str) -> dict[str, bytes]:
     return keys
 
 
-def _verify_ed25519_if_key_held(payload: bytes, signature: str, keys: dict[str, bytes]) -> bool:
+def _verify_ed25519_if_key_held(
+    payload: bytes, signature: str, keys: dict[str, bytes], *, hct: bool = False
+) -> bool:
     if not signature.startswith("ed25519."):
         return False
     kid, sep, encoded = signature[len("ed25519.") :].partition(".")
     if not sep or not kid or not encoded:
         return False
-    sig_bytes = _b64url_decode_strict(encoded)
+    sig_bytes = _b64url_decode_strict(encoded, hct=hct)
     if sig_bytes is None or len(sig_bytes) != 64:
         return False
     public_raw = keys.get(kid)
@@ -1190,7 +1257,7 @@ def _validate_hct_token(
     encoded, sep, sig = token[4:].partition(".")
     if not sep or not encoded or not sig:
         return 401, SANDBOX_CALLER_UNAUTHORIZED
-    raw_bytes = _b64url_decode_strict(encoded)
+    raw_bytes = _b64url_decode_strict(encoded, hct=True)
     if raw_bytes is None:
         return 401, SANDBOX_CALLER_UNAUTHORIZED
     try:
@@ -1211,7 +1278,7 @@ def _validate_hct_token(
     if expires_ms <= now_ms - _EDGE_CLOCK_SKEW_S * 1000:
         return 401, SANDBOX_CALLER_UNAUTHORIZED
     if sig.startswith("ed25519.") and not _verify_ed25519_if_key_held(
-        raw.encode("utf-8"), sig, ed25519_keys
+        raw_bytes, sig, ed25519_keys, hct=True
     ):
         return 401, SANDBOX_CALLER_UNAUTHORIZED
     return None
@@ -1525,30 +1592,38 @@ def create_sandbox_edge_gateway_app(
             include_voice_headers=False,
         )
 
+    _STATIC_CORS_ALLOW_HEADERS = (
+        "Authorization, Content-Type, Accept, Cache-Control, Pragma, Last-Event-ID, "
+        "X-Consent-Token, X-Session-Token, X-Pod-Session, X-Request-Id, X-Correlation-Id, "
+        "X-Trace-Id, X-Cloud-Trace-Context, X-Request-Timestamp-Ms, X-Idempotency-Key, "
+        "X-Hussh-Client-Version, X-Hushh-Client-Version, X-Hushh-Consent, X-Hushh-Deploy-Sha, "
+        "X-Hushh-Web-Release, X-Hushh-Auth-Refresh-Retry, X-Hussh-Chat-Key, X-Hussh-Local-Uid, "
+        "X-One-Chat-Transport, X-Browser-Pod-Incarnation, X-Browser-Task-Id, X-Browser-Pod-Id, "
+        "X-Browser-Control-Epoch, X-Browser-Sequence, X-Browser-Revision, X-Files-Library-Id, "
+        "X-Files-Mutation-Lease, X-Cipher-Mime-Type, X-Cipher-Plaintext-Bytes, X-Cipher-Sha256, "
+        "X-Cipher-Ttl-Seconds, X-PKM-Chunk-Index, X-PKM-Ingestion-Id, X-Voice-Turn-Id"
+    )
+
     def _cors_headers(request: Request) -> dict[str, str]:
         origin = str(request.headers.get("origin") or "").strip().rstrip("/")
         if not origin or origin not in manager.allowed_app_origins:
             return {}
-        req_headers = str(request.headers.get("access-control-request-headers") or "").strip()
-        allow_headers = (
-            req_headers
-            or "Authorization, Content-Type, Accept, X-Hussh-Client-Version, X-Request-Id, X-Browser-Pod-Incarnation, X-Pod-Session, X-Consent-Token"
-        )
         return {
             "Access-Control-Allow-Origin": origin,
             "Vary": "Origin",
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-            "Access-Control-Allow-Headers": allow_headers,
+            "Access-Control-Allow-Headers": _STATIC_CORS_ALLOW_HEADERS,
             "Access-Control-Expose-Headers": (
                 "X-Hussh-Pod-Key-Id, X-Hussh-Pod-State, "
                 "X-Browser-Pod-Incarnation, X-Browser-Task-Id, X-Browser-Pod-Id, "
                 "X-Browser-Control-Epoch, X-Browser-Sequence, X-Browser-Next-Sequence, "
                 "X-Browser-Revision, X-Browser-Width, X-Browser-Height"
             ),
-            "Access-Control-Max-Age": "600",
+            "Access-Control-Max-Age": "86400",
         }
 
     def _waking_response(request: Request) -> JSONResponse:
+        edge_refused("pod_waking")
         headers = {
             "X-Hussh-Pod-State": "waking",
             "Cache-Control": "no-store",
@@ -1561,6 +1636,7 @@ def create_sandbox_edge_gateway_app(
         )
 
     def _owner_busy_response(request: Request) -> JSONResponse:
+        edge_refused("owner_slots_full")
         # "waking" tells the app the request never reached the agent, so retrying is safe.
         headers = {
             "X-Hussh-Pod-State": "waking",
@@ -1578,6 +1654,7 @@ def create_sandbox_edge_gateway_app(
         )
 
     def _not_running_response(request: Request) -> JSONResponse:
+        edge_refused("pod_not_running")
         # Same retryable shape as "waking": the request never reached an agent. The code says
         # nothing is starting; only chat, the app opening or POST /api/one/pod/wake starts it.
         headers = {
@@ -1602,6 +1679,7 @@ def create_sandbox_edge_gateway_app(
         phase: str = "unlocking",
         message: str = "Personal sandbox could not finish starting",
     ) -> JSONResponse:
+        edge_refused("pod_start_failed")
         headers = {
             "X-Hussh-Pod-State": "unavailable",
             "Cache-Control": "no-store",
@@ -1923,7 +2001,7 @@ def create_sandbox_edge_gateway_app(
         if refused is not None:
             return refused
         background = background_route(request.method, clean_sub)
-        slot = manager.try_acquire_owner_slot(owner, background=background is not None)
+        slot = await manager.acquire_owner_slot(owner, background=background is not None)
         if slot is None:
             return _owner_busy_response(request)
         handed_over = False
@@ -2196,6 +2274,10 @@ def create_edge_gateway_from_env() -> FastAPI:
         android_connector_client_id=os.environ.get("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"),
         private_meeting_files_enabled=(
             (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
+            or (
+                "ONE_PRIVATE_MEETING_FILES_ENABLED" not in os.environ
+                and (os.environ.get("HUSHH_DEPLOY_ENV") or "").strip().lower() == "dev"
+            )
         ),
         owner_feed_ed25519_public_keys=os.environ.get("OWNER_FEED_ED25519_PUBLIC_KEYS"),
         allowed_app_origins=(

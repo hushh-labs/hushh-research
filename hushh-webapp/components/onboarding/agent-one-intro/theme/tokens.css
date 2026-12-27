@@ -1,0 +1,61 @@
+/*
+ * Confident Light, the look of Agent One. The same in light and dark mode.
+ * Plum leads, and three deep colors support it. The full guide is dls/CONFIDENT-LIGHT.md.
+ */
+[data-agent-one-onboarding='true'] {
+  /* The lead color */
+  --cl-plum: #66254f; /* main button, the marked word in a headline, icons, focus ring */
+  --cl-plum-deep: #501a3d; /* headlines */
+  --cl-plum-side: #2b0a20; /* side of the main button */
+  --cl-plum-line: #8c5a7b; /* drawing lines */
+
+  /* Support colors, for pills and banners */
+  --cl-berry-top: #b03a66;
+  --cl-berry: #96284f;
+  --cl-berry-side: #6a1737;
+  --cl-grape-top: #7d4690;
+  --cl-grape: #653277;
+  --cl-grape-side: #411c4f;
+  --cl-copper-top: #ab4d25;
+  --cl-copper: #9e451f;
+  --cl-copper-side: #6d2b0f;
+
+  /* Quiet colors */
+  --cl-ground: #fdf9fa; /* page */
+  --cl-petal: #ecd0da; /* the key under the mascot */
+  --cl-rose-key: #cf98ad; /* other buttons */
+  --cl-plain-key: #f0e1e7; /* keys without a word */
+  --cl-key-bed: #e2ccd4; /* under the keys */
+  --cl-key-label: #4a1537; /* words on the other buttons */
+  --cl-light-text: #fff3f6; /* text on plum, berry, grape and copper */
+  --cl-muted: #574f53; /* helper text */
+  --cl-ink: #231e20; /* body text */
+  --cl-edge: #e2d5da;
+  --cl-white: #ffffff;
+
+  /* Background only: light that melts in, never on a button, a pill or text */
+  --cl-ground-top: #fdf7f8;
+  --cl-ground-low: #fbf4f6;
+  --cl-glow-rose: 236, 192, 204;
+  --cl-glow-lilac: 229, 203, 226;
+  --cl-glow-honey: 252, 226, 184;
+  --cl-shade: 74, 18, 54; /* soft shadows */
+
+  /* Type. Phone first; the desktop sizes are set on [data-device='desktop']. */
+  --cl-font: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --cl-headline-size: 26px;
+  --cl-headline-line: 37px;
+  --cl-headline-spacing: -0.4px;
+  --cl-text-size: 14px;
+  --cl-text-line: 20px;
+  --cl-key-line: 20px;
+}
+
+[data-device='desktop'] {
+  --cl-headline-size: 36px;
+  --cl-headline-line: 51.23px;
+  --cl-headline-spacing: -0.55px;
+  --cl-text-size: 18px;
+  --cl-text-line: 28px;
+  --cl-key-line: 25.7px;
+}

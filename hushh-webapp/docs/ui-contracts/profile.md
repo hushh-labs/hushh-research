@@ -59,7 +59,7 @@ Sources: [web proxy](../../proxy.ts), [Profile routes](../../lib/navigation/prof
 | Memory | `my-data` | Live memory, saved details, sharing and received information. |
 | Memory detail | `domain:<key>`, `sharing`, `connection:<id>` | Existing category, sharing list, or one connection's access. |
 | Personal World Model | `world-model` | Existing personal research model and its sources/invitations. |
-| Appearance & preferences | `preferences` | Appearance, accent, Gemini, Voice, writing style. |
+| Appearance & preferences | `preferences` | Appearance, accent, Gemini, Voice, link to style and core files. |
 | Finance preferences | `preferences` / `kai-preferences` | Implemented direct entry; no current Preferences menu row. |
 | Gemini / Voice | `preferences` / `gemini` or `voice` | Runtime choice/key and voice preferences. |
 | Security & privacy | `security` | Vault methods entry. |
@@ -216,7 +216,8 @@ must be read from these child contracts before changing a nested CTA.
 | Appearance / Accent | Existing theme and accent choices commit immediately. |
 | App haptics | Native preference only; immediate update, disabled until ready/during save; saving/saved/error feedback. |
 | Native interface · Experimental | Supported iPhones on iOS 26+ only. Device-only preference, Off by default, written through the existing Settings service. Fully close and reopen to apply; current rendering and drafts remain unchanged. One choice controls eligible native chrome, dock, navigation, route surfaces, Profile and feedback. Intentional rich React handoffs retain their existing presentation. |
-| How One writes to you · Unlock to edit | Unlocks before editing protected writing preferences. Web fields are inline; native **Writing style** opens a scene. |
+| Style and core files | Opens **Files > Personal wiki**, where `soul.md`, `identity.md`, `style.md` and `memory.md` are read and edited. |
+| How One writes to you | Appears only to review a style change One suggested in chat. Unlocks before editing. Web fields are inline; native **Suggested writing style** opens a scene. |
 | Writing fields | **Call me** (64 max), **Tone** (No preference/Direct/Warm/Casual/Formal/Executive), **Length** (Short/Balanced/Detailed), **Language** (12 languages plus no preference), **Avoid em dashes**, **Style note** (280 max, one paragraph). |
 | Writing icons | The five field glyphs use Profile's theme-aware neutral outlines with selected-accent details. Web and native artwork retain the same official Phosphor geometry. |
 | Writing Save | Draft until explicit Save writes encrypted `identity.communication_preferences`; disabled unless dirty/available. Failure preserves draft. Native Save stays open; Cancel/Back closes the scene but shared in-memory draft may remain for that visit. No separate web Cancel button in inline writing group. |
@@ -283,9 +284,10 @@ Owners: [methods panel](../../components/profile/vault-methods-panel.tsx),
 The incoming `/one/profile/security/devices/authorize` page implements
 **Approve device** → backend authorization → optional passkey handoff →
 returned redirect. It disables incomplete/unowned/busy requests and retains
-failure recovery. That suffix is not recognized by the web pane mapper and is
-normally proxy-shadowed to Profile root. This is a native/no-proxy entry
-implementation, not proof of ordinary web reachability.
+failure recovery. A signed-out person signs in and returns to the same
+approval while the computer keeps waiting. An incomplete link offers no
+sign-in and says to start again from Puppy One. Unfinished account setup still ends
+the attempt. `proxy.ts` serves this page directly, outside the Profile pane.
 
 ## Help, invitations, and Legal
 
@@ -454,7 +456,7 @@ remain placeholders; native/provider strings have separate owners.
 | Native phone | `Save phone number`; `Resend code`; code footer `Back`, number footer `Cancel`. |
 | Reset | `Reset account?` / `Clears saved details and setup progress. Your sign-in and vault stay.` / `Cancel` / `Reset account`. |
 | Delete | `Delete account?` / `Deletes your account, vault, memory, chats, and connections.` / `Cancel` / `Delete account`. |
-| Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `Saved details reset. Account and vault stay.`; `Unlock vault` / `Unlock to continue.` |
+| Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `Saved details reset. Account and vault stay.`; `Unlock vault` / `Unlock your vault to continue.` |
 | Methods | `Create your vault` / `Secure saved details.`; `Loading vault methods...`; `Unlock vault` / `Change methods or password.`; `Add passkey`, `Add another passkey`, or capability-specific biometric label. |
 | Wrapper detail | `Website` when RP id exists; `Use as default`; confirmation `Remove passkey?` / `Cancel` / `Remove passkey`. Password/Browser passkey/Device passkey/device label are derived locally. |
 | Uncertain methods | `We couldn't confirm the change. Refresh your methods before trying again.`; mutations disabled until refresh. |

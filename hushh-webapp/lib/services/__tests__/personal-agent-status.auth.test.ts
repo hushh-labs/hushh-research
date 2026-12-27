@@ -20,11 +20,12 @@ const authState = vi.hoisted(() => ({
   user: null as { uid: string } | null,
   native: false,
   nativeToken: vi.fn(),
+  jsToken: vi.fn(async () => "firebase-id-token"),
 }));
 
 vi.mock("@/lib/services/auth-service", () => ({
   AuthService: {
-    getIdToken: vi.fn(async () => "firebase-id-token"),
+    getIdToken: authState.jsToken,
     getCurrentUser: vi.fn(() => authState.user),
   },
 }));
@@ -63,6 +64,8 @@ afterEach(() => {
   authState.user = null;
   authState.native = false;
   authState.nativeToken.mockReset();
+  authState.jsToken.mockReset();
+  authState.jsToken.mockResolvedValue("firebase-id-token");
 });
 
 describe("ApiService.getPersonalAgentStatus", () => {
@@ -195,5 +198,53 @@ describe("ApiService.getPersonalAgentStatus", () => {
     const spy = mockFetchOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     await expect(ApiService.getPersonalAgentStatusForRouting()).rejects.toThrow("PRIVATE_AGENT_SIGN_IN_REQUIRED");
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to AuthService.getIdToken on native when HushhAuth Keychain token expires to null", async () => {
+    authState.native = true;
+    const principal = { firebaseUid: "firebase-owner", ownerId: "application-owner", accountGeneration: 1 };
+    publishValidatedAuthSessionPrincipal(principal);
+    const jsToken = `header.${btoa(JSON.stringify({ sub: principal.firebaseUid }))}.signature`;
+    authState.nativeToken.mockResolvedValue({ idToken: null });
+    authState.jsToken.mockResolvedValue(jsToken);
+    const spy = vi
+      .spyOn(ApiService, "apiFetch")
+      .mockResolvedValueOnce(Response.json({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", hushhId: "HA1NATIVE" }))
+      .mockResolvedValueOnce(Response.json({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", hushhId: "HA1NATIVE" }));
+
+    const direct = await ApiService.getPersonalAgentStatus();
+    const routed = await ApiService.getPersonalAgentStatusForRouting();
+
+    expect(direct).toMatchObject({ hostingMode: "hussh_pods", state: "active", hushhId: "HA1NATIVE" });
+    expect(routed).toMatchObject({ hostingMode: "hussh_pods", state: "active", hushhId: "HA1NATIVE" });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(new Headers(spy.mock.calls[0]?.[1]?.headers).get("Authorization")).toBe(`Bearer ${jsToken}`);
+    expect(new Headers(spy.mock.calls[1]?.[1]?.headers).get("Authorization")).toBe(`Bearer ${jsToken}`);
+  });
+
+  it("rejects native fallback token when AuthService.getIdToken belongs to a different Firebase user", async () => {
+    authState.native = true;
+    publishValidatedAuthSessionPrincipal({ firebaseUid: "firebase-owner", ownerId: "application-owner", accountGeneration: 1 });
+    authState.nativeToken.mockResolvedValue({ idToken: null });
+    authState.jsToken.mockResolvedValue(`header.${btoa(JSON.stringify({ sub: "other-user" }))}.signature`);
+    const spy = mockFetchOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
+
+    await expect(ApiService.getPersonalAgentStatusForRouting()).rejects.toThrow("PRIVATE_AGENT_SIGN_IN_REQUIRED");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("skips web-only POST /api/auth/session in ApiService.createSession on native Capacitor", async () => {
+    authState.native = true;
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const apiFetchSpy = mockFetchOnce({ success: true });
+    const response = await ApiService.createSession({
+      userId: "application-owner",
+      email: "owner@hussh.si",
+      idToken: "native-firebase-token",
+    });
+
+    expect(response.status).toBe(204);
+    expect(apiFetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

@@ -46,7 +46,7 @@ import { NativeVaultGate, type NativeVaultGateFields } from "@/components/vault/
 
 const fields: NativeVaultGateFields = {
   step: "unlock",
-  title: "Unlock One",
+  title: "Unlock your vault",
   description: "Enter your password.",
   password: "",
   confirmation: "",

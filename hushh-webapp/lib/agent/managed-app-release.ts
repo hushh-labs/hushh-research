@@ -18,7 +18,7 @@ const DEV_RELEASE: ManagedAppRelease = {
   description: "More control over Agent One.",
   changes: [
     "Set up Agent One in your own cloud from Hosting.",
-    "Choose when to install software updates on your pod.",
+    "Choose when to install software updates for Agent One.",
     "Your current hosting stays in place.",
   ],
 };

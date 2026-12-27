@@ -94,7 +94,7 @@ it("still opens a chat that is tapped twice, with one read", async () => {
   const { tap, settle, reads } = await openChatA();
   await tap("b");
   await tap("b");
-  expect(reads).toEqual(["b"]);
+  await waitFor(() => expect(reads).toEqual(["b"]));
   await settle("b");
   expect(await screen.findByText(answer("b"))).toBeVisible();
 }, 15_000);

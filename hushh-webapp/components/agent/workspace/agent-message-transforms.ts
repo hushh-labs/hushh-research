@@ -1,7 +1,9 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
+import type { AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
-import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import type { ChatActionCard } from "@/lib/agent/chat-action-cards";
+import type { NextAction } from "@/lib/agent/follow-up-suggestions";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -79,12 +81,19 @@ import type { LocationConversationScope } from "@/lib/agent/main-chat-location-c
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
-  // Live transcript only. Never serialize draft controls or proposals to chat history.
-  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; goalDraft?: GoalPlanProposal };
+  // Live transcript only: what the owner did with a planning card, for this unlock.
+  planningActivity?: { ownerId: string; unlock: number; outcomes: ChatPlanningOutcome[] };
+  /** Cards this answer offered that still wait on the owner, live or restored. */
+  actionCards?: ChatActionCard[];
+  /** The person asked for a file, so a list in this answer can be downloaded. */
+  fileOffered?: true;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
+  /** What the Location card is still asking, when this message says something else about it. */
+  locationQuestion?: string;
   locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
   locationReplyFor?: string;
   locationComposerProposal?: boolean;
   id: string;
@@ -97,6 +106,8 @@ export type AgentMessage = {
    * turn matches the same reply after a reload and joins to its turn.
    */
   serverMessageId?: string;
+  /** Request ids of this turn, one per attempt, so a live turn can be deleted before a reload. */
+  turnRunIds?: string[];
   role: "user" | "assistant";
   text: string;
   /** Pasted text sent with a user turn: rendered as a chip, never as `text`. */
@@ -133,8 +144,15 @@ export type AgentMessage = {
   // in the generic turn stream panel.
   renderAsPlainAssistantMessage?: boolean;
   specialistDirective?: SpecialistDirectiveEvent | null;
+  /** The confirmed action behind this message ran and succeeded. Never set from One's words. */
+  actionReceipt?: "completed";
+  /** What kind of action it was; see `lib/agent/action-lifecycle.ts`. */
+  actionArea?: string;
+  /** Sent without asking because of this "Always allow" choice. Shown with a way to turn it off. */
+  autoAllowed?: AlwaysAllowCategory;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
+  calendarReplyLookup?: unknown;
   structuredExperience?: AgentStructuredExperience | null;
   structuredExperiences?: AgentStructuredExperienceEntry[];
   nativeSurfaces?: A2uiSurfaces;
@@ -152,7 +170,7 @@ export type AgentMessage = {
   /** The server may still be executing this request. Never offer a blind replay. */
   stopUnconfirmed?: boolean;
   /** One's 2-3 next questions for this answer; in memory only, shown while it is latest. */
-  followUps?: string[];
+  followUps?: NextAction[];
   reaction?: AgentMessageReaction | null;
   /**
    * The information request this outcome chip or continuation answer belongs
@@ -183,6 +201,18 @@ export function replaceAssistantResponse(
   const index = messages.findIndex(message => message.id === messageId && message.role === "assistant");
   if (index < 0) return [...messages, replacement];
   return messages.map((message, position) => position === index ? replacement : message);
+}
+
+/** Remember which request carried this turn, on the reply and the message above it. */
+export function withTurnRunId(messages: AgentMessage[], assistantId: string, runId: string): AgentMessage[] {
+  const reply = messages.findIndex((message) => message.id === assistantId);
+  if (reply < 0) return messages;
+  let first = reply;
+  // Queued messages sent together carry the same turn in their ids.
+  const turn = messages[reply - 1]?.role === "user" ? messages[reply - 1]!.id.replace(/-user(?:-\d+)?$/, "") : "";
+  while (messages[first - 1]?.role === "user" && (first === reply || messages[first - 1]!.id.startsWith(`${turn}-user-`))) first -= 1;
+  return messages.map((message, at) => at < first || at > reply ? message
+    : { ...message, turnRunIds: [...new Set([...(message.turnRunIds ?? []), runId])] });
 }
 
 export type ResponseRetryGuard = {
@@ -312,6 +342,12 @@ export function upsertAgentStructuredExperience(
 
 export type EmailDeliveryTimelineItem = EmailDeliveryHistoryItem & {
   anchorMessageId: string | null;
+  /** Where this chat kept its words, so trying again puts them back there. */
+  slot?: number;
+  /** The answer its words came from, so deleting that answer deletes them here too. */
+  from?: readonly string[];
+  /** Opened from Mail, so a draft that comes back still offers the way back. */
+  fromMail?: boolean;
 };
 
 export type AgentDebugEvent = {
@@ -455,6 +491,11 @@ export type AgentWalletWidget =
 export type AgentTurnSource = "typed";
 export type AgentRunTurnOptions = {
   source: AgentTurnSource;
+  /**
+   * When the owner sent this. Only set for text from the message box, so a suggestion, a
+   * quoted message or a turn the app started can never answer a card.
+   */
+  typedAtMs?: number;
   directLocationComposer?: boolean;
   locationShareSubmission?: symbol;
   calendarMeeting?: MeetingSelection;
@@ -590,6 +631,8 @@ export function getGmailEmailDraftPayload(
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
   cleared?: ClearedEmailDraftField[];
+  /** One said whether this is one more email (true) or takes the open one's place (false). */
+  another?: boolean;
 } | null {
   if (
     !event ||
@@ -663,6 +706,7 @@ export function getGmailEmailDraftPayload(
         ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
         ...(result?.cleared ? { cleared: result.cleared } : {}),
+        ...(typeof event.slots.another_email === "boolean" ? { another: event.slots.another_email } : {}),
       }
     : null;
 }
@@ -1737,10 +1781,17 @@ export function storedMessageToAgentMessage(
     ...(message.metadata?.locationChatProposals?.length
       ? { locationChatProposals: message.metadata.locationChatProposals }
       : {}),
+    ...(message.metadata?.actionCards?.length ? { actionCards: message.metadata.actionCards } : {}),
+    ...(message.metadata?.fileOffered ? { fileOffered: true as const } : {}),
+    ...(message.metadata?.nextActions?.length ? { followUps: message.metadata.nextActions } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
+    ...(message.metadata?.locationSettlement?.status
+      ? { locationSettlement: message.metadata.locationSettlement }
+      : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
     ...(attachments.length ? { attachments } : {}),
+    calendarReplyLookup: message.metadata?.calendarReplyLookup,
     structuredExperience: connectorRead,
     timestamp:
       createdAt && !Number.isNaN(createdAt.getTime())
@@ -1954,7 +2005,10 @@ export function agentMessagesToStoredMessages(
       receipts.length > 0 ||
       storedExperiences.length > 0 ||
       Boolean(message.locationChatProposal) ||
-      Boolean(message.locationChatText || message.locationReplyFor) ||
+      Boolean(message.actionCards?.length) ||
+      Boolean(message.fileOffered) ||
+      Boolean(message.followUps?.length) ||
+      Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
       message.kind === "selection" ||
       Boolean(message.consentBundleId) ||
@@ -1979,8 +2033,12 @@ export function agentMessagesToStoredMessages(
           ...(message.locationChatProposals?.length
             ? { locationChatProposals: message.locationChatProposals }
             : {}),
+          ...(message.actionCards?.length ? { actionCards: message.actionCards } : {}),
+          ...(message.fileOffered ? { fileOffered: true as const } : {}),
+          ...(message.followUps?.length ? { nextActions: message.followUps } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
+          ...(message.locationSettlement?.status ? { locationSettlement: message.locationSettlement } : {}),
           ...(message.kind === "selection" ? { kind: "selection", display: message.text } : {}),
           ...(message.attachments?.length ? { attachments: message.attachments } : {}),
           ...(message.consentBundleId ? { consentBundleId: message.consentBundleId } : {}),

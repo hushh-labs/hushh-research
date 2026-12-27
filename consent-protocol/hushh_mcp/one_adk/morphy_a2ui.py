@@ -15,6 +15,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import date as _dt_date
 from datetime import datetime as _dt_datetime
+from datetime import timedelta as _dt_timedelta
 from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -641,6 +642,36 @@ def build_mail_brief_surface(
     )
 
 
+def build_mail_fact_surface(card: dict[str, Any]) -> dict[str, Any]:
+    """One appointment, booking, order or delivery, as the email states it.
+
+    Chip prompts name the email by number and never carry its text: a tap sends the prompt
+    as the owner's own words, and an email must not be able to write those.
+    """
+    number = int(card["number"])
+    chips = [{"label": "Open email", "prompt": f"Read email #{number} in full."}]
+    labels = {label for label, _ in card["facts"]}
+    if card["kind"] in {"appointment", "booking"} and "Date" in labels:
+        prompt = f"Add the {card['kind']} in email #{number} to my calendar."
+        chips.insert(0, {"label": "Add to calendar", "prompt": prompt})
+    return _compose_card_surface(
+        surface_id=uuid4().hex,
+        title=card["title"],
+        subtitle=card["sender"],
+        capability_accent="mail",
+        body_ids=["facts", "next"],
+        components=[
+            {
+                "id": "facts",
+                "component": "KeyValueList",
+                "rows": [{"label": label, "value": value} for label, value in card["facts"]],
+            },
+            {"id": "next", "component": "FollowUpChips", "chips": chips},
+        ],
+        data_model={"surfaceKind": "mail_facts"},
+    )
+
+
 def build_open_ended_ask_surface(
     *,
     recipient_name: str,
@@ -1237,7 +1268,8 @@ def build_connector_status_surface(
         raise ValueError(f"Unsupported connector provider for A2UI surface: {provider!r}")
     label, accent, purpose, supports_multiple = _CONNECTOR_METADATA[key]
     norm_status = (status or "connect_required").strip().lower()
-    sid = surface_id or f"connector_{key}_{uuid4().hex[:12]}"
+    # Opaque, because the app keeps the ids of settled cards on the device.
+    sid = surface_id or uuid4().hex
 
     review_access = norm_status in {"unavailable", "permission_required"}
     is_connected = norm_status in {"connected", "ok", "api_available", "manage_available", "ready"}
@@ -1996,13 +2028,13 @@ def build_stock_preview_surface(
     price_points: list[dict[str, Any]] | None = None,
     surface_id: str | None = None,
     currency: str | None = None,
+    watch_price: float | None = None,
 ) -> dict[str, Any]:
     """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
     clean_ticker = (ticker or "").strip().upper()
     if not clean_ticker or len(clean_ticker) > 16:
         raise ValueError(f"Invalid ticker for stock preview: {ticker!r}")
-    inferred_currency = "INR" if clean_ticker.endswith((".NS", ".BO")) else "USD"
-    clean_currency = str(currency or inferred_currency).strip().upper()[:8] or inferred_currency
+    clean_currency = _resolve_market_quote_currency(currency, clean_ticker)
     intent_ticker = clean_ticker.lower()
     sid = surface_id or f"stock_{intent_ticker}_{uuid4().hex[:12]}"
     subtitle_parts: list[str] = []
@@ -2049,7 +2081,11 @@ def build_stock_preview_surface(
             "items": [
                 {"label": "Ticker", "value": clean_ticker},
                 price_metric,
-                {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
+                {
+                    "label": "Your holding",
+                    "value": {"@path": "/stock/positionSummary"},
+                    "delta": {"@path": "/stock/positionDelta"},
+                },
             ],
         },
     ]
@@ -2065,6 +2101,50 @@ def build_stock_preview_surface(
                 "points": {"@path": "/stock/points"},
             }
         )
+    clean_watch = (
+        round(float(watch_price), 2)
+        if isinstance(watch_price, (int, float))
+        and not isinstance(watch_price, bool)
+        and watch_price == watch_price
+        and 0 < float(watch_price) < 1e9
+        else None
+    )
+    footer_actions: list[dict[str, Any]] = [
+        {
+            "label": "Refresh quote",
+            "intent": f"finance.refresh_stock:{intent_ticker}",
+            "variant": "outline",
+            "density": "default",
+        },
+    ]
+    if clean_watch is not None:
+        ccy_sym = _market_quote_currency_symbol(clean_currency, clean_ticker)
+        footer_actions.append(
+            {
+                "label": f"Alert at {ccy_sym}{clean_watch:,.2f}",
+                "intent": f"finance.set_price_alert:{intent_ticker}:{clean_watch:.2f}",
+                "variant": "outline",
+                "density": "default",
+            }
+        )
+    footer_actions.append(
+        {
+            "label": f"Analyze {clean_ticker}",
+            "intent": f"finance.start_analysis:{intent_ticker}",
+            "variant": "primary",
+            "semanticRole": "action",
+            "density": "default",
+        }
+    )
+    stock_data: dict[str, Any] = {
+        "price": clean_price,
+        "change": clean_change,
+        "positionSummary": "Checking vault",
+        "positionDelta": "",
+        "points": clean_points,
+    }
+    if clean_watch is not None:
+        stock_data["watchPrice"] = clean_watch
     return _compose_card_surface(
         surface_id=sid,
         title=f"{clean_ticker} research preview",
@@ -2072,49 +2152,53 @@ def build_stock_preview_surface(
         capability_accent="finance",
         body_ids=body_ids,
         components=components,
-        footer_actions=[
-            {
-                "label": "Refresh quote",
-                "intent": f"finance.refresh_stock:{intent_ticker}",
-                "variant": "outline",
-                "density": "default",
-            },
-            {
-                "label": f"Analyze {clean_ticker}",
-                "intent": f"finance.start_analysis:{intent_ticker}",
-                "variant": "primary",
-                "semanticRole": "action",
-                "density": "default",
-            },
-        ],
+        footer_actions=footer_actions,
         data_model={
             "surfaceKind": "stock_preview",
             "ticker": clean_ticker,
             "currency": clean_currency,
-            "stock": {
-                "price": clean_price,
-                "change": clean_change,
-                "positionSummary": "Checking vault",
-                "points": clean_points,
-            },
+            "stock": stock_data,
         },
     )
 
 
-def _market_quote_currency_symbol(currency: Any, symbol: str) -> str:
-    code = str(currency or "").strip().upper()
+def _resolve_market_quote_currency(currency: Any, symbol: str) -> str:
+    """Resolve one canonical ISO currency code for price labels, surface metadata, and prompts."""
+    code = str(currency or "").strip().upper()[:8]
+    if len(code) == 3 and code.isalpha():
+        return code
     upper = symbol.strip().upper()
-    if code == "INR" or upper.endswith((".NS", ".BO")):
-        return "₹"
-    if code == "GBP" or upper.endswith(".L"):
-        return "£"
-    if code == "EUR" or upper.endswith((".PA", ".DE", ".AS", ".MI", ".MC")):
-        return "€"
-    if code == "JPY" or upper.endswith(".T"):
-        return "¥"
-    if code == "HKD" or upper.endswith(".HK"):
-        return "HK$"
-    return "$"
+    if upper.endswith((".NS", ".BO")):
+        return "INR"
+    if upper.endswith(".L"):
+        return "GBP"
+    if upper.endswith((".PA", ".DE", ".AS", ".MI", ".MC")):
+        return "EUR"
+    if upper.endswith((".TO", ".V")):
+        return "CAD"
+    if upper.endswith(".T"):
+        return "JPY"
+    if upper.endswith(".HK"):
+        return "HKD"
+    if upper.endswith(".AX"):
+        return "AUD"
+    if upper.endswith(".SW"):
+        return "CHF"
+    return "USD"
+
+
+def _market_quote_currency_symbol(currency: Any, symbol: str) -> str:
+    code = _resolve_market_quote_currency(currency, symbol)
+    return {
+        "INR": "₹",
+        "GBP": "£",
+        "EUR": "€",
+        "JPY": "¥",
+        "HKD": "HK$",
+        "CAD": "CA$",
+        "AUD": "A$",
+        "CHF": "CHF ",
+    }.get(code, "$")
 
 
 def _clean_market_quote_source(raw: Any) -> str:
@@ -2399,8 +2483,8 @@ def build_verified_advisors_surface(
             fee_str = "Form ADV"
         rows.append(
             [
-                _clamp_table_cell(name, max_len=28),
-                _clamp_table_cell(firm_focus, max_len=36),
+                _clamp_table_cell(name, max_len=48),
+                _clamp_table_cell(firm_focus, max_len=96),
                 _clamp_table_cell(crd_label, max_len=14),
                 # Fees are read in full ("$2,500 flat" was cut to "$2,5..." at 24).
                 _clamp_table_cell(fee_str, max_len=80),
@@ -3096,6 +3180,18 @@ def format_human_a2ui_datetime(
         return val
 
 
+def _format_all_day(first_day: str, end_day: str) -> str:
+    """The days an all-day event covers. A calendar stores the day after it as its end."""
+    first = format_human_a2ui_datetime(first_day)
+    try:
+        last_day = _dt_date.fromisoformat(end_day) - _dt_timedelta(days=1)
+    except ValueError:
+        last_day = None
+    if last_day and last_day.isoformat() > first_day:
+        return f"{first} to {format_human_a2ui_datetime(last_day.isoformat())} · All day"
+    return f"{first} · All day"
+
+
 def _format_calendar_event_when(ev: dict[str, Any], *, time_zone: str | None = None) -> str:
     ev_tz = (
         time_zone
@@ -3106,6 +3202,11 @@ def _format_calendar_event_when(ev: dict[str, Any], *, time_zone: str | None = N
     if isinstance(explicit, str) and explicit.strip() and not explicit.strip().startswith("{"):
         formatted = format_human_a2ui_datetime(explicit, time_zone=ev_tz, include_tz=bool(ev_tz))
         return formatted or explicit.strip()
+
+    first_day = ev["start"].get("date") if isinstance(ev.get("start"), dict) else None
+    end_day = ev["end"].get("date") if isinstance(ev.get("end"), dict) else None
+    if first_day:
+        return _format_all_day(str(first_day), str(end_day or ""))
 
     start_raw = (
         ev.get("local_start_at")
@@ -3189,7 +3290,7 @@ def build_calendar_schedule_surface(
             {
                 "id": "schedule_table",
                 "component": "DataTable",
-                "label": "Upcoming events",
+                "label": "Events",
                 "columns": ["When", "Event", "Details"],
                 "rows": rows,
                 "previewRows": 5,

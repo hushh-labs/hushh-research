@@ -40,11 +40,13 @@ vi.mock("@/components/agent/location-chat-action/location-chat-action-card", () 
     busy,
     onConfirm,
     onDismiss,
+    onRecover,
   }: {
     model: LocationChatActionModel;
     busy?: boolean;
     onConfirm?: (input: Record<string, never>, event: { nativeEvent: { isTrusted: boolean } }) => void;
     onDismiss?: () => void;
+    onRecover?: (actionId: string) => void;
   }) => (
     <div data-testid="location-chat-action-card">
       <h3>{model.title}</h3>
@@ -62,6 +64,13 @@ vi.mock("@/components/agent/location-chat-action/location-chat-action-card", () 
       {"status" in model && model.status ? <p>{model.status}</p> : null}
       {model.error ? <p role="alert">{model.error}</p> : null}
       {onDismiss ? <button type="button" onClick={onDismiss}>Not now</button> : null}
+      {model.phase === "recovery"
+        ? model.actions?.map((action) => (
+            <button key={action.id} type="button" onClick={() => onRecover?.(action.id)}>
+              {action.label}
+            </button>
+          ))
+        : null}
       {model.phase === "review" ? (
         <button
           type="button"
@@ -403,6 +412,100 @@ describe("LocationChatE2eActions Circle receipts", () => {
       "Added Asha Meena to Family. Skipped Ghost (Not found in connections).";
     await waitFor(() => expect(onConversationText).toHaveBeenCalledWith(expectedAdd));
     expect(screen.getByText(expectedAdd)).toBeTruthy();
+  });
+});
+
+describe("Two connections with one name", () => {
+  const robin = (userId: string, displayName: string, maskedPhone?: string): OneLocationRecipient => ({
+    userId, displayName, canReceiveLocation: true, keyId: `key-${userId}`, maskedPhone,
+  });
+  const SHAH = robin("user-robin-shah", "Robin Shah");
+  const VALE = robin("user-robin-vale", "Robin Vale");
+  const TWIN_A = robin("user-twin-a", "Robin", "•••• 11");
+  const TWIN_B = robin("user-twin-b", "Robin");
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function open(recipients: OneLocationRecipient[], op: "add" | "create" | "remove") {
+    vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      recipients, ownerGrants: [], receivedGrants: [], publicInvites: [], smsContactUserIds: [],
+    } as never);
+    vi.spyOn(OneLocationService, "listCircles").mockResolvedValue([FAMILY_CIRCLE]);
+    vi.spyOn(OneLocationService, "getCircle").mockResolvedValue({
+      ...FAMILY_CIRCLE,
+      members: [{ userId: "owner-1" }, ...(op === "remove" ? recipients : [])].map(({ userId }) => ({ userId })),
+    } as never);
+    const create = vi
+      .spyOn(OneLocationService, "createNamedCircle")
+      .mockResolvedValue({ id: "circle-trip", name: "Road Trip", kind: "other" } as never);
+    const add = vi.spyOn(OneLocationService, "addNamedCircleMembers").mockImplementation(
+      async ({ inviteeUserIds }) =>
+        ({ added: inviteeUserIds, invited: [], skipped: [], skippedReasons: {} }) as never,
+    );
+    const remove = vi
+      .spyOn(OneLocationService, "removeNamedCircleMember")
+      .mockResolvedValue(undefined as never);
+    const said = vi.fn();
+    render(
+      <LocationChatE2eActions
+        proposal={{
+          id: `robins-${op}-${recipients.map((one) => one.userId).join("-")}`,
+          action: "manage_circles",
+          circleMemberOp: op,
+          circles: [op === "create" ? "Road Trip" : "Family"],
+          people: ["Robin"],
+          autoExecute: true,
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+        onConversationText={said}
+      />,
+    );
+    return { create, add, remove, said };
+  }
+
+  it.each([
+    ["add", [SHAH, VALE]],
+    ["add", [VALE, SHAH]],
+    ["create", [SHAH, VALE]],
+    ["create", [VALE, SHAH]],
+    ["remove", [SHAH, VALE]],
+    ["remove", [VALE, SHAH]],
+  ] as const)("asks which Robin before it can %s, whatever the order", async (op, order) => {
+    const { create, add, remove, said } = open([...order], op);
+    const pick = await screen.findByRole("button", { name: "Robin Vale" });
+    expect(screen.getByRole("button", { name: "Robin Shah" })).toBeTruthy();
+    expect(said).toHaveBeenLastCalledWith(
+      "You’re connected with 2 people who match Robin. Choose who you mean below.",
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+
+    fireEvent.click(pick);
+    await waitFor(() => expect(op === "remove" ? remove : add).toHaveBeenCalledTimes(1));
+    const [call] = (op === "remove" ? remove : add).mock.calls[0]!;
+    expect(JSON.stringify(call)).toContain("user-robin-vale");
+    expect(JSON.stringify(call)).not.toContain("user-robin-shah");
+  });
+
+  it("tells two people with the very same name apart without showing an internal id", async () => {
+    const { add } = open([TWIN_A, TWIN_B], "add");
+    expect(await screen.findByRole("button", { name: "Robin (•••• 11)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Robin (2 of 2)" }));
+    await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+    expect(add.mock.calls[0]![0].inviteeUserIds).toEqual(["user-twin-b"]);
+    expect(document.body.textContent).not.toContain("user-twin");
+  });
+
+  it("does not ask when the full name was said", async () => {
+    const exact = robin("user-robin", "Robin", "•••• 22");
+    const { add } = open([SHAH, exact], "add");
+    await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+    expect(add.mock.calls[0]![0].inviteeUserIds).toEqual(["user-robin"]);
   });
 });
 

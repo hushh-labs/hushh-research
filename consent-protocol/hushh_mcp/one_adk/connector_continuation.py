@@ -21,9 +21,22 @@ from typing import Any
 STATE_CONNECTOR_CONTINUATION = "temp:hussh:connector_continuation"
 HIDDEN_CONTINUATION_STATE_PREFIX = "hussh:hidden_turn:"
 VALID_CONNECTOR_CONTINUATION_PROVIDERS: frozenset[str] = frozenset(
-    {"gmail", "calendar", "drive", "contacts", "plaid", "stripe", "location", "custom", "browser"}
+    {
+        "gmail",
+        "calendar",
+        "drive",
+        "contacts",
+        "plaid",
+        "stripe",
+        "location",
+        "custom",
+        "browser",
+        # A profile card was answered while a task was waiting (people_offers).
+        "connections",
+    }
 )
 _MAX_HIDDEN_TURN_MARKERS = 64
+_MAX_DECLINED = 3
 
 
 def admit_connector_continuation(forwarded: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -37,7 +50,13 @@ def admit_connector_continuation(forwarded: Mapping[str, Any] | None) -> dict[st
     hidden = raw.get("hidden") is True
     if not hidden or provider not in VALID_CONNECTOR_CONTINUATION_PROVIDERS:
         return None
-    return {"provider": provider, "hidden": True}
+    marker: dict[str, Any] = {"provider": provider, "hidden": True}
+    declined = raw.get("declined")
+    if provider == "connections" and isinstance(declined, list):
+        marker["declined"] = [
+            ref for ref in declined[:_MAX_DECLINED] if isinstance(ref, str) and len(ref) <= 1024
+        ]
+    return marker
 
 
 def record_hidden_continuation_turn(callback_context: Any) -> None:
@@ -51,6 +70,10 @@ def record_hidden_continuation_turn(callback_context: Any) -> None:
     provider = str(marker.get("provider") or "").strip().lower()
     if provider not in VALID_CONNECTOR_CONTINUATION_PROVIDERS:
         return None
+    if provider == "connections":
+        from hushh_mcp.one_adk.people_offers import note_declined
+
+        note_declined(callback_context)
     invocation_id = str(getattr(callback_context, "invocation_id", "") or "").strip()
     if not invocation_id or len(invocation_id) > 128:
         return None

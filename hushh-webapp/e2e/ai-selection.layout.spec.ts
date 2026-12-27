@@ -146,7 +146,7 @@ for (const viewport of [
       await page.screenshot({ path: testInfo.outputPath("ai-selection.png") });
       await next.click();
       await expect(page.locator("body")).toHaveAttribute("data-destination", "/one/setup");
-      await expect(page.getByText("Set a lock")).toHaveCount(0);
+      await expect(page.getByText("Create your vault")).toHaveCount(0);
     });
   }
 }

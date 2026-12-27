@@ -37,6 +37,7 @@ import {
 } from "@/components/one-location/onboarding/location-picker-map";
 import {
   ADDRESS_LABEL_ROW_CLASSNAME,
+  COMPACT_ONBOARDING_DIALOG_RADIUS_CLASSNAME,
   COMPACT_ONBOARDING_DIALOG_SIZE_CLASSNAME,
   DIALOG_SURFACE_CLASSNAME,
   OPTIONAL_BADGE_CLASSNAME,
@@ -110,7 +111,7 @@ const iconButtonClassName = `press-scale absolute flex h-10 w-10 min-h-10 min-w-
 const inlineIconButtonClassName = `press-scale relative flex h-10 w-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-transparent text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] disabled:opacity-45 ${touchTargetClassName}`;
 
 const controlLabelClassName =
-  "mb-1.5 block text-[13px] font-semibold leading-[18px] text-muted-foreground";
+  "mb-1.5 block text-one-label font-semibold text-muted-foreground";
 
 const controlInputClassName =
   "h-12 w-full rounded-[14px] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] px-4 text-[15px] leading-5 text-foreground outline-none transition-colors placeholder:text-[color:var(--app-tertiary-label)] focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-inset focus:ring-[color:var(--app-accent)]/25 disabled:opacity-60";
@@ -402,6 +403,7 @@ export type SaveLocationModalProps = {
   onRequestLocation?: () => void;
   captureRevision?: number;
   locationAccessBlocked?: boolean;
+  lastLocationCheckedMessage?: string | null;
   onOpenLocationSettings?: () => void;
   requestingLocation?: boolean;
   locationError?: string | null;
@@ -531,7 +533,7 @@ function SavedLocationCategoryPicker({
               )}
             >
               <Icon className="h-5 w-5" strokeWidth={1.9} aria-hidden />
-              <span data-location-type-role="helper" className="text-[13px] font-semibold leading-[18px]">
+              <span data-location-type-role="helper" className="text-one-label font-semibold">
                 {label}
               </span>
             </button>
@@ -572,6 +574,7 @@ export function SaveLocationModal({
   onRequestLocation,
   captureRevision = 0,
   locationAccessBlocked = false,
+  lastLocationCheckedMessage = null,
   onOpenLocationSettings,
   requestingLocation = false,
   locationError = null,
@@ -1168,18 +1171,21 @@ export function SaveLocationModal({
   };
 
   const handleSkip = () => {
+    if (interactionBusy || unifiedSaveInFlightRef.current) return;
+    // Back can revisit an in-progress draft. Explicitly skipping ends it.
+    unifiedSessionInitializedRef.current = false;
     clearSaveError();
     onSkip();
   };
 
   const handleSurfaceOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && !interactionBusy) {
-      clearSaveError();
       if (unifiedOnboarding && onBack) {
+        clearSaveError();
         onBack();
         return;
       }
-      onSkip();
+      handleSkip();
     }
   };
 
@@ -1312,7 +1318,7 @@ export function SaveLocationModal({
                 onConfirm={handleConfirmMapPick}
                 onSelectionChange={updateUnifiedPickedLocation}
                 onReadyChange={setMapReady}
-                onCancel={onBack ?? onSkip}
+                onCancel={onBack ?? handleSkip}
                 rendererDisclosureAccepted={rendererReady}
                 onAcceptRendererDisclosure={handleAcceptRendererDisclosure}
               />
@@ -1330,6 +1336,7 @@ export function SaveLocationModal({
             saveFailed={Boolean(saveError || unifiedSaveError)}
             saveBlockedReason={saveBlockedReason}
             locationAccessBlocked={Boolean(locationAccessBlocked && (!canPickOnMap || locationError))}
+            lastLocationCheckedMessage={lastLocationCheckedMessage}
             onOpenLocationSettings={onOpenLocationSettings}
             onBack={onBack ?? handleSkip}
             onRequestLocation={onRequestLocation}
@@ -1345,7 +1352,7 @@ export function SaveLocationModal({
           <header className="grid min-h-[72px] shrink-0 grid-cols-[minmax(64px,1fr)_minmax(120px,220px)_minmax(64px,1fr)] items-center gap-2 border-b border-border/60 bg-[color:var(--app-primary-surface)] px-4 pb-2 pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-6">
             <button
               type="button"
-              onClick={onBack ?? onSkip}
+              onClick={onBack ?? handleSkip}
               disabled={interactionBusy}
               aria-label="Back to what One Location does"
               className="press-scale flex h-11 w-11 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill-strong)] text-[color:var(--app-label)] disabled:opacity-50"
@@ -1403,7 +1410,7 @@ export function SaveLocationModal({
                       onConfirm={handleConfirmMapPick}
                       onSelectionChange={updateUnifiedPickedLocation}
                       onReadyChange={setMapReady}
-                      onCancel={onBack ?? onSkip}
+                      onCancel={onBack ?? handleSkip}
                       rendererDisclosureAccepted={rendererReady}
                       onAcceptRendererDisclosure={
                         handleAcceptRendererDisclosure
@@ -1452,21 +1459,21 @@ export function SaveLocationModal({
                 <p data-location-type-role="row-description"
                   role="alert"
                   data-testid="save-location-error"
-                  className="mb-2 rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
+                  className="mb-2 rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-one-caption font-medium text-[color:var(--app-destructive)]"
                 >
                   {saveError || unifiedSaveError}
                 </p>
               ) : !mapReady && canPickOnMap ? (
                 <p data-location-type-role="status"
                   role="status"
-                  className="mb-2 text-center text-[13px] leading-[18px] text-muted-foreground"
+                  className="mb-2 text-center text-one-caption text-muted-foreground"
                 >
                   Getting the pin ready…
                 </p>
               ) : saveBlockedReason ? (
                 <p data-location-type-role="status"
                   role="status"
-                  className="mb-2 text-center text-[13px] leading-[18px] text-muted-foreground"
+                  className="mb-2 text-center text-one-caption text-muted-foreground"
                 >
                   {saveBlockedReason}
                 </p>
@@ -1494,7 +1501,7 @@ export function SaveLocationModal({
               </button>
               <button data-location-type-role="utility-action"
                 type="button"
-                onClick={onSkip}
+                onClick={handleSkip}
                 disabled={interactionBusy}
                 className={cn(
                   secondaryActionClassName,
@@ -1542,7 +1549,7 @@ export function SaveLocationModal({
             onReadyChange={setMapReady}
             onCancel={() => {
               if (startWithMapPicker) {
-                onSkip();
+                handleSkip();
                 return;
               }
               setFlowStep("summary");
@@ -1824,7 +1831,7 @@ export function SaveLocationModal({
               <div
                 role="alert"
                 data-testid="save-location-error"
-                className="rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
+                className="rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-one-caption font-medium text-[color:var(--app-destructive)]"
               >
                 {saveError}
               </div>
@@ -1835,7 +1842,7 @@ export function SaveLocationModal({
             {saveBlockedReason ? (
               <p data-location-type-role="status"
                 role="status"
-                className="text-center text-[13px] leading-[18px] text-muted-foreground"
+                className="text-center text-one-caption text-muted-foreground"
               >
                 {saveBlockedReason}
               </p>
@@ -2211,7 +2218,7 @@ export function SaveLocationModal({
         }}
         className={cn(
           surfaceZClassName,
-          "rounded-[20px] border",
+          compactOnboarding ? `${COMPACT_ONBOARDING_DIALOG_RADIUS_CLASSNAME} border` : "rounded-[20px] border",
           DIALOG_SURFACE_CLASSNAME,
           unifiedOnboarding &&
             (compactOnboarding

@@ -46,6 +46,18 @@ vi.mock("@/components/profile/memory-knowledge-hub", () => ({
   MemoryKnowledgeHub: () => <div>Memory knowledge hub</div>,
 }));
 vi.mock("@/components/profile/use-soul-memory-model", () => ({ useSoulMemoryModel: () => ({}) }));
+const openRuntime = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/agent/chat-memory-owner", () => ({ ownerChatMemory: openRuntime }));
+const projection = vi.hoisted(() => ({ status: "idle", revision: 0 }));
+vi.mock("@/lib/pkm/wiki-projection-status", () => ({
+  useWikiProjectionStatus: () => projection.status,
+  useWikiProjectionRevision: () => projection.revision,
+}));
+
+// Tab navigation has its own suite. Render the Sharing pane directly here.
+vi.mock("@/components/profile/memory-files-home", () => ({
+  MemoryFilesHome: ({ sharing }: { sharing: import("react").ReactNode }) => <>{sharing}</>,
+}));
 
 const push = vi.fn();
 const replace = vi.fn();
@@ -55,6 +67,7 @@ const otherUser = { uid: "other-reviewer", getIdToken };
 const authState = { user, userId: undefined as string | null | undefined, loading: false, sessionVerificationRequired: false };
 const vaultState = {
   isVaultUnlocked: true, vaultKey: "memory-only-key",
+  getVaultOwnerToken: (): string | null => vaultState.vaultOwnerToken,
   vaultOwnerToken: "memory-only-owner-token", tokenExpiresAt: Date.now() + 60_000,
 };
 
@@ -219,6 +232,8 @@ const FULL_BLOB = {
 describe("PkmNaturalPanel — Memory redesign", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    projection.status = "idle";
+    projection.revision = 0;
     previewAgentPkmMemory.mockReset();
     addToPKM.mockReset();
     authState.user = user;
@@ -248,8 +263,8 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     vi.spyOn(ScopeCommerceService, "account").mockRejectedValue(new Error("Payments unavailable"));
     vi.spyOn(ScopeCommerceService, "tariff").mockResolvedValue(null);
     vi.spyOn(ScopeCommerceService, "readiness").mockRejectedValue(new Error("Payments unavailable"));
-    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue(
-      FULL_BLOB.financial as never,
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockImplementation(
+      async ({ domain }) => (FULL_BLOB[domain as keyof typeof FULL_BLOB] ?? {}) as never,
     );
     vi.spyOn(PkmDomainResourceService, "getManyStaleFirst").mockImplementation(async (params) => {
       const snapshots = Object.fromEntries(
@@ -397,7 +412,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it("opens a represented place label directly from recent and navigates to location category from home", async () => {
+  it("opens a represented place label via openMemory and navigates to location category from home", async () => {
     const data = { saved_places: { locations: [{ id: "home", label: "Home", category: "home", address: "Synthetic street", addressBase: "Synthetic street" }] } };
     setupLocation(data);
     vi.mocked(PkmDomainResourceService.getManyStaleFirst).mockImplementation(async (params) => {
@@ -410,11 +425,17 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(push).toHaveBeenLastCalledWith("/one/pkm/location");
     homeRendered.unmount();
 
-    const rendered = render(<PkmNaturalPanel view="recent" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open memory: Label" }));
+    const modelHook = renderHook(() => usePkmNaturalModel());
+    await waitFor(() =>
+      expect(modelHook.result.current.memoryCards.some((card) => card.domain === "location")).toBe(true),
+    );
+    const labelCard = modelHook.result.current.memoryCards.find(
+      (card) => card.domain === "location" && card.title.includes("Label"),
+    )!;
+    act(() => modelHook.result.current.openMemory(labelCard));
     const href = push.mock.lastCall![0] as string;
     expect(href).toMatch(/^\/one\/pkm\/location\/detail\?memory=[a-f0-9]{16}$/);
-    rendered.unmount();
+    modelHook.unmount();
     render(<PkmNaturalPanel view="location-detail" locationMemoryId={new URL(href, "https://example.test").searchParams.get("memory")} />);
     await screen.findByRole("heading", { name: "Label" });
     expect(screen.getAllByText("Home").length).toBeGreaterThan(0);
@@ -466,12 +487,17 @@ describe("PkmNaturalPanel — Memory redesign", () => {
   });
 
   // Home shows the consolidated Wiki/Core files hub + Scopes categories directly.
-  async function openMainScreen(view: "home" | "recent" = "home") {
-    render(<PkmNaturalPanel view={view} />);
-    if (view === "recent") {
-      return screen.findByRole("button", { name: "Open memory: Risk Profile" });
-    }
+  async function openMainScreen() {
+    render(<PkmNaturalPanel view="home" />);
     return screen.findByTestId("memory-categories");
+  }
+
+  async function openCategoryLeaf(categoryTitle: string, sectionButtonName: string, leafButtonName: string) {
+    const rendered = render(<PkmNaturalPanel view="home" />);
+    fireEvent.click(await screen.findByRole("button", { name: `Open category: ${categoryTitle}` }));
+    fireEvent.click(await screen.findByRole("button", { name: sectionButtonName }));
+    fireEvent.click(await screen.findByRole("button", { name: leafButtonName }));
+    return rendered;
   }
 
   it("renders streamlined Memory home with Wiki, Core files, and Scopes without legacy Saved/Add tabs or Live memory", () => {
@@ -510,22 +536,10 @@ describe("PkmNaturalPanel — Memory redesign", () => {
 
     expect(screen.queryByRole("searchbox", { name: "Search Memory" })).toBeNull();
     expect(screen.queryByTestId("memory-recently-learned-row")).toBeNull();
+    expect(screen.queryByTestId("memory-recent-list")).toBeNull();
     expect(screen.queryByRole("button", { name: "Open memory: Risk Profile" })).toBeNull();
     expect(screen.getByText("Categories")).toBeTruthy();
     expect(screen.getByTestId("memory-category-financial")).toBeTruthy();
-  });
-
-  it("recent view lists memories newest first", async () => {
-    await openMainScreen("recent");
-    const recentNames = within(screen.getByTestId("memory-recent-list"))
-      .getAllByRole("button")
-      .map((node) => node.getAttribute("aria-label"));
-    // Financial (updated today) sorts ahead of Preferences (updated a week ago).
-    expect(recentNames[0]).toBe("Open memory: Risk Profile");
-    expect(recentNames).toContain("Open memory: Seat Choice");
-    expect(recentNames.indexOf("Open memory: Risk Profile")).toBeLessThan(
-      recentNames.indexOf("Open memory: Seat Choice"),
-    );
   });
 
   it("renders Scopes sharing status, retries unavailable manifests in place, and opens category controls", async () => {
@@ -564,6 +578,117 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(await screen.findByRole("region", { name: "Sharing and price for Financial" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Set sharing price for Financial · Profile" })).toBeVisible();
     expect(screen.queryByText("Whole bundle price")).toBeNull();
+  });
+
+  it("starts the owner runtime on unlock and reads live tokens across page changes", async () => {
+    vaultState.isVaultUnlocked = false;
+    const view = render(<PkmNaturalPanel />);
+    expect(openRuntime).not.toHaveBeenCalled();
+    vaultState.isVaultUnlocked = true;
+    view.rerender(<PkmNaturalPanel />);
+    await waitFor(() => expect(openRuntime).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "reviewer", token: vaultState.vaultOwnerToken, vaultEpoch: expect.any(Number),
+    })));
+    view.unmount();
+    vaultState.vaultOwnerToken = "rotated-owner-token";
+    expect(openRuntime.mock.calls[0]![0].readToken()).toBe("rotated-owner-token");
+  });
+
+  it("keeps scopes without an affirmative exposure setting private", async () => {
+    const manifest = financialManifest("private");
+    const scope = { ...manifest.scope_registry[0], visibility_posture: undefined, exposure_enabled: undefined };
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      domain === "financial" ? { ...manifest, scope_registry: [scope] } as never : null);
+    await openMainScreen();
+    expect(await screen.findByRole("switch", { name: "Ask before sharing Profile" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("refreshes an empty owner's choices after compilation and opens the exact section", async () => {
+    projection.status = "compiling";
+    const metadata = vi.mocked(PersonalKnowledgeModelService.getMetadata)
+      .mockResolvedValue({ ...baseMetadata(), domains: [] } as never);
+    const view = render(<PkmNaturalPanel />);
+    expect(await screen.findByText(/Preparing sharing choices/)).toBeVisible();
+    await waitFor(() => expect(metadata).toHaveBeenCalled());
+    expect(screen.queryByText("No categories saved yet.")).toBeNull();
+
+    metadata.mockResolvedValue(baseMetadata() as never);
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      domain === "financial" ? financialManifest("private") as never : null);
+    projection.status = "idle";
+    projection.revision++;
+    view.rerender(<PkmNaturalPanel />);
+    const section = await screen.findByRole("button", { name: "Open Profile" });
+    expect(metadata).toHaveBeenCalledWith("reviewer", true, "memory-only-owner-token");
+    expect(screen.getByTestId("memory-group-profile")).toHaveTextContent("2 items · Private");
+    expect(screen.getByRole("button", { name: "Set sharing price for Financial · Profile" })).toBeVisible();
+    fireEvent.click(section);
+    expect(await screen.findByRole("button", { name: "Open memory: Risk Profile" })).toBeVisible();
+    expect(replace).toHaveBeenLastCalledWith("/one/pkm?tab=sharing&category=financial", { scroll: false });
+    expect(screen.queryByText(/Preparing sharing choices/)).toBeNull();
+  });
+
+  it("changes exact section and bundle handles from Sharing, never including internal data", async () => {
+    const manifest = financialManifest("private");
+    const profile = manifest.scope_registry[0]!;
+    manifest.scope_registry.push({
+      ...profile,
+      scope_handle: "financial.accounts",
+      scope_label: "Accounts",
+      summary_projection: { ...profile.summary_projection, top_level_scope_path: "accounts" },
+    }, {
+      ...profile,
+      scope_handle: "financial.internal",
+      scope_label: "Internal",
+      summary_projection: { ...profile.summary_projection, top_level_scope_path: "internal", internal_only: true },
+    });
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      domain === "financial" ? manifest as never : null);
+    const update = vi.spyOn(PersonalKnowledgeModelService, "updateScopeExposure").mockImplementation(async params => {
+      for (const change of params.changes) {
+        const scope = manifest.scope_registry.find(entry => entry.scope_handle === change.scopeHandle)!;
+        scope.visibility_posture = change.visibilityPosture!;
+        scope.exposure_enabled = change.visibilityPosture === "consent_required";
+      }
+      return { success: true, manifest: { ...manifest } } as never;
+    });
+    await openMainScreen();
+    // The write publishes a result and then revalidates all manifests.
+    const toggle = async (name: string) => {
+      const control = await screen.findByRole("switch", { name });
+      await act(async () => { fireEvent.click(control); });
+    };
+    await toggle("Ask before sharing Profile");
+    await screen.findByRole("switch", { name: "Make private Profile" });
+    expect(update).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      userId: "reviewer", domain: "financial", expectedManifestVersion: 7,
+      changes: [{ scopeHandle: "financial.profile", visibilityPosture: "consent_required" }],
+    }));
+    expect(screen.queryByText("Internal")).toBeNull();
+    expect(await screen.findByTestId("memory-group-profile")).toHaveTextContent("Available to request · Ask first");
+    await toggle("Make Financial bundle available to request");
+    await screen.findByRole("switch", { name: "Make private Accounts" });
+    expect(update).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      changes: [
+        { scopeHandle: "financial.accounts", visibilityPosture: "consent_required" },
+        { scopeHandle: "financial.profile", visibilityPosture: "consent_required" },
+      ],
+    }));
+    await toggle("Make private Profile");
+    await waitFor(() => expect(update).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      changes: [{ scopeHandle: "financial.profile", visibilityPosture: "private" }],
+    })));
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("rejects mismatched owner and category manifests without exposing their scope controls", async () => {
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
+      ({ ...financialManifest("private"), user_id: domain === "financial" ? "other-reviewer" : "reviewer" }) as never);
+    await openMainScreen();
+    await screen.findByRole("button", { name: "Retry sharing settings" });
+    expect(screen.queryByRole("switch", { name: "Ask before sharing Profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Profile" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download Memory" })).toBeEnabled();
   });
 
   it("lists only consumer-visible, non-empty categories with correct counts", async () => {
@@ -635,7 +760,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
 
   it("formats readable paths for deep search matches in usePkmNaturalModel", async () => {
     const view = renderHook(() => usePkmNaturalModel());
-    await waitFor(() => expect(view.result.current.recentMemories.length).toBeGreaterThan(0));
+    await waitFor(() => expect(view.result.current.memoryCards.length).toBeGreaterThan(0));
     act(() => view.result.current.setHomeSearchQuery("balanced"));
     await waitFor(() => expect(view.result.current.searchResults).toHaveLength(1));
     const hit = view.result.current.searchResults[0]!;
@@ -646,7 +771,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
 
   it("filters searchResults in usePkmNaturalModel cleanly for unmatched queries", async () => {
     const view = renderHook(() => usePkmNaturalModel());
-    await waitFor(() => expect(view.result.current.recentMemories.length).toBeGreaterThan(0));
+    await waitFor(() => expect(view.result.current.memoryCards.length).toBeGreaterThan(0));
     act(() => view.result.current.setHomeSearchQuery("balanced"));
     await waitFor(() =>
       expect(
@@ -658,8 +783,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
   });
 
   it("shows value and per-scope sharing only — never a guessed source or timestamp", async () => {
-    await openMainScreen("recent");
-    fireEvent.click(screen.getByRole("button", { name: "Open memory: Risk Profile" }));
+    await openCategoryLeaf("Financial", "Open Profile", "Open memory: Risk Profile");
 
     expect(await screen.findByRole("heading", { name: "Risk Profile" })).toBeTruthy();
     expect(screen.getByText("balanced")).toBeTruthy();
@@ -676,7 +800,6 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     // profile scope is shared for financial in this fixture.
     await waitFor(() => expect(meta).toHaveTextContent("Shared"));
 
-    // Categories live on the home; the recent view only lists memories.
     cleanup();
     await openMainScreen();
     fireEvent.click(screen.getByRole("button", { name: "Open category: Financial" }));
@@ -689,18 +812,17 @@ describe("PkmNaturalPanel — Memory redesign", () => {
   });
 
   it("hides a selected Saved record immediately when its owner is replaced", async () => {
-    const view = render(<PkmNaturalPanel view="recent" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open memory: Risk Profile" }));
+    const view = await openCategoryLeaf("Financial", "Open Profile", "Open memory: Risk Profile");
     expect(await screen.findByText("balanced")).toBeVisible();
     // Renewal is not owner replacement: keep the selected record in place.
     vaultState.vaultOwnerToken = "renewed-memory-only-token";
-    view.rerender(<PkmNaturalPanel view="recent" />);
+    view.rerender(<PkmNaturalPanel view="home" />);
     expect(screen.getByText("balanced")).toBeVisible();
     let finish!: (metadata: ReturnType<typeof baseMetadata>) => void;
     vi.mocked(PersonalKnowledgeModelService.getMetadata).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     authState.user = otherUser;
     publishValidatedAuthSessionOwner(otherUser.uid);
-    view.rerender(<PkmNaturalPanel view="recent" />);
+    view.rerender(<PkmNaturalPanel view="home" />);
     try {
       expect(screen.queryByText("balanced")).toBeNull();
       expect(screen.queryByRole("heading", { name: "Risk Profile" })).toBeNull();
@@ -715,14 +837,14 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     const scopeWrite = vi.spyOn(PersonalKnowledgeModelService, "updateScopeExposure").mockResolvedValue({ success: true } as never);
     const save = vi.spyOn(PkmWriteCoordinator, "saveMergedDomain").mockResolvedValue({ success: false } as never);
     const view = renderHook(() => {
-      const model = usePkmNaturalModel({ view: "recent" });
+      const model = usePkmNaturalModel();
       observations.push({ owner: authState.user.uid, note: model.captureText, data: model.domainDetail.data });
       return model;
     });
-    await waitFor(() => expect(view.result.current.recentMemories.length).toBeGreaterThan(0));
+    await waitFor(() => expect(view.result.current.memoryCards.length).toBeGreaterThan(0));
     act(() => view.result.current.setSelectedDomainKey("financial"));
     await waitFor(() => expect(view.result.current.domainDetail.data).toEqual(FULL_BLOB.financial));
-    const card = view.result.current.recentMemories.find(value => value.value === "balanced")!;
+    const card = view.result.current.memoryCards.find(value => value.value === "balanced")!;
     act(() => { view.result.current.openMemory(card); view.result.current.changeCaptureText("Owner A note"); });
     await waitFor(() => expect(view.result.current.sharingImpacts["financial::profile"]).toBeDefined());
     const retired = view.result.current;
@@ -752,9 +874,9 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       await params.build({ currentDomainData: FULL_BLOB.preferences } as never);
       return new Promise(resolve => { finish = resolve; });
     });
-    const view = renderHook(() => usePkmNaturalModel({ view: "recent" }));
-    await waitFor(() => expect(view.result.current.recentMemories.length).toBeGreaterThan(0));
-    const card = view.result.current.recentMemories.find(value => value.value === "aisle seat")!;
+    const view = renderHook(() => usePkmNaturalModel());
+    await waitFor(() => expect(view.result.current.memoryCards.length).toBeGreaterThan(0));
+    const card = view.result.current.memoryCards.find(value => value.value === "aisle seat")!;
     act(() => view.result.current.openMemory(card));
     await waitFor(() => expect(view.result.current.sharingImpacts["preferences::travel"]).toBeDefined());
     let operation!: Promise<void>;
@@ -844,8 +966,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       return { saveState: "saved", success: true, fullBlob: { preferences: plan.domainData } };
     });
 
-    await openMainScreen("recent");
-    fireEvent.click(screen.getByRole("button", { name: "Open memory: Seat Choice" }));
+    await openCategoryLeaf("Preferences", "Open Travel", "Open memory: Seat Choice");
     await screen.findByRole("heading", { name: "Seat Choice" });
     await waitFor(() =>
       expect(PersonalKnowledgeModelService.getMutationSharingImpact).toHaveBeenCalled(),
@@ -882,8 +1003,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       return { saveState: "saved", success: true, fullBlob: { preferences: plan.domainData } };
     });
 
-    await openMainScreen("recent");
-    fireEvent.click(screen.getByRole("button", { name: "Open memory: Seat Choice" }));
+    await openCategoryLeaf("Preferences", "Open Travel", "Open memory: Seat Choice");
     await screen.findByRole("heading", { name: "Seat Choice" });
     await waitFor(() =>
       expect(PersonalKnowledgeModelService.getMutationSharingImpact).toHaveBeenCalled(),
@@ -930,8 +1050,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       return { saveState: "saved", success: true, fullBlob: { preferences: plan.domainData } };
     });
 
-    await openMainScreen("recent");
-    fireEvent.click(screen.getByRole("button", { name: "Open memory: Seat Choice" }));
+    await openCategoryLeaf("Preferences", "Open Travel", "Open memory: Seat Choice");
     await screen.findByRole("heading", { name: "Seat Choice" });
     await waitFor(() =>
       expect(PersonalKnowledgeModelService.getMutationSharingImpact).toHaveBeenCalled(),
@@ -956,8 +1075,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       new Error("impact unavailable"),
     );
 
-    await openMainScreen("recent");
-    fireEvent.click(screen.getByRole("button", { name: "Open memory: Seat Choice" }));
+    await openCategoryLeaf("Preferences", "Open Travel", "Open memory: Seat Choice");
     await screen.findByRole("heading", { name: "Seat Choice" });
 
     await waitFor(() =>
@@ -1470,8 +1588,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
   // ── Issue #6307: item sharing acts in place, never opens the Consent Center ──
   describe("memory item sharing — in place, no Consent Center redirect", () => {
     async function openRiskProfileSharing() {
-      await openMainScreen("recent");
-      fireEvent.click(screen.getByRole("button", { name: "Open memory: Risk Profile" }));
+      await openCategoryLeaf("Financial", "Open Profile", "Open memory: Risk Profile");
       await screen.findByRole("heading", { name: "Risk Profile" });
       fireEvent.click(screen.getByRole("button", { name: "Open sharing settings" }));
       return screen.findByRole("switch", { name: "Make this memory private" });
@@ -1582,8 +1699,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
         },
       );
 
-      await openMainScreen("recent");
-      fireEvent.click(screen.getByRole("button", { name: "Open memory: Risk Profile" }));
+      await openCategoryLeaf("Financial", "Open Profile", "Open memory: Risk Profile");
       await screen.findByRole("heading", { name: "Risk Profile" });
       const meta = screen.getByTestId("memory-detail-meta");
       await waitFor(() => expect(meta).toHaveTextContent("Shared"));
@@ -1606,8 +1722,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
         "updateScopeExposure",
       );
 
-      await openMainScreen("recent");
-      fireEvent.click(screen.getByRole("button", { name: "Open memory: Risk Profile" }));
+      await openCategoryLeaf("Financial", "Open Profile", "Open memory: Risk Profile");
       await screen.findByRole("heading", { name: "Risk Profile" });
       fireEvent.click(screen.getByRole("button", { name: "Open sharing settings" }));
 
@@ -1649,8 +1764,11 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       return { snapshots: snapshots as never, failedDomains: [] };
     });
 
-    await openMainScreen("recent");
-    fireEvent.click(await screen.findByRole("button", { name: "Open memory: Legal Name" }));
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockImplementation(
+      async ({ domain }) => (blob[domain as keyof typeof blob] ?? {}) as never,
+    );
+
+    await openCategoryLeaf("Identity", "Open Identity Profile", "Open memory: Legal Name");
     expect(await screen.findByRole("heading", { name: "Legal Name" })).toBeTruthy();
     // Mail's KYC tab owns it: read-only here, opened there.
     expect(screen.queryByText("Edit")).toBeNull();

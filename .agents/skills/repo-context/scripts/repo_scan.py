@@ -134,6 +134,7 @@ COMMAND_PATTERNS = [
     r"^python3 \.agents/",
     r"^python3 scripts/ops/",
     r"^python3 -m py_compile ",
+    r"^python3 -m unittest discover -s \.agents/skills/[a-z0-9-]+/scripts -p 'test_\*\.py'$",
     # Native build lanes: the only two shapes the mobile parity audit runs.
     r"^cd hushh-webapp && \./android/gradlew ",
     r"^cd hushh-webapp && xcodebuild -project ios/App/",

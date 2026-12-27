@@ -679,6 +679,7 @@ describe("revoking every bank before the account is erased", () => {
     expect(outcome).toEqual({ revoked: 3, failed: 0 });
     expect(client.removeVaultItem).toHaveBeenCalledTimes(2);
     expect([...pendingSeal.recoverPendingSeals.mock.calls[0]![0].sealedItemIds]).toEqual(["item_1", "item_2"]);
+    expect(pendingSeal.recoverPendingSeals.mock.calls[0]![0].persist).toBe(false);
     expect(coordinator.saveMergedDomain).not.toHaveBeenCalled();
   });
 

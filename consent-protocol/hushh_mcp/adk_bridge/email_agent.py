@@ -84,6 +84,7 @@ class EmailAgentA2A:
             receipt_memory=task.receipt_memory,
             receipt_cursor=task.receipt_cursor,
             read_offer=task.mail_read_offer,
+            mail_choices=task.mail_choices,
             require_explicit_latest=True,
             memory_markdown=task.memory_markdown,
             pending_email_draft=task.pending_email_draft,
@@ -131,6 +132,9 @@ def _email_result(task: A2ATask, out: dict) -> SpecialistTurnResult:
             if structured.status == "ok" and isinstance(out.get("brief"), dict)
             else None
         ),
+        mail_cards=(out.get("cards") or None) if structured.status == "ok" else None,
+        reading_is_all=structured.status == "ok" and out.get("reading_is_all") is True,
+        drive_links=(out.get("drive_links") or None) if structured.status == "ok" else None,
     )
 
 

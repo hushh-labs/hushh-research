@@ -448,6 +448,33 @@ def _is_bracketed_v1_metadata_noop(
     )
 
 
+def _unnamed_request_revision(
+    event: dict,
+    sha: str,
+    stamp: datetime,
+    generation_requests: dict[int, int],
+    generation_completions: dict[int, tuple[str, str, bool, datetime]],
+) -> str | None:
+    """Join a nameless v1 request to the one completion of the generation it produced."""
+    from workos_history import unnamed_request_generation
+
+    produced = unnamed_request_generation(event)
+    completion = generation_completions.get(produced) if produced else None
+    if completion is None:
+        return None
+    name, completed_sha, _closed, completed = completion
+    previous = generation_completions.get(produced - 1)
+    if (
+        generation_requests.get(produced) != 1
+        or completed < stamp
+        or (previous is not None and stamp < previous[3])
+    ):
+        raise ValueError("workos_audit_revision_ambiguous")
+    if completed_sha != sha:
+        raise ValueError("workos_audit_revision_source_changed")
+    return name
+
+
 def review_history(
     events: list,
     inventory: dict[str, dict],
@@ -548,6 +575,13 @@ def review_history(
         if not require_retained
         else {}
     )
+    from workos_history import unnamed_request_generation
+
+    generation_requests: dict[int, int] = {}
+    for event in events:
+        produced = unnamed_request_generation(event)
+        if produced is not None:
+            generation_requests[produced] = generation_requests.get(produced, 0) + 1
     for event in [*events, *displaced]:
         in_displaced = event in displaced
         stamp = (
@@ -568,6 +602,10 @@ def review_history(
                     if mapped[1] != sha:
                         raise ValueError("workos_audit_revision_source_changed")
                     completed_name = mapped[0]
+                elif nonce is None and not in_displaced:
+                    completed_name = _unnamed_request_revision(
+                        event, sha, stamp, generation_requests, generation_completions
+                    )
             name = revision_name(metadata, completed_name, service)
             if (
                 not in_displaced
@@ -766,7 +804,9 @@ def qualify(
         autonamed_request_nonces,
         retired_capable_revisions,
         service_completion_filter,
+        service_completion_generation_filter,
         service_completion_nonce_filter,
+        unnamed_request_generations,
     )
     from workos_recovery_bridge import (
         completion_filter,
@@ -820,7 +860,10 @@ def qualify(
         events,
         check=lambda sha: _capable(sha, restoration_sha, emergency_sha, project),
     )
-    if retired or autonamed_nonces:
+    unnamed = unnamed_request_generations(events)
+    # The generation before each one proves the request's place in the sequence.
+    unnamed_targets = sorted({n for g in unnamed for n in (g - 1, g) if n > 0})
+    if retired or autonamed_nonces or unnamed_targets:
         service_completions = []
         seen_completion_ids: set[str] = set()
         completion_targets = (
@@ -866,6 +909,34 @@ def qualify(
                         HISTORY_START,
                         until,
                         autonamed_nonces[index : index + 8],
+                    ),
+                    f"--project={project}",
+                    "--limit=64",
+                    "--order=asc",
+                    f"--format={SERVICE_COMPLETION_FORMAT}",
+                ]
+            )
+            if not isinstance(batch, list) or len(batch) >= 64:
+                raise ValueError("workos_audit_history_incomplete")
+            for row in batch:
+                rid = row.get("insertId") if isinstance(row, dict) else None
+                if isinstance(rid, str) and rid in seen_completion_ids:
+                    continue
+                if isinstance(rid, str) and rid:
+                    seen_completion_ids.add(rid)
+                service_completions.append(row)
+        for index in range(0, len(unnamed_targets), 8):
+            batch = _document(
+                [
+                    "gcloud",
+                    "logging",
+                    "read",
+                    service_completion_generation_filter(
+                        project,
+                        SERVICE,
+                        HISTORY_START,
+                        until,
+                        unnamed_targets[index : index + 8],
                     ),
                     f"--project={project}",
                     "--limit=64",

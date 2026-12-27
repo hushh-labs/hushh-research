@@ -542,7 +542,9 @@ export class SharedWikiKnowledgeWriter {
           bump("credential_only");
           continue;
         }
-        preliminary.push({ event: ev, sourceId, scrubbed: scrubbed.trim() });
+        // A custom synthesizer also receives the event. Never give it a second,
+        // unredacted copy of the text alongside the safe source.
+        preliminary.push({ event: { ...ev, content: scrubbed.trim() }, sourceId, scrubbed: scrubbed.trim() });
       }
 
       const hasOwnerSource = preliminary.some(
@@ -743,15 +745,19 @@ export class SharedWikiKnowledgeWriter {
       }
     }
 
+    let changed = false;
     for (const item of registered) {
       if (item.event.role !== "user") continue;
       const stmt = item.scrubbedText.slice(0, MAX_CLAIM_CHARS).trim();
       if (!stmt) continue;
+      const cid = await this.claimIdForStatement(pageId, stmt);
+      const prev = claimsById.get(cid);
+      // A new event id does not authorize undoing a retraction or supersession.
+      if (prev && prev.status !== "active") continue;
+      changed = true;
       if (!sourceIds.includes(item.source.source_id)) {
         sourceIds.push(item.source.source_id);
       }
-      const cid = await this.claimIdForStatement(pageId, stmt);
-      const prev = claimsById.get(cid);
       const mergedSources = [
         ...new Set([...(prev?.source_ids ?? []), item.source.source_id]),
       ];
@@ -765,7 +771,7 @@ export class SharedWikiKnowledgeWriter {
       });
     }
 
-    if (claimsById.size === 0) return [];
+    if (!changed) return [];
     const active = [...claimsById.values()]
       .filter((c) => c.status === "active")
       .map((c) => c.statement);

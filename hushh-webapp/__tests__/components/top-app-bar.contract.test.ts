@@ -52,7 +52,8 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain(
       'pathname === ROUTES.RIA_ONBOARDING && target === "investor"',
     );
-    expect(source).toContain("router.push(nextRoute);");
+    expect(source).toContain("openPersonaRoute(nextRoute);");
+    expect(source).not.toContain("router.push(");
   });
 
   it("owns route-provided tabs inside the single AppTopShell", () => {
@@ -330,8 +331,8 @@ describe("Top app bar responsive contract", () => {
       '<PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">',
     );
     const recentMemory = read("app/one/pkm/recent/page.tsx");
-    expect(recentMemory).toMatch(/<PkmSettingsShell\s+title="Recently learned"/);
-    expect(recentMemory).not.toContain("titleVisuallyHidden");
+    expect(recentMemory).toContain("<ClientRedirect to={ROUTES.PKM} />");
+    expect(recentMemory).not.toContain("Recently learned");
     expect(read("components/profile/pkm-settings-shell.tsx")).toContain(
       "titleVisuallyHidden={titleVisuallyHidden}",
     );
@@ -450,16 +451,31 @@ describe("Top app bar responsive contract", () => {
     expect(source).not.toContain("history.back()");
   });
 
+  it("keeps parent breadcrumb labels readable instead of crushing them beside long page titles", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+    const trail = source.slice(
+      source.indexOf("function TopShellBreadcrumbTrail("),
+      source.indexOf("/* ── AppTopShell"),
+    );
+
+    expect(trail).toContain("const hasParent = items.length > 1;");
+    expect(trail).toContain('"min-w-0 flex-1"');
+    expect(trail).toContain('"min-w-0 truncate font-semibold text-current"');
+    expect(trail).toContain(
+      'className="max-w-[9rem] shrink-0 truncate whitespace-nowrap text-[color:var(--app-secondary-label)] transition-colors hover:text-current"',
+    );
+  });
+
   it("keeps setup back as navigation and root completion explicit", () => {
     const topBar = read("components/app-ui/top-app-bar.tsx");
     const back = read("lib/navigation/top-shell-back.ts");
-    const setupHub = read("components/onboarding/setup/one-setup-hub.tsx");
+    const setupHub = read("components/onboarding/protected-chat-entry.tsx");
     const exitService = read("lib/services/one-setup-exit-service.ts");
 
     expect(topBar).not.toContain("acknowledgeOneSetupExit({");
     expect(topBar).toContain("navigateTopShellBack({");
     expect(back).toContain("resolveTopShellBackAction");
-    expect(setupHub).toContain("acknowledgeOneSetupExit({");
+    expect(setupHub).toContain("primeOneSetupResolved({");
     expect(exitService).toContain("export function acknowledgeOneSetupExit");
     expect(exitService).toContain("primeOneSetupResolved({");
     expect(exitService).toContain(
@@ -619,7 +635,6 @@ describe("Top app bar responsive contract", () => {
       "components/one-location/redesign/location-redesign-hub.tsx",
       "components/calendar/calendar-connected-workspace.tsx",
       "components/calendar/calendar-account-board.tsx",
-      "components/gmail/gmail-workspace-navigation.tsx",
       "components/ria/ria-page-shell.tsx",
       "components/files/files-workspace.tsx",
     ]) {

@@ -3,6 +3,36 @@
   "purpose": "Authored structural metadata for the generated runtime topology index. It never contains user information, credentials, request payloads, or executable action authority.",
   "semantic_routes": [
     {
+      "id": "memory.files",
+      "pathname": "/one/pkm",
+      "query": {
+        "tab": "files"
+      },
+      "canonical_url": "/one/pkm?tab=files",
+      "tab_set": "memory",
+      "lifecycle": "canonical"
+    },
+    {
+      "id": "memory.vault",
+      "pathname": "/one/pkm",
+      "query": {
+        "tab": "vault"
+      },
+      "canonical_url": "/one/pkm?tab=vault",
+      "tab_set": "memory",
+      "lifecycle": "canonical"
+    },
+    {
+      "id": "memory.sharing",
+      "pathname": "/one/pkm",
+      "query": {
+        "tab": "sharing"
+      },
+      "canonical_url": "/one/pkm?tab=sharing",
+      "tab_set": "memory",
+      "lifecycle": "canonical"
+    },
+    {
       "id": "public.research",
       "pathname": "/welcome",
       "query": {

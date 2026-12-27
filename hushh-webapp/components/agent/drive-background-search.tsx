@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
@@ -51,7 +52,7 @@ function failure(cause: unknown): string {
 export function DriveBulkShareCard({ searchJobId, clientRequestId }: { searchJobId: string; clientRequestId: string }) {
   const { userId } = useAuth();
   const { isVaultUnlocked, getVaultOwnerToken } = useVault();
-  if (!userId || !isVaultUnlocked) return <HelperText role="status">Unlock One to review Drive sharing.</HelperText>;
+  if (!userId || !isVaultUnlocked) return <HelperText role="status">{vaultUnlockPrompt("to review Drive sharing.")}</HelperText>;
   return <DriveBulkShareReview key={`${userId}:${searchJobId}:${snapshotVaultSessionEpoch()}`}
     searchJobId={searchJobId} clientRequestId={clientRequestId} autoPrepare getToken={getVaultOwnerToken} />;
 }

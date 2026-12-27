@@ -228,20 +228,16 @@ const inventoryRouteSet = new Set(inventoryRoutes.map((route) => route.route));
 // Compatibility routes are web redirects, not native destinations. They remain
 // in ROUTES so inbound links and the web proxy stay typed, but must not force a
 // native inventory entry or native smoke surface of their own.
-// The authored ROUTES constant does not include every dynamic App Router page.
-// Standard layout entries are product surfaces too and must be classified.
-const standardLayoutRoutes = routeLayout
-  .filter((entry) => entry?.mode === "standard")
-  .map((entry) => entry.route);
-const missingRoutes = [...new Set([...routeValues, ...standardLayoutRoutes])].filter(
-  (route) =>
-    !inventoryRouteSet.has(route) && !redirectOnlyRoutes.has(route),
+// Hidden chrome and flow layouts can still render pages outside ROUTES.
+// Only explicit redirects may omit an independent native destination.
+const routeValueSet = new Set([...routeValues, ...routeLayout.map((entry) => entry.route)]);
+const missingRoutes = [...routeValueSet].filter(
+  (route) => !inventoryRouteSet.has(route) && !redirectOnlyRoutes.has(route),
 );
 if (missingRoutes.length > 0) {
   fail(`native-route-inventory.json is missing app routes: ${missingRoutes.join(", ")}`);
 }
 
-const routeValueSet = new Set([...routeValues, ...standardLayoutRoutes]);
 const unclassifiedExtras = inventoryRoutes
   .filter((route) => !routeValueSet.has(route.route))
   .filter((route) => route.legacyAlias !== true)
@@ -254,30 +250,37 @@ if (unclassifiedExtras.length > 0) {
   );
 }
 
-const nativeRequiredCount = inventoryRoutes.filter((route) =>
-  String(route.classification || "").startsWith("native-required")
-).length;
+const requiredRoutes = inventoryRoutes.filter((route) =>
+  String(route.classification || "").startsWith("native-required-")
+);
+const excludedRoutes = inventoryRoutes.filter((route) =>
+  String(route.classification || "").startsWith("excluded-")
+);
+if (requiredRoutes.length + excludedRoutes.length !== inventoryRoutes.length) {
+  fail("Every inventory route needs a native-required-* or excluded-* classification.");
+}
+if (inventory.excluded_routes !== excludedRoutes.length) {
+  fail(`inventory excluded_routes=${inventory.excluded_routes} does not match classified count=${excludedRoutes.length}.`);
+}
 if (inventory.total_routes !== inventoryRoutes.length) {
   fail(
     `inventory total_routes=${inventory.total_routes} does not match routes.length=${inventoryRoutes.length}.`
   );
 }
-if (inventory.native_required_routes !== nativeRequiredCount) {
+if (inventory.native_required_routes !== requiredRoutes.length) {
   fail(
-    `inventory native_required_routes=${inventory.native_required_routes} does not match classified count=${nativeRequiredCount}.`
+    `inventory native_required_routes=${inventory.native_required_routes} does not match classified count=${requiredRoutes.length}.`
   );
 }
 
-const markerlessRequiredRoutes = inventoryRoutes
-  .filter((route) => String(route.classification || "").startsWith("native-required"))
+const markerlessRequiredRoutes = requiredRoutes
   .filter((route) => !String(route.expectedMarker || "").trim())
   .map((route) => route.route);
 if (markerlessRequiredRoutes.length > 0) {
   fail(`native-required routes need expectedMarker: ${markerlessRequiredRoutes.join(", ")}`);
 }
 
-const incompleteAuditContracts = inventoryRoutes
-  .filter((route) => String(route.classification || "").startsWith("native-required"))
+const incompleteAuditContracts = requiredRoutes
   .filter((route) => !hasNativeRouteAuditContract(route))
   .map((route) => route.route);
 if (incompleteAuditContracts.length > 0) {
@@ -290,10 +293,9 @@ if (incompleteAuditContracts.length > 0) {
 // layer be "explicitly marked as not applicable with the reason" -- this makes
 // the inventory hold that reason, so the claim is reviewable instead of implied.
 const EXCLUSION_REASON_MIN_LENGTH = 40;
-const unjustifiedExclusions = inventoryRoutes
-  .filter((route) => String(route.classification || "").startsWith("excluded"))
+const unjustifiedExclusions = excludedRoutes
   .filter(
-    (route) => String(route.reason || "").trim().length < EXCLUSION_REASON_MIN_LENGTH
+    (route) => typeof route.reason !== "string" || route.reason.trim().length < EXCLUSION_REASON_MIN_LENGTH
   )
   .map((route) => route.route);
 if (unjustifiedExclusions.length > 0) {

@@ -200,7 +200,7 @@ export function patchPagedMemory(markdown: string, changes: readonly MemoryEditC
     });
   }
   if (pages.length > MEMORY_V2_MAX_PAGES)
-    throw new MemoryEditError("Your memory already has 30 pages. Merge or remove some first.");
+    throw new MemoryEditError("Your memory already has 31 pages. Merge or remove some first.");
   return stampMemoryV2(markdown, serializeMemoryV2(pages));
 }
 
@@ -323,7 +323,7 @@ async function proposePagedEdit(
   if (!verdict.ok && blank && verdict.reason === "empty_document") return nothing();
   if (!verdict.ok)
     throw new MemoryEditError(verdict.reason === "too_many_pages"
-      ? "Your memory already has 30 pages. Merge or remove some first."
+      ? "Your memory already has 31 pages. Merge or remove some first."
       : "I couldn't make that change safely, so nothing changed. Try wording it differently.");
   return {
     changes: diffMemoryMarkdown(memory.markdown, verdict.markdown),
@@ -399,7 +399,7 @@ export async function proposeMemoryEdit(input: {
   };
 }
 
-/** A saved name or style choice on identity.md or soul.md takes effect in chat too. */
+/** A saved name or style choice on identity.md, soul.md or style.md takes effect in chat too. */
 async function afterPagedMemorySaved(session: ChatMemorySession, previousMarkdown: string, markdown: string): Promise<void> {
   const [{ clearCoreAgentMarkdownCache, syncStyleFromMemoryV2 }, { clearAgentPkmContext }] = await Promise.all([
     import("@/lib/pkm/agent-core-markdown-files"),
@@ -409,7 +409,7 @@ async function afterPagedMemorySaved(session: ChatMemorySession, previousMarkdow
   clearAgentPkmContext(session.userId, { preserveMarkdown: true });
   const { userId, vaultKey, vaultOwnerToken } = session;
   await syncStyleFromMemoryV2({ userId, vaultKey, vaultOwnerToken, previousMarkdown, markdown,
-    changedPages: ["identity", "soul"].filter((slug) =>
+    changedPages: ["identity", "soul", "style"].filter((slug) =>
       readMemoryV2Page(previousMarkdown, slug)?.body !== readMemoryV2Page(markdown, slug)?.body) });
 }
 

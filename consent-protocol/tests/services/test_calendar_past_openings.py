@@ -12,6 +12,7 @@ from hushh_mcp.agents.calendar import tools
 from hushh_mcp.services import calendar_opening_selection as selection
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 # The reported case: 5:04 AM in India, asked to schedule a call "right now".
 NOW = datetime(2026, 12, 16, 23, 34, 20, tzinfo=UTC)
@@ -135,9 +136,17 @@ async def _ask(monkeypatch, **window):
 
 
 async def test_chat_does_not_name_finished_meetings_as_conflicts(monkeypatch):
-    result, events = await _ask(monkeypatch, **DAY)
+    result, events = await _ask(monkeypatch, as_soon_as_possible=True, **DAY)
     assert result["openings"][0]["start_at"] == "2026-12-16T23:35:00Z"
     assert "blocking_events" not in result and result["rolls_to_next_day"] is False
+    events.assert_not_awaited()
+
+
+async def test_chat_offers_nine_in_the_morning_when_asked_for_the_day_before_dawn(monkeypatch):
+    # It is 5:04 AM in India. Only "as soon as possible" would offer 5:05.
+    result, events = await _ask(monkeypatch, **DAY)
+    assert result["openings"][0]["local_window"] == "9:00 AM - 9:30 AM IST"
+    assert "blocking_events" not in result and "requested_start_free" not in result
     events.assert_not_awaited()
 
 
@@ -148,3 +157,21 @@ async def test_chat_explains_a_finished_window_as_past_not_busy(monkeypatch):
     assert result["openings"] == []
     assert "already passed" in result["no_slots_note"]
     events.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("status_code", "asked"), [(429, 1), (401, 1), (503, 3)])
+async def test_a_refusal_that_covers_every_calendar_is_not_repeated(status_code, asked):
+    # Google limits and signs in the owner, not one calendar. Asking the rest only adds load.
+    refused = AsyncMock(side_effect=GoogleConnectionError("refused", status_code=status_code))
+    named = await tools._blocking_events_for_openings(
+        service=SimpleNamespace(list_events=refused),
+        user_id="owner",
+        query_start="2026-12-17T09:00:00+05:30",
+        query_end="2026-12-17T18:00:00+05:30",
+        openings=[],
+        calendar_ids=["primary", "work", "family"],
+        time_zone="Asia/Kolkata",
+        expected_binding=None,
+    )
+    assert named == []
+    assert refused.await_count == asked

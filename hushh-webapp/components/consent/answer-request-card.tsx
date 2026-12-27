@@ -4,6 +4,7 @@ import { coverageLabel, validAnswerCoverage } from "@/lib/answers/answer-request
 import { answerStageTiming } from "@/lib/answers/answer-stage-timing";
 import { isOwnProfileNameScope } from "@/lib/pkm/identity-memory-facts";
 import { answerProfilePhotoUrl, isAnswerProfilePhotoScope } from "@/lib/answers/answer-profile-photo";
+import { formatAnswerRequestStatusLabel } from "@/lib/direct-messages/shared-content-contract";
 
 /**
  * One paid-answer request inside the Consent Center, from either side.
@@ -140,29 +141,17 @@ function formatRequestShortDate(iso: string | null | undefined): string | null {
 }
 
 function statusPillMeta(status: string): { label: string; variant: "secondary" | "outline" | "destructive" } {
+  const label = formatAnswerRequestStatusLabel(status);
   switch (status) {
     case "awaiting_owner_engagement":
     case "pending_resolution":
     case "awaiting_owner":
-      return { label: "Pending", variant: "secondary" };
     case "approved":
-      return { label: "Approved", variant: "secondary" };
     case "answering":
-      return { label: "Preparing", variant: "secondary" };
     case "answered":
-      return { label: "Answered", variant: "secondary" };
-    case "cancelled":
-      return { label: "Cancelled", variant: "outline" };
-    case "declined":
-      return { label: "Declined", variant: "outline" };
-    case "expired":
-      return { label: "Expired", variant: "outline" };
-    case "not_found":
-      return { label: "Not found", variant: "outline" };
-    case "revoked":
-      return { label: "Revoked", variant: "outline" };
+      return { label, variant: "secondary" };
     default:
-      return { label: status.replace(/_/g, " "), variant: "outline" };
+      return { label, variant: "outline" };
   }
 }
 
@@ -226,6 +215,9 @@ function RequestStatusHeader({
     </div>
   );
 }
+
+const PREPARATION_FAILED =
+  "Preparation could not finish. Keep your memory unlocked and retry preparation.";
 
 function money(cents: number | null): string {
   return cents === null ? "" : `$${(cents / 100).toFixed(0)}`;
@@ -348,8 +340,8 @@ export function AnswerRequestCard({
   const currentRefreshScope = useRef(refreshScope); currentRefreshScope.current = refreshScope;
   // Local, per-view confirmation of the owner's own last preparation attempt.
   // `requestStatus` legitimately stays "approved" after a successful prepare
-  // (it only advances on payment), so this is the only signal the owner gets
-  // that writing the answer actually worked, rather than nothing happening.
+  // (it only advances on payment). `state.answerPrepared` is the server's lasting
+  // record; this covers the moment before it is reread, and an older backend.
   const [prepareOutcome, setPrepareOutcome] = useState<
     "delivered" | "empty" | "failed" | null
   >(null);
@@ -450,6 +442,8 @@ export function AnswerRequestCard({
         payment: paid,
         payments: nextPayments,
       });
+      if (requestState.answerPrepared === true)
+        setError((shown) => (shown === PREPARATION_FAILED ? null : shown));
       if (requestState.role === "requester" && !paid)
         setError("Payment status could not be checked. Refresh this question to retry.");
       if (messagesLane && requestState.role === "owner" && inboxFailed)
@@ -614,6 +608,12 @@ export function AnswerRequestCard({
       setState(latest);
       throw new Error("The requester needs to open this question and enable secure receiving before you can prepare the answer.");
     }
+    if (latest.requestStatus === "approved" && latest.answerPrepared === true) {
+      // Already staged, so there is no work left to claim. Trying would read as a failure.
+      setState(latest);
+      setPrepareOutcome("delivered");
+      return;
+    }
     setPrepareOutcome(null);
     let result: AnswerSweepResult | null = null;
     for (let attempt = 1; attempt <= PREPARE_ATTEMPTS; attempt += 1) {
@@ -629,11 +629,16 @@ export function AnswerRequestCard({
       const refreshed = await AnswerRequestService.state(token, requestId);
       if (!current()) return;
       setState(refreshed);
+      if (refreshed.requestStatus === "approved" && refreshed.answerPrepared === true) {
+        setPrepareOutcome("delivered");
+        return;
+      }
       if (refreshed.requesterKeyReady === false)
         throw new Error("Waiting for the requester to enable secure receiving. Your approval and price are saved.");
       setPrepareOutcome("failed");
-      throw new Error("Preparation could not finish. Keep your memory unlocked and retry preparation.");
+      throw new Error(PREPARATION_FAILED);
     }
+    if (result.delivered) setState((shown) => (shown ? { ...shown, answerPrepared: true } : shown));
     setPrepareOutcome(result.delivered ? "delivered" : "empty");
   });
 
@@ -901,6 +906,10 @@ export function AnswerRequestCard({
     const isVaultBlobOwnerStage =
       state.answerSourceKind === "vault_blob" || state.answerSourceKind === "unified_reply";
     const ownerCanRevoke = ["approved", "answering", "answered"].includes(state.requestStatus);
+    // Only before payment. A paid request still waiting on the owner must keep Write answer,
+    // because nothing releases it on its own before the refund deadline.
+    const prepared = state.requestStatus === "approved" && state.requesterKeyReady !== false &&
+      (state.answerPrepared ?? prepareOutcome === "delivered");
     return (
       <div
         data-embedded={embedded ? "true" : undefined}
@@ -931,20 +940,20 @@ export function AnswerRequestCard({
               ? "Payment verified. Unlock and choose Write answer. Failed attempts can be retried until the 72-hour deadline; then a full refund is due."
               : state.requestStatus === "approved" && state.requesterKeyReady === false
                 ? "Waiting for the requester to open this question and enable secure receiving. Your approval and price are saved."
+              : prepared
+                ? "Answer prepared. They can pay once they see it."
               : state.requestStatus === "approved"
                 ? busy
                   ? "Preparing answer…"
-                  : prepareOutcome === "delivered"
-                    ? "Answer prepared. They can pay once they see it."
-                    : prepareOutcome === "empty"
-                      ? "Answer not present in their memory. They will not be charged."
-                      : "Your device prepares the approved answer while your memory is unlocked."
+                  : prepareOutcome === "empty"
+                    ? "Answer not present in their memory. They will not be charged."
+                    : "Your device prepares the approved answer while your memory is unlocked."
                 : state.requestStatus === "answered"
                   ? "Delivered end-to-end encrypted. You can revoke access and dispose the server-side copy anytime."
                   : `Request ${state.requestStatus}.`}
           </HelperText>
         )}
-        {!isVaultBlobOwnerStage && ["approved", "answering"].includes(state.requestStatus) ? (
+        {!isVaultBlobOwnerStage && !prepared && ["approved", "answering"].includes(state.requestStatus) ? (
           <Button data-consent-role="compact-action" data-voice-control-id="answer-request-prepare"
             disabled={busy || !isVaultUnlocked || state.requesterKeyReady === false}
             onClick={() => void prepare()}

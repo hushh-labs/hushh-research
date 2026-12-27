@@ -101,6 +101,7 @@ async def inspect_chat(
             deletion_fence = await current_deletion_fence(run.owner_id)
             if deletion_fence is not None and deletion_fence.unreadable:
                 return unavailable
+            [session] = await access.readable([session])
             details = _excerpts(session, deletion_fence)
         await access.require_access()
         if not request_has_chat_key(run.owner_id):

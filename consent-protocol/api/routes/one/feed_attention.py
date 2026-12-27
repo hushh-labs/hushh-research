@@ -41,7 +41,7 @@ def attention_page(
     response: Response,
     view: Literal["for_you", "following", "needs_you", "digest"] = "for_you",
     cursor: str | None = Query(default=None, max_length=1024),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int | None = Query(default=None, ge=1, le=50),
     owner: str = Depends(require_firebase_auth),
 ):
     response.headers["Cache-Control"] = "private, no-store"

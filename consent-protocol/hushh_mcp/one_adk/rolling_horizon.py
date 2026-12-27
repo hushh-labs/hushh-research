@@ -23,6 +23,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     PRIVATE_ACCOUNT_ANSWER,
     account_private_invocations,
 )
+from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages, with_app_receipts
 from hushh_mcp.one_adk.consent_redaction import tagged_bundles
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PRIVATE_PORTFOLIO_ANSWER,
@@ -175,7 +176,7 @@ def format_turn_pairs_digest(
     bullet_lines: list[str] = []
     for user_txt, assistant_txt in pairs:
         if user_txt and assistant_txt:
-            bullet_lines.append(f"- Asked: {user_txt} -> Outcome: {assistant_txt}")
+            bullet_lines.append(f"- Asked: {user_txt} -> One replied: {assistant_txt}")
         elif user_txt:
             bullet_lines.append(f"- Asked: {user_txt}")
         elif assistant_txt:
@@ -275,6 +276,7 @@ def compile_rolling_thread_digest(
         | {inv for inv_ids in tagged_bundles(state).values() for inv in inv_ids if inv}
     )
 
+    stages = turn_stages(events)
     turns: list[tuple[str, list[str], str]] = []
     cur_user = ""
     cur_assistant: list[str] = []
@@ -311,6 +313,8 @@ def compile_rolling_thread_digest(
             cur_user = _clean_line(" ".join(texts), 180)
             cur_assistant = []
             cur_inv = inv
+            if inv in stages:
+                cur_assistant.append(stage_note(stages[inv][1], stages[inv][0]))
         elif author == "one":
             for p in parts:
                 if getattr(p, "thought", False):
@@ -492,7 +496,7 @@ async def persist_rolling_horizon_post_turn(
         session.state, session=session, user_id=user_id
     )
     digest, older_count = compile_rolling_thread_digest(
-        session.events, session.state, user_id=user_id
+        await with_app_receipts(session.events, owner=user_id), session.state, user_id=user_id
     )
     prev_count = int(session.state.get(ROLLING_DIGEST_TURN_COUNT_KEY) or 0)
     prev_digest = str(session.state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "")

@@ -28,6 +28,7 @@ from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.consent_db import ConsentDBService
 from hushh_mcp.services.user_identifier_service import resolve_lookup_identifier
 from hushh_mcp.services.vault_keys_service import VaultKeysService
+from hushh_mcp.types import AgentID, UserID
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,8 @@ async def issue_session_token(
         )
 
         token_obj = issue_token(
-            user_id=request.userId,
-            agent_id="self",
+            user_id=UserID(request.userId),
+            agent_id=AgentID("self"),
             scope=scope_to_grant,
             expires_in_ms=24 * 60 * 60 * 1000,  # 24 hours
         )

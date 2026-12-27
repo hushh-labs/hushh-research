@@ -11,6 +11,7 @@ import time
 from datetime import UTC, datetime
 
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
+from hushh_mcp.services.pod_subject_work import CURRENT_SUBJECT
 
 
 class GcpScheduledDelivery:
@@ -144,6 +145,8 @@ class ResidentScheduledDelivery:
     async def _wait_and_run(
         self, schedule_id: str, revision: int, occurrence_id: str, due_at: int
     ) -> None:
+        # Any device's chat may arm this. It runs under the schedule's own approval.
+        CURRENT_SUBJECT.set("")
         try:
             while True:
                 remaining = float(due_at) - float(self.clock())

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 
@@ -14,23 +15,16 @@ def _module():
 
 
 def _valid_one_email_env() -> dict[str, dict[str, str]]:
-    return {
-        "ONE_EMAIL_ADDRESS": {"value": "one@hushh.ai"},
-        "ONE_EMAIL_DELEGATED_USER": {"value": "one@hushh.ai"},
-        "ONE_EMAIL_PUBSUB_TOPIC": {
-            "value": "projects/hushh-pda/topics/one-email-kyc-uat"
-        },
-        "ONE_EMAIL_WEBHOOK_AUDIENCE": {
-            "value": "https://backend.example/api/one/email/webhook"
-        },
-        "ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL": {
-            "value": "one-email-push@example.iam.gserviceaccount.com"
-        },
-        "ONE_EMAIL_WEBHOOK_AUTH_ENABLED": {"value": "true"},
-        "ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED": {"value": "true"},
-        "ONE_EMAIL_KYC_DEFAULT_SCOPE": {"value": "attr.identity.*"},
-        "ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED": {"value": "true"},
-    }
+    return {"ONE_EMAIL_ADDRESS": {"value": "one@hushh.ai"}}
+
+
+def test_retired_mailbox_intake_settings_are_not_required():
+    module = _module()
+    assert module.BACKEND_ONE_EMAIL_RUNTIME_REQUIRED == ("ONE_EMAIL_ADDRESS",)
+    assert module.BACKEND_ONE_EMAIL_SECRET_REQUIRED == ()
+    deploy = (Path(__file__).parents[1] / "deploy" / "backend-deploy.sh").read_text()
+    bound = re.findall(r'append_optional_(?:env|secret) .*"(ONE_EMAIL_[A-Z_]+)"', deploy)
+    assert bound == ["ONE_EMAIL_ADDRESS"]
 
 
 def test_one_email_runtime_semantics_accepts_canonical_hosted_configuration():

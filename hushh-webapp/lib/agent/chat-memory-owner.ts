@@ -12,10 +12,16 @@ import {
 } from "@/lib/vault/session-epoch";
 import {
   createChatMemoryRuntime,
+  hasExplicitMemoryOrDeleteAsk,
+  type ChatMemoryMessage,
   type ChatMemoryTrigger,
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
-import { reportMemoryRemoval } from "./memory-removal-receipt";
+import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
+import { askToSaveMemory, showMemorySaved } from "./memory-save-receipt";
+import { createWikiProjectionQueue } from "@/lib/pkm/wiki-projection-queue";
+import { INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
+import { asksBeforeSavingMemory, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
@@ -488,9 +494,14 @@ export function ownerChatMemory(input: {
   let lastWikiMigrateConflict: { markdown: string; untilMs: number } | null = null;
   const WIKI_MIGRATE_CONFLICT_COOLDOWN_MS = 5 * 60_000;
 
+  // Scheduling an immediate rewrite does not prove explicit permission to project a batch.
+  const explicitlyRequested = (messages: readonly ChatMemoryMessage[]) =>
+    messages.length > 0 && messages.every(m => m.role === "user" && !m.consentDerived && hasExplicitMemoryOrDeleteAsk(m.content));
+
   const syncPrivatePodWikiAndProjections = async (input: {
     markdown: string;
     reason: ChatMemoryTrigger;
+    explicitOwnerSave: boolean;
   }) => {
     const session = getSession();
     if (!session) return;
@@ -611,23 +622,29 @@ export function ownerChatMemory(input: {
       },
     };
     await syncWikiPagesToPkmProjections(podAccess, podTransport, {
-      explicitChatSave: input.reason === "remember",
+      explicitChatSave: input.explicitOwnerSave,
       surface: "chat",
     });
   };
 
+  const projections = createWikiProjectionQueue(input.userId, getSession);
   const runtime = createChatMemoryRuntime({
     getSession,
     memoryFormat: () => resolveMemoryFormatForSaving(input.userId),
     onV2Dropped: (reason) => {
-      void import("sonner").then(({ toast }) => toast.error(reason === "too_large"
+      void import("sonner").then(({ toast }) => current() && toast.error(reason === "invalid_date" ? INVALID_MEMORY_DATE : reason === "too_large"
         ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
         : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
     },
-    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
-    onV2Saved: async ({ previousMarkdown, markdown, changedPages }) => {
+    onV2RemovalStarted: startMemoryRemoval,
+    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current, getSession),
+    askBeforeSaving: () => asksBeforeSavingMemory(input.userId),
+    onV2Held: (change) => askToSaveMemory(change),
+    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly, reviewed, explicitChatSave, surface }) => {
       const session = getSession();
       if (!session) return;
+      // Forget reaches this same committed-save path. The removal callback only reports the result.
+      projections.saved({ previousMarkdown, markdown, changedPages, explicitChatSave, surface });
       const [{ syncStyleFromMemoryV2, clearCoreAgentMarkdownCache }, { clearAgentPkmContext }] = await Promise.all([
         import("@/lib/pkm/agent-core-markdown-files"),
         import("./agent-pkm-memory"),
@@ -635,13 +652,31 @@ export function ownerChatMemory(input: {
       clearCoreAgentMarkdownCache(session.userId);
       clearAgentPkmContext(session.userId, { preserveMarkdown: true });
       await syncStyleFromMemoryV2({ ...session, previousMarkdown, markdown, changedPages });
+      if (!(quietly || reviewed) || !current()) return;
+      const saved = peekMarkdownMemory(session.userId);
+      if (!saved?.persisted || !saved.updatedAt || saved.markdown !== markdown || saved.syncStatus !== "synced") return;
+      // Never re-enqueue a stale copy or block the next turn behind Pod retries.
+      const { confirmedMemoryCopy } = await import("@/lib/services/pod-memory-document-sync");
+      void confirmedMemoryCopy(session.userId, markdown, saved.updatedAt).catch(() => false).then(async confirmed => {
+        const latest = peekMarkdownMemory(session.userId);
+        if (!current() || latest?.markdown !== markdown || latest.updatedAt !== saved.updatedAt ||
+            latest.dataVersion !== saved.dataVersion || latest.syncStatus !== "synced") return;
+        if (!confirmed) {
+          const { toast } = await import("sonner");
+          if (current()) toast("Memory updated in your vault. One hasn't confirmed sync yet.");
+          return;
+        }
+        clearCoreAgentMarkdownCache(session.userId);
+        clearAgentPkmContext(session.userId, { preserveMarkdown: true });
+        showMemorySaved({ getSession, previousMarkdown, markdown });
+      });
     },
     rewrite: async (request) => {
       const session = getSession();
       if (!session) throw new Error("MEMORY_LOCKED");
       return rewriteChatMemory(session, request);
     },
-    consolidateDirect: async ({ messages, reason, signal }) => {
+    consolidateDirect: async ({ messages, signal }) => {
       if (!current() || !messages.length) return false;
       const wiki = await resolveSharedWiki({ initializeIfNeeded: false });
       if (!wiki || !current()) return false;
@@ -653,7 +688,7 @@ export function ownerChatMemory(input: {
       if (mig?.state !== "wiki_primary") {
         return false;
       }
-      if (!cp?.capture_opt_in && reason !== "remember") {
+      if (!cp?.capture_opt_in && !explicitlyRequested(messages)) {
         return false;
       }
       const session = getSession();
@@ -698,28 +733,28 @@ export function ownerChatMemory(input: {
       return captureMessagesIntoSharedWiki(wiki, messages, {
         proposedMarkdown: proposed.markdown,
         previousMarkdown: currentWikiMarkdown,
-        explicitOwnerSave: reason === "remember",
+        explicitOwnerSave: explicitlyRequested(messages),
         signal,
       });
     },
     onConsolidated: async ({ messages, markdown, previousMarkdown, reason }) => {
       if (!current() || !messages.length) return;
       if (await ownerContentIsPrivate()) {
-        await syncPrivatePodWikiAndProjections({ markdown, reason });
+        await syncPrivatePodWikiAndProjections({ markdown, reason, explicitOwnerSave: explicitlyRequested(messages) });
         return;
       }
       const wiki = await resolveSharedWiki({
         initializeIfNeeded: true,
       });
       if (!wiki || !current()) return;
-      if (reason !== "remember") {
+      if (!explicitlyRequested(messages)) {
         const cp = await wiki.readCaptureCheckpoint().catch(() => null);
         if (!cp?.capture_opt_in) return;
       }
       await captureMessagesIntoSharedWiki(wiki, messages, {
         proposedMarkdown: markdown,
         previousMarkdown,
-        explicitOwnerSave: reason === "remember",
+        explicitOwnerSave: explicitlyRequested(messages),
       });
     },
     onWithdrawn: async ({ conversationId }) => {
@@ -770,6 +805,7 @@ export function ownerChatMemory(input: {
     runtime,
     readToken: input.readToken,
     dispose: () => {
+      projections.dispose();
       runtime.clear();
       entry.readToken = () => null;
       for (const cleanup of cleanups.splice(0)) cleanup();
@@ -777,6 +813,20 @@ export function ownerChatMemory(input: {
     },
   };
   active = entry;
+  let exchanging = false;
+  const resumePod = () => {
+    if (exchanging || !current()) return;
+    exchanging = true;
+    void (async () => {
+      if (await memoryFormat() !== "v2" || !current() || !await ownerContentIsPrivate() || !current()) return;
+      const { exchangeReviewedPodFacts } = await import("@/lib/pkm/pod-reviewed-facts");
+      await exchangeReviewedPodFacts(getSession);
+    })().catch(() => undefined).finally(() => { exchanging = false; });
+  };
+  resumePod();
+  void memoryFormat().then((format) => {
+    if (format === "v2" && current()) void projections.backfill();
+  });
   const invalidate = () => {
     if (!current()) entry.dispose();
   };
@@ -797,6 +847,8 @@ export function ownerChatMemory(input: {
     const onVisibilityChange = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         flushBeforeHide();
+      } else {
+        resumePod();
       }
     };
     window.addEventListener("pagehide", flushBeforeHide);

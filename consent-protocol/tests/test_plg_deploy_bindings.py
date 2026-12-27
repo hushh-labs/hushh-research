@@ -32,14 +32,14 @@ def test_owner_bindings_are_project_pinned_without_cross_lane_keys(lane):
         }
         if lane == "production"
         else {
-            f"ONE_PLG_{lane.upper()}_EXPORT_SECRET",
+            "ONE_PLG_ACTIVITY_EXPORT_SECRET",
             f"ONE_PLG_ACTIVITY_{lane.upper()}_ACCOUNT_IDS",
         }
     ) | common
     script = r"""
 set -euo pipefail
 gcloud() { printf '%s\n' ENABLED; }
-append_optional_secret() { printf '%s\n' "$1"; }
+append_optional_secret() { printf '%s=%s\n' "$1" "$2"; }
 source "$1" "$2" "$3"
 """
     bash = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
@@ -50,7 +50,10 @@ source "$1" "$2" "$3"
         timeout=10,
         check=True,
     )
-    assert set(result.stdout.splitlines()) == allowed
+    expected = {name: name for name in allowed}
+    if lane != "production":
+        expected["ONE_PLG_ACTIVITY_EXPORT_SECRET"] = f"ONE_PLG_{lane.upper()}_EXPORT_SECRET"
+    assert sorted(result.stdout.splitlines()) == sorted(f"{k}={v}" for k, v in expected.items())
     wrong = subprocess.run(  # noqa: S603 -- fixed helper and explicit negative fixture project
         [bash, "-c", script, "plg-owned-bindings", HELPER.as_posix(), lane, "foreign-project"],
         capture_output=True,

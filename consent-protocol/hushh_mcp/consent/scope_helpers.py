@@ -167,7 +167,7 @@ def get_scope_description(scope: str) -> str:
         Human-readable description
     """
     info = get_scope_display_metadata(scope)
-    return info["description"]
+    return str(info["description"])
 
 
 def get_scope_display_metadata(scope: str) -> dict:

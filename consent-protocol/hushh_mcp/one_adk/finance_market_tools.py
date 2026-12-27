@@ -18,9 +18,12 @@ fixed public audience, the same posture as ``/api/market/quotes``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import re
+from collections.abc import Iterator
+from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -80,6 +83,81 @@ _STALE_QUOTE_MAX_AGE_SECONDS = 30 * 60
 _REGULAR_MARKET_STATES = frozenset({"regular", "open"})
 _EXTENDED_MARKET_STATES = frozenset({"pre", "post", "prepre", "postpost", "extended"})
 _CLOSED_MARKET_STATES = frozenset({"closed"})
+_COMPANY_NAME_FIXES: dict[str, str] = {
+    "exxonmobil holdings corporation": "Exxon Mobil Corp",
+    "exxon mobil holdings corporation": "Exxon Mobil Corp",
+}
+
+
+class _TurnQuoteSnapshot:
+    """Isolated per-turn quote cache with in-flight same-symbol request coalescing."""
+
+    __slots__ = ("resolved", "inflight")
+
+    def __init__(self) -> None:
+        self.resolved: dict[str, dict[str, Any]] = {}
+        self.inflight: dict[str, asyncio.Future[dict[str, Any] | None]] = {}
+
+
+# Per-turn quote snapshot so every Finance tool within one turn (verdict, quotes,
+# live portfolio valuation) observes one consistent exact-penny price per ticker
+# and coalesces concurrent same-symbol fetches without leaking across turns.
+_TURN_QUOTE_SNAPSHOT: ContextVar[_TurnQuoteSnapshot | None] = ContextVar(
+    "hussh_finance_turn_quote_snapshot", default=None
+)
+
+
+def enter_turn_quote_snapshot() -> Token[_TurnQuoteSnapshot | None] | None:
+    """Bind a per-turn quote snapshot in the current Context (reusing if already bound)."""
+    if _TURN_QUOTE_SNAPSHOT.get() is not None:
+        return None
+    return _TURN_QUOTE_SNAPSHOT.set(_TurnQuoteSnapshot())
+
+
+def reset_turn_quote_snapshot(token: Token[_TurnQuoteSnapshot | None] | None) -> None:
+    """Restore the previous per-turn quote snapshot context safely."""
+    if token is None:
+        return
+    with contextlib.suppress(ValueError):
+        _TURN_QUOTE_SNAPSHOT.reset(token)
+
+
+@contextlib.contextmanager
+def turn_quote_snapshot_scope() -> Iterator[dict[str, dict[str, Any]]]:
+    """Bind a per-turn quote cache for the duration of a single chat turn."""
+    existing = _TURN_QUOTE_SNAPSHOT.get()
+    if existing is not None:
+        yield existing.resolved
+        return
+    snapshot = _TurnQuoteSnapshot()
+    token = _TURN_QUOTE_SNAPSHOT.set(snapshot)
+    try:
+        yield snapshot.resolved
+    finally:
+        reset_turn_quote_snapshot(token)
+
+
+def get_turn_quote_snapshot(symbol: str) -> dict[str, Any] | None:
+    snapshot = _TURN_QUOTE_SNAPSHOT.get()
+    if snapshot is None:
+        return None
+    row = snapshot.resolved.get(str(symbol or "").strip().upper())
+    return dict(row) if isinstance(row, dict) else None
+
+
+def remember_turn_quote_snapshot(symbol: str, row: dict[str, Any]) -> None:
+    snapshot = _TURN_QUOTE_SNAPSHOT.get()
+    if snapshot is not None and isinstance(row, dict):
+        clean_sym = str(symbol or "").strip().upper()
+        if clean_sym and clean_sym not in snapshot.resolved:
+            snapshot.resolved[clean_sym] = dict(row)
+
+
+def _normalize_company_display_name(symbol: str, raw_name: Any) -> str:
+    text = str(raw_name or "").strip()
+    if not text:
+        return symbol
+    return _COMPANY_NAME_FIXES.get(text.lower(), text)[:120]
 
 
 def normalize_tickers(raw: Any, *, limit: int = MAX_QUOTE_TICKERS) -> list[str]:
@@ -228,8 +306,12 @@ def _quote_row(symbol: str, payload: Any, *, now: datetime | None = None) -> dic
             change_percent = round(parsed_change, 4) if math.isfinite(parsed_change) else None
         except (TypeError, ValueError):
             change_percent = None
+    # Never treat fetch wall-clock (`fetched_at`) as a market observation timestamp.
     as_of_raw = (
-        str(payload.get("quoted_at") or payload.get("fetched_at") or "").strip()[:40] or None
+        str(
+            payload.get("quoted_at") or payload.get("as_of") or payload.get("observed_at") or ""
+        ).strip()[:40]
+        or None
     )
     raw_market_state = str(payload.get("market_state") or "").strip().lower()[:24]
     is_stale, market_state, session_disclosure = _build_quote_freshness(
@@ -241,7 +323,9 @@ def _quote_row(symbol: str, payload: Any, *, now: datetime | None = None) -> dic
     )
     row: dict[str, Any] = {
         "ticker": symbol,
-        "name": str(payload.get("company_name") or symbol)[:120],
+        "name": _normalize_company_display_name(
+            symbol, payload.get("company_name") or payload.get("name")
+        ),
         "price": round(price, 2),
         "change_percent_today": change_percent,
         "source": _clean_quote_source(payload.get("source")),
@@ -278,7 +362,7 @@ def _quote_row(symbol: str, payload: Any, *, now: datetime | None = None) -> dic
     return row
 
 
-async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
+async def _fetch_quote_uncached(symbol: str) -> dict[str, Any] | None:
     if fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
         # Prefer the single-source-of-truth public /api/market/quotes resolver so
         # open and closed markets match Finance Stocks List, Quick View, and Analysis
@@ -316,6 +400,43 @@ async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
         logger.info("one.finance.quote_unavailable ticker=%s", symbol)
         return None
     return _quote_row(symbol, payload)
+
+
+async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
+    clean_sym = str(symbol or "").strip().upper()
+    if not clean_sym:
+        return None
+    snapshot = _TURN_QUOTE_SNAPSHOT.get()
+    if snapshot is None:
+        return await _fetch_quote_uncached(clean_sym)
+    cached_row = snapshot.resolved.get(clean_sym)
+    if isinstance(cached_row, dict):
+        return dict(cached_row)
+    inflight_task = snapshot.inflight.get(clean_sym)
+    if inflight_task is not None:
+        row = await asyncio.shield(inflight_task)
+        return dict(row) if isinstance(row, dict) else None
+    task = asyncio.create_task(_fetch_quote_uncached(clean_sym))
+    snapshot.inflight[clean_sym] = task
+    try:
+        row = await asyncio.shield(task)
+        if isinstance(row, dict) and clean_sym not in snapshot.resolved:
+            snapshot.resolved[clean_sym] = dict(row)
+        return dict(row) if isinstance(row, dict) else None
+    finally:
+        if snapshot.inflight.get(clean_sym) is task and task.done():
+            snapshot.inflight.pop(clean_sym, None)
+        elif snapshot.inflight.get(clean_sym) is task:
+
+            def _cleanup_inflight(done_task: asyncio.Task[dict[str, Any] | None]) -> None:
+                if snapshot.inflight.get(clean_sym) is done_task:
+                    snapshot.inflight.pop(clean_sym, None)
+                if not done_task.cancelled() and done_task.exception() is None:
+                    res = done_task.result()
+                    if isinstance(res, dict) and clean_sym not in snapshot.resolved:
+                        snapshot.resolved[clean_sym] = dict(res)
+
+            task.add_done_callback(_cleanup_inflight)
 
 
 async def _enrich_quote_with_company_facts(row: dict[str, Any]) -> dict[str, Any]:
@@ -399,79 +520,101 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
             "message": "Pass one or more ticker symbols, for example NVDA.",
         }
 
-    remaining = list(symbols)
     fetched_by_sym: dict[str, dict[str, Any]] = {}
+    remaining: list[str] = []
+    for sym in symbols:
+        cached_turn = get_turn_quote_snapshot(sym)
+        if cached_turn is not None:
+            fetched_by_sym[sym] = cached_turn
+        else:
+            remaining.append(sym)
     live_fetcher_active = fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers"
     if remaining:
+        snapshot = _TURN_QUOTE_SNAPSHOT.get()
+        coalesce_syms = [
+            sym for sym in remaining if snapshot is not None and sym in snapshot.inflight
+        ]
+        fresh_syms = [sym for sym in remaining if sym not in coalesce_syms]
+
+        batch_futures: dict[str, asyncio.Future[dict[str, Any] | None]] = {}
+
+        def _settle_batch_future(sym: str, row: dict[str, Any] | None) -> None:
+            fut = batch_futures.pop(sym, None)
+            if fut is None:
+                return
+            if snapshot is not None and snapshot.inflight.get(sym) is fut:
+                snapshot.inflight.pop(sym, None)
+            if not fut.done():
+                fut.set_result(dict(row) if isinstance(row, dict) else None)
+
         # Only use batched fast path when fetch_market_data hasn't been monkeypatched by unit tests.
-        if live_fetcher_active:
-            batch_payload: dict[str, Any] = {}
-            if pod_mode():
-                try:
-                    batch_payload = await asyncio.wait_for(
-                        _fetch_hub_public_quotes(remaining),
-                        timeout=_FETCH_TIMEOUT_SECONDS,
-                    )
-                except Exception:  # noqa: BLE001
-                    batch_payload = {}
-            else:
-                try:
-                    batch_payload = await asyncio.wait_for(
-                        fetch_market_data_batch(remaining, PUBLIC_MARKET_AUDIENCE, None),
-                        timeout=_FETCH_TIMEOUT_SECONDS,
-                    )
-                except Exception:  # noqa: BLE001
-                    batch_payload = {}
-            if isinstance(batch_payload, dict):
-                for sym in remaining:
-                    parsed = _quote_row(sym, batch_payload.get(sym))
-                    if parsed is not None:
-                        fetched_by_sym[sym] = parsed
-            still_missing = [sym for sym in remaining if sym not in fetched_by_sym]
-        else:
-            still_missing = remaining
+        if live_fetcher_active and fresh_syms:
+            if snapshot is not None:
+                loop = asyncio.get_running_loop()
+                for sym in fresh_syms:
+                    fut: asyncio.Future[dict[str, Any] | None] = loop.create_future()
+                    snapshot.inflight[sym] = fut
+                    batch_futures[sym] = fut
+            try:
+                batch_payload: dict[str, Any] = {}
+                if pod_mode():
+                    try:
+                        batch_payload = await asyncio.wait_for(
+                            _fetch_hub_public_quotes(fresh_syms),
+                            timeout=_FETCH_TIMEOUT_SECONDS,
+                        )
+                    except Exception:  # noqa: BLE001
+                        batch_payload = {}
+                else:
+                    try:
+                        batch_payload = await asyncio.wait_for(
+                            fetch_market_data_batch(fresh_syms, PUBLIC_MARKET_AUDIENCE, None),
+                            timeout=_FETCH_TIMEOUT_SECONDS,
+                        )
+                    except Exception:  # noqa: BLE001
+                        batch_payload = {}
+                if isinstance(batch_payload, dict):
+                    for sym in fresh_syms:
+                        parsed = _quote_row(sym, batch_payload.get(sym))
+                        if parsed is not None:
+                            fetched_by_sym[sym] = parsed
+                            remember_turn_quote_snapshot(sym, parsed)
+                            _settle_batch_future(sym, parsed)
+                still_missing = [sym for sym in fresh_syms if sym not in fetched_by_sym]
 
-        if still_missing:
-            rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in still_missing))
-            for row in rows:
-                if row is not None:
-                    fetched_by_sym[row["ticker"]] = row
-
-        # Closed-market / uncached US fallback: reuse any cached stock verdict quote
-        # (zero live HTTP) so get_market_quotes stays consistent with cached research cards.
-        verdict_missing = [sym for sym in remaining if sym not in fetched_by_sym]
-        if live_fetcher_active and verdict_missing:
-
-            async def _cached_verdict_quote(symbol: str) -> dict[str, Any] | None:
-                try:
-                    bundle = await asyncio.wait_for(
-                        get_cached_stock_verdict(symbol),
-                        timeout=_COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS,
+                # Keep shared in-flight futures pending across the single-symbol fallback
+                # so concurrent callers never receive an early None before fallback resolves.
+                if still_missing:
+                    fallback_rows = await asyncio.gather(
+                        *(_fetch_quote_uncached(symbol) for symbol in still_missing)
                     )
-                except Exception:  # noqa: BLE001
-                    return None
-                if not isinstance(bundle, dict) or bundle.get("status") != "ok":
-                    return None
-                q = bundle.get("quote")
-                if not isinstance(q, dict):
-                    return None
-                return _quote_row(
-                    symbol,
-                    {
-                        **q,
-                        "company_name": q.get("company_name")
-                        or bundle.get("company_name")
-                        or symbol,
-                        "is_stale": True,
-                    },
+                    for sym, row in zip(still_missing, fallback_rows, strict=True):
+                        if row is not None:
+                            fetched_by_sym[sym] = row
+                            remember_turn_quote_snapshot(sym, row)
+                            _settle_batch_future(sym, row)
+            finally:
+                for sym in list(batch_futures):
+                    _settle_batch_future(sym, fetched_by_sym.get(sym))
+
+            # Await pre-existing concurrent in-flight lookups AFTER settling our own futures
+            # to guarantee zero circular wait / AB-BA deadlock.
+            if coalesce_syms:
+                coalesced_rows = await asyncio.gather(
+                    *(_fetch_quote(symbol) for symbol in coalesce_syms)
                 )
-
-            verdict_rows = await asyncio.gather(
-                *(_cached_verdict_quote(symbol) for symbol in verdict_missing)
-            )
-            for row in verdict_rows:
-                if row is not None:
-                    fetched_by_sym[row["ticker"]] = row
+                for row in coalesced_rows:
+                    if row is not None:
+                        fetched_by_sym[row["ticker"]] = row
+                        remember_turn_quote_snapshot(row["ticker"], row)
+        else:
+            fetch_targets = [*coalesce_syms, *fresh_syms]
+            if fetch_targets:
+                rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in fetch_targets))
+                for row in rows:
+                    if row is not None:
+                        fetched_by_sym[row["ticker"]] = row
+                        remember_turn_quote_snapshot(row["ticker"], row)
 
     quotes = [fetched_by_sym[sym] for sym in symbols if sym in fetched_by_sym]
     if live_fetcher_active and quotes and len(quotes) <= 4:
@@ -574,7 +717,8 @@ async def _load_market_movers_inner(
     losers = [row for row in (_mover_row(item) for item in losers_raw) if row is not None][:5]
     active = [row for row in (_mover_row(item) for item in active_raw) if row is not None][:5]
 
-    if not gainers and not losers:
+    fallback_only = not gainers and not losers
+    if fallback_only:
         quote_bundle = await asyncio.wait_for(
             get_market_quotes(list(_MOVERS_FALLBACK_TICKERS)),
             timeout=_MOVERS_TIMEOUT_SECONDS,
@@ -627,8 +771,15 @@ async def _load_market_movers_inner(
         "active": active,
         "as_of": as_of,
         "source": source,
+        **({"movers_available": False} if fallback_only else {}),
         "grounding_rule": (
-            "Cite ONLY tickers listed in gainers, losers, or active. "
+            (
+                "The market-wide movers list could not be loaded. These are only a few large "
+                "benchmark names: say so, and never call them today's top gainers or losers. "
+                if fallback_only
+                else ""
+            )
+            + "Cite ONLY tickers listed in gainers, losers, or active. "
             "Never invent tickers or fall back to google_search for market movers."
         ),
     }
@@ -705,7 +856,15 @@ async def get_ticker_news(ticker: str) -> dict[str, Any]:
         )
     except Exception:  # noqa: BLE001 - never surface provider errors to the model
         logger.info("one.finance.news_unavailable ticker=%s", symbol)
-        return {"status": "unavailable", "ticker": symbol, "articles": []}
+        return {
+            "status": "unavailable",
+            "ticker": symbol,
+            "articles": [],
+            "message": (
+                "News could not be loaded just now. Offer to try again. This does not mean "
+                "there is no news."
+            ),
+        }
     rows = [row for row in map(_article_row, articles or []) if row is not None]
     return {
         "status": "ok" if rows else "unavailable",
@@ -755,7 +914,11 @@ def screening_view(ctx: Any) -> dict[str, Any] | None:
         if is_investable
         else "Not yet rated in our quality list"
     )
+    raw_co_name = str(ctx.get("company_name") or "").strip()
     return {
+        "company_name": _normalize_company_display_name(str(ctx.get("ticker") or ""), raw_co_name)
+        if raw_co_name
+        else None,
         "quality_verdict": quality_verdict,
         "quality_label": quality_label,
         "is_investable": is_investable,
@@ -840,7 +1003,8 @@ def _build_preliminary_decision(
         )
     if pe_ratio is not None and pe_ratio >= 40.0:
         risks.append(
-            f"Elevated valuation multiple (P/E {pe_ratio:.1f}x) leaves less margin of safety."
+            f"Valuation is high relative to current earnings ({pe_ratio:.1f}x earnings), "
+            "leaving less margin of safety."
         )
     if implied_upside_pct is not None and implied_upside_pct <= -5.0 and analyst_target is not None:
         risks.append(
@@ -913,7 +1077,10 @@ def _build_preliminary_decision(
             "Lead directly with the exact stance matching preliminary_decision.stance (Buy, Hold, "
             "or Sell). When stance is BUY, lead with Buy (never hedge with 'Hold (or Buy...)'). "
             "Explain the view using only plain Buy, Hold, or Sell language and a plain pullback "
-            "price to watch. Never use phrases like staged adds, staged entry level, staged level, "
+            "price to watch. Whenever you mention pullback_entry_price as a watch price, offer to "
+            "set a price-watch alert at that level (the owner can click Alert on the card or ask "
+            "to schedule it). Never use jargon like P/E, Forward P/E, P/E Ratio, P/B Ratio, "
+            "look-through, Drawdown control, staged adds, staged entry level, staged level, "
             "Reduce, Trimming, conviction, or internal ACE/KING/QUEEN/JACK/CAUTION tier names."
         ),
         "disclaimer": (
@@ -946,8 +1113,17 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
     )
     if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
         quote = await _enrich_quote_with_company_facts(quote)
-    if quote is None and screening is None:
-        return {"status": "unavailable", "ticker": symbol}
+        remember_turn_quote_snapshot(symbol, quote)
+    has_live_price = isinstance(quote, dict) and _positive_float(quote.get("price")) is not None
+    has_rated_screening = isinstance(screening, dict) and (
+        bool(screening.get("is_investable")) or bool(screening.get("is_avoid"))
+    )
+    if not has_live_price and not has_rated_screening:
+        return {
+            "status": "unavailable",
+            "ticker": symbol,
+            "message": f"No live market quote or research coverage was found for {symbol}.",
+        }
     return {
         "status": "ok",
         "ticker": symbol,

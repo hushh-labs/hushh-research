@@ -431,6 +431,7 @@ export function HermesChatPanel({
           </p>
         ) : !connected && (status || link) ? (
           <PuppyLinkEmptyState
+            active={active}
             link={link}
             status={status}
             trustedDevicesHref={trustedDevicesHref}
@@ -579,7 +580,7 @@ function PuppyTurnView({
             {turn.activity.join(" · ")}
           </p>
         ) : null}
-        {turn.text ? <AgentMarkdown text={turn.text} /> : null}
+        {turn.text ? <AgentMarkdown text={turn.text} isStreaming={streaming} /> : null}
         {sending && !turn.text ? (
           <Loader2 className="size-4 animate-spin text-muted-foreground" />
         ) : null}
@@ -681,6 +682,7 @@ function PuppyLinkEmptyState({
   checkingConnection,
   checkNote,
   onCheckConnection,
+  active,
   trackSetupTiming,
   timingScopeKey,
 }: {
@@ -692,6 +694,7 @@ function PuppyLinkEmptyState({
   checkingConnection: boolean;
   checkNote: string;
   onCheckConnection: () => void;
+  active: boolean;
   trackSetupTiming: boolean;
   timingScopeKey: string;
 }) {
@@ -705,6 +708,7 @@ function PuppyLinkEmptyState({
         checkingConnection={checkingConnection}
         checkNote={checkNote}
         onCheckConnection={onCheckConnection}
+        active={active}
         trackSetupTiming={trackSetupTiming}
         timingScopeKey={timingScopeKey}
       />
@@ -724,6 +728,7 @@ function PuppyLinkCopy({
   checkingConnection,
   checkNote,
   onCheckConnection,
+  active,
   trackSetupTiming,
   timingScopeKey,
 }: {
@@ -733,6 +738,7 @@ function PuppyLinkCopy({
   checkingConnection: boolean;
   checkNote: string;
   onCheckConnection: () => void;
+  active: boolean;
   trackSetupTiming: boolean;
   timingScopeKey: string;
 }) {
@@ -809,7 +815,9 @@ function PuppyLinkCopy({
   if (link?.state === "unlinked" || link?.state === "revoked") {
     return (
       <PuppyPairingCard
+        className="space-y-3 [&>p:first-child]:leading-[inherit]"
         mode={link.state}
+        active={active}
         trackSetupTiming={trackSetupTiming}
         timingScopeKey={timingScopeKey}
         checking={checkingConnection}

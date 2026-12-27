@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from typing import Any
+from uuid import uuid4
 
 from ag_ui.core import RunErrorEvent
 from google.adk.events import Event
@@ -21,10 +22,12 @@ from hushh_mcp.one_adk.follow_up_suggestions import (
     encode_follow_up_suggestions_frame,
     synthesize_finance_follow_ups,
     synthesize_location_follow_ups,
+    turn_next_steps,
 )
 from hushh_mcp.one_adk.native_chat_output import (
     encode_native_activity_frames,
     encode_native_chat_output,
+    shows_calendar_review,
 )
 from hushh_mcp.one_adk.output_privacy import normalize_history_error, safe_exception_event
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
@@ -117,6 +120,16 @@ def _extract_finance_follow_up_meta(tool_name: str, payload: Any) -> dict[str, A
         ]
         if syms:
             meta["underperformers"] = syms
+    prelim = payload.get("preliminary_decision")
+    if isinstance(prelim, dict):
+        raw_watch = prelim.get("pullback_entry_price")
+        if (
+            isinstance(raw_watch, (int, float))
+            and not isinstance(raw_watch, bool)
+            and raw_watch == raw_watch
+            and 0 < float(raw_watch) < 1e9
+        ):
+            meta["watch_price"] = round(float(raw_watch), 2)
     return meta
 
 
@@ -189,6 +202,7 @@ async def native_chat_frames(
     portfolio_offer: Callable[[Event], bytes | None] | None = None,
     plaid_offer: Callable[[Event], bytes | None] | None = None,
     receipt_offer: Callable[[Event], bytes | None] | None = None,
+    subject_id: str = "",
 ) -> AsyncGenerator[bytes, None]:
     """Deliver read-only native output and report success after the session settles."""
 
@@ -207,12 +221,16 @@ async def native_chat_frames(
         unfinished_work = False
         started = False
         saw_follow_ups = False
+        turn_results: list[Any] = []
         saw_location_proposal = False
         saw_non_location_domain_tool = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
         location_tool_calls: list[str] = []
         location_follow_up_meta: dict[str, Any] = {}
         seen_thoughts: set[str] = set()
+        # A schedule table waits for the end of the turn. A review card says it better.
+        held_schedules: list[bytes] = []
+        saw_calendar_review = False
         async with aclosing(open_source()) as source:
             async for event in source:
                 if not event.partial or time.monotonic() - checked_at >= 1.5:
@@ -237,16 +255,21 @@ async def native_chat_frames(
                     final_answer_id = None
                     last_visible_answer_id = None
                 if event.error_code or event.error_message:
-                    logger.warning(
-                        "one.native_stream_event_error code=%s",
-                        str(event.error_code or "unknown")[:64],
-                    )
+                    # Correlate the terminal step to the Edge request without logging
+                    # arbitrary provider-controlled error codes or message text.
+                    pod_phase("native_step_failed", opened)
+                    for schedule in [] if saw_calendar_review else held_schedules:
+                        yield schedule
                     yield _failed(_step_failure_code(event))
                     return
                 if announce_start and not started:
                     # The producer has entered the owner-bound run by its first event.
                     started = True
-                    start = json.dumps({"sessionId": conversation_id}, separators=(",", ":"))
+                    # A reader that rejoins a running turn checks this id is its own.
+                    start = json.dumps(
+                        {"sessionId": conversation_id, "turnId": uuid4().hex},
+                        separators=(",", ":"),
+                    )
                     yield f"event: start\ndata: {start}\n\n".encode()
                 if event.long_running_tool_ids:
                     unfinished_work = True
@@ -259,6 +282,7 @@ async def native_chat_frames(
                     # review boundary to the app.
                     continue
                 if event.author == "one" and responses:
+                    turn_results.extend(responses)
                     for resp in responses:
                         if resp.name == FOLLOW_UP_TOOL_NAME:
                             raw_follow = resp.response if isinstance(resp.response, dict) else {}
@@ -266,7 +290,35 @@ async def native_chat_frames(
                                 saw_follow_ups = True
                         elif resp.name in FINANCE_FOLLOW_UP_TOOL_NAMES:
                             raw_payload = resp.response if isinstance(resp.response, dict) else {}
-                            if raw_payload.get("status") not in {"blocked", "unavailable", "error"}:
+                            raw_status = str(raw_payload.get("status") or "").strip().lower()
+                            skip_verdict = False
+                            if resp.name == "get_cached_stock_verdict":
+                                quote_obj = raw_payload.get("quote")
+                                screen_obj = raw_payload.get("screening")
+                                has_quote = (
+                                    isinstance(quote_obj, dict)
+                                    and quote_obj.get("price") is not None
+                                )
+                                is_explicitly_unrated = (
+                                    isinstance(screen_obj, dict)
+                                    and screen_obj.get("quality_verdict") == "unrated_public_equity"
+                                    and not bool(screen_obj.get("is_investable"))
+                                    and not bool(screen_obj.get("is_avoid"))
+                                )
+                                if not has_quote and is_explicitly_unrated:
+                                    skip_verdict = True
+                            if (
+                                raw_status
+                                not in {
+                                    "blocked",
+                                    "unavailable",
+                                    "error",
+                                    "invalid_request",
+                                    "not_found",
+                                    "insufficient_evidence",
+                                }
+                                and not skip_verdict
+                            ):
                                 finance_tool_calls.append(
                                     (
                                         resp.name,
@@ -314,8 +366,11 @@ async def native_chat_frames(
                     ):
                         account_answer = True
                     yield r_offer
+                saw_calendar_review = saw_calendar_review or shows_calendar_review(event)
                 if frame := encode_native_chat_output(
-                    event, location_chat_review=location_chat_review
+                    event,
+                    location_chat_review=location_chat_review,
+                    held_schedules=held_schedules,
                 ):
                     if not visible:
                         pod_phase("native_first_output", opened)
@@ -338,14 +393,19 @@ async def native_chat_frames(
                                 final_answer_id = event.id
                     yield frame
         pod_phase("native_source_closed", opened)
+        for schedule in [] if saw_calendar_review else held_schedules:
+            visible = True
+            yield schedule
         if not awaiting_review and (not visible or unfinished_work):
             # Unfinished work may already have taken effect, so it is never
             # reported as an empty answer that is safe to send again.
             yield _failed(UNFINISHED_WORK_CODE if unfinished_work else EMPTY_RESPONSE_CODE)
             return
         if not awaiting_review and visible and not unfinished_work and not saw_follow_ups:
-            fallback_chips: list[str] = []
-            if finance_tool_calls:
+            fallback_chips: Sequence[Any] = turn_next_steps(turn_results)
+            if fallback_chips:
+                pass
+            elif finance_tool_calls:
                 fallback_chips = synthesize_finance_follow_ups(
                     finance_tool_calls,
                     answer_text=final_answer_text,
@@ -409,6 +469,7 @@ async def native_chat_frames(
             transport=NATIVE_CHAT_TRANSPORT,
             restart_frame=lambda: SERVER_RESTARTING_NATIVE_FRAME,
             stop_frame=lambda: _FINISHED,
+            subject_id=subject_id,
         )
     ) as stream:
         async for frame in stream:

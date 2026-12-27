@@ -90,7 +90,7 @@ const CODES: Readonly<Record<string, string>> = {
   COMMAND_PLAN_CHANGED:
     "The screen or available actions changed. Review a new plan before continuing.",
   COMMAND_CLIENT_UPDATE_REQUIRED:
-    "Refresh or update the app, then unlock to continue your command.",
+    "Refresh or update the app, then unlock your vault to continue your command.",
 };
 
 export class PrivateCommandError extends Error {
@@ -172,7 +172,7 @@ export class PrivateLocationCommand {
       current?.userId !== session.owner.userId ||
       current.vaultKey !== session.owner.vaultKey
     )
-      throw new Error("Your account or vault changed. Unlock to continue.");
+      throw new Error("Your account or vault changed. Unlock your vault to continue.");
   }
 
   private async supportsRecovery(session: CommandSession): Promise<boolean> {

@@ -411,7 +411,7 @@ describe("EmailDraftCard", () => {
       target: { value: "Account details for Pat" },
     });
     expect(onDraftChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ subject: "Account details for Pat" }),
+      expect.objectContaining({ subject: "Account details for Pat" }), false,
     );
 
     // "Add priya@example.com to cc and remove the account number": One's
@@ -427,7 +427,7 @@ describe("EmailDraftCard", () => {
     expect(screen.getByTestId("one-email-draft-cc")).toHaveValue("priya@example.com");
     expect(screen.queryByText(/12345678/)).not.toBeInTheDocument();
     expect(onDraftChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ cc: "priya@example.com", body: "The details are attached." }),
+      expect.objectContaining({ cc: "priya@example.com", body: "The details are attached." }), false,
     );
     // Negative control: a replaced draft never reaches delivery by itself.
     expect(EmailDeliveryService.prepare).not.toHaveBeenCalled();
@@ -516,7 +516,7 @@ describe("EmailDraftCard", () => {
     fireEvent.input(editor);
     await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({
       htmlBody: "<div>Tom &amp; Jerry<div>Bye</div></div>",
-    })));
+    }), false));
   });
 
   it("shows the resolved Drive file and recipient before a separate Send click", async () => {
@@ -1419,5 +1419,99 @@ describe("EmailDraftCard", () => {
     );
     expect(screen.queryByTestId("one-email-draft-schedule-picker")).not.toBeInTheDocument();
     expect(screen.queryByTestId("one-email-draft-schedule-toggle")).not.toBeInTheDocument();
+  });
+
+  const scheduleOne = async (onDeliveryStart?: React.ComponentProps<typeof EmailDraftCard>["onDeliveryStart"]) => {
+    render(
+      <EmailDraftCard
+        initialInstruction="Schedule this email"
+        initialDraft={{ to: "ravi@example.com", cc: "", bcc: "", subject: "Launch plan", body: "Here is the update." }}
+        primaryAction="schedule"
+        initialScheduledSendAt="2026-12-05T03:30:00Z"
+        onDeliveryStart={onDeliveryStart}
+        getAuth={getAuth}
+        onRequireVault={vi.fn()}
+        onDismiss={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+    await act(async () => { fireEvent.click(screen.getByTestId("one-email-draft-schedule-confirm")); });
+  };
+  const scheduled = (state: "scheduled") => async ({ actionId }: { actionId: string }) => ({ actionId, state });
+
+  it("finds a schedule whose answer was lost instead of offering it again", async () => {
+    const finish = vi.fn();
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new TypeError("network"));
+    vi.mocked(EmailDeliveryService.sendStatus).mockImplementation(scheduled("scheduled"));
+    await scheduleOne(async () => finish);
+    expect(await screen.findByTestId("one-email-draft-scheduled-card")).toHaveTextContent("Scheduled for");
+    expect(finish).toHaveBeenCalledExactlyOnceWith("sent");
+    const asked = vi.mocked(EmailDeliveryService.scheduleSend).mock.calls[0]![0].actionId;
+    expect(vi.mocked(EmailDeliveryService.sendStatus).mock.calls[0]![0].actionId).toBe(asked);
+  });
+
+  it("allows only a check while nobody knows if the email was scheduled", async () => {
+    const finish = vi.fn();
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new EmailDeliveryError("lost", 502));
+    vi.mocked(EmailDeliveryService.sendStatus).mockRejectedValueOnce(new TypeError("network"));
+    await scheduleOne(async () => finish);
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not confirm that this email was scheduled");
+    expect(finish).toHaveBeenCalledExactlyOnceWith("unknown");
+    expect(screen.getByTestId("one-email-draft-send")).toBeDisabled();
+    expect(screen.getByTestId("one-email-draft-schedule-input")).toBeDisabled();
+    vi.mocked(EmailDeliveryService.sendStatus).mockImplementation(scheduled("scheduled"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check again" })); });
+    expect(await screen.findByTestId("one-email-draft-scheduled-card")).toBeInTheDocument();
+    expect(EmailDeliveryService.scheduleSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds the schedule another device made first, however late, and cancels that one", async () => {
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new TypeError("network"));
+    vi.mocked(EmailDeliveryService.sendStatus).mockRejectedValueOnce(new TypeError("network"));
+    await scheduleOne();
+    const check = await screen.findByRole("button", { name: "Check again" });
+    vi.mocked(EmailDeliveryService.sendStatus).mockResolvedValue({ actionId: "first-device", state: "scheduled" });
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+    await act(async () => { fireEvent.click(check); });
+    later.mockRestore();
+    expect(await screen.findByTestId("one-email-draft-scheduled-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-draft-schedule-confirm")).toBeNull();
+    expect(EmailDeliveryService.scheduleSend).toHaveBeenCalledTimes(1);
+    vi.mocked(EmailDeliveryService.cancelScheduledSend).mockReset().mockRejectedValue(new Error("stop here"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /cancel/i })); });
+    expect(vi.mocked(EmailDeliveryService.cancelScheduledSend).mock.calls[0]![0].actionId).toBe("first-device");
+  });
+
+  it("lets the person try again at once when the server refused the schedule", async () => {
+    const finish = vi.fn();
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new EmailDeliveryError("Choose a valid time.", 422));
+    await scheduleOne(async () => finish);
+    await screen.findByRole("alert");
+    expect(finish).toHaveBeenCalledExactlyOnceWith("failed");
+    expect(EmailDeliveryService.sendStatus).not.toHaveBeenCalled();
+    expect(screen.getByTestId("one-email-draft-schedule-confirm")).toBeEnabled();
+  });
+
+  it("does not call a schedule missing while the server may still be storing it", async () => {
+    const finish = vi.fn();
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new TypeError("network"));
+    vi.mocked(EmailDeliveryService.sendStatus).mockRejectedValue(new EmailDeliveryError("none", 404, "ACTION_NOT_FOUND"));
+    await scheduleOne(async () => finish);
+    await screen.findByRole("button", { name: "Check again" });
+    expect(screen.getByTestId("one-email-draft-send")).toBeDisabled();
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 180_000);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check again" })); });
+    later.mockRestore();
+    expect(await screen.findByRole("alert")).toHaveTextContent("This email was not scheduled");
+    expect(finish.mock.calls).toEqual([["unknown"], ["failed"]]);
+    expect(screen.getByTestId("one-email-draft-send")).toBeEnabled();
+    expect(screen.getByTestId("one-email-draft-schedule-confirm")).toBeEnabled();
+  });
+
+  it("asks for no schedule when this device could not save it first", async () => {
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset();
+    await scheduleOne(async () => { throw new EmailDeliveryError("Nothing was sent.", 403); });
+    await screen.findByRole("alert");
+    expect(EmailDeliveryService.scheduleSend).not.toHaveBeenCalled();
   });
 });

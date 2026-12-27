@@ -13,6 +13,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from email.utils import parseaddr
 from itertools import combinations
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -21,10 +22,11 @@ from hushh_mcp.services.email_authentication_results import (
     GMAIL_TRUSTED_AUTHSERV_IDS,
     GMAIL_TRUSTED_RECEIVER_SUFFIXES,
     count_trusted_tls_hops,
-    domains_align,
+    dkim_alignment,
     read_auth_details,
     topmost_header,
 )
+from hushh_mcp.services.mail_receipt_forms import ordered_total
 
 # ---------------------------------------------------------------------------
 # Timezone formatting
@@ -200,6 +202,12 @@ _REF_ID_RE = re.compile(
     re.IGNORECASE,
 )
 
+_ORDER_ID_RE = re.compile(
+    r"\border\s*(?:(?:id|number|num|no)\b\.?)?[\s:#]*"
+    r"(?P<val>(?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{5,40})\b",
+    re.IGNORECASE,
+)
+
 _CARD_LAST4_RE = re.compile(
     r"\b(?:card\s+ending\s+in|ending\s+in|visa|mastercard|amex|rupay|card)\s*(?:x+|\*+|•+)?\s*(\d{4})\b",
     re.IGNORECASE,
@@ -224,6 +232,21 @@ _REFUND_ACTIVE_RE = re.compile(
 _REFUND_POLICY_BOILERPLATE_RE = re.compile(
     r"\b(refund\s+policy|non[\s-]*refundable|no\s+refunds?|request\s+a\s+refund|eligible\s+for\s+a\s+refund)\b",
     re.IGNORECASE,
+)
+# "If you paid more than $600 in interest": a limit someone wrote about, not an amount paid.
+_THRESHOLD_AMOUNT_RE = re.compile(
+    r"\b(?:more\s+than|less\s+than|over|under|at\s+least|up\s+to)\s+(?:US)?[$₹€£]\s*\d[\d,]*(?:\.\d+)?",
+    re.IGNORECASE,
+)
+# Paying off a card is not a purchase: what the card bought is already counted.
+# "Payment to City of Austin with credit card" is a purchase, so the card must be who was paid.
+_CARD_PAYMENT_RE = re.compile(
+    r"\bpayment\s+to\s+(?:(?!\b(?:with|using|by|via|from|on|through)\b)[^.\n]){0,40}\bcredit\s+card\b|"
+    r"\b(?:applied|posted)\s+to\s+your\s+[^.\n]{0,40}\bcredit\s+card\s+account\b",
+    re.IGNORECASE,
+)
+_CARD_ISSUER_PAYMENT_RE = re.compile(
+    r"\bpayment\b[^\n]{0,80}\b(?:applied|posted)\s+to\s+your\s+account\b", re.IGNORECASE
 )
 _INWARD_CREDIT_RE = re.compile(
     r"\b(inward\s+remittance|credited\s+to\s+(?:your\s+)?account|payout\s+(?:sent|received|credited)|"
@@ -480,6 +503,53 @@ def _money_amounts(text: str) -> list[tuple[Decimal, str]]:
     return [(amt, cur) for _, _, amt, cur in found]
 
 
+# What stands before an amount that was taken off: "-$2.47", "Discount: $4.99".
+_TAKEN_OFF_RE = re.compile(
+    r"(?:[-\u2212]|\b(?:discounts?|coupons?|promo(?:tion)?s?|savings)\b[\s:]*)\s*$", re.IGNORECASE
+)
+
+
+def _total_after_discount(
+    text: str, labelled: Mapping[tuple[str, Decimal], str]
+) -> tuple[str, Decimal] | None:
+    """The stated total that is exactly the stated subtotal less a printed discount, or a later
+    stated total that adds a tip or tax to it."""
+    # ponytail: one discount, right before the total. Add the other lines up when an email needs it.
+    taken_off = {
+        (_normalize_currency(match["cur"]), _parse_decimal(match["num"]))
+        for match in _AMOUNT_PREFIX_RE.finditer(text)
+        if _TAKEN_OFF_RE.search(text[max(0, match.start() - 30) : match.start()])
+    }
+    found = {
+        (cur, total)
+        for (cur, subtotal), quote in labelled.items()
+        if quote.casefold().startswith("subtotal")
+        for total_cur, total in labelled
+        if total_cur == cur and total < subtotal and (cur, subtotal - total) in taken_off
+    }
+    if len(found) != 1:
+        return None
+    cur, total = found.pop()
+    stated = [total]
+    # Only what is printed below the total was added to it. A list price above it was not.
+    for block in re.split("(?=subtotal)", text, flags=re.IGNORECASE)[1:]:
+        labels = [
+            (match.end(), _parse_decimal(match["num"]))
+            for match in _TOTAL_LABEL_RE.finditer(block)
+            if _normalize_currency(match["cur"] or match["cur_after"]) == cur
+        ]
+        end = next((at for at, amount in labels if amount == total), len(block))
+        added = [amount for amount, added_cur in _money_amounts(block[end:]) if added_cur == cur]
+        stated += [
+            amount
+            for at, amount in labels
+            if at > end
+            and amount is not None
+            and _is_sum_of(amount, [total, *(part for part in added if part < amount)])
+        ]
+    return cur, max(stated)
+
+
 def _is_sum_of(target: Decimal, parts: Sequence[Decimal]) -> bool:
     """Exact: whether two or more of the printed amounts add up to the target."""
     pool = sorted(parts, reverse=True)[:_MAX_COMPONENT_AMOUNTS]
@@ -571,6 +641,16 @@ def _amount_evidence(text: str, *, prefer_refund: bool = False) -> dict[str, Any
             "currency": cur,
             "quote": quote,
             "basis": "single",
+            "candidates": candidates,
+        }
+
+    if discounted := _total_after_discount(text, labelled):
+        cur, amt = discounted
+        return {
+            "amount": amt,
+            "currency": cur,
+            "quote": labelled[discounted],
+            "basis": "sum_verified",
             "candidates": candidates,
         }
 
@@ -716,12 +796,19 @@ def extract_receipt_record(
     header_plus_snippet = f"{subject}\n{snippet}"
 
     has_financial = bool(_FINANCIAL_SIGNAL_RE.search(combined))
-    amount_evidence = _amount_evidence(combined)
+    amount_evidence = _amount_evidence(_THRESHOLD_AMOUNT_RE.sub("", combined))
     amount, currency, amount_quote = (
         amount_evidence["amount"],
         amount_evidence["currency"],
         amount_evidence["quote"],
     )
+    # Several orders in one email each have their own total, so no single one is the amount.
+    ordered = None if item.get("body_truncated") else ordered_total(subject, body)
+    # The Receipts page keeps "$" as printed. The totals here are grouped by currency code.
+    ordered_currency = (_normalize_currency(ordered[1]) or ordered[1]) if ordered else None
+    if ordered and (ordered[0], ordered_currency) != (amount, currency):
+        amount, currency, amount_quote = ordered[0], ordered_currency, None
+        amount_evidence = {"basis": "sum_verified", "candidates": []}
     has_pdf_csv = _has_parseable_attachment(attachments)
 
     if not has_financial and amount is None:
@@ -743,15 +830,22 @@ def extract_receipt_record(
     is_pending = bool(_PENDING_INVOICE_RE.search(combined))
     is_statement = bool(_STATEMENT_RE.search(header_plus_snippet))
 
+    is_card_payment = bool(_CARD_PAYMENT_RE.search(header_plus_snippet)) or (
+        bool(re.search(r"\bcard\b", sender, re.IGNORECASE))
+        and bool(_CARD_ISSUER_PAYMENT_RE.search(header_plus_snippet))
+    )
+
     if is_refund:
         kind = "refund"
+    elif is_card_payment:
+        kind = "card_payment"
     elif is_inward:
         kind = "inward_credit"
     elif is_pending and not is_paid:
         kind = "pending_invoice"
     elif is_statement and not is_paid:
         kind = "statement"
-    elif is_paid:
+    elif is_paid or ordered:
         kind = "paid_receipt"
     else:
         # An amount alone is not a payment: without a confirmation the email is an update.
@@ -782,6 +876,15 @@ def extract_receipt_record(
     merchant = _infer_merchant(sender, subject)
     category = _infer_category(merchant, subject, snippet)
     ref_id = _extract_reference_id(combined)
+    # A snippet can cut an order number short, so it is read only when there is no body.
+    order_ids = (
+        {number for _, number in ordered[2]}
+        if ordered
+        else {
+            match["val"].casefold()
+            for match in _ORDER_ID_RE.finditer(f"{subject}\n{body or snippet}")
+        }
+    )
     payment_method = _extract_payment_method(combined)
 
     iso_local, display_local, date_local = format_local_timestamp(
@@ -817,6 +920,9 @@ def extract_receipt_record(
         if amount_evidence["basis"] == "ambiguous"
         else [],
         "reference_id": ref_id,
+        # For aggregate_receipt_scan only, which leaves both out of what it returns.
+        "order_ids": sorted(order_ids),
+        "is_order_email": bool(ordered),
         "payment_method": payment_method,
         "due_date": due_date,
         "tax_amount": str(tax_amount) if tax_amount is not None else None,
@@ -835,9 +941,18 @@ def aggregate_receipt_scan(
     dedup_seen: dict[tuple[str, str, str, str], str] = {}
     unique_records: list[dict[str, Any]] = []
     duplicates: list[dict[str, Any]] = []
+    # Every order that an "Ordered" email already counts, whichever email came first.
+    counted_orders = {
+        order: str(rec.get("source_ref") or "")
+        for rec in records
+        if rec.get("is_order_email") and rec.get("kind") == "paid_receipt"
+        for order in rec["order_ids"]
+    }
 
     for rec in records:
         item = dict(rec)
+        order_ids = item.pop("order_ids", None)
+        is_order_email = item.pop("is_order_email", False)
         amt = item.get("amount")
         cur = item.get("currency")
         merchant_key = _norm_key_text(item.get("merchant"))
@@ -853,11 +968,18 @@ def aggregate_receipt_scan(
             subj_norm = _SUBJECT_PREFIX_RE.sub("", _norm_key_text(item.get("subject")))
             tx_key = (kind, cur, str(amt), f"{merchant_key}|{day}|{subj_norm[:60]}")
 
-        if tx_key and tx_key in dedup_seen:
+        duplicate_of = dedup_seen.get(tx_key) if tx_key else None
+        if amt and kind == "paid_receipt" and not is_order_email:
+            # A receipt that also names an order not counted yet stays.
+            own_orders = order_ids or [ref_id]
+            if all(order in counted_orders for order in own_orders):
+                duplicate_of = counted_orders[own_orders[0]]
+
+        if duplicate_of is not None:
             duplicates.append(
                 {
                     "source_ref": item.get("source_ref"),
-                    "duplicate_of": dedup_seen[tx_key],
+                    "duplicate_of": duplicate_of,
                     "merchant": item.get("merchant"),
                     "subject": item.get("subject"),
                     "received_at": item.get("received_at"),
@@ -952,7 +1074,9 @@ def aggregate_receipt_scan(
             other_items.append(item)
 
     unconfirmed_payment_count = sum(
-        1 for item in other_items if item.get("amount") and item.get("currency")
+        1
+        for item in other_items
+        if item.get("amount") and item.get("currency") and item["kind"] != "card_payment"
     )
     ambiguous_amount_count = sum(
         1 for item in unique_records if item.get("amount_basis") == "ambiguous"
@@ -1020,14 +1144,12 @@ def aggregate_receipt_scan(
 # Security, Auth & Encryption header analysis (SPF / DKIM / DMARC / S/MIME / TLS)
 # ---------------------------------------------------------------------------
 
-_EMAIL_ADDR_RE = re.compile(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})")
-
 
 def _domain_of(header_val: str) -> str:
-    match = _EMAIL_ADDR_RE.search(str(header_val or ""))
-    if not match:
-        return ""
-    return match.group(1).split("@", 1)[-1].lower()
+    # An address in a display name or comment is not the author's mailbox.
+    _, mailbox = parseaddr(header_val, strict=True)
+    local, _, domain = mailbox.rpartition("@")
+    return domain.lower() if local else ""
 
 
 def parse_auth_and_security_headers(
@@ -1056,25 +1178,26 @@ def parse_auth_and_security_headers(
 
     def _first_header(name: str) -> str:
         if raw_headers:
-            top = topmost_header(raw_headers, name)
-            if top:
-                return top
+            return topmost_header(raw_headers, name) or ""
         return str(lower.get(name, "") or "")
 
-    from_domain = _domain_of(_first_header("from"))
+    # A collapsed From can disagree with the displayed sender on duplicate fields.
+    from_fields = (
+        [
+            str(entry.get("value") or "")
+            for entry in raw_headers
+            if isinstance(entry, Mapping) and str(entry.get("name") or "").strip().lower() == "from"
+        ]
+        if raw_headers
+        else [str(value or "") for key, value in headers.items() if key.lower() == "from"]
+    )
+    from_domain = _domain_of(from_fields[0]) if len(from_fields) == 1 else ""
     reply_to_domain = _domain_of(_first_header("reply-to"))
     return_path_domain = _domain_of(_first_header("return-path"))
 
-    passing_dkim_domains = sorted(
-        {
-            item.signing_domain
-            for item in details.dkim_results
-            if item.result == "pass" and item.signing_domain
-        }
-    )
-    dkim_aligned: bool | None = None
-    if passing_dkim_domains and from_domain:
-        dkim_aligned = any(domains_align(sig, from_domain) for sig in passing_dkim_domains)
+    signers = {item.signing_domain for item in details.dkim_results if item.result == "pass"}
+    passing_dkim_domains = sorted(domain for domain in signers if domain)
+    dkim_aligned = dkim_alignment(signers, from_domain) if signers else None
 
     warnings: list[str] = []
     if details.untrusted_verifier_reason:
@@ -1082,6 +1205,8 @@ def parse_auth_and_security_headers(
     for proto in ("spf", "dkim", "dmarc"):
         if verdicts.get(proto) in {"fail", "softfail", "permerror", "temperror"}:
             warnings.append(f"{proto.upper()} check returned '{verdicts[proto]}'")
+    if verdicts.get("dkim") == "pass" and dkim_aligned is None:
+        warnings.append("DKIM passed but alignment with a unique From domain could not be verified")
     if dkim_aligned is False:
         warnings.append(
             f"DKIM passed for third-party domain ({', '.join(passing_dkim_domains)}) "

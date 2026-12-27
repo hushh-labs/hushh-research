@@ -12,7 +12,7 @@ from datetime import date
 
 import pytest
 
-from hushh_mcp.one_adk.agui_turn_timing import _estimate_turn_cost_usd
+from hushh_mcp.one_adk.agui_turn_timing import _MODEL_PRICES, _estimate_turn_cost_usd
 
 # A representative first call after tool scoping (#11298): 12,380 prompt tokens.
 _USAGE = {
@@ -38,6 +38,7 @@ def test_versioned_model_id_matches_its_family_price() -> None:
 @pytest.mark.parametrize(
     ("model_id", "input_per_m", "cached_per_m", "output_per_m"),
     [
+        ("gemini-helium", 1.50, 0.075, 7.50),
         ("gemini-4-carbon", 4.00, 0.20, 20.00),
     ],
 )
@@ -48,10 +49,10 @@ def test_other_admitted_models_use_their_list_price(
     assert _estimate_turn_cost_usd(model_id=model_id, **_USAGE) == round(expected, 6)
 
 
-def test_second_slot_without_a_recorded_price_is_priced_as_the_fleet_default() -> None:
-    """gemini-helium has no list price recorded yet (TODO in agui_turn_timing); until one
-    is read from the Vertex pricing page it must never be priced below the fleet model.
-    The retired 3.8 Flash slot no longer carries its own price row either."""
+def test_helium_has_its_own_price_row_and_the_retired_slot_uses_the_default() -> None:
+    """Helium lists the same prices as Hydrogen, read on 2026-12-26 from the Vertex page."""
+    assert "gemini-helium" in _MODEL_PRICES
+    assert "gemini-3.8-flash" not in _MODEL_PRICES
     hydrogen = _estimate_turn_cost_usd(model_id="gemini-4-hydrogen", on=date(2027, 1, 1), **_USAGE)
     for model_id in ("gemini-helium", "gemini-3.8-flash"):
         assert _estimate_turn_cost_usd(model_id=model_id, on=date(2027, 1, 1), **_USAGE) == hydrogen

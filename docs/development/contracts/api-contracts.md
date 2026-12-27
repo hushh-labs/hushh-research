@@ -462,6 +462,15 @@ schedule's regular due time. It requires at least one minute before the next
 regular run. Clients use `run_now_available` and `run_now_pending` to display
 the action and the delivery state.
 
+`GET /api/one/pod/tasks` advertises `mail_send_later` when any approved email can wait for
+a chosen time. The app prepares the email through `POST /api/one/pod/actions/gmail/proposals`,
+then creates a one-time `agent_email.send_followup.v1` task whose `parameters` are only
+`{proposal, due, review_hash?}` and whose `request_id` is the proposal id. Scheduling uses up that
+approval. The agent checks the mailbox, permission and exact draft again at the chosen time and
+sends once, at most an hour late. An unclear outcome ends as `needs_review` with a last run of
+`outcome_uncertain` and is never sent again. Files are refused, because an agent holds them only
+in memory.
+
 `GET /api/one/pod/tasks` advertises `repeat_modes` when scheduling is available.
 Its task records include an optional `weekdays` selection and up to
 five `recent_runs` per task, newest first, from the sealed schedule journal.
@@ -511,11 +520,30 @@ An explicitly paused series still skips elapsed slots on resume.
 Dev and UAT Private Sandbox environments advertise `recurrence_controls_available`
 when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
 defaults on in Dev and UAT and off in Production until native cross-device sign-off).
+Owners can plan, create and review edits to saved goals in typed Chat in every environment.
+The delivery switch still gates unattended runs and schedule proposals after a connector read.
+After a connector read, Chat may offer to complete a saved step. Only the owner's tap
+completes it. The planning guide is the `planning-in-chat.md` reference of the
+`goals-and-schedules` skill, loaded only when the owner plans a goal.
 Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
 hot digest, Pod Memory digest, Pod-local PKM grounding, and Agent-Custody active Goals
 and Tasks projection ephemerally in memory after verifying `session_only_lockdown` is off.
 When the sandbox holds the owner's `memory.md` copy, that copy replaces the Personal Wiki
 and Pod Memory digests.
+
+The owner app updates this copy through `PUT /api/one/pod/memory/document` with
+`pod.config` on a held Pod session. Omitting `pending_facts` preserves legacy behavior.
+The optional values `1` (allow and collect reviewed additions) and `0` (pause) also
+require `pkm.read` for the same owner. Only a successful opted-in exchange can return
+`pendingFacts`. Fetching additions does not acknowledge them. The Pod retains them
+until a later synced document includes them or the owner deletes them. A stale copy
+can pause capture but cannot replace newer text or enable capture.
+
+After a scheduled task completes without pending approvals, the Pod may review a
+matching, current owner-indexed fact. It can select at most one fact at confidence
+0.72 or higher. The model cannot author a new fact in this step. The Pod checks the
+owner's capture setting, review policy, lockdown and deletion fences before storage.
+Ask before saving pauses this exchange when the preference reaches the Pod.
 
 `GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
 `DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
@@ -859,8 +887,8 @@ public reference. Connection requests continue through the existing authenticate
 
 An admitted owner app session may read `GET /api/one/pod/actions/{gmod_id}/status`
 with `pod.act` authority and the current held incarnation. The response contains
-only the matching proposal ID, `gmail_mailbox` kind and prepared, expired, sent
-or outcome-unknown state. It reads the existing sealed proposal ledger and never
+only the matching proposal ID, `gmail_mailbox` kind and prepared, expired, sent,
+scheduled or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.
@@ -904,8 +932,8 @@ version also fences Move and Cancel.
 
 Insights uses Calendar-only overview and history reads. History pages search a
 90-day window across each selected account, including available deleted events.
-Confirmed cancellations retain the person's one-line reason and minimal meeting
-details in the owner-scoped cancellation history. The private agent reads these
+Confirmed cancellations retain the person's one-line reason, when they gave one,
+and minimal meeting details in the owner-scoped cancellation history. The private agent reads these
 receipts from its sealed action log. The Hub keeps the minimized receipt encrypted
 in the existing sealed Calendar review-receipt store and expires the executable plan.
 Reconnecting the same Google identity preserves access to its receipts. Switching
@@ -951,3 +979,23 @@ sealed Calendar review store on the hub and the owner’s encrypted commit log
 on the private agent. They are scoped to the owner, account, provider subject
 and event. Calendar Insights uses the existing Calendar OAuth permissions and
 storage schemas.
+
+## Reporting and blocking in Messages
+
+Use POST on `/api/one/messages/conversations/{conversation_id}/safety` with
+Firebase authentication or `/api/one/circles/{circle}/chat/safety` with
+the vault owner token. Send `messageId` and `action`. Only `report` takes a
+required `reason` from `spam`, `harassment`, `inappropriate` or `other`.
+The server derives the sender from a visible received message. Circle access
+requires the current membership epoch. The caller cannot supply another account.
+
+A report sends the reason and account, thread and message identifiers to
+the configured support mailbox. No message body, key or attachment is sent.
+`reported: true` means provider acceptance with a receipt. A 504 is uncertain.
+Do not replay it automatically. Verify support routing and human triage before rollout.
+
+`blocked: true` requires a stored directed block. Either direction prevents
+new direct messages and excludes the pair from new shared Circle message
+deliveries, including feed and push. History, membership and separate location
+shares stay intact. Pending connection requests use the request rejection
+and reporting flow instead. A public profile alone gives no DM block authority.

@@ -113,6 +113,7 @@ import { A2uiInstitutionChip, renderA2uiDisplayPrimitive } from "./a2ui-display-
 import {
   A2uiFollowUpsRetiredContext,
   renderA2uiInputPrimitive,
+  type A2uiHostControls,
   type A2uiInputContext,
 } from "./a2ui-input-primitives";
 import {
@@ -244,6 +245,7 @@ function SurfaceNode({
       if (id === "root" && isConnectorStatusSurface(surface)) {
         return (
           <A2uiConnectorSurfaceCard
+            cardId={inputCtx.surfaceId}
             node={node}
             surface={surface}
             pendingIntent={inputCtx.pendingIntent}
@@ -260,25 +262,25 @@ function SurfaceNode({
           accent={resolveMorphySurfaceAccent(node.capabilityAccent)}
           data-a2ui-capability={node.capabilityAccent ?? "neutral"}
           className={cn(
-            "relative min-w-0",
+            "relative min-w-0 max-w-[32rem] !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] !shadow-none",
             resolveSurfaceToneClass(node.surfaceTone),
             resolveCapabilityStripeClass(node.capabilityAccent),
           )}
         >
           {title || subtitle || node.institutionBadge ? (
-            <SurfaceCardHeader className="space-y-1.5 px-5 pt-5 pb-2">
+            <SurfaceCardHeader className="space-y-1 px-4 pt-3.5 pb-2">
               {node.institutionBadge ? (
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <A2uiInstitutionChip badge={node.institutionBadge} />
                 </div>
               ) : null}
               {title ? (
-                <SurfaceCardTitle className="text-[16.5px] font-semibold leading-[1.3] tracking-[-0.02em] text-foreground">
+                <SurfaceCardTitle className="text-one-title font-semibold leading-[1.3] tracking-[-0.02em] text-foreground">
                   {title}
                 </SurfaceCardTitle>
               ) : null}
               {subtitle ? (
-                <SurfaceCardDescription className="text-[13px] leading-[1.45] text-muted-foreground">
+                <SurfaceCardDescription className="text-one-caption leading-[1.45] text-muted-foreground">
                   {subtitle}
                 </SurfaceCardDescription>
               ) : null}
@@ -286,8 +288,8 @@ function SurfaceNode({
           ) : null}
           <SurfaceCardContent
             className={cn(
-              "min-w-0 space-y-4 px-5 pb-5",
-              title || subtitle || node.institutionBadge ? "pt-2" : "pt-5",
+              "min-w-0 space-y-3 px-4 pb-3.5",
+              title || subtitle || node.institutionBadge ? "pt-1.5" : "pt-3.5",
             )}
           >
             {node.children.map(renderChild)}
@@ -301,7 +303,10 @@ function SurfaceNode({
           data-slot="a2ui-section-stack"
           className={cn(
             "flex min-w-0",
-            node.direction === "horizontal" ? "flex-row flex-wrap items-center" : "flex-col",
+            node.direction === "horizontal"
+              ? // A nested column takes the free space, so a short action beside it stays on the trailing edge.
+                "flex-row flex-wrap items-center [&>[data-slot=a2ui-section-stack]]:flex-1 [&>[data-slot=a2ui-section-stack]]:basis-40"
+              : "flex-col",
             node.gap === "tight" ? "gap-1.5" : node.gap === "relaxed" ? "gap-4" : "gap-2.5",
           )}
         >
@@ -328,7 +333,7 @@ function SurfaceNode({
           type="single"
           collapsible
           defaultValue={node.defaultOpen ? node.id : undefined}
-          className="rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-3"
+          className="rounded-[var(--app-card-radius-compact)] border border-foreground/[0.08] bg-foreground/[0.04] px-3 dark:border-white/[0.1] dark:bg-white/[0.05]"
         >
           <AccordionItem value={node.id} className="border-b-0">
             <AccordionTrigger className="py-2.5 text-sm font-medium hover:no-underline">
@@ -676,6 +681,8 @@ export function A2uiSurfaceView({
   onFollowUpPrompt,
   onBridgeReady,
   hostOnly = false,
+  hostControls,
+  onFieldValuesChange,
 }: {
   surfaceId?: string;
   surface: A2uiSurface;
@@ -688,6 +695,10 @@ export function A2uiSurfaceView({
   onBridgeReady?: (bridge: A2uiAgentBridgeInstance) => void;
   /** Keep host-owned review controls out of the agent's action bridge. */
   hostOnly?: boolean;
+  /** Stable host ids for commitment buttons, keyed by intent. */
+  hostControls?: A2uiHostControls;
+  /** Tells the host about each edit, so leaving the surface keeps the choice. */
+  onFieldValuesChange?: (values: A2uiSurfaceFieldValues) => void;
 }) {
   const [fieldValues, setFieldValues] = useState<A2uiSurfaceFieldValues>(() =>
     defaultFieldValuesForSurface(surface),
@@ -725,11 +736,13 @@ export function A2uiSurfaceView({
   const surfaceRef = useRef(surface);
   const onSurfaceActionRef = useRef(onSurfaceAction);
   const onBridgeReadyRef = useRef(onBridgeReady);
+  const onFieldValuesChangeRef = useRef(onFieldValuesChange);
 
   useLayoutEffect(() => {
+    onFieldValuesChangeRef.current = onFieldValuesChange;
     onSurfaceActionRef.current = onSurfaceAction;
     onBridgeReadyRef.current = onBridgeReady;
-  }, [onBridgeReady, onSurfaceAction]);
+  }, [onBridgeReady, onFieldValuesChange, onSurfaceAction]);
 
   useEffect(() => {
     surfaceRef.current = surface;
@@ -754,6 +767,7 @@ export function A2uiSurfaceView({
     const next = { ...fieldValuesRef.current, [fieldName]: value };
     fieldValuesRef.current = next;
     setFieldValues(next);
+    onFieldValuesChangeRef.current?.(next);
     notifyActiveA2uiBridgeChanged();
   }, []);
 
@@ -833,6 +847,7 @@ export function A2uiSurfaceView({
       triggerAction,
       triggerFollowUp: onFollowUpPrompt,
       followUpsRetired,
+      hostControls,
     };
     const rootNode = activeSurface.components.get("root");
     if (!rootNode) return null;
@@ -843,6 +858,7 @@ export function A2uiSurfaceView({
     return (
       <div
         data-a2ui-surface={surfaceId}
+        data-one-type-scale="16-14-12"
         data-capability-accent={rootCapability}
         className="min-w-0 space-y-2"
       >

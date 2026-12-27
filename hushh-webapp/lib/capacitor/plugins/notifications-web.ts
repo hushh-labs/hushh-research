@@ -32,6 +32,26 @@ export class HushhNotificationsWeb extends WebPlugin implements HushhNotificatio
     const { ChatSystemNotifications } = await import("@/lib/notifications/chat-system-notifications");
     await ChatSystemNotifications.clearRead(options);
   }
+  async setBadgeCount(options: { count: number }): Promise<{ ok: boolean }> {
+    try {
+      const nav = typeof navigator !== "undefined"
+        ? (navigator as Navigator & {
+            setAppBadge?: (count?: number) => Promise<void>;
+            clearAppBadge?: () => Promise<void>;
+          })
+        : null;
+      if (nav) {
+        if (options.count <= 0 && typeof nav.clearAppBadge === "function") {
+          await nav.clearAppBadge();
+        } else if (typeof nav.setAppBadge === "function") {
+          await nav.setAppBadge(Math.max(0, Math.floor(options.count)));
+        }
+      }
+    } catch {
+      // App Badging API is optional on web.
+    }
+    return { ok: true };
+  }
   async registerPushToken(options: {
     userId: string;
     token: string;
@@ -40,6 +60,7 @@ export class HushhNotificationsWeb extends WebPlugin implements HushhNotificatio
     previewPublicKey?: string;
     platform: "web" | "ios" | "android";
     idToken: string;
+    timeZone?: string;
   }): Promise<{ success: boolean }> {
     const response = await fetch("/api/notifications/register", {
       method: "POST",
@@ -54,6 +75,7 @@ export class HushhNotificationsWeb extends WebPlugin implements HushhNotificatio
         preview_key_id: options.previewKeyId,
         preview_public_key: options.previewPublicKey,
         platform: options.platform,
+        ...(options.timeZone ? { time_zone: options.timeZone } : {}),
       }),
     });
 

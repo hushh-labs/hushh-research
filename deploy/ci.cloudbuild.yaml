@@ -16,7 +16,9 @@
 #   _BASE_SHA        trusted base commit; the lane runner is taken from here,
 #                    the job definition (ci.yml) from _SHA, as GitHub does
 #   _PR              pull request number, empty for merge-queue SHAs
-#   _FACTS_B64       base64 JSON event facts for cloudbuild_lane_runner.py
+#   _FACTS_B64       base64 JSON event facts for cloudbuild_lane_runner.py, gzipped
+#                    when they do not fit; _FACTS_B64_1.._7 carry the overflow
+#                    (each value is capped at 4,000 characters) and are else empty
 #   _LANE_IMAGE      ubuntu-24.04 image matching GitHub's ubuntu-24.04 runner
 #   _RESULTS_BUCKET  CI log bucket; results land in results/<build id>.json
 #
@@ -29,33 +31,56 @@ steps:
       - "-c"
       - |
         set -euo pipefail
-        git clone --quiet --no-single-branch https://github.com/hushh-labs/hushh-research.git /workspace/repo
+        # The download normally takes about a minute, but a stalled one can hold this step
+        # until the whole build times out. Each try gets 4 minutes and its own empty
+        # folder, so a try can be killed outright and nothing half written reaches the
+        # next one. Three tries fit inside bootstrap_slack_minutes.
+        download() {
+          set -euo pipefail
+          git clone --quiet --no-single-branch https://github.com/hushh-labs/hushh-research.git "$$1"
+          cd "$$1"
+          if [ -n "${_PR}" ]; then
+            git fetch --quiet origin "+refs/pull/${_PR}/merge:refs/remotes/pull/${_PR}/merge" \
+              "+refs/pull/${_PR}/head:refs/remotes/pull/${_PR}/head"
+          fi
+          git cat-file -e "${_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_SHA}"
+          git cat-file -e "${_BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_BASE_SHA}"
+        }
+        export -f download
+        for attempt in 1 2 3; do
+          if timeout -s KILL 240 bash -c 'download "$$1"' download "/workspace/download-$$attempt"; then
+            mv "/workspace/download-$$attempt" /workspace/repo
+            break
+          fi
+          echo "Download attempt $$attempt of 3 did not finish" >&2
+          if [ "$$attempt" = 3 ]; then exit 1; fi
+          sleep 5
+        done
         cd /workspace/repo
-        if [ -n "${_PR}" ]; then
-          git fetch --quiet origin "+refs/pull/${_PR}/merge:refs/remotes/pull/${_PR}/merge" \
-            "+refs/pull/${_PR}/head:refs/remotes/pull/${_PR}/head"
-        fi
-        git cat-file -e "${_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_SHA}"
         git checkout --quiet --detach "${_SHA}"
         test "$$(git rev-parse HEAD)" = "${_SHA}"
-        git cat-file -e "${_BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_BASE_SHA}"
         mkdir -p /workspace/trusted
         git archive "${_BASE_SHA}" scripts/ci/cloudbuild_lane_runner.py scripts/ci/gha_workflow.py \
-          scripts/ci/cloudbuild-lane-bootstrap.sh config/ci-governance.json | tar -x -C /workspace/trusted
+          scripts/ci/cloudbuild_cache.py scripts/ci/cloudbuild-lane-bootstrap.sh config/ci-governance.json | tar -x -C /workspace/trusted
         echo "Checked out ${_SHA} with full history; lane runner from base ${_BASE_SHA}"
 
   - name: "${_LANE_IMAGE}"
     id: "lane"
     entrypoint: "bash"
+    # An env value may hold 65,536 characters after substitution, an arg 10,000.
+    env:
+      - "LANE_FACTS=${_FACTS_B64}${_FACTS_B64_1}${_FACTS_B64_2}${_FACTS_B64_3}${_FACTS_B64_4}${_FACTS_B64_5}${_FACTS_B64_6}${_FACTS_B64_7}"
     args:
       - "-c"
       - |
         set -euo pipefail
         cd /workspace/repo
         bash /workspace/trusted/scripts/ci/cloudbuild-lane-bootstrap.sh
-        python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py services --facts-b64 "${_FACTS_B64}"
+        printf '%s' "$$LANE_FACTS" > /workspace/lane-facts.b64
+        unset LANE_FACTS
+        python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py services --facts-file /workspace/lane-facts.b64
         sudo -u runner -H python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py run \
-          --facts-b64 "${_FACTS_B64}" --result /workspace/lane-result.json
+          --facts-file /workspace/lane-facts.b64 --result /workspace/lane-result.json
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
     id: "verdict"
@@ -81,6 +106,13 @@ substitutions:
   _BASE_SHA: ""
   _PR: ""
   _FACTS_B64: ""
+  _FACTS_B64_1: ""
+  _FACTS_B64_2: ""
+  _FACTS_B64_3: ""
+  _FACTS_B64_4: ""
+  _FACTS_B64_5: ""
+  _FACTS_B64_6: ""
+  _FACTS_B64_7: ""
   _LANE_IMAGE: "mirror.gcr.io/library/ubuntu:24.04"
   _RESULTS_BUCKET: ""
 

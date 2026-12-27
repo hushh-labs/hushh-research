@@ -516,6 +516,70 @@ async def test_changed_format_and_expired_pending_request_allow_a_new_operation(
     assert after_expiry["requestId"] not in {first["requestId"], other_format["requestId"]}
 
 
+async def test_an_expired_request_can_no_longer_be_answered(answer_engine):
+    service = PkmAnswerRequestService(_db(answer_engine))
+    created = await service.create(
+        requester_user_id=REQUESTER,
+        owner_user_id=OWNER,
+        question="Please share the signed agreement.",
+        engagement_mode="owner_deferred",
+        offered_amount_cents=0,
+    )
+    request_id = created["requestId"]
+    assert len(await service.pending_for_owner(owner_user_id=OWNER)) == 1
+
+    def set_expiry(interval: str, status: str) -> None:
+        with answer_engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE pkm_answer_requests SET status=:status,"
+                    " expires_at=clock_timestamp()+CAST(:interval AS INTERVAL)"
+                    " WHERE request_id=:request"
+                ),
+                {"status": status, "interval": interval, "request": request_id},
+            )
+
+    def release():
+        return service.stage_vault_blob_release(
+            owner_user_id=OWNER,
+            request_id=request_id,
+            vault_blob_ref={
+                "fileId": "f1",
+                "fileName": "agreement.pdf",
+                "sha256": "a" * 64,
+                "bytes": 1024,
+                "scopeLabel": "Agreement",
+            },
+            envelope=ENVELOPE,
+        )
+
+    set_expiry("-1 second", "awaiting_owner_engagement")
+    with pytest.raises(AnswerRequestError, match="request_expired"):
+        await service.engage_by_owner(request_id=request_id, owner_user_id=OWNER)
+    with pytest.raises(AnswerRequestError, match="request_expired"):
+        await release()
+    with pytest.raises(AnswerRequestError, match="request_expired"):
+        await service.counter_offer(actor_user_id=OWNER, request_id=request_id, amount_cents=500)
+    assert await service.pending_for_owner(owner_user_id=OWNER) == []
+    assert await service.list_owner_requests_for_chat(owner_user_id=OWNER) == []
+    with answer_engine.begin() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM pkm_answer_deliveries WHERE request_id=:request"),
+                {"request": request_id},
+            ).scalar()
+            == 0
+        )
+
+    # The same request, still in time, is answered as before.
+    set_expiry("1 day", "awaiting_owner_engagement")
+    await service.engage_by_owner(request_id=request_id, owner_user_id=OWNER)
+    assert (await release())["status"] == "answered"
+    # An answer already given is not taken away by the request's own expiry.
+    set_expiry("-1 second", "answered")
+    assert len(await service.list_owner_requests_for_chat(owner_user_id=OWNER)) == 1
+
+
 async def test_messages_dedup_opt_in_preserves_legacy_creation_when_omitted(answer_engine):
     from uuid import uuid4
 

@@ -20,6 +20,11 @@ import {
   openIdentityVerificationSession,
 } from "@/lib/services/identity-verification-service";
 import styles from "./identity-verification-page.module.css";
+import {
+  KycIntroScreen,
+  hasSeenKycIntro,
+  markKycIntroSeen,
+} from "./kyc-intro-screen";
 
 const RETRY_MESSAGES: Record<string, string> = {
   document_expired: "Use a current, unexpired U.S. ID.",
@@ -50,7 +55,7 @@ export function IdentityVerificationPageClient() {
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       fitContent
       nativeTest={{
         routeId: ROUTES.ONE_IDENTITY_VERIFICATION,
@@ -77,6 +82,7 @@ function VerificationPanel({
   const [returnedAt, setReturnedAt] = useState(() =>
     typeof window !== "undefined" && window.location.search === "?stripe_return=1" ? Date.now() : 0,
   );
+  const [introDismissed, setIntroDismissed] = useState(() => hasSeenKycIntro(owner?.userId));
   const attempt = useRef<AbortController | null>(null);
   const pending = status?.status === "processing";
   const awaitingReturn = returnedAt > 0 && status?.status === "requires_input";
@@ -163,7 +169,21 @@ function VerificationPanel({
   const enabled = isOneCapabilityEnabled("identity-verification");
   const verified = status?.status === "verified";
   const loading = enabled && !status && !loadFailed;
+  const showIntro =
+    enabled &&
+    status?.status === "not_started" &&
+    !returnedAt &&
+    !introDismissed;
   const showChecklist = enabled && status && !verified && !pending && !awaitingReturn;
+
+  function dismissIntro() {
+    markKycIntroSeen(owner?.userId);
+    setIntroDismissed(true);
+  }
+
+  if (showIntro) {
+    return <KycIntroScreen onSkip={dismissIntro} onContinue={dismissIntro} />;
+  }
 
   if (showChecklist || loading) {
     const retry = status?.status === "canceled" || Boolean(status?.errorCode);

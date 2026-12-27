@@ -13,7 +13,7 @@ import { useFilesConnection } from "@/lib/files/use-files-connection";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   CORE_AGENT_MARKDOWN_META,
-  coreAgentMarkdownIds,
+  CORE_AGENT_MARKDOWN_IDS,
   peekCoreAgentMarkdownFile,
   subscribeCoreAgentMarkdownFiles,
 } from "@/lib/pkm/agent-core-markdown-files";
@@ -23,8 +23,11 @@ import { useVault } from "@/lib/vault/vault-context";
 
 export function MemoryKnowledgeHub({
   onNavigate,
+  showCoreFiles = true,
 }: {
   onNavigate?: (href: string) => void;
+  /** The Files home lists the core files inside its memory folder instead. */
+  showCoreFiles?: boolean;
 } = {}) {
   const appRouter = useContext(AppRouterContext);
   const navigateTo = (href: string) => {
@@ -107,7 +110,7 @@ export function MemoryKnowledgeHub({
   const classic = memoryFormat === "v1";
   const pageCount = classic ? (wikiOverview?.pages.length ?? 0) : memoryPages.length;
   const pendingCount = classic ? (wikiOverview?.candidateReceipts.length ?? 0) : 0;
-  const savedCoreCount = coreAgentMarkdownIds(memoryFormat).filter((docId) => {
+  const savedCoreCount = CORE_AGENT_MARKDOWN_IDS.filter((docId) => {
     const doc = peekCoreAgentMarkdownFile(userId, docId);
     return Boolean(doc?.persisted && !doc.isDefaultTemplate && doc.markdown.trim());
   }).length;
@@ -136,8 +139,8 @@ export function MemoryKnowledgeHub({
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
-        {coreAgentMarkdownIds(memoryFormat).map((docId) => {
+      {showCoreFiles ? <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
+        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const warm = peekCoreAgentMarkdownFile(userId, docId);
           const testIdSuffix = docId.replace(".md", "");
@@ -157,7 +160,7 @@ export function MemoryKnowledgeHub({
             />
           );
         })}
-      </SettingsGroup>
+      </SettingsGroup> : null}
     </div>
   );
 }

@@ -656,3 +656,38 @@ async def test_chat_staging_promote_and_unpromote_route_auth_and_idempotency(
         )
         assert replay.status_code == 200
         assert replay.json()["alreadyUnpromoted"] is True
+
+
+async def test_revoking_a_device_stops_the_workspace_command_it_started(monkeypatch):
+    import asyncio
+
+    from hushh_mcp.services.pod_subject_work import end_subject_work
+
+    running, ended = asyncio.Event(), asyncio.Event()
+
+    async def execute(**_kwargs):
+        running.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    @asynccontextmanager
+    async def workspace(**_kwargs):
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(pod_files, "workspace_operation", workspace)
+    body = pod_files.WorkspaceExecuteBody(
+        workspace_id="workspace-1", argv=["sleep", "30"], request_id="request-1"
+    )
+    command = asyncio.create_task(
+        pod_files.execute_workspace_command(body, {"subject_id": "tdv_lost"})
+    )
+    try:
+        await asyncio.wait_for(running.wait(), 2)
+        assert end_subject_work("tdv_lost") is True  # It may have finished in the cloud.
+        with pytest.raises(HTTPException) as refused:
+            await asyncio.wait_for(command, 2)
+        assert refused.value.status_code == 403 and ended.is_set()
+    finally:
+        command.cancel()

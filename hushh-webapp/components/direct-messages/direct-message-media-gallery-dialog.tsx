@@ -28,6 +28,9 @@ export type DirectMessageGalleryTab = "media" | "links" | "docs" | "starred";
 type Props = Partial<GalleryAttachmentAccess> & {
   open: boolean;
   initialTab?: DirectMessageGalleryTab;
+  initialViewingMessageId?: string | null;
+  initialPhotoUrl?: string | null;
+  directViewerMode?: boolean;
   onOpenChange: (open: boolean) => void;
   peerLabel: string;
   messages: readonly DirectMessage[];
@@ -47,6 +50,9 @@ const TABS: ReadonlyArray<{ id: DirectMessageGalleryTab; label: string }> = [
 export function DirectMessageMediaGalleryDialog({
   open,
   initialTab = "media",
+  initialViewingMessageId = null,
+  initialPhotoUrl = null,
+  directViewerMode = false,
   onOpenChange,
   peerLabel,
   messages,
@@ -59,15 +65,26 @@ export function DirectMessageMediaGalleryDialog({
 }: Props) {
   const [activeTab, setActiveTab] = useState<DirectMessageGalleryTab>(initialTab);
   const [lastOpen, setLastOpen] = useState(open);
-  const [viewing, setViewing] = useState<string | null>(null);
-  const selected = open ? messages.find(message => message.id === viewing && message.attachment && !message.deletedForEveryoneAt) : undefined;
-  useBackLayer(ROUTES.ONE_MESSAGES, selected ? 3 : 0, () => { setViewing(null); return true; });
+  const [viewing, setViewing] = useState<string | null>(open ? initialViewingMessageId : null);
+  const [directMode, setDirectMode] = useState<boolean>(open ? directViewerMode : false);
+  const selected = messages.find(message => message.id === viewing && message.attachment && !message.deletedForEveryoneAt);
+  useBackLayer(ROUTES.ONE_MESSAGES, open && selected ? 3 : 0, () => {
+    if (directMode) {
+      onOpenChange(false);
+    } else {
+      setViewing(null);
+    }
+    return true;
+  });
   const jumpingRef = useRef(false);
 
   if (open !== lastOpen) {
     setLastOpen(open);
-    if (open) setActiveTab(initialTab);
-    setViewing(null);
+    if (open) {
+      setActiveTab(initialTab);
+      setViewing(initialViewingMessageId);
+      setDirectMode(directViewerMode);
+    }
   }
 
   useEffect(() => {
@@ -129,8 +146,16 @@ export function DirectMessageMediaGalleryDialog({
       <DialogContent
         data-one-type-scale="16-14-12"
         data-messages-type-scale
-        className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
-        onEscapeKeyDown={event => { if (selected) { event.preventDefault(); setViewing(null); } }}
+        className={cn(
+          "flex flex-col gap-4 rounded-[18px] p-5",
+          selected ? "max-h-[90dvh] w-full max-w-3xl sm:max-w-3xl" : "max-h-[82dvh] max-w-lg",
+        )}
+        onEscapeKeyDown={event => {
+          if (selected && !directMode) {
+            event.preventDefault();
+            setViewing(null);
+          }
+        }}
         onCloseAutoFocus={(event) => {
           if (jumpingRef.current) {
             event.preventDefault();
@@ -139,10 +164,10 @@ export function DirectMessageMediaGalleryDialog({
         }}
       >
         <DialogHeader className="gap-1 text-left">
-          <DialogTitle className="text-[17px] font-semibold tracking-tight">
+          <DialogTitle className="text-[length:var(--one-type-title-size,16px)] font-semibold tracking-tight">
             {peerLabel}
           </DialogTitle>
-          <DialogDescription className="text-[13px] text-muted-foreground">
+          <DialogDescription className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">
             Media, links, documents, and starred messages from loaded history.
           </DialogDescription>
         </DialogHeader>
@@ -150,19 +175,21 @@ export function DirectMessageMediaGalleryDialog({
         {selected && loadAttachment && isCurrentVisit ? <DirectMessageMediaViewer
           key={`${selected.conversationId}:${selected.id}`} message={selected} peerLabel={peerLabel}
           loadAttachment={loadAttachment} isCurrentVisit={isCurrentVisit}
-          onBack={() => setViewing(null)} onJump={() => jump(selected.id)}
+          initialPhotoUrl={selected.id === initialViewingMessageId ? initialPhotoUrl : null}
+          imageAlt={directMode && selected.id === initialViewingMessageId ? "Shared photo" : undefined}
+          onBack={() => { setDirectMode(false); setViewing(null); }} onJump={() => jump(selected.id)}
           onForward={onForward ? () => { jumpingRef.current = true; onOpenChange(false); onForward(selected); } : undefined}
         /> : <>
-        {/* Canonical Connect segmented tab strip: 36px rounded-[10px] track + rounded-[8px] elevated active pill */}
+        {/* Canonical Connect segmented tab strip: 36px rounded-[10px] track + rounded-[7px] elevated active pill */}
         <div
           role="tablist"
           aria-label="Shared items"
           onKeyDown={handleTabKeyDown}
-          className="relative grid h-9 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
+          className="relative grid h-9 shrink-0 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
         >
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/4)] rounded-[8px] bg-background shadow-sm transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/4)] rounded-[7px] bg-background shadow-sm transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
             style={{ transform: `translate3d(${activeIndex * 100}%, 0, 0)` }}
           />
           {TABS.map((tab) => {
@@ -173,10 +200,11 @@ export function DirectMessageMediaGalleryDialog({
                 key={tab.id}
                 type="button"
                 role="tab"
+                tabIndex={selected ? 0 : -1}
                 aria-selected={selected}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative z-10 flex items-center justify-center gap-1 rounded-[8px] px-2 text-[13px] font-medium transition-colors duration-150",
+                  "relative z-10 flex items-center justify-center gap-1 rounded-[7px] px-2 text-[length:var(--one-type-caption-size,12px)] font-medium transition-colors duration-150",
                   selected
                     ? "text-[color:var(--app-accent)]"
                     : "text-muted-foreground hover:text-foreground",
@@ -184,7 +212,7 @@ export function DirectMessageMediaGalleryDialog({
               >
                 <span>{tab.label}</span>
                 {count > 0 ? (
-                  <span className="text-[11px] tabular-nums opacity-75">{count}</span>
+                  <span className="text-[length:var(--one-type-caption-size,12px)] tabular-nums opacity-75">{count}</span>
                 ) : null}
               </button>
             );
@@ -408,8 +436,8 @@ function EmptyGalleryState({
       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]">
         {icon}
       </span>
-      <p className="text-[14px] font-medium text-foreground">{title}</p>
-      <p className="max-w-xs text-[13px] text-muted-foreground">{description}</p>
+      <p className="text-[length:var(--one-type-label-size,14px)] font-medium text-foreground">{title}</p>
+      <p className="max-w-xs text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">{description}</p>
     </div>
   );
 }

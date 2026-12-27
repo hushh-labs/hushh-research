@@ -49,6 +49,59 @@ def unread_message_count(user: str, *, db=None) -> int:
     return int(counts["badge_count"])
 
 
+_FEED_UNREAD_SQL = """
+SELECT count(*)::bigint AS badge_count
+  FROM feed_events
+ WHERE user_id = :user AND read_at IS NULL
+"""
+
+
+def alert_badge_count(user: str, *, db=None, conn=None) -> int:
+    """Best-effort iOS app badge count for visible non-chat alerts.
+
+    Computes max(1, unread_feed_count, unread_chat_count) so a new alert always
+    surfaces a badge on the app icon without clobbering a higher real unread
+    count down to 1. Savepoint-safe and resilient to partial test schemas.
+    """
+    uid = str(user or "").strip()
+    if not uid:
+        return 1
+    feed_unread = 0
+    chat_unread = 0
+    if conn is not None:
+        from sqlalchemy import text as sa_text
+
+        try:
+            with conn.begin_nested():
+                val = conn.execute(sa_text(_FEED_UNREAD_SQL), {"user": uid}).scalar()
+                if val is not None:
+                    feed_unread = max(0, int(val))
+        except Exception:
+            feed_unread = 0
+        try:
+            with conn.begin_nested():
+                row = conn.execute(sa_text(_UNREAD), {"user": uid, "thread": ""}).mappings().first()
+                if row and row.get("badge_count") is not None:
+                    chat_unread = max(0, int(row["badge_count"]))
+        except Exception:
+            chat_unread = 0
+    else:
+        target_db = db or get_db()
+        try:
+            rows = target_db.execute_raw(_FEED_UNREAD_SQL, {"user": uid}).data or []
+            if rows and isinstance(rows[0], dict) and "badge_count" in rows[0]:
+                feed_unread = max(0, int(rows[0]["badge_count"] or 0))
+        except Exception:
+            feed_unread = 0
+        try:
+            counts = _read_unread_counts(uid, db=target_db)
+            if counts and isinstance(counts, dict) and "badge_count" in counts:
+                chat_unread = max(0, int(counts["badge_count"] or 0))
+        except Exception:
+            chat_unread = 0
+    return max(1, min(9999, max(feed_unread, chat_unread)))
+
+
 def chat_notification_counts(user: str, thread: str = "", *, db=None) -> dict[str, str]:
     owner = {"chat_owner": sha256(user.encode()).hexdigest()}
     try:

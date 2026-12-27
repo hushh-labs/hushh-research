@@ -173,7 +173,10 @@ export interface SavedVaultStatementCandidate {
 
 export interface LocalVaultStatementInspection {
   status: "ready_in_vault" | "not_in_vault" | "vault_locked";
+  /** Saved files whose name, folder or institution matches the request. */
   candidates: SavedVaultStatementCandidate[];
+  /** Every readable saved file, only for finding one the owner already chose. */
+  savedFiles?: SavedVaultStatementCandidate[];
   foldersScanned?: number;
   wikiPagesScanned?: number;
   suggestBrowser?: boolean;
@@ -561,6 +564,57 @@ function scoreCandidateRelevance(haystack: string, query?: string | null, steeri
   return score;
 }
 
+/** Words that describe a container or a request, never what the request is about. */
+const NON_TOPIC_WORDS = new Set([
+  "the", "and", "for", "you", "your", "yours", "with", "from", "can", "could", "would", "will",
+  "please", "share", "send", "give", "show", "need", "want", "get", "latest", "recent", "new",
+  "that", "this", "these", "those", "have", "has", "about", "our", "his", "her", "their", "what",
+  "when", "where", "which", "who", "how", "are", "was", "any", "all", "one", "record", "records",
+  "file", "document", "doc", "pdf", "copy", "attachment", "camera", "photo", "image", "img", "dsc",
+  "picture", "pic", "screenshot", "scan", "check", "look", "find", "folder", "private",
+]);
+
+function topicWords(value: string): Set<string> {
+  const spaced = value.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase();
+  // Form names such as W-2 or 401k stay whole as well as splitting into parts.
+  const forms = spaced.replace(/(\p{L})-(?=\p{N})/gu, "$1").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const parts = spaced.match(/\p{L}+|\p{N}+/gu) ?? [];
+  const words = parts
+    .map((word) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word))
+    // Short words carry meaning in scripts such as Chinese, so only Latin ones are dropped.
+    .filter((word) => word.length >= 3 || /[^\u0000-\u024f]/u.test(word))
+    // A shared year says when a file was made, not what it is about.
+    .filter((word) => !NON_TOPIC_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word));
+  return new Set([...words, ...forms.filter((word) => /^(?=.*\p{L})(?=.*\p{N}).{2,5}$/u.test(word))]);
+}
+
+/**
+ * Whether a saved file shares a real subject word with the request. A camera
+ * snapshot or an unrelated document is never offered as the answer; One still
+ * searches names and contents when the owner taps Check with One.
+ */
+function candidateMatchesRequest(
+  candidate: SavedVaultStatementCandidate,
+  request: { institution?: string | null; question?: string | null; steeringPrompt?: string | null },
+): boolean {
+  // Without a question there is nothing to compare, so the caller gets every file.
+  if (!request.question?.trim() && !request.steeringPrompt?.trim()) return true;
+  const wanted = topicWords(
+    `${request.question ?? ""} ${request.steeringPrompt ?? ""} ${
+      isNamedFinancialInstitution(request.institution) ? request.institution : ""
+    }`,
+  );
+  // A Private Files entry carries the request's institution, not its own.
+  const ownInstitution = candidate.origin === "pkm_vault"
+    ? `${candidate.institution} ${candidate.scopeLabel}`
+    : "";
+  const has = topicWords(`${candidate.fileName} ${candidate.folderPath ?? ""} ${ownInstitution}`);
+  for (const word of wanted) {
+    if (has.has(word)) return true;
+  }
+  return false;
+}
+
 const MAX_RECURSIVE_PRIVATE_FOLDERS = 40;
 const MAX_RECURSIVE_PRIVATE_FILES = 250;
 
@@ -944,9 +998,13 @@ export async function inspectLocalVaultStatements(params: {
     candidates.push(...privateCandidates, ...filteredLegacy);
   }
 
+  const matching = candidates.filter((candidate) =>
+    candidateMatchesRequest(candidate, { institution, question, steeringPrompt }),
+  );
   return {
-    status: candidates.length > 0 ? "ready_in_vault" : "not_in_vault",
-    candidates,
+    status: matching.length > 0 ? "ready_in_vault" : "not_in_vault",
+    candidates: matching,
+    savedFiles: candidates,
     foldersScanned,
     wikiPagesScanned,
     suggestBrowser,

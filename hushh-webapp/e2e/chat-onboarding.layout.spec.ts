@@ -7,7 +7,7 @@ import {
 } from "./fixtures/product-font";
 
 /**
- * One's onboarding chips, connect action and daily tip in a real browser with
+ * One's onboarding first chat greeting and naming in a real browser with
  * the real modules and the app stylesheet. JSDOM has no layout, so it cannot
  * see a chip rail that scrolls the page sideways on a phone, a tap target that
  * shrank under 44px, or an action that slid out of the reading column.
@@ -28,7 +28,7 @@ async function mount(page: Page, theme: "light" | "dark", journey: boolean | "or
   await page.route("http://localhost/chat-onboarding*", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><html class="${theme}"><head><title>Chat onboarding layout contract</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>${css}</style></head><body><div id="root"></div></body></html>`,
+      body: `<!doctype html><html class="${theme}"><head><link rel="icon" href="data:,"><title>Chat onboarding layout contract</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>${css}</style></head><body class="bg-background"><div id="root"></div></body></html>`,
     }),
   );
   await page.goto(`http://localhost/chat-onboarding${journey === "ordinary" ? "?ordinary-name" : journey ? "?name-journey" : ""}`);
@@ -50,7 +50,7 @@ test("access explanations fit a narrow phone without requesting device permissio
   await mountBrowserFixtureModule(page, script);
   await expect(page.getByRole("heading", { name: "What One knows" })).toBeVisible();
   await expect(page.getByText(/No apps connected/)).toBeVisible();
-  const sharing = page.getByRole("link", { name: "Review sharing permissions" });
+  const sharing = page.getByRole("link", { name: "Open Access", exact: true });
   await expect(sharing).toHaveAttribute("href", "/one/consent");
   expect((await sharing.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -103,7 +103,7 @@ test("a personal name saves encrypted memory and leaves the private agent named 
   expect(errors).toEqual([]);
 });
 
-test("names stack on a phone, and a typed name can be saved, renamed and reset", async ({ page }) => {
+test("a custom name can be saved, renamed and reset", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   let encrypted: unknown = null;
@@ -130,20 +130,14 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   });
 
   const errors = await mount(page, "light", true);
-  const options = page.getByRole("group", { name: "Reply options" }).getByRole("button");
-  await expect(options).toHaveText(["Jack", "Max", "One", "Choose another name", "Skip this question"]);
-  const boxes = await options.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.getBoundingClientRect().toJSON()));
-  expect(boxes[1]!.y).toBeGreaterThanOrEqual(boxes[0]!.bottom);
-  expect(boxes[2]!.y).toBeGreaterThanOrEqual(boxes[1]!.bottom);
-
-  await page.getByRole("button", { name: "Choose another name" }).click();
+  await page.getByRole("button", { name: "Custom" }).click();
   await page.getByRole("textbox", { name: "Name for your private agent" }).fill("Atlas");
   await page.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
-  await expect(page.getByText("You can call me Atlas. What should I help with first?")).toBeVisible();
+  await expect(page.getByText("Custom")).toHaveCount(0);
   expect(chatRequests).toEqual([]);
 
   await page.reload();
@@ -151,104 +145,137 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Rename your private agent" });
-  await dialog.getByRole("textbox", { name: "Name for your private agent" }).fill("Max");
+  await dialog.getByRole("textbox", { name: "Name for your private agent" }).fill("Sam");
   await dialog.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByLabel("Chat profile name")).toHaveText("Max");
+  await expect(page.getByLabel("Chat profile name")).toHaveText("Sam");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await dialog.getByRole("button", { name: "Reset to One" }).click();
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   expect(writes).toHaveLength(4);
   for (const write of writes) {
-    expect(write).not.toMatch(/Atlas|Max/);
+    expect(Object.keys(JSON.parse(write))).toEqual(["encrypted"]);
+    expect(write).not.toMatch(/"(Atlas|Sam|display_name)"/);
     expect(JSON.parse(write).encrypted.algorithm).toBe("aes-256-gcm");
   }
   expect(errors).toEqual([]);
 });
 
-async function assertContract(page: Page, viewportWidth: number) {
-  // No sideways page scroll: the chip rail wraps inside the column.
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBeLessThanOrEqual(0);
+async function assertInsetFollowUpCard(
+  page: Page,
+  viewportWidth: number,
+  bubble: { x: number },
+) {
+  // Follow-ups render inside the Muse "Suggested actions" inset card aligned to
+  // the assistant column, with fixed 10px padding, 1px dashed borders, and
+  // concentric 8px inner button radius (R_inner = max(6px, 18px - 10px)).
+  const card = page.getByTestId("agent-follow-up-suggestions");
+  await expect(card.getByText("Suggested actions", { exact: true })).toBeVisible();
+  const cardGeometry = await card.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return {
+      x: box.x,
+      right: box.right,
+      paddingLeft: style.paddingLeft,
+      outerRadius: style.borderBottomRightRadius,
+    };
+  });
+  expect(Math.abs(cardGeometry.x - bubble.x)).toBeLessThanOrEqual(6);
+  expect(cardGeometry.right).toBeLessThanOrEqual(viewportWidth);
+  expect(cardGeometry.paddingLeft).toBe("10px");
+  expect(cardGeometry.outerRadius).toBe("18px");
 
-
-  await expect(page.getByTestId("chat-onboarding-chips")).toBeVisible();
-
-  const chips = page.getByTestId("chat-onboarding-chips").getByRole("button");
-  await expect(chips).toHaveCount(10);
-  await expect(chips).toHaveText([
-    "Location", "Mail", "Calendar", "Finance", "Advisor", "Wallet", "Consent", "Memory", "Messages", "Skip this question",
-  ]);
-  const boxes = await chips.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
-  expect(boxes[9].y).toBeGreaterThanOrEqual(Math.max(...boxes.slice(0, 9).map((box) => box.bottom)));
-  if (viewportWidth < 640) {
-    for (let row = 0; row < 3; row += 1) {
-      const group = boxes.slice(row * 3, row * 3 + 3);
-      expect(new Set(group.map((box) => box.y)).size).toBe(1);
-      expect(group[0].right).toBeLessThanOrEqual(group[1].x);
-      expect(group[1].right).toBeLessThanOrEqual(group[2].x);
-      if (row > 0) expect(group[0].y).toBeGreaterThanOrEqual(boxes[(row - 1) * 3].bottom);
-    }
+  const prompts = card.getByRole("button");
+  await expect(prompts).toHaveCount(2);
+  const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
+    const box = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return {
+      x: box.x,
+      right: box.right,
+      height: box.height,
+      minHeight: parseFloat(style.minHeight),
+      textAlign: style.textAlign,
+      borderWidth: style.borderTopWidth,
+      borderStyle: style.borderTopStyle,
+      radius: style.borderTopLeftRadius,
+      fill: style.backgroundColor,
+    };
+  }));
+  for (const geometry of geometries) {
+    expect(Math.abs(geometry.x - cardGeometry.x - 10)).toBeLessThanOrEqual(1);
+    expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
+    expect(geometry.minHeight).toBeGreaterThanOrEqual(44);
+    expect(geometry.height).toBeGreaterThanOrEqual(43.99);
+    expect(geometry.textAlign).toBe("left");
+    expect(geometry.borderWidth).toBe("1px");
+    expect(geometry.borderStyle).toBe("dashed");
+    expect(geometry.radius).toBe("8px");
+    expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
   }
-  for (const box of await chips.evaluateAll((nodes) =>
-    nodes.map((node) => node.getBoundingClientRect().toJSON() as DOMRect),
-  )) {
-    expect(box.height).toBeGreaterThanOrEqual(44);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth);
+  if (viewportWidth < 600) {
+    expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
   }
+  await prompts.first().focus();
+  await expect(prompts.first()).toBeFocused();
+  expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
+}
 
-  // Chips and the connect action start at the assistant column's left edge.
-  const bubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
-  const firstChip = (await chips.first().boundingBox())!;
-  expect(Math.abs(firstChip.x - bubble.x)).toBeLessThanOrEqual(6);
-
-  // Starters occupy three equal desktop tracks and one phone track. Follow-ups
-  // remain quiet text rows. Both are borderless, left-aligned and focusable.
-  for (const testId of ["agent-prompt-suggestions", "agent-follow-up-suggestions"]) {
-    const prompts = page.getByTestId(testId).getByRole("button");
-    const isStarter = testId === "agent-prompt-suggestions";
-    await expect(prompts).toHaveCount(isStarter ? 3 : 2);
+async function assertSuggestionGroups(
+  page: Page,
+  viewportWidth: number,
+  bubble: { x: number },
+) {
+  // Starters occupy three equal desktop tracks and one phone track, borderless,
+  // left-aligned and focusable.
+  {
+    const prompts = page.getByTestId("agent-prompt-suggestions").getByRole("button");
+    await expect(prompts).toHaveCount(3);
     const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
       const box = node.getBoundingClientRect();
       const style = getComputedStyle(node);
       return { x: box.x, y: box.y, width: box.width, right: box.right, height: box.height,
-        textAlign: style.textAlign, border: style.borderTopWidth, fill: style.backgroundColor };
+        minHeight: parseFloat(style.minHeight), textAlign: style.textAlign, border: style.borderTopWidth, fill: style.backgroundColor };
     }));
     for (const geometry of geometries) {
-      if (!isStarter || viewportWidth < 640) expect(Math.abs(geometry.x - bubble.x)).toBeLessThanOrEqual(6);
+      if (viewportWidth < 640) expect(Math.abs(geometry.x - bubble.x)).toBeLessThanOrEqual(6);
       expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
-      expect(geometry.height).toBeGreaterThanOrEqual(44);
+      expect(geometry.minHeight).toBeGreaterThanOrEqual(44);
+      expect(geometry.height).toBeGreaterThanOrEqual(43.99);
       expect(geometry.textAlign).toBe("left");
       expect(geometry.border).toBe("0px");
       expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
+      expect(Math.abs(geometry.width - geometries[0].width)).toBeLessThanOrEqual(1);
+      if (viewportWidth >= 640) expect(Math.abs(geometry.height - geometries[0].height)).toBeLessThanOrEqual(1);
     }
-    if (isStarter) {
-      for (const geometry of geometries) {
-        expect(Math.abs(geometry.width - geometries[0].width)).toBeLessThanOrEqual(1);
-        if (viewportWidth >= 640) expect(Math.abs(geometry.height - geometries[0].height)).toBeLessThanOrEqual(1);
-      }
-      expect(Math.abs(geometries[0].x - bubble.x)).toBeLessThanOrEqual(6);
-      if (viewportWidth < 640) {
-        for (let index = 1; index < geometries.length; index++)
-          expect(geometries[index].y - geometries[index - 1].y - geometries[index - 1].height).toBeCloseTo(0, 1);
-      }
-      if (viewportWidth >= 640) {
-        expect(geometries.every((geometry) => geometry.y === geometries[0].y)).toBe(true);
-        const firstGap = geometries[1].x - geometries[0].right;
-        expect(Math.abs(firstGap - (geometries[2].x - geometries[1].right))).toBeLessThanOrEqual(1);
-        // Compact starters use the production grid's sm:gap-3 (12px).
-        expect(firstGap).toBe(12);
-      }
-    } else if (viewportWidth < 600) {
-      expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
+    expect(Math.abs(geometries[0].x - bubble.x)).toBeLessThanOrEqual(6);
+    if (viewportWidth < 640) {
+      for (let index = 1; index < geometries.length; index++)
+        expect(geometries[index].y - geometries[index - 1].y - geometries[index - 1].height).toBeCloseTo(0, 1);
+    }
+    if (viewportWidth >= 640) {
+      expect(geometries.every((geometry) => geometry.y === geometries[0].y)).toBe(true);
+      const firstGap = geometries[1].x - geometries[0].right;
+      expect(Math.abs(firstGap - (geometries[2].x - geometries[1].right))).toBeLessThanOrEqual(1);
+      // Compact starters use the production grid's sm:gap-3 (12px).
+      expect(firstGap).toBe(12);
     }
     await prompts.first().focus();
     await expect(prompts.first()).toBeFocused();
     expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
   }
 
+  await assertInsetFollowUpCard(page, viewportWidth, bubble);
+}
+
+async function assertContract(page: Page, viewportWidth: number) {
+  // The starter rail must stay inside the reading column.
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  const bubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
+  await assertSuggestionGroups(page, viewportWidth, bubble);
   // The tip's dismiss control keeps a full tap target.
   const dismiss = (await page.getByRole("button", { name: "Dismiss tip" }).boundingBox())!;
   expect(dismiss.width).toBeGreaterThanOrEqual(44);
@@ -262,7 +289,7 @@ async function assertContract(page: Page, viewportWidth: number) {
     tip.locator('[data-profile-role="group-label"]').evaluate((node) => getComputedStyle(node).fontSize),
     tip.locator('[data-profile-role="description"]').evaluate((node) => getComputedStyle(node).fontSize),
   ]);
-  expect([labelStyle, bodyStyle]).toEqual(["10px", "12px"]);
+  expect([labelStyle, bodyStyle]).toEqual([viewportWidth >= 640 ? "11px" : "10px", "12px"]);
 }
 
 type Rgba = [number, number, number, number];
@@ -327,22 +354,22 @@ async function ownBubbleSelection(page: Page) {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  test(`starters and follow-up inset card keep column alignment and concentric geometry (${theme})`, async ({ page }) => {
+    for (const width of [320, 390, 640, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const errors = await mount(page, theme);
+      const bubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
+      await assertSuggestionGroups(page, width, bubble);
+      // Verify concentric geometry remains intact at larger root font sizes (20px).
+      await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
+      const scaledBubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
+      await assertInsetFollowUpCard(page, width, scaledBubble);
+      expect(errors).toEqual([]);
+    }
+  });
+
   test.describe(`phone (${theme})`, () => {
     test.use({ viewport: { width: 390, height: 844 } });
-
-    test("three rows of choices fit a narrow phone with Skip below", async ({ page }) => {
-      await page.setViewportSize({ width: 320, height: 568 });
-      const errors = await mount(page, theme);
-      await assertContract(page, 320);
-      expect(errors).toEqual([]);
-    });
-
-    test("chips wrap inside the column with full tap targets", async ({ page }) => {
-      const errors = await mount(page, theme);
-      await assertContract(page, 390);
-      await page.screenshot({ path: test.info().outputPath(`phone-${theme}.png`), fullPage: true });
-      expect(errors).toEqual([]);
-    });
 
     test("selected text on the person's own bubble stays readable", async ({ page }) => {
       const errors = await mount(page, theme);
@@ -373,21 +400,53 @@ for (const theme of ["light", "dark"] as const) {
 
     test.use({ viewport: { width: 1440, height: 900 } });
 
-    test("chips sit under One's reply, and the keyboard walks them", async ({ page }) => {
+    test("starters and follow-ups stay within the reading column", async ({ page }) => {
       const errors = await mount(page, theme);
       await assertContract(page, 1440);
-
-      const chips = page.getByTestId("chat-onboarding-chips").getByRole("button");
-      await chips.first().focus();
-      await page.keyboard.press("ArrowRight");
-      await expect(chips.nth(1)).toBeFocused();
-      await page.keyboard.press("End");
-      await expect(page.getByRole("button", { name: "Skip this question" })).toBeFocused();
-
-      await page.getByRole("button", { name: "Dismiss tip" }).click();
-      await expect(page.getByTestId("chat-onboarding-daily-tip")).toHaveCount(0);
-      await page.screenshot({ path: test.info().outputPath(`desktop-${theme}.png`), fullPage: true });
       expect(errors).toEqual([]);
     });
   });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [390, 1280]) {
+    test(`first chat at ${width} in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      const calls: string[] = [];
+      const consoleErrors: string[] = [];
+      page.on("console", message => {
+        if (message.type() === "error") consoleErrors.push(message.location().url + " " + message.text());
+      });
+      page.on("request", request => {
+        if (["xhr", "fetch"].includes(request.resourceType())) calls.push(request.method() + " " + new URL(request.url()).pathname);
+      });
+      let encrypted: unknown = null;
+      // Successful PKM writes enqueue the existing consent refresh after save.
+      await page.route("**/api/consent/export-refresh/jobs?*", route => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/__fixture/identity", route => {
+        if (route.request().method() === "PUT") encrypted = route.request().postDataJSON().encrypted;
+        return route.fulfill({ json: { encrypted, revision: encrypted ? 2 : 1 } });
+      });
+      const errors = await mount(page, theme, true);
+      const region = page.getByRole("region", { name: "Name your private agent" });
+      await expect(region.getByText("Hi, I'm One. What would you like to call me?")).toBeVisible();
+      await expect(region.getByRole("button")).toHaveText(["One", "Jack", "Sam", "Custom"]);
+      for (const button of await region.getByRole("button").all()) {
+        const box = await button.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(calls).toEqual(["GET /__fixture/identity"]);
+      const proof = process.env.ONBOARDING_PROOF_DIR;
+      if (proof) await page.screenshot({ path: `${proof}/chat-${width}-${theme}.png` });
+      await region.getByText("Sam").click();
+      await expect(page.getByLabel("Chat profile name")).toHaveText("Sam");
+      await page.reload();
+      await mountBrowserFixtureModule(page, script);
+      await expect(page.getByLabel("Chat profile name")).toHaveText("Sam");
+      await expect(region).toHaveCount(0);
+      expect([...errors, ...consoleErrors]).toEqual([]);
+    });
+  }
 }

@@ -1,0 +1,61 @@
+"""Read-only judgment on the admitted model. No Calendar access or action tools."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from hushh_mcp.hushh_adk.manifest import ManifestLoader
+from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+
+
+class Suggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ordinal: int
+    decision: Literal["accepted", "declined", "tentative"]
+    reason: str = Field(min_length=1, max_length=110)
+    scope: Literal["series", "instance"]
+
+
+class Advice(BaseModel):
+    suggestions: list[Suggestion]
+
+
+async def recommend(context, facts):
+    if not facts or len(facts) > 50 or not getattr(context, "_invocation_context", None):
+        return {}
+    try:
+        model = await context._invocation_context.agent.canonical_model_async(context)
+        manifest = ManifestLoader.load(str(Path(__file__).with_name("agent.yaml")))
+        gene = next(g for g in manifest.subagents if g.id == "agent_calendar_invitation_advice")
+        content = getattr(context, "user_content", None)
+        request = " ".join(p.text for p in getattr(content, "parts", []) or [] if p.text)
+        output = await run_single_turn(
+            build_single_turn_agent(gene, output_schema=Advice, model=model),
+            prompt_parts=json.dumps(
+                {"owner_request": request[:1500], "untrusted_calendar": facts}, ensure_ascii=False
+            ),
+            user_id=context.state["hussh:user_id"],
+            consent_token=resolve_request_secret(context.state.get("hussh:consent_token")),
+            timeout_seconds=7,
+        )
+        items = Advice.model_validate(output).suggestions
+        if sorted(i.ordinal for i in items) != list(range(1, len(facts) + 1)):
+            return {}
+        if any(
+            "@" in i.reason
+            or "\n" in i.reason
+            or not i.reason.strip()
+            or (i.scope == "series" and not facts[i.ordinal - 1].get("series_available"))
+            for i in items
+        ):
+            return {}
+        return {i.ordinal: i.model_dump(exclude={"ordinal"}) for i in items}
+    except Exception as exc:
+        logging.getLogger(__name__).warning("calendar.advice unavailable=%s", type(exc).__name__)
+        return {}

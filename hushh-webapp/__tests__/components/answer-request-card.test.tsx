@@ -754,3 +754,111 @@ it("does not roll a failed old cancellation into a different request", async () 
   expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Answered");
   expect(screen.queryByText("Old cancellation failed")).not.toBeInTheDocument();
 });
+
+const APPROVED = { role: "owner", requestStatus: "approved", question: "Fixture question" };
+const NOTHING_TO_CLAIM = { delivered: 0, empty: 0, skipped: 0, retry: 0 };
+
+it("recognizes an already prepared answer on reopening", async () => {
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true });
+  render(<AnswerRequestCard requestId={REQUEST} initialPresentation={APPROVED as never} />);
+  expect(screen.queryByRole("button", { name: "Prepare answer" })).toBeNull();
+  await screen.findByText("Fixture question");
+  expect(screen.getByText(/Answer prepared/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Prepare answer|Retry preparation/ })).toBeNull();
+  expect(m.sweep).not.toHaveBeenCalled();
+  expect(m.payment).not.toHaveBeenCalled();
+});
+
+it("keeps the sealed file view for a prepared file", async () => {
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true, answerSourceKind: "vault_blob" });
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  expect(await screen.findByText(/Reply sealed and staged/)).toBeVisible();
+  expect(screen.queryByText(/Answer prepared/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Prepare answer" })).toBeNull();
+});
+
+it("keeps Write answer once payment is waiting on the owner", async () => {
+  m.state.mockResolvedValue({ ...APPROVED, requestStatus: "answering", answerPrepared: true });
+  m.sweep.mockResolvedValue({ ...NOTHING_TO_CLAIM, delivered: 1 });
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Write answer" }));
+  await waitFor(() => expect(m.sweep).toHaveBeenCalledTimes(1));
+});
+
+it("accepts an answer prepared elsewhere while this card was open", async () => {
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: false });
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  const prepare = await screen.findByRole("button", { name: "Prepare answer" });
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true });
+  fireEvent.click(prepare);
+  expect(await screen.findByText(/Answer prepared/)).toBeVisible();
+  expect(m.sweep).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("accepts an answer staged by another device during the attempt", async () => {
+  vi.useFakeTimers();
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: false });
+  m.sweep.mockImplementation(async () => {
+    m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true });
+    return NOTHING_TO_CLAIM;
+  });
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  fireEvent.click(screen.getByRole("button", { name: "Prepare answer" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(screen.getByText(/Answer prepared/)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each([undefined, false])("does not infer preparation from an empty queue when the server says %s", async answerPrepared => {
+  vi.useFakeTimers();
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared });
+  m.sweep.mockResolvedValue(NOTHING_TO_CLAIM);
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  fireEvent.click(screen.getByRole("button", { name: "Prepare answer" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+  expect(screen.getByRole("alert")).toHaveTextContent("Preparation could not finish");
+  expect(screen.queryByText(/Answer prepared/)).toBeNull();
+  // The failure clears only when the server later confirms the answer.
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/Answer prepared/)).toBeVisible();
+});
+
+it("offers preparation again when a prepared answer stops being valid", async () => {
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true });
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  await screen.findByText(/Answer prepared/);
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: false });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByRole("button", { name: "Prepare answer" })).toBeVisible();
+  expect(screen.queryByText(/Answer prepared/)).toBeNull();
+});
+
+it("keeps a real refresh failure visible beside the prepared status", async () => {
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: true });
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  await screen.findByText(/Answer prepared/);
+  m.state.mockRejectedValue(new Error("Request unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Request unavailable");
+  expect(screen.getByText(/Answer prepared/)).toBeVisible();
+  expect(m.sweep).not.toHaveBeenCalled();
+});
+
+it.each(["owner", "request"])("drops a prepared status that arrives after the %s changes", async change => {
+  m.state.mockResolvedValue({ ...APPROVED, answerPrepared: false });
+  const view = render(<AnswerRequestCard requestId={REQUEST} />);
+  await screen.findByRole("button", { name: "Prepare answer" });
+  const late = deferred<unknown>();
+  m.state.mockReturnValueOnce(late.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Prepare answer" }));
+  await waitFor(() => expect(m.state).toHaveBeenCalledTimes(2));
+  if (change === "owner") { m.uid = "owner-b"; m.epoch++; m.authGeneration++; }
+  view.rerender(<AnswerRequestCard requestId={change === "request" ? OTHER_REQUEST : REQUEST} />);
+  await act(async () => late.resolve({ ...APPROVED, answerPrepared: true }));
+  expect(screen.queryByText(/Answer prepared/)).toBeNull();
+});

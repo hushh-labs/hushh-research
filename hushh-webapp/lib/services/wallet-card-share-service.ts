@@ -9,7 +9,7 @@ import { WalletService, type WalletCardShareReceipt } from "./wallet-service";
 export type CardShareContext = { userId: string; vaultKey: string; vaultOwnerToken: string; getIdToken: () => Promise<string>; isCurrent: () => boolean };
 function requireCurrent(context: CardShareContext) { if (!context.isCurrent()) throw new Error("Wallet changed. Try again."); }
 export class CardRecipientKeyUnavailableError extends Error {
-  constructor() { super("Ask each recipient to unlock Hushh once before sharing card details."); }
+  constructor() { super("Ask each recipient to unlock their vault once before sharing card details."); }
 }
 
 /** Prepare recipient-encrypted contents for temporary grants; never send a PAN to the server. */
@@ -63,7 +63,7 @@ export async function findCardShareRecipients(context: CardShareContext, query =
 }
 export async function shareSavedCard(context: CardShareContext, cardId: string, selected: OneLocationRecipient): Promise<{ receipt: WalletCardShareReceipt; receiptSaved: boolean }> {
   requireCurrent(context);
-  if (!selected.publicPersonRef || selected.userId === context.userId || !selected.keyId || !selected.publicKeyJwk) throw new Error("This person needs to unlock Hushh before receiving a card.");
+  if (!selected.publicPersonRef || selected.userId === context.userId || !selected.keyId || !selected.publicKeyJwk) throw new Error("This person needs to unlock their vault before receiving a card.");
   const idToken = await context.getIdToken();
   requireCurrent(context);
   const peer = await DirectMessagesService.getConversationWithPerson({ idToken, personRef: selected.publicPersonRef });

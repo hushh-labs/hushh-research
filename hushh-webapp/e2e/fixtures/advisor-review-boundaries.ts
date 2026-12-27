@@ -54,7 +54,7 @@ export async function advisorRequest(
     ["Portfolio Management"], ["Portfolio Management", "Retirement Planning"],
     ["Tax Planning"], ["Estate Planning"], ["Retirement Planning"],
     ["Portfolio Management"], ["Portfolio Management"],
-  ].map((servicesOffered, index) => ({ userId: `synthetic-advisor-${index + 1}`, personRef: `${String(index + 1).repeat(8)}-${String(index + 1).repeat(4)}-4${String(index + 1).repeat(3)}-8${String(index + 1).repeat(3)}-${String(index + 1).repeat(12)}`, name: `Sample matching advisor ${index + 1}`, bio: "Synthetic service record", crd: "123456", verified: true as const, servicesOffered, keyId: "synthetic-key", publicKeyJwk: { kty: "EC" }, ready: true }));
+  ].map((servicesOffered, index) => ({ userId: `synthetic-advisor-${index + 1}`, personRef: `${String(index + 1).repeat(8)}-${String(index + 1).repeat(4)}-4${String(index + 1).repeat(3)}-8${String(index + 1).repeat(3)}-${String(index + 1).repeat(12)}`, name: `Sample matching advisor ${index + 1}`, bio: "Synthetic service record", crd: String(200001 + index), verified: true as const, servicesOffered, keyId: "synthetic-key", publicKeyJwk: { kty: "EC" }, ready: true }));
   const filtered = records.filter(person => person.name.toLowerCase().includes((body.query || "").toLowerCase()));
   if (body.scope === "recommended") {
     document.body.dataset.advisorRecommendationBody = JSON.stringify(body);
@@ -92,6 +92,11 @@ export const AdvisorReviewService = {
 };
 
 export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = "one:private-google-connector-changed";
+export const PRIVATE_MAIL_GRANTS_CHANGED = "one:private-mail-grants-changed";
+export function invalidatePrivateGoogleConnectionCache() {}
+export async function privateGoogleStatus() {
+  return { status: "disconnected", connected: false };
+}
 
 export const GoogleCalendarService = {
   status: async (_token: string, userId: string) => document.body.dataset.advisorCalendar === "connected"

@@ -62,6 +62,9 @@ _NONCE_LEN = 12
 #: replaces the cached copy immediately; the window only bounds a second, briefly
 #: overlapping instance. The hub's epoch fence (E4) is the cross-process fence.
 _CACHE_TTL_SECONDS = 30.0
+#: Negative-cache TTL when keys/pod-role.bin is confirmed absent (404), preventing
+#: repeated 404 polling loops every 30s while still invalidating on role writes.
+_ABSENT_CACHE_TTL_SECONDS = 300.0
 #: Upper bound on a role read made for signing from a running loop's thread.
 _SIGNING_READ_TIMEOUT = 15.0
 _STORAGE_ENVS = (
@@ -222,12 +225,13 @@ async def store_role(store: Any, seal_key: bytes, new: PodRole, *, hushh_id: str
     )
     if written is None:
         raise PodRoleConflict("the role object changed during the write")
+    reset_role_cache()
     return new
 
 
 # -- the process view ------------------------------------------------------------------
 
-_CACHE: Optional[tuple[tuple[str, ...], PodRole, float]] = None
+_CACHE: Optional[tuple[tuple[str, ...], PodRole, float, bool]] = None
 _SYNC_IMPORT: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "pod_sync_import", default=False
 )
@@ -238,18 +242,29 @@ def _fingerprint() -> tuple[str, ...]:
     return tuple((os.getenv(name) or "").strip() for name in _STORAGE_ENVS)
 
 
+def _absent_cache_ttl_seconds() -> float:
+    raw = os.getenv("HUSHH_POD_ROLE_ABSENT_TTL_S")
+    if raw is not None and raw.strip():
+        try:
+            return max(0.0, min(float(raw.strip()), 3600.0))
+        except ValueError:
+            pass
+    return _ABSENT_CACHE_TTL_SECONDS
+
+
 def cached_role() -> Optional[PodRole]:
     if _CACHE is None:
         return None
-    fingerprint, role, at = _CACHE
-    if fingerprint != _fingerprint() or time.monotonic() - at > _CACHE_TTL_SECONDS:
+    fingerprint, role, at, absent = _CACHE
+    ttl = _absent_cache_ttl_seconds() if absent else _CACHE_TTL_SECONDS
+    if fingerprint != _fingerprint() or time.monotonic() - at > ttl:
         return None
     return role
 
 
-def remember_role(role: PodRole) -> None:
+def remember_role(role: PodRole, *, absent: bool = False) -> None:
     global _CACHE
-    _CACHE = (_fingerprint(), role, time.monotonic())
+    _CACHE = (_fingerprint(), role, time.monotonic(), absent)
 
 
 def reset_role_cache() -> None:
@@ -291,7 +306,7 @@ async def read_pod_role(*, fresh: bool = False) -> PodRole:
     except Exception:  # noqa: BLE001
         raise PodRoleUnreadable("the role object could not be read") from None
     if raw is None:
-        remember_role(PRIMARY_AT_ZERO)
+        remember_role(PRIMARY_AT_ZERO, absent=True)
         return PRIMARY_AT_ZERO
     try:
         from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key  # noqa: PLC0415

@@ -2,8 +2,13 @@ import { bookingUrl, type Account, type Link } from "@/lib/services/calendar-boo
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 
 /** What the owner chooses for a new link. Everything else comes from the server's own defaults. */
-export const LINK_DURATIONS = [15, 30, 45, 60] as const;
+export const LINK_DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180] as const;
 export type LinkDuration = (typeof LINK_DURATIONS)[number];
+
+/** A length as people say it: minutes up to an hour, hours above it. */
+export function durationLabel(minutes: number) {
+  return minutes > 60 ? `${minutes / 60} hr` : `${minutes} min`;
+}
 
 export const LINK_PLACES = [
   { kind: "google_meet", label: "Google Meet" },
@@ -22,7 +27,7 @@ export type LinkFields = {
 
 /** The title a link carries until the owner types one of their own. */
 export function defaultLinkTitle(minutes: number) {
-  return `${minutes} Min Meeting`;
+  return minutes > 60 ? `${minutes / 60} Hour Meeting` : `${minutes} Min Meeting`;
 }
 
 export function placeLabel(kind: string) {
@@ -33,7 +38,8 @@ export function placeLabel(kind: string) {
 export function linkSummary(link: Link) {
   // One malformed record must never take the whole Calendar down, so a link with no place still lists.
   const kind = (link.event.location_config as Partial<Link["event"]["location_config"]> | undefined)?.kind;
-  return kind ? `${link.event.duration_minutes} min · ${placeLabel(kind)}` : `${link.event.duration_minutes} min`;
+  const length = durationLabel(link.event.duration_minutes);
+  return kind ? `${length} · ${placeLabel(kind)}` : length;
 }
 
 /** The server echoes exactly one use. A missing, null, zero or text limit is not one use. */

@@ -58,20 +58,22 @@
 .now i { position: absolute; left: -4px; top: -5px; z-index: 2; width: 8px; height: 8px; border-radius: 50%; background: var(--tl-now); box-shadow: 0 0 0 2px var(--tl-card); }
 
 .blocks { position: absolute; inset: 0; z-index: 5; margin: 0; padding: 0; list-style: none; pointer-events: none; }
-.item {
+/* The list item places a meeting on the day; its button is the block itself, so a swipe moves the whole thing. */
+li.item {
   --dot: #2563eb;
   position: absolute; z-index: 5; box-sizing: border-box; min-height: 22px; overflow: hidden; pointer-events: auto;
-  border-radius: 6px; border: 1.5px solid var(--tl-sky-edge); background: var(--tl-card); color: var(--tl-sky-ink);
+  border-radius: 6px;
 }
-.item:not([data-variant="sky"]) { border-color: var(--tl-solid); background: var(--tl-solid); color: #fff; }
-.item:hover { filter: brightness(.94); }
+.item > button.block { border: 1.5px solid var(--tl-sky-edge); background: var(--tl-card); color: var(--tl-sky-ink); }
+.item:not([data-variant="sky"]) > button.block { border-color: var(--tl-solid); background: var(--tl-solid); color: #fff; }
+.item > button.block:hover { filter: brightness(.94); }
 .item[data-declined] { opacity: .72; }
 .item[data-declined] .title { text-decoration: line-through; text-decoration-thickness: 1px; }
 .item[data-variant="solid"][data-ended], .item[data-variant="solid"][data-declined] { opacity: .85; }
 
 .block {
   display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; min-width: 0; margin: 0;
-  padding: 0 18px 0 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+  padding: 0 18px 0 8px; border-radius: inherit; box-sizing: border-box; font: inherit; text-align: start; cursor: pointer;
 }
 .block:focus-visible { outline: 2px solid var(--tl-solid); outline-offset: -2px; }
 .item:not([data-variant="sky"]) .block:focus-visible { outline-color: #fff; }
@@ -112,3 +114,8 @@
 @media (prefers-reduced-motion: no-preference) { .loadingBlock { animation: tlPulse 1.4s ease-in-out infinite; } }
 @keyframes tlPulse { 50% { opacity: .45; } }
 @media (max-width: 540px) { .loadingPlot { margin-left: 52px; } }
+
+/* The count in the banner points at each meeting in turn. */
+@media (prefers-reduced-motion: no-preference) { .item[data-flash] { animation: flashMeeting 1.5s ease; } }
+@media (prefers-reduced-motion: reduce) { .item[data-flash] { box-shadow: 0 0 0 4px #f5b301; } }
+@keyframes flashMeeting { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 20%, 70% { box-shadow: 0 0 0 4px #f5b301; } }

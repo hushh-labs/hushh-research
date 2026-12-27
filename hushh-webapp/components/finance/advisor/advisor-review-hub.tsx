@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { useEffect, useMemo, useState } from "react";
 import { PortfolioAnalysis } from "@/components/finance/views/portfolio-briefing";
 import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
@@ -174,7 +175,7 @@ export function AdvisorReviewHub({
     </SettingsGroup>
   );
   const requestStatus = !context ? (
-    <p className="ui-text-row-description" role="status">Unlock One to manage advisor requests.</p>
+    <p className="ui-text-row-description" role="status">{vaultUnlockPrompt("to manage advisor requests.")}</p>
   ) : error ? (
     <p className="ui-text-row-description" role="alert">{error}</p>
   ) : !items.length ? (
@@ -242,7 +243,7 @@ export function AdvisorReviewHub({
           <SurfaceCard>
             <SurfaceCardContent className="p-4">
               <h2 className="ui-text-section-label">Portfolio review</h2>
-              <p className="ui-text-helper-text">Unlock One to view your portfolio review.</p>
+              <p className="ui-text-helper-text">{vaultUnlockPrompt("to view your portfolio review.")}</p>
             </SurfaceCardContent>
           </SurfaceCard>
           <PortfolioAnalysis />

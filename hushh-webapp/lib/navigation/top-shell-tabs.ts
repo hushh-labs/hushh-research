@@ -14,7 +14,7 @@ import {
 } from "@/lib/navigation/ria-route-tabs";
 
 export type TopShellTabSetId =
-  "location" | "connect" | "finance" | "consent" | "ria" | "public";
+  "location" | "connect" | "finance" | "memory" | "consent" | "ria" | "public";
 
 export interface TopShellTabDefinition {
   id: TopShellTabSetId;
@@ -70,6 +70,17 @@ const RIA_TOP_SHELL_TABS: readonly TopShellTab[] = RIA_ROUTE_TABS.map(
  * history so a deep-linked workspace still has deterministic back behavior.
  */
 export type PublicKnowledgeTab = "research" | "blog" | "developers";
+export type MemoryTab = "files" | "vault" | "sharing";
+
+export function buildMemoryTabRoute(tab: MemoryTab, searchParams?: Pick<URLSearchParams, "toString">): string {
+  const params = new URLSearchParams(searchParams?.toString());
+  params.set("tab", tab);
+  params.delete("category");
+  if (params.get("panel") === "my-data") params.delete("panel");
+  if (params.get("detail") === "sharing") params.delete("detail");
+  return `${ROUTES.PKM}?${params.toString()}`;
+}
+
 export type ConsentCenterTab =
   "requests" | "active" | "history" | "connections";
 
@@ -160,9 +171,20 @@ export const TOP_SHELL_TAB_REGISTRY = {
       },
     ],
   },
+  memory: {
+    id: "memory",
+    label: "Memory",
+    queryParam: "tab",
+    defaultValue: "files",
+    tabs: [
+      { value: "files", label: "Files", href: buildMemoryTabRoute("files") },
+      { value: "vault", label: "Vault & Secrets", href: buildMemoryTabRoute("vault") },
+      { value: "sharing", label: "Sharing", href: buildMemoryTabRoute("sharing") },
+    ],
+  },
   consent: {
     id: "consent",
-    label: "Consent Center",
+    label: "Access",
     queryParam: "tab",
     defaultValue: "requests",
     tabs: [
@@ -173,7 +195,7 @@ export const TOP_SHELL_TAB_REGISTRY = {
       },
       {
         value: "active",
-        label: "Active",
+        label: "Shared",
         href: `${ROUTES.CONSENTS}?tab=active`,
       },
       {

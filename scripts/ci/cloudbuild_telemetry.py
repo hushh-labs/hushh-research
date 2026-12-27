@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Advisory metrics only. Never use a worker's self-report for lane decisions."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+# Private pool list prices in Iowa. Compare identical elapsed times, not workloads.
+RATES = {
+    "e2-standard-4": 0.012,
+    "n2d-standard-8": 0.030248,
+    "n2d-standard-4": 0.015124,
+    "e2-standard-8": 0.024,
+}
+VCPUS = {
+    "e2-standard-4": 4,
+    "n2d-standard-8": 8,
+    "n2d-standard-4": 4,
+    "e2-standard-8": 8,
+    "E2_HIGHCPU_32": 32,
+}
+
+
+def duration(span, start="startTime", end="endTime"):
+    try:
+        a, b = (dt.datetime.fromisoformat(span[k].replace("Z", "+00:00")) for k in (start, end))
+        if a.tzinfo and b.tzinfo and b >= a:
+            return (b - a).total_seconds()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def seconds(value):
+    return value if type(value) in (int, float) and 0 <= value <= 86400 else None
+
+
+def worker_metrics(raw: bytes | None, lane: str, sha: str) -> dict[str, Any]:
+    """Allowlist a bounded result. Ignore missing, mismatched or malformed fields."""
+    result = json.loads(raw or b"{}")
+    if not isinstance(result, dict) or result.get("lane") != lane or result.get("sha") != sha:
+        return {}
+    data: dict[str, Any] = {}
+    cache = result.get("cache")
+    if isinstance(cache, dict) and type(cache.get("enabled")) is bool:
+        data["cache_enabled"] = cache["enabled"]
+        if cache["enabled"]:
+            for key in ("hits", "misses"):
+                count = cache.get(key)
+                if type(count) is int and 0 <= count <= 10000:
+                    data[f"cache_{key}"] = count
+            data["cache_restore_seconds"] = seconds(cache.get("seconds"))
+    steps = result.get("steps")
+    if isinstance(steps, list) and len(steps) <= 256:
+        data["runner_steps"] = [
+            {"name": step["name"][:120], "seconds": seconds(step.get("seconds"))}
+            for step in steps
+            if isinstance(step, dict) and isinstance(step.get("name"), str)
+        ]
+    return data
+
+
+def attempt(build, lane, action, machine, region):
+    elapsed = duration(build, end="finishTime")
+    minutes = elapsed / 60 if elapsed is not None else None
+    if not isinstance(machine, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", machine):
+        machine = None
+    costs = {
+        model: round(minutes * rate, 9) if minutes is not None and region == "us-central1" else None
+        for model, rate in RATES.items()
+    }
+    return {
+        "build_id": build["id"],
+        "lane": lane,
+        "action": action,
+        "status": build.get("status"),
+        "machine_type": machine,
+        "queue_provision_seconds": duration(build, "createTime", "startTime"),
+        "execution_seconds": elapsed,
+        "vcpu_minutes": round(minutes * VCPUS[machine], 9)
+        if machine in VCPUS and minutes is not None
+        else None,
+        "estimated_usd": costs.get(machine),
+        "same_duration_usd": costs,
+        "cache_enabled": None,
+        "cache_hits": None,
+        "cache_misses": None,
+        "cache_restore_seconds": None,
+        "runner_steps": None,
+        "build_steps": {
+            step["id"]: {
+                "seconds": duration(step.get("timing")),
+                "pull_seconds": duration(step.get("pullTiming")),
+            }
+            for step in build.get("steps") or []
+            if step.get("id") in ("checkout", "lane", "verdict")
+        },
+    }
+
+
+def total(values):
+    values = list(values)
+    return None if None in values else round(sum(values), 9)
+
+
+def report(runs, policy, machine, read_object):
+    pending = []
+    for run in runs:
+        for action, build in run.attempts:
+            # Today's pool configuration cannot describe a previously submitted build.
+            model = machine if action == "submit" else None
+            row = attempt(build, run.lane.id, action, model, policy.region)
+            pending.append((row, run.payload["sha"]))
+
+    def enrich(pair):
+        row, sha = pair
+        try:
+            raw = read_object(policy.logs_bucket, f"results/{row['build_id']}.json")
+            row.update(worker_metrics(raw, row["lane"], sha))
+        except Exception:  # Network, auth and untrusted JSON failures are advisory.
+            pass
+        return row
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = list(pool.map(enrich, pending))
+
+    submitted = [row for row in rows if row["action"] == "submit"]
+    keys = (
+        "queue_provision_seconds",
+        "execution_seconds",
+        "vcpu_minutes",
+        "cache_hits",
+        "cache_misses",
+        "estimated_usd",
+    )
+    return {
+        "region": policy.region,
+        "worker_pool": policy.worker_pool,
+        "configured_machine_at_submission": machine,
+        "shard_count": len(runs),
+        "submitted_build_count": len(submitted),
+        "usd_per_minute_us_central1": RATES,
+        "pricing_source": "https://cloud.google.com/build/pricing",
+        "submitted_totals": {
+            **{key: total(row[key] for row in submitted) for key in keys},
+            "same_duration_usd": {
+                model: total(row["same_duration_usd"][model] for row in submitted)
+                for model in RATES
+            },
+        },
+        "attempts": rows,
+    }
+
+
+def summary(data):
+    def fmt(value, places=2):
+        return "?" if value is None else f"{value:.{places}f}"
+
+    def metrics(row):
+        costs = row["same_duration_usd"]
+        e2, n2d = costs["e2-standard-4"], costs["n2d-standard-8"]
+        return (
+            f"{fmt(row['queue_provision_seconds'])} | {fmt(row['execution_seconds'])} | "
+            f"{fmt(row['vcpu_minutes'])} | {fmt(row['cache_hits'], 0)}/{fmt(row['cache_misses'], 0)} | "
+            f"{fmt(row['estimated_usd'], 5)} | {fmt(e2, 5)} / {fmt(n2d, 5)} |"
+        )
+
+    lines = [
+        f"### Cloud Build resources · {data['shard_count']} shards · "
+        f"{data['submitted_build_count']} submitted builds",
+        "",
+        "| Lane / build | Action | Machine | Queue + provision s | Execution s | vCPU-min | "
+        "Cache hit/miss | Est. USD | E2-4 / N2D-8 USD |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in data["attempts"]:
+        lines.append(
+            f"| {row['lane']} / {row['build_id'][:8]} | {row['action']} | "
+            f"{row['machine_type'] or '?'} | {metrics(row)}"
+        )
+    lines.extend(
+        [
+            f"| **Submitted totals** | | | {metrics(data['submitted_totals'])}",
+            "",
+            "Machine reflects configuration at submission. Totals sum new attempts including retries. "
+            "? means unknown or disabled. Cache counts are worker-reported. "
+            "Estimates use execution time only at [Iowa list prices](https://cloud.google.com/build/pricing) "
+            "for e2-standard-4 and n2d-standard-8 at equal duration, excluding storage and network.",
+            "",
+        ]
+    )
+    return "\n".join(lines)

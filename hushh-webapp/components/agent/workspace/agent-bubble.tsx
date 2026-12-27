@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import {
   ChevronDown,
   Loader2,
+  AlertCircle,
   Mail,
   Maximize2,
   RotateCcw,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 import type { AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import type { InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
+import { CalendarReplyHistory } from "@/components/calendar/calendar-reply-history";
 import type { DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import type { NegativeNetAcknowledgement } from "@/lib/services/scope-commerce-service";
 import {
@@ -59,7 +61,7 @@ import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/age
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
-import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
+import { AgentMemoryCaptureStatus, MemoryRemovalLines, type MemoryRemovalLine } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
 import {
   classifyMediaPreviewKind,
@@ -68,6 +70,7 @@ import {
   type FilesMediaPreviewTarget,
 } from "@/components/files/files-media-preview-sheet";
 import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
+import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import {
@@ -108,8 +111,16 @@ import {
 } from "./agent-message-transforms";
 import {
   MessageActionBar,
+  dispatchOneChatReplyMessage,
   type OneChatReplyMessageDetail,
 } from "./message-action-bar";
+import {
+  MessageLongPressSheet,
+  MuseBlockActionMenu,
+  MuseReplyBlocks,
+  useTouchLongPress,
+  type LongPressTarget,
+} from "./muse-reply-blocks";
 import {
   ChatListExportBar,
   extractStructuredChatExport,
@@ -280,6 +291,8 @@ type AgentBubbleProps = {
   onReport?: (reason: AgentResponseReportReason) => Promise<void>;
   gmailInformationRequestAttachment?: ReactNode;
   driveMemoryReview?: ReactNode;
+  /** Said by the app under One's words, for the same reply. */
+  memoryRemovals?: readonly MemoryRemovalLine[];
   /** "Edit and send again" on a sent paste: a new turn, never an edit of this one. */
   onResendAttachment?: (index: number, editedText: string) => boolean | void | Promise<boolean | void>;
   onConfirmMemoryNeedsOwner?: (reviewedCards: readonly AgentPkmPreviewCard[]) => Promise<void>;
@@ -315,6 +328,8 @@ type AgentBubbleProps = {
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
   showAgentTrace?: boolean;
+  /** Optional suggested follow-ups rendered as a separate section above response actions. */
+  followUpsSection?: ReactNode;
   vaultKey?: string | null;
   vaultOwnerToken?: string | null;
 };
@@ -376,6 +391,8 @@ function areAgentBubblePropsEqual(
       next.gmailInformationRequestAttachment,
     ) &&
     areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    (prev.memoryRemovals?.length ?? 0) === (next.memoryRemovals?.length ?? 0) &&
+    (prev.memoryRemovals ?? []).every((line, index) => line === next.memoryRemovals?.[index]) &&
     Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
     Boolean(prev.canConfirmMemoryNeedsOwner) === Boolean(next.canConfirmMemoryNeedsOwner) &&
     areSlotNodesEqual(prev.ephemeralCard, next.ephemeralCard) &&
@@ -418,6 +435,7 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onDeleteMessage) === Boolean(next.onDeleteMessage) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
+    areSlotNodesEqual(prev.followUpsSection, next.followUpsSection) &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
     (prev.vaultOwnerToken ?? null) === (next.vaultOwnerToken ?? null)
   );
@@ -449,6 +467,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReport,
   gmailInformationRequestAttachment,
   driveMemoryReview,
+  memoryRemovals = [],
   onResendAttachment,
   onConfirmMemoryNeedsOwner,
   onRetryMemorySave,
@@ -472,6 +491,7 @@ export const AgentBubble = memo(function AgentBubble({
   onDeleteMessage,
   onRefreshClient,
   showAgentTrace = true,
+  followUpsSection,
   vaultKey = null,
   vaultOwnerToken = null,
 }: AgentBubbleProps) {
@@ -630,8 +650,10 @@ export const AgentBubble = memo(function AgentBubble({
     !isUser &&
     !message.ephemeral &&
     !isStreaming &&
-    visibleAssistantText.trim().length > 0;
-  const userMessageText = isUser ? message.text : "";
+    // A failed reply often has no words. It can still be deleted in one tap.
+    (visibleAssistantText.trim().length > 0 || (isError && Boolean(onDeleteMessage)));
+  // One receives the full guarded request; the owner reads the short form.
+  const userMessageText = isUser ? incomingRequestCheckLabel(message.text) ?? message.text : "";
   const showUserActions =
     isUser &&
     !message.ephemeral &&
@@ -640,8 +662,22 @@ export const AgentBubble = memo(function AgentBubble({
     !isUser && !message.ephemeral && !isStreaming && !isError
       ? visibleAssistantText
       : "";
+  const hasTurnCard = Boolean(
+    message.structuredExperience ||
+      (structuredExperiences && structuredExperiences.length > 0) ||
+      nativeSurfaces?.size ||
+      backgroundCard ||
+      canRenderConsentActions ||
+      canRenderPendingConsentRequest ||
+      canRenderOneStreamEvent,
+  );
+  const exportBesideCard = hasTurnCard || Boolean(message.actionCards?.length);
   const hasStructuredListExport = Boolean(
-    exportSourceText && extractStructuredChatExport(exportSourceText),
+    exportSourceText &&
+      extractStructuredChatExport(exportSourceText, {
+        fileRequested: message.fileOffered,
+        besideCard: exportBesideCard,
+      }),
   );
   // Give the assistant turn the same rounded-card shape as the user bubble
   // (just in a neutral tone, not primary) so both sides of the conversation
@@ -665,15 +701,13 @@ export const AgentBubble = memo(function AgentBubble({
   // the prose, place the response controls in the bottom flow row below them so
   // icons never collide with card borders or brand badges.
   const hasAttachedTurnCards = Boolean(
-    message.structuredExperience ||
-      (structuredExperiences && structuredExperiences.length > 0) ||
-      nativeSurfaces?.size ||
-      backgroundCard ||
-      turnPanelOpportunities ||
-      hasStructuredListExport ||
-      canRenderConsentActions ||
-      canRenderPendingConsentRequest ||
-      canRenderOneStreamEvent,
+    followUpsSection || hasTurnCard || turnPanelOpportunities || hasStructuredListExport,
+  );
+  const [longPressTarget, setLongPressTarget] = useState<LongPressTarget | null>(null);
+  const userTouchHoldProps = useTouchLongPress(
+    isUser && userMessageText
+      ? () => setLongPressTarget({ text: userMessageText, role: "user" })
+      : undefined,
   );
   const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
   const userActionButtons = showUserActions ? (
@@ -741,7 +775,7 @@ export const AgentBubble = memo(function AgentBubble({
         ) : null
       }
       trailingActions={
-        onRetry ? (
+        onRetry && !(isError && message.errorNotice) ? (
           <button
             type="button"
             onClick={onRetry}
@@ -855,7 +889,7 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-thought-process-sheet"
             className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
           >
-            <AgentMarkdown text={thinkingSummary} />
+            <AgentMarkdown text={thinkingSummary} isStreaming={isThinkingStreaming} />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -1094,15 +1128,63 @@ export const AgentBubble = memo(function AgentBubble({
       )}
     >
       <div
-        className={chatMessageWidth(isUser)}
+        className={backgroundOnly ? "w-full max-w-none" : chatMessageWidth(isUser)}
       >
+        {isUser ? (
+          <div className="one-muse-message-row flex flex-row-reverse items-center gap-1 min-w-0 max-w-full">
+            <OneChatBubble
+              tone="user"
+              className="relative min-w-0 max-w-full"
+            >
+              <div {...userTouchHoldProps}>
+                {message.text ? (
+                  <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={userMessageText} /></span>
+                ) : null}
+                {(message.attachments?.length || message.mediaAttachments?.length) ? (
+                  <div className={cn(message.text && "mt-2")}>
+                    <AgentMessageAttachments
+                      attachments={message.attachments}
+                      mediaAttachments={message.mediaAttachments}
+                      conversationId={conversationId}
+                      messageId={message.id}
+                      onResend={onResendAttachment}
+                    />
+                  </div>
+                ) : null}
+                {gmailInformationRequestAttachment}
+                {message.reaction && <AgentMessageReactionBadge reaction={message.reaction} />}
+                {showUserActions ? (
+                  <div
+                    data-agent-user-actions="hover"
+                    className="one-chat-hover-actions one-chat-hover-actions-user items-center justify-end text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
+                  >
+                    {userActionButtons}
+                  </div>
+                ) : null}
+              </div>
+            </OneChatBubble>
+            {showUserActions && userMessageText ? (
+              <MuseBlockActionMenu
+                id="your-message"
+                label="your message"
+                text={userMessageText}
+                role="user"
+                messageId={message.id}
+                conversationId={conversationId}
+                menuAlign="left"
+                onReplyMessage={onReplyMessage ?? dispatchOneChatReplyMessage}
+                onDeleteMessage={onDeleteMessage}
+              />
+            ) : null}
+          </div>
+        ) : (
         <OneChatBubble
-          aria-live={!isUser && isStreaming ? "polite" : undefined}
-          data-agent-streaming={!isUser && isStreaming ? "true" : undefined}
-          tone={isUser ? "user" : showAssistantBubble ? "assistant" : "plain"}
+          aria-live={isStreaming ? "polite" : undefined}
+          data-agent-streaming={isStreaming ? "true" : undefined}
+          tone={showAssistantBubble ? "assistant" : "plain"}
           className={cn(
-            (isUser || showAssistantBubble) && "relative",
-            isError &&
+            showAssistantBubble && "relative",
+            isError && !message.errorNotice &&
               "rounded-2xl border border-destructive/20 bg-destructive/[0.06] px-4 py-2.5 text-foreground",
           )}
         >
@@ -1115,35 +1197,8 @@ export const AgentBubble = memo(function AgentBubble({
               {compactActivityLabel(receipt)}
             </p>
           ))}
-          {!isUser ? renderThoughtDisclosure() : null}
-          {isUser ? (
-            <>
-              {message.text ? (
-                <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={message.text} /></span>
-              ) : null}
-              {(message.attachments?.length || message.mediaAttachments?.length) ? (
-                <div className={cn(message.text && "mt-2")}>
-                  <AgentMessageAttachments
-                    attachments={message.attachments}
-                    mediaAttachments={message.mediaAttachments}
-                    conversationId={conversationId}
-                    messageId={message.id}
-                    onResend={onResendAttachment}
-                  />
-                </div>
-              ) : null}
-              {gmailInformationRequestAttachment}
-              {message.reaction && <AgentMessageReactionBadge reaction={message.reaction} />}
-              {showUserActions ? (
-                <div
-                  data-agent-user-actions="hover"
-                  className="one-chat-hover-actions one-chat-hover-actions-user items-center justify-end text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
-                >
-                  {userActionButtons}
-                </div>
-              ) : null}
-            </>
-          ) : shouldRenderStreamPanel ? (
+          {renderThoughtDisclosure()}
+          {shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
               showAgentTrace={showAgentTrace}
               conversationId={conversationId}
@@ -1173,56 +1228,112 @@ export const AgentBubble = memo(function AgentBubble({
               pendingLabel={pendingLabel}
               opportunities={turnPanelOpportunities}
               response={
-                assistantText ? (
+                assistantText || memoryRemovals.length ? (
                   <div
                     data-agent-response-bubble
-                    data-agent-streaming-settle={
-                      writing || animated.tailSettling ? "true" : undefined
-                    }
-                    data-agent-streaming-cursor={writing ? "true" : undefined}
                     className={cn(
                       ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME,
                       "relative w-full min-w-0 max-w-full break-words",
                     )}
                   >
-                    <AgentMarkdown
+                    <MuseReplyBlocks
                       text={assistantText}
-                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                      messageId={message.id}
+                      conversationId={conversationId}
+                      isStreaming={writing || animated.tailSettling}
+                      showCursor={writing}
+                      showBlockMenus={!isStreaming && !isError}
+                      rating={rating}
+                      onRate={!isStreaming && !isError ? onRate : undefined}
+                      onRetry={!isStreaming && !isError ? onRetry : undefined}
+                      retryDisabled={retryDisabled}
+                      onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                      onReplyMessage={!isStreaming && !isError ? (onReplyMessage ?? dispatchOneChatReplyMessage) : undefined}
+                      onDeleteMessage={!isStreaming && !isError ? onDeleteMessage : undefined}
+                      onTouchHold={
+                        !isStreaming && !isError
+                          ? (text) => setLongPressTarget({ text, role: "assistant" })
+                          : undefined
+                      }
+                      footer={memoryRemovals.length ? <MemoryRemovalLines lines={memoryRemovals} /> : undefined}
                     />
                     {hoverResponseActionsNode}
                   </div>
                 ) : null
               }
             />
-          ) : assistantText ? (
-            <>
-              <div
-                data-agent-streaming-settle={
-                  !isUser && (writing || animated.tailSettling) ? "true" : undefined
-                }
-                data-agent-streaming-cursor={
-                  writing ? "true" : undefined
-                }
-              >
-                <AgentMarkdown
+          ) : assistantText || memoryRemovals.length ? (
+            isError ? (
+              <>
+                <div
+                  data-agent-streaming-settle={
+                    !isUser && (writing || animated.tailSettling) ? "true" : undefined
+                  }
+                  data-agent-streaming-cursor={
+                    writing ? "true" : undefined
+                  }
+                >
+                  <AgentMarkdown
+                    text={assistantText}
+                    isStreaming={!isUser && (writing || animated.tailSettling)}
+                    onChatAction={undefined}
+                  />
+                </div>
+                <MemoryRemovalLines lines={memoryRemovals} />
+              </>
+            ) : (
+              <>
+                <MuseReplyBlocks
                   text={assistantText}
-                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                  messageId={message.id}
+                  conversationId={conversationId}
+                  isStreaming={!isUser && (writing || animated.tailSettling)}
+                  showCursor={writing}
+                  showBlockMenus={!isStreaming && !isError}
+                  rating={rating}
+                  onRate={!isStreaming && !isError ? onRate : undefined}
+                  onRetry={!isStreaming && !isError ? onRetry : undefined}
+                  retryDisabled={retryDisabled}
+                  onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                  onReplyMessage={!isStreaming && !isError ? (onReplyMessage ?? dispatchOneChatReplyMessage) : undefined}
+                  onDeleteMessage={!isStreaming && !isError ? onDeleteMessage : undefined}
+                  onTouchHold={
+                    !isStreaming && !isError
+                      ? (text) => setLongPressTarget({ text, role: "assistant" })
+                      : undefined
+                  }
+                  footer={memoryRemovals.length ? <MemoryRemovalLines lines={memoryRemovals} /> : undefined}
                 />
-              </div>
-              {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
-            </>
+                {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
+              </>
+            )
           ) : backgroundOnly || canRenderConsentActions ||
             canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
             <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
+          {!isUser && message.calendarReplyLookup && conversationId ? <CalendarReplyHistory locator={message.calendarReplyLookup} chat={conversationId}/> : null}
           {!isUser && isError && message.errorNotice ? (
-            <p
-              role="status"
-              data-testid="agent-message-error-notice"
-              className="mt-2 text-xs font-medium text-destructive"
-            >
-              {message.errorNotice}
-            </p>
+            <div className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px_18px_18px_18px] border border-[color:color-mix(in_oklab,var(--destructive)_20%,var(--border))] bg-[color:color-mix(in_oklab,var(--destructive)_5%,var(--background))] px-[clamp(0.875rem,2.2vw,1rem)] py-2.5">
+              <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2 text-one-body leading-[1.5] text-foreground">
+                <AlertCircle className="h-[18px] w-[18px] shrink-0 text-destructive" aria-hidden="true" />
+                <p role="status" data-testid="agent-message-error-notice" className="min-w-0 [overflow-wrap:anywhere]">
+                  {message.errorNotice}
+                </p>
+              </div>
+              {onRetry ? (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  disabled={retryDisabled}
+                  className="relative inline-flex h-7 max-sm:h-11 shrink-0 items-center gap-1.5 overflow-hidden rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:opacity-45"
+                  aria-label="Try again"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                  Try again
+                  <MaterialRipple variant="none" effect="glass" disabled={retryDisabled} />
+                </button>
+              ) : null}
+            </div>
           ) : null}
           {!isUser && isError ? (() => {
             const recoveryAction = ownerPodTurnRecoveryAction(
@@ -1283,6 +1394,7 @@ export const AgentBubble = memo(function AgentBubble({
           })() : null}
           {!isUser && backgroundCard ? <div className={backgroundOnly ? undefined : "mt-3"}>{backgroundCard}</div> : null}
         </OneChatBubble>
+        )}
         {hasThinkingSummary ? (
           <AgentThoughtProcessSheet
             open={thoughtOpen}
@@ -1298,14 +1410,20 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-message-user-actions"
             data-agent-user-actions="inline"
             data-hover-twin="true"
+            data-muse-block-actions={userMessageText.trim() ? "true" : undefined}
             className="mt-1 flex items-center justify-end gap-1 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
           >
             {userActionButtons}
           </div>
         ) : null}
-        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} /> : null}
+        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} besideCard={exportBesideCard} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
+        {!isUser && followUpsSection ? (
+          <section aria-label="Suggested follow-ups" className="min-w-0">
+            {followUpsSection}
+          </section>
+        ) : null}
         {showResponseActions ? (
         <div
           data-testid="agent-message-response-actions"
@@ -1314,6 +1432,7 @@ export const AgentBubble = memo(function AgentBubble({
           // (see `hoverResponseActions`); touch keeps this row, always shown.
           data-hover-twin={hoverResponseActions ? "true" : undefined}
           data-below-cards={hasAttachedTurnCards && !isError ? "true" : undefined}
+          data-muse-block-actions={!isError && !(onReport && isAndroid()) ? "true" : undefined}
           className={cn(
             "flex items-center gap-2 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500",
             hasAttachedTurnCards ? "mt-2" : "mt-1",
@@ -1442,6 +1561,28 @@ export const AgentBubble = memo(function AgentBubble({
             onClose={() => setActiveAdvisorRequest(null)}
           />
         ) : null}
+        <MessageLongPressSheet
+          target={longPressTarget}
+          onClose={() => setLongPressTarget(null)}
+          onReply={(text) => {
+            const detail: OneChatReplyMessageDetail = {
+              messageId: message.id,
+              role: message.role,
+              text,
+              conversationId: conversationId ?? null,
+            };
+            if (onReplyMessage) {
+              onReplyMessage(detail);
+            } else {
+              dispatchOneChatReplyMessage(detail);
+            }
+          }}
+          rating={rating}
+          onRate={!isUser && !isStreaming && !isError ? onRate : undefined}
+          onRetry={!isUser && !isStreaming && !isError ? onRetry : undefined}
+          retryDisabled={retryDisabled}
+          onDelete={onDeleteMessage ? () => onDeleteMessage(message.id) : undefined}
+        />
       </div>
     </div>
   );
@@ -1480,12 +1621,11 @@ export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: st
   }, [display, text, working, brand, icon]);
   if (!display.text) return null;
   return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    {/* Equal side columns keep the words centered under the name whether or not a mark leads them. */}
-    <span className={`grid min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon || display.working ? <span className="me-1.5 justify-self-end">
+    <span className={`flex min-w-0 items-center gap-1 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
+      {display.brand || display.icon || display.working ? <span className="flex shrink-0">
         {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
       </span> : null}
-      <span className="col-start-2 truncate">{display.text}</span>
+      <span className="truncate">{display.text}</span>
     </span>
   </p>;
 }

@@ -18,7 +18,7 @@
  * - Finance and Calendar voice actions don't route through either of the two
  *   server-side choke points the other domains share, so a toggle for them
  *   would silently do nothing. Enforcement would have to be built first.
- * - Email, Identity verification, Connected Systems and Consent Center DO
+ * - Email, Identity verification, Connected Systems and Access DO
  *   route through them -- their switches worked -- but they are not tested or
  *   maintained right now, so offering one would present them as supported.
  *   Turning any of these four back on is a one-line change here.
@@ -71,8 +71,8 @@ export const VOICE_ENGINE_DOMAINS: readonly VoiceEngineDomain[] = [
   },
   {
     key: "consent",
-    label: "Consent Center",
-    description: "What you've shared, approvals, and revocations.",
+    label: "Access",
+    description: "Review requests, see who has access, and stop sharing.",
     // Same as Email: enforcement works, maintenance does not.
     enforced: false,
   },
@@ -116,7 +116,7 @@ const ENFORCED_DOMAIN_KEYS: ReadonlySet<string> = new Set(
  * an earlier version let the person store. The server has no notion of
  * "enforced" -- `is_voice_domain_disabled` (voice_domain_policy.py) blocks any
  * of its six recognised keys that arrives in the list. So somebody who had
- * turned Consent Center or Connected Systems off keeps it off forever, with no
+ * turned Access or Connected Systems off keeps it off forever, with no
  * switch left to undo it, and a "Coming soon" badge sitting where the
  * explanation should be.
  *

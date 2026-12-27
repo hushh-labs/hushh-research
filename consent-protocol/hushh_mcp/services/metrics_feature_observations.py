@@ -50,13 +50,12 @@ def approved_binding(environment="production"):
     """Separate approval cannot change or borrow the native v1/v2 binding."""
     if environment not in {"production", "uat"}:
         raise native.AggregateUnavailable("Metrics source authority unavailable")
-    name = (
-        "ONE_METRICS_UAT_FEATURE_OBSERVATIONS_BINDING_JSON"
-        if environment == "uat"
-        else "ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON"
-    )
     try:
-        raw = os.environ.get(name, "")
+        raw = (
+            metrics_uat_authority.setting("FEATURE_OBSERVATIONS_BINDING_JSON")
+            if environment == "uat"
+            else os.environ.get("ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON", "")
+        )
         if not raw or len(raw) > 4000:
             raise ValueError
         row = json.loads(raw)

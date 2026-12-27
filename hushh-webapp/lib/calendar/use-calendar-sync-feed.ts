@@ -6,8 +6,8 @@ import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { notifyCalendarChanged } from "./calendar-refresh";
 import { runCalendarSync, SYNC_POLL_MS } from "./calendar-sync-feed";
 
-/** Start after first paint, so the first schedule read never waits for it. */
-export const SYNC_START_DELAY_MS = 1_200;
+/** Start well after initial paint and cold board reads settle, so sync never aborts cold loads. */
+export const SYNC_START_DELAY_MS = 15_000;
 
 /**
  * Keep Schedule, Invitations and Insights current from the account's change feed.

@@ -132,7 +132,8 @@ def decrypt_data_pbkdf2_cbc(blob_b64: str, password: str, salt: str, iterations:
         ).decryptor()
         padded = decryptor.update(ciphertext) + decryptor.finalize()
         unpadder = _cbc_unpadder()
-        return (unpadder.update(padded) + unpadder.finalize()).decode("utf-8")
+        unpadded: bytes = unpadder.update(padded) + unpadder.finalize()
+        return unpadded.decode("utf-8")
     except Exception as e:
         raise RuntimeError(f"PBKDF2-CBC decryption failed: {str(e)}")
 

@@ -4,6 +4,7 @@ import {
   type DashboardPosition,
   buildDashboardPortfolioModel,
 } from "@/components/finance/views/dashboard-portfolio-model";
+import { classifyConcentration } from "@/lib/finance/portfolio-performance";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
 
 export interface AllocationDatum {
@@ -159,7 +160,7 @@ function classifyNonEquityBucket(position: DashboardPosition): string {
     return "Fixed Income Taxable";
   }
   if (position.assetBucket === "real_asset") {
-    if (hint.includes("gold") || hint.includes("commodity")) {
+    if (/\b(?:gold|commodit(?:y|ies))\b/.test(hint)) {
       return "Commodities";
     }
     return "Real Assets";
@@ -248,10 +249,7 @@ function derivePortfolioConcentrationLabel(
   concentration: ConcentrationDatum[],
 ): string {
   if (!concentration.length) return "Unknown";
-  const largestWeight = concentration[0]?.weightPct || 0;
-  if (largestWeight >= 40) return "High Concentration";
-  if (largestWeight >= 25) return "Medium Concentration";
-  return "Diversified";
+  return classifyConcentration(concentration[0]?.weightPct ?? null).badgeLabel;
 }
 
 function computeHistory(data: PortfolioData): HistoryDatum[] {

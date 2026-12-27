@@ -272,7 +272,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             cmd_anchor = 'cmd=(\n  gcloud run deploy "${_FRONTEND_SERVICE}"'
             stage_env_prefix = (
                 'stage_backend_env=""\n'
-                'if [[ "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then\n'
+                'if [[ "${_TRAFFIC_POSTURE}" == stage_dark && "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then\n'
                 '  backend_run_url="$(gcloud run services describe "consent-protocol" \\\n'
                 '    --project="$PROJECT_ID" --region="${_REGION}" \\\n'
                 "    --format='value(status.url)' 2>/dev/null || true)\"\n"
@@ -295,7 +295,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             min_parse_prefix = (
                 'if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then\n'
                 '  [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1\n'
-                '  frontend_min_flags=("--min-instances=0")\n'
+                '  frontend_min_flags=("--min-instances=1")\n'
                 'elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
                 '  frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"\n'
                 "  frontend_min_flags=(\n"
@@ -1101,6 +1101,28 @@ def test_deploy_refuses_a_missing_or_malformed_digest(
     assert not capture.exists(), "nothing may be submitted without a valid digest"
 
 
+@pytest.mark.parametrize("target", ["shared-dev", "scope-commerce-sandbox"])
+def test_dev_web_memory_is_scoped_to_shared_dev(target: str, tmp_path: Path) -> None:
+    steps = _workflow_steps("dev")
+    deploy = next(step for step in steps if step.get("id") == "deploy-frontend")
+    deploy["run"] = deploy["run"].replace("${{ env.PROTOCOL_PYTHON }}", sys.executable)
+    script, capture = frontend_deploy_script(steps, LANES["dev"][1], tmp_path)
+    result = _run(
+        script,
+        cwd=ROOT,
+        env={
+            "DEV_TARGET": target,
+            "FRONTEND_PREBUILT": "false",
+            "FRONTEND_BUILD_SUBSTITUTIONS": BUILD_SUBS,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    args = capture.read_text().splitlines()
+    substitutions = next(arg for arg in args if arg.startswith("--substitutions="))
+    memory = [pair for pair in substitutions.split(",") if pair.startswith("_CLOUD_RUN_MEMORY=")]
+    assert memory == (["_CLOUD_RUN_MEMORY=1Gi"] if target == "shared-dev" else [])
+
+
 @pytest.mark.parametrize("lane", sorted(LANES))
 def test_deploy_submits_the_pinned_digest_without_source(lane: str, tmp_path: Path) -> None:
     project = LANES[lane][1]
@@ -1122,6 +1144,8 @@ def test_deploy_submits_the_pinned_digest_without_source(lane: str, tmp_path: Pa
     substitutions = next(arg for arg in args if arg.startswith("--substitutions="))
     assert f",_SKIP_IMAGE_BUILD=true,_IMAGE_REFERENCE={reference}" in substitutions
     assert f",{BUILD_SUBS}," in substitutions
+    if lane == "dev":
+        assert substitutions.split(",").count("_CLOUD_RUN_MEMORY=1Gi") == 1
     if lane == "production":
         assert ",_CLOUD_RUN_TIMEOUT_SECONDS=300," in substitutions
 

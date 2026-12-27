@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +30,24 @@ FORBIDDEN_AGENT_CLIENT = (
 )
 
 
+def check_client_pins(web: Path) -> list[str]:
+    """The reviewed pair must be both declared and resolved at the same exact version."""
+    expected = "1.0.4"
+    dependencies = json.loads((web / "package.json").read_text())["dependencies"]
+    packages = json.loads((web / "package-lock.json").read_text())["packages"]
+    failures = []
+    for name in ("@ag-ui/core", "@ag-ui/client"):
+        pins = {
+            "manifest": dependencies.get(name),
+            "lock root": packages[""]["dependencies"].get(name),
+            "resolved": packages.get(f"node_modules/{name}", {}).get("version"),
+        }
+        for source, actual in pins.items():
+            if actual != expected:
+                failures.append(f"{name} {source} must pin {expected}, got {actual!r}")
+    return failures
+
+
 def main() -> int:
     failures: list[str] = []
     retired = ROOT / "consent-protocol/api/routes/finance/agent_chat.py"
@@ -44,17 +63,17 @@ def main() -> int:
                     failures.append(f"{path.relative_to(ROOT)} contains {marker!r}")
 
     pyproject = (ROOT / "consent-protocol/pyproject.toml").read_text()
-    package = (ROOT / "hushh-webapp/package.json").read_text()
+    failures.extend(check_client_pins(ROOT / "hushh-webapp"))
     route = (ROOT / "consent-protocol/api/routes/one/agent_chat.py").read_text()
     client = (ROOT / "hushh-webapp/lib/services/agent-chat-client.ts").read_text()
     for marker in FORBIDDEN_AGENT_CLIENT:
         if marker in client:
-            failures.append(f"Agent Chat client contains retired parser marker {marker!r}")
+            failures.append(
+                f"Agent Chat client contains retired parser marker {marker!r}"
+            )
     required = {
         "ag-ui-adk==0.7.0": pyproject,
         "ag-ui-protocol==0.1.21": pyproject,
-        '"@ag-ui/core": "0.0.59"': package,
-        '"@ag-ui/client": "0.0.59"': package,
         "ADKAgent.from_app": route,
         "ResumabilityConfig(is_resumable=True)": route,
         'path="/api/one/agent-chat"': route,

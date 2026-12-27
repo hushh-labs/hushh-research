@@ -191,7 +191,7 @@ export function DirectMessageCardRequestCard({
         {badge ? (
           <Badge variant={badge.variant}>{badge.label}</Badge>
         ) : loading ? (
-          <span className="text-[11px] text-muted-foreground">Checking…</span>
+          <span className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking…</span>
         ) : null}
       </div>
 

@@ -1,3 +1,4 @@
+import { canEditDirectMessage } from "@/components/direct-messages/direct-message-shared-content";
 import { DirectMessageInboxLocationPreview, locationInboxPreview } from "@/components/direct-messages/direct-message-inbox-location-preview";
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
@@ -1264,4 +1265,20 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(locationInboxPreview({ status: "active", expiresAt: "2026-12-22T12:00:01Z" }, now)).toBe("Shared location");
   });
 
+});
+
+
+describe("read-only shared message editing", () => {
+  const mine = { senderIsViewer: true, content: "Ordinary message" };
+  it.each(["answer-request", "info-request", "wallet-request", "location-share", "wallet-access"])("keeps %s references out of the message editor", tag => {
+    expect(canEditDirectMessage({ ...mine, content: `[${tag}:11111111-2222-4333-8444-555555555555]` })).toBe(false);
+  });
+  it("keeps documents read-only while allowing text and media captions", () => {
+    expect(canEditDirectMessage(mine)).toBe(true);
+    expect(canEditDirectMessage({ ...mine, attachment: { kind: "document", mimeType: "application/pdf" } })).toBe(false);
+    expect(canEditDirectMessage({ ...mine, attachment: { kind: "photo", mimeType: "image/jpeg" } })).toBe(true);
+    expect(canEditDirectMessage({ ...mine, attachment: { kind: "audio", mimeType: "audio/wav" } })).toBe(true);
+    expect(canEditDirectMessage({ ...mine, senderIsViewer: false })).toBe(false);
+    expect(canEditDirectMessage({ ...mine, deletedForEveryoneAt: "2026-12-24T10:00:00Z" })).toBe(false);
+  });
 });

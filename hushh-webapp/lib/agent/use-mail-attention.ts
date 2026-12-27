@@ -4,20 +4,12 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 
 import { useAuth } from "@/hooks/use-auth";
 import { FEED_STATE_CHANGED_EVENT, feedStateChangeReason } from "@/lib/feed/feed-events";
-import { receiptSnapshotRows, type ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import {
-  formatReceiptAmount,
-  receiptAttentionLabel,
-  UNAVAILABLE_RECEIPT_AMOUNT,
-  type RecentReceiptRow,
-} from "@/lib/profile/gmail-receipt-presentation";
 import {
   GmailInformationRequestsService,
   type GmailInformationRequestWorkflow,
 } from "@/lib/services/gmail-information-requests-service";
-import { MailReceiptResourceService } from "@/lib/services/mail-receipt-resource-service";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -59,8 +51,6 @@ export type UseMailAttentionResult = {
 
 const REFRESH_INTERVAL_MS = 120_000;
 const REFRESH_SPACING_MS = 15_000;
-/** Receipt attention is a point-in-time fact; an old notice is not a nudge. */
-const RECEIPT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const REQUEST_LIMIT = 10;
 const MAX_ITEMS = 10;
 const EMPTY_ITEMS: readonly MailAttentionItem[] = Object.freeze([]);
@@ -75,49 +65,6 @@ const SUMMARY_NOUNS: Record<MailAttentionReason, readonly [string, string]> = {
   details_request: ["request for your details", "requests for your details"],
   renewal_due: ["renewal due", "renewals due"],
 };
-
-/** Only stated, current attention: no prediction, review guess or archived group. */
-function factualReason(row: RecentReceiptRow): MailAttentionReason | null {
-  if (row.archived || row.sourceUnavailable || row.attentionIsPrediction) return null;
-  const reason = row.attentionReason;
-  if (row.attentionState === "needs_attention" && (reason === "overdue" || reason === "payment_failed" || reason === "suspended")) return reason;
-  if (row.attentionState === "coming_up" && reason === "renewal_due") return reason;
-  return null;
-}
-
-/** The newest mail in a group is the one that set its current state. */
-function latestEvent(row: RecentReceiptRow, times: ReadonlyMap<string, string>): { ref: string; at: string } | null {
-  let latest: { ref: string; at: string } | null = null;
-  for (const ref of row.sourceReceiptKeys) {
-    const at = times.get(ref);
-    if (at && (!latest || Date.parse(at) > Date.parse(latest.at))) latest = { ref, at };
-  }
-  return latest;
-}
-
-/** Projects the shared, already-decided receipt groups. No new grouping or provider read. */
-export function receiptAttentionCandidates(snapshot: ReceiptSnapshot): MailAttentionItem[] {
-  let rows: RecentReceiptRow[];
-  try { rows = receiptSnapshotRows(snapshot); } catch { return []; }
-  const times = new Map<string, string>();
-  for (const record of snapshot.sync?.records ?? []) {
-    const ref = record.row.events[0]?.ref;
-    if (ref && record.source_time) times.set(ref, record.source_time);
-  }
-  return rows.flatMap((row) => {
-    const reason = factualReason(row);
-    const event = reason ? latestEvent(row, times) : null;
-    if (!reason || !event) return [];
-    const label = receiptAttentionLabel(row.attentionState, row.attentionReason) ?? "";
-    const amount = formatReceiptAmount(row.currency, row.amount);
-    const id = `receipt:${row.id}`;
-    return [{
-      id, stateKey: mailAttentionStateKey(id, `${reason}:${event.ref}`), source: "receipt" as const, reason,
-      title: row.merchantName, subtitle: amount === UNAVAILABLE_RECEIPT_AMOUNT ? label : `${label} · ${amount}`,
-      receivedAt: event.at, sourceRef: row.id,
-    }];
-  });
-}
 
 function readableLabel(label: unknown): string {
   if (typeof label !== "string") return "";
@@ -193,23 +140,6 @@ function useMailAttentionRefresh(active: boolean, epoch: number): { key: number;
   return tick;
 }
 
-type ReceiptSession = { ownerId: string | null; vaultKey: string | null; vaultOwnerToken: string | null; account: string | null };
-
-/** Reads the Mail Receipts resource: memory first, then the owner's encrypted device copy. */
-function useReceiptAttention({ ownerId, vaultKey, vaultOwnerToken, account }: ReceiptSession, refreshKey: number) {
-  const resource = useSyncExternalStore(
-    MailReceiptResourceService.subscribe,
-    () => MailReceiptResourceService.peek(ownerId ?? "", account ?? ""),
-    () => MailReceiptResourceService.peek("", ""),
-  );
-  useEffect(() => {
-    if (!ownerId || !vaultKey || !vaultOwnerToken || !account || resource.hydrated) return;
-    void MailReceiptResourceService.hydrate({ userId: ownerId, vaultKey, vaultOwnerToken }, account).catch(() => undefined);
-  }, [ownerId, vaultKey, vaultOwnerToken, account, resource.hydrated, refreshKey]);
-  const snapshot = ownerId && account ? resource.snapshot : null;
-  return useMemo(() => (snapshot ? receiptAttentionCandidates(snapshot) : []), [snapshot]);
-}
-
 type RequestSession = {
   active: boolean; scope: symbol; epoch: number; vaultOwnerToken: string | null;
   idTokenProvider: () => Promise<string>; refreshKey: number;
@@ -263,7 +193,6 @@ export function useMailAttention(): UseMailAttentionResult {
     [ownerId, account, active],
   );
   const tick = useMailAttentionRefresh(active, epoch);
-  const receipts = useReceiptAttention({ ownerId: active ? ownerId : null, vaultKey, vaultOwnerToken, account }, tick.key);
   const requests = useDetailRequests({ active, scope, epoch, vaultOwnerToken, idTokenProvider, refreshKey: tick.key });
   const dismissals = useSyncExternalStore(
     subscribeMailAttentionDismissals,
@@ -272,12 +201,11 @@ export function useMailAttention(): UseMailAttentionResult {
   );
   const items = useMemo(() => {
     if (!active) return EMPTY_ITEMS;
-    const recent = receipts.filter((item) => tick.at - receivedMs(item) <= RECEIPT_WINDOW_MS);
-    return [...recent, ...requests]
+    return requests
       .filter((item) => !isMailAttentionHidden(dismissals, item.stateKey, tick.at))
       .sort(byPriority)
       .slice(0, MAX_ITEMS);
-  }, [active, receipts, requests, dismissals, tick.at]);
+  }, [active, requests, dismissals, tick.at]);
   const ownerRef = useRef(ownerId);
   useEffect(() => { ownerRef.current = ownerId; }, [ownerId]);
   const choose = useCallback((item: MailAttentionItem, hide: typeof snoozeMailAttention) => {

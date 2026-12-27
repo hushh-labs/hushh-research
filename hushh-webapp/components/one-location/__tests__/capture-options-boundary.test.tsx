@@ -91,11 +91,11 @@ describe("One Location capture-options boundary", () => {
     );
   });
 
-  it("manual and command check-in both request a current measured fix", () => {
+  it("nearby discovery, manual and command check-in request a current measured fix", () => {
     const source = parse("components/one-location/nearby-check-in/nearby-check-in-sheet.tsx");
     const captures = nodes(source, ts.isCallExpression)
       .filter(call => call.expression.getText() === "captureCurrentPosition" && call.arguments.length > 0);
-    expect(captures).toHaveLength(2);
+    expect(captures).toHaveLength(3);
     for (const capture of captures) {
       for (const branch of optionBranches(capture.arguments[0]!)) {
         expect(ts.isObjectLiteralExpression(branch)).toBe(true);
@@ -182,14 +182,20 @@ describe("One Location CTA latency contract", () => {
     }
   });
 
-  it("the review queue warms the position before Approve is pressed", () => {
-    const source = page();
-    expect(source).toContain(
-      "void OneLocationService.captureCurrentPosition().catch(() => null);",
+  it("review queue and workspace effects never acquire position before an explicit owner gesture", () => {
+    const ast = parse("app/one/location/page.tsx");
+    // Incoming access requests and passive workspace entry must stay strictly
+    // read-only until an explicit owner gesture authorizes GPS acquisition.
+    const effectCaptures = nodes(ast, ts.isCallExpression).filter(
+      (call) =>
+        call.expression.getText() === "useEffect" &&
+        nodes(call, ts.isCallExpression).some(
+          (inner) =>
+            inner.expression.getText() ===
+            "OneLocationService.captureCurrentPosition",
+        ),
     );
-    // Never outside a granted permission: an ungated capture would spend the
-    // single system prompt iOS grants at a moment the user cannot explain.
-    expect(source).toContain('if (permission?.state !== "granted") return;');
+    expect(effectCaptures).toHaveLength(0);
   });
 
   it("the Location workspace and Chat use the same measured heartbeat fix", () => {

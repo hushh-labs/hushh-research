@@ -1,10 +1,10 @@
-/* Manage mailboxes. App tokens only; destructive actions use the danger role and sit apart from the rest. */
+/* The connected mailboxes. App tokens only; destructive actions use the danger role and sit apart from the rest. */
 .footer { display: flex; justify-content: center; padding: 8px 0 4px; }
 .trigger {
   min-height: 44px;
   padding-inline: 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
   background: transparent;
   color: var(--app-secondary-label);
   font: inherit;
@@ -19,15 +19,18 @@
 .list { margin: 0; padding: 0; list-style: none; }
 .row {
   display: flex;
-  min-height: 56px;
+  min-height: 64px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px;
   border-bottom: 1px solid var(--app-card-border-standard);
 }
 .row:last-child { border-bottom: 0; }
 .address { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-size: var(--one-type-label-size); line-height: 21px; }
-.disconnect {
+.mailbox { display: grid; flex: 1; min-width: 0; padding-block: 10px; }
+.detail { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
+.disconnect, .signIn {
+  flex: none;
   min-height: 44px;
   padding-inline: 8px;
   border: 0;
@@ -38,5 +41,23 @@
   font-weight: 600;
   cursor: pointer;
 }
-.disconnect:disabled { opacity: 0.5; cursor: default; }
-.disconnect:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 8px; }
+.signIn { color: var(--app-accent); }
+.disconnect:disabled, .signIn:disabled { opacity: 0.5; cursor: default; }
+.disconnect:focus-visible, .signIn:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-inner); }
+.add {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-accent);
+  font: inherit;
+  font-size: var(--one-type-action-size);
+  font-weight: 600;
+  cursor: pointer;
+}
+.add:disabled { opacity: 0.5; cursor: default; }
+.add:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-inner); }

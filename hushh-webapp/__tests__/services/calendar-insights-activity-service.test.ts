@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readCalendarActivity } from "@/lib/services/calendar-insights-activity-service";
+import { CalendarInsightsService } from "@/lib/services/calendar-insights-service";
+import { readCalendarActivity, readCalendarActivityCombined } from "@/lib/services/calendar-insights-activity-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 
-const mocks = vi.hoisted(() => ({ privateRead: vi.fn(), privateCustody: vi.fn() }));
+const mocks = vi.hoisted(() => ({ apiFetch: vi.fn(), privateRead: vi.fn(), privateCustody: vi.fn() }));
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mocks.apiFetch } }));
 vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: mocks.privateCustody }));
 vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/google-calendar-service")>(),
@@ -79,5 +81,32 @@ describe("private Calendar Insights transport", () => {
     await expect(readCalendarActivity({ ...params, accountId: secondary, mode: "activity" })).rejects.toThrow("incomplete");
     await expect(readCalendarActivity({ ...params, accountId: secondary, mode: "activity" })).rejects.toMatchObject({ status: 409 });
     expect(mocks.privateRead).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Hub Calendar combined activity", () => {
+  const options = { ...params, accountId: primary, getIdToken: async () => "test" };
+  const combined = { account_id: primary, activity: page(primary), archive: page(primary) };
+
+  beforeEach(() => { mocks.privateCustody.mockResolvedValue(false); });
+
+  it("hydrates both pages in one request without applying the file-library schema", async () => {
+    mocks.apiFetch.mockResolvedValueOnce(Response.json(combined));
+    await expect(readCalendarActivityCombined(options)).resolves.toEqual({
+      activity: combined.activity, history: combined.archive,
+    });
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mocks.apiFetch.mock.calls[0][1].body)).toMatchObject({ mode: "combined", account_id: primary });
+  });
+
+  it.each(["activity", "archive"])("rejects a mismatched %s account", async key => {
+    mocks.apiFetch.mockResolvedValueOnce(Response.json({ ...combined, [key]: page(secondary) }));
+    await expect(readCalendarActivityCombined(options)).rejects.toThrow("This calendar returned incomplete information");
+  });
+
+  it("still rejects an activity payload for a library request", async () => {
+    mocks.apiFetch.mockResolvedValueOnce(Response.json(combined));
+    await expect(CalendarInsightsService.read("meetings", { account_id: primary }, "test"))
+      .rejects.toThrow("Meeting information was incomplete");
   });
 });

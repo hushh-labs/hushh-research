@@ -15,6 +15,7 @@ export type HistoryPort = {
   ready: boolean;
   disabled?: boolean;
   createDisabled?: boolean;
+  readOnly?: boolean;
   open: boolean;
   surface: "one" | "puppy";
   conversations: readonly AgentChatConversation[];
@@ -30,7 +31,7 @@ export type HistoryPort = {
   setOpen: (open: boolean) => void;
   openConnectors?: () => void;
   openDriveReview?: () => void;
-  pinnedOne?: { id: string | null; selected: boolean; waiting: number; select: () => void };
+  pinnedOne?: { id: string | null; selected: boolean; waiting: number; select: () => void; clear?: (id: string) => void | Promise<void> };
   categorize?: (id: string, label: string | null) => void | Promise<void>;
 };
 
@@ -53,9 +54,24 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
   const enabled = port.ready && !port.disabled;
   const createEnabled = port.ready && !(port.createDisabled ?? port.disabled);
   const sections: NativeDrawerSection[] = [{ id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled: createEnabled }] }];
+  // Give each verified Main its own opaque action. A replacement Main must
+  // advance the projection even if the visible pin looks identical.
+  const mainId = pinned?.id;
+  const clear = pinned?.clear;
+  const clearKey = mainId && clear && !pinConflict &&
+    port.conversations.some(row => row.id === mainId && row.is_main_chat === true)
+    ? `clear-main:${mainId}` : null;
+  for (const key of handles.keys()) if (key.startsWith("clear-main:") && key !== clearKey) handles.delete(key);
   if (pinned) {
+    let clearMainActionId: string | undefined;
+    if (clearKey && mainId && clear) {
+      clearMainActionId = handles.get(clearKey) ?? `clear-${crypto.randomUUID()}`;
+      handles.set(clearKey, clearMainActionId);
+      callbacks.set(clearMainActionId, () => clear(mainId));
+    }
     if (!pinConflict) callbacks.set("one-stream", pinned.select);
     sections.unshift({ id: "pinned", rows: [{ id: "one-stream", label: "One", detail: "Main chat",
+      ...(clearMainActionId ? { clearMainActionId, pending: mainId === port.pending } : {}),
       selected: pinned.selected && !pinConflict, enabled: enabled && !pinConflict, ...(pinned.waiting > 0 ? { trailing: String(pinned.waiting) } : {}) }] });
   }
   const searchHandles = new Set(port.search?.results.map(result =>
@@ -96,8 +112,8 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
       if (!id) { id = `chat-${crypto.randomUUID()}`; handles.set(key, id); }
       const renameActionId = `${id}-rename`, deleteActionId = `${id}-delete`;
       callbacks.set(id, () => port.select(conversation.id));
-      const editable = port.surface === "puppy" ||
-        (conversation.is_main_chat === false && conversation.id !== pinned?.id);
+      const editable = !port.readOnly && (port.surface === "puppy" ||
+        (conversation.is_main_chat === false && conversation.id !== pinned?.id));
       if (editable) callbacks.set(renameActionId, choice => {
         const title = normalizeTitle(choice.text ?? "");
         if (!title || title.length > 160) return;
@@ -125,5 +141,7 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
 export function useNativeHistoryPresentation(port: HistoryPort): "web" | "preparing" | "native" | "blocked" {
   return useNativeDrawerPresentation({ family: "history", owner: port.owner, vaultEpoch: port.vaultEpoch,
     ready: port.ready, open: port.open, title: port.surface === "puppy" ? "Puppy chats" : "Chats",
-    searchable: true, historyMessageSearch: !!port.search, loading: port.loading, project: handles => nativeHistoryProjection(port, handles) });
+    searchable: true, historyMessageSearch: !!port.search, historyClearMain: !!port.pinnedOne?.clear,
+    loading: port.loading && !port.search?.query.trim() && !port.conversations.some(row => row.id !== port.pinnedOne?.id),
+    project: handles => nativeHistoryProjection(port, handles) });
 }

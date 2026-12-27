@@ -18,8 +18,10 @@ import {
 type Terms = Parameters<PodScheduledTasksClient["scheduleOne"]>[0];
 
 export function ChatAgentScheduleReview({
-  proposal, ownerId, goalCredentials, disabled, onReply, onDismiss, onScheduled,
+  requestId, proposal, ownerId, goalCredentials, disabled, onReply, onDismiss, onScheduled,
 }: {
+  /** The run is stored under this id, so confirming the same card again returns the same run. */
+  requestId: string;
   proposal: PodScheduleProposal;
   ownerId: string;
   goalCredentials?: TodoWriteParams;
@@ -94,7 +96,7 @@ export function ChatAgentScheduleReview({
         }
         approved.current = {
           title: proposal.title, goal: proposal.instruction, runAt: firstRun, expiresAt: expiry,
-          timezone: proposal.timezone, requestId: crypto.randomUUID(),
+          timezone: proposal.timezone, requestId,
           ...(goal ? { goalId: goal.id } : {}),
           ...(repeating ? {
             recurrence: {

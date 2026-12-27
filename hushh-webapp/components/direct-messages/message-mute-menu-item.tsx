@@ -16,7 +16,7 @@ import {
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 
-type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean; serverConfirmed?: boolean };
+type State = { scope: object; phase: "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean; serverConfirmed?: boolean };
 
 /** Mounted only in the open chat menu; reopening always confirms current server state. */
 export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, initialFavorite, onMutedChanged, onFavoriteChanged, onSaved }: {
@@ -37,12 +37,16 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
   const saved = useRef(onSaved); saved.current = onSaved;
   const hasInitialMuted = typeof initialMuted === "boolean";
   const hasInitialFavorite = typeof initialFavorite === "boolean";
+  const initialMutedRef = useRef(initialMuted); initialMutedRef.current = initialMuted;
+  const initialFavoriteRef = useRef(initialFavorite); initialFavoriteRef.current = initialFavorite;
   const request = useRef<{ controller: AbortController; pending: boolean; write: boolean } | null>(null);
-  const [state, setState] = useState<State>(() =>
-    hasInitialMuted
-      ? { scope, phase: "ready", muted: initialMuted, ...(hasInitialFavorite ? { favorite: initialFavorite } : {}), serverConfirmed: false }
-      : { scope, phase: "loading" },
-  );
+  const [state, setState] = useState<State>(() => ({
+    scope,
+    phase: "ready",
+    muted: hasInitialMuted ? initialMuted : false,
+    ...(hasInitialFavorite ? { favorite: initialFavorite } : {}),
+    serverConfirmed: false,
+  }));
   const perform = useCallback(async (muted?: boolean, favorite?: boolean) => {
     const isWrite = muted !== undefined || favorite !== undefined;
     if (request.current?.pending && (!isWrite || request.current.write)) return;
@@ -56,9 +60,19 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
     request.current = lease;
     const current = () => request.current === lease && latestScope.current === scope
       && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
-    if (isWrite || !hasInitialMuted) {
-      setState(previous => ({ scope, phase: !isWrite ? "loading" : "saving",
-        ...(previous.scope === scope ? { muted: previous.muted, favorite: previous.favorite } : {}) }));
+    if (isWrite) {
+      setState(previous => {
+        const same = previous.scope === scope;
+        const fallbackMuted = typeof initialMutedRef.current === "boolean" ? initialMutedRef.current : false;
+        const fallbackFavorite = typeof initialFavoriteRef.current === "boolean" ? initialFavoriteRef.current : undefined;
+        return {
+          scope,
+          phase: "ready",
+          muted: muted !== undefined ? muted : same ? previous.muted : fallbackMuted,
+          favorite: favorite !== undefined ? favorite : same ? previous.favorite : fallbackFavorite,
+          serverConfirmed: same ? previous.serverConfirmed : false,
+        };
+      });
     }
     try {
       const idToken = await token.current();
@@ -85,7 +99,7 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
     } finally {
       lease.pending = false;
     }
-  }, [scope, hasInitialMuted]);
+  }, [scope]);
 
   useEffect(() => {
     const retire = () => {
@@ -103,14 +117,16 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
 
   const value = state.scope === scope
     ? state
-    : hasInitialMuted
-      ? { scope, phase: "ready" as const, muted: initialMuted, ...(hasInitialFavorite ? { favorite: initialFavorite } : {}), serverConfirmed: false }
-      : { scope, phase: "loading" as const };
+    : {
+        scope,
+        phase: "ready" as const,
+        muted: hasInitialMuted ? initialMuted : false,
+        ...(hasInitialFavorite ? { favorite: initialFavorite } : {}),
+        serverConfirmed: false,
+      };
   const ready = value.phase === "ready";
   const Icon = value.muted ? BellOff : Bell;
-  const label = ready ? value.muted ? "Unmute chat" : "Mute chat"
-    : value.phase === "loading" ? "Checking chat settings…"
-    : value.phase === "saving" ? "Saving chat settings…"
+  const label = ready ? (value.muted ? "Unmute chat" : "Mute chat")
     : value.phase === "error" ? "Retry chat settings" : "Chat settings unavailable";
   return <>
     <DropdownMenuItem disabled={!ready && value.phase !== "error"}

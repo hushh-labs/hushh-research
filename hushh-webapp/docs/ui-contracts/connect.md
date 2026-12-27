@@ -755,7 +755,7 @@ and object URLs are not durable plaintext caches.
 
 | Chat surface | Exact English copy/accessible control |
 | --- | --- |
-| Status/transcript | `Circle chat`; `Connecting chat…`; `You no longer have access to this circle chat.`; `Reconnect`; `Load earlier messages`; `Loading messages…`; `Start the conversation. Say hello or share a file.`; `Go to latest messages` |
+| Status/transcript | `Circle chat`; `Connecting chat…`; `You no longer have access to this circle chat.`; `Reconnect`; `Load earlier messages`; `Loading messages…`; `Say hello to start`; `Go to latest messages` |
 | Composer | `Message…`; `Attach photo, video, or document`; `Choose a file up to 5 MB.`; `Send message`; `Retry message`; `Reply`; `Cancel reply`; `View original message from {name}` |
 | Delivery/body | `Delivery is unconfirmed. Retry sends the same message safely.`; `This message was deleted.`; `This message could not be opened on this device.`; `Original message unavailable`; `Edited`; `Sending…`; `Delivery unconfirmed`; `Sent`; `Sent · Read by {N} of {M}`; `Seen by everyone` |
 | Options | Accessible `Message options`, **ChevronDown**, not three dots; quick `❤️ 😂 😮 😢 👍 🙏`; `More reactions…`; `Reply`; own `Edit`; `Delete for me`; own `Delete for everyone` |

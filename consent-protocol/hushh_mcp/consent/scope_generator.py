@@ -1215,6 +1215,7 @@ class DynamicScopeGenerator:
         color_hex = metadata.color_hex if metadata else None
         domain_display = metadata.display_name if metadata else domain.title()
         domain_description = metadata.description if metadata else None
+        description: str | None
 
         if attribute_key:
             # A branch scope such as ``attr.financial.profile.*``. It grants one

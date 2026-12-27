@@ -303,8 +303,8 @@ function normalizeConnectorSyncState(
 
 function deriveTaskTitle(kind: GmailConnectorTaskKind): string {
   if (kind === "gmail_bootstrap") return "Scanning Mail in the background";
-  if (kind === "gmail_backfill") return "Fetching older receipts";
-  return "Syncing Mail receipts";
+  if (kind === "gmail_backfill") return "Fetching older mail";
+  return "Updating Mail";
 }
 
 function deriveTaskDescription(
@@ -317,17 +317,17 @@ function deriveTaskDescription(
   if (run?.status === "failed") {
     return sanitizeGmailUserMessage(run.error_message, {
       fallback:
-        "We couldn't update your receipts. Please try again in a moment.",
-      authFallback: "Reconnect Gmail to continue syncing your receipts.",
+        "We couldn't update your mail. Please try again in a moment.",
+      authFallback: "Reconnect Gmail to keep using it.",
     });
   }
   if (kind === "gmail_bootstrap") {
-    return "One is scanning your recent Mail receipts in the background.";
+    return "One is checking your recent mail in the background.";
   }
   if (kind === "gmail_backfill") {
-    return "One is fetching older Mail receipts without blocking the UI.";
+    return "One is getting older mail in the background.";
   }
-  return "One is syncing Mail receipts without blocking the UI.";
+  return "One is updating Mail in the background.";
 }
 
 function readPersistedState(): Record<string, GmailConnectorEntry> {
@@ -574,8 +574,8 @@ function finishTaskFromRun(
   if (run.status === "failed") {
     const safeMessage = sanitizeGmailUserMessage(run.error_message, {
       fallback:
-        "We couldn't update your receipts. Please try again in a moment.",
-      authFallback: "Reconnect Gmail to continue syncing your receipts.",
+        "We couldn't update your mail. Please try again in a moment.",
+      authFallback: "Reconnect Gmail to keep using it.",
     });
     AppBackgroundTaskService.failTask(taskId, safeMessage, safeMessage);
     return;

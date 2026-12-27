@@ -1018,3 +1018,14 @@ async def test_shared_runtime_uses_configured_openai_only_with_matching_processi
     )
     assert claims["model"] == "gpt-fixture"
     assert claims["provenance"] == "hub_execution"
+
+
+def test_an_expired_request_is_named_so_the_app_does_not_offer_a_retry():
+    from hushh_mcp.services.pkm_answer_request_service import AnswerRequestError
+
+    error = routes._http(AnswerRequestError("request_expired"))
+    assert error.status_code == 409
+    assert error.detail == {
+        "code": "ANSWER_REQUEST_EXPIRED",
+        "message": "This request has expired. A new request is needed.",
+    }

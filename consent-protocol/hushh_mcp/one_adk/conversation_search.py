@@ -117,6 +117,7 @@ async def search_conversations(
     consent: Callable[[Any], Awaitable[tuple[dict[str, str], dict[str, str]]]],
     check_access: Callable[[], Awaitable[None]],
     disconnected: Callable[[], Awaitable[bool]],
+    without_deleted: Callable[[Any], Awaitable[tuple[Any, frozenset[str]]]] | None = None,
 ) -> dict[str, Any]:
     query = " ".join(input.query.split())
     if not query:
@@ -151,6 +152,9 @@ async def search_conversations(
         if await disconnected():
             raise asyncio.CancelledError("Search cancelled")
         await check_access()
+        hidden: frozenset[str] = frozenset()
+        if without_deleted is not None:
+            session, hidden = await without_deleted(session)
         before = cursor.get("before") if session.id == cursor.get("session") else None
         consent_by_invocation, consent_ended = await consent(session)
         submitted = {value for event in session.events if (value := _submitted_source_id(event))}
@@ -168,7 +172,8 @@ async def search_conversations(
                 _safe_agent_history_metadata(event, submitted, providers),
             ),
         )
-        pool = projection["messages"]
+        messages = [row for row in projection["messages"] if row["id"] not in hidden]
+        pool = messages
         if before:
             position = next((index for index, row in enumerate(pool) if row["id"] == before), None)
             if position is None:
@@ -180,7 +185,7 @@ async def search_conversations(
         category, source = _session_category_projection(session)
         conversation = {
             "id": session.id,
-            "title": _visible_title(session, projection["messages"]),
+            "title": _visible_title(session, messages),
             "is_main_chat": main_chat_role(session),
             "category": category,
             "category_source": source,

@@ -44,7 +44,7 @@ import {
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
 } from "@/components/app-ui/app-page-shell";
@@ -366,6 +366,7 @@ function TopShellBreadcrumbTrail({
   items: TopShellBreadcrumbItem[];
 }) {
   if (!items.length) return null;
+  const hasParent = items.length > 1;
   return (
     <nav
       aria-label="Breadcrumb"
@@ -374,15 +375,14 @@ function TopShellBreadcrumbTrail({
     >
       {items.map((item, index) => {
         const isLast = index === items.length - 1;
-        const isLocationRoot = item.label === "Location";
         return (
           <span
             key={`${item.label}-${index}`}
             className={cn(
               "flex items-center gap-1",
-              isLast || isLocationRoot
-                ? "shrink-0 whitespace-nowrap"
-                : "min-w-0 shrink",
+              isLast && hasParent
+                ? "min-w-0 flex-1"
+                : "shrink-0 whitespace-nowrap",
             )}
           >
             {index > 0 ? (
@@ -394,12 +394,7 @@ function TopShellBreadcrumbTrail({
             {item.href && !isLast ? (
               <button
                 type="button"
-                className={cn(
-                  "text-[color:var(--app-secondary-label)] transition-colors hover:text-current",
-                  isLocationRoot
-                    ? "shrink-0 whitespace-nowrap"
-                    : "min-w-0 max-w-[9rem] shrink truncate",
-                )}
+                className="max-w-[9rem] shrink-0 truncate whitespace-nowrap text-[color:var(--app-secondary-label)] transition-colors hover:text-current"
                 onClick={() =>
                   requestInternalAppNavigation({
                     href: item.href!,
@@ -415,10 +410,10 @@ function TopShellBreadcrumbTrail({
               <span
                 className={cn(
                   isLast
-                    ? "min-w-0 shrink-0 font-semibold text-current"
-                    : isLocationRoot
-                      ? "shrink-0 whitespace-nowrap text-[color:var(--app-secondary-label)]"
-                      : "min-w-0 shrink truncate text-[color:var(--app-secondary-label)]",
+                    ? hasParent
+                      ? "min-w-0 truncate font-semibold text-current"
+                      : "min-w-0 shrink-0 font-semibold text-current"
+                    : "max-w-[9rem] shrink-0 truncate whitespace-nowrap text-[color:var(--app-secondary-label)]",
                 )}
                 aria-current={isLast ? "page" : undefined}
               >
@@ -443,7 +438,6 @@ export function AppTopShell(props: AppTopShellProps) {
 }
 
 const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }: AppTopShellProps) {
-  const router = useRouter();
   const rawSearchParams = useSearchParams();
   const overlayFreeSearchString = stripTransientOverlaySearchString(rawSearchParams);
   const searchParams = useMemo(
@@ -944,6 +938,15 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     null,
   );
 
+  const openPersonaRoute = useCallback((href: string) => {
+    requestInternalAppNavigation({
+      href,
+      scroll: true,
+      source: "tap",
+      feedback: "selection",
+    });
+  }, []);
+
   const handlePersonaSelect = useCallback(
     async (target: Persona) => {
       const nextRoute = routeForPersona({
@@ -975,7 +978,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
 
       if (target === activePersona) {
         if (pathname === ROUTES.RIA_ONBOARDING && target === "investor") {
-          router.push(nextRoute);
+          openPersonaRoute(nextRoute);
         }
         return;
       }
@@ -983,7 +986,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       if (target === "ria" && riaCapability !== "switch") {
         setSwitchingPersona(target);
         trackRiaExistingSessionEntry();
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
         return;
       }
 
@@ -997,7 +1000,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         if (target === "ria") {
           trackRiaExistingSessionEntry();
         }
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
       } catch (error) {
         console.error("[TopAppBar] Failed to switch persona:", error);
         trackEvent("persona_switched", {
@@ -1013,10 +1016,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       activePersona,
       lastKaiPath,
       lastRiaPath,
+      openPersonaRoute,
       pathname,
       riaCapability,
       riaEntryRoute,
-      router,
       switchPersona,
     ],
   );
@@ -1160,7 +1163,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       />
                       <span
                         aria-hidden
-                        className="whitespace-nowrap text-[16px] font-semibold leading-none tracking-[-0.035em] text-current"
+                        className="whitespace-nowrap text-one-title font-semibold leading-none tracking-[-0.035em] text-current"
                       >
                         One
                         <span

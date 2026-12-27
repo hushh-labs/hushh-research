@@ -839,32 +839,40 @@ describe("pruneSupersededConnectorSurfaces & continuation dedupe", () => {
     expect(pruned[1]!.nativeSurfaces?.has("cal-turn2")).toBe(true);
   });
 
-  it("retires a stale connect_required card once an adjacent settled continuation answer arrives without emitting a second card", () => {
+  it("keeps the connector card the reply points at after the follow-up answer settles", () => {
     const turn1 = assistantMsg("a-1", {
-      text: "No, Google Calendar is not connected yet.",
-      nativeSurfaces: connectorSurface("calendar", "connect_required", "cal-turn1"),
+      text: "Use the card here to connect Gmail.",
+      nativeSurfaces: connectorSurface("gmail", "connect_required", "gmail-turn1"),
+      structuredExperiences: [
+        {
+          id: "exp-gmail-1",
+          experience: {
+            type: "one.workspace_connector_setup.v1" as const,
+            provider: "gmail" as const,
+            status: "connect_required" as const,
+          },
+        },
+      ],
     });
-    const turn2Settled = assistantMsg("a-2", {
-      text: "Google Calendar is now connected. What would you like to check?",
-      status: "done",
-    });
+    const settled = assistantMsg("a-2", { text: "Gmail is connected. What would you like to check?" });
+    for (const messages of [
+      [turn1, assistantMsg("a-2", { text: "", status: "streaming" })],
+      [turn1, settled],
+      [turn1, settled, { id: "u-2", role: "user" as const, text: "What is new?", status: "done" as const, time: "12:01" },
+        assistantMsg("a-3", { text: "Two new emails." })],
+    ]) {
+      const kept = pruneSupersededConnectorSurfaces(messages as never);
+      expect(kept[0]).toBe(turn1);
+      expect(kept[0]!.nativeSurfaces?.has("gmail-turn1")).toBe(true);
+    }
 
-    const pruned = pruneSupersededConnectorSurfaces([turn1 as never, turn2Settled as never]);
-    expect(pruned[0]!.nativeSurfaces).toBeUndefined();
-    expect(pruned[1]).toBe(turn2Settled);
-
-    // Negative control 1: keep Turn 1's card while Turn 2 is still streaming.
-    const turn2Streaming = assistantMsg("a-2", { text: "", status: "streaming" });
-    const whileStreaming = pruneSupersededConnectorSurfaces([turn1 as never, turn2Streaming as never]);
-    expect(whileStreaming[0]).toBe(turn1);
-    expect(whileStreaming[0]!.nativeSurfaces?.has("cal-turn1")).toBe(true);
-
-    // Negative control 2: keep Turn 1's card when a visible user question separates the turns.
-    const userTurn = { id: "u-2", role: "user" as const, text: "What is the weather?", status: "done" as const, time: "12:01" };
-    const weatherReply = assistantMsg("a-3", { text: "72 degrees and sunny." });
-    const separated = pruneSupersededConnectorSurfaces([turn1 as never, userTurn as never, weatherReply as never]);
-    expect(separated[0]).toBe(turn1);
-    expect(separated[0]!.nativeSurfaces?.has("cal-turn1")).toBe(true);
+    // Negative control: a newer card for the same account takes over from the old one.
+    const replaced = pruneSupersededConnectorSurfaces([
+      turn1,
+      assistantMsg("a-2", { nativeSurfaces: connectorSurface("gmail", "connected", "gmail-turn2") }),
+    ] as never);
+    expect(replaced[0]!.nativeSurfaces).toBeUndefined();
+    expect(replaced[1]!.nativeSurfaces?.has("gmail-turn2")).toBe(true);
   });
 
   it("blocks duplicate connector continuations for the same provider inside the cooldown window without blocking other providers", () => {

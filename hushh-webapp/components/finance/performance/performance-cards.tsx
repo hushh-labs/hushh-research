@@ -14,6 +14,7 @@ import type {
 } from "@/components/finance/views/dashboard-data-mapper";
 import type { DashboardPosition } from "@/components/finance/views/dashboard-portfolio-model";
 import {
+  classifyConcentration,
   concentrationSummary,
   positionsForBand,
   rankMovers,
@@ -36,19 +37,20 @@ export function ConcentrationCard({
   if (!data.length) return null;
   const summary = concentrationSummary(data);
   const largest = summary.largest;
-  const spreadAssessment = largest
-    ? largest.weightPct >= 25
-      ? "heavily concentrated in one holding"
-      : largest.weightPct >= 12
-        ? "moderately concentrated"
-        : "well spread out, not concentrated"
-    : "spread across your holdings";
+  const classification = classifyConcentration(largest?.weightPct ?? null);
+  const resolvedBadge =
+    classification.tier !== "unknown"
+      ? classification.badgeLabel
+      : label && label !== "Unknown"
+        ? label
+        : null;
+  const spreadAssessment = classification.spreadDescription;
   return (
     <SurfaceCard className={cn("min-w-0", financeStyles.detail)} aria-label="Concentration">
       <SurfaceCardContent className={cn(financeStyles.insightCard, "h-full")}>
         <p className="ui-text-section-label">
           Concentration
-          {label && label !== "Unknown" ? <span className={styles.chip}>{label}</span> : null}
+          {resolvedBadge ? <span className={styles.chip}>{resolvedBadge}</span> : null}
         </p>
         {largest ? (
           <p className="text-sm leading-snug text-foreground" data-testid="concentration-plain-summary">

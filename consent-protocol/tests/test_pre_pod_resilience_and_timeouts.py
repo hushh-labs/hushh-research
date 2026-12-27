@@ -31,6 +31,10 @@ class _HealthyCalendar:
                     "start": {"dateTime": self._start_dt},
                     "end": {"dateTime": self._start_dt},
                     "status": "confirmed",
+                    "attendees": [
+                        {"email": "ari@example.test", "response_status": "declined"},
+                        {"email": "owner@example.test", "self": True},
+                    ],
                 }
             ],
         }
@@ -73,7 +77,11 @@ async def test_multi_account_calendar_isolates_slow_secondary_account_timeout(
 
     assert result["status"] == "ok"
     assert result["complete"] is False
-    assert [ev["title"] for ev in result["events"]] == ["Primary Standup"]
+    [event] = result["events"]
+    assert event["title"] == "Primary Standup"
+    # Who declined survives a read of every calendar, and their address does not.
+    assert event["guest_replies"] == {"a… (example.test)": "declined"}
+    assert "attendees" not in event
     assert result["accounts"] == [
         {"account_id": "default", "account_email": "primary@example.test", "status": "checked"},
         {

@@ -15,8 +15,11 @@ export function invitationResourceKey(owner: string, context: readonly unknown[]
   return `${PREFIX}${owner}_${JSON.stringify(context)}`;
 }
 
+/** What a read returns: which side made it is kept, because only a shared read brings Hushh matches. */
+type InvitationResource = CalendarInvitationsResponse & { custody?: "private" | "shared" };
+
 export function invitationSnapshot(key: string) {
-  return key ? CacheService.getInstance().peek<CalendarInvitationsResponse>(key) : null;
+  return key ? CacheService.getInstance().peek<InvitationResource>(key) : null;
 }
 
 export function invalidateInvitationSnapshots(owner: string) {
@@ -24,7 +27,7 @@ export function invalidateInvitationSnapshots(owner: string) {
 }
 
 /** Private invitation snapshots are short-lived and memory-only. */
-export async function loadInvitationResource(key: string, params: Parameters<typeof GoogleCalendarService.invitations>[0], accountEmail?: string | null, force = false): Promise<CalendarInvitationsResponse> {
+export async function loadInvitationResource(key: string, params: Parameters<typeof GoogleCalendarService.invitations>[0], accountEmail?: string | null, force = false): Promise<InvitationResource> {
   const cached = invitationSnapshot(key);
   if (!force && cached?.isFresh) return cached.data;
   const result = await readInvitations({ ...params, accountEmail });

@@ -80,6 +80,14 @@ function DropdownMenuItem({
   inset?: boolean
   variant?: "default" | "destructive"
 }) {
+  // Linked rows use the anchor itself as the control. Other slotted
+  // controls (such as Button) retain ownership of their own feedback.
+  const ripple = <MaterialRipple variant="none" effect="fade" disabled={props.disabled} disableHover className="z-0" />
+  const content = !asChild
+    ? <>{children}{ripple}</>
+    : React.isValidElement<{ href?: unknown; children?: React.ReactNode }>(children) && children.props.href != null
+      ? React.cloneElement(children, {}, children.props.children, ripple)
+      : children
   return (
     <DropdownMenuPrimitive.Item
       asChild={asChild}
@@ -92,7 +100,7 @@ function DropdownMenuItem({
       )}
       {...props}
     >
-      {asChild ? children : <>{children}<MaterialRipple variant="none" effect="fade" disableHover className="z-0" /></>}
+      {content}
     </DropdownMenuPrimitive.Item>
   )
 }

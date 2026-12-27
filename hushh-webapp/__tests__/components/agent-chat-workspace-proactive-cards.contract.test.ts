@@ -55,7 +55,7 @@ describe("Agent One chat workspace wiring contract", () => {
     expect(source).not.toContain("ProfileResearchCard");
     expect(source).not.toContain("backgroundCardsEnabled");
     expect(source).not.toContain("backgroundCardTurnAnchor");
-    expect(source).toContain("startSignal: Boolean(applicationOwnerId && pendingEntryWelcome?.userId === applicationOwnerId) || Boolean(postSetupWelcomeContext)");
+    expect(source).toContain("const chatOnboarding = useChatOnboarding({");
   });
 
   it("refreshes recent Drive sharing during history or explicitly opened native activity", () => {
@@ -75,9 +75,10 @@ describe("Agent One chat workspace wiring contract", () => {
   it("uses one accessible quick-prompt rail for both empty and post-setup states", () => {
     // The starter grid renders through the shared suggestion list; the rail's
     // accessibility and touch-target guarantees live there.
-    expect(source).toContain("<AgentPromptSuggestions");
+    expect(source).toContain("useWelcomeStarters(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)");
     expect(source).toContain("<AgentWelcomePanel");
     const suggestions = readFileSync(join(process.cwd(), "components/agent/agent-welcome-panel.tsx"), "utf8");
+    expect(suggestions).toContain("<AgentPromptSuggestions");
     expect(suggestions).toContain('label="Suggestions" testId="agent-chat-suggestions"');
     expect(suggestions).toContain("disabled={disabled}");
     const list = readFileSync(join(process.cwd(), "components/agent/agent-follow-up-suggestions.tsx"), "utf8");
@@ -87,22 +88,15 @@ describe("Agent One chat workspace wiring contract", () => {
     expect(list).toContain("disabled={disabled}");
     expect(list).toContain("!min-h-11");
     expect(suggestions).toContain("onSelect={onPromptSelect}");
-    expect(list).toContain("onClick={() => onSelect(suggestion)}");
+    expect(list).toContain("onClick={() => onSelect(prompt)}");
     expect(source).toContain("setInput(prompt)");
   });
 
-  it("runs post-setup onboarding as ordinary chat turns, with the tile grid retired", () => {
-    // Founder decision (2026-09-27): the first message is fixed text typed out
-    // through the same AgentBubble path as a real reply, then three questions
-    // in chat. The old PostSetupWelcomeCard and its connector/agent tiles are
-    // gone; a regression back to a card would reintroduce either name.
-    expect(source).not.toContain("function PostSetupWelcomeCard(");
-    expect(source).not.toContain("AgentFirstRunActions");
-    expect(source).toMatch(
-      // A centered time separator may open the group; the turn itself is still
-      // the workspace's own AgentBubble.
-      /renderBubble=\{\(message: ChatOnboardingBubbleMessage\) => \((?:(?!renderBubble)[\s\S]){0,400}?<AgentBubble message=\{message\}\s[^>]*\/>/,
-    );
+  it("keeps first-chat naming separate from composer tasks", () => {
+    expect(source).toContain("<FirstChatGreeting");
+    expect(source).toContain("chatOnboarding.acceptTask(userMessages.at(-1)?.id)");
+    expect(source).not.toContain("answerNameFromText");
+    expect(source).not.toContain("postSetupStarterPrompts");
     // Returning people with an empty chat keep the welcome panel and starters.
     expect(source).toContain("<AgentWelcomePanel");
     expect(source).toContain("prompts={welcomePrompts}");
@@ -112,9 +106,9 @@ describe("Agent One chat workspace wiring contract", () => {
     expect(source).toContain("setIsLoadingHistory(true);");
     expect(source).toContain("setIsLoadingHistory(false);");
     expect(source).toContain("warmAgentChatHistoryCache({");
-    expect(source).toContain(
-      'loading={isPuppySurface ? false : (isLoadingHistory && conversations.length === 0)}',
-    );
+    expect(source).toContain("loading={sidebarHistoryLoading}");
+    expect(source).toContain("loading: sidebarHistoryLoading,");
+    expect(source).toContain("isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList");
   });
 
   it("keeps the One connector catalog owned by Profile Pane instead of duplicating it in Chat Sidebar", () => {

@@ -184,6 +184,7 @@ run_pr_shaped_stage() {
       python3 scripts/ci/verify-pr-base-policy.py \
         --base-ref "$BASE_REF" \
         --head-ref "$(git rev-parse --abbrev-ref HEAD)" \
+        --head-sha "$SHA" \
         --actor "$(gh api user --jq .login 2>/dev/null || echo unknown)"
       ;;
     main-freshness)

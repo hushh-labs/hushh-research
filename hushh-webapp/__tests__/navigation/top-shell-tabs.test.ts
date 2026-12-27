@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildConsentCenterTabRoute,
+  buildMemoryTabRoute,
   resolvePublicKnowledgeTopShellTabSet,
   resolveRiaRouteTabSet,
   resolveTopShellTabSet,
@@ -10,6 +11,21 @@ import {
 import { resolveTopShellRouteProfile } from "@/components/app-ui/top-shell-metrics";
 
 describe("top shell contextual tabs", () => {
+  it("lets Memory own one route extension without adding a global or standalone Vault strip", () => {
+    expect(TOP_SHELL_TAB_REGISTRY.memory).toMatchObject({
+      queryParam: "tab", defaultValue: "files",
+      tabs: [
+        { value: "files", label: "Files", href: "/one/pkm?tab=files" },
+        { value: "vault", label: "Vault & Secrets", href: "/one/pkm?tab=vault" },
+        { value: "sharing", label: "Sharing", href: "/one/pkm?tab=sharing" },
+      ],
+    });
+    expect(buildMemoryTabRoute("sharing", new URLSearchParams("panel=my-data&detail=sharing&category=financial")))
+      .toBe("/one/pkm?tab=sharing");
+    expect(resolveTopShellTabSet("/one/pkm?tab=sharing")).toBeNull();
+    expect(resolveTopShellTabSet("/one/vault")).toBeNull();
+  });
+
   it("keeps Location tabs inside the Location hub instead of the global top shell", () => {
     // The Location page renders Now / People / Links under the module header.
     // Keeping them in the fixed top shell puts the tabs before "Location" and

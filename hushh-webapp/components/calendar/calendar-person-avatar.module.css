@@ -1,6 +1,6 @@
 .avatar[data-slot="avatar"] {
   --calendar-avatar-size: 2rem;
-  --calendar-avatar-font: .8rem;
+  --calendar-avatar-font: .75rem;
   display: inline-grid;
   place-items: center;
   width: var(--calendar-avatar-size);
@@ -11,10 +11,10 @@
   background: var(--app-accent-surface);
   color: var(--app-accent);
 }
-.avatar[data-size="xs"] { --calendar-avatar-size: 1.25rem; --calendar-avatar-font: .625rem; }
-.avatar[data-size="sm"] { --calendar-avatar-size: 1.75rem; --calendar-avatar-font: .7rem; }
+.avatar[data-size="xs"] { --calendar-avatar-size: 1.25rem; --calendar-avatar-font: .75rem; }
+.avatar[data-size="sm"] { --calendar-avatar-size: 1.75rem; --calendar-avatar-font: .75rem; }
 .avatar[data-size="lg"] { --calendar-avatar-size: 2.5rem; --calendar-avatar-font: 1rem; }
-.avatar[data-size="xl"] { --calendar-avatar-size: 2.75rem; --calendar-avatar-font: 1.05rem; }
+.avatar[data-size="xl"] { --calendar-avatar-size: 2.75rem; --calendar-avatar-font: 1rem; }
 .fallback[data-slot="avatar-fallback"] {
   width: 100%;
   height: 100%;

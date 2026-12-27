@@ -193,7 +193,9 @@ for (const theme of ["light", "dark"]) {
     // Negative control: dropping independent centering reproduces the old
     // optimized-animation displacement and must fail the center predicate.
     await page.setViewportSize({ width: 1280, height: 900 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
     await dialog.evaluate(node => { node.style.translate = "none"; });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
     const displacedCenter = await dialog.evaluate(node => { const r = node.getBoundingClientRect(); return r.y + r.height / 2; });
     expect(Math.abs(displacedCenter - 450)).toBeGreaterThan(100);
   });

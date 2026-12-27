@@ -84,6 +84,9 @@ class SettingsServiceImpl {
   private static STORAGE_KEY = "hushh_settings";
   private cachedSettings: HushhSettings | null = null;
   private loading: Promise<HushhSettings> | null = null;
+  // Only acknowledged values belong in cachedSettings. Project queued edits
+  // over that base for the UI, never into an unrelated durable write.
+  private readonly pending = new Set<Partial<HushhSettings>>();
   private writes: Promise<unknown> = Promise.resolve();
   private listeners: Set<(settings: HushhSettings) => void> = new Set();
 
@@ -91,10 +94,8 @@ class SettingsServiceImpl {
    * Get current settings (cached for performance)
    */
   async getSettings(): Promise<HushhSettings> {
+    if (this.cachedSettings) return this.pending.size ? this.peekSettings()! : this.cachedSettings;
     if (this.loading) return this.loading;
-    if (this.cachedSettings) {
-      return this.cachedSettings;
-    }
     this.loading = this.loadSettings();
     try { return await this.loading; } finally { this.loading = null; }
   }
@@ -139,41 +140,39 @@ class SettingsServiceImpl {
     updates: Partial<HushhSettings>
   ): Promise<HushhSettings> {
     const snapshot = { ...updates };
-    const previous = this.cachedSettings ? { ...this.cachedSettings } : null;
-    if (previous) {
-      const optimistic: HushhSettings = {
-        ...previous,
-        ...snapshot,
-        experimentalNativeInterface:
-          (snapshot.experimentalNativeInterface ?? previous.experimentalNativeInterface) === true,
-        showAgentTrace:
-          (snapshot.showAgentTrace ?? previous.showAgentTrace) === true,
-        queueWhileReplying:
-          (snapshot.queueWhileReplying ?? previous.queueWhileReplying) === true,
-      };
-      this.cachedSettings = optimistic;
-      this.listeners.forEach((listener) => listener(optimistic));
-    }
-    return this.enqueue(async () => {
+    const warm = this.cachedSettings !== null;
+    this.pending.add(snapshot);
+    const operation = this.enqueue(async () => {
       try {
-        return await this.saveSettings(snapshot, previous);
-      } catch (error) {
-        if (previous) {
-          this.cachedSettings = previous;
-          this.listeners.forEach((listener) => listener(previous));
-        }
-        throw error;
+        const current = this.cachedSettings ?? await this.getSettings();
+        const updated = this.merge(current, snapshot);
+        await this.saveSettings(updated, snapshot);
+        this.cachedSettings = updated;
+        return updated;
+      } finally {
+        this.pending.delete(snapshot);
+        // Roll back a failed edit without undoing newer taps.
+        this.publish();
       }
     });
+    if (warm) this.publish();
+    return operation;
   }
 
-  private async saveSettings(
-    updates: Partial<HushhSettings>,
-    baseline?: HushhSettings | null,
-  ): Promise<HushhSettings> {
-    const current = baseline ?? (await this.getSettings());
+  private merge(current: HushhSettings, updates: Partial<HushhSettings>): HushhSettings {
     const updated = { ...current, ...updates };
+    updated.experimentalNativeInterface = updated.experimentalNativeInterface === true;
+    updated.showAgentTrace = updated.showAgentTrace === true;
+    updated.queueWhileReplying = updated.queueWhileReplying === true;
+    return updated;
+  }
 
+  private publish() {
+    const visible = this.peekSettings();
+    if (visible) this.listeners.forEach((listener) => listener(visible));
+  }
+
+  private async saveSettings(updated: HushhSettings, updates: Partial<HushhSettings>) {
     try {
       const { hapticFeedback, ...otherSettings } = updated;
       await Preferences.set({
@@ -181,18 +180,11 @@ class SettingsServiceImpl {
         value: JSON.stringify(usesNativeHapticPreference() ? otherSettings : updated),
       });
       if (usesNativeHapticPreference() && typeof updates.hapticFeedback === "boolean") await writeAppHapticPreference(hapticFeedback);
-      this.cachedSettings = updated;
-
-      // Notify listeners
-      this.listeners.forEach((listener) => listener(updated));
-
       // Never log settings blobs or unfiltered plugin/provider errors.
     } catch (error) {
       console.warn("SETTINGS_SAVE_FAILED");
       throw error;
     }
-
-    return updated;
   }
 
   /**
@@ -206,7 +198,7 @@ class SettingsServiceImpl {
     await Preferences.remove({ key: SettingsServiceImpl.STORAGE_KEY });
     if (usesNativeHapticPreference()) await writeAppHapticPreference(DEFAULT_SETTINGS.hapticFeedback);
     this.cachedSettings = { ...DEFAULT_SETTINGS };
-    this.listeners.forEach((listener) => listener(this.cachedSettings!));
+    this.publish();
     return this.cachedSettings;
   }
 
@@ -247,7 +239,10 @@ class SettingsServiceImpl {
   }
   /** Synchronous read of already-warm in-memory settings to prevent mount flicker/CLS. */
   peekSettings(): HushhSettings | null {
-    return this.cachedSettings ? { ...this.cachedSettings } : null;
+    if (!this.cachedSettings) return null;
+    let visible = { ...this.cachedSettings };
+    for (const edit of this.pending) visible = this.merge(visible, edit);
+    return visible;
   }
 }
 
@@ -268,7 +263,7 @@ export function useSettings(): [
 
   useEffect(() => {
     // Load initial settings
-    SettingsService.getSettings().then(setSettings);
+    void SettingsService.getSettings().then(() => setSettings(SettingsService.peekSettings()));
 
     // Subscribe to changes
     const unsubscribe = SettingsService.subscribe(setSettings);

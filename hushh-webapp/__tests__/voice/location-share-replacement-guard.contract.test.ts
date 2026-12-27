@@ -144,13 +144,15 @@ describe("the tapped share cannot post past its own warning", () => {
 
   it("keeps the share confirmation actions without a horizontal divider line", () => {
     const shareActionsIdx = HUB_SOURCE.indexOf(
-      "className={SHARE_CONFIRM_ACTIONS_CLASSNAME}",
+      "className={cn(SHARE_CONFIRM_ACTIONS_CLASSNAME",
     );
     expect(shareActionsIdx).toBeGreaterThan(-1);
     const actionsBlock = HUB_SOURCE.slice(
       shareActionsIdx,
-      shareActionsIdx + 300,
+      shareActionsIdx + 600,
     );
-    expect(actionsBlock).toContain("separateSecondary={false}");
+    expect(actionsBlock).toContain("grid-cols-2");
+    expect(actionsBlock).not.toContain("separateSecondary={true}");
+    expect(actionsBlock).not.toContain("border-t");
   });
 });

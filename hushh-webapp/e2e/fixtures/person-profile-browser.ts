@@ -43,17 +43,20 @@ export async function buildPersonProfileBrowserFixture({ includePresentation = t
     return readBrowserFixtureModule(outDir, fileName);
   };
   try {
-    const script = includePresentation
-      ? await buildFixture("person-profile.tsx", "fixture.js", { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] }) : undefined;
     const ports = path.join(root, "e2e/fixtures/person-profile-request-ports.tsx");
     const boundaries = ["hooks/use-auth", "lib/vault/vault-context", "lib/services/auth-service", "lib/services/api-service", "lib/cache/cache-sync-service", "lib/one-location/key-bootstrap", "lib/one-marketplace/key-bootstrap", "components/vault/vault-flow"];
-    const requestScript = includeRequests ? await buildFixture("person-profile-requests.tsx", "request-fixture.js", { alias: [
+    // Both entries reach authenticated services through the request review fields.
+    const profileResolve: InlineConfig["resolve"] = { alias: [
       ...boundaries.map(name => ({ find: `@/${name}`, replacement: ports })),
       { find: "next/navigation", replacement: ports },
       { find: /^\.\/auth-service$/, replacement: ports },
       { find: /^\.\/api-service$/, replacement: ports },
       { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
-    ] }) : undefined;
+    ] };
+    const script = includePresentation
+      ? await buildFixture("person-profile.tsx", "fixture.js", profileResolve) : undefined;
+    const requestScript = includeRequests
+      ? await buildFixture("person-profile-requests.tsx", "request-fixture.js", profileResolve) : undefined;
     const { compile } = await import("tailwindcss");
     const previewPorts = path.join(root, "e2e/fixtures/person-profile-preview-ports.tsx");
     const previewScript = includePreview ? await buildFixture("person-profile-preview.tsx", "preview-fixture.js", { alias: [

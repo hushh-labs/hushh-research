@@ -30,7 +30,8 @@ never on the deployed record -- see ``describe_pod_update``. It is the only sign
 that says what is RUNNING rather than what was DEPLOYED, which is what makes an
 update detectable honestly. Since 2026-10-04 it may also carry the image's
 ``aiSelection`` advert (``pod_capabilities.ai_selection_advert``), kept only in its
-exact shape.
+exact shape. Since 2026-12-23 it may carry ``ownerReceipts``: random ids, a kind and a
+time for deleted memory, a stopped reply or a device's removed access.
 
 The HusshID comes from the verified header, never from the body, so a pod cannot
 report a heartbeat on behalf of another user's agent by asking to.
@@ -63,6 +64,7 @@ warm process.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Optional
 
@@ -135,7 +137,42 @@ async def record_pod_heartbeat(
     revocations = await _consent_revocations(request, repo, row, verified)
     if revocations is not None:
         result["consentRevocations"] = revocations
+    stored = await _store_owner_receipts(request, repo, row, verified)
+    if stored:
+        result["storedReceipts"] = stored
     return result
+
+
+#: A slow ledger must not hold back the revocations in the same answer.
+_RECEIPTS_SECONDS = 3.0
+
+
+async def _store_owner_receipts(request: Request, repo: Any, row: dict, verified: Any) -> list[str]:
+    """Keep the owner's receipts this beat carries. Returns the ids the ledger holds.
+
+    Only the owner's own signed, serving primary may report them, and the owner is the
+    one its registry row names. Anything not returned stays in the pod for a later beat.
+    """
+    from hushh_mcp.services.pod_access_audit import (
+        resolve_serving_owner_hushh_id,
+        store_owner_receipts,
+    )
+
+    if not verified.signed or verified.standby or row.get("pod_signing_key_id") != verified.key_id:
+        return []
+    owner = str(row.get("user_id") or "")
+    try:
+        receipts = (await request.json()).get("ownerReceipts")
+        if not receipts:
+            return []
+        async with asyncio.timeout(_RECEIPTS_SECONDS):
+            if await resolve_serving_owner_hushh_id(owner, registry=repo) != verified.hushh_id:
+                return []
+            stored: list[str] = await store_owner_receipts(owner, receipts)
+            return stored
+    except Exception as exc:  # noqa: BLE001 - a beat never fails on a receipt
+        logger.warning("pod_heartbeat.receipts_not_stored err=%s", type(exc).__name__)
+        return []
 
 
 async def _consent_revocations(request: Request, repo: Any, row: dict, verified: Any) -> Any:

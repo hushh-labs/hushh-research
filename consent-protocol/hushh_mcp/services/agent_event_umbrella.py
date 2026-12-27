@@ -89,6 +89,14 @@ EVENT_WAKE_POLICIES: Mapping[str, EventPolicySpec] = {
         default_body="Open One to decrypt and view it.",
         deep_link_template="/one/feed?answerRequestId={resource_id}",
     ),
+    "answer_payment_settled": EventPolicySpec(
+        event_type="answer_payment_settled",
+        wake_policy="notify_only",
+        push_category="CONSENT_REQUEST",
+        default_title="Payment settled in One",
+        default_body="Your private reply payment was settled cleanly.",
+        deep_link_template="/one/consent?tab=history&answerRequestId={resource_id}",
+    ),
     "answer_request_not_found": EventPolicySpec(
         event_type="answer_request_not_found",
         wake_policy="notify_only",

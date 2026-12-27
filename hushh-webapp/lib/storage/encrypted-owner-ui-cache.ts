@@ -38,7 +38,7 @@ type StoredEncryptedUiRecord = {
 const memoryRecords = new Map<string, StoredEncryptedUiRecord>();
 const plaintextDigestByKey = new Map<string, string>();
 const writeSeqByKey = new Map<string, number>();
-const pendingWrites = new Set<Promise<void>>();
+const pendingWrites = new Set<Promise<unknown>>();
 const derivedAesKeyCache = new Map<string, Promise<CryptoKey>>();
 
 let sharedDbPromise: Promise<IDBDatabase | null> | null = null;
@@ -284,10 +284,9 @@ async function getStoredRecord(recordKey: string, consume = false): Promise<Stor
 async function putStoredRecord(
   record: StoredEncryptedUiRecord,
   plaintextDigest: string,
-): Promise<void> {
+): Promise<boolean> {
   memoryRecords.set(record.recordKey, record);
-  plaintextDigestByKey.set(record.recordKey, plaintextDigest);
-  await withOpenDb(
+  const { ok } = await withOpenDb(
     (db) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction(RECORD_STORE, "readwrite");
@@ -297,6 +296,10 @@ async function putStoredRecord(
         tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_WRITE_ABORTED"));
       }),
   );
+  const kept = ok || !indexedDbAvailable();
+  // Only a write that landed may let the next identical one be skipped.
+  if (kept && memoryRecords.get(record.recordKey) === record) plaintextDigestByKey.set(record.recordKey, plaintextDigest);
+  return kept;
 }
 
 /** Resolves when the page is idle, or at once when it is being hidden or closed. */
@@ -330,11 +333,11 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
   vaultKey: string | null | undefined;
   namespace: string;
   updatedAt?: number;
-} & ({ value: T; buildValue?: undefined } | { buildValue: () => T | null; value?: undefined })): Promise<void> {
+} & ({ value: T; buildValue?: undefined } | { buildValue: () => T | null; value?: undefined })): Promise<boolean> {
   const ownerId = String(input.ownerId || "").trim();
   const namespace = String(input.namespace || "").trim();
   const vaultKey = String(input.vaultKey || "").trim();
-  if (!ownerId || !namespace || !canSealOwnerUiCache(vaultKey)) return;
+  if (!ownerId || !namespace || !canSealOwnerUiCache(vaultKey)) return false;
 
   const recordKey = makeRecordKey(ownerId, namespace);
   const seq = (writeSeqByKey.get(recordKey) ?? 0) + 1;
@@ -355,24 +358,24 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
   };
   // A plain value is captured now, so a caller may change its object afterwards.
   const captured = buildValue ? null : encode(input.value as T);
-  if (!buildValue && !captured) return;
+  if (!buildValue && !captured) return false;
 
   const work = (async () => {
     if (buildValue) await whenIdle();
-    if (writeSeqByKey.get(recordKey) !== seq) return;
+    if (writeSeqByKey.get(recordKey) !== seq) return false;
     const encodedPlaintext = captured ?? encode(buildValue!());
-    if (!encodedPlaintext) return;
+    if (!encodedPlaintext) return false;
     try {
       const plaintextDigest = await sha256Hex(encodedPlaintext);
-      if (writeSeqByKey.get(recordKey) !== seq) return;
+      if (writeSeqByKey.get(recordKey) !== seq) return false;
       if (
         memoryRecords.has(recordKey) &&
         plaintextDigestByKey.get(recordKey) === plaintextDigest
       ) {
-        return;
+        return true;
       }
       const aesKey = await deriveOwnerUiAesKey(ownerId, vaultKey);
-      if (writeSeqByKey.get(recordKey) !== seq) return;
+      if (writeSeqByKey.get(recordKey) !== seq) return false;
       const iv = new Uint8Array(new ArrayBuffer(IV_BYTES));
       crypto.getRandomValues(iv);
       const aad = makeAadBytes(ownerId, namespace);
@@ -381,8 +384,8 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
         aesKey,
         encodedPlaintext,
       );
-      if (writeSeqByKey.get(recordKey) !== seq) return;
-      await putStoredRecord(
+      if (writeSeqByKey.get(recordKey) !== seq) return false;
+      return await putStoredRecord(
         {
           recordKey,
           ownerId,
@@ -395,6 +398,7 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
       );
     } catch {
       // Ignore transient WebCrypto/IndexedDB failures.
+      return false;
     } finally {
       encodedPlaintext.fill(0);
     }
@@ -402,7 +406,7 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
 
   pendingWrites.add(work);
   try {
-    await work;
+    return await work;
   } finally {
     pendingWrites.delete(work);
   }
@@ -466,7 +470,7 @@ export async function deleteEncryptedOwnerUiRecords(
   ownerId?: string,
   namespacePrefix?: string,
   retainNamespaces?: ReadonlySet<string>,
-): Promise<void> {
+): Promise<boolean> {
   derivedAesKeyCache.clear();
   const cleanOwner = typeof ownerId === "string" ? ownerId.trim() : "";
   const cleanPrefix = typeof namespacePrefix === "string" ? namespacePrefix : "";
@@ -476,7 +480,7 @@ export async function deleteEncryptedOwnerUiRecords(
     namespace.startsWith(cleanPrefix) &&
     !retainNamespaces?.has(namespace);
   // Allowlist reconciliation always belongs to one owner and one resource type.
-  if (retainNamespaces && (!cleanOwner || !cleanPrefix)) return;
+  if (retainNamespaces && (!cleanOwner || !cleanPrefix)) return false;
 
   if (!cleanOwner && !cleanPrefix) {
     for (const key of writeSeqByKey.keys()) {
@@ -505,7 +509,7 @@ export async function deleteEncryptedOwnerUiRecords(
     }
   }
 
-  await withOpenDb(
+  const { ok } = await withOpenDb(
     (db) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction(RECORD_STORE, "readwrite");
@@ -541,6 +545,7 @@ export async function deleteEncryptedOwnerUiRecords(
         tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_ABORTED"));
       }),
   );
+  return ok || !indexedDbAvailable();
 }
 
 /** Purge all encrypted UI cache records belonging to any owner other than `activeOwnerId`. */

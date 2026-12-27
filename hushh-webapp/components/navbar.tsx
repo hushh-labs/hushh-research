@@ -137,7 +137,7 @@ const BOTTOM_NAV_OPTION_META: Record<
   },
   guardian: {
     value: "guardian",
-    label: "Consent",
+    label: "Access",
     icon: ShieldCheck,
     dataTourId: "nav-one-consent",
   },
@@ -185,14 +185,18 @@ function navOptionForKey(
   // Feed is the single notification home in the persistent navigation. Its
   // "Needs you" requests and unread feed_events overlap for several domains
   // but not all of them. Counts alone cannot calculate that union exactly, so
-  // use an honest attention dot instead of double-counting or hiding activity.
-  let badge: "dot" | undefined;
-  if (key === "feed") {
-    if ((pendingConsents ?? 0) > 0 || (feedUnreadCount ?? 0) > 0) {
-      badge = "dot";
-    }
-  }
-  return { ...option, badge };
+  // show the larger of the two: at least that many things wait, and nothing is
+  // counted twice. The spoken name says each part. An unknown count adds nothing.
+  if (key !== "feed") return option;
+  const requests = pendingConsents ?? 0;
+  const unread = feedUnreadCount ?? 0;
+  const badge = Math.max(requests, unread);
+  if (badge <= 0) return option;
+  const badgeLabel = [
+    requests > 0 ? `${requests} ${requests === 1 ? "request needs" : "requests need"} you` : null,
+    unread > 0 ? `${unread} unread` : null,
+  ].filter(Boolean).join(", ");
+  return { ...option, badge, badgeLabel, badgeMax: 99 };
 }
 
 export const Navbar = ({
@@ -421,6 +425,20 @@ export const Navbar = ({
   }, [bottomNavScope, pendingTarget, navOptions]);
   const activeNav = (optimisticNav ?? routeActiveNav) as AppBottomNavKey;
 
+  // Tabs that are already mounted swap on touch-down. Anything that loads a
+  // route or may ask a question first waits for the completed tap.
+  const swapsOnPress = (value: string) => {
+    if (
+      !onRetainedPrimaryTab ||
+      busyOperations["portfolio_save"] ||
+      busyOperations["portfolio_review_active"]
+    ) {
+      return false;
+    }
+    const action = resolveBottomNavAction(value as AppBottomNavKey, "one");
+    return action.type === "route" && retainedTabRouteSet.has(action.href);
+  };
+
   const navigateTo = (value: string) => {
     if (busyOperations["portfolio_save"]) {
       toast.info("Saving to vault. Please wait until encryption completes.");
@@ -537,7 +555,7 @@ export const Navbar = ({
           )}
           ref={pillRef}
         >
-          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} />
+          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} selectOnPress={swapsOnPress} />
         </div>
       </div>
     </nav>

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -134,6 +134,32 @@ test.beforeAll(async () => {
   css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle() + moduleCss;
 });
 
+const origin = "http://localhost/setup-hub-fixture";
+
+async function startFixture(page: Page) {
+  await page.addScriptTag({ type: "module", url: `${origin}/fixture.js` });
+  await awaitProductFont(page);
+}
+
+async function openFixture(page: Page, theme: "light" | "dark", query = "") {
+  await page.route("**/*", (route) => route.abort());
+  await page.route(`${origin}/${query}`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<html class="${theme === "dark" ? "dark" : ""}"><head><base href="${origin}/"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-background text-foreground"><div id="root"></div></body></html>`,
+    }),
+  );
+  await page.route(`${origin}/**/*.js`, async (route) => {
+    const file = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    const body = scripts.get(file);
+    await route.fulfill(
+      body === undefined ? { status: 404 } : { contentType: "text/javascript", body },
+    );
+  });
+  await page.goto(`${origin}/${query}`);
+  await startFixture(page);
+}
+
 const proofDir = process.env.ONBOARDING_PROOF_DIR || "";
 if (proofDir) {
   fs.mkdirSync(proofDir, { recursive: true });
@@ -144,103 +170,43 @@ for (const { width, height, label } of [
   { width: 1280, height: 860, label: "desktop-1280" },
 ]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Value-first A2UI onboarding 3 steps ${label} ${theme}`, async ({ page }, testInfo) => {
+    test(`Hosting sample request ${label} ${theme}`, async ({ page }, testInfo) => {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (msg) => {
         if (msg.type() === "error") errors.push(msg.text());
       });
-
       await page.setViewportSize({ width, height });
-      const origin = "http://localhost/setup-hub-fixture";
-      await page.route("**/*", (route) => route.abort());
-      await page.route(`${origin}/`, (route) =>
-        route.fulfill({
-          contentType: "text/html",
-          body: `<html class="${theme === "dark" ? "dark" : ""}"><head><base href="${origin}/"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-background text-foreground"><div id="root"></div></body></html>`,
-        }),
-      );
-      await page.route(`${origin}/**/*.js`, async (route) => {
-        const file = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
-        const body = scripts.get(file);
-        await route.fulfill(
-          body === undefined ? { status: 404 } : { contentType: "text/javascript", body },
-        );
-      });
-      await page.route("**/icons/connectors/*", async (route) => {
-        const file = path.basename(new URL(route.request().url()).pathname);
-        const fullPath = path.join(process.cwd(), "public/icons/connectors", file);
-        if (fs.existsSync(fullPath)) {
-          await route.fulfill({
-            contentType: "image/svg+xml",
-            body: fs.readFileSync(fullPath),
-          });
-        } else {
-          await route.fulfill({ status: 404 });
+      await openFixture(page, theme, "?sample-request");
+      const card = page.getByTestId("pchp-live-knock-card");
+      const shot = async (state: string) => {
+        const fileName = `sample-request-${state}-${label}-${theme}.png`;
+        await page.screenshot({ path: path.join(proofDir || testInfo.outputDir, fileName) });
+      };
+      const fits = async () => {
+        for (const button of await card.getByRole("button").all()) {
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         }
-      });
-
-      await page.goto(`${origin}/`);
-      await page.addScriptTag({ type: "module", url: `${origin}/fixture.js` });
-      await awaitProductFont(page);
-
-      const saveShot = async (stepName: string) => {
-        const fileName = `${stepName}-${label}-${theme}.png`;
-        await page.screenshot({ path: testInfo.outputPath(fileName) });
-        if (proofDir) {
-          await page.screenshot({ path: path.join(proofDir, fileName) });
-        }
+        expect(
+          await card.evaluate((node) =>
+            [...node.querySelectorAll("*")].every((el) => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).display === "inline"),
+          ),
+        ).toBe(true);
       };
 
-      // Step 1 — Name Your Agent (0ms frame-1 render, zero AI/hosting interrogation)
-      const heading = page.getByRole("heading", { name: "Set up One", exact: true });
-      await expect(heading).toBeVisible();
-      await expect(page.getByText("Name your agent")).toBeVisible();
-      await expect(page.getByText(/Choose your AI/i)).toHaveCount(0);
-      await expect(page.getByText(/Choose where Agent One works/i)).toHaveCount(0);
-      await expect(page.locator("select")).toHaveCount(0);
-      await expect(page.getByTestId("one-setup-advanced-hosting-link")).toBeVisible();
-      // Verify shared start line between PageHeader and conversational A2UI card
-      const headingBox = (await heading.boundingBox())!;
-      const cardBox = (await page.locator('[data-a2ui-capability="neutral"]').first().boundingBox())!;
-      expect(Math.abs(headingBox.x - cardBox.x)).toBeLessThanOrEqual(4);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await saveShot("step1-name");
-
-      // Advance to Step 2 — Conversation Style
-      await page.getByRole("button", { name: "Continue", exact: true }).click();
-      await expect(page.getByText("Conversation style")).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Warm and balanced" })).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Direct and concise" })).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Deep and thorough" })).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Custom style" })).toBeVisible();
-      await expect(page.locator("select")).toHaveCount(0);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await saveShot("step2-style");
-
-      // Advance to Step 3 — Set Up Your Connectors
-      await page.getByRole("button", { name: "Continue", exact: true }).click();
-      await expect(page.getByText("Set up your connectors")).toBeVisible();
-      for (const connectorId of ["gmail", "calendar", "drive", "finance", "contacts"]) {
-        await expect(page.getByTestId(`onboarding-connector-${connectorId}`)).toBeVisible();
-      }
-      // Verify 50/50 paired action footer geometry
-      const pairBoxes = await page.locator('[data-slot="a2ui-action-row"][data-symmetric-pair="true"] button').evaluateAll(
-        (buttons) => buttons.map((b) => b.getBoundingClientRect()),
-      );
-      expect(pairBoxes).toHaveLength(2);
-      expect(Math.abs(pairBoxes[0]!.width - pairBoxes[1]!.width)).toBeLessThanOrEqual(2);
-      expect(Math.abs(pairBoxes[0]!.height - pairBoxes[1]!.height)).toBeLessThanOrEqual(1);
-
-      const finish = page.getByTestId("one-setup-master-ack");
-      await expect(finish).toBeEnabled();
-      await expect(page.locator('select:not([aria-hidden="true"])')).toHaveCount(0);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await saveShot("step3-connectors");
-
-      // Clicking Finish setup opens the mandatory Vault Lock dialog
-      await finish.click();
-      await expect(page.getByRole("dialog")).toBeVisible();
+      await fits();
+      await shot("pending");
+      await page.getByTestId("pchp-preview-approve").click();
+      await expect(card.getByText("The hotel can see both details.")).toBeVisible();
+      await fits();
+      await shot("approved");
+      await page.getByTestId("pchp-preview-receipt").click();
+      await expect(card.getByText("Sharing stopped right away.")).toBeVisible();
+      await fits();
+      await page.getByTestId("pchp-preview-reset").click();
+      await page.getByTestId("pchp-preview-decline").click();
+      await expect(card.getByText("Declined. Nothing was shared.")).toBeVisible();
+      await fits();
       expect(errors).toEqual([]);
     });
   }

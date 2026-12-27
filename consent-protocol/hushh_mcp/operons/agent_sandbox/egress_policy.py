@@ -90,6 +90,7 @@ def _is_forbidden_ip(raw_ip: str) -> bool:
         addr = ipaddress.ip_address(cleaned)
     except ValueError:
         return True
+    addr = getattr(addr, "ipv4_mapped", None) or addr
     if (
         addr.is_private
         or addr.is_loopback
@@ -100,9 +101,10 @@ def _is_forbidden_ip(raw_ip: str) -> bool:
     ):
         return True
     # Block Carrier-Grade NAT 100.64.0.0/10 (used by Alibaba/cloud metadata & internal meshes)
-    if isinstance(addr, ipaddress.IPv4Address) and addr in ipaddress.ip_network("100.64.0.0/10"):
-        return True
-    return False
+    if isinstance(addr, ipaddress.IPv4Address):
+        # The second is Azure's own host address, public in form only.
+        return addr in ipaddress.ip_network("100.64.0.0/10") or str(addr) == "168.63.129.16"
+    return addr.is_site_local
 
 
 def _match_domain_rule(host: str, rules: DomainRuleMap | None) -> DomainRuleMode | None:

@@ -140,3 +140,102 @@ async def test_an_empty_history_needs_no_worker_thread(monkeypatch) -> None:
     listed = await service.list_sessions(app_name="one", user_id="owner")
 
     assert listed.sessions == [] and calls == []
+
+
+async def test_pod_bounded_limit_decodes_only_window_and_preserves_older_main_off_loop(
+    tmp_path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from api.routes.one import pod_agent_chat
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"p" * 32, owner_id="HA1perf")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="HA1perf", log=log)
+
+    def make_service() -> EncryptedAdkSessionService:
+        return EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(projection=projection, require_access=AsyncMock()),
+        )
+
+    seed_service = make_service()
+    scope = {"app_name": "hussh_one", "user_id": "owner"}
+    # Seed Main as the OLDEST session followed by 25 newer secondary sessions.
+    seed_service.request_main_chat(user_id="owner", session_id="main-oldest")
+    await seed_service.create_session(**scope, session_id="main-oldest")
+    for idx in range(25):
+        await seed_service.create_session(**scope, session_id=f"chat-{idx:02}")
+
+    # 1. Cold bounded list(limit=5) finds older Main off the event loop and warms chat_role_cache.
+    cold = make_service()
+    cold_threads = _record_decode_threads(cold, monkeypatch, delay=0.01)
+    gaps: list[float] = []
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        last = time.perf_counter()
+        while not stop.is_set():
+            await asyncio.sleep(0.005)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    beat = asyncio.create_task(heartbeat())
+    await asyncio.sleep(0.01)
+    owner = SimpleNamespace(owner="owner", sessions=cold, prepare_first_reply=lambda: None)
+    cold_result = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    stop.set()
+    await beat
+
+    assert threading.get_ident() not in cold_threads
+    assert max(gaps) < 0.12, max(gaps)
+    assert cold_result["total_count"] == 26
+    assert cold_result["focused_count"] == 25
+    assert len(cold_result["conversations"]) == 5
+    assert any(
+        row["id"] == "main-oldest" and row["is_main_chat"] is True
+        for row in cold_result["conversations"]
+    )
+
+    # 2. Warm bounded list(limit=5) decodes ONLY the top 5 rows + 1 older Main (6 total, not 26!).
+    warm = make_service()
+    warm_threads = _record_decode_threads(warm, monkeypatch)
+    warm_owner = SimpleNamespace(owner="owner", sessions=warm, prepare_first_reply=lambda: None)
+    warm_result = await pod_agent_chat.conversations("owner", limit=5, owner=warm_owner)
+    assert threading.get_ident() not in warm_threads
+    assert len(warm_threads) == 6
+    assert any(
+        row["id"] == "main-oldest" and row["is_main_chat"] is True
+        for row in warm_result["conversations"]
+    )
+
+    # 3. When Main is updated and inside the newest window, even a cold-cache pod decodes ONLY limit rows.
+    main_doc = await seed_service.get_session(**scope, session_id="main-oldest")
+    assert main_doc is not None
+    await seed_service.append_event(
+        main_doc,
+        Event(
+            author="user",
+            timestamp=time.time(),
+            content=types.Content(role="user", parts=[types.Part(text="Fresh main turn")]),
+        ),
+    )
+    projection.chat_role_cache = None  # simulate fresh pod boot
+    recent_main_reader = make_service()
+    recent_threads = _record_decode_threads(recent_main_reader, monkeypatch)
+    recent_owner = SimpleNamespace(
+        owner="owner", sessions=recent_main_reader, prepare_first_reply=lambda: None
+    )
+    recent_result = await pod_agent_chat.conversations("owner", limit=5, owner=recent_owner)
+    assert threading.get_ident() not in recent_threads
+    assert len(recent_threads) == 5
+    assert any(
+        row["id"] == "main-oldest" and row["is_main_chat"] is True
+        for row in recent_result["conversations"]
+    )

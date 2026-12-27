@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "../private-mail-session";
 import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 import { PrivateMailCustodyUpgradeRequiredError } from "@/lib/services/private-google-connections";
 
-const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
+const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), overviewBanner: vi.fn().mockResolvedValue(null), brief: vi.fn(), tasks: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({userId: "owner", isAuthenticated: true}) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: mocks.vault }));
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
@@ -15,7 +16,7 @@ vi.mock("@/lib/services/private-google-connections", async (original) => ({
   PRIVATE_MAIL_GRANTS_CHANGED: "test:grants",
   privateMailAccounts: mocks.list,
 }));
-vi.mock("@/lib/services/mail-followups-service", () => ({MailFollowupsService: {brief: mocks.brief}}));
+vi.mock("@/lib/services/mail-followups-service", () => ({MailFollowupsService: {brief: mocks.brief, overviewBanner: mocks.overviewBanner}}));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: {load: mocks.tasks}}));
 afterEach(cleanup);
 function Probe() {
@@ -347,7 +348,7 @@ it("counts only what is waiting on the owner: a snoozed or dismissed card is not
   localStorage.clear();
   mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
   mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
-  const card = (id: string) => ({id, person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
+  const card = (id: string) => ({id, kind: "reply", obligations: [], person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
   const decision = (item: string, state: string, over: object) => ({
     id: "t_" + item, status: "pending", sourceAgent: "gmail",
     mailReminder: {account: "A", connection: "grant-A", subject: "attention", item, state, stamp: "ms1." + item, source: null}, ...over,
@@ -368,6 +369,52 @@ it("counts only what is waiting on the owner: a snoozed or dismissed card is not
   await screen.findByText("count:1 items:3");
 });
 
+it("gives no count until the owner's own decisions are read", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+  mocks.brief.mockResolvedValue({account: "A", updates: [], reminders: [], attention: ["a", "b"].map(id => (
+    {id, kind: "reply", obligations: [], person: "Alex Example", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}}))});
+  let answer = (_: unknown) => {};
+  mocks.tasks.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  const seen: unknown[] = [];
+  function Count() {
+    const session = usePrivateMailSession()!;
+    seen.push(session.attentionCounts.A);
+    return <p>{"count:" + (session.attentionCounts.A ?? "none") + (session.brief ? " read" : "")}</p>;
+  }
+  render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
+  await screen.findByText("count:none read");
+  await act(async () => answer({tasks: [{id: "t", status: "deleted", sourceAgent: "gmail",
+    mailReminder: {account: "A", connection: "grant-A", subject: "attention", item: "b", state: "dismissed", stamp: "ms1.b", source: null}}]}));
+  await screen.findByText("count:1 read");
+  // It never showed the 2 that included the dismissed one.
+  expect(new Set(seen)).toEqual(new Set([undefined, 1]));
+});
+
+it("gives no count when the owner's own decisions cannot be read again, and counts once they can", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+  mocks.brief.mockResolvedValue({account: "A", updates: [], reminders: [], attention: ["a", "b"].map(id => (
+    {id, kind: "reply", obligations: [], person: "Alex Example", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}}))});
+  const dismissed = {tasks: [{id: "t", status: "deleted", sourceAgent: "gmail",
+    mailReminder: {account: "A", connection: "grant-A", subject: "attention", item: "b", state: "dismissed", stamp: "ms1.b", source: null}}]};
+  mocks.tasks.mockReset().mockResolvedValue(dismissed);
+  function Count() {
+    const session = usePrivateMailSession()!;
+    return <p>{"count:" + (session.attentionCounts.A ?? "none") + " ready:" + session.decisionsReady + " failed:" + session.decisionsFailed}</p>;
+  }
+  render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
+  await screen.findByText("count:1 ready:true failed:false");
+  const changed = () => act(async () => dispatchLocalPkmDomainChanged({userId: "owner", domain: "one_todos", dataVersion: null, updatedAt: null, operation: "stored"}));
+  mocks.tasks.mockRejectedValueOnce(new Error("offline"));
+  await changed();
+  await screen.findByText("count:none ready:false failed:true");
+  await changed();
+  await screen.findByText("count:1 ready:true failed:false");
+});
+
 it("derives All Mail and single mailbox Follow-ups from one read, excluding replaced and unreadable grants", async () => {
   localStorage.clear();
   mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
@@ -380,12 +427,71 @@ it("derives All Mail and single mailbox Follow-ups from one read, excluding repl
   mocks.tasks.mockClear().mockResolvedValue({ tasks: [
     ...items, { id: "old", mailFollowup: { account: "B", connection: "grant-old" } },
     { id: "cross", mailFollowup: { account: "A", connection: "grant-B" } },
+    // What the owner put away on the Overview, so Follow-ups can put it away too.
+    ...["A", "B", "C"].map(account => ({ id: "decided-" + account, mailReminder: { account, connection: "grant-" + account } })),
+    { id: "groceries" },
   ] });
   const { result } = renderHook(() => usePrivateMailSession(), { wrapper: PrivateMailSessionProvider });
   await waitFor(() => expect(result.current?.allMailTasks).toBeDefined());
   const all = await result.current!.allMailTasks!;
   const selected = await result.current!.savedTasks!;
-  expect(all.tasks.map(row => row.id)).toEqual(["A", "B"]);
-  expect(selected.tasks.map(row => row.id)).toEqual(["A"]);
+  expect(all.tasks.map(row => row.id)).toEqual(["A", "B", "decided-A", "decided-B"]);
+  expect(selected.tasks.map(row => row.id)).toEqual(["A", "decided-A"]);
   expect(mocks.tasks).toHaveBeenCalledOnce();
+});
+
+it("starts no model scan by itself in a read-only review, and still runs the one the owner asks for", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.brief.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: null});
+    mocks.list.mockReset();
+    mocks.list.mockResolvedValue([{accountId: "R", credentialId: "grant-R", email: "R@example.test", status: "connected", capabilities: {read: true}}]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockResolvedValue({account: "summary-R", attention: []});
+    mocks.overviewBanner.mockClear();
+    function Review({ visible }: { visible: boolean }) {
+      const session = usePrivateMailSession()!;
+      useMailOnScreen(visible);
+      return <><p>{"updating:" + String(session.briefUpdating) + " error:" + String(session.briefError)}</p>
+        <p>{session.brief?.account}</p><button onClick={session.retryBrief}>Try again</button></>;
+    }
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true, reviewerMutationPolicy: "read_only" };
+    const tree = (visible: boolean) => <PrivateMailSessionProvider><Review visible={visible} /></PrivateMailSessionProvider>;
+    const review = render(tree(false));
+    await settle(1_000);
+    expect(mocks.overviewBanner).not.toHaveBeenCalled();
+    review.rerender(tree(true));
+    await settle(1_000);
+    expect(mocks.overviewBanner).toHaveBeenCalledTimes(1);
+    await settle(10 * 60_000);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await settle(1_000);
+    expect(mocks.brief).not.toHaveBeenCalled();
+    expect(mocks.overviewBanner).toHaveBeenCalledTimes(1);
+    // Nothing is saved on this device, so the screen offers Try again instead of loading forever.
+    expect(screen.getByText("updating:false error:true")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", {name: "Try again"}));
+    await settle(1_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("summary-R")).toBeDefined();
+    await settle(10 * 60_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("updating:false error:false")).toBeDefined();
+    review.unmount();
+
+    window.__HUSHH_NATIVE_TEST__ = undefined;
+    mocks.brief.mockClear();
+    mocks.overviewBanner.mockClear();
+    render(tree(false));
+    await settle(1_000);
+    expect(mocks.overviewBanner).toHaveBeenCalledTimes(1);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+  } finally {
+    window.__HUSHH_NATIVE_TEST__ = undefined;
+    vi.useRealTimers();
+  }
 });

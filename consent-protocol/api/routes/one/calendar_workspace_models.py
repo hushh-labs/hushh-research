@@ -19,11 +19,12 @@ class CalendarInsightsDay(CalendarDay):
 
 
 class CalendarMeetingPage(CalendarInsightsDay):
-    mode: Literal["files", "history", "activity", "archive"] = "files"
+    mode: Literal["files", "history", "activity", "archive", "combined"] = "files"
     history_offset: int = Field(default=0, ge=0, le=1199)
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
     query: str = Field(default="", max_length=120)
     kind: str = Field(default="all", pattern="^(all|recording|notes)$")
+    days: int = Field(default=1, ge=1, le=14)
 
 
 class CalendarMeetingOutcome(CalendarInsightsDay):
@@ -100,13 +101,13 @@ class CalendarMeetingStatusBatch(BaseModel):
 class CalendarOpeningWindow(CalendarDay):
     start_time: str = Field(default="09:00", max_length=5)
     end_time: str = Field(default="17:00", max_length=5)
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
 
 
 class CalendarAvailabilityWindow(CalendarDay):
     start_time: Literal["00:00"] = "00:00"
     end_time: Literal["24:00"] = "24:00"
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
     calendar_overrides: dict[str, StrictBool] | None = Field(default=None, max_length=100)
 
 
@@ -128,9 +129,23 @@ class CalendarAttendanceReview(CalendarDay):
     compose_message: StrictBool = False
     # Reserve the exactly proposed time with a private busy hold until the organizer answers.
     hold: StrictBool = False
+    # The owner's first name, closing the message they are about to review.
+    signature: str = Field(default="", max_length=80)
+
+
+class CalendarPeopleLookup(BaseModel):
+    """One meeting on the owner's calendar, whose guests are shown with their Hussh photo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    calendar_id: str = Field(min_length=1, max_length=1024)
+    event_id: str = Field(min_length=1, max_length=2048)
 
 
 class CalendarInvitationsWindow(BaseModel):
+    review_card: str | None = Field(default=None, pattern=r"^[0-9]{10}\.[a-f0-9]{24}$")
+    review_chat: str | None = Field(default=None, min_length=1, max_length=256)
     account_id: str = Field(default="default", min_length=1, max_length=128)
     selected_calendar_id: str | None = Field(default=None, max_length=1024)
     selected_event_id: str | None = Field(default=None, max_length=2048)
@@ -183,6 +198,10 @@ class CalendarRsvpReview(BaseModel):
     response_status: Literal["accepted", "declined", "tentative"]
     time_zone: str = Field(default="UTC", min_length=1, max_length=128)
     expected_account_email: str | None = Field(default=None, max_length=512)
+    # The owner changes an answer they already gave, from the meeting itself.
+    allow_change: StrictBool = False
+    # Optional, and kept with a decline only: the organizer sees it on the Calendar response.
+    decline_reason: str = Field(default="", max_length=500)
 
 
 class CalendarRsvpConfirm(CalendarAttendanceConfirm):

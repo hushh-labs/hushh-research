@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { toast } from "sonner";
 import { ConnectionsService } from "@/lib/services/connections-service";
+import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 vi.mock("@/lib/perf/use-periodic-task", async (original) => ({ ...await original<typeof import("@/lib/perf/use-periodic-task")>(), usePeriodicTask: vi.fn() }));
 
@@ -1876,7 +1877,17 @@ describe("PersonProfilePage packets a connection has listed", () => {
     render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
     expect(await screen.findByTestId("person-profile-accept-connection")).toHaveTextContent("Accept");
     expect(screen.getByTestId("person-profile-decline-connection")).toHaveTextContent("Decline");
-    expect(screen.getByTestId("person-profile-safety-menu")).toBeInTheDocument();
+    const reject = vi.spyOn(ConnectionsService, "reject").mockResolvedValue(undefined);
+    const blockDm = vi.spyOn(DirectMessagesService, "blockUser").mockResolvedValue({ blocked: true });
+    onTestFinished(() => { reject.mockRestore(); blockDm.mockRestore(); });
+    fireEvent.keyDown(screen.getByTestId("person-profile-safety-menu"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Block user" }));
+    expect(screen.getByText(/Blocking declines this request/)).toBeVisible();
+    fireEvent.click(screen.getByTestId("person-profile-block-confirm"));
+    await waitFor(() => expect(reject).toHaveBeenCalledWith({
+      idToken: "id-token", requestId: "req-incoming-1", block: true,
+    }));
+    expect(blockDm).not.toHaveBeenCalled();
   });
 
   it("sends a report for an incoming request and says so only once it is accepted", async () => {
@@ -1901,17 +1912,27 @@ describe("PersonProfilePage packets a connection has listed", () => {
     report.mockRestore();
   });
 
-  it.each(["none", "pending_outgoing", "connected"] as const)("offers Block but no Report that cannot be sent (%s)", async (status) => {
+  it.each(["none", "pending_outgoing", "pending_incoming"] as const)("hides unsupported safety actions without an incoming request ID (%s)", async (status) => {
     mocks.getViewer.mockResolvedValue(viewerProfile({
-      relationship: { status, connectionId: status === "connected" ? "c-1" : null, connectedAt: null, requestId: null },
+      relationship: { status, connectionId: null, connectedAt: null, requestId: status === "pending_outgoing" ? "sent-1" : null },
     }));
     render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
-    const trigger = status === "connected"
-      ? await screen.findByRole("button", { name: "Connected, connection options" })
-      : await screen.findByTestId("person-profile-safety-menu");
-    fireEvent.keyDown(trigger, { key: "Enter" });
-    expect(await screen.findByRole("menuitem", { name: "Block user" })).toBeInTheDocument();
+    await screen.findByText(status === "none" ? "Not connected" : "Request pending");
+    expect(screen.queryByTestId("person-profile-safety-menu")).toBeNull();
+  });
+
+  it("blocks direct messages for a connected profile without offering a request report", async () => {
+    const blockDm = vi.spyOn(DirectMessagesService, "blockUser").mockResolvedValue({ blocked: true });
+    onTestFinished(() => { blockDm.mockRestore(); });
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Connected, connection options" }), { key: "Enter" });
+    const block = await screen.findByRole("menuitem", { name: "Block user" });
     expect(screen.queryByRole("menuitem", { name: "Report user" })).toBeNull();
+    fireEvent.click(block);
+    fireEvent.click(screen.getByTestId("person-profile-block-confirm"));
+    await waitFor(() => expect(blockDm).toHaveBeenCalledWith({
+      idToken: "id-token", blockedPersonRef: "actual-public-ref",
+    }));
   });
 
   it.each([true, false])("says the profile link was copied only when it was (%s)", async (copied) => {

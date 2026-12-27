@@ -22,7 +22,7 @@ describe("Chat selection within one app launch", () => {
     expect(nextLaunch.selectedInAppChat("owner-a")).toBeNull();
   });
 
-  it("restores the exact active conversation after full reload plus vault-unlock route bounce", async () => {
+  it("does not restore a secondary conversation after reload plus vault-unlock route bounce", async () => {
     vi.resetModules();
     const first = await import("@/lib/agent/in-app-chat-selection");
     first.rememberInAppChat("owner-a", "chat-memory-active");
@@ -35,7 +35,7 @@ describe("Chat selection within one app launch", () => {
 
     vi.resetModules();
     const afterReloadAndUnlock = await import("@/lib/agent/in-app-chat-selection");
-    expect(afterReloadAndUnlock.selectedInAppChat("owner-a")).toBe("chat-memory-active");
+    expect(afterReloadAndUnlock.selectedInAppChat("owner-a")).toBeNull();
 
     afterReloadAndUnlock.clearInAppChatSelection();
     vi.resetModules();

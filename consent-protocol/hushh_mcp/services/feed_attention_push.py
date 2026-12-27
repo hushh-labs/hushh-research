@@ -50,8 +50,9 @@ FEED_ATTENTION_NOTIFICATION_TYPE = "one_feed_attention"
 FEED_ATTENTION_TITLE = PRODUCT_NAME
 FEED_ATTENTION_BODY = "One has something for you"
 FEED_ATTENTION_CATEGORY = "ONE_CHAT"
-# Only native devices: the tap opens the app, which then asks One after unlock.
+# Native-only outside Dev; web parity widens cleanly behind omnichannel rollout gate.
 FEED_ATTENTION_PLATFORMS = frozenset({"ios", "android"})
+_FEED_ATTENTION_WIDENED_PLATFORMS = frozenset({"ios", "android", "web"})
 LEDGER_KIND = "feed_attention_push"
 DAILY_CAP = 2
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -71,7 +72,14 @@ NOTABLE_EVENT_TYPES: frozenset[str] = frozenset(
         "mail_delivery_unconfirmed",
         "calendar_reconnect_required",
         "kai_analysis_completed",
+        "portfolio_import_ready",
         "kyc_status_changed",
+        "world_model_ready",
+        "advisor_review_updated",
+        "wallet_card_request",
+        "career_resume_ready",
+        "personal_agent_ready",
+        "referral_joined",
     }
 )
 
@@ -81,11 +89,27 @@ def is_notable(event_type: object) -> bool:
 
 
 def feed_attention_enabled() -> bool:
-    return os.getenv(ENABLE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    return not background_push_disabled() and os.getenv(ENABLE_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def feed_attention_push(item_id: str) -> dict[str, Any]:
     """The complete push for one feed row. Nothing here is derived from the row's content."""
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        omnichannel_platform_widening_enabled,
+    )
+
+    platforms = (
+        _FEED_ATTENTION_WIDENED_PLATFORMS
+        if omnichannel_platform_widening_enabled()
+        else FEED_ATTENTION_PLATFORMS
+    )
     return {
         "notification_type": FEED_ATTENTION_NOTIFICATION_TYPE,
         "title": FEED_ATTENTION_TITLE,
@@ -99,7 +123,7 @@ def feed_attention_push(item_id: str) -> dict[str, Any]:
         "show_alert": True,
         # Recipient routing stays server-side; the account id never reaches the device.
         "include_user_id": False,
-        "platforms": FEED_ATTENTION_PLATFORMS,
+        "platforms": platforms,
     }
 
 
@@ -155,12 +179,21 @@ def build_background_agency_push(
     elif clean_kind == "information_request_ready":
         _bounded_count_label(count, "request", "requests")
         body = "Document request ready to allow"
-        deep_link = "/consents?tab=requests"
+        deep_link = "/one/consent?tab=requests"
     else:
         _bounded_count_label(count, "update", "updates")
         body = "One updated your workspace brief"
         deep_link = "/"
 
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        omnichannel_platform_widening_enabled,
+    )
+
+    platforms = (
+        _FEED_ATTENTION_WIDENED_PLATFORMS
+        if omnichannel_platform_widening_enabled()
+        else FEED_ATTENTION_PLATFORMS
+    )
     return {
         "notification_type": clean_kind,
         "title": FEED_ATTENTION_TITLE,
@@ -175,7 +208,7 @@ def build_background_agency_push(
         },
         "show_alert": True,
         "include_user_id": False,
-        "platforms": FEED_ATTENTION_PLATFORMS,
+        "platforms": platforms,
     }
 
 
@@ -336,6 +369,31 @@ async def send_feed_attention_push(user_id: str, payload: dict[str, Any]) -> int
         return 0
 
 
+async def _candidate_preferences_allow_push(candidate: FeedCandidate) -> bool:
+    """Enforce owner agent-activity, muted-subagent, and referral opt-in preferences."""
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        check_proactive_user_eligible_sync,
+        check_transactional_push_allowed_sync,
+        infer_push_subagent_key,
+    )
+
+    subagent_key = infer_push_subagent_key(candidate.event_type)
+    if candidate.event_type == "referral_joined":
+        return await asyncio.to_thread(
+            check_proactive_user_eligible_sync,
+            candidate.user_id,
+            category="nudges",
+            subagent_key="referrals",
+        )
+    return await asyncio.to_thread(
+        check_transactional_push_allowed_sync,
+        candidate.user_id,
+        notification_type=candidate.event_type,
+        subagent_key=subagent_key,
+        show_alert=True,
+    )
+
+
 async def run_feed_attention_sweep(
     *,
     store: FeedAttentionStore,
@@ -356,6 +414,12 @@ async def run_feed_attention_sweep(
         if outcome != "sent":
             counts["throttled"] += 1
             continue
+        if not await _candidate_preferences_allow_push(candidate):
+            await store.settle(
+                user_id=candidate.user_id, item_id=candidate.item_id, outcome="no_device"
+            )
+            counts["no_device"] += 1
+            continue
         devices = await sender(candidate.user_id, feed_attention_push(candidate.item_id))
         if devices <= 0:
             # Notifications off (no token) or not deliverable: not a spent slot.
@@ -373,6 +437,9 @@ async def _feed_attention_loop(store: FeedAttentionStore, interval_seconds: floa
     logger.info("one.feed_attention_loop_started interval_s=%s", interval_seconds)
     while True:
         try:
+            if not feed_attention_enabled():
+                await asyncio.sleep(interval_seconds)
+                continue
             counts = await run_feed_attention_sweep(store=store)
             if any(counts.values()):
                 logger.info(

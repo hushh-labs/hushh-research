@@ -12,12 +12,6 @@ vi.mock("@/components/gmail/gmail-receipts-page", () => ({
   default: () => <div>Gmail setup workspace</div>,
 }));
 
-vi.mock("@/components/onboarding/setup/capability-cinematic-intro", () => ({
-  CapabilityCinematicIntroGate: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
-
 vi.mock("@/components/vault/capability-vault-prerequisite", () => ({
   CapabilityVaultPrerequisite: ({
     capabilityLabel,
@@ -47,7 +41,7 @@ vi.mock("@/components/onboarding/setup/setup-capability-coordinator", () => ({
 import { GmailOnboardingSetupClient } from "@/app/one/setup/gmail/gmail-onboarding-setup-client";
 
 describe("GmailOnboardingSetupClient", () => {
-  it("mounts the Gmail setup workspace when the agent is enabled", async () => {
+  it("opens on the Gmail connection, with no screen before it", async () => {
     render(<GmailOnboardingSetupClient />);
 
     expect(screen.getByText("Gmail setup workspace")).toBeTruthy();

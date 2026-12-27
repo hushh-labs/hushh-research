@@ -31,7 +31,44 @@ private final class ZeroSafeAreaView: UIView {
 
 @MainActor private final class EditorDelegateLifetimeProbe: NSObject, UITextFieldDelegate {}
 
+/// Spends a time limit only on frames the app could draw.
+///
+/// Every test shares one main thread. WebKit keeps retiring web views from earlier tests on it, and
+/// on a busy runner that can hold it for longer than a whole wall-clock limit. No frame arrives while
+/// it is held, so that time is not charged to the presentation under test. A presentation that never
+/// settles still spends the full limit and fails.
+@MainActor private final class DrawnTimeLimit: NSObject {
+    private var remaining: TimeInterval
+    private let condition: () -> Bool
+    private let finish: () -> Void
+    private var link: CADisplayLink?
+    init(_ limit: TimeInterval, until condition: @escaping () -> Bool, finish: @escaping () -> Void) {
+        remaining = limit; self.condition = condition; self.finish = finish
+    }
+    func start() {
+        link = CADisplayLink(target: self, selector: #selector(frame))
+        link?.add(to: .main, forMode: .common)
+    }
+    func stop() { link?.invalidate(); link = nil }
+    @objc private func frame(_ link: CADisplayLink) {
+        remaining -= link.duration
+        guard condition() || remaining <= 0 else { return }
+        stop(); finish()
+    }
+}
+
 final class NativeSupportTests: XCTestCase {
+    /// Whether `condition` becomes true within `limit` seconds of drawn time.
+    @MainActor
+    private func holds(withinDrawnTime limit: TimeInterval, _ condition: @escaping () -> Bool) async -> Bool {
+        let finished = expectation(description: "The condition held or its drawn time was spent")
+        let clock = DrawnTimeLimit(limit, until: condition) { finished.fulfill() }
+        clock.start()
+        await fulfillment(of: [finished], timeout: 60)
+        clock.stop()
+        return condition()
+    }
+
     func testChromeIdentityAdmitsMapControlsAndRejectsUnknownControls() {
         for id in ["map-close", "map-locate", "map-check-in", "top-shell-back", "profile-back", "chat-history-toggle", "profile-close", "profile-appearance"] {
             XCTAssertTrue(HushhNativeChromePlugin.recognizesControlId(id), "Known native control missing from identity admission: \(id)")
@@ -2337,6 +2374,29 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertFalse(state.allows(action: "row", row: "history-query", text: "private"))
     }
 
+    @MainActor
+    func testMainChatClearRequiresTheCurrentPinnedRowAndConfirmation() throws {
+        let main = NativeDrawerRow(id: "one-stream", label: "One", detail: "Main chat", symbol: nil,
+            enabled: true, destructive: nil, selected: true, pending: false, clearMainActionId: "clear-handle")
+        let misplaced = privateDrawerState(family: "history", sampleRow: main)
+        XCTAssertFalse(misplaced.valid)
+        var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(misplaced)) as! [String: Any]
+        payload["sections"] = [["id": "pinned", "rows": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(main))]]]
+        let state = try JSONDecoder().decode(NativeDrawerProjection.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertTrue(state.valid)
+        XCTAssertTrue(state.allows(action: "row", row: "clear-handle"))
+        XCTAssertFalse(state.allows(action: "row", row: "clear-handle", text: "override"))
+        let model = NativeDrawerModel(state)
+        model.interactionEnabled = true
+        var confirmations = 0
+        model.requestChatConfirmation = { _, _ in confirmations += 1 }
+        model.showDetails(main, mode: "delete", from: state)
+        XCTAssertEqual(confirmations, 0)
+        model.showDetails(main, mode: "clear", from: state)
+        XCTAssertEqual(confirmations, 1)
+        XCTAssertFalse(model.choicePending)
+    }
+
     func testPrivateDrawerRenameBindsTheExactEmittedTextAndRejectsUnboundedInput() throws {
         var state = privateDrawerState(family: "history")
         var row = state.sections[0].rows[0]
@@ -2587,7 +2647,7 @@ final class NativeSupportTests: XCTestCase {
         model.showDetails(oldState.sections[0].rows[0], mode: "rename", from: oldState)
         XCTAssertNil(model.detailRow, "An old menu cannot open a replacement owner's editor")
         var confirmations = 0
-        model.requestDelete = { _, _ in confirmations += 1 }
+        model.requestChatConfirmation = { _, _ in confirmations += 1 }
         model.showDetails(editable, mode: "delete", from: oldState)
         XCTAssertEqual(confirmations, 0, "An old menu cannot present a destructive confirmation")
         model.showDetails(editable, mode: "delete", from: model.projection)
@@ -3773,7 +3833,8 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertFalse(opening.motion.committedOpen)
         XCTAssertFalse(opening.presentationSettled)
         XCTAssertEqual(openingCompletions, 0, "Projection acceptance is not completed presentation")
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in opening.presentationSettled }, object: nil)], timeout: 2)
+        let openingSettled = await holds(withinDrawnTime: 2) { opening.presentationSettled }
+        XCTAssertTrue(openingSettled)
         XCTAssertEqual(openingCompletions, 1)
         opening.retire()
         XCTAssertFalse(opening.presentationSettled)
@@ -3817,9 +3878,11 @@ final class NativeSupportTests: XCTestCase {
             window.rootViewController = controller
             window.makeKeyAndVisible()
             controller.activateInitialPresentation()
-            await fulfillment(of: [opened], timeout: 2)
+            let openedInTime = await holds(withinDrawnTime: 2) { controller.presentationSettled }
+            XCTAssertTrue(openedInTime, "\(outcome) must open within two seconds of drawn time")
+            await fulfillment(of: [opened], timeout: 0)
             let host = controller.host
-            var choices = 0, invalidations = 0
+            var choices = 0, invalidations = 0, readmissions = 0, recoveries = 0
             controller.model.choose = { action, _, _ in
                 XCTAssertEqual(action, "close")
                 choices += 1
@@ -3832,6 +3895,7 @@ final class NativeSupportTests: XCTestCase {
             controller.requestRecovery = {
                 XCTAssertFalse(controller.model.interactionEnabled)
                 XCTAssertEqual(choices, 1)
+                recoveries += 1
                 recovery.fulfill()
             }
             controller.requestReadmission = {
@@ -3845,15 +3909,24 @@ final class NativeSupportTests: XCTestCase {
                         else { controller.update(self.privateDrawerState(update: 2)) }
                     }
                 }
+                readmissions += 1
                 refresh.fulfill()
             }
             controller.settle(open: false, userIntent: true)
-            await fulfillment(of: [refresh], timeout: 7)
-            await fulfillment(of: [recovery], timeout: 3)
+            let readmittedInTime = await holds(withinDrawnTime: 7) { readmissions > 0 }
+            XCTAssertTrue(readmittedInTime, "\(outcome) must request readmission after its five second limit")
+            await fulfillment(of: [refresh], timeout: 0)
+            if outcome == "stalled" {
+                let recoveredInTime = await holds(withinDrawnTime: 3) { recoveries > 0 }
+                XCTAssertTrue(recoveredInTime, "Stalled readmission must escalate after its two second limit")
+            }
+            await fulfillment(of: [recovery], timeout: outcome == "stalled" ? 0 : 3)
             XCTAssertEqual(choices, 1, "A presentation refresh must not replay Close")
             if let readmitted {
                 if outcome == "stalled" { controller.update(privateDrawerState(update: 2)) }
-                await fulfillment(of: [readmitted], timeout: 2)
+                let freshInTime = await holds(withinDrawnTime: 2) { controller.presentationSettled }
+                XCTAssertTrue(freshInTime, "\(outcome) must settle its fresh projection")
+                await fulfillment(of: [readmitted], timeout: 0)
                 XCTAssertTrue(controller.model.interactionEnabled)
                 XCTAssertTrue(controller.allowsInteraction("close", row: nil))
             }

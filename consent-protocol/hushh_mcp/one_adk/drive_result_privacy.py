@@ -191,6 +191,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "list_tasks",
         "create_task",
         "complete_task",
+        "reschedule_task",
         "propose_remove_task",
         "list_feed_activity",
         "dismiss_feed_item",
@@ -318,6 +319,7 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
         "unsupported",
         "source_changed",
         "calendar_request_read_only",
+        "calendar_review_beside_read",
     }:
         return "blocked"
     if raw in {
@@ -454,6 +456,7 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         in {
             "adk_request_confirmation",
             "suggest_follow_ups",
+            "offer_file_download",
             "react_to_message",
             "send_a2ui_json_to_client",
         }

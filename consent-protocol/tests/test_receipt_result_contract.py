@@ -14,6 +14,7 @@ os.environ.setdefault("VAULT_DATA_KEY", "0" * 64)
 import pytest
 from ag_ui.core import Tool
 
+from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext
 from hushh_mcp.one_adk.receipt_client_tools import (
     receipt_tool_declaration,
     validate_request,
@@ -70,6 +71,23 @@ def test_attention_is_a_closed_list_filter_and_older_clients_stay_admitted():
         admit_receipt_tool(
             Tool(name="receipt_spending", description="x", parameters=receipt_parameters(LIST))
         )
+
+
+def test_recurring_is_offered_only_where_the_agent_declares_the_tool():
+    grouping = {**REQUEST, "group_by": "recurring"}
+    assert validate_request("receipt_spending", grouping)["group_by"] == "recurring"
+    with pytest.raises(ValueError):
+        validate_request("highest_receipt_spend", grouping)
+    # The schema installed apps declare is unchanged.
+    for name in ("receipt_spending", "highest_receipt_spend"):
+        assert "recurring" not in receipt_parameters(name)["properties"]["group_by"]["enum"]
+    offered = {
+        tool.name: tool._get_declaration().parameters_json_schema["properties"].get("group_by", {})
+        for tool in NativeReceiptContext("owner", "thread", "run", b"binding").tools()
+    }
+    assert [name for name, group in offered.items() if "recurring" in group.get("enum", [])] == [
+        "receipt_spending"
+    ]
 
 
 def test_list_results_carry_iso_days_and_printed_dates_stay_refused():

@@ -1,4 +1,4 @@
-/* Centered Meeting Detail Dialog (Screenshots 4 & 5) — strict 16 / 14 / 12 type scale, Apple-HIG surface polish. */
+/* The meeting window: strict 16 / 14 / 12 type scale. */
 .dialogRoot {
   --md-surface: #f0f4f9;
   --md-ink: #1d1d1f;
@@ -25,7 +25,8 @@
   color: var(--md-ink);
   font-family: var(--font-app-body), system-ui, sans-serif;
   overflow: hidden;
-  border-radius: 18px;
+  /* The banner meets the dialog's own corners, with nothing showing around it. */
+  border-radius: inherit;
 }
 
 :global(.dark) .dialogRoot {
@@ -51,7 +52,9 @@
 .headerBanner {
   position: relative;
   flex: none;
-  height: 112px;
+  /* The drawing keeps its own shape, so none of it is cut off on a phone. */
+  aspect-ratio: 1000 / 312;
+  width: 100%;
   background: var(--md-banner-bg);
   overflow: hidden;
 }
@@ -145,7 +148,7 @@
   justify-content: center;
   width: 24px;
   height: 22px;
-  color: var(--md-muted);
+  color: var(--md-ink);
   flex: none;
 }
 
@@ -194,9 +197,6 @@
 }
 
 /* Video block */
-.meetIcon {
-  color: #16a34a;
-}
 
 .meetBlock {
   display: grid;
@@ -290,13 +290,15 @@
 
 .reminderRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  column-gap: 12px;
   min-width: 0;
 }
 
 .rowLabel {
+  white-space: nowrap;
   color: var(--md-ink);
   font-size: var(--one-type-label-size, 14px);
   line-height: 1.4;
@@ -646,3 +648,13 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* The meeting's own icon, centred on the title, in its account's colour. */
+.titleIcon { display: grid; place-items: center; align-self: center; margin-top: 0; }
+.meetRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 44px; column-gap: 12px; align-items: start; }
+.meetRow .meetIcon { margin-top: 12px; }
+.meetRow p { overflow-wrap: anywhere; }
+.copyBtn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--md-ink); }
+.copyBtn:hover { background: var(--md-soft); }
+.guestsToggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; margin-block: -10px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 14px; font-weight: 600; text-align: left; }
+.guestsToggle[aria-expanded="true"] { margin-bottom: 0; }

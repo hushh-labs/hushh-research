@@ -242,9 +242,136 @@ export function directMessageNotificationTapTarget(
   return ROUTES.ONE_MESSAGES;
 }
 
+const VALID_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_OPAQUE_ITEM_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function safeOpaqueItemId(value: unknown): string | null {
+  const cleaned = String(value || "").trim();
+  if (!cleaned || cleaned.includes("..") || !SAFE_OPAQUE_ITEM_ID_RE.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
+const PROACTIVE_SUBAGENT_ROUTES: Record<string, string> = {
+  one: ROUTES.HOME,
+  connect: "/one/connect?tab=circles",
+  mail: "/one/email",
+  calendar: "/one/calendar",
+  finance: "/one/finance",
+  location: "/one/location",
+  files: "/one/files",
+  memory: "/one/pkm",
+  wallet: "/one/wallet",
+  consent: "/one/consent",
+  career: "/one/career",
+  scheduled: "/one/tasks",
+  referrals: "/one/referrals",
+};
+
+/** Strictly allowlisted 1-tap subagent & proactive brief routing (never trusts arbitrary URLs). */
+export function omnichannelSubagentTapTarget(
+  data: Record<string, unknown> | undefined,
+): string | null {
+  const type = String(data?.type || "").trim().toLowerCase();
+  if (!type) return null;
+  if (type === "habit.morning_brief") return "/?brief=morning";
+  if (type === "winback.7d") return "/?brief=weekly_return";
+  if (type === "calendar.meeting_prep_15m") return "/one/calendar";
+  if (type === "location.checkin_expired") return "/one/location?action=ratings";
+  if (type === "wallet_card_request" || type === "wallet_card_shared" || type === "wallet_card_revoked") {
+    const reqId = safeOpaqueItemId(data?.request_id);
+    return reqId ? `/one/wallet?requestId=${encodeURIComponent(reqId)}` : "/one/wallet";
+  }
+  if (type === "kai_analysis_completed" || type === "portfolio_import_ready") {
+    return "/one/finance";
+  }
+  if (type === "world_model_ready") {
+    const draftId = safeOpaqueItemId(data?.draft_id);
+    return draftId
+      ? `/one/profile/world-model?draft_id=${encodeURIComponent(draftId)}`
+      : "/one/profile/world-model";
+  }
+  if (type === "advisor_review_updated") {
+    const reviewId = safeOpaqueItemId(data?.advisor_review_id);
+    return reviewId
+      ? `/one/connect?advisorReviewId=${encodeURIComponent(reviewId)}`
+      : "/one/connect";
+  }
+  if (type === "answer_request_payment_ready") {
+    const reqId = safeOpaqueItemId(data?.request_id);
+    return reqId
+      ? `${ROUTES.ONE_FEED}?answerPaymentRequestId=${encodeURIComponent(reqId)}`
+      : ROUTES.ONE_FEED;
+  }
+  if (type === "answer_delivered") {
+    const reqId = safeOpaqueItemId(data?.request_id);
+    return reqId
+      ? `${ROUTES.ONE_FEED}?answerRequestId=${encodeURIComponent(reqId)}`
+      : ROUTES.ONE_FEED;
+  }
+  if (type === "career_resume_ready") return "/one/career";
+  if (type === "referral_joined" || type === "referral_milestone_reached") return "/one/referrals";
+  if (
+    type === "personal_agent_ready" ||
+    type === "personal_agent_updated" ||
+    type === "personal_agent_failed"
+  ) {
+    return ROUTES.HOME;
+  }
+  if (type === "location_access_request") {
+    const reqId = String(data?.request_id || "").trim();
+    return VALID_UUID_RE.test(reqId)
+      ? `/one/location?section=approvals&requestId=${encodeURIComponent(reqId)}`
+      : null;
+  }
+  if (
+    type === "location_circle_code_joined" ||
+    type === "location_circle_member_invite_accepted" ||
+    type === "location_circle_member_added"
+  ) {
+    const circleId = String(data?.circle_id || "").trim();
+    return VALID_UUID_RE.test(circleId)
+      ? `/one/location?view=people&action=circle-detail&circleId=${encodeURIComponent(circleId)}`
+      : "/one/location?view=people";
+  }
+  if (type.startsWith("habit.") || type.startsWith("winback.") || type.startsWith("checkpoint.")) {
+    const subagent = String(data?.subagent_key || "").trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(PROACTIVE_SUBAGENT_ROUTES, subagent)
+      ? (PROACTIVE_SUBAGENT_ROUTES[subagent] ?? ROUTES.HOME)
+      : ROUTES.HOME;
+  }
+  return null;
+}
+
+function reportNotificationClickedBestEffort(data: Record<string, unknown> | undefined): void {
+  if (!data || !lastKnownSession?.idToken) return;
+  const notificationType = String(data.type || "").trim();
+  if (!notificationType) return;
+  const payload = {
+    delivery_id: typeof data.delivery_id === "string" ? data.delivery_id : undefined,
+    outbox_id: typeof data.outbox_id === "string" ? data.outbox_id : undefined,
+    dedup_key: typeof data.dedup_key === "string" ? data.dedup_key : undefined,
+    notification_type: notificationType,
+    subagent_key: typeof data.subagent_key === "string" ? data.subagent_key : undefined,
+    platform: Capacitor.isNativePlatform() ? Capacitor.getPlatform() : "web",
+  };
+  void ApiService.apiFetch("/api/notifications/clicked", {
+    method: "POST",
+    keepalive: true,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${lastKnownSession.idToken}`,
+    },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
 export function buildNotificationTapTarget(
   data: Record<string, unknown> | undefined,
 ): string {
+  const scheduledRunTarget = scheduledRunNotificationTarget(data);
+  if (scheduledRunTarget) return scheduledRunTarget;
   const followupTarget = calendarFollowupNotificationTapTarget(data);
   if (followupTarget) return followupTarget;
   const circleTarget = circleChatNotificationTarget(data);
@@ -255,14 +382,14 @@ export function buildNotificationTapTarget(
   if (oneReplyTarget) return oneReplyTarget;
   const answerTarget = informationRequestAnswerTapTarget(data);
   if (answerTarget) return answerTarget;
-  // "One has something for you": native only, like one_reply, so the web
-  // worker's `notificationTapTarget` deliberately has no case for it.
   const feedAttentionTarget = feedAttentionTapTarget(data);
   if (feedAttentionTarget) return feedAttentionTarget;
   const locationTarget = incomingLocationShareTarget(data);
   if (locationTarget) return locationTarget;
   const documentShareTarget = documentShareNotificationTapTarget(data);
   if (documentShareTarget) return documentShareTarget;
+  const subagentTarget = omnichannelSubagentTapTarget(data);
+  if (subagentTarget) return subagentTarget;
   if (
     String(data?.type || "")
       .trim()
@@ -289,14 +416,20 @@ function resolveNotificationClickTarget(
   if (followupTarget) return followupTarget;
   const circleTarget = circleChatNotificationTarget(data);
   if (circleTarget) return circleTarget;
-  // Older workers send a Feed URL but retain the original typed payload.
-  // Only this known event family may bypass the existing Feed URL boundary.
   const directMessageTarget = directMessageNotificationTapTarget(data);
   if (directMessageTarget) return directMessageTarget;
+  const oneReplyTarget = oneReplyNotificationTapTarget(data);
+  if (oneReplyTarget) return oneReplyTarget;
+  const answerTarget = informationRequestAnswerTapTarget(data);
+  if (answerTarget) return answerTarget;
+  const feedAttentionTarget = feedAttentionTapTarget(data);
+  if (feedAttentionTarget) return feedAttentionTarget;
   const locationTarget = incomingLocationShareTarget(data);
   if (locationTarget) return locationTarget;
   const documentShareTarget = documentShareNotificationTapTarget(data);
   if (documentShareTarget) return documentShareTarget;
+  const subagentTarget = omnichannelSubagentTapTarget(data);
+  if (subagentTarget) return subagentTarget;
   const href = typeof value === "string" ? value.trim() : "";
   if (!href || /[\r\n]/.test(href)) return ROUTES.ONE_FEED;
   try {
@@ -756,6 +889,7 @@ function setupWebServiceWorkerBridge(): void {
     }
     if (message?.type === "hushh:fcm_notification_clicked") {
       smsAlarmAcknowledgements.acknowledge(message.data, lastKnownSession?.userId);
+      reportNotificationClickedBestEffort(message.data);
       dispatchFeedStateChanged("action");
       requestInternalAppNavigation({
         href: resolveNotificationClickTarget(message.url, message.data),
@@ -892,6 +1026,10 @@ async function initializeNativeFCM(
     const { token } = await nativeTokenAfterDeletion(FirebaseMessaging);
     if (!isCurrent()) return { status: "unsupported", detail: "notification_session_changed" };
     console.log("[FCM] Got push token");
+
+    // Decouple cold-start tap routing from the backend token registration HTTP round-trip
+    // so tapping a notification from a killed iOS/Android app routes on Frame 1.
+    if (isCurrent()) void flushChatTaps();
 
     // Step 3: Register token with backend
     const platform = Capacitor.getPlatform() as "ios" | "android" | "web";
@@ -1349,6 +1487,7 @@ function setupNativeListeners(): Promise<void> {
               actionId === IOS_DEFAULT_NOTIFICATION_ACTION ||
               actionId === ""
             ) {
+              reportNotificationClickedBestEffort(data);
               dispatchFeedStateChanged("action");
               requestInternalAppNavigation({
                 href: buildNotificationTapTarget(data),

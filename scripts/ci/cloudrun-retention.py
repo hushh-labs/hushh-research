@@ -143,6 +143,9 @@ def plan_cleanup(
     explicit_protected: set[str],
     preserve_tags: frozenset[str] = frozenset(),
 ) -> Plan:
+    # Deployment and deferred maintenance share the same retention invariant.
+    # Retiring the paired stage routes requires a separate operation.
+    preserve_tags = preserve_tags | {"stage"}
     traffic = traffic_state(service)
     serving = {revision for revision, percent, _ in traffic if percent > 0}
     names = []

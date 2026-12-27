@@ -115,6 +115,10 @@ jobs:
       name: production
       deployment: false
     timeout-minutes: 50
+    outputs:
+      play_upload: ${{ steps.play_upload.outcome }}
+      version_name: ${{ steps.versioning.outputs.version_name }}
+      version_code: ${{ steps.versioning.outputs.next_version_code }}
 
     steps:
       - name: Require current-attempt deployment security
@@ -510,6 +514,9 @@ jobs:
       - name: Materialize Android frontend contract
         shell: bash
         env:
+          ONE_MAIL_PROD_ENABLED: "${{ (vars.ONE_MAIL_PROD_ENABLED == '' || vars.ONE_MAIL_PROD_ENABLED == 'true' || vars.ONE_MAIL_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_CALENDAR_PROD_ENABLED: "${{ (vars.ONE_CALENDAR_PROD_ENABLED == '' || vars.ONE_CALENDAR_PROD_ENABLED == 'true' || vars.ONE_CALENDAR_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_MAIN_CHAT_LOCATION_PROD_ENABLED: "${{ (vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == 'true' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '1') && 'true' || 'false' }}"
           PUPPY_ONE_PRODUCTION_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
           PUPPY_ONE_UAT_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: |
@@ -552,6 +559,9 @@ jobs:
             GOOGLE_ANDROID_CONNECTOR="${PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
+            ONE_MAIL_ENABLED="${ONE_MAIL_PROD_ENABLED:-true}"
+            ONE_CALENDAR_ENABLED="${ONE_CALENDAR_PROD_ENABLED:-true}"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="${ONE_MAIN_CHAT_LOCATION_PROD_ENABLED:-true}"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_PRODUCTION_ENABLED:-0}"
             PASSKEY_RP_ID="one.hushh.ai"
           else
@@ -576,6 +586,9 @@ jobs:
             fi
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
+            ONE_MAIL_ENABLED="true"
+            ONE_CALENDAR_ENABLED="true"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="true"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_UAT_ENABLED:-0}"
             PASSKEY_RP_ID="uat.one.hushh.ai"
           fi
@@ -635,6 +648,11 @@ jobs:
 
           put APP_RUNTIME_PROFILE "$RUNTIME_PROFILE"
           put NEXT_PUBLIC_APP_ENV "$APP_ENV"
+          # Same rule as the iOS archives: UAT and stage builds only, never public Production.
+          case "$BACKEND_TARGET" in
+            uat|stage_dark) put NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED "1" ;;
+            *) put NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED "0" ;;
+          esac
           put NEXT_PUBLIC_PUPPY_ONE_ENABLED "$PUPPY_ONE_ENABLED"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
@@ -653,7 +671,9 @@ jobs:
           put NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
           put NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$MAPS_ANDROID_KEY"
           put NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED "true"
-          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "true"
+          put NEXT_PUBLIC_ONE_MAIL_ENABLED "$ONE_MAIL_ENABLED"
+          put NEXT_PUBLIC_ONE_CALENDAR_ENABLED "$ONE_CALENDAR_ENABLED"
+          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "$ONE_MAIN_CHAT_LOCATION_ENABLED"
           put NEXT_PUBLIC_OBSERVABILITY_ENABLED "true"
           put NEXT_PUBLIC_OBSERVABILITY_DEBUG "false"
           put NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE "1"
@@ -995,3 +1015,17 @@ jobs:
             fi
             printf -- '- **Play Console**: [Google Play Console Releases](https://play.google.com/console)\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: ship
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml
+    with:
+      play_track: ${{ needs.ship.outputs.play_upload == 'success' && inputs.track || '' }}
+      play_version: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_name || '' }}
+      play_version_code: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_code || '' }}

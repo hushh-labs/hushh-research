@@ -17,7 +17,7 @@ import { FEED_SEARCH_OPEN_EVENT, FEED_SEARCH_RESET_EVENT } from "@/lib/feed/feed
 import { availableFeedScopes, feedScopeLabel, matchesCurrentFeedAction } from "@/lib/feed/agent-scopes";
 import { getAppScrollRoot } from "@/lib/navigation/use-scroll-reset";
 import { feedResultHref } from "@/lib/feed/result-navigation";
-import { searchFeed } from "@/lib/feed/search-cache";
+import { clearFeedSearchCache, searchFeed } from "@/lib/feed/search-cache";
 import { armFeedSearchReturn, retainFeedSearch, clearFeedSearch, type FeedSearchSnapshot, type ActivityCriteria } from "@/lib/feed/feed-search-memory";
 import type { FeedItem, FeedService } from "@/lib/services/feed-service";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
@@ -104,6 +104,10 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     useEffect(() => { if (vaultEpoch !== initialVaultEpoch.current)
         setFinanceItems(undefined); }, [vaultEpoch]);
     const generation = useRef(0), immediate = useRef(false), returned = useRef(Boolean(initial?.submitted && !initial?.pending)), scheduled = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const openRef = useRef(open);
+    const submittedRef = useRef(submitted);
+    openRef.current = open;
+    submittedRef.current = submitted;
     const clear = useCallback(() => {
         generation.current++;
         clearFeedSearch();
@@ -138,7 +142,13 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     }, [restoreScroll]);
     useEffect(() => () => { generation.current++; }, []);
     useEffect(() => subscribeFeedPresentationRevision(owner => {
-        if (!owner || owner === ownerId)
+        if (owner && owner !== ownerId)
+            return;
+        if (openRef.current && submittedRef.current) {
+            void runRef.current({ ...submittedRef.current, revision: Date.now() });
+            return;
+        }
+        if (!openRef.current)
             clear();
     }), [ownerId, clear]);
     useEffect(() => {
@@ -176,11 +186,19 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
             try {
                 page = await searchFeed(ownerId, { ...query, ...(attentionProof ? { attention_proof: true } : {}) }, token, current);
             } catch (error) {
-                if (!current() || !attentionProof || (error as { code?: string }).code !== "FEED_ATTENTION_DISABLED") throw error;
-                onAttentionDisabled?.();
-                // A legacy search cursor cannot reuse an attention-proof page.
-                restarted = true;
-                page = await searchFeed(ownerId, { ...query, cursor: null }, token, current);
+                const code = (error as { code?: string }).code;
+                if (current() && code === "FEED_SEARCH_RESTART" && query.cursor !== null) {
+                    clearFeedSearchCache();
+                    restarted = true;
+                    page = await searchFeed(ownerId, { ...query, cursor: null, ...(attentionProof ? { attention_proof: true } : {}) }, token, current);
+                } else if (current() && attentionProof && code === "FEED_ATTENTION_DISABLED") {
+                    onAttentionDisabled?.();
+                    // A legacy search cursor cannot reuse an attention-proof page.
+                    restarted = true;
+                    page = await searchFeed(ownerId, { ...query, cursor: null }, token, current);
+                } else {
+                    throw error;
+                }
             }
             if (!current())
                 return;
@@ -268,6 +286,11 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     }
     const showFinance = !named && (!scope || scope === "finance" || scope === "advisor");
     const showFiles = Boolean(query.trim() && submitted?.query === query && (!scope || scope === "drive"));
+    const isEmpty = !busy && !failed && !cursor && !visibleHit && !visible.length && !pending.length && (!showFinance || financeCount === 0) && (!showFiles || driveCount === 0);
+    const clearQueryAndFocus = () => {
+        changeQuery("");
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    };
     const stickySearchBar = (
       <TopBarRouteExtension width="agent">
       <div
@@ -349,7 +372,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     {stickySearchBar}
     <div className="flex items-center gap-2">
       {scope ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={() => selectScope("")} aria-label={`Remove ${feedScopeLabel(scope)} scope`}>{feedScopeLabel(scope)} ×</Button> : null}
-      {query ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={() => changeQuery("")}>Clear search</Button> : null}
+      {query && !isEmpty ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={clearQueryAndFocus}>Clear search</Button> : null}
       <Button type="button" variant="ghost" size="icon" aria-label="Dates" aria-expanded={dates} className="size-11 shrink-0 rounded-full" onClick={() => setDates(value => !value)}><CalendarDays className="size-4"/></Button>
       {persona === "ria" && scope === "advisor" ? <Button variant="ghost" className="ml-auto min-h-11 text-sm" onClick={() => navigate("/ria/clients")}>Clients →</Button> : null}
     </div>
@@ -357,13 +380,13 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     {failed ? <Button variant="ghost" className="min-h-11 px-3" onClick={submitCurrent}>Retry search</Button> : null}
     {busy ? <p role="status" className="text-xs text-muted-foreground">Searching…</p> : null}
     {suggestion ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => changeQuery(suggestion)}>Search “{suggestion}”</Button> : null}
-    {visibleHit ? <section aria-label="Top Hit"><p className="px-2 text-xs text-muted-foreground">Top Hit</p><SettingsGroup separatorInset>
-      {activityHit ? <FeedRow item={activityHit} unread={false} openable onOpen={openResult}/> : visibleHit.kind !== "activity" ? <Button variant="ghost" className="h-auto min-h-14 w-full justify-start px-4 text-left" onClick={() => navigate(visibleHit.href)}>{visibleHit.label}</Button> : null}
+    {visibleHit ? <section aria-label="Top Hit"><p className="px-2 text-xs text-muted-foreground">Top Hit</p><SettingsGroup separatorInset shellClassName="overflow-hidden rounded-[var(--settings-group-radius)]">
+      {activityHit ? <FeedRow item={activityHit} unread={false} openable onOpen={openResult}/> : visibleHit.kind !== "activity" ? <Button variant="ghost" className="h-auto min-h-14 w-full justify-start rounded-[var(--settings-group-radius)] px-4 text-left" onClick={() => navigate(visibleHit.href)}>{visibleHit.label}</Button> : null}
     </SettingsGroup></section> : null}
     <div aria-label="Activity results">
       {pending.map(item => <FeedActionableRow key={item.id} onNavigate={armFeedSearchReturn} item={{ ...item, href: item.href ? feedResultHref(item.href) : item.href, sourceLabel: feedScopeLabel(item.scopeId || "one") }}/>)}
       {[...dated].map(([date, rows]) => <SettingsGroup key={date} title={date} separatorInset>{rows.map(item => <FeedRow key={item.activity_group_id || item.id} item={item} unread={false} openable onOpen={openResult}/>)}</SettingsGroup>)}
-      {!busy && !failed && !cursor && !visibleHit && !visible.length && !pending.length && (!showFinance || financeCount === 0) && (!showFiles || driveCount === 0) ? <div role="status" className="py-5 text-center text-xs text-muted-foreground"><p>{query ? `No activity for “${query}”` : scope ? `No ${feedScopeLabel(scope)} activity` : "No activity yet"}</p>{scope ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => selectScope("")}>Show all</Button> : query ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => changeQuery("")}>Clear search</Button> : null}</div> : null}
+      {isEmpty ? <div role="status" className="py-5 text-center text-xs text-muted-foreground"><p>{query ? `No activity for “${query}”` : scope ? `No ${feedScopeLabel(scope)} activity` : "No activity yet"}</p>{scope ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => selectScope("")}>Show all</Button> : query ? <Button variant="ghost" className="min-h-11 px-3" onClick={clearQueryAndFocus}>Clear search</Button> : <Button variant="ghost" className="min-h-11 px-3" onClick={clear}>Back to Feed</Button>}</div> : null}
       {!busy && cursor ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => submitted && void run(submitted, true)}>Load more</Button> : null}
       {showFinance ? <FeedFinanceSearch key={JSON.stringify([vaultEpoch, submitted?.query, scope, submitted?.fromAt, submitted?.beforeAt])} initialRecords={initialVaultEpoch.current === vaultEpoch && initial?.query === query && initial?.agent === scope && initial?.from === from && initial?.through === through ? initial.financeItems : undefined} onRecords={onFinanceRecords} query={submitted?.query || ""} person="" fromAt={submitted?.fromAt} beforeAt={submitted?.beforeAt} requestRevision={submitted?.revision} excludedOperations={new Set(items.flatMap(item => item.activity_group_id ? [item.activity_group_id] : []))} onResultCount={setFinanceCount} scope={scope}/> : null}
       {showFiles ? <FeedDriveSearch criteria={{ query: named?.effectiveQuery ?? submitted?.query ?? "", personRef: named?.personRef, fromAt: submitted?.fromAt, beforeAt: submitted?.beforeAt }} revision={submitted?.revision} onCount={setDriveCount} /> : null}

@@ -21,8 +21,14 @@ class PkmAnswerCenterContributor:
             rows = (
                 connection.execute(
                     text("""SELECT r.request_id,r.owner_user_id,r.requester_user_id,
-                r.status,r.created_at,r.question,r.terms_digest,r.composer_consent_digest,
+                r.status,r.created_at,r.updated_at,r.question,r.terms_digest,r.composer_consent_digest,
                 r.negotiation_state,r.revoked_at,r.disposed_at,
+                -- When nothing is left to happen. An answered request can still
+                -- be read or revoked, and an unsettled refund is still open.
+                CASE WHEN r.status IN ('declined','cancelled','expired','not_found','revoked')
+                  AND (f.status IS NULL OR f.status='succeeded')
+                  AND o.reconciliation_required IS NOT TRUE
+                  THEN GREATEST(r.updated_at,f.updated_at) END AS ended_at,
                 d.source_revisions, d.source_kind, d.vault_blob_ref,
                 o.status AS payment_status,
                 COALESCE(o.amount_cents, r.amount_cents, r.agreed_amount_cents, r.offered_amount_cents) AS amount_cents,
@@ -43,6 +49,7 @@ class PkmAnswerCenterContributor:
                   ((c.user_a_id=r.owner_user_id AND c.user_b_id=r.requester_user_id) OR
                    (c.user_b_id=r.owner_user_id AND c.user_a_id=r.requester_user_id))) AS connected
                 FROM pkm_answer_requests r LEFT JOIN pkm_answer_payment_orders o USING(request_id)
+                LEFT JOIN pkm_answer_payment_refunds f ON f.request_id=r.request_id
                 LEFT JOIN pkm_answer_deliveries d ON d.request_id=r.request_id
                 LEFT JOIN actor_identity_cache requester_identity ON requester_identity.user_id=r.requester_user_id
                 LEFT JOIN actor_identity_cache owner_identity ON owner_identity.user_id=r.owner_user_id
@@ -113,6 +120,7 @@ class PkmAnswerCenterContributor:
                         )
                         or ("The requester" if owner else "The owner"),
                         "issued_at": int(row["created_at"].timestamp() * 1000),
+                        "ended_at": str(row["ended_at"]) if row.get("ended_at") else None,
                         "metadata": {
                             "request_source": "answer_request",
                             "role": "owner" if owner else "requester",

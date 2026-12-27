@@ -55,6 +55,7 @@ from hushh_mcp.services.one_referral_service import (
     ReferralProgramDisabled,
     ReferralServiceError,
     bind_attribution,
+    bind_campaign_attribution,
     get_referral_summary,
     resolve_slug_for_attribution,
     rotate_referral_code,
@@ -192,6 +193,19 @@ class BindAttributionRequest(BaseModel):
     attribution_id: UUID
 
 
+class BindCampaignAttributionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    utm_source: str | None = Field(default=None, max_length=100)
+    utm_medium: str | None = Field(default=None, max_length=100)
+    utm_campaign: str | None = Field(default=None, max_length=100)
+    utm_content: str | None = Field(default=None, max_length=100)
+    utm_term: str | None = Field(default=None, max_length=100)
+    referrer_host: str | None = Field(default=None, max_length=255)
+    landing_route: str | None = Field(default=None, max_length=256)
+    referral_attribution_id: UUID | None = None
+    first_seen_at: datetime | None = None
+
+
 @router.post("/resolve")
 def resolve_referral_slug(payload: ResolveSlugRequest, request: Request):
     """Open a referral link. Public by necessity -- there is no session yet.
@@ -228,6 +242,34 @@ def bind_referral_attribution(
     except Exception:
         logger.exception("[referrals] bind_failed")
         raise HTTPException(status_code=500, detail={"code": "REFERRAL_BIND_FAILED"})
+
+
+@router.post("/attribution")
+def bind_signup_campaign_attribution(
+    payload: BindCampaignAttributionRequest,
+    response: Response,
+    firebase_uid: str = Depends(require_firebase_auth),
+):
+    """Bind first-touch campaign and landing attribution to the newly signed-in owner."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return bind_campaign_attribution(
+            firebase_uid,
+            utm_source=payload.utm_source,
+            utm_medium=payload.utm_medium,
+            utm_campaign=payload.utm_campaign,
+            utm_content=payload.utm_content,
+            utm_term=payload.utm_term,
+            referrer_host=payload.referrer_host,
+            landing_route=payload.landing_route,
+            referral_attribution_id=(
+                str(payload.referral_attribution_id) if payload.referral_attribution_id else None
+            ),
+            first_seen_at=payload.first_seen_at,
+        )
+    except Exception:
+        logger.exception("[referrals] campaign_attribution_bind_failed")
+        raise HTTPException(status_code=500, detail={"code": "CAMPAIGN_ATTRIBUTION_BIND_FAILED"})
 
 
 class SelectCircleRequest(BaseModel):

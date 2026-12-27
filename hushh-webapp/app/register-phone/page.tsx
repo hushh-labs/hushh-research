@@ -22,8 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/firebase/auth-context";
 import {
-  buildOneSetupCloudRoute,
-  buildOneSetupRoute,
+  buildOneChatEntry,
   buildWelcomeRoute,
   normalizeStaticExportPathname,
   normalizeInvitationReturnTo,
@@ -31,7 +30,6 @@ import {
   ROUTES,
 } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import { isByocSelectableOnBuild, isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { ApiService } from "@/lib/services/api-service";
 import {
@@ -77,6 +75,7 @@ export function PhoneMandatePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectPath = searchParams.get("redirect") || undefined;
+  const explicitEntryVerification = searchParams.get("entry") === "one";
   const verificationDestination = normalizeStaticExportPathname(
     (redirectPath ?? "").split(/[?#]/)[0] ?? "",
   );
@@ -217,13 +216,11 @@ export function PhoneMandatePageContent() {
             phoneNumber: activeUser.phoneNumber,
             phoneVerified: AccountIdentityService.hasVerifiedPhone(identity),
           })
-        : isPooledSandboxSwitchAvailable() && isByocSelectableOnBuild()
-        ? buildOneSetupCloudRoute(redirectPath)
-        : buildOneSetupRoute({ returnTo: redirectPath });
+        : buildOneChatEntry(redirectPath);
       await PreVaultUserStateService.syncOnboardingJourney({
         userId: owner,
         // A destination is never proof that root onboarding resolved. Only the
-        // hub's durable Finish/Skip write can move the journey to completion.
+        // protected entry's durable write can move the journey to completion.
         phase: resolvePostPhoneOnboardingPhase(setupResolved),
         activeCapability: null,
         callbackState: "none",
@@ -283,7 +280,7 @@ export function PhoneMandatePageContent() {
       ));
       // Setup also needs explicit verification for
       // established accounts that are exempt from generic onboarding.
-      if (isTokenInvitation || verificationDestination === ROUTES.ONE_SETUP) {
+      if (isTokenInvitation || explicitEntryVerification || verificationDestination === ROUTES.ONE_SETUP) {
         const identity = await AccountIdentityService.syncCurrentUser(user);
         if (cancelled) return;
         if (typeof identity?.phone_verified !== "boolean") {
@@ -314,7 +311,7 @@ export function PhoneMandatePageContent() {
     // Admission is per owner, not per token refresh or OTP callback. Once the
     // form opens, keep it mounted until its completion handler settles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, ownerId, redirectPath, admissionRetry, sessionVerificationRequired, recoveryId]);
+  }, [user?.uid, ownerId, redirectPath, admissionRetry, sessionVerificationRequired, recoveryId, explicitEntryVerification]);
 
   const handleSignOut = useCallback(async () => {
     try {

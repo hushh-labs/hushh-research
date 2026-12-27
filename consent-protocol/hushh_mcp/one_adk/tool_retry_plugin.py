@@ -49,6 +49,7 @@ _SAFE_READ_ONLY_RETRY_TOOLS: frozenset[str] = frozenset(
         "calendar_changes",
         "calendar_meeting_notes",
         "calendar_events",
+        "read_my_day",
         "calendar_event_detail",
         "calendar_availability",
         "calendar_free_slots",

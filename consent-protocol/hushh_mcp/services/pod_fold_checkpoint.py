@@ -42,6 +42,8 @@ MAIL_STATE_KEY = "projections/mail-state-v1.bin"
 GMAIL_WATCH_KEY = "projections/gmail-watch-v1.bin"
 ACTION_PROPOSALS_KEY = "projections/action-proposals-v1.bin"
 PERSONAL_LEDGER_KEY = "projections/personal-ledger-v1.bin"
+CALENDAR_INSIGHTS_KEY = "projections/calendar-insights-v1.bin"
+CALENDAR_BOOKING_KEY = "projections/calendar-booking-v1.bin"
 
 INTERVAL = 64
 MAX_MATCHING_BYTES = 64 * 1024 * 1024
@@ -225,6 +227,8 @@ class FoldCheckpoint:
 
 __all__ = [
     "ACTION_PROPOSALS_KEY",
+    "CALENDAR_BOOKING_KEY",
+    "CALENDAR_INSIGHTS_KEY",
     "CORE_FILES_KEY",
     "FEEDBACK_KEY",
     "GMAIL_WATCH_KEY",

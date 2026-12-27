@@ -37,7 +37,9 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
+    // The rows' wording reaches this service through chat code that loads it in
+    // a loop, which splits the build. No row here calls it.
+    resolve: { alias: [{ find: "@/lib/services/connections-service", replacement: root + "/e2e/fixtures/direct-chat-connections.ts" }, { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir, emptyOutDir: false,
@@ -203,7 +205,7 @@ for (const dark of [false, true])
         };
       });
       expect(roles).toEqual({
-        heading: ["14px", "22px", "600"],
+        heading: ["14px", "21px", "600"],
         title: ["14px", "21px", "550"],
         description: ["12px", "18px", "400"],
         inlineAction: ["12px", "19px", "550"],

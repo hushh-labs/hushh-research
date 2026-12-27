@@ -540,7 +540,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
   const location = locationFeedPresentation(item, { who, amount: metadataDurationLabel(item.metadata, "duration"),
     requested: metadataDurationLabel(item.metadata, "requested_duration"), added: metadataDurationLabel(item.metadata, "added_duration") });
   if (location) return location;
-  if (item.activity_group_id?.startsWith("document:")) {
+  if (item.activity_group_id?.startsWith("document:") && item.event_type !== "document_share_files_sent") {
     const selection = documentShareRequestId(
       `document_share_request:${metadataString(item.metadata, "request_id")}`,
     );

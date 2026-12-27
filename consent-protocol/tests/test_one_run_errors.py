@@ -305,6 +305,7 @@ def _error_frame(code: str) -> bytes:
         ("MODEL_RETURNED_NO_CONTENT", None, "AGENT_RUNTIME_EMPTY_RESPONSE"),
         # Nothing recognisable keeps the generic code and never the provider's text.
         ("ValueError", "private prompt fragment", "AGENT_ERROR"),
+        ("private-provider-code", "private detail", "AGENT_ERROR"),
         ("INVALID_ARGUMENT", "400 INVALID_ARGUMENT. {'private': 'prompt'}", "AGENT_ERROR"),
         ("MALFORMED_FUNCTION_CALL", "private call", "AGENT_ERROR"),
     ],
@@ -318,7 +319,14 @@ async def test_native_chat_names_the_failure_without_its_text(
         yield Event(author="one", error_code=error_code, error_message=error_message)
 
     caplog.set_level(logging.INFO)
-    assert await _native_terminal(source) == _error_frame(public)
+    from hushh_mcp.services.sandbox_timing import bind_pod_request, reset_pod_request
+
+    token = bind_pod_request("edge_" + "1" * 32)
+    try:
+        assert await _native_terminal(source) == _error_frame(public)
+    finally:
+        reset_pod_request(token)
+    assert "phase=native_step_failed" in caplog.text
     assert "private" not in caplog.text
     assert f"one.native_chat_failed code={public.lower().replace('_', '.')}" in caplog.text
 

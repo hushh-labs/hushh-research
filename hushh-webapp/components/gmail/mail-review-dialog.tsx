@@ -6,6 +6,7 @@ import { Mail } from "@/components/icons";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import { MailDraftGuidance, type MailDraftGuidanceProps } from "./mail-draft-guidance";
 import styles from "./mail-review.module.css";
+import mailStyles from "./mail-workspace.module.css";
 
 type Props = Pick<MailDraftGuidanceProps, "address" | "mailbox" | "onClose" | "onSelect"> & {
   items: readonly AttentionItem[];
@@ -26,7 +27,7 @@ export function MailReviewDialog({ items, address, mailbox, onClose, onSelect, g
       open
       title="Emails to review"
       onOpenChange={open => { if (!open) onClose(); }}
-      surfaceClassName={styles.surface}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${styles.surface}`}
       desktopMaxWidthClassName="sm:!max-w-[560px]"
       mobilePresentation="sheet"
     >

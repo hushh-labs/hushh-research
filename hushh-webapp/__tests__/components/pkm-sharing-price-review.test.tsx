@@ -19,7 +19,7 @@ vi.mock("@/components/consent/scope-tariff-editor", () => ({ ScopeTariffEditor: 
 
 const ACTION = "pkm.review_sharing_price";
 function manifest(version = 7, second = false) {
-  const entry = (path: string, label: string) => ({ scope_handle: `scope_${path}`, scope_label: label,
+  const entry = (path: string, label: string) => ({ scope_handle: `scope_${path}`, scope_label: label, visibility_posture: "consent_required",
     summary_projection: { top_level_scope_path: path, materialization_state: "materialized", materialized_leaf_count: 2 } });
   return { domain: "food", user_id: mocks.user.uid, manifest_version: version, scope_registry: [entry("preferences", "Food preferences"), ...(second ? [entry("allergies", "Allergies")] : [])] };
 }

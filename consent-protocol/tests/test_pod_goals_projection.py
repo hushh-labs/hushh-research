@@ -241,3 +241,14 @@ async def test_internal_projection_can_replace_after_explicit_clear(fresh):
     await goals.clear_pod_goals_projection(fresh(), **OWNER)
     saved, _, appended = await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(1))
     assert appended and saved.goals[0].id == "a"
+
+
+async def test_commit_log_omits_unset_v2_keys_for_v1_rollback_safety(fresh):
+    log = fresh()
+    await goals.save_goals_snapshot(log, **OWNER, payload=plan(1))
+    records = await log.replay()
+    matching = [r for r in records if r.get("kind") == goals.POD_GOALS_PROJECTION_KIND]
+    assert len(matching) == 1
+    found_goal = matching[0]["payload"]["plan"]["goals"][0]
+    for v2_key in ("zone_id", "kind", "parent_goal_id", "mode", "stages_summary"):
+        assert v2_key not in found_goal

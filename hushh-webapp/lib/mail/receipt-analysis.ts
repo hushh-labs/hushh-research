@@ -48,7 +48,7 @@ export type ReceiptFunction = typeof RECEIPT_FUNCTIONS[number];
 /** Mirrors the snapshot's attention_state: overdue, failed or suspended payments, or renewals due. */
 export const RECEIPT_ATTENTION = ["needs_attention", "coming_up"] as const;
 export type ReceiptAttention = typeof RECEIPT_ATTENTION[number];
-export type ReceiptAnalysisRequest = { from_date: string; to_date: string; timezone: string; group_by?: "merchant" | "category" | "product"; limit?: number; attention?: ReceiptAttention };
+export type ReceiptAnalysisRequest = { from_date: string; to_date: string; timezone: string; group_by?: "merchant" | "category" | "product" | "recurring"; limit?: number; attention?: ReceiptAttention };
 const GROUPED: readonly string[] = ["receipt_spending", "highest_receipt_spend"];
 export function parseReceiptAnalysisRequest(operation: ReceiptFunction, value: unknown): ReceiptAnalysisRequest {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A receipt date range is required.");
@@ -58,7 +58,7 @@ export function parseReceiptAnalysisRequest(operation: ReceiptFunction, value: u
     new Date(r.from_date).toISOString().slice(0, 10) !== r.from_date || new Date(r.to_date).toISOString().slice(0, 10) !== r.to_date ||
     typeof r.timezone !== "string" || r.timezone.length > 80 ||
     (r.limit != null && (!Number.isInteger(r.limit) || Number(r.limit) < 1 || Number(r.limit) > 25)) ||
-    (GROUPED.includes(operation) && (typeof r.group_by !== "string" || !["merchant", "category", "product"].includes(r.group_by))) ||
+    (GROUPED.includes(operation) && (typeof r.group_by !== "string" || !["merchant", "category", "product", ...(operation === "receipt_spending" ? ["recurring"] : [])].includes(r.group_by))) ||
     (!GROUPED.includes(operation) && r.group_by !== undefined) ||
     (r.attention !== undefined && (operation !== "list_recent_receipts" || !RECEIPT_ATTENTION.includes(r.attention as ReceiptAttention)))) throw new Error("Invalid receipt function request.");
   new Intl.DateTimeFormat("en", { timeZone: r.timezone }).format();
@@ -172,7 +172,8 @@ export function analyzeReceipts(
     limitations: ["Observed Mail receipts only; not all purchases.", "No currency conversion. Ambiguous $ excluded from paid totals.", "Unverified or conflicting payment evidence excluded.", "Product and refund amount evidence unavailable.",
       ...coverageLimitations(snapshot, request, isoDay, now)],
   };
-  if (request.group_by === "product" || operation === "most_frequently_purchased_products")
+  // Only the Inbox read finds what repeats.
+  if (request.group_by === "recurring" || request.group_by === "product" || operation === "most_frequently_purchased_products")
     return { ...base, status: "unsupported", unsupported: "product_data_unavailable", included_count: 0, results: [] };
   if (operation === "list_recent_receipts") {
     // Every matched row has an ISO day; it replaces printed text, which the hub's ISO-only validator refuses.

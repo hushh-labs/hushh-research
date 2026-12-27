@@ -602,7 +602,11 @@ def test_uat_semantic_provider_reaches_api_and_both_worker_revisions(
     flag = selector.replace("_UAT", "")
     for step_id in ("deploy-backend", "deploy-drive-worker", "deploy-drive-v1-worker"):
         step = next(item for item in steps if item.get("id") == step_id)
-        assert step["env"][selector] == "${{ vars." + selector + " || '" + default + "' }}"
+        if selector == "DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER_UAT":
+            assert step["env"][selector] == "gemini"
+            assert step["env"]["DRIVE_REQUEST_SEMANTIC_SEARCH_UAT_ENABLED"] == "false"
+        else:
+            assert step["env"][selector] == "${{ vars." + selector + " || '" + default + "' }}"
     backend = next(item for item in steps if item.get("id") == "deploy-backend")
     assert f"_{flag}=${{{selector}}}" in backend["run"]
     build = yaml.safe_load(_read("deploy/backend.cloudbuild.yaml"))
@@ -616,7 +620,7 @@ def test_uat_semantic_provider_reaches_api_and_both_worker_revisions(
     assert "scripts/ops/managed_ai_config.py --environment uat --format validate" in deployed_script
     assert "scripts/ops/managed_ai_config.py --environment uat --format provider" in deployed_script
     for name in ("HUSHH_UAT_MANAGED_TEXT_PROVIDER", "HUSHH_UAT_MANAGED_AI_PROVIDER"):
-        assert f'"{name}=${{managed_provider}}"' in deployed_script
+        assert f'"{name}=' not in deployed_script
         assert f'"{name}=azure_openai"' not in deployed_script
     assert f'"{flag}=${{_{flag}}}"' in deployed_script
     assert (
@@ -673,7 +677,7 @@ def test_uat_semantic_provider_deploy_guards_fail_closed(tmp_path, lane, provide
         text=True,
         check=False,
     )
-    assert (result.returncode == 0) is (provider != "unknown")
+    assert (result.returncode == 0) is (provider in {None, "gemini"})
 
 
 def test_uat_no_op_finishes_before_creating_a_deployment() -> None:
@@ -852,13 +856,13 @@ def test_one_adoption_deploy_binds_only_pinned_versions_on_one_uat(
     elif enabled:
         assert result.stdout.splitlines() == [
             "BASE=baseline",
-            "ONE_METRICS_UAT_ADOPTION_ENABLED=true",
+            "ONE_METRICS_ADOPTION_ENABLED=true",
             "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE=true",
             "ONE_METRICS_FEATURE_SURFACE_EXPORT=true",
             "BASE=BASE:latest,"
-            "ONE_METRICS_UAT_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:1,"
-            "ONE_METRICS_UAT_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:23,"
-            "ONE_METRICS_UAT_REPORTING_POLICY_JSON=ONE_METRICS_UAT_REPORTING_POLICY_JSON:4",
+            "ONE_METRICS_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:1,"
+            "ONE_METRICS_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:23,"
+            "ONE_METRICS_REPORTING_POLICY_JSON=ONE_METRICS_UAT_REPORTING_POLICY_JSON:4",
         ]
     else:
         assert result.stdout.splitlines() == [
@@ -878,7 +882,6 @@ def _run_adoption_binding(tmp_path, lane, project, service, prefix):
         for line in deploy.splitlines()
         if line.startswith(
             (
-                'append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" ',
                 'append_optional_env "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE" ',
                 'append_optional_env "ONE_METRICS_FEATURE_SURFACE_EXPORT" ',
                 'append_optional_env "ONE_METRICS_ADOPTION_ENABLED" ',

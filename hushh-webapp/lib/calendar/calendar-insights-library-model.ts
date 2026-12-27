@@ -1,6 +1,7 @@
 import {
   archiveDay, insightAttendees, insightKey, isArchiveMeeting, matchesArchive, type InsightEvent,
 } from "./calendar-insights-model";
+import { meetingLinks } from "./calendar-meeting-links";
 import {
   dayBounds, eventInterval, isBusyMeeting, occurrenceKey, seriesKey, shiftDate, todayIn, weekDays,
   type ScheduleInterval,
@@ -45,6 +46,27 @@ type PastSource = {
 /** Keep account-specific copies separate so each file opens with the grant that found it. */
 export type PastRow = PastSource & { copies?: PastSource[] };
 
+/** How far ahead the Insights banner looks. Anything already overdue always counts. */
+export type TaskPeriod = "today" | "week" | "month" | "all";
+export function dueWithin(due: string | null, period: TaskPeriod, today: string): boolean {
+  if (period === "all") return true;
+  // A step with no date is still open this week and this month, but it is not due today.
+  if (due === null) return period !== "today";
+  const limit = period === "today" ? today : period === "week" ? weekDays(today).at(-1)!
+    : new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  return due <= limit;
+}
+
+/**
+ * A meeting has someone else in it, a way to join it, or notes left from it. Holidays, birthdays,
+ * reminders and time the owner blocked for themselves have none of these, so they are not meetings.
+ */
+export function isProperMeeting(event: InsightEvent): boolean {
+  if (insightAttendees(event).length) return true;
+  if (event.start?.date) return false;
+  return Boolean(event.conference_url) || meetingLinks(event).length > 0;
+}
+
 /** The key under which a meeting's files are remembered: its account, calendar and event. */
 export function fileKey(event: Pick<InsightEvent, "account_id" | "calendar_id" | "id">): string {
   return JSON.stringify([event.account_id, event.calendar_id, event.id]);
@@ -68,12 +90,15 @@ export function buildPastRows(events: readonly InsightEvent[], options: {
   const { now, zone } = options;
   const selected = new Map<string, PastSource[]>();
   for (const event of events) {
-    if (!isArchiveMeeting(event, now, zone)) continue;
+    if (!isArchiveMeeting(event, now, zone) || !isProperMeeting(event)) continue;
     const day = archiveDay(event, zone);
     if (!day) continue;
     const start = event.start?.dateTime ?? event.start?.date ?? "";
     const identity = event.ical_uid ? JSON.stringify([event.ical_uid, event.original_start_time ?? event.start]) : insightKey(event) + start;
-    const files = [...(options.files?.get(fileKey(options.privateOwner ? { ...event, calendar_id: "" } : event)) ?? [])];
+    const files = [...new Set([
+      ...(options.files?.get(fileKey(options.privateOwner ? { ...event, calendar_id: "" } : event)) ?? []),
+      ...meetingLinks(event).map(link => link.kind),
+    ])];
     const sources = selected.get(identity) ?? [];
     const key = insightKey(event);
     if (sources.some(source => source.key === key)) continue;
@@ -147,9 +172,9 @@ export type LibraryEntry = {
   count: number; openActions: number; rows: PastRow[];
 };
 
-const countsFor = (kind: FileKind) => (row: PastRow) => !row.cancelled && (row.files.includes(kind) || (kind === "notes" && Boolean(row.event.outcome)));
+const countsFor = (kind: FileKind) => (row: PastRow) => !row.cancelled && row.files.includes(kind);
 
-/** The meetings that have this kind of file or saved note. */
+/** The meetings that have this kind of file. */
 export function rowsWith(rows: readonly PastRow[], kind: FileKind): PastRow[] {
   const qualifies = countsFor(kind);
   return rows.flatMap(row => qualifies(row) ? row : row.copies?.find(qualifies) ?? []);
@@ -201,19 +226,6 @@ export function filterEntries(entries: readonly LibraryEntry[], query: string, z
 }
 
 export const noun = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
-
-/** How often the meetings of one series really repeat, read from their own days. No cadence is claimed from fewer than three. */
-export function seriesCadence(days: readonly string[]): string | null {
-  const unique = [...new Set(days)].sort();
-  if (unique.length < 3) return null;
-  const gaps = unique.slice(1).map((day, index) => Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${unique[index]}T12:00:00Z`)) / 86_400_000));
-  const weekdays = unique.map(day => new Date(`${day}T12:00:00Z`).getUTCDay());
-  if (gaps.every(gap => gap === 1)) return "Daily";
-  if (weekdays.every(day => day >= 1 && day <= 5) && gaps.every(gap => gap === 1 || gap === 3) && new Set(weekdays).size >= 4) return "Weekdays";
-  if (gaps.every(gap => gap === 7)) return "Weekly";
-  if (gaps.every(gap => gap === 14)) return "Every 2 weeks";
-  return null;
-}
 
 /** `7–13 Dec` when the week stays in one month, `28 Dec–3 Jan` when it does not. */
 export function weekRangeLabel(first: string, last: string): string {

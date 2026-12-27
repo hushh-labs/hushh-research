@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+import aiohttp
+import httpx
 import pytest
 from google.adk.agents import LlmAgent
 from google.adk.apps import App
@@ -50,14 +52,19 @@ def _tool_call() -> LlmResponse:
     )
 
 
-async def _run(script: list[LlmResponse], *, retry: bool = True) -> tuple[list, int]:
-    responses: Iterator[LlmResponse] = iter(script)
+async def _run(script: list[LlmResponse | Exception], *, retry: bool = True) -> tuple[list, int]:
+    responses: Iterator[LlmResponse | Exception] = iter(script)
     calls = {"model": 0}
 
     class ScriptedModel(BaseLlm):
         async def generate_content_async(self, llm_request, stream=False):
             calls["model"] += 1
-            yield next(responses)
+            for response in responses:
+                if isinstance(response, Exception):
+                    raise response
+                yield response
+                if not response.partial:
+                    return
 
     CALLS.clear()
     runner = Runner(
@@ -120,6 +127,35 @@ async def test_an_empty_step_after_a_tool_ran_is_not_asked_again() -> None:
     assert CALLS == ["a"]
     assert model_calls == 2
     assert any(event.error_code == "MODEL_RETURNED_NO_CONTENT" for event in events)
+
+
+DROPPED = httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dropped", [DROPPED, aiohttp.ServerDisconnectedError(), aiohttp.ClientPayloadError()]
+)
+async def test_a_step_dropped_after_a_tool_ran_is_asked_once_more(dropped) -> None:
+    # UAT 26 Dec, item 13: both reads had worked when the connection dropped.
+    events, model_calls = await _run([_tool_call(), dropped, _text("Here you go.")])
+    assert CALLS == ["a"]
+    assert model_calls == 3
+    assert _answer(events) == "Here you go."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "script",
+    [
+        [DROPPED, DROPPED, _text("unused")],  # Once only.
+        [_text("Half").model_copy(update={"partial": True}), DROPPED, _text("unused")],
+        [ValueError("not a connection"), _text("unused")],
+    ],
+)
+async def test_a_step_is_not_asked_again_twice_or_after_it_was_shown(script) -> None:
+    with pytest.raises((httpx.RemoteProtocolError, ValueError)):
+        await _run(script)
 
 
 @pytest.mark.asyncio

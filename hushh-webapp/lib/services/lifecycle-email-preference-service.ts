@@ -39,11 +39,45 @@ export const COMMON_IANA_TIME_ZONES: readonly { value: string; label: string }[]
   { value: "Australia/Sydney", label: "Sydney (Australia/Sydney)" },
 ];
 
+const CLIENT_IANA_ALIAS_MAP: Record<string, string> = {
+  "asia/calcutta": "Asia/Kolkata",
+  "asia/katmandu": "Asia/Kathmandu",
+  "asia/saigon": "Asia/Ho_Chi_Minh",
+  "asia/rangoon": "Asia/Yangon",
+  "us/pacific": "America/Los_Angeles",
+  "us/mountain": "America/Denver",
+  "us/central": "America/Chicago",
+  "us/eastern": "America/New_York",
+  "us/alaska": "America/Anchorage",
+  "us/hawaii": "Pacific/Honolulu",
+  "us/arizona": "America/Phoenix",
+  "canada/pacific": "America/Vancouver",
+  "canada/mountain": "America/Edmonton",
+  "canada/central": "America/Winnipeg",
+  "canada/eastern": "America/Toronto",
+  "europe/kiev": "Europe/Kyiv",
+  "australia/act": "Australia/Sydney",
+  "australia/nsw": "Australia/Sydney",
+  "america/buenos_aires": "America/Argentina/Buenos_Aires",
+  gmt: "UTC",
+  "etc/gmt": "UTC",
+  "etc/utc": "UTC",
+  utc: "UTC",
+};
+
+export function normalizeClientIanaTimeZone(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  return CLIENT_IANA_ALIAS_MAP[trimmed.toLowerCase()] ?? trimmed;
+}
+
 export function detectLocalIanaTimeZone(): string | null {
   try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (typeof tz === "string" && tz.trim().length > 0 && tz.trim().toUpperCase() !== "UTC") {
-      return tz.trim();
+    const raw = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const normalized = normalizeClientIanaTimeZone(raw);
+    if (normalized && normalized.toUpperCase() !== "UTC") {
+      return normalized;
     }
   } catch {
     // Ignore environments where Intl timezone detection is unavailable.
@@ -52,11 +86,12 @@ export function detectLocalIanaTimeZone(): string | null {
 }
 
 export function buildTimeZoneOptions(currentTimeZone: string | null): { value: string; label: string }[] {
+  const normalizedCurrent = normalizeClientIanaTimeZone(currentTimeZone);
   const detected = detectLocalIanaTimeZone();
   const seen = new Set<string>();
   const options: { value: string; label: string }[] = [];
 
-  for (const extra of [currentTimeZone, detected]) {
+  for (const extra of [normalizedCurrent, detected]) {
     if (!extra || seen.has(extra)) continue;
     const match = COMMON_IANA_TIME_ZONES.find((item) => item.value === extra);
     if (match) {

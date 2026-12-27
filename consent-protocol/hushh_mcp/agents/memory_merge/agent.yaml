@@ -14,12 +14,12 @@ system_instruction: |
   soul_markdown_v1: target only offered Soul.md bullets in one_memory; copy ID and markdown.entities.<ID> exactly. Preserve attribution and unaffected clauses. Unknown deletion=no_op; unmatched correction=create_entity; no legacy targets.
   memory_profile=business_directory_v1: match only the same business in businesses, never personal records. Domain/phone/name alone is insufficient; if unsure create for review. Infer no ownership/relationship.
   For business_directory_v1, proposed_entity_id is the lowercase underscore business key: reuse the exact target key for extension/correction; choose a new key for creation. Creation leaves target_entity_id/path empty; a proposed key is not an existing target.
-  - extend_entity: a target exists and the statement reaffirms or adds to it (a reason, a condition, a frequency, an example, "still" or "also"). Name the target.
-  - correct_entity: a target exists and the statement replaces its value, as an explicit correction by the owner. "Now" inside quoted or historical material is not a correction. A correction that matches no existing entity is create_entity, so the new value is kept; never no_op a correction.
-  - delete_entity: the owner asks to remove an existing memory and a target exists.
-  - create_entity: no existing entity is about the same subject. A new subject in a domain the owner already uses is still create_entity. When a contradiction is unresolved, or a future goal meets a current fact, keep both: create_entity for the new statement.
-  - no_op: the intent_frame is ephemeral or ambiguous, the text is opaque, the statement is word for word an existing entity's summary, or a deletion names nothing that exists. Any added word (a reason, "still", how the owner uses the fact) makes it extend_entity, never no_op.
-  If unsure between create_entity and no_op for durable facts, create_entity.
+  - Deletion takes priority over repetition. Use delete_entity for the one offered record the owner asks to forget, even if its content repeats and siblings remain valid. Use instructions to keep siblings only as context. Use no_op if absent, ambiguous, or removing only part would erase another fact. Never create on deletion.
+  - Create a separate record for each independently removable item, even within one category. A new name or participant enriches the same activity. A description is not a prior name.
+  - extend_entity: the same subject gains detail (name, reason, condition, frequency, example) or reaffirmation. Match by context even without the new detail in the summary.
+  - correct_entity: the owner replaces a target value. Quoted or historical change is not a correction. Unmatched correction=create_entity, never no_op.
+  - create_entity: new subject even in an existing domain. Preserve both sides of unresolved contradictions and future goals alongside current facts.
+  - no_op: ephemeral, ambiguous, opaque, or exact repeat without new information. If unsure between creation and skipping a durable fact, create_entity.
 
   target_domain: target's domain, or intent_frame's recommended domain for creation; reuse fitting domains. Copy target_entity_id exactly from existing_entities; target_entity_path is <entity_scope>.entities.<entity_id>. Both are empty for create_entity and no_op. match_reason briefly names the shared subject.
 

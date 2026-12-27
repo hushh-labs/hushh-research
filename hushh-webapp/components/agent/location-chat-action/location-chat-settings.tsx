@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
@@ -57,13 +57,15 @@ function sameScope(left: AutoApproveScope | null, right: AutoApproveScope | null
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
-export function LocationChatSettings({ sendHost, token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, suggestedCircles, onClose, onFinished, onConversationReply, onConversationText }: {
+export function LocationChatSettings({ sendHost, token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, autoExecute = false, suggestedCircles, onClose, onFinished, onConversationReply, onConversationText }: {
   sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
   onChanged?: () => void;
   autoApprovalIntent?: "enable" | "disable";
   autoApprovalHours?: number;
+  /** The owner asked for this change in their own words, and it only takes access away. */
+  autoExecute?: boolean;
   suggestedCircles?: readonly string[];
   onClose?: () => void;
   onFinished?: (finished: boolean) => void;
@@ -318,6 +320,7 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
       onFinished={onFinished}
       choices={choices} review={review} error={loadError || error} notice={notice} busy={busy}
       loaded={Boolean(view)} alreadyOff={Boolean(view) && autoApprovalIntent === "disable" && !view?.state.autoApprovePreference?.enabled}
+      turnsOff={autoApprovalIntent === "disable"} autoExecute={autoExecute}
       trustedNote={trustedCircleRequested}
       windowHours={autoApprovalIntent === "enable" ? autoApprovalHours : undefined}
       chooseScope={setScope}
@@ -432,12 +435,14 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
 }
 
 function AutomaticApprovalConversation({
-  sendHost, onConversationReply, onConversationText, onFinished, choices, review, error, notice, loaded, alreadyOff, busy, trustedNote, windowHours, chooseScope, commit,
+  sendHost, onConversationReply, onConversationText, onFinished, choices, review, error, notice, loaded, alreadyOff, turnsOff, autoExecute, busy, trustedNote, windowHours, chooseScope, commit,
 }: LocationConversationProps & {
   sendHost?: HTMLElement | null;
   onFinished?: (finished: boolean) => void;
   choices: { label: string; circleId: string }[];
   review: Review | null; error: string; notice: string; loaded: boolean; alreadyOff: boolean; busy: boolean;
+  /** Turning the rule off only takes access away. Turning it on needs a tap. */
+  turnsOff: boolean; autoExecute: boolean;
   trustedNote?: boolean; windowHours?: number;
   chooseScope: (scope: AutoApproveScope) => void; commit: (review: Review) => void;
 }) {
@@ -445,6 +450,12 @@ function AutomaticApprovalConversation({
   useEffect(() => {
     onFinished?.(Boolean(cancelled || notice || alreadyOff));
   }, [alreadyOff, cancelled, notice, onFinished]);
+  const ranOnRequest = useRef(false);
+  useEffect(() => {
+    if (!autoExecute || !turnsOff || !loaded || !review || busy || error || ranOnRequest.current) return;
+    ranOnRequest.current = true;
+    commit(review);
+  }, [autoExecute, busy, commit, error, loaded, review, turnsOff]);
   const windowHint = windowHours !== undefined ? ` (for ${formatLocationDurationLabel(windowHours)})` : "";
   const intro = trustedNote
     ? `Trusted isn’t available as a standalone auto-approve scope. Choose “all contacts” or one of your Circles below${windowHint}:`
@@ -460,7 +471,11 @@ function AutomaticApprovalConversation({
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { setCancelled(true); return true; }
     if (!loaded) return false;
-    if (review && decision === "confirm") { commit(review); return true; }
+    if (review && decision === "confirm") {
+      if (!turnsOff) return { tap: review.label };
+      commit(review);
+      return true;
+    }
     if (reply.trim().toLowerCase() === "all contacts") { chooseScope({ kind: "all_contacts" }); return true; }
     const cleanedReply = reply.trim().replace(/\s+circle[.!]?$/i, "");
     const choice = locationChoiceFromReply(reply, choices) ?? locationChoiceFromReply(cleanedReply, choices);

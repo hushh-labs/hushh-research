@@ -19,7 +19,7 @@ export const useAuth = () => ({
 });
 export const useVault = () => ({ isVaultUnlocked: true });
 export const useConsentPendingSummaryCount = () => 0;
-export const useFeedUnreadCount = () => 0;
+export const useFeedUnreadCount = () => Number(document.documentElement.dataset.unread ?? 0);
 
 /** `data-agent="live"` renders the One Live Voice dock; otherwise the command bar. */
 export const useOneVoiceLiveEnabled = () => root().agent === "live";

@@ -36,10 +36,10 @@ export function DirectMessagePinnedBanner({
           <Pin weight="fill" className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[11px] font-medium leading-tight text-muted-foreground">
+          <span className="block text-[length:var(--one-type-caption-size,12px)] font-medium leading-tight text-muted-foreground">
             Pinned · {author}
           </span>
-          <span className="block truncate text-[13px] text-foreground">
+          <span className="block truncate text-[length:var(--one-type-body-size,14px)] text-foreground">
             {preview}
           </span>
         </span>

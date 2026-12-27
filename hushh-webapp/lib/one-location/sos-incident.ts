@@ -1,36 +1,18 @@
 "use client";
 
 /**
- * Client-side record of an active SOS incident: which grants THIS device
- * created when the alert went out, so the "LIVE LOCATION ACTIVE" banner and the
- * "I'm safe" stop survive a reload.
+ * Store same-owner SOS grant IDs across overlapping alerts. Remove only
+ * confirmed stops. Never persist coordinates.
  *
- * What this record is NOT is the only way to tell an SOS grant from an ordinary
- * one. An earlier version of this comment claimed the server-side `sos_panic`
- * marker was "not exposed via getState/OneLocationGrant"; that was already
- * false, and acting on it would mean re-deriving a workaround for something the
- * API already answers. `_grant_payload` puts `shareKind` on EVERY grant it
- * returns, owner grants included, and `isSmsTriggeredGrant` in
- * `lib/one-location/notifications.ts` is the single client-side reader of it.
- * Use that to ask "is this the SMS share?" -- the two-lane replacement rule the
- * backend now enforces depends on client and server agreeing on that question.
+ * This record is not how to tell an SOS grant from an ordinary one: every
+ * grant payload carries `shareKind`, and `isSmsTriggeredGrant` is the single
+ * client reader of it. Client and server must agree on that answer for the
+ * two-lane replacement rule. This record only holds which grants one send made.
  *
- * What this record still uniquely holds is the SET of grants one particular
- * "hold SOS" produced, which is what makes "I'm safe" tear down exactly what it
- * created and nothing else.
- *
- * Owner scoping: the record carries the signed-in user it belongs to. A shared
- * device (or an account switch without clearing site data) must never show one
- * person's live alert to the next person who signs in, so `loadSosIncident`
- * hands a record back only to the owner it was written for. A record written
- * before owner scoping existed carries no `ownerUserId`; it is returned only to
- * a caller that does not name an owner (a legacy read) and is treated as a
- * mismatch for any owner-scoped read. Nothing is lost by that: the server still
- * holds the SOS grants, `isSmsTriggeredGrant` finds them, and the stop path
- * revokes the union of the record and the live SOS grants.
- *
- * Coordinate-free by construction: only grant ids, an ISO timestamp and the
- * owner's user id are stored.
+ * Owner scoping ensures a shared device never displays one signed-in user's
+ * alert to another user. Replayed sends preserve the earliest startedAt while
+ * newly added grants advance it so older server state snapshots cannot prune
+ * recently armed grants via reconcileSosIncident.
  */
 export type SosIncident = {
   grantIds: string[];
@@ -89,19 +71,76 @@ export function loadSosIncident(
   return stored.ownerUserId ? null : stored;
 }
 
-export function saveSosIncident(incident: SosIncident): void {
-  if (typeof window === "undefined") return;
+function normalizeIncident(incident: SosIncident): SosIncident {
+  const owner = String(incident.ownerUserId ?? "").trim();
+  return {
+    grantIds: mergeSosGrantIds(null, incident.grantIds),
+    startedAt: incident.startedAt,
+    ...(owner ? { ownerUserId: owner } : {}),
+  };
+}
+
+/** Overwrite the stored incident when narrowing after a partial stop or reconciliation. */
+export function replaceSosIncident(incident: SosIncident): SosIncident {
+  const record = normalizeIncident(incident);
+  if (typeof window === "undefined") return record;
   try {
-    const owner = String(incident.ownerUserId ?? "").trim();
-    const record: SosIncident = {
-      grantIds: incident.grantIds.map((id) => String(id)),
-      startedAt: incident.startedAt,
-      ...(owner ? { ownerUserId: owner } : {}),
-    };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
   } catch {
     /* storage unavailable — banner degrades to session-only, sharing still works */
   }
+  return record;
+}
+
+/** Merge same-owner grant ids into any active incident so overlapping alerts keep earlier grants. */
+export function saveSosIncident(incident: SosIncident): SosIncident {
+  const incoming = normalizeIncident(incident);
+  const existing = readStoredIncident();
+  if (!existing || existing.ownerUserId !== incoming.ownerUserId) {
+    return replaceSosIncident(incoming);
+  }
+  const grantIds = mergeSosGrantIds(existing, incoming.grantIds);
+  const addedGrant = grantIds.length > mergeSosGrantIds(existing, []).length;
+  const existingIsLater = Date.parse(existing.startedAt) > Date.parse(incoming.startedAt);
+  return replaceSosIncident({
+    ...incoming,
+    grantIds,
+    startedAt: addedGrant && !existingIsLater ? incoming.startedAt : existing.startedAt,
+  });
+}
+
+/** Remove only the grant ids confirmed stopped; preserves newer and unresolved grants. */
+export function removeSosIncidentGrants(
+  ownerUserId: string | null | undefined,
+  revokedGrantIds: readonly string[],
+): SosIncident | null {
+  const existing = loadSosIncident(ownerUserId);
+  if (!existing) return null;
+  const revoked = new Set(mergeSosGrantIds(null, revokedGrantIds));
+  if (!revoked.size) return existing;
+  const remaining = existing.grantIds.filter((id) => !revoked.has(id));
+  if (!remaining.length) {
+    clearSosIncident();
+    return null;
+  }
+  if (remaining.length === existing.grantIds.length) return existing;
+  return replaceSosIncident({ ...existing, grantIds: remaining });
+}
+
+/** Drop the ended grants, and keep the unresolved ones ready for another stop. */
+export function settleSosStop(
+  ownerUserId: string,
+  ended: readonly string[],
+  unresolved: string[],
+  startedAt = new Date().toISOString(),
+): SosIncident | null {
+  const remaining = removeSosIncidentGrants(ownerUserId, ended);
+  if (!unresolved.length) return remaining;
+  return saveSosIncident({
+    grantIds: unresolved,
+    startedAt: remaining?.startedAt ?? startedAt,
+    ownerUserId,
+  });
 }
 
 export function clearSosIncident(): void {
@@ -196,4 +235,17 @@ export function sosAlertSentMessage(
   const audience = people.length ? ` to ${new Intl.ListFormat("en").format(people)}` : "";
   const position = options.lastKnown ? " with your last known location" : "";
   return `SMS alert sent${audience}${position}.`;
+}
+
+/** Collect confirmed stopped grant IDs across voice and bridge SOS stop payloads. */
+export function extractStoppedSosGrantIds(
+  result: Record<string, unknown> | null | undefined,
+): string[] {
+  const rows = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const ids = [
+    ...rows(result?.revoked_grant_ids),
+    ...rows(result?.stopped_grant_ids),
+    ...rows(result?.stopped).map((row) => (row as { grant_id?: unknown } | null)?.grant_id),
+  ];
+  return mergeSosGrantIds(null, ids.filter((id) => typeof id === "string"));
 }

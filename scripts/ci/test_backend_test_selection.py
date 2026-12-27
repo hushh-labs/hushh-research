@@ -177,6 +177,29 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(result["parallel"], sorted(result["parallel"], key=manifest.index))
         self.assertLess(len(result["parallel"]), 700)
 
+    def test_one_skill_changes_reach_budget_and_toolset_contracts(self):
+        # Use the real manifest, loader and imports without parsing the whole repo again.
+        contracts = {
+            "tests/test_memory_ryow_and_tasks_reminders.py",
+            "tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py",
+            "tests/test_harness_model_agnostic_kernel.py",
+        }
+        manifest = (ROOT / selection.MANIFEST).read_text(encoding="utf-8").splitlines()
+        files = dict(FILES)
+        for test in contracts:
+            self.assertIn(test, manifest)
+            files[selection.MANIFEST] += test + "\n"
+        for path in (*contracts, "hushh_mcp/one_adk/skill_toolset.py"):
+            files[f"{P}/{path}"] = (ROOT / P / path).read_text(encoding="utf-8")
+
+        skills = f"{P}/hushh_mcp/agents/one/skills"
+        files[f"{skills}/goals-and-schedules/SKILL.md"] = ""
+        for change in ("goals-and-schedules/SKILL.md", "other/references/removed.md", "new/assets/data.json"):
+            result, chosen = pick(f"{skills}/{change}", files=files)
+            self.assertEqual(result.mode, "selected", change)
+            self.assertEqual(chosen, contracts, change)
+        self.assertFalse(pick(f"{P}/docs/guide.md", files=files)[1] & contracts)
+
     def test_unreadable_list_runs_everything(self):
         self.assertEqual(self.run_main("")["mode"], "all")
 

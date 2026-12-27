@@ -16,7 +16,6 @@ import {
 import {
   PROFILE_PANE_SHOWN_EVENT,
   requestProfilePaneOpen,
-  resolveProfilePaneUrlState,
 } from "@/lib/navigation/profile-pane";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
@@ -132,25 +131,20 @@ describe("resolveNavigateTarget", () => {
     });
   });
 
-  it("opens Privacy at the canonical Sharing pane location", () => {
-    for (const actionId of ["route.profile_privacy", "route.profile_access_panel"]) {
-      const privacy = resolveNavigateTarget(
-        { gateway_action_id: actionId },
-        LOCATION,
-      );
-      expect(privacy).toEqual({
-        kind: "route",
-        href: "/one?from=%2Fone%2Flocation&profile_pane=1&profile_panel=my-data&profile_detail=sharing",
-        observe: {
-          kind: "profile_route",
-          path: "/one/profile/access",
-          paneKey: "my-data:sharing",
-        },
-      });
-      if (!privacy || privacy.kind !== "route") throw new Error("Privacy must have a route");
-      expect(resolveProfilePaneUrlState(new URL(privacy.href, "https://one.test").search))
-        .toEqual({ open: true, location: { panel: "my-data", detail: "sharing" } });
-    }
+  it("opens Access at Requests and observes the destination with its origin", () => {
+    expect(resolveNavigateTarget({ gateway_action_id: "route.profile_access_panel" }, LOCATION)).toEqual({
+      kind: "route",
+      href: "/one/consent?tab=pending&from=%2Fone%2Flocation",
+      observe: { kind: "path", path: "/one/consent", search: "?tab=pending&from=%2Fone%2Flocation" },
+    });
+  });
+
+  it("opens Privacy directly on the Memory Sharing tab", () => {
+    expect(resolveNavigateTarget({ gateway_action_id: "route.profile_privacy" }, LOCATION)).toEqual({
+      kind: "route",
+      href: "/one/pkm?tab=sharing",
+      observe: { kind: "path", path: "/one/pkm", search: "?tab=sharing" },
+    });
   });
 
   it("resolves Voice settings to a Profile route observed at its detail", () => {
@@ -268,20 +262,19 @@ describe("defaultObserveNavigation", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("does not settle Privacy from a shown event for another Profile pane location", async () => {
+  it("settles Privacy only after the Sharing tab opens", async () => {
     const target = resolveNavigateTarget(
       { gateway_action_id: "route.profile_privacy" },
       LOCATION,
     );
     if (!target || target.kind !== "route" || !target.observe) {
-      throw new Error("Privacy must resolve to an observed pane location");
+      throw new Error("Privacy must resolve to an observed tab");
     }
     window.history.replaceState(
-      null, "", "/one?profile_pane=1&profile_panel=security",
+      null, "", "/one/pkm?tab=files",
     );
     const abort = new AbortController();
     const wrong = defaultObserveNavigation(target.observe, 5_000, abort.signal);
-    window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
     abort.abort();
     await expect(wrong).resolves.toBe(false);
 
@@ -289,7 +282,6 @@ describe("defaultObserveNavigation", () => {
     const correct = defaultObserveNavigation(
       target.observe, 5_000, new AbortController().signal,
     );
-    window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
     await expect(correct).resolves.toBe(true);
     window.history.replaceState(null, "", "/");
   });

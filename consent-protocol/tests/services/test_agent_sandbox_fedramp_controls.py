@@ -265,7 +265,14 @@ def test_sc7_egress_ssrf_metadata_tunnel_and_raw_protocol_blocks() -> None:
         assert verdict.decision == "deny"
         assert verdict.code == EGRESS_SSRF_BLOCKED
 
-    for internal_ip in ("10.0.0.5", "100.64.0.1", "127.0.0.1"):
+    for internal_ip in (
+        "10.0.0.5",
+        "100.64.0.1",
+        "::ffff:100.64.0.1",
+        "168.63.129.16",
+        "fec0::1",
+        "127.0.0.1",
+    ):
         rebind = evaluate_sandbox_egress(
             "https://rebind.attacker.example/secret",
             resolved_ips=[internal_ip],

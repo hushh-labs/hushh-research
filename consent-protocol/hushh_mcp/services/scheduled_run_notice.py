@@ -25,12 +25,14 @@ NOTICE_TTL_SECONDS = 86400
 
 
 def scheduled_run_notices_enabled() -> bool:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
     from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
         sandbox_scheduled_delivery_enabled,
     )
 
     return (
-        sandbox_scheduled_delivery_enabled()
+        not background_push_disabled()
+        and sandbox_scheduled_delivery_enabled()
         and os.getenv("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "").lower() == "true"
     )
 

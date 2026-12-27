@@ -71,6 +71,10 @@ def cold_command(
     settings.update(
         HUSHH_DEPLOY_SHA=sha,
         HUSHH_DEPLOY_SOURCE="deploy-production-phone-rollback",
+        ONE_BACKGROUND_PUSH_DISABLED="true",
+        ONE_PROACTIVE_PUSH_ENABLED="false",
+        ONE_FEED_ATTENTION_PUSH_ENABLED="false",
+        HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED="false",
         AUTH_PHONE_RECOVERY_ENABLED="false",
         WORKOS_SSO_ENABLED="false",
     )

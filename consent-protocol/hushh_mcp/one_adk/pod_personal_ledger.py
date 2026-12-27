@@ -695,7 +695,10 @@ async def upsert_bill_rule(
 
 
 async def list_bill_rules(tool_context: ToolContext) -> dict[str, Any]:
-    """List all tracked recurring bills, managed expenditure flags, and >20% spike anomalies."""
+    """List only the bills the owner asked One to track in chat, with >20% spike anomalies.
+
+    Payments that repeat in their mail are in ``receipt_spending(group_by="recurring")``.
+    """
     owner, err = _admit_ledger_owner(tool_context, allow_scheduled=True)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "PERSONAL_LEDGER_AUTH_REQUIRED"}

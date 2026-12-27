@@ -22,6 +22,39 @@ export const ACCENT_STORAGE_KEY = "hushh.app.accent.v1";
 export const DEFAULT_ACCENT: AppAccent = "blue";
 export const ACCENT_CHANGED_EVENT = "hushh:accent-changed";
 
+/**
+ * The light accent colours of app/globals.css, for the one surface that must
+ * stay light inside a dark app: the design reference preview.
+ */
+export const LIGHT_ACCENT_TOKENS: Record<AppAccent, Record<`--${string}`, string>> = {
+  blue: {
+    "--app-accent": "#007aff",
+    "--app-accent-deep": "#0062cc",
+    "--app-accent-bright": "#4a9eff",
+    "--app-accent-tint": "rgba(0, 122, 255, 0.1)",
+    "--app-accent-surface": "#e6f0ff",
+    "--app-accent-surface-strong": "#d4e5ff",
+    "--app-accent-border": "rgba(0, 122, 255, 0.32)",
+    "--app-accent-fg": "#ffffff",
+    "--app-accent-hover": "#0070ea",
+    "--app-accent-ring": "rgba(0, 122, 255, 0.25)",
+    "--app-focus-ring": "var(--app-accent-ring)",
+  },
+  gold: {
+    "--app-accent": "#d4a574",
+    "--app-accent-deep": "#b8894d",
+    "--app-accent-bright": "#e6b366",
+    "--app-accent-tint": "rgba(212, 165, 116, 0.1)",
+    "--app-accent-surface": "#f7f1e8",
+    "--app-accent-surface-strong": "#efe4d2",
+    "--app-accent-border": "#e8d8bf",
+    "--app-accent-fg": "#ffffff",
+    "--app-accent-hover": "#c79a5e",
+    "--app-accent-ring": "rgba(184, 137, 77, 0.3)",
+    "--app-focus-ring": "var(--app-accent-ring)",
+  },
+};
+
 const ACCENT_VALUES: readonly AppAccent[] = ["blue", "gold"];
 // Failed persistence must not split the applied color from the current label.
 // This is presentation-only session state, cleared by a confirmed write.

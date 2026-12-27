@@ -182,6 +182,8 @@ async def _get(
                     raise _error("GMAIL_PERMISSION_DENIED", "Gmail didn't allow that.", 403)
                 if response.status_code == 404:
                     raise _error("GMAIL_DRAFT_NOT_FOUND", "That draft is no longer in Gmail.", 404)
+                if response.status_code == 204:
+                    return {}  # an account with no drafts
                 if response.status_code != 200:
                     raise _retryable()
                 # Raw bytes are budgeted; a compressed body would escape that.

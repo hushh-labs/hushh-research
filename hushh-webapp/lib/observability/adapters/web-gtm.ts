@@ -36,6 +36,7 @@ const OPERATIONAL_EVENTS: ReadonlySet<ObservabilityEventName> = new Set([
   "route_readiness_completed",
   "route_refresh_completed",
   "warmup_completed",
+  "one_memory_autowriter",
   "live_memory_source_verified",
   "live_activity_consolidation_completed",
 ]);

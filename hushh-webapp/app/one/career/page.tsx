@@ -146,7 +146,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
   const content = (
     <AppPageShell ref={nativeFrame}
       as="main"
-      width="reading"
+      width="agent"
       headerContentSpacing="compact"
       className="pb-8"
       nativeTest={{

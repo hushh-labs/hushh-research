@@ -74,7 +74,7 @@ export function OnboardingShell({
   useEffect(() => setNative(isNative()), []);
   useScrollReset(currentStepIndex, { enabled: true });
   return (
-    <div data-one-type-scale="16-14-12" data-native={native || undefined} className={cn(styles.shell, "mx-auto flex w-full max-w-[54rem] flex-col px-5 pb-[calc(var(--app-bottom-inset)+6rem)] sm:px-6")}>
+    <div data-one-type-scale="16-14-12" data-native={native || undefined} className={cn(styles.shell, "mx-auto flex w-full max-w-[var(--app-shell-agent)] flex-col px-[var(--page-inline-gutter-standard)] pb-[calc(var(--app-bottom-inset)+6rem)]")}>
       <div className="flex w-full flex-col">
         {/* Progress + step counter share one row (design has no back arrow —
             back/forward is by swipe within the pinned chrome). */}

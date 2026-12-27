@@ -1,0 +1,23 @@
+.responsiveRoot {
+  width: 100%;
+}
+
+.phoneOnly {
+  display: block;
+  width: 100%;
+}
+
+.desktopOnly {
+  display: none;
+  width: 100%;
+}
+
+@media (min-width: 760px) {
+  .phoneOnly {
+    display: none;
+  }
+
+  .desktopOnly {
+    display: block;
+  }
+}

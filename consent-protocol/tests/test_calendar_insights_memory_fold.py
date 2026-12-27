@@ -206,6 +206,20 @@ def test_activity_event_preserves_calendar_native_attachments_and_redacts_privat
     )
     assert [a["kind"] for a in private_row["attachments"]] == ["notes", "recording"]
     assert "file_id" not in private_row["attachments"][0]
+    # The organiser travels with both, so the owner knows whom to ask for missing notes.
+    assert "organizer" not in private_row
+    named = activity_event(
+        {**raw, "organizer": {"email": "chris@example.com", "displayName": "Chris", "id": "p-1"}},
+        event_id="hashed-1",
+        calendar_id="cal-1",
+        private=True,
+        owner=OWNER,
+    )
+    assert named["organizer"] == {
+        "email": "chris@example.com",
+        "displayName": "Chris",
+        "self": None,
+    }
 
 
 async def test_meeting_artifacts_reuses_connected_drive_connector_for_shared_workspace_files(

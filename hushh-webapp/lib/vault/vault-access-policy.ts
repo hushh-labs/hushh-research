@@ -1,5 +1,7 @@
 "use client";
 
+import { VAULT_CREATE_TITLE, VAULT_UNLOCK_TITLE, vaultUnlockPrompt } from "@/lib/vault/vault-copy";
+
 /**
  * The one answer to "can this person use a locked feature right now?"
  * ====================================================================
@@ -7,8 +9,8 @@
  * Five states, and they are not interchangeable:
  *
  *   loading       nothing is known yet — wait, do not paint a destination
- *   unconfigured  no lock exists       — offer "Set a lock"
- *   locked        a lock exists, shut  — offer "Unlock One"
+ *   unconfigured  no vault exists         offer "Create your vault"
+ *   locked        a vault exists, closed  offer "Unlock your vault"
  *   unlocked      a key is in memory   — proceed, show no credential surface
  *   error         presence could not be read — say so and offer a retry
  *
@@ -32,10 +34,8 @@
  *   - no token because the lock is shut          (locked)
  *   - no token because auth has not settled yet  (loading)
  *
- * That collapse produces both reported symptoms. A person with no lock is told
- * to "Unlock One" — a door with no key behind it. A person who is merely locked
- * is offered first-run lock setup, as if the lock they already own did not
- * exist. `isVaultUnlocked` is also `false` on every single mount, which is the
+ * Collapsing states can ask someone to unlock a vault that does not exist
+ * or ask them to create a vault when their existing one is locked. `isVaultUnlocked` is also `false` on every single mount, which is the
  * flash: whatever a screen renders for "false" appears for a frame before
  * anything has been read.
  *
@@ -214,11 +214,11 @@ export function needsLockPrompt(state: LockState): boolean {
 /**
  * The action label for the state, in the approved product vocabulary.
  *
- * "Set a lock" and "Unlock One" are different promises and must never be
+ * "Create your vault" and "Unlock your vault" are different promises and must never be
  * swapped. Both sit inside the four-word budget.
  */
 export function lockActionLabel(state: LockState): string {
-  return state === "unconfigured" ? "Set a lock" : "Unlock One";
+  return state === "unconfigured" ? VAULT_CREATE_TITLE : VAULT_UNLOCK_TITLE;
 }
 
 /**
@@ -232,11 +232,11 @@ export function lockActionLabel(state: LockState): string {
 export function lockBlockedSummary(state: LockState): string {
   switch (state) {
     case "unconfigured":
-      return "Set a lock first";
+      return `${VAULT_CREATE_TITLE} first`;
     case "locked":
-      return "Unlock One first";
+      return vaultUnlockPrompt("first");
     case "error":
-      return "Couldn't check your lock";
+      return "Couldn't check your vault";
     case "loading":
       return "Still checking";
     case "unlocked":
@@ -257,7 +257,7 @@ export class LockRequiredError extends Error {
   readonly lockState: LockState;
 
   constructor(lockState: LockState = "locked", message?: string) {
-    super(message || lockBlockedSummary(lockState) || "Unlock One first");
+    super(message || lockBlockedSummary(lockState) || vaultUnlockPrompt("first"));
     this.name = "LockRequiredError";
     this.lockState = lockState;
   }

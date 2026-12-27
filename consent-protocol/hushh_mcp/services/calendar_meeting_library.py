@@ -7,9 +7,13 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from datetime import date as date_type
 
 from hushh_mcp.services.calendar_schedule_service import local_day_window
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+_SCAN_CONCURRENCY = 4
+_MAX_SUMMARY_DAYS = 14
 
 
 @dataclass
@@ -28,6 +32,7 @@ class LibraryScan:
     context: dict
     position: dict
     artifacts: object
+    days: int = 1
     rows: dict = field(default_factory=dict)
     limits: set = field(default_factory=set)
     pages: int = 0
@@ -40,11 +45,15 @@ def _position(index):
     return {"calendar_index": index, "page_token": None, "offset": 0, "page_hash": None}
 
 
-async def _prepare(insights, *, user_id, date, time_zone, cursor, query, kind):
+async def _prepare(insights, *, user_id, date, time_zone, cursor, query, kind, days=1):
     if kind not in {"all", "recording", "notes"}:
         raise GoogleConnectionError("Choose a valid meeting filter.", status_code=422)
+    window_days = max(1, min(int(days or 1), _MAX_SUMMARY_DAYS))
     query = " ".join(query.split())[:120]
     start, end = local_day_window(date, time_zone)
+    if window_days > 1:
+        start_day = (date_type.fromisoformat(date) - timedelta(days=window_days - 1)).isoformat()
+        start, _ = local_day_window(start_day, time_zone)
     deadline = asyncio.get_running_loop().time() + 32
     try:
         async with asyncio.timeout_at(deadline - 2):
@@ -65,6 +74,7 @@ async def _prepare(insights, *, user_id, date, time_zone, cursor, query, kind):
         "kind": kind,
         "grant_id": _grant_id(grant.binding),
         "calendar_ids": [item["id"] for item in calendars],
+        **({"days": window_days} if window_days > 1 else {}),
     }
     position = _position(0)
     if cursor:
@@ -95,6 +105,7 @@ async def _prepare(insights, *, user_id, date, time_zone, cursor, query, kind):
         context,
         position,
         CalendarMeetingArtifacts(insights=insights),
+        days=window_days,
     )
 
 
@@ -280,13 +291,25 @@ async def _scan_page(scan, source):
     offset = scan.position["offset"]
     if not isinstance(offset, int) or offset < 0 or offset > len(events):
         raise GoogleConnectionError("Meeting page is invalid.", status_code=422)
-    while offset < len(events) and scan.checked < 12:
+    batch: list[dict] = []
+    budget = 12 - scan.checked
+    while offset < len(events) and len(batch) < budget:
         if scan.deadline - asyncio.get_running_loop().time() < 2:
             scan.limits.add("request_budget")
             break
-        event = events[offset]
+        batch.append(events[offset])
         offset += 1
-        await _scan_event(scan, event, source["id"])
+    if batch:
+        sem = asyncio.Semaphore(_SCAN_CONCURRENCY)
+
+        async def _bounded_scan(ev: dict) -> None:
+            async with sem:
+                if scan.deadline - asyncio.get_running_loop().time() < 2:
+                    scan.limits.add("request_budget")
+                    return
+                await _scan_event(scan, ev, source["id"])
+
+        await asyncio.gather(*(_bounded_scan(ev) for ev in batch))
     return _advance(scan, page, events, offset, page_hash)
 
 
@@ -346,8 +369,10 @@ def _result(scan, *, meeting_file_access="ready"):
     }
 
 
-async def meeting_library(insights, *, user_id, date, time_zone, cursor=None, query="", kind="all"):
-    """Scan one bounded selected-day slice; the encrypted cursor resumes sparse pages."""
+async def meeting_library(
+    insights, *, user_id, date, time_zone, cursor=None, query="", kind="all", days=1
+):
+    """Scan one bounded selected-day or multi-day summary slice; cursor resumes sparse pages."""
     scan = await _prepare(
         insights,
         user_id=user_id,
@@ -356,6 +381,7 @@ async def meeting_library(insights, *, user_id, date, time_zone, cursor=None, qu
         cursor=cursor,
         query=query,
         kind=kind,
+        days=days,
     )
     error, meeting_file_access = await _preflight(scan)
     if error:

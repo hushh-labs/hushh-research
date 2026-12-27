@@ -21,7 +21,8 @@
  * Pure and import-safe: callers supply the already-decrypted Markdown.
  */
 
-import { isMemoryV2Markdown, parseMemoryV2 } from "./memory-v2";
+import { insertSoulFacts } from "./soul-document";
+import { isMemoryV2Markdown, parseMemoryV2, serializeMemoryV2 } from "./memory-v2";
 
 export interface SoulLabelledFact {
   /** The label exactly as written, for display and for source references. */
@@ -36,22 +37,32 @@ export function soulFactKey(label: string): string {
 
 const LABELLED_BULLET = /^\s{0,3}[-*]\s+([^:\n]{1,64}?)\s*:\s*(.+?)\s*$/;
 
+const OWNER_PAGES = ["memory", "soul", "style", "identity"];
+
 export function readLabelledSoulFacts(
   markdown: string | null | undefined,
 ): Map<string, SoulLabelledFact> {
   if (markdown && isMemoryV2Markdown(markdown)) {
     const parsed = parseMemoryV2(markdown);
     const bodyOf = (slug: string) => parsed.ok ? (parsed.pages.find(page => page.slug === slug)?.body ?? "") : "";
-    return new Map(["memory", "soul", "identity"].flatMap(slug => [...readLabelledLines(bodyOf(slug))]));
+    return new Map(OWNER_PAGES.flatMap(slug => [...readLabelledLines(bodyOf(slug))]));
   }
   return readLabelledLines(markdown);
 }
 
 function readLabelledLines(markdown: string | null | undefined): Map<string, SoulLabelledFact> {
   const facts = new Map<string, SoulLabelledFact>();
-  if (!markdown) return facts;
+  for (const { label, value } of labelledLines(markdown?.split("\n") ?? [])) {
+    // The starter files mark an empty answer this way. It is not a fact.
+    if (value.toLowerCase() === "not set") facts.delete(soulFactKey(label));
+    else facts.set(soulFactKey(label), { label, value });
+  }
+  return facts;
+}
+
+function* labelledLines(lines: string[]) {
   let fence: { marker: string; size: number } | null = null;
-  for (const line of markdown.split("\n")) {
+  for (const [index, line] of lines.entries()) {
     const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (delimiter) {
       const marker = delimiter[1]![0]!;
@@ -66,9 +77,38 @@ function readLabelledLines(markdown: string | null | undefined): Map<string, Sou
     const label = match[1]!.trim();
     const value = match[2]!.trim();
     if (!label || !value) continue;
-    facts.set(soulFactKey(label), { label, value });
+    yield { index, label, value };
   }
-  return facts;
+}
+
+/** Visit owner labels in winning order, leaving topic pages, prose and code samples alone. */
+export function rewriteOwnerLabels(
+  markdown: string,
+  rewrite: (key: string, line: string, latest: boolean) => string | null,
+): string {
+  const seen = new Set<string>();
+  const rewriteBody = (body: string) => {
+    const lines = body.split("\n");
+    const result: (string | null)[] = lines.slice();
+    for (const { index, label } of [...labelledLines(lines)].reverse()) {
+      const key = soulFactKey(label);
+      const next = rewrite(key, lines[index]!, !seen.has(key));
+      seen.add(key);
+      result[index] = next;
+    }
+    return result.filter(line => line !== null).join("\n");
+  };
+  if (!isMemoryV2Markdown(markdown)) return rewriteBody(markdown);
+  const parsed = parseMemoryV2(markdown);
+  if (!parsed.ok) throw new Error("Memory pages could not be read.");
+  let changed = false;
+  for (const slug of [...OWNER_PAGES].reverse()) {
+    const page = parsed.pages.find(item => item.slug === slug);
+    if (!page) continue;
+    const body = rewriteBody(page.body);
+    if (page.body !== body) { page.body = body; changed = true; }
+  }
+  return changed ? serializeMemoryV2(parsed.pages) : markdown;
 }
 
 /**
@@ -106,20 +146,23 @@ export function ageFromDateOfBirth(
 }
 
 /** Replace/delete a labelled owner fact without altering prose or fenced samples. */
-export function setLabelledSoulFact(markdown: string, label: string, value: string): string {
+export function setLabelledSoulFact(markdown: string, label: string, value: string, section?: string): string {
   const key = soulFactKey(label);
-  let fence: { marker: string; size: number } | null = null;
-  const retained = markdown.split("\n").filter(line => {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (delimiter) {
-      const marker = delimiter[1]![0]!;
-      if (!fence) fence = { marker, size: delimiter[1]!.length };
-      else if (marker === fence.marker && delimiter[1]!.length >= fence.size && !delimiter[2]!.trim()) fence = null;
-      return true;
-    }
-    const match = !fence && LABELLED_BULLET.exec(line);
-    return !match || soulFactKey(match[1]!) !== key;
-  }).join("\n").trimEnd();
   const supplied = value.replace(/[\r\n]+/g, " ").trim();
-  return `${retained}${supplied ? `\n- ${label}: ${supplied}` : ""}\n`;
+  const text = `${label}: ${supplied}`;
+  let found = false;
+  const updated = rewriteOwnerLabels(markdown, (candidate, line, latest) => {
+    if (candidate !== key) return line;
+    found = true;
+    return latest && supplied ? `- ${text}` : null;
+  });
+  if (found || !supplied) return updated;
+  if (!isMemoryV2Markdown(markdown)) {
+    return section ? insertSoulFacts(markdown, section, [text]) : `${markdown.trimEnd()}\n- ${text}\n`;
+  }
+  const parsed = parseMemoryV2(markdown);
+  const identity = parsed.ok && parsed.pages.find(page => page.slug === "identity");
+  if (!parsed.ok || !identity) throw new Error("Memory pages could not be read.");
+  identity.body = insertSoulFacts(identity.body, "Owner Profile", [text]);
+  return serializeMemoryV2(parsed.pages);
 }

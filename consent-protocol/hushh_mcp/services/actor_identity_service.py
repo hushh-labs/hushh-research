@@ -522,35 +522,19 @@ class ActorIdentityService:
         return email
 
     @staticmethod
-    def _runtime_environment() -> str:
+    def _may_return_review_alias_code(user_id: str) -> bool:
+        """Only the configured reviewer may see a code in an explicit review lane."""
+        reviewer = os.getenv("REVIEWER_UID", "").strip()
+        environment = os.getenv("ENVIRONMENT", "").strip().lower()
+        lane = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower()
         return (
-            str(
-                os.getenv("ENVIRONMENT")
-                or os.getenv("HUSHH_DEPLOY_ENV")
-                or os.getenv("APP_ENV")
-                or "development"
-            )
-            .strip()
-            .lower()
+            bool(reviewer)
+            and user_id == reviewer
+            and os.getenv("APP_REVIEW_MODE", "").strip().lower() == "true"
+            and environment in {"dev", "uat", "development", "local", "test", "testing"}
+            and (not lane or lane == environment)
+            and os.getenv("APP_RUNTIME_PROFILE", "").strip().lower() not in {"prod", "production"}
         )
-
-    @staticmethod
-    def _env_truthy(name: str) -> bool:
-        return str(os.getenv(name) or "").strip().lower() in {"1", "true", "yes", "on"}
-
-    @classmethod
-    def _may_return_review_alias_code(cls) -> bool:
-        environment = cls._runtime_environment()
-        if environment in {"prod", "production"}:
-            return False
-        return cls._env_truthy("APP_REVIEW_MODE") or environment in {
-            "dev",
-            "development",
-            "local",
-            "test",
-            "testing",
-            "uat",
-        }
 
     @staticmethod
     def _alias_verification_secret() -> str:
@@ -1457,7 +1441,9 @@ class ActorIdentityService:
             "alias": self._normalize_alias_row(row),
             "already_verified": False,
             "review_verification_code": (
-                verification_code if self._may_return_review_alias_code() else None
+                verification_code
+                if self._may_return_review_alias_code(normalized_user_id)
+                else None
             ),
         }
         if include_plaintext_code:

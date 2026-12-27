@@ -890,6 +890,32 @@ def _seed_people(db):
         )
 
 
+def test_forwarded_edits_keep_the_marker_and_full_body_after_reload(projection_db, monkeypatch):
+    from hushh_mcp.services.direct_messages_service import DirectMessagesError
+
+    _seed_people(projection_db)
+    service = _message_service(projection_db, monkeypatch)
+    prefix = "hushh-forwarded:v1\n"
+    sent = service.send_message("alice", recipient_user_id="bob", content=prefix + "a" * 4000)
+    cid, mid = sent["conversation"]["id"], sent["message"]["id"]
+
+    def reload():
+        return service.list_messages("bob", cid)["items"][0]["content"]
+
+    assert reload() == prefix + "a" * 4000
+    for size in (1, 3981, 3982, 4000):
+        wire = prefix + "b" * size
+        service.edit_message("alice", cid, mid, content=wire)
+        assert reload() == wire
+    for invalid in (prefix + "x" * 4001, "x" * 4001, prefix + "[wallet-access:private]"):
+        with pytest.raises(DirectMessagesError):
+            service.edit_message("alice", cid, mid, content=invalid)
+        assert reload() == prefix + "b" * 4000
+    # Older clients omit the marker when the combined length exceeds 4000.
+    service.edit_message("alice", cid, mid, content="z" * 4000)
+    assert reload() == prefix + "z" * 4000
+
+
 def test_attachment_migration_replay_preserves_encrypted_rows_and_authorization(
     projection_db, monkeypatch
 ):

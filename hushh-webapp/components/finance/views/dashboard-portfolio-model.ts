@@ -243,11 +243,7 @@ function classifyAssetBucket({
     return "fixed_income";
   }
   if (
-    hint.includes("real asset")
-    || hint.includes("real estate")
-    || hint.includes("reit")
-    || hint.includes("commod")
-    || hint.includes("gold")
+    /\b(?:real[\s_]+assets?|real\s+estate|reits?|commodit(?:y|ies)|gold)\b/.test(hint)
   ) {
     return "real_asset";
   }

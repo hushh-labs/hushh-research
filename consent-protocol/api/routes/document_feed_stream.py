@@ -38,8 +38,8 @@ Lifetimes: v2 840 s +/- 60 s (below the iOS stream plugin's 900 s resource
 timeout); v1 110-120 s; any stream through the Next proxy 90-110 s, below the
 web server's 120 s production request timeout (300 s in UAT).
 
-Admission: Feed, consent and message subscriptions share at most 6 streams per
-worker and 3 per uid per worker.
+Admission: Feed, consent and message subscriptions share at most 16 streams per
+instance, divided equally between its workers, and 3 per uid per worker.
 A fourth stream for one uid evicts that uid's oldest; a new stream on a full
 worker gets 503 with ``Retry-After: 60``.
 """
@@ -83,7 +83,22 @@ STREAM_PROXY_VALUE = "next-proxy"
 
 MAX_REQUEST_IDS = 20
 MAX_STREAMS_PER_USER = 3
-MAX_STREAMS_PER_WORKER = 6
+# An open stream holds one of its instance's request slots (20 on UAT and
+# Production) for as long as it lives. The budget leaves 4 of the 20 for ordinary
+# requests; raise it only together with the deployed concurrency.
+MAX_STREAMS_PER_INSTANCE = 16
+# The image starts two workers unless the deploy sets WEB_CONCURRENCY.
+DEFAULT_WORKER_COUNT = 2
+
+
+def streams_per_worker(raw_worker_count: str | None) -> int:
+    """One worker's share of the instance budget, never below one person's own cap."""
+    value = (raw_worker_count or "").strip()
+    workers = int(value) if value.isascii() and value.isdigit() else 0
+    return max(MAX_STREAMS_PER_USER, MAX_STREAMS_PER_INSTANCE // (workers or DEFAULT_WORKER_COUNT))
+
+
+MAX_STREAMS_PER_WORKER = streams_per_worker(os.getenv("WEB_CONCURRENCY"))
 BUSY_RETRY_AFTER_SECONDS = 60
 V2_LIFETIME_SECONDS = 840
 V2_LIFETIME_JITTER_SECONDS = 60

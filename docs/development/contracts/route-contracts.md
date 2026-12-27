@@ -145,7 +145,7 @@ use `ApiService.apiFetch` and never embed a real person reference at build time.
   Coverage follows the nine visible One capabilities: Messages, Finance, Wallet, Location, Advisor, Mail, Calendar, Memory and Consent. Read-only metadata inventories augment existing Feed task projections; unavailable or capped sources remain explicitly incomplete. Opt-in One suggestions process at most 100 loaded summaries, remain ephemeral, and enter encrypted `one_todos` only through Add task. The shared-runtime suggestion gene is default-off; private placement refuses shared processing.
 - `/one/wallet` (Wallet, formerly Cards; naming map in `docs/architecture/one/wallet.md`)
 - `/one/wallet-card` (Wallet Profile management; also composed inside Profile/NWS card details in Wallet, with automatic owner-session provisioning)
-- `/one/pkm/recent`
+- `/one/pkm` hosts the Memory workspace; `/one/pkm/recent` redirects here on web and native.
 - `/one/pkm/location` — readable saved places, visits and Location memory details
 - `/one/pkm/location/detail?memory=<opaque-selector>` — existing actions for a current Location memory field; Back returns to Location memory
 - `/one/gmail`

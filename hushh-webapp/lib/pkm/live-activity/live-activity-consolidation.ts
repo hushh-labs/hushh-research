@@ -21,6 +21,7 @@ import {
   type PkmNaturalLanguagePreparationResult,
 } from "@/lib/pkm/pkm-natural-language-ingestion";
 import {
+  asksBeforeSavingMemory,
   findMarkdownMemoryBullet,
   loadMarkdownMemory,
   markdownFactsFromCards,
@@ -48,7 +49,7 @@ export type LiveActivityConsolidationOutcome =
   | "host_skipped"
   /** A counted failure (degraded output, a refused removal, a rejected write), memory.md could not be read, or a local memory save is stuck. */
   | "failed"
-  /** Nothing ready to consolidate. */
+  /** Nothing ready to consolidate, or the owner wants to be asked before memory is saved. */
   | "skipped"
   /** The run went stale (owner, vault session or attachment changed, aborted, offline) or a local memory save is in flight: nothing settled. */
   | "cancelled"
@@ -273,6 +274,8 @@ async function stageDigest(
 async function runConsolidation(params: ConsolidationParams): Promise<ConsolidationResult> {
   const { userId, vaultKey, vaultOwnerToken } = params;
   if (isOffline()) return result("cancelled");
+  // Nobody is here to answer, so while the owner wants to be asked, activity waits.
+  if (asksBeforeSavingMemory(userId)) return result("skipped");
   const pending = await readUnconsolidatedLiveActivity({ userId, vaultKey, max: MAX_BATCH_EVENTS });
   if (!isCurrentRun(params)) return result("cancelled");
   if (!pending?.events.length) return result("skipped");
@@ -291,6 +294,8 @@ async function runConsolidation(params: ConsolidationParams): Promise<Consolidat
   if (!isCurrentRun(params)) return result("cancelled");
   // Not a model decision: the batch keeps its attempt and waits for new activity.
   if (!memory) return result(isOffline() ? "cancelled" : "failed");
+  // Reading the memory also refreshes the setting, which another device may have turned on.
+  if (asksBeforeSavingMemory(userId)) return result("skipped");
   // A local memory save still pending means this is the device's own copy, not
   // the server's: wait for it rather than write onto a possibly stale document.
   if (memory.syncStatus === "saving") return result("cancelled");

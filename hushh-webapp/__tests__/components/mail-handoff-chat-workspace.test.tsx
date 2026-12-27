@@ -16,6 +16,8 @@ import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { useOneConversationSession, type MailComposeHandoff } from "@/lib/agent/one-conversation-session";
 import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import * as keptDraft from "@/lib/chat/kept-email-draft";
+import * as chatMemory from "@/lib/agent/use-chat-memory";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
@@ -210,6 +212,31 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
     gmail_send: "ready",
   });
 
+  it("keeps the way back to Mail when a draft from Mail is corrected", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const kept = vi.spyOn(keptDraft, "keepEmailDraft");
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      return new Response(frame("start", { sessionId: threadId }) + draftOpened + frame("done", {}),
+        { headers: { "Content-Type": "text/event-stream" } });
+    });
+    openFromMail({ intent: "compose" });
+    workspace();
+    await screen.findByTestId("one-email-draft-message");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Make it about dinner" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(screen.getByTestId("one-email-draft-message")).toHaveTextContent("Friday at 7?"));
+    expect(screen.getAllByTestId("one-email-draft-card")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Back to Mail" })).toBeVisible();
+
+    await waitFor(() => expect(kept.mock.lastCall?.[1].draft.body).toContain("Friday at 7?"));
+    // Kept with the draft, so a reload offers it again.
+    expect(kept.mock.lastCall![1].fromMail).toBe(true);
+  });
+
   async function openThenType(result: unknown) {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
     const answers = [draftOpened, toolResult("gmail_manage_drafts", result)];
@@ -240,11 +267,15 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
     ["outcome_unknown", "one-email-history-outcome_unknown", "Check Sent Mail before sending again."],
     ["draft_saved", "one-email-history-saved", "Saved in Gmail Drafts. Not sent."],
   ])("closes the card on %s and leaves one record of it", async (status, testId, words) => {
+    const remembered = vi.spyOn(chatMemory, "useChatMemory");
     await openThenType({ status, proposal_id: DRAFT_ID });
     await waitFor(() => expect(screen.queryByTestId("one-email-draft-send")).toBeNull());
     const record = await screen.findByTestId(testId);
     expect(record).toHaveTextContent(words);
     expect(record).not.toHaveTextContent(/gmod_/);
+    // Only an email that went out counts as done in chat memory.
+    await waitFor(() => expect(remembered.mock.lastCall![0].messages.some(message =>
+      message.actionReceipt === "completed" && message.actionArea === "email")).toBe(words === "Mail sent"));
   });
 
   it("keeps the card when another draft was the one sent", async () => {

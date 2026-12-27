@@ -553,11 +553,7 @@ export class DirectMessagesService {
         { code: "DIRECT_MESSAGE_VALIDATION_FAILED", preflight: true },
       );
     }
-    const wireContent =
-      input.forwarded === true &&
-      content.length + FORWARDED_MESSAGE_PREFIX.length <= DIRECT_MESSAGE_MAX_LENGTH
-        ? `${FORWARDED_MESSAGE_PREFIX}${content}`
-        : content;
+    const wireContent = input.forwarded ? FORWARDED_MESSAGE_PREFIX + content : content;
     const response = await ApiService.apiFetch("/api/one/messages", {
       method: "POST",
       headers: authHeaders(input.idToken),
@@ -621,16 +617,19 @@ export class DirectMessagesService {
     conversationId: string;
     messageId: string;
     content: string;
+    forwarded?: boolean;
   }): Promise<DirectMessage> {
     const conversationId = String(input.conversationId || "").trim();
     const messageId = String(input.messageId || "").trim();
     if (!conversationId || !messageId) throw new Error("This message is no longer available.");
+    const normalized = normalizeDirectMessageContent(input.content);
+    const wireContent = input.forwarded ? FORWARDED_MESSAGE_PREFIX + normalized : normalized;
     const response = await ApiService.apiFetch(
       `/api/one/messages/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
       {
         method: "PATCH",
         headers: authHeaders(input.idToken),
-        body: JSON.stringify({ content: normalizeDirectMessageContent(input.content) }),
+        body: JSON.stringify({ content: wireContent }),
       },
     );
     const payload = await jsonOrThrow<{ message?: unknown }>(response);

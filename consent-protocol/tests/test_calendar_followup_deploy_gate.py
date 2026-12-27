@@ -180,6 +180,19 @@ def test_only_the_reviewed_uat_project_reads_the_gates(tmp_path, deploy_env, pro
     assert result.stdout == f"|{BASE_SECRETS}"
 
 
+def test_production_explicitly_disables_routes_and_drain_without_a_key(tmp_path):
+    result = _run(
+        tmp_path,
+        gates=FOLLOWUPS_ON + DRAIN_ON,
+        deploy_env="production",
+        project="hushh-pda",
+        reader_present=False,
+        secret_readable=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{ENV_OFF}|{BASE_SECRETS}"
+
+
 def test_the_checked_in_gates_are_a_reviewed_pair():
     import importlib.util
 

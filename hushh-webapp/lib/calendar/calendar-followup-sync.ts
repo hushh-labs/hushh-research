@@ -1,4 +1,5 @@
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { followupReadGeneration } from "./calendar-followup-resource";
 import { coalescedInsightsRead, insightsResourceKey } from "./calendar-insights-resource";
 import { CalendarFollowupsService, type FollowupStatus } from "@/lib/services/calendar-followups-service";
 
@@ -11,7 +12,7 @@ export function catchUpKey(userId: string, accountId: string) {
 /** Workspace startup and the visible view often ask at the same time. Share only an in-flight read. */
 export function readMonitor(userId: string, accountId: string, token: string, signal?: AbortSignal) {
   if (!signal) return CalendarFollowupsService.status(userId, accountId, token);
-  return coalescedInsightsRead(insightsResourceKey(userId, ["monitor", accountId]), signal,
+  return coalescedInsightsRead(insightsResourceKey(userId, ["monitor", accountId, followupReadGeneration()]), signal,
     shared => CalendarFollowupsService.status(userId, accountId, token, shared));
 }
 

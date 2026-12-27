@@ -35,9 +35,13 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
   const [plan, setPlan] = useState<Omit<GoalPlanInput, "steps">>(() => ({
     title: initial.title,
     outcome: initial.outcome,
-    category: editing ? initial.category : initial.category?.trim() || "General",
+    category: initial.category?.trim() ? initial.category : null,
     targetDate: initial.targetDate,
     taskIds: initial.taskIds,
+    ...(initial.zoneId ? { zoneId: initial.zoneId } : {}),
+    ...(initial.mode ? { mode: initial.mode } : {}),
+    ...(initial.goalKind ? { goalKind: initial.goalKind } : {}),
+    ...(initial.stages ? { stages: initial.stages } : {}),
   }));
   const [draftTasks, setDraftTasks] = useState<DraftTask[]>(() =>
     (initial.steps ?? []).map((title, id) => ({ id, title })),
@@ -81,29 +85,44 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!saving && plan.title.trim() && plan.outcome.trim()) {
-      onSave({ ...plan, steps: editing && !initial.steps ? undefined : draftTasks.map(task => task.title.trim()).filter(Boolean) });
+    const cleanTitle = plan.title.trim();
+    if (!saving && cleanTitle) {
+      const cleanOutcome = plan.outcome.trim() || cleanTitle;
+      onSave({
+        ...plan,
+        title: cleanTitle,
+        outcome: cleanOutcome,
+        steps: editing && !initial.steps ? undefined : draftTasks.map(task => task.title.trim()).filter(Boolean),
+      });
     }
   }
 
   return (
-    <form onSubmit={submit} className="space-y-5 p-4 sm:p-5" aria-label={editing ? "Edit goal" : "New goal"}>
+    <form
+      onSubmit={submit}
+      className="flex max-h-[82dvh] flex-col overflow-hidden"
+      aria-label={editing ? "Edit goal" : "New goal"}
+    >
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
       <fieldset disabled={saving || !!saveRecovery} className="min-w-0 space-y-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
             <Label htmlFor={`${id}-title`} data-one-type-role="label">Goal name</Label>
             <Input id={`${id}-title`} required maxLength={240} value={plan.title}
+              placeholder="e.g. Save for a new laptop"
               onChange={event => setPlan({ ...plan, title: event.target.value })} />
           </div>
           <div className="min-w-0 space-y-2">
             <Label htmlFor={`${id}-category`} data-one-type-role="label">Category (optional)</Label>
             <Input id={`${id}-category`} maxLength={80} value={plan.category ?? ""}
+              placeholder="e.g. Health, Career, Money"
               onChange={event => setPlan({ ...plan, category: event.target.value })} />
           </div>
         </div>
         <div className="space-y-2">
-          <Label htmlFor={`${id}-outcome`} data-one-type-role="label">What would success look like?</Label>
-          <Textarea id={`${id}-outcome`} required maxLength={4000} rows={3} value={plan.outcome}
+          <Label htmlFor={`${id}-outcome`} data-one-type-role="label">Success note (optional)</Label>
+          <Textarea id={`${id}-outcome`} maxLength={4000} rows={2} value={plan.outcome}
+            placeholder="What done looks like"
             onChange={event => setPlan({ ...plan, outcome: event.target.value })} />
         </div>
         <div className="w-full max-w-xs space-y-2">
@@ -153,13 +172,14 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
             ? [...previous.taskIds, id] : previous.taskIds.filter(taskId => taskId !== id) }))} />
       </fieldset>
       {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
-      <div className="flex flex-wrap justify-end gap-2">
+      </div>
+      <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:px-5">
         <Button className="min-h-11" type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
           {saveRecovery ? "Close review" : "Cancel"}
         </Button>
         {saveRecovery ? <Button className="min-h-11" type="button" variant="none" onClick={saveRecovery.onCheckStatus}
           disabled={saveRecovery.checking}>{saveRecovery.checking ? "Checking…" : "Check status"}</Button> : null}
-        <Button className="min-h-11" type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim() ||
+        <Button className="min-h-11" type="submit" disabled={saving || !plan.title.trim() ||
           (saveRecovery && (saveRecovery.checking || !saveRecovery.canRetry))}>
           {saving ? "Saving…" : saveRecovery ? "Retry save" : editing ? "Save changes" : "Save goal"}
         </Button>

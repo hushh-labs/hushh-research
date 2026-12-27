@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiService } from "@/lib/services/api-service";
 import { chosenFiles } from "@/lib/mail/mail-attachments";
+import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { MailFollowupsService, SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn(), apiFetch: vi.fn() } }));
@@ -36,6 +37,28 @@ const prepared = (over: Record<string, unknown> = {}, all = false, handOver = fa
 const send = (extra = {}) => MailFollowupsService.sendReply(box, { owner: "owner", source: sid("m"), draft: { ...draft, ...extra } }, new AbortController().signal);
 
 beforeEach(() => { pod.mockReset(); });
+
+describe("sending a reply later", () => {
+  const later = (extra = {}) => MailFollowupsService.scheduleReply(box, {
+    owner: "owner", source: sid("m"), draft: { ...draft, ...extra }, sendAt: new Date("2099-01-05T09:30:00Z"),
+  }, new AbortController().signal);
+
+  it("schedules exactly the reviewed reply, and never confirms it now", async () => {
+    pod.mockResolvedValueOnce(prepared());
+    const schedule = vi.spyOn(EmailDeliveryService, "schedulePrepared").mockImplementation(async ({ prepare, sendAt, recipient, subject }) => {
+      expect(await prepare()).toEqual({ proposalId: PROPOSAL, reviewHash: hash() });
+      return { actionId: "schedule-1", state: "scheduled", sendAt, recipientDisplay: recipient, subject };
+    });
+    await expect(later()).resolves.toMatchObject({ sendAt: "2099-01-05T09:30:00.000Z", recipientDisplay: draft.to });
+    expect(pod.mock.calls.map(([path]) => path)).toEqual(["actions/gmail/proposals"]);
+    schedule.mockRestore();
+  });
+
+  it("refuses files before anything is prepared", async () => {
+    await expect(later({ attachments: [{ id: "att_1" }] })).rejects.toThrow("A scheduled send cannot carry files.");
+    expect(pod).not.toHaveBeenCalled();
+  });
+});
 
 describe("sending a reply now", () => {
   it("prepares the reviewed words, confirms, and returns the sent email's sealed pointer", async () => {
@@ -91,12 +114,26 @@ describe("sending a reply now", () => {
     expect(body).not.toHaveProperty("reply");
   });
 
-  it("refuses, before asking the pod anything, to send a message for someone else with no address or with files", async () => {
+  it("sends a new email to everyone the owner put on it, and nothing when one of them is missing from the review", async () => {
+    const mail = { to: "ada@example.test, Max@example.test", cc: ["lee@example.test"], subject: "Venue", body: "Shall we meet?", delegate: true };
+    const review = (to: string[]) => Response.json({
+      status: "confirmation_required", proposal_id: PROPOSAL, action: "send_email", mailbox,
+      review_hash: hash({ to: ["ada@example.test", "max@example.test"], cc: mail.cc, subject: mail.subject, body: mail.body }, ""),
+      preview: { to, cc: mail.cc, bcc: [], subject: mail.subject, body: mail.body },
+    });
+    const go = () => MailFollowupsService.sendReply(box, { owner: "owner", source: "new", draft: mail }, new AbortController().signal);
+    pod.mockResolvedValueOnce(review(["ada@example.test"]));
+    await expect(go()).rejects.toBeInstanceOf(SendRefused);
+    expect(pod).toHaveBeenCalledTimes(1);
+    pod.mockReset().mockResolvedValueOnce(review(["ada@example.test", "max@example.test"]))
+      .mockResolvedValueOnce(Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", result: { status: "sent", message_id: "provider123", action: "send_email" } }));
+    await expect(go()).resolves.toMatchObject({ proposalId: PROPOSAL });
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body)).draft).toMatchObject({ to: mail.to, cc: "lee@example.test", subject: "Venue" });
+  });
+
+  it("refuses, before asking the pod anything, to send a message for someone else with no address", async () => {
     const message = { to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times?", delegate: true };
     await expect(MailFollowupsService.sendReply(box, { owner: "owner", source: sid("m"), draft: message }, new AbortController().signal)).rejects.toThrow(/no address/);
-    const file = { id: "f".repeat(32), sha256: "a".repeat(64), size: 10, name: "a.pdf" };
-    await expect(MailFollowupsService.sendReply(box, { owner: "owner", source: sid("m"), draft: { ...message, to: "raj@example.test", attachments: [file] } }, new AbortController().signal))
-      .rejects.toThrow(/Files cannot be attached/);
     expect(pod).not.toHaveBeenCalled();
   });
 
@@ -129,6 +166,11 @@ describe("sending a reply now", () => {
     await expect(send()).rejects.toBeInstanceOf(SendUnconfirmed);
     pod.mockReset().mockResolvedValueOnce(prepared()).mockResolvedValueOnce(Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", result: { status: "saved" } }));
     await expect(send()).rejects.toBeInstanceOf(SendUnconfirmed);
+  });
+
+  it("says an email is already scheduled instead of asking to try again", async () => {
+    pod.mockResolvedValueOnce(prepared()).mockResolvedValueOnce(Response.json({ detail: { code: "EMAIL_ACTION_SCHEDULED" } }, { status: 409 }));
+    await expect(send()).rejects.toThrow("This email is already scheduled, so nothing was sent now.");
   });
 
   it("never accepts a pointer to the sent email that is not a sealed id", async () => {

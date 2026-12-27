@@ -364,6 +364,15 @@ class TestConsentCenterDbReads:
                 "issued_at": 150,
             },
             {
+                "id": "row_4",
+                "user_id": "alias@example.com",
+                "request_id": "req_check_in",
+                "action": "POD_ACCESS_ALLOWED",
+                "agent_id": "personal_agent",
+                "scope": "pkm.read",
+                "issued_at": 140,
+            },
+            {
                 "id": "row_3",
                 "user_id": "other",
                 "request_id": "req_other",

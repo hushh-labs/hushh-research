@@ -33,6 +33,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,7 @@ case "$1 $2" in
     [[ "${{HUSSH_TEST_RELEASE_READ_FAIL:-false}}" != true ]] || exit 1
     printf '%s\\n' "$HUSSH_TEST_RELEASE_CONTAINERS"; exit 0 ;;
   "services list") echo "aiplatform.googleapis.com" ; exit 0 ;;
+  "secrets versions") echo "ENABLED" ; exit 0 ;;
   "projects get-iam-policy")
     for arg in "$@"; do
       if [[ "$arg" == *"bindings.role="* ]]; then
@@ -119,6 +121,8 @@ def _run(tmp_path: Path, **overrides: str) -> list[str]:
     stub = bin_dir / "gcloud"
     stub.write_text(_GCLOUD_STUB, encoding="utf-8")
     stub.chmod(0o755)
+    # The deploy script invokes python3, which can be older than pytest's interpreter on PATH.
+    (bin_dir / "python3").symlink_to(sys.executable)
 
     image, encoded = _existing_release_environment()
     (run_dir / "pod-image-reference").write_text(image)
@@ -145,7 +149,18 @@ def _run(tmp_path: Path, **overrides: str) -> list[str]:
     # `${_X}` inside a step env value is expanded from them (a packed entry such as
     # _CLOUD_RUN_CAPACITY carries several substitutions in one value, so expanding the
     # value, not just naming it, is what keeps this run faithful to a real deploy).
-    substitutions = {**_yaml_substitution_defaults(), **overrides}
+    defaults = _yaml_substitution_defaults()
+    if overrides.get("_DEPLOY_ENV", defaults.get("_DEPLOY_ENV")) == "production":
+        defaults.update(
+            {
+                "_STRIPE_MODE": "live",
+                "_STRIPE_CONNECT_MODE": "live",
+                "_STRIPE_SECRET_KEY_SECRET": "STRIPE_SECRET_KEY",
+                "_STRIPE_WEBHOOK_SECRET_SECRET": "STRIPE_WEBHOOK_SECRET",
+                "_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET": "STRIPE_CONNECT_WEBHOOK_SECRET",
+            }
+        )
+    substitutions = {**defaults, **overrides}
     project = {
         "dev": "hushh-pda-dev",
         "uat": "hushh-pda-uat",

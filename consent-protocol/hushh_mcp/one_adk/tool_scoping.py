@@ -11,15 +11,15 @@ use. A family joins when, and only when:
    model step already declares it); or
 3. the person just finished connecting that connector in Chat (the typed
    ``connectorContinuation`` provider marker); or
-4. One loaded the matching domain skill with ``load_skill`` (read families).
+4. One opened the matching domain skill, or one of its reference files (read families).
 
 Large connectors are split into read, write and management families, so using
 a read tool never declares the write tools.
 
 Connection still gates connector families upstream: a Workspace toolset with
 no connected account emits no declarations whatever this module decides. While
-a gated connector is connected, its one front-door entry tool (the tool the
-root kernel routes that connector to) stays declared with the core set.
+a gated connector is connected, its front-door entry tools (the tools the
+root kernel routes that connector to) stay declared with the core set.
 Nothing here reads the person's words. There are no keyword lists: the model
 chooses families through ``load_tools`` and session state records the choice.
 
@@ -68,6 +68,7 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "google_search",
         "send_a2ui_json_to_client",
         "suggest_follow_ups",
+        "offer_file_download",
         "react_to_message",
         # The person's own memory and account: read and remember.
         "read_my_pkm_domain_summary",
@@ -103,7 +104,7 @@ CORE_TOOLS: frozenset[str] = frozenset(
 # read tool never declares the write tools.
 TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
     "gmail_read": (
-        "Gmail read: search mail, read threads and attachments, mail needing a reply",
+        "search mail, read threads and attachments, mail needing a reply",
         frozenset(
             {
                 "gmail_search_mail",
@@ -114,7 +115,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "gmail_insights": (
-        "Gmail insights: mailbox patterns and statistics, scan mail for receipts and invoices",
+        "exact unread count, mailbox statistics, scan mail for receipts and invoices",
         frozenset(
             {
                 "gmail_mailbox_insights",
@@ -123,7 +124,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "gmail_write": (
-        "Gmail write: new email draft (open_gmail_email_draft), reply, forward, draft list, to-dos from mail",
+        "new email draft (open_gmail_email_draft), reply, forward, draft list, to-dos from mail",
         frozenset(
             {
                 "open_gmail_email_draft",
@@ -136,7 +137,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "gmail_manage": (
-        "Gmail organize: labels, archive, mark read, filters and mailbox settings",
+        "labels, archive, mark read, filters and mailbox settings",
         frozenset(
             {
                 "propose_gmail_mailbox_change",
@@ -146,7 +147,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "calendar_read": (
-        "Calendar read: events, free slots, availability, summary, invitations, event detail",
+        "events, free slots, availability, summary, invitations, event detail",
         frozenset(
             {
                 "calendar_events",
@@ -159,8 +160,9 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
+    "my_day": ("calendar, mail and tasks in one look", frozenset({"read_my_day"})),
     "calendar_insights": (
-        "Calendar insights: changes, patterns, meeting notes, shared free time, evidence",
+        "changes, patterns, meeting notes, shared free time, evidence",
         frozenset(
             {
                 "calendar_changes",
@@ -173,7 +175,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "calendar_write": (
-        "Calendar write: create, move or cancel events, answer invitations",
+        "create, move or cancel events, answer invitations",
         frozenset(
             {
                 "propose_calendar_event",
@@ -185,7 +187,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "calendar_booking": (
-        "Calendar booking: booking links and recurring schedules, read or change",
+        "booking links and recurring schedules, read or change",
         frozenset(
             {
                 "propose_calendar_booking_link",
@@ -196,7 +198,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "drive_read": (
-        "Google Drive read: find, list and read files",
+        "find, list and read files",
         frozenset(
             {
                 "discover_workspace_tools",
@@ -209,7 +211,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "drive_write": (
-        "Google Drive write: create, copy, move, comment, share or trash files",
+        "create, copy, move, comment, share or trash files",
         frozenset(
             {
                 "create_drive_file",
@@ -224,7 +226,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "contacts": (
-        "Google Contacts: search the person's contacts",
+        "search the person's contacts",
         frozenset(
             {
                 "search_my_contacts",
@@ -232,7 +234,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "location": (
-        "Location: where I am, circles, who sees me, requests, history, share or stop",
+        "where I am, circles, who sees me, requests, history, share or stop",
         frozenset(
             {
                 "get_my_location",
@@ -254,7 +256,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "sharing": (
-        "Information requests: ask someone for information or a document, counter, revoke, pricing, earnings, connection requests",
+        "ask someone for information or a document, counter, revoke, pricing, earnings, connection requests",
         frozenset(
             {
                 "propose_information_request",
@@ -270,7 +272,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "finance_markets": (
-        "Markets: quotes, movers, ticker news, earnings, stock verdicts and debate",
+        "quotes, movers, ticker news, earnings, stock verdicts and debate",
         frozenset(
             {
                 "show_stock_preview",
@@ -286,7 +288,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "finance_portfolio": (
-        "Portfolio: holdings snapshot and context, import, optimizer, portfolio goals",
+        "holdings snapshot and context, import, optimizer, portfolio goals",
         frozenset(
             {
                 "show_portfolio_card",
@@ -301,7 +303,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "finance_advisors": (
-        "Advisors: find verified advisors, fees, review brief, enquiry or booking",
+        "find verified advisors, fees, review brief, enquiry or booking",
         frozenset(
             {
                 "get_advisor_setup_status",
@@ -313,7 +315,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "wallet": (
-        "Wallet and bank accounts: saved cards, Plaid balances, cash flow",
+        "saved cards, Plaid balances, cash flow",
         frozenset(
             {
                 "propose_wallet_card_action",
@@ -324,7 +326,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "receipts": (
-        "Receipts on this device: purchases, spending totals, top spend, frequent products",
+        "purchases, spending totals, top spend, frequent products",
         frozenset(
             {
                 "list_recent_receipts",
@@ -335,7 +337,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "personal_ledger": (
-        "Bills, savings ledger, and repeat orders: savings totals, recurring bill rules, payment prep, and order preferences",
+        "savings totals, recurring bill rules, payment prep, and order preferences",
         frozenset(
             {
                 "record_savings_entry",
@@ -349,7 +351,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "messages": (
-        "Messages: read and send messages to connections and circles",
+        "read and send messages to connections and circles",
         frozenset(
             {
                 "list_recent_messages",
@@ -362,7 +364,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "chats": (
-        "Chats: list, search, inspect, rename, switch, start, clear or delete chats",
+        "list, search, inspect, rename, switch, start, clear or delete chats",
         frozenset(
             {
                 "list_chats",
@@ -377,12 +379,13 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "tasks": (
-        "Tasks and feed: list, add, complete, remove tasks; feed activity",
+        "list, add, move, complete, remove tasks and reminders; feed activity",
         frozenset(
             {
                 "list_tasks",
                 "create_task",
                 "complete_task",
+                "reschedule_task",
                 "propose_remove_task",
                 "list_feed_activity",
                 "dismiss_feed_item",
@@ -390,7 +393,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "planning_goals": (
-        "Goals: goal plans, saved goal workspace, onboarding goals",
+        "goal plans, saved goal workspace, onboarding goals",
         frozenset(
             {
                 "propose_goal_plan",
@@ -401,7 +404,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "planning_schedules": (
-        "Schedules: recurring agent schedules and scheduled file organizing",
+        "recurring agent schedules and scheduled file organizing",
         frozenset(
             {
                 "propose_pod_schedule",
@@ -411,7 +414,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "settings": (
-        "Settings: theme, accent, agent name, model, style, notifications, core files",
+        "theme, accent, agent name, model, style, notifications, core files",
         frozenset(
             {
                 "set_theme",
@@ -429,7 +432,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "memory": (
-        "Memory upkeep: trace where a remembered claim came from, tidy saved memory",
+        "trace where a remembered claim came from, tidy saved memory",
         frozenset(
             {
                 "trace_claim",
@@ -438,7 +441,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "apps": (
-        "Connected apps: the person's own custom connectors (MCP) and their tools",
+        "the person's own custom connectors (MCP) and their tools",
         frozenset(
             {
                 "probe_private_connector",
@@ -446,7 +449,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "computer": (
-        "Computer: browser tasks and terminal sessions on the person's agent",
+        "browser tasks and terminal sessions on the person's agent",
         frozenset(
             {
                 "start_browser_task",
@@ -509,10 +512,12 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     ),
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
+    "how-to-help": ("my_day",),
     "location-and-safety": ("location",),
-    "vault-memory-and-secrets": ("memory",),
+    "vault-memory-and-secrets": ("memory", "settings"),
 }
-_LOAD_SKILL_TOOL_NAME = "load_skill"
+# Opening a skill or one of its reference files declares that skill's tools.
+_LOAD_SKILL_TOOL_NAMES = frozenset({"load_skill", "load_skill_resource"})
 
 _FAMILY_BY_TOOL: dict[str, str] = {
     name: family_id for family_id, (_summary, names) in TOOL_FAMILIES.items() for name in names
@@ -564,7 +569,7 @@ def _history_families(contents: Iterable[Any]) -> list[str]:
                 if isinstance(args, Mapping):
                     used.extend(_clean_families(args.get("families")))
                 continue
-            if call_name == _LOAD_SKILL_TOOL_NAME:
+            if call_name in _LOAD_SKILL_TOOL_NAMES:
                 if isinstance(args, Mapping):
                     skill = str(args.get("skill_name") or "").strip()
                     used.extend(SKILL_TOOL_FAMILIES.get(skill, ()))
@@ -622,6 +627,20 @@ def blocked_tool_families() -> frozenset[str]:
     return frozenset() if not pod_mode() or owner_cloud_agent() else frozenset({"contacts"})
 
 
+def _planning_guide(state: Any, loaded: list[str]) -> dict[str, str]:
+    """Goal tools arrive with their guide, so planning never starts without its rules."""
+    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_enabled
+    from hushh_mcp.one_adk.skill_toolset import load_goal_planning_playbook
+
+    if (
+        "planning_goals" not in loaded
+        or not callable(getattr(state, "get", None))
+        or not goal_conversation_enabled(state.get)
+    ):
+        return {}
+    return {"planning_guide": load_goal_planning_playbook()}
+
+
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
     state = getattr(tool_context, "state", None)
@@ -637,6 +656,7 @@ def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
         "loaded": loaded,
         "unknown": unknown,
         **({"unavailable_here": unavailable} if unavailable else {}),
+        **_planning_guide(state, loaded),
         "available": sorted(set(TOOL_FAMILIES) - blocked),
         "tools": tools,
         "note": (
@@ -649,10 +669,9 @@ def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
 
 def _load_tools_doc(blocked: frozenset[str] = frozenset()) -> str:
     return (
-        "Load a family of tools before using it. Core tools are always loaded; call this "
-        "first whenever the request needs a family below, then call the loaded tool in "
-        "the same turn (loading a domain skill with load_skill loads its families too). "
-        "Loading is safe, does nothing visible, and stays loaded for the rest of the "
+        "Load a family of tools before using it: call this first whenever the request needs "
+        "a family below, then call the loaded tool in the same turn (load_skill loads its "
+        "domain's families too). Loading shows and changes nothing and lasts for the whole "
         "conversation. Families:\n"
         + "\n".join(
             f"- {family}: {summary}"
@@ -704,14 +723,27 @@ def _ordered_scoped_declarations(
 # tool is the connection state (workspace_toolsets.py gates them upstream).
 CONNECTION_GATED_PROVIDERS: tuple[str, ...] = ("gmail", "calendar", "drive", "contacts")
 
-# Front door: while a gated connector is connected, the one entry tool the root
-# kernel routes that connector's requests to stays declared with the core set.
-# Its family still joins only by use or load_tools.
-CONNECTOR_FRONT_DOORS: dict[str, str] = {
-    "gmail": "open_gmail_email_draft",
-    "calendar": "calendar_events",
-    "drive": "discover_workspace_tools",
-    "contacts": "search_my_contacts",
+# Front doors: while a gated connector is connected, the entry tools the root
+# kernel routes that connector's requests to stay declared with the core set.
+# Their families still join only by use or load_tools. Calendar has three, because
+# asking what is on it, when people are free and to meet someone are all first
+# requests, and a door that needs loading costs the owner one whole model step before it can open.
+CONNECTOR_FRONT_DOORS: dict[str, tuple[str, ...]] = {
+    "gmail": ("open_gmail_email_draft",),
+    "calendar": (
+        "calendar_events",
+        "calendar_free_slots",
+        "propose_calendar_event",
+    ),
+    "drive": ("discover_workspace_tools",),
+    "contacts": ("search_my_contacts",),
+}
+
+
+# A private calendar can require an immediate request for the guest's free times.
+# The cross-provider day brief belongs to One's how-to-help skill instead.
+CONNECTOR_COMPANIONS: dict[str, tuple[str, ...]] = {
+    "calendar": ("propose_information_request",),
 }
 
 
@@ -725,10 +757,55 @@ def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple
     }
 
 
+def _lean_schema(node: Any) -> Any:
+    """One JSON Schema node without what its tool's signature generated and says nothing.
+
+    ``"title": "Start At"`` repeats the argument's name, and "or null, null by default"
+    repeats that it is optional, which leaving it out of ``required`` already says.
+    """
+    if not isinstance(node, dict):
+        return node
+    lean: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "title" and isinstance(value, str):
+            continue
+        if key in {"properties", "$defs"} and isinstance(value, dict):
+            # Here the keys are names: an argument may itself be called "title".
+            lean[key] = {name: _lean_schema(item) for name, item in value.items()}
+        elif key == "anyOf" and isinstance(value, list):
+            lean[key] = [_lean_schema(item) for item in value]
+        elif key == "items":
+            lean[key] = _lean_schema(value)
+        else:
+            lean[key] = value
+    options = lean.get("anyOf")
+    if "default" in lean and lean["default"] is None and isinstance(options, list):
+        given = [item for item in options if item != {"type": "null"}]
+        if len(given) == 1 and len(options) == 2 and isinstance(given[0], dict):
+            rest = {k: v for k, v in lean.items() if k not in {"anyOf", "default"}}
+            return {**given[0], **rest}
+    return lean
+
+
+def lean_declaration(declaration: Any) -> Any:
+    """The same tool for the model, at fewer tokens. How a call is checked never changes.
+
+    A connector the owner added keeps its schema exactly as its own server wrote it.
+    """
+    schema = getattr(declaration, "parameters_json_schema", None)
+    if not isinstance(schema, dict) or tool_family(str(declaration.name or "")) == "apps":
+        return declaration
+    return declaration.model_copy(update={"parameters_json_schema": _lean_schema(schema)})
+
+
 def scope_declarations(declarations: list[Any], families: list[str]) -> list[Any]:
     """The declarations one model step sends: core, connected front doors, families."""
     connected = connected_connector_families(declarations)
-    front_doors = frozenset(CONNECTOR_FRONT_DOORS[provider] for provider in connected)
+    front_doors = frozenset(
+        door
+        for provider in connected
+        for door in (*CONNECTOR_FRONT_DOORS[provider], *CONNECTOR_COMPANIONS.get(provider, ()))
+    )
     ordered, _removed = _ordered_scoped_declarations(declarations, families, front_doors)
     return ordered
 
@@ -757,7 +834,7 @@ def scope_tools_on_use_before_model(callback_context: Any, llm_request: Any) -> 
         remainder = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
         if remainder:
             others.append(tool.model_copy(update={"function_declarations": None}))
-    ordered = scope_declarations(declarations, families)
+    ordered = [lean_declaration(item) for item in scope_declarations(declarations, families)]
     scoped: list[Any] = list(others)
     if ordered:
         scoped.append(genai_types.Tool(function_declarations=ordered))

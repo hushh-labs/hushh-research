@@ -215,7 +215,10 @@ def test_heavy_day_is_capped_normalized_and_source_diverse_before_any_page_slice
     ]
     result = select_attention([*routine, *meaningful], [], NOW, CONFIG)
     assert len(result.visible) <= 7
-    assert len(result.visible) + len(result.digest) == len(meaningful)
+    assert all(not case.needs_you for case in result.digest)
+    assert len({case.id for case in [*result.visible, *result.needs_you, *result.digest]}) == len(
+        meaningful
+    )
     assert {case.latest.subagent for case in result.visible} >= {"calendar", "finance", "mail"}
     agents = [case.latest.subagent for case in result.visible]
     assert not any(len(set(agents[i : i + 3])) == 1 for i in range(len(agents) - 2))
@@ -301,3 +304,106 @@ def test_every_admitted_case_has_the_required_source_trace_and_truthful_reason()
         select_attention([event(destination="//another-origin/record")], [], NOW, CONFIG).visible
         == []
     )
+
+
+def test_consent_cancelled_drive_retry_bulk_stopped_and_circle_lifecycle_producers_admit():
+    from hushh_mcp.services.feed_attention_sources import source_event
+
+    cases = [
+        (
+            "consent_cancelled",
+            "consent",
+            "consent:bundle-1",
+            "consent",
+            "change",
+            "inform",
+            True,
+            None,
+        ),
+        (
+            "drive_question_retry_required",
+            "connected_systems",
+            "document-question:req-1",
+            "document_question",
+            "blocker",
+            "act",
+            True,
+            "Retry",
+        ),
+        (
+            "drive_bulk_stopped",
+            "connected_systems",
+            "file-bulk:bulk-1",
+            "file_operation",
+            "change",
+            "inform",
+            False,
+            None,
+        ),
+        (
+            "circle_deleted",
+            "location",
+            "location-operation:circle-1",
+            "circle",
+            "change",
+            "inform",
+            False,
+            None,
+        ),
+        (
+            "circle_membership_ended",
+            "location",
+            "circle-membership:mem-1",
+            "circle",
+            "change",
+            "inform",
+            False,
+            None,
+        ),
+        (
+            "circle_member_left",
+            "location",
+            "circle-membership:mem-2",
+            "circle",
+            "change",
+            "inform",
+            False,
+            None,
+        ),
+        (
+            "circle_invite_cancelled",
+            "location",
+            "circle-invite:inv-1",
+            "circle",
+            "change",
+            "inform",
+            False,
+            None,
+        ),
+    ]
+    for (
+        event_type,
+        domain,
+        thread_key,
+        expected_intent,
+        expected_materiality,
+        expected_actionability,
+        expected_exception,
+        expected_next_action,
+    ) in cases:
+        row = {
+            "id": 100,
+            "source_domain": domain,
+            "event_type": event_type,
+            "created_at": NOW,
+            "thread_key": thread_key,
+            "source_action_required": True,
+            "metadata": {},
+        }
+        admitted = source_event(row, "owner-1", CONFIG, NOW)
+        assert admitted is not None, f"{event_type} must be admitted into Attention v1"
+        assert admitted.intent == expected_intent
+        assert admitted.materiality == expected_materiality
+        assert admitted.actionability == expected_actionability
+        assert admitted.exception is expected_exception
+        assert admitted.next_action == expected_next_action

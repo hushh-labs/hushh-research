@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
+import { fetchRepeatableRead } from "@/app/api/_utils/repeatable-read";
 import {
   createUpstreamHeaders,
   resolveRequestId,
@@ -74,7 +75,9 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
       }
     }
 
-    const response = await fetch(url, {
+    // Opened with every signed-in page and only lists the owner's own devices.
+    const send = request.method === "GET" && path === "trusted-devices" ? fetchRepeatableRead : fetch;
+    const response = await send(url, {
       method: request.method,
       headers,
       body,

@@ -318,9 +318,14 @@ def test_production_never_advertises_review_mode_even_when_flag_is_on(monkeypatc
     _set_both_pairs(monkeypatch)
     client = TestClient(_build_app())
 
-    # Negative control: the same configuration on UAT advertises review mode.
-    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "development")
     assert client.get("/api/app-config/review-mode").json() == {"enabled": True}
+
+    for lane in ("dev", "uat"):
+        monkeypatch.setenv("ENVIRONMENT", lane)
+        assert client.get("/api/app-config/review-mode").json() == {"enabled": False}
 
     _production_like_live(monkeypatch)
     assert client.get("/api/app-config/review-mode").json() == {"enabled": False}

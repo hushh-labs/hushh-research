@@ -10,6 +10,7 @@ identity and lifecycle field in :class:`ConsentExportAadV2`.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 from typing import Any, Literal
@@ -17,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CONSENT_EXPORT_ENVELOPE_VERSION = 2
-CONSENT_EXPORT_PAYLOAD_ALGORITHM = "AES-256-GCM"
+CONSENT_EXPORT_PAYLOAD_ALGORITHM: Literal["AES-256-GCM"] = "AES-256-GCM"
 CONSENT_EXPORT_WRAPPING_ALGORITHM = "X25519-AES256-GCM"
 CONSENT_EXPORT_REFRESH_POLICIES = frozenset({"snapshot", "continuous_until_expiry"})
 
@@ -98,11 +99,13 @@ def digest_bytes(value: bytes) -> str:
 def decode_base64_strict(value: str) -> bytes:
     try:
         return base64.b64decode(str(value or ""), validate=True)
-    except (ValueError, base64.binascii.Error) as exc:
+    except (ValueError, binascii.Error) as exc:
         raise ValueError("invalid_base64_export_field") from exc
 
 
-def ciphertext_digest_from_base64(ciphertext: str) -> tuple[str, int]:
+def ciphertext_digest_from_base64(ciphertext: object) -> tuple[str, int]:
+    if not isinstance(ciphertext, str):
+        raise ValueError("invalid_base64_export_field")
     decoded = decode_base64_strict(ciphertext)
     if not decoded:
         raise ValueError("empty_export_ciphertext")
@@ -126,7 +129,7 @@ def scope_handle_for_machine_scope(user_id: str, machine_scope: str) -> str:
 def validate_export_envelope_submission(
     *,
     envelope: ConsentExportEnvelopeSubmissionV2,
-    encrypted_data: str,
+    encrypted_data: object,
     expected_app_id: str,
     expected_grant_id: str,
     expected_revision: int,

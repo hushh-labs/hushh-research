@@ -540,5 +540,5 @@ def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix, dark)
         if dark:
             assert not any(flag.startswith(("--max=", "--min=")) for flag in flags)
             if section == backend:
-                assert "--max-instances=2" in flags and "--min-instances=0" in flags
+                assert "--max-instances=2" in flags and "--min-instances=1" in flags
         assert "--no-allow-unauthenticated" not in result.stdout

@@ -268,8 +268,8 @@ export function KaiInviteHandshake({ inviteToken }: { inviteToken: string }) {
                   Invite accepted
                 </h2>
                 <p className="text-sm leading-7 text-muted-foreground">
-                  Your advisor request is now staged. Review and approve the
-                  access request from Consents after your Finance setup is complete.
+                  After you finish setting up Finance, open Access to review
+                  your advisor’s request.
                 </p>
               </div>
             ) : null}
@@ -320,7 +320,7 @@ export function KaiInviteHandshake({ inviteToken }: { inviteToken: string }) {
                 }
                 className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-4 text-sm font-medium text-background"
               >
-                Review in Consents
+                Open Access
               </button>
             ) : null}
           </div>

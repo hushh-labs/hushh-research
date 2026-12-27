@@ -1,0 +1,40 @@
+/* `--fit` is 1 at the size of the design (390 x 844 and 1440 x 900). See device.ts. */
+.screen {
+  color-scheme: only light;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: calc(100vh / var(--fit));
+  min-height: calc(100svh / var(--fit));
+  padding: 52px 0 0;
+  overflow: hidden;
+  background: var(--cl-ground);
+  color: var(--cl-ink);
+  font-family: var(--cl-font);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.screen[data-device='desktop'] {
+  padding-top: 26px;
+}
+
+.screen[data-motion='off'] *,
+.screen[data-motion='off'] *::before,
+.screen[data-motion='off'] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen *,
+  .screen *::before,
+  .screen *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

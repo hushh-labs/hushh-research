@@ -55,7 +55,7 @@ async function currentRecipients(context: FinanceShareContext, refs: string[]): 
   }
   const found = [...byRef.values()];
   if (found.length !== wanted.size || found.some(r => r.userId === context.userId || !r.keyId || !r.publicKeyJwk)) {
-    throw new Error("Each selected person needs to connect with you and unlock One before receiving Finance information.");
+    throw new Error("Each selected person needs to connect with you and unlock their vault before receiving Finance information.");
   }
   return found;
 }

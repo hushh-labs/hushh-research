@@ -60,6 +60,9 @@ class BrowserTaskState:
     findings: str | None = field(default=None, repr=False)
     findings_private: bool = False
     findings_delivered: bool = False
+    # The owner typed into this browser: a sign-in, a code or their own words.
+    # Its pages may show private values from then on, for this whole browser.
+    owner_typed: bool = False
     sources: tuple[str, ...] = field(default=(), repr=False)
     activity_receipt: dict | None = None
     review: BrowserReviewOffer | None = field(default=None, repr=False)

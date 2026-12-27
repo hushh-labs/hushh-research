@@ -51,7 +51,7 @@ Non-owned surfaces:
 
 ## Workflow
 
-For One, select checks from the [execution and recovery map](../../../docs/architecture/modules/one.md#review-a-change). Distinguish a passing component test, a live request and a verified owner outcome. Include the relevant negative control.
+For One, select checks from the [execution and recovery map](../../../docs/architecture/modules/one.md#review-a-change). Distinguish a passing component test, a live request and a verified owner outcome. Include the relevant negative control. When One chat changes, also use the [chat reply checklist](references/chat-reply-checklist.md).
 
 1. Start from the contract or user-visible behavior that needs proof.
 2. For runtime and interface work, start with the [localhost verification loop](../repo-operations/references/branch-runtime-ops.md#runtime-terminals). Pair a reproduced failure with a passing control. Choose focused tests for the owning code and verify both cases on the combined candidate before hosted checks.

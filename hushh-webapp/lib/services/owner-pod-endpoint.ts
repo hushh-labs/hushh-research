@@ -11,7 +11,9 @@ import { forgetDirectAdmission, observedConnection, recordDirectAdmission } from
 import type { OwnerPodConnection, PinnedEndpoint, PodSessionRecord } from "./owner-pod-connection";
 export type { OwnerPodConnection, PinnedEndpoint, PodSessionRecord } from "./owner-pod-connection";
 
-import { serializeOwnerPodOperation } from "./owner-pod-session-lock";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { serializeOwnerPodOperation, withOwnerPodSessionLock } from "./owner-pod-session-lock";
 import { isPrivatePodBinding } from "@/lib/one/owner-cloud";
 import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
@@ -241,8 +243,7 @@ async function ensureAppEnrollmentUnlocked(
  * Read the hub's signed endpoint record. A new endpoint is committed only after
  * the pod accepts this app's owner-bound session on that exact address.
  */
-async function refreshEndpointFromHubUnlocked(
-  userId: string,
+async function signedHubEndpoint(
   transport: OwnerPodTransport,
 ): Promise<PinnedEndpoint> {
   const response = await transport.hub("/api/one/personal-agent/endpoint", {
@@ -291,6 +292,34 @@ async function refreshEndpointFromHubUnlocked(
   ) {
     throw new OwnerPodError("ENDPOINT_MALFORMED");
   }
+  return candidate;
+}
+
+// Rehearsal reads must never call admission, renewal or pin replacement. Verify
+// the current owner Hub record, then compare it to the already admitted pair.
+export async function reviewerReadConnection(
+  userId: string,
+  transport: OwnerPodTransport,
+): Promise<OwnerPodConnection> {
+  const current = await signedHubEndpoint(transport);
+  const { endpoint, session } = await readPin(userId);
+  const now = (transport.now ?? Date.now)();
+  if (!endpoint || endpoint.url !== current.url || endpoint.hushhId !== current.hushhId ||
+      endpoint.environment !== current.environment || endpoint.podKeyId !== current.podKeyId ||
+      endpoint.endpointVersion !== current.endpointVersion || new URL(current.url).port ||
+      !session?.session?.startsWith(POD_SESSION_PREFIX) || session.role !== "app" ||
+      !Array.isArray(session.scopes) || !session.scopes.includes("pkm.read") ||
+      !Number.isSafeInteger(session.expiresAt) || !session.grantExpiresAt ||
+      session.expiresAt > session.grantExpiresAt || session.expiresAt - now <= SESSION_USABLE_MARGIN_MS)
+    throw new OwnerPodError("POD_REVIEWER_READ_UNAVAILABLE");
+  return { endpoint, session };
+}
+
+async function refreshEndpointFromHubUnlocked(
+  userId: string,
+  transport: OwnerPodTransport,
+): Promise<PinnedEndpoint> {
+  const candidate = await signedHubEndpoint(transport);
   const pin = await readPin(userId);
   const current = pin.endpoint;
   if (current) {
@@ -779,7 +808,38 @@ export function decodePodSessionClaims(session: string): Record<string, unknown>
 }
 
 // Authority mutations share the owner lock; internal composition never re-enters it.
-export const refreshEndpointFromHub = serializeOwnerPodOperation(refreshEndpointFromHubUnlocked);
+// Cold callers can all see the same missing pin before joining the owner lock.
+// Share only pending discovery. The verified pin remains the sole settled cache.
+const discoveries = new Map<string, {
+  generation: number | null;
+  epoch: number;
+  work: Promise<PinnedEndpoint>;
+}>();
+
+export function refreshEndpointFromHub(
+  userId: string,
+  transport: OwnerPodTransport,
+  mode: "refresh" | "if-missing" = "refresh",
+): Promise<PinnedEndpoint> {
+  if (mode === "refresh") {
+    discoveries.delete(userId);
+    return withOwnerPodSessionLock(userId, () => refreshEndpointFromHubUnlocked(userId, transport));
+  }
+  const generation = getAuthSessionGeneration();
+  const epoch = snapshotVaultSessionEpoch();
+  const pending = discoveries.get(userId);
+  if (pending && pending.generation === generation && pending.epoch === epoch) return pending.work;
+
+  const work = withOwnerPodSessionLock(userId, async () => {
+    // Another caller or tab may have admitted the endpoint while we waited.
+    return (await loadPinnedEndpoint(userId)) ?? refreshEndpointFromHubUnlocked(userId, transport);
+  }).finally(() => {
+    if (discoveries.get(userId)?.work === work) discoveries.delete(userId);
+  });
+  discoveries.set(userId, { generation, epoch, work });
+  return work;
+}
+
 export const ensureAppEnrollment = serializeOwnerPodOperation(ensureAppEnrollmentUnlocked);
 
 /** Purpose-separated encryption handle below the existing installation identity.
@@ -830,5 +890,13 @@ export const currentPodSession = serializeOwnerPodOperation(currentPodSessionUnl
 export const currentPodConnection = serializeOwnerPodOperation(currentPodConnectionUnlocked);
 export const revokeAtPod = serializeOwnerPodOperation(revokeAtPodUnlocked);
 export const clearPendingRevocation = serializeOwnerPodOperation(clearPendingRevocationUnlocked);
-export const clearPinnedPodEndpoint = serializeOwnerPodOperation(clearPinnedPodEndpointUnlocked);
-export const forgetOwnerPodState = serializeOwnerPodOperation(forgetOwnerPodStateUnlocked);
+// Stop sharing before queuing the reset, so a later discovery waits behind it.
+export function clearPinnedPodEndpoint(userId: string): Promise<void> {
+  discoveries.delete(userId);
+  return withOwnerPodSessionLock(userId, () => clearPinnedPodEndpointUnlocked(userId));
+}
+
+export function forgetOwnerPodState(userId: string): Promise<void> {
+  discoveries.delete(userId);
+  return withOwnerPodSessionLock(userId, () => forgetOwnerPodStateUnlocked(userId));
+}

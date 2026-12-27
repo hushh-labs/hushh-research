@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ROUTES } from "@/lib/navigation/routes";
+import { buildPhoneMandateRoute, ROUTES } from "@/lib/navigation/routes";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
@@ -43,6 +43,8 @@ it.each(ACCOUNTS)("agrees with login about the missing step: %j", async (account
   }
   expect(hook.result.current).toBe("account_setup_required");
   expect(DEVICE_PREREQUISITE_STEPS.account_setup_required.href).toBe(ROUTES.LOGIN);
-  // Unfinished setup must never resolve to home, where nothing names the missing step.
-  if (!account.setupCompleted) expect(login).not.toBe(ROUTES.HOME);
+  // The protected root owns vault creation and the remaining account checks.
+  // New accounts without a verified phone must still go through the mandate first.
+  const mandate = !account.setupCompleted && !account.hasVault && !account.phoneVerified;
+  expect(login).toBe(mandate ? buildPhoneMandateRoute(ROUTES.HOME) : ROUTES.HOME);
 });

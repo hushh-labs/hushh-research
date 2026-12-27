@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import {
   useCallback,
   useEffect,
@@ -449,7 +450,7 @@ export function FeedSharedFilesSheet({
   const remove = async (file: SharedFile) => {
     const token = getVaultOwnerToken();
     if (!token || !requestId) {
-      toast.error("Unlock One to remove access.");
+      toast.error(vaultUnlockPrompt("to remove access."));
       return;
     }
     patchFile(file.fileRef, { status: "removing", removable: false });
@@ -486,7 +487,7 @@ export function FeedSharedFilesSheet({
           </p>
         ) : state.kind === "locked" ? (
           <p role="status" className={NOTE_CLASS}>
-            Unlock One to see these files.
+            {vaultUnlockPrompt("to see these files.")}
           </p>
         ) : state.kind === "error" ? (
           <div role="alert" className="flex items-center justify-between gap-3">

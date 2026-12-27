@@ -102,6 +102,7 @@ REAL_ASSET_SYMBOLS: frozenset[str] = frozenset(
         "GLDM",
         "IAU",
         "SGOL",
+        "AAAU",
         "SLV",
         "PPLT",
         "GSG",
@@ -116,7 +117,81 @@ REAL_ASSET_SYMBOLS: frozenset[str] = frozenset(
     }
 )
 
+CRYPTO_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "BTC",
+        "BTC-USD",
+        "ETH",
+        "ETH-USD",
+        "SOL",
+        "SOL-USD",
+        "XRP",
+        "ADA",
+        "DOGE",
+        "AVAX",
+        "MATIC",
+        "LTC",
+        "BCH",
+        "USDT",
+        "USDC",
+        "WBTC",
+        "IBIT",
+        "FBTC",
+        "GBTC",
+        "ETHE",
+        "BITO",
+    }
+)
+
+KNOWN_EQUITY_SECTORS: frozenset[str] = frozenset(
+    {
+        "technology",
+        "information technology",
+        "healthcare",
+        "health care",
+        "financials",
+        "financial services",
+        "consumer discretionary",
+        "consumer cyclical",
+        "consumer staples",
+        "consumer defensive",
+        "communication services",
+        "industrials",
+        "energy",
+        "materials",
+        "basic materials",
+        "utilities",
+        "broad market etf",
+        "dividend equity etf",
+        "international equity etf",
+        "emerging markets etf",
+        "growth equity etf",
+        "value equity etf",
+        "other equity",
+    }
+)
+
 _TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,15}$")
+
+
+def _is_known_curated_equity_symbol(symbol: str) -> bool:
+    if not symbol:
+        return False
+    try:
+        from hushh_mcp.one_adk.portfolio_sectors import _CURATED_GICS_SECTORS
+    except Exception:  # noqa: BLE001
+        return False
+    stripped = symbol[:-3] if symbol.endswith((".NS", ".BO")) else symbol
+    for candidate in (
+        symbol,
+        symbol.replace(".", "-"),
+        symbol.replace("-", "."),
+        stripped,
+    ):
+        sector = _CURATED_GICS_SECTORS.get(candidate)
+        if sector and sector != "Fixed Income":
+            return True
+    return False
 
 
 def _finite_float(value: Any) -> float | None:
@@ -131,48 +206,39 @@ def _positive_float(value: Any) -> float | None:
     return parsed if parsed is not None and parsed > 0 else None
 
 
+_CRYPTO_TEXT_RE = re.compile(
+    r"\b(?:crypto|cryptocurrency|bitcoin|ethereum|digital\s+asset|stablecoin)\b"
+)
+_CASH_TEXT_RE = re.compile(r"\b(?:cash|money\s+market|sweep|liquidity|t-bill|t\s+bill)\b")
+_RECEIVABLES_TEXT_RE = re.compile(r"\b(?:receivables?|accrued|pending|dividend\s+payable)\b")
+_FIXED_INCOME_TEXT_RE = re.compile(
+    r"\b(?:fixed[\s_]+income|bonds?|treasury|treasuries|municipal|muni|debt|corporate\s+note|cd|certificate\s+of\s+deposit)\b"
+)
+_REAL_ASSETS_TEXT_RE = re.compile(
+    r"\b(?:real[\s_]+assets?|real\s+estate|reits?|commodit(?:y|ies)|precious\s+metals?|gold|silver|infrastructure|energy\s+trust)\b"
+)
+_EQUITIES_TEXT_RE = re.compile(
+    r"\b(?:equit(?:y|ies)|stocks?|common|adrs?|etfs?|index[\s_]+funds?|mutual[\s_]+funds?)\b"
+)
+
+
 def _normalize_bucket_label(raw: Any) -> str | None:
     text = str(raw or "").strip().lower()
     if not text:
         return None
-    if any(tok in text for tok in ("cash", "money market", "sweep", "liquidity", "t-bill")):
+    if text in KNOWN_EQUITY_SECTORS:
+        return "Equities"
+    if _CRYPTO_TEXT_RE.search(text):
+        return "Other"
+    if _CASH_TEXT_RE.search(text):
         return "Cash"
-    if any(tok in text for tok in ("receivable", "accrued", "pending", "dividend payable")):
+    if _RECEIVABLES_TEXT_RE.search(text):
         return "Receivables"
-    if any(
-        tok in text
-        for tok in (
-            "fixed income",
-            "fixed_income",
-            "bond",
-            "treasury",
-            "municipal",
-            "muni",
-            "debt",
-            "corporate note",
-            "cd ",
-            "certificate of deposit",
-        )
-    ):
+    if _FIXED_INCOME_TEXT_RE.search(text):
         return "Fixed Income"
-    if any(
-        tok in text
-        for tok in (
-            "real asset",
-            "real_asset",
-            "real estate",
-            "reit",
-            "commodity",
-            "commodities",
-            "precious metal",
-            "gold",
-            "silver",
-            "infrastructure",
-            "energy trust",
-        )
-    ):
+    if _REAL_ASSETS_TEXT_RE.search(text):
         return "Real Assets"
-    if any(tok in text for tok in ("equit", "stock", "common", "adr", "etf", "index fund")):
+    if _EQUITIES_TEXT_RE.search(text):
         return "Equities"
     if text == "other":
         return "Other"
@@ -194,30 +260,52 @@ def is_cash_equivalent_holding(row: Mapping[str, Any]) -> bool:
 
 
 def classify_holding_asset_bucket(row: Mapping[str, Any]) -> str:
-    """Classify a holding into one of the 6 canonical Finance Allocation buckets."""
+    """Classify a holding into one of the 6 canonical Finance Allocation buckets.
+
+    Requires positive equity evidence for ``Equities`` so crypto and unknown /
+    unclassified holdings map cleanly to ``Other`` instead of inflating equities.
+    """
     if bool(row.get("is_cash_equivalent")):
         return "Cash"
 
     sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
     if sym in CASH_EQUIVALENT_SYMBOLS:
         return "Cash"
+    if sym in CRYPTO_SYMBOLS:
+        return "Other"
     if sym in FIXED_INCOME_SYMBOLS:
         return "Fixed Income"
     if sym in REAL_ASSET_SYMBOLS:
         return "Real Assets"
 
+    name = str(row.get("name") or "").strip()
+    by_name = _normalize_bucket_label(name) if name else None
+    if by_name is not None and by_name != "Equities":
+        return by_name
+
+    # Check explicit non-equity classifications before generic ETF/equity labels.
+    explicit_labels: list[str] = []
     for field in ("asset_bucket", "asset_class", "asset_type", "category", "sector"):
         normalized = _normalize_bucket_label(row.get(field))
         if normalized is not None:
-            return normalized
+            if normalized != "Equities":
+                return normalized
+            explicit_labels.append(normalized)
 
-    name = str(row.get("name") or "").strip().lower()
-    if name:
-        by_name = _normalize_bucket_label(name)
-        if by_name is not None and by_name != "Equities":
-            return by_name
+    if explicit_labels or by_name == "Equities":
+        return "Equities"
 
-    return "Equities"
+    listing_status = str(row.get("security_listing_status") or "").strip().lower()
+    symbol_kind = str(row.get("symbol_kind") or "").strip().lower()
+    if (
+        bool(row.get("is_sec_common_equity_ticker"))
+        or listing_status == "sec_common_equity"
+        or symbol_kind in {"us_common_equity_ticker", "fund_or_etf_ticker"}
+        or _is_known_curated_equity_symbol(sym)
+    ):
+        return "Equities"
+
+    return "Other"
 
 
 def _extract_quote_price(live_quote: Mapping[str, Any] | None) -> float | None:
@@ -320,8 +408,8 @@ def apply_live_quote_to_holding(
     change_pct = _extract_quote_change_pct(live_quote)
     as_of = (
         str(
-            (live_quote or {}).get("as_of")
-            or (live_quote or {}).get("fetched_at")
+            (live_quote or {}).get("quoted_at")
+            or (live_quote or {}).get("as_of")
             or (live_quote or {}).get("observed_at")
             or ""
         ).strip()
@@ -577,7 +665,11 @@ def build_target_holding_live_position(
         "statement_market_value": round(stmt_mv, 2) if stmt_mv > 0 else None,
         "statement_unrealized_gain_loss": stmt_gl,
         "statement_unrealized_gain_loss_pct": stmt_gl_pct,
-        "as_of": (live_quote or {}).get("as_of") or (live_quote or {}).get("fetched_at"),
+        "as_of": (
+            (live_quote or {}).get("quoted_at")
+            or (live_quote or {}).get("as_of")
+            or (live_quote or {}).get("observed_at")
+        ),
     }
 
 

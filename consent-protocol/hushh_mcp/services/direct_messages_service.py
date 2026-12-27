@@ -41,11 +41,13 @@ from hushh_mcp.runtime_settings import get_core_security_settings
 from hushh_mcp.services.answer_request_presentation import answer_request_presentation
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.message_reactions import REACTION_EMOJIS
+from hushh_mcp.services.message_safety import MessageSafetyAction, report_message
 from hushh_mcp.services.pkm_answer_receiving_queries import PARTICIPANT_PRESENTATIONS
 
 logger = logging.getLogger(__name__)
 
 MAX_DIRECT_MESSAGE_LENGTH = 4_000
+FORWARDED_MESSAGE_PREFIX = "hushh-forwarded:v1\n"
 MAX_DIRECT_ATTACHMENT_BYTES = 5 * 1024 * 1024
 MAX_DIRECT_ATTACHMENT_BASE64_LENGTH = 6_990_508
 ATTACHMENT_CONTENT_PREFIX = "\x1eattachment-v1:"
@@ -426,6 +428,11 @@ def normalize_direct_attachment(value: dict[str, Any] | None) -> dict[str, Any] 
     }
 
 
+def message_body_too_long(content: str) -> bool:
+    """Only the body counts toward the limit, excluding one v1 forwarding marker."""
+    return len(content.removeprefix(FORWARDED_MESSAGE_PREFIX)) > MAX_DIRECT_MESSAGE_LENGTH
+
+
 def _stored_message_content(content: str, attachment: dict[str, Any] | None) -> str:
     if attachment is None:
         return (
@@ -668,14 +675,18 @@ class DirectMessagesService:
 
     @staticmethod
     def _normalize_content(value: object, *, allow_empty: bool = False) -> str:
-        content = str(value or "").strip()
-        if not content and not allow_empty:
+        raw = str(value or "")
+        body = raw.removeprefix(FORWARDED_MESSAGE_PREFIX).strip()
+        if not body and not allow_empty:
             raise DirectMessagesError(
                 "DIRECT_MESSAGE_EMPTY",
                 "Message content cannot be empty.",
                 status_code=422,
             )
-        if len(content) > MAX_DIRECT_MESSAGE_LENGTH:
+        content = (
+            FORWARDED_MESSAGE_PREFIX + body if raw.startswith(FORWARDED_MESSAGE_PREFIX) else body
+        )
+        if message_body_too_long(content):
             raise DirectMessagesError(
                 "DIRECT_MESSAGE_TOO_LONG",
                 f"Message content must be at most {MAX_DIRECT_MESSAGE_LENGTH} characters.",
@@ -1283,6 +1294,23 @@ class DirectMessagesService:
         )
         return bool(row)
 
+    def message_safety(self, user: str, conversation: str, payload: MessageSafetyAction) -> dict:
+        row = self._message_for_participant(user, conversation, str(payload.message_id))
+        if (
+            not row
+            or not row["sender_user_id"]
+            or row["sender_user_id"] == user
+            or row["deleted_for_everyone_at"] is not None
+        ):
+            raise DirectMessagesError(
+                "MESSAGE_UNAVAILABLE", "Message unavailable.", status_code=404
+            )
+        sender = row["sender_user_id"]
+        if payload.action == "block":
+            receipt = self.block_user(user, blocked_user_id=sender)
+            return {"blocked": receipt["blocked"]}
+        return report_message("direct", user, sender, conversation, payload)
+
     def block_user(
         self,
         blocker_user_id: str,
@@ -1345,6 +1373,10 @@ class DirectMessagesService:
                 "Messaging preferences could not be updated. Please try again.",
                 status_code=503,
             ) from exc
+        if not row:
+            raise DirectMessagesError(
+                "DIRECT_MESSAGE_BLOCK_FAILED", "Block could not be verified.", status_code=503
+            )
         return {
             "blocked": True,
             "peerPersonRef": person_ref,
@@ -1858,7 +1890,33 @@ class DirectMessagesService:
                     require_sender=True,
                     deleted_error_message="A deleted message cannot be edited.",
                 )
-                _, attachment = _opened_message_content(self._cipher.open(current))
+                previous_content, attachment = _opened_message_content(self._cipher.open(current))
+                # Older clients may omit the marker when the encoded text exceeds 4000.
+                was_forwarded = previous_content.startswith(FORWARDED_MESSAGE_PREFIX)
+                previous_body = previous_content.removeprefix(FORWARDED_MESSAGE_PREFIX)
+                edited_body = normalized_content.removeprefix(FORWARDED_MESSAGE_PREFIX)
+                read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + (
+                    "[wallet-access:",
+                    "[advisor-review:",
+                    "[finance-share:",
+                )
+                read_only_document = (
+                    attachment
+                    and attachment.get("kind") == "document"
+                    and not str(attachment.get("mimeType") or "").startswith("audio/")
+                )
+                if (
+                    read_only_document
+                    or previous_body.strip().lower().startswith(read_only_prefixes)
+                    or edited_body.lower().startswith(read_only_prefixes)
+                ):
+                    raise DirectMessagesError(
+                        "DIRECT_MESSAGE_EDIT_UNSUPPORTED",
+                        "Documents and shared request cards cannot be edited in Messages.",
+                        status_code=409,
+                    )
+                if was_forwarded:
+                    normalized_content = FORWARDED_MESSAGE_PREFIX + edited_body
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
                     conversation_id=conversation_key,
@@ -2373,8 +2431,8 @@ class DirectMessagesService:
               conversation.participant_b_user_id
             )
               AND latest.id IS NOT NULL
-              AND (:inbox_filter <> 'unread' OR COALESCE(unread.unread_count, 0) > 0)
-              AND (:inbox_filter <> 'favorites' OR COALESCE(preferences.favorite, FALSE))
+              AND (:inbox_filter <> 'unread' OR (COALESCE(unread.unread_count, 0) > 0 AND preferences.archived_at IS NULL))
+              AND (:inbox_filter <> 'favorites' OR (COALESCE(preferences.favorite, FALSE) AND preferences.archived_at IS NULL))
               AND (:inbox_filter <> 'archived' OR preferences.archived_at IS NOT NULL)
               AND (
                 CAST(:cursor_time AS TIMESTAMPTZ) IS NULL
@@ -2538,9 +2596,6 @@ class DirectMessagesService:
               message.deleted_for_everyone_at
             FROM messages message
             JOIN conversations conversation ON conversation.id = message.conversation_id
-            LEFT JOIN direct_message_conversation_preferences preferences
-              ON preferences.conversation_id = conversation.id
-             AND preferences.user_id = :viewer_user_id
             WHERE :viewer_user_id IN (
               conversation.participant_a_user_id,
               conversation.participant_b_user_id
@@ -2549,10 +2604,6 @@ class DirectMessagesService:
               AND (
                 (message.sender_user_id = :viewer_user_id AND message.deleted_for_sender_at IS NULL)
                 OR (message.sender_user_id <> :viewer_user_id AND message.deleted_for_recipient_at IS NULL)
-              )
-              AND (
-                preferences.cleared_before_at IS NULL
-                OR message.created_at > preferences.cleared_before_at
               )
             ORDER BY message.created_at DESC, message.id DESC
             LIMIT 2500
@@ -2567,7 +2618,10 @@ class DirectMessagesService:
             if not conv_id or conv_id in seen:
                 continue
             projected = self._message_projection(row, viewer)
-            content = str(projected.get("content") or "").strip()
+            raw_content = str(projected.get("content") or "")
+            if raw_content.startswith("hushh-forwarded:v1\n"):
+                raw_content = raw_content[len("hushh-forwarded:v1\n") :]
+            content = raw_content.strip()
             if not content:
                 continue
             lowered = content.lower()

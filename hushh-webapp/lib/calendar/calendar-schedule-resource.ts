@@ -43,10 +43,18 @@ function store<T>(prefix: string, key: string, value: T) {
   CacheService.getInstance().set(`${prefix}${key}`, value, TTL_MS);
 }
 
+function peekFresh<T>(prefix: string, key: string): T | null {
+  ensureSubscribed();
+  const snapshot = CacheService.getInstance().peek<T>(`${prefix}${key}`);
+  return snapshot?.isFresh ? snapshot.data : null;
+}
+
 /** Callers store only complete answers: a partial one would hide what is missing. */
 export const scheduleDaySnapshot = (key: string) => peek<CalendarBoardDay>(DAY_PREFIX, key);
+export const scheduleDayFreshSnapshot = (key: string) => peekFresh<CalendarBoardDay>(DAY_PREFIX, key);
 export const storeScheduleDay = (key: string, value: CalendarBoardDay) => store(DAY_PREFIX, key, value);
 export const scheduleRangeSnapshot = (key: string) => peek<CalendarBoardRange>(RANGE_PREFIX, key);
+export const scheduleRangeFreshSnapshot = (key: string) => peekFresh<CalendarBoardRange>(RANGE_PREFIX, key);
 export const storeScheduleRange = (key: string, value: CalendarBoardRange) => store(RANGE_PREFIX, key, value);
 
 /** After a confirmed change, a remembered day or range is out of date; the next visit reads fresh. Keys begin with the owner id. */

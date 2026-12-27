@@ -33,7 +33,7 @@ describe("quiet Memory capture receipt", () => {
     );
     expect(
       screen.getByRole("link", { name: "View Memory" }).getAttribute("href"),
-    ).toBe("/one/pkm/recent");
+    ).toBe("/one/pkm");
     expect(screen.getByRole("link").className).toContain("min-h-11");
   });
   it("offers recovery without navigating automatically or exposing fields", () => {

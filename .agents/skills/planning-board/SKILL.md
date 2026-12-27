@@ -62,8 +62,9 @@ Non-owned surfaces:
 9. Do not use bare issue numbers in summaries, status lists, overdue lists, or change logs when the title is available.
 10. When implementation is complete but acceptance remains, use the selected board's review state: `In review` on Project 73 or `Ready for QA` on Project 79. Keep unfinished implementation active; never invent a status option or infer deployment acceptance from source completion.
 11. Use `Done` only when the work is accepted and the issue state or acceptance evidence agrees with completion.
-12. Before and after broad cleanups, run `board_ops.py audit-state` and resolve drift deliberately.
-13. For duplicate board tasks, preserve scope and traceability in the canonical issue before removing the duplicate project item with `board_ops.py remove-task`. Use the description when comments are disallowed; do not mark duplicates as `Done`.
+12. Main EPICs and their board updates use the same `For humans` and `For coding agents` split. Every PR in the workstream links to the EPIC with `Refs: #<epic>`; update the board when a PR lands or scope moves.
+13. Before and after broad cleanups, run `board_ops.py audit-state` and resolve drift deliberately.
+14. For duplicate board tasks, preserve scope and traceability in the canonical issue before removing the duplicate project item with `board_ops.py remove-task`. Use the description when comments are disallowed; do not mark duplicates as `Done`.
 
 ## Handoff Rules
 

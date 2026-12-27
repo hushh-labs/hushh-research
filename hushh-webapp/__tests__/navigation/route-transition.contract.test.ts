@@ -7,7 +7,11 @@ import {
   isPeerTabPathname,
   resolveRouteTransitionDirection,
   resolveRouteTransitionPlan,
+  ROUTE_ENTER_MOTION,
 } from "@hushh/morphy/ui/hooks/use-route-transition";
+import { SIBLING_ROUTE_ORDER } from "@/lib/navigation/sibling-route-order";
+import { ROUTES } from "@/lib/navigation/routes";
+import { ONE_CAPABILITIES } from "@/lib/onboarding/one-capabilities";
 
 describe("shared route transition contract", () => {
   it("uses one provider-mounted synchronous History observer for every pathname change", () => {
@@ -95,6 +99,41 @@ describe("shared route transition contract", () => {
     // Back triggers emit source: "back" and register-phone never uses raw router.back()
     expect(topAppBar).toContain('source: "back"');
     expect(registerPhone).not.toContain("router.back()");
+  });
+
+  it("waits for the animation and duration the stylesheet really plays", () => {
+    const styles = readFileSync(join(process.cwd(), "app/globals.css"), "utf8").replace(/\s+/g, " ");
+    for (const [direction, { animation, duration }] of Object.entries(ROUTE_ENTER_MOTION)) {
+      expect(styles, direction).toContain(`animation: ${animation} var(${duration})`);
+    }
+  });
+
+  it("moves sideways between same-depth pages instead of drilling in", () => {
+    expect(resolveRouteTransitionPlan("/one/gmail", "/one/calendar", "tap")).toEqual({
+      routeClass: "tab-swap",
+      direction: "tab-forward",
+    });
+    expect(resolveRouteTransitionPlan("/one/calendar", "/one/gmail", "tap")).toEqual({
+      routeClass: "tab-swap",
+      direction: "tab-back",
+    });
+    // Two pages of one app, or a page no app owns, only change in place.
+    expect(resolveRouteTransitionPlan("/one/goals/a", "/one/goals/b", "tap")).toEqual({
+      routeClass: "contextual-glide",
+      direction: "crossfade",
+    });
+    expect(resolveRouteTransitionPlan("/one/gmail", "/one/unknown", "tap")).toEqual({
+      routeClass: "contextual-glide",
+      direction: "crossfade",
+    });
+  });
+
+  it("orders apps the way the app switcher lists them", () => {
+    const switcher = ONE_CAPABILITIES.filter(({ id }) => id !== "ria").map(
+      ({ href }) => href.split(/[?#]/, 1)[0],
+    );
+    expect(SIBLING_ROUTE_ORDER.slice(0, -1)).toEqual(switcher);
+    expect(SIBLING_ROUTE_ORDER.at(-1)).toBe(ROUTES.ONE_PUPPY);
   });
 
   it("classifies peer tabs (including Connect), drill-down pushes, modal routes, and inverse pops accurately", () => {

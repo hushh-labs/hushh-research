@@ -182,7 +182,7 @@ function NativeFeedBody({ model, presentation, runWeb, activationRevision, view,
     setArmed(null);
     setPendingAction(`decision:${item.id}:${value.key}`);
     try {
-      if (value.presentation === "web") await runWeb(value.run);
+      if (value.presentation === "web") await runWeb(async () => { await value.run(); });
       else await value.run();
     } finally { if (mounted.current) setPendingAction(null); }
   }, { enabled: !busy && !value.disabled, pending: pendingAction === `decision:${item.id}:${value.key}`, destructive: value.tone === "danger" });

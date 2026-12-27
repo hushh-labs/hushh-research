@@ -41,10 +41,12 @@ from __future__ import annotations
 
 # ruff: noqa: S106 -- `consent_token="t"` is a test fixture for an argument that is
 # genuinely named consent_token; no real credential appears in this file.
+import asyncio
 import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -62,6 +64,7 @@ from api.routes.one.pod_memory import (  # noqa: E402
     run_memory_status,
 )
 from hushh_mcp.constants import ConsentScope  # noqa: E402
+from hushh_mcp.services import pod_memory_service  # noqa: E402
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog  # noqa: E402
 from hushh_mcp.services.pod_memory_service import (  # noqa: E402
     MEMORY_PROVIDER_CONSENT_SCOPE,
@@ -70,6 +73,7 @@ from hushh_mcp.services.pod_memory_service import (  # noqa: E402
 
 OWNER = "HA1ROUTES0000001"
 KEY = b"\x51" * 32
+ACCOUNT_PIN = "canary-account-ref-4269-opaque"
 SCOPE = "cap.memory.provider.process"
 
 
@@ -143,22 +147,31 @@ async def test_a_pod_without_memory_says_so(enabled, monkeypatch):
 # -- revoke --------------------------------------------------------------------------------
 
 
-async def test_revoke_tombstones_named_facts_and_answers_with_counts(enabled, tmp_path):
+async def test_revoke_tombstones_named_facts_and_answers_with_counts(
+    enabled, tmp_path, monkeypatch
+):
+    receipt = MagicMock()
+    monkeypatch.setattr(pod_memory_service, "start_receipt", receipt)
     service = _service(tmp_path)
     keep = await service.remember("prefers aisle seats")
-    drop = await service.remember("the meridian account ends in 4269")
+    drop = await service.remember(f"the meridian account ends in {ACCOUNT_PIN}")
     result = await run_memory_revoke(
         payload=PodMemoryRevokeRequest(memory_ids=[drop]),
         consent_token="t",
         memory_service=service,
     )
     assert result["revoked"] == 1 and result["tombstones"] == 1
-    assert "4269" not in str(result) and "meridian" not in str(result)
+    assert ACCOUNT_PIN not in str(result) and "meridian" not in str(result)
+    # One request, one receipt, and it does not say which memory.
+    receipt.assert_called_once()
+    assert set(receipt.call_args.args[0]) == {"id", "event", "atMs"}
     ids = {f["memory_id"] for f in await service.fact_index()}
     assert ids == {keep}
     # Durable: a rebuilt service still refuses to serve the revoked fact.
     reborn = _service(tmp_path)
-    hits = await reborn.search_memory(app_name="one", user_id=OWNER, query="meridian 4269")
+    hits = await reborn.search_memory(
+        app_name="one", user_id=OWNER, query=f"meridian {ACCOUNT_PIN}"
+    )
     assert list(hits.memories) == []
 
 
@@ -463,7 +476,7 @@ async def test_the_tick_job_rebuilds_once_a_tombstone_is_newer_than_the_last_reb
 
     job = pod_maintenance.memory_bank_rebuild_job
     service = _service(tmp_path, bank=SimpleNamespace(), provider_consent=True)
-    held = await service.remember("the meridian account ends in 4269")
+    held = await service.remember(f"the meridian account ends in {ACCOUNT_PIN}")
     await service.revoke([held], reason_code="owner_request")
     assert (await service.memory_status())["provider"]["stale"] is True
 
@@ -489,7 +502,7 @@ async def test_the_tick_job_rebuilds_once_a_tombstone_is_newer_than_the_last_reb
     # And durable: a rebuilt service honours the marker.
     assert (await _service(tmp_path).memory_status())["provider"]["stale"] is False
     assert calls == ["deferred", "rebuilt"]
-    assert "4269" not in str(report)
+    assert ACCOUNT_PIN not in str(report)
 
 
 async def test_the_tick_job_reports_a_failure_as_a_word_and_keeps_suppression(tmp_path):
@@ -745,7 +758,7 @@ async def test_revoke_and_status_open_for_an_owner_local_session_with_no_hub(
     _token, claims = await local_authority["admit"]("tdv_web_1", "web")
     service = _service(tmp_path)
     keep = await service.remember("prefers aisle seats")
-    drop = await service.remember("the meridian account ends in 4269")
+    drop = await service.remember(f"the meridian account ends in {ACCOUNT_PIN}")
 
     status = await run_memory_status(memory_service=service, **_local(authority, claims))
     assert status["schema"] == 2 and status["facts"] == 2
@@ -781,9 +794,7 @@ async def test_revoke_and_status_open_for_an_owner_local_session_with_no_hub(
     }
     assert set(result) == {"revoked", "tombstones", "provider"}
     assert set(result["provider"]) == set(status["provider"])
-    # Only the validated opaque ID path may coincidentally contain these digits.
-    public_status = {**status, "factIds": []}
-    assert all(secret not in str((result, public_status)) for secret in ("4269", "meridian"))
+    assert all(secret not in str((result, status)) for secret in (ACCOUNT_PIN, "meridian"))
 
 
 async def test_an_owner_local_session_withdraws_provider_consent_with_no_hub(
@@ -1897,3 +1908,41 @@ def test_the_memory_doors_are_on_the_app_surface_and_the_wall_no_longer_covers_t
     assert len(declared) == 3, declared
     for path, headers in declared.items():
         assert headers == {"x-consent-token", "authorization"}, path
+
+
+async def test_revoking_a_device_ends_the_review_its_close_started(
+    local_authority, no_hub, tmp_path
+):
+    authority = local_authority["authority"]
+    _, claims = await local_authority["admit"]("tdv_web_1", "web")
+    service = _service(tmp_path)
+    held = await service.remember("a fact")
+    entered, go_on = asyncio.Event(), asyncio.Event()
+
+    async def review(*, memory_service, **_kwargs):
+        entered.set()
+        await go_on.wait()
+        await memory_service.revoke([held])
+        return SimpleNamespace(
+            outcome="ok", records=1, written=0, pkm_proposals=[], as_dict=dict, directives=list
+        )
+
+    closing = asyncio.create_task(
+        pod_memory.run_conversation_close(
+            conversation_id="c1",
+            payload=pod_memory.PodConversationCloseRequest(runtime_credential="k"),
+            memory_service=service,
+            review_fn=review,
+            model_builder=lambda **_kwargs: object(),
+            **_local(authority, claims),
+        )
+    )
+    await asyncio.wait_for(entered.wait(), 5)
+    await authority.revoke_subject("tdv_web_1")
+    await asyncio.sleep(0)
+    go_on.set()
+    with pytest.raises(HTTPException) as refused:
+        await asyncio.wait_for(closing, 5)
+    assert refused.value.status_code == 403
+    status = await service.memory_status()
+    assert (status["facts"], status["tombstones"]) == (1, 0)

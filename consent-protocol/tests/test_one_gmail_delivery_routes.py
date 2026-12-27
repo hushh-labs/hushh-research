@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
@@ -887,6 +887,7 @@ def test_reveal_ephemeral_and_schedule_routes_enforce_owner_and_single_consume()
                 "to": "ext@example.com",
                 "send_at": future_ist_iso,
                 "timezone": "Asia/Kolkata",
+                "action_id": "7d0c6f0e-2f0b-4c59-9d0a-3f1f0a1b2c3d",
             },
         )
         listed = client.get("/api/one/email/scheduled")
@@ -894,9 +895,18 @@ def test_reveal_ephemeral_and_schedule_routes_enforce_owner_and_single_consume()
 
     assert sched.status_code == 200
     assert sched.json()["action_id"] == "sched-1"
+    asked = service.schedule_send.await_args.kwargs
+    assert asked["action_id"] == "7d0c6f0e-2f0b-4c59-9d0a-3f1f0a1b2c3d"
     assert listed.status_code == 200
     assert len(listed.json()["items"]) == 1
     opportunistic_drain.assert_awaited_once()
     assert opportunistic_drain.await_args.kwargs["owner_user_id"] == "firebase-user"
     assert cancelled.status_code == 200
     assert cancelled.json()["cancelled"] is True
+
+
+def test_send_status_answers_for_an_email_that_is_still_scheduled() -> None:
+    body = module._send_action_status_payload(
+        action_id="plan-1", row={"state": "scheduled"}, response=Response()
+    )
+    assert (body["state"], body["outcome_unknown"]) == ("scheduled", False)

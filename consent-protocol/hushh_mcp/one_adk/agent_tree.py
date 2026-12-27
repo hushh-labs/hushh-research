@@ -24,6 +24,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
@@ -141,6 +142,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     timed_one_before_agent,
     timed_one_before_model,
 )
+from hushh_mcp.one_adk.card_answer import answer_waiting_card
 from hushh_mcp.one_adk.connector_continuation import record_hidden_continuation_turn
 from hushh_mcp.one_adk.consent_continuation import (
     block_tools_during_consent_answer,
@@ -150,6 +152,13 @@ from hushh_mcp.one_adk.consent_redaction import (
     consent_answer_fast_path,
     redact_ended_consent_context,
     track_consent_access,
+)
+from hushh_mcp.one_adk.day_brief import read_my_day
+from hushh_mcp.one_adk.drive_offer import (
+    note_direct_mail_read,
+    note_mail_links,
+    resume_after_connect,
+    resume_before_model,
 )
 from hushh_mcp.one_adk.drive_write_tools import (
     comment_on_drive_file,
@@ -167,12 +176,14 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_CHAT_INSPECTION,
     STATE_CHAT_TARGETS,
     STATE_EXECUTION_SURFACE,
+    STATE_MAIL_ANSWER_FINAL,
     after_external_read_tool,
     before_external_read_tool,
 )
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
 )
+from hushh_mcp.one_adk.file_offer import offer_file_download
 from hushh_mcp.one_adk.finance_chat_cards import (
     STATE_PORTFOLIO_SWITCH_ENABLED as STATE_PORTFOLIO_SWITCH_ENABLED,
 )
@@ -1626,6 +1637,12 @@ async def _specialist_turn(
     if getattr(result, "mail_brief", None):
         # Rendered as cards on the owner's screen; durable history redacts it.
         payload["mail_brief"] = result.mail_brief
+    if getattr(result, "mail_cards", None):
+        payload["mail_cards"] = result.mail_cards
+    if getattr(result, "reading_is_all", False):
+        payload["reading_is_all"] = True
+    if getattr(result, "drive_links", None):
+        payload["drive_links"] = result.drive_links
     if not result.is_complete:
         # Proactive next step: an incomplete turn means the specialist is
         # waiting on the user; tell One to relay exactly that.
@@ -1810,16 +1827,17 @@ async def open_gmail_email_draft(
     to_self: bool = False,
     primary_action: str = "send",
     scheduled_send_at: str = "",
+    another_email: bool | None = None,
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
-    Always write a complete, ready-to-review subject and body directly in every
-    call rather than leaving them blank for a second pass. When revising an open
-    draft shown in PENDING MAIL DRAFT, always re-call open_gmail_email_draft
-    with the complete revised fields (carrying unchanged to, cc, bcc, subject,
-    body, and drive_file_id forward); never claim in chat that a draft was
-    updated without calling this tool. To remove Cc, Bcc or the attached file,
-    pass cc, bcc or drive_file_id as an empty string; one left out stays.
+    Write a complete, ready-to-review subject and body in every call, never blank for a
+    second pass. To revise the open draft in PENDING MAIL DRAFT, always call this again with
+    the complete fields (unchanged to, cc, bcc, subject, body and drive_file_id carried
+    forward); never claim in chat that a draft was updated without calling this tool. An
+    empty string removes Cc, Bcc or the attached file; one left out stays.
+    Each email has its own card. Pass another_email=True for one more beside an open draft,
+    or False when it takes the open one's place, such as for someone else instead.
     Before drafting, even with an address, verify any requested attachment by
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
@@ -1828,18 +1846,15 @@ async def open_gmail_email_draft(
     saved facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
-    EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
-    active connections, never guesses an address, and reports an ambiguous or
-    unknown name instead of opening the draft. When that question offers
-    choices, put the numbers (or refs) of the ones the owner picks in
-    recipient_choices, comma-separated. Set to_self=True when the owner asks to email
-    themselves (resolves their connected Gmail address server-side). Pass
-    primary_action="save_draft" when they ask to save as a Gmail draft without
-    sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
-    "2026-11-28T09:00:00") when they ask to schedule the send for later.
-    The result says whether Gmail can send. This client-only draft never
-    contacts Gmail or sends; its recipients, subject and body never enter
-    persisted state, and only the owner's explicit tap sends, saves, or schedules.
+    EMAIL ADDRESSING says this app needs addresses: the app matches active connections,
+    never guesses an address, and reports an ambiguous or unknown name instead of
+    opening the draft. If it offers choices, put the numbers (or refs) the owner picks in
+    recipient_choices, comma-separated. to_self=True addresses the owner's own connected
+    Gmail. Pass primary_action="save_draft" to save a Gmail draft without sending, or
+    scheduled_send_at (owner-local ISO-8601, e.g. "2026-11-28T09:00:00") to schedule it.
+    The result says whether Gmail can send. This never contacts Gmail or sends; the
+    recipients, subject and body never enter persisted state, and only the owner's
+    explicit tap sends, saves, or schedules.
     """
 
     removable = {"cc": cc, "bcc": bcc, "drive_file_id": drive_file_id}
@@ -1877,7 +1892,7 @@ async def open_gmail_email_draft(
         resolve_send_at,
     )
 
-    resolved_to = str(to or "").strip()
+    resolved_to, own_address = str(to or "").strip(), ""
     if to_self and not resolved_to:
         owner_addr = resolve_owner_gmail_address(user_id)
         if not owner_addr:
@@ -1885,7 +1900,7 @@ async def open_gmail_email_draft(
                 "status": "connect_required",
                 "message": "Connect your Gmail account before emailing yourself.",
             }
-        resolved_to = owner_addr
+        resolved_to = own_address = owner_addr
 
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
@@ -1910,7 +1925,7 @@ async def open_gmail_email_draft(
     refusal = draft_field_refusal(fields, drive_file_id)
     if refusal is not None:
         return refusal
-    envelope = await resolve_draft(user_id, fields, tool_context)
+    envelope = await resolve_draft(user_id, fields, tool_context, own_address=own_address)
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
@@ -1942,6 +1957,8 @@ async def open_gmail_email_draft(
         "subject": str(subject or "").strip()[:512],
         "body": str(body or "").strip()[:12_000],
         **({"drive_file_id": file_id} if file_id else {}),
+        # Which card it goes on. The app decides from the words when One did not say.
+        **({} if another_email is None else {"another_email": another_email is True}),
     }
     if action_mode != "send":
         result["primary_action"] = action_mode
@@ -1984,6 +2001,8 @@ async def open_gmail_email_draft(
         sealed_pid = str(result.get("proposal_id") or "").strip()
         if sealed_pid:
             result["draft"]["proposalId"] = sealed_pid
+        # With more than one email open, only a tap says which one to send.
+        if sealed_pid and not another_email:
             if action_mode == "save_draft":
                 result["message"] = (
                     "An editable draft is open. The person can tap Save draft or Send on "
@@ -1998,7 +2017,9 @@ async def open_gmail_email_draft(
     cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
     if cleared:
         result["cleared"] = cleared
-    kept = fields_left_on_card(tool_context.state.get, result["draft"], cleared)
+    kept = fields_left_on_card(
+        tool_context.state.get, {**result["draft"], "another_email": another_email}, cleared
+    )
     if kept:
         result["message"] += (
             f" Still on the open draft: {', '.join(kept)}. Never say these were removed. "
@@ -2110,6 +2131,20 @@ def _partial_email_answer(
     }
 
 
+def _same_words(request: str, said: Any) -> bool:
+    asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text)
+    words = re.findall(r"\w+", request.casefold())
+    return bool(words) and words == re.findall(r"\w+", asked.casefold())
+
+
+# The specialist reads mail text and never counts these. One must not read their absence as none.
+_MAIL_READ_NOT_COUNTED = (
+    "This read did not count attachments, receipts or invoices. If the owner asked for one and "
+    "the text does not give it, check it with its own tool or say it was not checked. Never say "
+    "zero or none."
+)
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -2118,6 +2153,9 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     security notices and meetings. Search receipts, invoices and bills live with
     their requested dates; read supported attachments when needed. Sending and
     destructive changes require existing review authority. Never syncs receipts.
+    Put at most four questions in one request.
+    Not for how many are unread: this reads a few emails and cannot count. Call load_tools
+    with gmail_insights first, then gmail_mailbox_insights(mode="counts").
     """
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
@@ -2153,6 +2191,26 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
+    files = result.pop("drive_links", None) or []
+    # Only the person's own full request counts: if One passed on a part of it, One still has
+    # the rest to do.
+    mail_only = bool(result.pop("reading_is_all", False)) and _same_words(
+        request, getattr(invocation, "user_content", None)
+    )
+    # A linked file leaves One something to say, so the specialist's words are not the last.
+    more_to_say = handoff is None and note_mail_links(
+        tool_context, result, files, mail_only=mail_only
+    )
+    if (
+        mail_only
+        and not more_to_say
+        and handoff is None
+        and invocation is not None
+        and result.get("is_complete")
+        and _sole_search(invocation, "ask_email_agent")
+    ):
+        # A private pod has no managed handoff below.
+        tool_context.state[STATE_MAIL_ANSWER_FINAL] = invocation.invocation_id
     if (
         handoff is not None
         and handoff.email_preview
@@ -2178,6 +2236,8 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         and _sole_search(invocation, "ask_email_agent")
     ):
         tool_context.actions.skip_summarization = True
+    if result.get("status") == "ok":
+        result["not_counted"] = _MAIL_READ_NOT_COUNTED
     return result
 
 
@@ -2267,9 +2327,9 @@ async def ask_consent_agent(
     tool_context: ToolContext,
     target: Literal["consent", "connections"] = "consent",
 ) -> dict[str, Any]:
-    """For changes to trusted people or relationships, call first with target="connections".
-
-    Pass the owner's original words before listing people or looking up app actions.
+    """Pending connections in typed chat go directly to run_app_action with person:
+    connect.cancel_request (outgoing), connect.accept_request or connect.reject_request.
+    For other relationship changes call first with target="connections" and original words.
     For an explicit disconnect use the dedicated removal action with owner confirmation.
     A relationship label change is unsupported. Never replace it with a disconnect.
     If the intended change is unclear ask for clarification. A handoff or suggestion
@@ -2289,6 +2349,17 @@ async def ask_consent_agent(
         }
     journey = journey_for_specialist_request(agent_id, request)
     if journey is not None:
+        from hushh_mcp.one_adk.approval_policy import CHAT_REQUEST_ACTIONS
+
+        if (
+            journey["action_id"] in CHAT_REQUEST_ACTIONS
+            and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        ):
+            return {
+                "status": "in_chat",
+                "action_id": journey["action_id"],
+                "message": "If this matches, call run_app_action now with the person's name in person.",
+            }
         # The word "connection" alone can win the removal journey. A ranked match
         # cannot establish intent to disconnect. Do not try the runner-up or Nav.
         if journey["action_id"] == "connect.remove_connection":
@@ -2660,7 +2731,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
     if single_memory:
-        # The whole memory.md arrives with the message; there is nothing to recall.
+        # The one memory.md has its own page lookup, below.
         memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
@@ -2732,6 +2803,8 @@ def _one_roster_tools(
         get_ticker_news,
         get_cached_stock_verdict,
         AgentTool(agent=_build_finance_agent(model=specialist_model)),
+        # Declared only while a calendar or a mailbox is connected (tool_scoping.py).
+        read_my_day,
         ask_email_agent,
         ask_documents_agent,
         ask_location_agent,
@@ -2770,6 +2843,7 @@ def _one_roster_tools(
         get_current_time,
         get_my_location,
         suggest_follow_ups,
+        offer_file_download,
         react_to_message,
     ]
     if pod_mode():
@@ -2866,6 +2940,10 @@ def _one_roster_tools(
                 review_pod_schedule_control,
             )
         )
+    if single_memory:
+        from hushh_mcp.one_adk.memory_page_tools import memory_page_tools
+
+        tools.extend(memory_page_tools())
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools
@@ -3045,6 +3123,8 @@ def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any
     from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
 
     record_chat_task_facts(tool, tool_context, tool_response)
+    if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
+        note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
 
 
@@ -3077,7 +3157,7 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
     follow_ups = getattr(tool, "func", None) is suggest_follow_ups
-    reaction = getattr(tool, "func", None) is react_to_message
+    reaction = getattr(tool, "func", None) in (react_to_message, offer_file_download)
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):
@@ -3173,6 +3253,7 @@ def build_one_text_agent(
     from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
+    from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
@@ -3221,11 +3302,14 @@ def build_one_text_agent(
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
+            # The owner's own words may answer the card on screen. Returns at once with no card.
+            answer_waiting_card,
             # Before the instruction is built: the prompt and the toolsets must
             # agree on which apps are connected (workspace_toolsets.py).
             settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
+            resume_after_connect,
             # A typed "cancel it" ends the prepared card before One answers.
             withdraw_rejected_review,
         ],
@@ -3251,10 +3335,13 @@ def build_one_text_agent(
             close_unfinished_turns_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
+            resume_before_model,
             club_queued_input,
             chat_memory_before_model,
         ],
         after_model_callback=[
+            # First, so every later step sees the answer without its closing line.
+            closing_line_after_model,
             finance_after_model,
             timed_one_after_model,
             receipt_after_model,

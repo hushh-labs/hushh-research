@@ -17,7 +17,7 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   GoogleCalendarService: { reviewWorkspaceAttendance: mocks.review, confirmWorkspaceAttendance: mocks.confirmWorkspace, confirmRsvp: mocks.confirmRsvp, releaseHold: mocks.releaseHold, holds: mocks.holds },
 }));
 
-import { draftEmail, mailCannotSend, offerReason, outcomeNotice, sendEmailReply, withdrawOffer, type EmailPlan, type ReplyContext } from "@/lib/calendar/calendar-invitation-replies";
+import { draftEmail, mailCannotSend, offerReason, outcomeNotice, ownerFirstName, sendEmailReply, signedBody, withdrawOffer, type EmailPlan, type ReplyContext } from "@/lib/calendar/calendar-invitation-replies";
 import { readInvitationHolds } from "@/lib/calendar/calendar-invitation-reads";
 import { EmailDeliveryError } from "@/lib/services/email-delivery-service";
 import { GoogleCalendarError, type CalendarInvitation } from "@/lib/services/google-calendar-service";
@@ -41,6 +41,28 @@ beforeEach(() => {
   mocks.prepare.mockImplementation(async () => { mocks.order.push("prepare"); return { actionId: "gmod_" + "a".repeat(20), expiresAt: null }; });
   mocks.send.mockImplementation(async () => { mocks.order.push("send"); return { messageId: "m" }; });
   mocks.pod.mockImplementation(async (path: string) => { mocks.order.push(path); return json(declined); });
+});
+
+describe("the owner's signature", () => {
+  it("closes a drafted email once, under the first name, after the proposed time", () => {
+    expect(ownerFirstName("SHARUKHAN Khan")).toBe("Sharukhan");
+    expect(signedBody("Hi Maya,\n\nI can't make it.\n\nThanks,\nSam", "Sam Rao")).toBe("Hi Maya,\n\nI can't make it.\n\nBest regards,\nSam");
+    const offered = signedBody("Hi Maya,\n\nCan we move it?\n\nBest regards,\nSam\n\nProposed time: Tue 15 Oct 2030, 11:00 – 11:30 (UTC), 30 minutes.", "Sam");
+    expect(offered).toBe("Hi Maya,\n\nCan we move it?\n\nProposed time: Tue 15 Oct 2030, 11:00 – 11:30 (UTC), 30 minutes.\n\nBest regards,\nSam");
+    expect(signedBody(offered, "Sam")).toBe(offered);
+    // A sentence that only starts with thanks is part of the message, and no name means no signature.
+    expect(signedBody("Thanks for understanding.", "")).toBe("Thanks for understanding.");
+    expect(signedBody("Thanks for understanding.", "Sam")).toBe("Thanks for understanding.\n\nBest regards,\nSam");
+  });
+
+  it("is added to a private agent's draft, and asked of the hub for a shared one", async () => {
+    mocks.privateRead.mockResolvedValue({ recipient: "maya@example.test", subject: "Another time", body: "Hi Maya,\n\nI can't make it.", reason: "Busy." });
+    const mine = await draftEmail({ ...ctx(), ownerName: "Sam Rao" }, { reason: "Busy." });
+    expect(mine.draft.body).toBe("Hi Maya,\n\nI can't make it.\n\nBest regards,\nSam");
+    mocks.review.mockResolvedValue({ review_id: "r1", review_token: "t1", recipient: "maya@example.test", subject: "s", message: "Hi", conflicts: [], unchecked_calendars: [] });
+    await draftEmail({ ...ctx("shared"), ownerName: "Sam Rao" }, { reason: "Busy." });
+    expect(mocks.review.mock.calls[0]![0]).toMatchObject({ signature: "Sam" });
+  });
 });
 
 describe("a private agent's email draft", () => {
@@ -175,11 +197,29 @@ describe("a shared owner's email", () => {
     expect(mocks.confirmWorkspace).toHaveBeenLastCalledWith(expect.objectContaining({ reviewId: "r2" }));
   });
 
+  const proposed = "Proposed time: 15 Oct 2030, 11:00 – 15 Oct 2030, 11:30 (UTC), 30 minutes.";
+  const signed = `Hi\n\n${proposed}\n\nBest regards,\nSam`;
+  const approvedOffer = () => plan({ review: review() as never, opening, draft: { recipient: "maya@example.test", subject: "Another time", body: signed, senderLabel: null } });
+  /** As the hub writes it: the note it is given, the proposed time, then a closing only when a name came with it. */
+  const hubWrites = () => mocks.review.mockImplementation(async (ask: { message: string; signature?: string }) => review({
+    review_id: "r3", review_token: "t3", message: `${ask.message}\n\n${proposed}${ask.signature ? `\n\nBest regards,\n${ask.signature}` : ""}`,
+  }));
+
   it("re-reviews an edited offer without the proposed-time paragraph the hub adds itself, and holds the time", async () => {
-    const offered = plan({ review: review() as never, opening, draft: { recipient: "maya@example.test", subject: "Another time", body: "Hi\n\nProposed time: 15 Oct 2030, 11:00 – 15 Oct 2030, 11:30 (UTC), 30 minutes.", senderLabel: null } });
-    mocks.review.mockResolvedValue(review({ review_id: "r3", review_token: "t3" }));
-    await sendEmailReply(ctx("shared"), offered, "Edited note\n\nProposed time: 15 Oct 2030, 11:00 – 15 Oct 2030, 11:30 (UTC), 30 minutes.");
-    expect(mocks.review.mock.calls[0]![0]).toMatchObject({ message: "Edited note", offerTimes: true, exactTime: true, hold: true, date: "2030-10-15", startTime: "11:00", endTime: "11:30" });
+    hubWrites();
+    await sendEmailReply(ctx("shared"), approvedOffer(), `Edited note\n\n${proposed}\n\nBest regards,\nSam R`);
+    expect(mocks.review.mock.calls[0]![0]).toMatchObject({ message: "Edited note", signature: "Sam R", offerTimes: true, exactTime: true, hold: true, date: "2030-10-15", startTime: "11:00", endTime: "11:30" });
+    expect(mocks.confirmWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a different closing", `Hi\n\n${proposed}\n\nMany thanks,\nSam`],
+    ["a line under the name", `${signed}\nSee you then.`],
+    ["a rewritten proposed time", signed.replace("30 minutes.", "30 minutes, ideally.")],
+  ])("sends nothing when the edit is %s, which the hub cannot carry", async (_what, body) => {
+    hubWrites();
+    await expect(sendEmailReply(ctx("shared"), approvedOffer(), body)).rejects.toMatchObject({ reasonCode: "calendar_message_changed" });
+    expect(mocks.confirmWorkspace).not.toHaveBeenCalled();
   });
 
   it("drafts an offer as a held, composed review, and refuses a time that is no longer free", async () => {

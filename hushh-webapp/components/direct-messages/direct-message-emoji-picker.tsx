@@ -233,7 +233,7 @@ export function DirectMessageEmojiPicker({
       {anchorToComposer ? <PopoverAnchor aria-hidden className={styles.composerAnchor} /> : null}
       <PopoverContent
         ref={content}
-        data-one-type-scale={messagesLane ? "16-14-12" : undefined}
+        data-one-type-scale="16-14-12"
         data-messages-type-scale={messagesLane || undefined}
         side="top"
         align="end"

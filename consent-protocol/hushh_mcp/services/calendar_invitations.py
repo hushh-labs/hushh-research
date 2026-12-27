@@ -79,19 +79,30 @@ def occurrence_key(event):
     return uid, original.get("date")
 
 
+def daily_block(event):
+    return bool(event.get("_daily_block"))
+
+
 def conflicts_for(event, events, email, zone):
     start, end = event_bounds(event, zone)
+    if daily_block(event):
+        return []
     conflicts, seen = [], set()
     for other in events:
         identity = occurrence_key(other)
         if (
-            identity == occurrence_key(event)
+            daily_block(other)
+            or other.get("status") == "cancelled"
+            or other.get("decline_view")
+            or identity == occurrence_key(event)
             or identity in seen
             or other.get("transparency") == "transparent"
         ):
             continue
-        if other.get("calendar_id") == event.get("calendar_id") and other.get("id") == event.get(
-            "id"
+        if (
+            not other.get("account_id")
+            and other.get("calendar_id") == event.get("calendar_id")
+            and other.get("id") == event.get("id")
         ):
             continue
         attendee = own_attendee(other, email)
@@ -101,7 +112,18 @@ def conflicts_for(event, events, email, zone):
         if start < right and end > left:
             seen.add(identity)
             conflicts.append(
-                {key: other.get(key) for key in ("calendar_id", "id", "title", "start", "end")}
+                {
+                    key: other.get(key)
+                    for key in (
+                        "calendar_id",
+                        "id",
+                        "title",
+                        "start",
+                        "end",
+                        "recurring_event_id",
+                        "account_id",
+                    )
+                }
             )
     return conflicts
 
@@ -220,6 +242,10 @@ async def invitation_snapshot(
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     events = [event for group in groups for event in group]
+    # Match provider recurrence metadata, never infer recurrence from a title.
+    from hushh_mcp.services.calendar_invitation_review import mark_daily_blocks
+
+    await mark_daily_blocks(schedule, events, user_id, binding, email)
     invitations = {}
     # Prefer the owner's primary copy while preserving the chosen source ID.
     for event in sorted(
@@ -242,9 +268,10 @@ async def invitation_snapshot(
                 for a in event.get("attendees", [])
             ],
         }
-        item["conflicts"] = conflicts_for(item, events, email, time_zone)
+        item["conflicts"] = []
         invitations.setdefault(occurrence_key(item), item)
     ordered = sorted(invitations.values(), key=lambda e: event_bounds(e, time_zone)[0])
+    add_conflicts(ordered, events, email, time_zone)
     await schedule.calendar._check_read_binding(user_id, binding)
     return {
         "events": ordered,
@@ -259,3 +286,25 @@ async def invitation_snapshot(
         # Internal only: every readable event in the window, for cross-account checks.
         **({"window_events": events} if include_window_events else {}),
     }
+
+
+def add_conflicts(targets, events, email, time_zone):
+    # Sweep once across the window. Exclude boundary-touching appointments.
+    import bisect
+
+    timeline = sorted(
+        ((event_bounds(e, time_zone), i, e) for i, e in enumerate(events)), key=lambda t: t[0]
+    )
+    starts = [t[0][0] for t in timeline]
+    active = {}
+    cursor = 0
+    for item in sorted(targets, key=lambda e: event_bounds(e, time_zone)[0]):
+        left, right = event_bounds(item, time_zone)
+        while cursor < len(timeline) and starts[cursor] <= left:
+            (_, end_time), index, other = timeline[cursor]
+            active[index] = (end_time, other)
+            cursor += 1
+        active = {i: entry for i, entry in active.items() if entry[0] > left}
+        candidates = [e for _, e in active.values()]
+        candidates.extend(t[2] for t in timeline[cursor : bisect.bisect_left(starts, right)])
+        item["conflicts"].extend(conflicts_for(item, candidates, email, time_zone))

@@ -49,6 +49,7 @@
     "hushh-webapp/components/account/attempt-email-panel.voice-action-contract.json",
     "hushh-webapp/components/account/marketing-preference-panel.voice-action-contract.json",
     "hushh-webapp/components/agent/career-chat-actions.voice-action-contract.json",
+    "hushh-webapp/components/agent/model-runtime-combobox.voice-action-contract.json",
     "hushh-webapp/components/agent/specialist-turns.voice-action-contract.json",
     "hushh-webapp/components/agent/wallet-widgets.voice-action-contract.json",
     "hushh-webapp/components/consent/answer-request-card.voice-action-contract.json",
@@ -63,7 +64,7 @@
     "hushh-webapp/components/finance/views/dashboard-master-view.voice-action-contract.json",
     "hushh-webapp/components/finance/views/finance-market-preview-view.voice-action-contract.json",
     "hushh-webapp/components/finance/views/finance-stocks-view.voice-action-contract.json",
-    "hushh-webapp/components/onboarding/setup/one-setup-hub.voice-action-contract.json",
+    "hushh-webapp/components/onboarding/protected-chat-entry.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-account-detail.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-request-detail.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-workspace.voice-action-contract.json",
@@ -1396,6 +1397,36 @@
     },
     {
       "schema_version": "kai.local_action_contract.v1",
+      "surface_id": "chat_model_runtime",
+      "surface_title": "Chat model and runtime",
+      "docs_references": [],
+      "contract_file": "hushh-webapp/components/agent/model-runtime-combobox.voice-action-contract.json",
+      "defaults": {
+        "reachability": {
+          "routes": [
+            "/"
+          ],
+          "screens": [
+            "app",
+            "chat"
+          ],
+          "hidden_navigable": false,
+          "navigation_prerequisites": [
+            "Open Chat with an unlocked vault."
+          ]
+        },
+        "speaker_persona": "one"
+      },
+      "search": {},
+      "orchestration": {
+        "instruction_id": null,
+        "context_policy": null,
+        "trust_boundary": null,
+        "delegation_policy": null
+      }
+    },
+    {
+      "schema_version": "kai.local_action_contract.v1",
       "surface_id": "one_specialist_turns",
       "surface_title": "One Specialist Turns",
       "docs_references": [
@@ -1833,13 +1864,13 @@
     },
     {
       "schema_version": "kai.local_action_contract.v1",
-      "surface_id": "one_setup_hub",
-      "surface_title": "One Setup Hub",
+      "surface_id": "one_setup_navigation",
+      "surface_title": "One setup destinations",
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md"
       ],
-      "contract_file": "hushh-webapp/components/onboarding/setup/one-setup-hub.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/onboarding/protected-chat-entry.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -22765,7 +22796,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -22790,8 +22821,8 @@
             "label": "Finish Calendar setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -22878,7 +22909,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -22903,8 +22934,8 @@
             "label": "Skip Calendar setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -22994,7 +23025,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23019,8 +23050,8 @@
             "label": "Finish agent setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23106,7 +23137,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23131,8 +23162,8 @@
             "label": "Finish CRM setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23214,7 +23245,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23239,8 +23270,8 @@
             "label": "Skip CRM setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23327,7 +23358,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23352,8 +23383,8 @@
             "label": "Finish AI access setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23439,7 +23470,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23464,8 +23495,8 @@
             "label": "Finish KYC setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23547,7 +23578,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23572,8 +23603,8 @@
             "label": "Skip KYC setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23658,7 +23689,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23683,8 +23714,8 @@
             "label": "Finish Finance setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -23766,7 +23797,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -23791,8 +23822,8 @@
             "label": "Skip Finance setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -24849,7 +24880,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -24874,8 +24905,8 @@
             "label": "Finish Location setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -24963,7 +24994,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -24988,8 +25019,8 @@
             "label": "Pause Location setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -25078,7 +25109,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -25103,8 +25134,8 @@
             "label": "Finish Location introduction",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -25188,7 +25219,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -25213,8 +25244,8 @@
             "label": "Finish RIA setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -25294,7 +25325,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/setup"
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -25319,8 +25350,8 @@
             "label": "Skip RIA setup",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/setup",
-              "screen": "one_setup_hub"
+              "route": "/",
+              "screen": "chat"
             }
           }
         ],
@@ -33104,6 +33135,438 @@
       }
     },
     {
+      "action_id": "route.one_chat",
+      "surface_id": "chat_model_runtime",
+      "label": "Open Chat",
+      "aliases": [
+        "open chat",
+        "go to chat",
+        "back to chat",
+        "open one chat"
+      ],
+      "search_keywords": [
+        "chat",
+        "one",
+        "conversation"
+      ],
+      "meaning": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.one_chat",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.one_chat",
+            "label": "Open Chat",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "chat.switch_to_puppy",
+      "surface_id": "chat_model_runtime",
+      "label": "Switch to Puppy One",
+      "aliases": [
+        "switch to puppy",
+        "switch to puppy one",
+        "use on-device chat"
+      ],
+      "search_keywords": [
+        "puppy",
+        "on-device"
+      ],
+      "meaning": "Opens Puppy One in the current Chat, including device pairing when needed. Does not start pairing automatically.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "chat.switch_to_puppy"
+      },
+      "control_ids": [
+        "agent-chat-model-picker"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.chat.switch_to_puppy",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Switch to Puppy One",
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_to_puppy",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "chat.switch_to_one",
+      "surface_id": "chat_model_runtime",
+      "label": "Switch to One",
+      "aliases": [
+        "switch to one",
+        "switch to cloud",
+        "return to cloud chat"
+      ],
+      "search_keywords": [
+        "one",
+        "cloud"
+      ],
+      "meaning": "Returns to cloud chat with the current model preference.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "chat.switch_to_one"
+      },
+      "control_ids": [
+        "agent-chat-model-picker"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.chat.switch_to_one",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Switch to One",
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_to_one",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "chat.switch_model",
+      "surface_id": "chat_model_runtime",
+      "label": "Change cloud model",
+      "aliases": [
+        "switch model",
+        "switch to Gemini Helium",
+        "switch to Gemini 4 Hydrogen"
+      ],
+      "search_keywords": [
+        "cloud",
+        "model",
+        "gemini"
+      ],
+      "meaning": "Switches Chat to One and requests the cloud model named by the owner. Supply the full model label or exact ID in model.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "chat.switch_model"
+      },
+      "control_ids": [
+        "agent-chat-model-picker"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.chat.switch_model",
+        "required_inputs": [
+          {
+            "name": "model",
+            "prompt": "Which cloud model should I use?",
+            "required": true,
+            "slot": "model",
+            "resolver": "spoken_free_text"
+          }
+        ],
+        "input_resolvers": [],
+        "slot_schema": {
+          "model": "spoken_free_text"
+        },
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Change cloud model",
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_model",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "email.chat.turn",
       "surface_id": "one_specialist_turns",
       "label": "Ask Email",
@@ -37852,7 +38315,8 @@
       "aliases": [
         "start debate",
         "confirm analysis preview",
-        "start analysis debate"
+        "start analysis debate",
+        "start full analysis"
       ],
       "search_keywords": [
         "analysis",
@@ -39626,7 +40090,7 @@
     },
     {
       "action_id": "setup.open_cloud",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Set up Agent One",
       "aliases": [
         "set up my cloud",
@@ -39646,14 +40110,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -39674,9 +40139,7 @@
         "path": "route",
         "target": "/one/setup/cloud"
       },
-      "control_ids": [
-        "one_setup_tile_cloud"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -39712,7 +40175,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/cloud",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -39738,7 +40201,7 @@
     },
     {
       "action_id": "setup.open_connections",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Choose your AI",
       "aliases": [
         "choose my ai",
@@ -39760,11 +40223,10 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
         "hidden_navigable": true,
         "navigation_prerequisites": [
@@ -39826,7 +40288,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/connections",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -39852,7 +40314,7 @@
     },
     {
       "action_id": "setup.open_gmail",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Connect Gmail",
       "aliases": [
         "connect gmail",
@@ -39870,14 +40332,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -39898,9 +40361,7 @@
         "path": "route",
         "target": "/one/setup/gmail"
       },
-      "control_ids": [
-        "one_setup_tile_gmail"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -39936,7 +40397,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/gmail",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -39962,7 +40423,7 @@
     },
     {
       "action_id": "setup.open_calendar",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Connect your calendar",
       "aliases": [
         "connect calendar",
@@ -39981,14 +40442,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40009,9 +40471,7 @@
         "path": "route",
         "target": "/one/setup/calendar"
       },
-      "control_ids": [
-        "one_setup_tile_calendar"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -40047,7 +40507,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/calendar",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -40077,7 +40537,7 @@
         "review_route": "/one/setup/location"
       },
       "action_id": "setup.open_location",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Set up location",
       "aliases": [
         "set up location",
@@ -40094,14 +40554,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40122,9 +40583,7 @@
         "path": "route",
         "target": "/one/setup/location"
       },
-      "control_ids": [
-        "one_setup_tile_location"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -40160,7 +40619,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/location",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -40186,7 +40645,7 @@
     },
     {
       "action_id": "setup.open_email",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Identity checks",
       "aliases": [
         "identity checks",
@@ -40208,14 +40667,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40236,9 +40696,7 @@
         "path": "route",
         "target": "/one/setup/email"
       },
-      "control_ids": [
-        "one_setup_tile_email"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -40274,7 +40732,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/email",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -40300,7 +40758,7 @@
     },
     {
       "action_id": "setup.open_finance",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Set up your money",
       "aliases": [
         "set up finance",
@@ -40319,14 +40777,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40347,9 +40806,7 @@
         "path": "route",
         "target": "/one/setup/finance"
       },
-      "control_ids": [
-        "one_setup_tile_finance"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -40385,7 +40842,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/finance",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -40411,7 +40868,7 @@
     },
     {
       "action_id": "setup.open_ria",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Set up your advisor profile",
       "aliases": [
         "set up ria",
@@ -40430,14 +40887,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40458,9 +40916,7 @@
         "path": "route",
         "target": "/one/setup/ria"
       },
-      "control_ids": [
-        "one_setup_tile_ria"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -40496,7 +40952,7 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/ria",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
           }
         ],
@@ -40522,7 +40978,7 @@
     },
     {
       "action_id": "setup.open_connected_systems",
-      "surface_id": "one_setup_hub",
+      "surface_id": "one_setup_navigation",
       "label": "Connect your CRM",
       "aliases": [
         "link my record to external systems",
@@ -40545,14 +41001,15 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40573,9 +41030,7 @@
         "path": "route",
         "target": "/one/setup/connected-systems"
       },
-      "control_ids": [
-        "one_setup_tile_connected-systems"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
@@ -40611,329 +41066,8 @@
             "failure_behavior": "stop",
             "settlement_target": {
               "route": "/one/setup/connected-systems",
-              "screen": "one_setup_hub"
+              "screen": "chat"
             }
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "setup.hub_master_ack",
-      "surface_id": "one_setup_hub",
-      "label": "Finish setup",
-      "aliases": [
-        "i'm done setting up",
-        "finish setup"
-      ],
-      "search_keywords": [
-        "finish",
-        "done",
-        "vault",
-        "protect",
-        "setup"
-      ],
-      "meaning": "Validates the AI access choice, then requires the private vault to be created or unlocked before One opens home.",
-      "speaker_persona": "one",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
-        "active_personas": [
-          "investor",
-          "ria"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [
-        "auth_signed_in"
-      ],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "local_handler",
-        "target": "setup.hub_master_ack"
-      },
-      "control_ids": [
-        "one-setup-master-ack"
-      ],
-      "state_exposure": [
-        "capabilities completed count"
-      ],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/onboarding/setup/one-setup-hub.tsx"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "The mounted action reports its browser-observed outcome."
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.setup.hub_master_ack",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "setup.hub_master_ack",
-            "label": "Finish setup",
-            "failure_behavior": "stop"
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "setup.memory_import_skip",
-      "surface_id": "one_setup_hub",
-      "label": "Skip",
-      "aliases": [
-        "skip memory import"
-      ],
-      "search_keywords": [
-        "memory",
-        "import",
-        "skip"
-      ],
-      "meaning": "Discards the unsubmitted draft and completes required setup without importing it.",
-      "speaker_persona": "one",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [
-          "Open the import step after phone, hosting and AI setup."
-        ],
-        "active_personas": [
-          "investor",
-          "ria"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [
-        "auth_signed_in"
-      ],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "local_handler",
-        "target": "setup.memory_import_skip"
-      },
-      "control_ids": [
-        "one-memory-import-skip"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/onboarding/setup/memory-import-step.tsx"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "The mounted action reports its browser-observed outcome."
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.setup.memory_import_skip",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "setup.memory_import_skip",
-            "label": "Skip",
-            "failure_behavior": "stop"
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "setup.hub_continue",
-      "surface_id": "one_setup_hub",
-      "label": "Continue",
-      "aliases": [
-        "continue setup",
-        "import my memory"
-      ],
-      "search_keywords": [
-        "continue",
-        "memory",
-        "import",
-        "setup"
-      ],
-      "meaning": "Validates phone, hosting and AI setup, then opens the optional memory import step. It does not acknowledge setup completion.",
-      "speaker_persona": "one",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
-        "active_personas": [
-          "investor",
-          "ria"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [
-        "auth_signed_in"
-      ],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "local_handler",
-        "target": "setup.hub_continue"
-      },
-      "control_ids": [
-        "one-setup-continue"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/onboarding/setup/one-setup-hub.tsx"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "The mounted action reports its browser-observed outcome."
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.setup.hub_continue",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "setup.hub_continue",
-            "label": "Continue",
-            "failure_behavior": "stop"
           }
         ],
         "progress_contract": {

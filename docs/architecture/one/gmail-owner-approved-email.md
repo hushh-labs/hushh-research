@@ -28,8 +28,8 @@ flowchart LR
 
 ## Connection and onboarding
 
-- `/one/setup/gmail` preserves the Gmail cinematic introduction, then requires
-  the Gmail vault prerequisite before the setup workspace mounts.
+- `/one/setup/gmail` requires the Gmail vault prerequisite, then opens on
+  the connection itself, with no introduction before it.
 - `/one/gmail` requires the same prerequisite before the workspace mounts.
   A vault key and `VAULT_OWNER` token are process-memory-only. Reloading or a
   cold OAuth return therefore requires a fresh vault unlock; the existing
@@ -74,7 +74,8 @@ grant; the owner reviews the visible draft and taps Send.
 
 1. One’s explicit request opens the draft and sends only that instruction to
    `POST /api/one/email/draft`, which returns structured draft fields and
-   `missing_details`. It cannot send mail and is not persisted as agent-chat
+   `missing_details`, with `missing_recipients` naming the field a question
+   about a missing address belongs to. It cannot send mail and is not persisted as agent-chat
    history, a workflow record, or PKM.
 2. The owner’s single explicit **Send** click immediately closes the card and
    prepares then sends the exact reviewed snapshot. Every field edit changes

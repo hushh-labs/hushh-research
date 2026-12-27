@@ -675,6 +675,41 @@ async def test_a_revoked_fact_is_not_resurrected_by_replay(tmp_path: Path) -> No
     assert status["schema"] == 2
 
 
+@pytest.mark.parametrize("change", ["revoke", "supersede"])
+async def test_a_cancel_cannot_leave_a_forgotten_fact_live_until_restart(
+    tmp_path: Path, change: str
+) -> None:
+    """The removal is written, then the caller is cancelled before it hears back."""
+    log = _log(tmp_path)
+    service = build_pod_memory_service(hushh_id=OWNER, pod_key=KEY, log=log)
+    old = await service.remember("Lives in Boston")
+    append, written, answer = log.append, asyncio.Event(), asyncio.Event()
+
+    async def slow_answer(*args, **kwargs):
+        record = await append(*args, **kwargs)
+        written.set()
+        await answer.wait()
+        return record
+
+    log.append = slow_answer
+    work = asyncio.create_task(
+        service.revoke([old]) if change == "revoke" else service.supersede(old, "Lives in Denver")
+    )
+    await asyncio.wait_for(written.wait(), 5)
+    work.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await work
+    answer.set()
+    await asyncio.sleep(0.05)
+    log.append = append
+    here = await service.memory_status()
+    again = build_pod_memory_service(hushh_id=OWNER, pod_key=KEY, log=_log(tmp_path))
+    after = await again.memory_status()
+    assert (here["tombstones"], here["facts"]) == (after["tombstones"], after["facts"])
+    assert here["tombstones"] == 1
+    assert "Boston" not in await service.digest(500)
+
+
 async def test_a_correction_supersedes_across_a_restart(tmp_path: Path) -> None:
     """The old value is gone, the new one answers, on a pod that was rebuilt from
     nothing but the log."""
@@ -736,14 +771,20 @@ def test_tombstones_survive_the_working_set_bound() -> None:
 
 def test_export_reflects_tombstones_and_carries_no_plaintext() -> None:
     store = PodMemoryStore(hushh_id=OWNER, pod_key=KEY)
-    keep = store.add(text="almond allergy but other nuts are fine", kind="fact")
-    drop = store.add(text="the meridian account ends in 4269", kind="fact")
+    allergy = "canary-almond-allergy-live"
+    account = "canary-meridian-account-revoked"
+    assert (
+        store.add(text="the account ends in canary-tombstone-pin-4269-secret", kind="fact") is None
+    )
+    pin = "canary-tombstone-ref-4269-opaque"
+    keep = store.add(text=f"{allergy} but other nuts are fine", kind="fact")
+    drop = store.add(text=f"the {account} ends in {pin}", kind="fact")
     assert keep is not None and drop is not None
     store.apply_revoke(owner=OWNER, memory_ids=[drop.memory_id])
     exported = store.export()
     assert keep.memory_id in exported
     assert drop.memory_id not in exported
-    for private in ("almond", "meridian", "4269"):
+    for private in (allergy, account, pin):
         assert private not in exported
     assert '"kind": "fact"' in exported
 

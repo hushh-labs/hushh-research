@@ -4,6 +4,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -11,6 +12,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine, event, text
 
+from db.db_client import DatabaseClient
+from hushh_mcp.services import consent_history_clear
 from hushh_mcp.services.consent_center_service import ConsentCenterService
 from hushh_mcp.services.drive_live_preferences import DriveLivePreferences
 from hushh_mcp.services.drive_owner_allowed import end_owner_allows_for_disconnected_pair
@@ -1198,6 +1201,138 @@ async def test_summary_and_list_share_authoritative_counts(sharing, monkeypatch,
     assert (await service.get_center_summary("owner", actor="investor", mode="connections"))[
         "counts"
     ]["pending"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("v2", ["true", "false"])
+async def test_clear_history_hides_only_ended_drive_requests(permission_setup, monkeypatch, v2):
+    store, executor, _, ids = permission_setup
+    monkeypatch.setenv("CONSENT_CENTER_SUMMARY_V2_ENABLED", v2)
+    monkeypatch.setattr(consent_history_clear, "get_db", lambda: DatabaseClient(store.db.engine))
+    clear = consent_history_clear.save_cleared_at
+
+    def run(sql):
+        with store.db.engine.begin() as connection:
+            connection.exec_driver_sql(sql, execution_options={"no_parameters": True})
+
+    async def seen(user="owner", surface="previous", hide=True):
+        service = center(store)
+        service._hide_cleared_history, service._cleared_at_task = hide, None
+        listed = await service.list_center(user, actor="investor", surface=surface)
+        counts = (await service.get_center_summary(user, actor="investor"))["counts"]
+        assert counts[surface] == listed["total"] == len(listed["items"])
+        return listed["total"]
+
+    # Every file removed: the request is finished history for both people.
+    for operation_id in ids:
+        await executor.grant(user_id="owner", operation_id=operation_id)
+    run("""INSERT INTO drive_share_permission_operations(
+          operation_id,user_id,request_id,review_revision,batch_id,document_id,
+          connection_generation,file_lock_hmac,kind,parent_operation_id,plan_envelope,state)
+        SELECT gen_random_uuid(),user_id,request_id,review_revision,'synthetic-revocation',
+          document_id,connection_generation,file_lock_hmac,'revoke',operation_id,plan_envelope,
+          'absent' FROM drive_share_permission_operations""")
+    # The code can arrive before the column: everything shows, and a clear fails.
+    run("CREATE TABLE IF NOT EXISTS actor_profiles(user_id TEXT PRIMARY KEY)")
+    run("INSERT INTO actor_profiles VALUES ('owner'),('recipient') ON CONFLICT DO NOTHING")
+    assert await seen() == 1
+    with pytest.raises(RuntimeError):
+        clear("owner")
+    migrations = Path(__file__).resolve().parents[2] / "db" / "migrations"
+    for _ in range(2):
+        run((migrations / "502_consent_history_cleared_at.sql").read_text())
+    assert await seen() == 1
+    with pytest.raises(LookupError):
+        clear("nobody")
+
+    first = clear("owner")
+    assert await seen() == 0
+    assert await seen(hide=False) == await seen("recipient") == 1
+    assert clear("owner") > first
+    run("UPDATE actor_profiles SET consent_history_cleared_at=now()+interval '1 day'")
+    assert clear("owner") > datetime.now(UTC) + timedelta(hours=23)  # Never moves back.
+    clear("recipient")
+
+    async def visible_after(sql):
+        """Applied behind the mark, so only the state itself can keep the row."""
+        run(sql)
+        return await seen(), await seen("recipient")
+
+    # A stop moves the request to History before Google confirms each removal.
+    run("UPDATE drive_share_requests SET access_stop_requested_at=now(),updated_at=now()")
+    revoke = "UPDATE drive_share_permission_operations SET state='{}' WHERE kind='revoke'"
+    assert await visible_after(revoke.format("unknown")) == (1, 1)
+    assert await visible_after(revoke.format("absent")) == (0, 0)
+    # Automatic sharing leaves files shared after its request completes.
+    assert await visible_after("""SET LOCAL session_replication_role='replica';
+        INSERT INTO drive_bulk_shares(share_id,user_id,search_job_id,client_request_id,
+          request_digest,connection_generation,search_revision,review_digest,status,file_count,
+          recipient_count,excluded_envelope,origin_request_id,origin_request_revision,
+          progressive_batch,approval_source,approved_at)
+        SELECT '88888888-8888-4888-8888-888888888888','owner',gen_random_uuid(),
+          gen_random_uuid(),repeat('a',64),1,1,repeat('b',64),'completed',1,1,'{}',request_id,0,
+          TRUE,'trusted_auto',now() FROM drive_share_requests;
+        INSERT INTO drive_bulk_share_effects(share_id,user_id,position,recipient_user_id,state)
+        VALUES ('88888888-8888-4888-8888-888888888888','owner',1,'recipient','succeeded')
+        """) == (1, 1)
+    for state, error, count in (
+        ("preexisting", "NULL", 1),
+        ("present_unattributed", "NULL", 1),
+        ("failed", "'permission_outcome_unknown'", 1),
+        ("failed", "'permission_unavailable'", 0),
+        ("succeeded", "NULL", 1),
+    ):
+        assert await visible_after(
+            f"UPDATE drive_bulk_share_effects SET state='{state}',safe_error_code={error}"
+        ) == (count, count), state
+    assert await visible_after("""SET LOCAL session_replication_role='replica';
+        INSERT INTO drive_request_bulk_removals(removal_id,request_id,user_id,share_id,position,
+          recipient_user_id,plan_envelope,state)
+        SELECT gen_random_uuid(),origin_request_id,'owner',share_id,1,'recipient','{}','removed'
+        FROM drive_bulk_shares""") == (0, 0)
+    # The other person's refund: open, settled, then settled after their clear.
+    assert await visible_after("""SET LOCAL session_replication_role='replica';
+        INSERT INTO drive_request_payment_refunds(request_id,attempt_id,status)
+        SELECT request_id,gen_random_uuid(),'queued' FROM drive_share_requests""") == (0, 1)
+    refund = """UPDATE drive_request_payment_refunds
+        SET status='succeeded',first_dispatch_at=now(),updated_at=now()"""
+    assert await visible_after(refund) == (0, 0)
+    assert await visible_after(refund + "+interval '2 days'") == (0, 1)
+    # The other person deleted their account: only the owner's removals are left.
+    removal = "UPDATE drive_request_bulk_removals SET state='{}'"
+    assert await visible_after(
+        """SET LOCAL session_replication_role='replica';
+        DELETE FROM drive_bulk_share_effects; DELETE FROM drive_bulk_shares;
+        DELETE FROM drive_share_requests;
+        UPDATE drive_share_management_contexts SET private_request_erased_at=now();"""
+        + removal.format("queued")
+    ) == (1, 0)
+    assert await visible_after(removal.format("removed")) == (0, 0)
+    # Something that ends after the clear is new history.
+    run("UPDATE actor_profiles SET consent_history_cleared_at=now()-interval '1 day'")
+    assert await seen() == 1
+
+
+@pytest.mark.asyncio
+async def test_clear_history_pages_and_keeps_waiting_drive_requests(sharing):
+    for _ in range(5):
+        await request(sharing)
+    projection = DriveSharingCenterContributor(db=sharing.db)
+    with sharing.db.engine.begin() as connection:
+        connection.execute(
+            text("""UPDATE drive_share_requests SET created_at=now()-interval '9 days',
+              expires_at=now()-interval '1 hour',updated_at=now()-interval '8 days'
+              WHERE request_id IN (SELECT request_id FROM drive_share_requests LIMIT 4)""")
+        )
+    now = datetime.now(UTC)
+    # A request that ran out after the clear stays, although nobody touched it.
+    assert (await projection.counts("owner", cleared_at=now - timedelta(days=2)))["history"] == 4
+    assert (await projection.counts("owner", cleared_at=now))["history"] == 0
+    assert (await projection.counts("owner", cleared_at=now))["incoming_requests"] == 1
+    page = await projection.page(
+        "owner", bucket="history", limit=3, offset=3, cleared_at=now - timedelta(days=2)
+    )
+    assert (page["total"], len(page["items"])) == (4, 1)
 
 
 @pytest.mark.asyncio

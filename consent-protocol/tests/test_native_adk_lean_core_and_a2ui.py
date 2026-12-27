@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from google.genai import types
@@ -302,9 +303,9 @@ def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane)
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
-    ]
+    [part] = decoded["content"]["parts"]
+    assert UUID(part["functionResponse"].pop("id"))
+    assert part == {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
     assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
     assert "7:30 AM PST" in proposal["display_time"]
 
@@ -344,8 +345,13 @@ def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeyp
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    # An offered card nobody can read says only that, so the app can offer it again.
+    assert [
+        (part["functionResponse"]["name"], part["functionResponse"]["response"])
+        for part in decoded["content"]["parts"]
+    ] == [
+        ("review_pod_schedule_control", control),
+        ("propose_pod_schedule", {"status": "card_unavailable"}),
     ]
 
 
@@ -406,9 +412,9 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 16
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 17
     skills = load_one_domain_skills()
-    assert len(skills) == 16
+    assert len(skills) == 17
     assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
@@ -494,9 +500,40 @@ def test_calendar_datetime_dict_formatting_everyday_persona() -> None:
     assert "dateTime" not in schedule_json
     assert "{'" not in schedule_json
     assert "Sat, Dec 12 · 10:00 AM - 10:30 AM" in schedule_json
-    assert "Mon, Dec 14 · All day" in schedule_json
+    # An all-day event ends the day before the date a calendar stores as its end.
+    assert '"Mon, Dec 14 · All day"' in schedule_json
     assert '"Confirmed"' in schedule_json
     assert '"Tentative"' in schedule_json
+
+    # The count comes from the times themselves: not from a declined, finished-before or
+    # all-day event, and one meeting read from two accounts never clashes with itself.
+    def meeting(title: str, start: str, end: str, **more: object) -> dict:
+        return {
+            "title": title,
+            "start": {"dateTime": f"2026-12-25T{start}:00+05:30"},
+            "end": {"dateTime": f"2026-12-25T{end}:00+05:30"},
+            **more,
+        }
+
+    evening = [
+        meeting("Bug review", "19:00", "21:30"),
+        meeting("Growth sync", "23:00", "23:30", ical_uid="shared"),
+        meeting("Growth sync", "23:00", "23:30", ical_uid="shared", account_id="work"),
+        meeting("Focus", "21:30", "22:00", self_response_status="declined"),
+        meeting("Dinner", "21:30", "22:30"),
+        {"title": "Trip", "start": {"date": "2026-12-24"}, "end": {"date": "2026-12-27"}},
+    ]
+    partner_call = meeting("Partner call", "23:00", "23:45")
+    for events, count, role in (
+        (evening, "0", "success"),
+        ([*evening, partner_call], "1", "warning"),
+    ):
+        [card] = _enriched_tool_a2ui_surfaces(
+            "calendar_events", {"status": "ok", "events": events, "conflict_count": 9}
+        )
+        shown = json.dumps(card, ensure_ascii=False)
+        assert f'"label": "Conflicts", "value": "{count}", "semanticRole": "{role}"' in shown
+        assert "Thu, Dec 24 to Sat, Dec 26 · All day" in shown
 
     # 2. Calendar proposal enrichment reads nested plan/start dicts cleanly
     proposal_surfaces = _enriched_tool_a2ui_surfaces(
@@ -747,6 +784,7 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
                         response={
                             "status": "draft_opened",
                             "source_mail_ref": reply_ref,
+                            "source_id": "not an id Mail gives an email",
                             "to": "ravi@example.com",
                             "recipient_display": "Ravi",
                             "subject": "Re: Catchup",
@@ -762,6 +800,7 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
     reply_fr = parsed_reply["content"]["parts"][0]["functionResponse"]
     assert reply_fr["name"] == "open_gmail_reply_draft"
     assert reply_fr["response"]["source_mail_ref"] == reply_ref
+    assert "source_id" not in reply_fr["response"]
     assert reply_fr["response"]["body"] == "Tuesday 3pm works."
 
     # Forward draft emits envelope + draft body cleanly.

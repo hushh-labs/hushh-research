@@ -148,6 +148,12 @@ export function createMailReplyBindings(
         : null;
     },
 
+    /** What a draft kept on the device needs to be bound to the same email again. */
+    source(ref: string): Pick<Binding, "sourceId" | "expectedAccount"> | null {
+      const binding = find(ref);
+      return binding ? { sourceId: binding.sourceId, expectedAccount: binding.expectedAccount } : null;
+    },
+
     /** Milliseconds until a renewal is due, or null for a reference not bound here. */
     dueInMs,
 

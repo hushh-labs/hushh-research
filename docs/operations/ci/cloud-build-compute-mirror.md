@@ -4,10 +4,9 @@
 
 **Status:** Provisioned and smoke-verified, off by default | **Intent:** How-To + Reference | **Audience:** All Contributors and Coding Agents
 
-When GitHub has no Linux runners free, PR Validation can run its Linux lanes on
-Google Cloud Build instead. Nothing else changes: the same commit, the same
-lanes, the same shards, the same check names and the same pass or fail rules.
-Only the place the compute runs is different.
+When GitHub runners are busy, PR Validation can send its Linux lanes to
+Google Cloud Build. Both backends use the same commit, lanes, shards, check
+names and pass or fail rules.
 
 ## The rules
 
@@ -28,7 +27,8 @@ Only the place the compute runs is different.
    uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
    change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
-   adds `NODE_OPTIONS` to hide it.
+   adds `NODE_OPTIONS` to hide it. These machines run tests two to five times slower
+   than GitHub's, so Vitest allows 15 seconds per test here instead of 5.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
    every mode.
 7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`
@@ -36,8 +36,18 @@ Only the place the compute runs is different.
 8. **Every build is labelled** with the commit, event, lane, pull request,
    GitHub run and an idempotency key, and links back from the job summary.
 9. **Pull request code on Cloud Build never sees Secret Manager, Cloud Run,
-   Cloud SQL or KMS.** Builds always run as a worker identity that can only
-   write CI logs.
+   Cloud SQL or KMS.** The lane worker can write CI logs and results.
+   Its access to the optional CI image repository is read-only.
+
+## When to use it
+
+1. Run the affected checks on your machine first.
+2. Under normal load, let the free GitHub runners do the work. The organization
+   has 20 Linux slots.
+3. Use Cloud Build when jobs are really waiting: eight queued, or one waiting
+   two minutes. Running jobs and lanes about to start are not a reason.
+4. Do not run `--lane all` as a routine step on an ordinary pull request. Name
+   the one lane you need.
 
 ## The switch
 
@@ -45,15 +55,43 @@ Only the place the compute runs is different.
 | --- | --- |
 | unset or `github` | Today's behaviour. The planner steps and `Cloud Build Lanes` are skipped. |
 | `cloudbuild` | Linux lanes run on Cloud Build; their GitHub jobs show as skipped. |
-| `auto` | Cloud Build only while GitHub is short: 8 or more queued Linux jobs, or the oldest waiting over 5 minutes. |
+| `auto` | Use Cloud Build when any Ubuntu load threshold below is met. |
 | `shadow` | Both run. GitHub's result counts; the gate summary compares the two. |
 
-Rollback: set the variable back to `github` (or delete it). The next run uses
+To roll back, set the variable to `github` or delete it. The next run uses
 GitHub runners. Running builds finish or are cancelled with their GitHub run.
 
-Any doubt keeps GitHub: forks and Dependabot (no cloud identity), manual and
-recovery runs, a failed sign-in, an unreadable queue, or Cloud Build above its
-concurrency ceiling.
+Forks, runs without cloud credentials, manual runs and exact-source
+qualifications stay on GitHub. The planner also keeps GitHub if it cannot
+read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
+
+### How auto chooses a backend
+
+Use the trusted base policy. With iOS Native selected, auto requires at
+least 24 queued Ubuntu jobs or an oldest wait of 720 seconds. Otherwise
+eight queued Ubuntu jobs or a 120-second wait qualifies. Running and projected
+jobs alone cannot trigger a burst. Explicit shadow and cloudbuild modes
+retain their queue overrides.
+
+Before paid admission, all three modes check rolling regional execution
+over the preceding 24 hours. At or above the configured USD 750 estimate,
+GitHub retains the lanes. Incomplete inventory also keeps the lanes on
+GitHub. The step summary and admission artifact explain spend fallbacks.
+A manual developer submission refuses further work in either case.
+GitHub and developer submissions record the observed pool SKU in a machine tag.
+A failed lookup records `machine-unresolved`. For untagged or unresolved builds,
+use an explicit machine override first. Otherwise read the exact configured
+pool once per inventory and use its rate only for builds started at or after
+its last update. Older or unverifiable history uses the highest supported
+rate. The artifact counts pool-priced builds separately. Invalid explicit
+tags, contradictory machine evidence and foreign pools deny admission.
+This check cannot reserve budget across concurrent preflights or stop
+already admitted work. The estimate excludes disk and network costs.
+
+The planner samples this repository only, with up to four concurrent requests,
+30 distinct active runs and 100 latest jobs per run. A failed read discards the
+sample and keeps GitHub. Check `ci_compute_backend.auto` in
+`config/ci-governance.json` for the thresholds on an older base.
 
 ```mermaid
 flowchart TB
@@ -75,19 +113,24 @@ running twice and keep stale work from wasting quota.
   - Succeeded: reuse it.
   - Queued or running: wait for it.
   - Failed its checks: fail the lane. An explicit GitHub re-run submits once more.
-  - Timed out, cancelled or infrastructure error: retry once, then fail.
+  - Cancelled: run it again. A cancellation says nothing about the code.
+  - Timed out or infrastructure error: retry once, then fail. An explicit GitHub
+    re-run submits once more.
 - **Never trust a label alone.** Anyone who can create builds can add labels.
   A build is reused only when it ran as the CI worker identity, its steps equal
-  `deploy/ci.cloudbuild.yaml` from the base branch, it requests no secrets, and
+  `deploy/ci.cloudbuild.yaml` from the base branch with the expected values
+  filled in, it declares no other variables, it requests no secrets, and
   its commit, base, event, pull request, lane, log and result destinations equal
   the request, with no uploaded source and no extra build environment. Anything else is
   ignored, logged, and run fresh.
 - **Pull request results never satisfy the merge queue.** The event is part of
   the key and is checked again before reuse.
+- **Bounded download.** Fetching the code normally takes about a minute. A stalled
+  fetch is stopped after 4 minutes and tried again in an empty folder, three times
+  at most, then the build fails.
 - **Cancellation parity.** A cancelled GitHub run cancels the builds it started.
-  A new head on a pull request cancels that pull request's older builds.
-- **Quota.** Cloud Build allows 30 concurrent builds per project. Above 24 the
-  coordinator stays on GitHub.
+  A new PR head attempts to cancel verified older GitHub builds for that PR.
+  Only queued or working builds with earlier run IDs and different head and merge SHAs qualify.
 - **Trusted tooling.** The coordinator, the policy, the build config and the lane
   runner come from the base commit. Only the job definition (`ci.yml`) and the
   code under test come from the tested commit, exactly as on GitHub.
@@ -115,10 +158,13 @@ with your own Google sign-in to watch builds and read logs.
 
 - `e2-standard-4` private pool workers bill per build minute. A full pull
   request is about 13 builds.
-- Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
-  pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
-  machines fit only 4 at once and further builds wait in the Cloud Build queue,
-  so create the private pool before using the mirror at scale.
+- Private pool quota: 2,400 concurrent CPUs in `us-central1`. The ceiling of 96
+  builds at 4 CPUs uses 384. On 24 December 2026 a ceiling of 24 sent 26 of 57
+  runs back to GitHub runners.
+- Default pool quota: 128 CPUs per region. 32 CPU machines fit only 4 at once and
+  further builds wait in the Cloud Build queue, so lower the ceiling before
+  removing the private pool.
+- API quota: 90 build creations and 900 build reads per minute for the project.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
 
 ## One-time setup (provisioned)
@@ -200,6 +246,44 @@ Do not reuse `github-actions-dev/providers/hushh-research-dev` or
 events. Onboarding a developer means adding them to `developers@hushh.ai` in
 Google Workspace, nothing else.
 
+## Pre-baked CI image (release owner only)
+
+PR #11837 adds a build recipe. The default lane image remains
+`mirror.gcr.io/library/ubuntu:24.04` until a reviewed digest change lands.
+Use a reviewed checkout containing the recipe. Confirm the Artifact Registry
+Docker repository `ci` exists in `hussh-ci-compute`, region `us-central1`.
+Set `CI_IMAGE_PUBLISHER` to the dedicated publisher service account email.
+It needs source read, logging and repository write access. Keep publisher
+credentials and write access out of lane jobs.
+
+From the repository root, run the recipe in Bash. The temporary build context
+contains only the four inputs so repository ignore rules cannot drop the
+bootstrap script or Gradle wrapper.
+
+```bash
+( set -eu; context=$(mktemp -d); trap 'rm -rf "$context"' EXIT
+  cp deploy/ci-base.Dockerfile scripts/ci/cloudbuild-lane-bootstrap.sh \
+    hushh-webapp/android/gradle/wrapper/gradle-wrapper.{jar,properties} "$context/"
+  gcloud builds submit "$context" --project=hussh-ci-compute --region=us-central1 \
+    --service-account="projects/hussh-ci-compute/serviceAccounts/${CI_IMAGE_PUBLISHER:?}" \
+    --config=deploy/ci-base-image.cloudbuild.yaml --format='value(results.images[0].digest)' )
+```
+
+1. Record the successful build ID and returned digest. Smoke-test that exact
+   digest in isolated Web Core, Protocol and Android lanes. Check for
+   `Verified CI base image, skipping package installation.` and compare
+   results and artifacts with the Ubuntu lanes. A missing or stale tool cache
+   triggers normal Ubuntu setup. A successful fallback alone does not prove
+   the image is ready.
+2. After smoke passes, change only `ci_compute_backend.lane_image` in
+   `config/ci-governance.json` through review. Use
+   `us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base@sha256:<64 hex digits>`
+   with the returned digest. Never pin a tag. Run
+   `python3 scripts/ci/test_ci_compute_backend.py`.
+3. Compare cold pulls, setup and total elapsed time on equivalent runs.
+   Restore the prior Ubuntu image value through review if results diverge.
+   Changing the image leaves the backend switch and verdict authority intact.
+
 ## Target state and full outage mode
 
 Today GitHub is primary (`primary: github` in the policy). The target is the
@@ -242,15 +326,27 @@ never start, the deploy workflows cannot run, and TestFlight uploads stop.
 Until then, if GitHub Actions is down, follow this section; never bypass the
 required check by hand.
 
+## Lowering the cost of a burst
+
+**Now.** Paid machines start only when jobs are queued. The full clone stays. In
+325 successful builds on 25 and 26 December 2026 the download took 58 seconds
+(median) and the lane itself 797 seconds. A partial clone moved 189 MB instead of 497 MB, but the
+43 test files that read git history took 288 seconds instead of 251, because old
+files were fetched one at a time. Measure again before changing it.
+
+**Proposed, not built.** Interruptible (Spot) runners on Google Kubernetes Engine
+that scale to zero, with a fast local disk and a dependency cache in the same
+network. The [disabled blueprint](gke-spot-arc-nvme-runners.md) creates nothing.
+Its cost and speed have not been measured, and it cannot run most lanes yet.
+
 ## Known gaps
 
 - In `cloudbuild` mode the queue cannot reuse a large pull request's receipt,
   because `queue_combined_result.py` expects the lane jobs to have run on
   GitHub. It reruns combined checks instead (safe, slower).
-- Caches always miss on Cloud Build, so the first lanes are slower than GitHub.
+- GitHub Actions caches still miss on Cloud Build. The optional image only
+  preloads tools. Explicit workflow setup steps still run.
 - Artifacts go to the log bucket, not the GitHub run.
-- Tools preinstalled on GitHub's runner image are only covered as far as the
-  bootstrap installs them; the first `shadow` runs are the proof.
 - Pull request code can make its own lane pass on either engine; code review
   and the base-branch tooling are the guard, as today.
 

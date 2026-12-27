@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { isChatCardAnswered, markChatCardAnswered, subscribeChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import {
   getAuthSessionGeneration,
@@ -40,6 +41,7 @@ import {
   type PrivateGoogleAccount,
   type PrivateGoogleConnectorChangedDetail,
 } from "@/lib/services/private-google-connections";
+import { GMAIL_ACCESS_EXPLANATION } from "@/lib/profile/mail-flow";
 import { cn } from "@/lib/utils";
 
 const GOOGLE_CONNECTORS = new Set<GoogleConnector>([
@@ -263,12 +265,15 @@ export function isConnectorStatusSurface(surface: A2uiSurface): boolean {
 }
 
 export function A2uiConnectorSurfaceCard({
+  cardId = null,
   node,
   surface,
   pendingIntent,
   onTriggerAction,
   onCancelPendingAction,
 }: {
+  /** The server's own id for this card, so a finished connection is still known after a reload. */
+  cardId?: string | null;
   node: Extract<A2uiComponent, { component: "SurfaceCard" }>;
   surface: A2uiSurface;
   pendingIntent?: string | null;
@@ -310,6 +315,12 @@ export function A2uiConnectorSurfaceCard({
   const hasReauth = accounts.some(a => a.status === "needs_reauth");
   const hasReadGap = accounts.some(a => a.status === "other");
   const hostedAccount = accounts.some(a => a.hosted);
+  const ownerId = snapshotValidatedAuthSessionPrincipal()?.ownerId ?? null;
+  // A grant notice lasts only until the next check. The saved mark keeps this card
+  // settled after a renewal or a reload, while the live accounts still decide.
+  const answered = useSyncExternalStore(subscribeChatCardLedger,
+    () => Boolean(cardId && isChatCardAnswered(ownerId, cardId)), () => false);
+  const granted = Boolean(result?.grantChanged) || answered;
   // The grant list describes permissions. It cannot overturn a failed chat read.
   const effectiveStatus = (() => {
     if (!isGoogle) {
@@ -321,22 +332,26 @@ export function A2uiConnectorSurfaceCard({
     if (!result.accounts) return "unavailable";
     if (provider === "calendar" && rawStatus === "unavailable") return "unverified";
     if (accounts.length === 0) return "connect_required";
-    if (hasReauth || (backendNeedsReconnect && !result.grantChanged)) return "needs_reauth";
+    if (hasReauth || (backendNeedsReconnect && !granted)) return "needs_reauth";
     if (hasReadGap) return "unverified";
     if (provider === "calendar") {
       // The surface has no target account ID. Never infer a scheduling grant
       // for one account from another account's permissions.
       const permissionCard = rawStatus === "permission_required" || rawStatus === "read_only";
-      if (permissionCard || rawStatus === "connected" || result.grantChanged) {
+      if (permissionCard || rawStatus === "connected" || granted) {
         if (accounts.every(a => !a.canManage)) return "read_only";
         // Historical permission cards survive reloads. A new account check
         // establishes current access independently of any in-tab notification.
         if (permissionCard) return accounts.every(a => a.canManage) ? "connected" : "unverified";
       }
     }
-    if (rawStatus !== "connected" && !result.grantChanged) return "unverified";
+    if (rawStatus !== "connected" && !granted) return "unverified";
     return "connected";
   })();
+  const settledHere = Boolean(result?.grantChanged) && effectiveStatus === "connected";
+  useEffect(() => {
+    if (settledHere) markChatCardAnswered(ownerId, cardId);
+  }, [cardId, ownerId, settledHere]);
 
   const isSigningIn = Boolean(
     pendingIntent &&
@@ -499,25 +514,30 @@ export function A2uiConnectorSurfaceCard({
       data-a2ui-connector-card={provider}
       data-a2ui-connector-status={effectiveStatus}
       className={cn(
-        "relative min-w-0 overflow-hidden",
+        "relative min-w-0 max-w-[32rem] overflow-hidden !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] !shadow-none",
         resolveSurfaceToneClass(node.surfaceTone),
       )}
     >
-      <SurfaceCardHeader className="px-4 pt-4 pb-3 sm:px-5 sm:pt-4">
+      <SurfaceCardHeader className="px-4 pt-3.5 pb-2.5">
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <ConnectorBrandTile provider={provider} hintText={brandHint} />
+            <ConnectorBrandTile
+              provider={provider}
+              hintText={brandHint}
+              className="size-9 shrink-0 rounded-[0.55rem] bg-background"
+            />
             <div className="min-w-0 space-y-0.5">
-              <SurfaceCardTitle className="text-[15.5px] font-semibold leading-[1.25] tracking-[-0.018em] text-foreground">
+              <SurfaceCardTitle className="text-one-title font-semibold text-foreground">
                 {displayTitle}
               </SurfaceCardTitle>
-              <SurfaceCardDescription className="text-[12.5px] leading-[1.38] text-muted-foreground">
+              <SurfaceCardDescription className="text-one-caption text-muted-foreground">
                 {effectiveStatus === "unavailable" ? "One could not check your accounts. Try again."
                   : effectiveStatus === "read_only" ? "To schedule events, review Calendar access and allow changes."
                   : hostedAccount && effectiveStatus === "needs_reauth" ? "Review access to check which account needs attention."
                   : effectiveStatus === "unverified" ? "One could not verify access for this request."
                   : effectiveStatus === "restricted" ? "Review your deployment settings to use this connection."
                   : firstConnect && provider === "stripe_paying" ? meta.purpose
+                  : firstConnect && provider === "gmail" ? GMAIL_ACCESS_EXPLANATION
                   : firstConnect ? `Connect ${meta.displayName} to continue.`
                   : meta.purpose}
               </SurfaceCardDescription>
@@ -528,7 +548,7 @@ export function A2uiConnectorSurfaceCard({
             data-slot="a2ui-status-badge"
             variant="outline"
             className={cn(
-              "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums",
+              "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-one-action font-medium tabular-nums",
               statusBadgeConfig.role.tile,
               statusBadgeConfig.role.border,
               statusBadgeConfig.role.glyph,
@@ -543,11 +563,11 @@ export function A2uiConnectorSurfaceCard({
         </div>
       </SurfaceCardHeader>
 
-      <SurfaceCardContent className="min-w-0 space-y-3.5 px-4 pt-0 pb-4 sm:px-5 sm:pb-4">
+      <SurfaceCardContent className="min-w-0 space-y-3 px-4 pt-0 pb-3.5">
         {accounts.length > 0 ? (
           <div
             data-slot="a2ui-connector-accounts"
-            className="divide-y divide-[color:var(--app-separator)]/45 overflow-hidden rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.02] dark:bg-white/[0.025]"
+            className="divide-y divide-[color:var(--app-separator)]/45 overflow-hidden rounded-[6px] border border-foreground/[0.06] bg-background/80 dark:bg-background/40"
           >
             {accounts.map((acct) => {
               const initial = (acct.identifier[0] ?? "•").toUpperCase();
@@ -566,17 +586,17 @@ export function A2uiConnectorSurfaceCard({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-[11.5px] font-semibold text-foreground/85 dark:bg-white/[0.08]"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-one-caption font-semibold text-foreground/85 dark:bg-white/[0.08]"
                     >
                       {initial}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+                      <p className="truncate text-one-label font-medium text-foreground">
                         {acct.identifier}
                       </p>
                       <p
                         className={cn(
-                          "text-[11.5px] leading-[1.3]",
+                          "text-one-caption",
                           rowNeedsReauth
                             ? "font-medium text-amber-600 dark:text-amber-400"
                             : "text-muted-foreground",
@@ -604,13 +624,13 @@ export function A2uiConnectorSurfaceCard({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
           {isSigningIn ? (
-            <p className="text-[11.5px] leading-[1.35] text-muted-foreground/85">
+            <p className="text-one-caption text-muted-foreground/85">
               Finish approving sign-in in the browser window.
             </p>
           ) : null}
 
           {result?.checkedAt && !isSigningIn && !firstConnect ? (
-            <time className="text-xs text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
+            <time className="text-one-caption text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
               Accounts checked {result.checkedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
             </time>
           ) : null}

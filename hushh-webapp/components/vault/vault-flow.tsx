@@ -1,5 +1,6 @@
 "use client";
 
+import { VAULT_CREATE_TITLE, VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { useNativeWorkspaceEvent } from "@/lib/capacitor/use-native-workspace-handoff";
 
@@ -18,6 +19,7 @@ import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurre
 import { Capacitor } from "@capacitor/core";
 import { Button, Card } from "@hushh/morphy/ui/morphy";
 import {
+  ChevronDown,
   Lock,
   Loader2,
   AlertCircle,
@@ -131,13 +133,13 @@ interface VaultFlowProps {
 }
 
 const VAULT_ALTERNATIVE_BUTTON_CLASS =
-  "min-h-11 h-auto whitespace-normal rounded-full border border-[color:var(--app-accent-border)] px-3 py-2 text-[13px] leading-snug font-medium sm:text-[14px] !bg-[color:var(--app-accent-tint)] !text-[color:var(--app-accent-deep)] hover:!bg-[color:var(--app-accent-surface-strong)]";
+  "min-h-11 h-auto whitespace-normal rounded-full border border-[color:var(--app-accent-border)] px-3 py-2 text-one-action font-medium !bg-[color:var(--app-accent-tint)] !text-[color:var(--app-accent-deep)] hover:!bg-[color:var(--app-accent-surface-strong)]";
 const VAULT_ESCAPE_LINK_CLASS =
-  "inline-flex min-h-11 h-11 items-start rounded-none px-0 py-0 text-[13px] font-semibold leading-5 !text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]";
+  "inline-flex min-h-11 h-auto items-center whitespace-normal rounded-none px-0 py-2 text-left text-one-action font-semibold !text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]";
 const VAULT_INPUT_SHELL_CLASS =
-  "flex h-14 items-center gap-3 rounded-[var(--app-input-radius)] border-[1.5px] bg-black/[0.02] px-4 dark:bg-white/[0.04]";
+  "flex min-h-14 h-auto items-center gap-3 rounded-[var(--app-input-radius)] border-[1.5px] bg-black/[0.02] px-4 py-1 dark:bg-white/[0.04]";
 const VAULT_INPUT_CONTROL_CLASS =
-  "h-full min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-foreground/35 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden";
+  "h-auto min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-1 text-one-body text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-foreground/35 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden";
 const VAULT_INPUT_VISIBILITY_CLASS =
   "inline-flex size-11 shrink-0 items-center justify-center text-foreground/50 transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]";
 const VAULT_FIELD_STACK_CLASS = "space-y-[var(--app-form-field-gap)]";
@@ -248,19 +250,20 @@ function VaultFlowHeader({
   icon,
   title,
   description,
+  identityFirst = false,
   setupPresentation = false,
 }: {
   user: User;
   icon: LucideIcon;
   title: string;
   description: string;
+  identityFirst?: boolean;
   setupPresentation?: boolean;
 }) {
   // Presentation only: the current authenticated owner supplies the identity.
   // Email/provider presence never authorizes unlock or infers a vault method.
   const providerId = user.providerData?.[0]?.providerId;
   // Unlock names the account first, then asks for the password.
-  const identityFirst = title === "Unlock One";
   const prompt = (
     <p className={cn("type-subhead text-muted-foreground", identityFirst ? "mt-3" : "mt-1")}>
       {description}
@@ -281,9 +284,9 @@ function VaultFlowHeader({
       <div
         role="heading"
         aria-level={2}
-        className={title === "Unlock One"
+        className={identityFirst
           ? "text-xl font-semibold leading-7 text-foreground"
-          : "text-[26px] font-extrabold leading-tight tracking-[-0.6px] text-foreground"}
+          : "text-one-title font-semibold text-foreground"}
       >
         {title}
       </div>
@@ -328,11 +331,16 @@ function OwnerVaultFlow({
   const ownerBrowserGeneration = owner.generation;
   const [step, setStep] = useState<VaultStep>("checking");
   const [showLostVaultDeletion, setShowLostVaultDeletion] = useState(false);
+  const [lastResortOpen, setLastResortOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [checkAttempt, setCheckAttempt] = useState(0);
   const [passphrase, setPassphrase] = useState("");
+  // The browser can show a saved password as dots while keeping its text from the page until the
+  // person taps or types. This holds only that fact, so Unlock is available; the text is read on the tap.
+  const [passwordAutofilled, setPasswordAutofilled] = useState(false);
+  const unlockPasswordRef = useRef<HTMLInputElement | null>(null);
   const [passphraseComposing, setPassphraseComposing] = useState(false);
   const passphraseComposingRef = useRef(false);
   const [showPassphrase, setShowPassphrase] = useState(false);
@@ -1078,8 +1086,13 @@ function OwnerVaultFlow({
   }, [beginAttempt, currentRpId, enableGeneratedDefault, finalizeUnlock, finishAttempt, isCurrentAttempt, ownerId]);
 
   const handleUnlockPassphrase = useCallback(async () => {
-    if (!passphrase || passphraseComposingRef.current) return;
-    return handleUnlockPassphraseWith(passphrase);
+    if (passphraseComposingRef.current) return;
+    const field = unlockPasswordRef.current;
+    const typed = field?.value || passphrase;
+    // Still withheld by the browser: put the person in the field rather than do nothing.
+    if (!typed) { field?.focus(); return; }
+    if (typed !== passphrase) setPassphrase(typed);
+    return handleUnlockPassphraseWith(typed);
   }, [handleUnlockPassphraseWith, passphrase]);
 
   useEffect(() => {
@@ -1627,9 +1640,8 @@ function OwnerVaultFlow({
       {signOutEscape}
     </div>
   ) : null;
-  // The 44px escape targets already leave 24px below their 20px labels.
-  // Keep the last-resort copy in the same secondary group without extra gaps.
-  // A destructive escape never flashes through a transient state. While an
+  // Deleting is the last resort, so it sits behind its own closed question,
+  // apart from unlocking and recovery. A destructive escape never flashes through a transient state. While an
   // unlock runs (an automatic passkey unlock can show this screen only for
   // that moment) it keeps its place, so the settled form does not move, but
   // it is neither visible nor reachable.
@@ -1639,12 +1651,22 @@ function OwnerVaultFlow({
       data-vault-destructive-escape=""
       aria-hidden={isUnlocking || undefined}
       className={cn(
-        "mx-auto flex max-w-[21rem] flex-col items-center gap-[var(--app-form-related-gap)] text-center type-footnote",
+        "mx-auto flex max-w-[21rem] flex-col items-center text-center type-footnote",
         isUnlocking && "invisible",
       )}
     >
-      <p className="text-muted-foreground">Lost every way in?</p>
       <button
+        type="button"
+        data-testid="vault-last-resort-toggle"
+        aria-expanded={lastResortOpen}
+        className="inline-flex min-h-11 items-center justify-center gap-1 leading-5 text-muted-foreground underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
+        onClick={() => setLastResortOpen((open) => !open)}
+        disabled={lostVaultDeleteBusy}
+      >
+        Lost every way in?
+        <Icon icon={ChevronDown} size="sm" className={cn("transition-transform duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] motion-reduce:transition-none", lastResortOpen && "rotate-180")} />
+      </button>
+      {lastResortOpen ? <button
         type="button"
         data-testid="vault-delete-and-start-fresh"
         className="min-h-11 inline-flex items-start justify-center font-semibold leading-5 text-[color:var(--app-destructive)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
@@ -1652,7 +1674,7 @@ function OwnerVaultFlow({
         disabled={lostVaultDeleteBusy}
       >
         Delete account and start fresh
-      </button>
+      </button> : null}
     </div>
   ) : null;
   const hasUnlockMethodAlternative =
@@ -2013,7 +2035,7 @@ function OwnerVaultFlow({
     const showDisclosure = step === "recovery" && !!recoveryKey;
     const fields: NativeVaultGateFields = {
       step: nativeStep as NativeVaultGateFields["step"],
-      title: step === "create" ? "Set a lock" : step === "unlock" ? "Unlock One" :
+      title: step === "create" ? VAULT_CREATE_TITLE : step === "unlock" ? VAULT_UNLOCK_TITLE :
         step === "recovery" && recoveryKey ? "Save your recovery key" : step === "recovery" ? "Enter recovery key" : "Enable quicker unlock?",
       description: step === "create" ? "This password keeps your private information locked. Only you can open it." : step === "unlock"
         ? shouldShowPassphraseUnlock ? "Enter your password." : "Confirm with your device."
@@ -2173,15 +2195,7 @@ function OwnerVaultFlow({
               <VaultFlowHeader
                 user={user}
                 icon={Lock}
-                /* "Set a lock" — the phrase this product already uses for
-                   this exact dialog. one-setup-hub.tsx:607 passes it as the
-                   dialog's accessible title while the visible heading said
-                   something else, so the screen announced one name and showed
-                   another. It also stops naming the mechanism: what the person
-                   is doing is locking their private place, and the passphrase
-                   is merely how. The fields below still say "Password",
-                   which is where that word belongs. */
-                title="Set a lock"
+                title={VAULT_CREATE_TITLE}
                 description="This password keeps your private information locked. Only you can open it."
                 setupPresentation={setupPresentation}
               />
@@ -2348,7 +2362,8 @@ function OwnerVaultFlow({
               <VaultFlowHeader
                 user={user}
                 icon={shouldShowPassphraseUnlock ? Lock : vaultMode === "generated_default_native_biometric" ? Fingerprint : Key}
-                title="Unlock One"
+                identityFirst
+                title={VAULT_UNLOCK_TITLE}
                 description={
                   shouldShowPassphraseUnlock
                     ? "Enter your password."
@@ -2380,6 +2395,7 @@ function OwnerVaultFlow({
                   >
                     <AccentedKeyIcon size={18} className="shrink-0" />
                     <Input
+                      ref={unlockPasswordRef}
                       id="unlock-passphrase"
                       type={showPassphrase ? "text" : "password"}
                       placeholder="Your password"
@@ -2400,6 +2416,15 @@ function OwnerVaultFlow({
                         event.preventDefault();
                         void handleUnlockPassphrase();
                       }}
+                      onAnimationStart={(event) => {
+                        if (event.animationName === "vault-password-autofilled") {
+                          setPasswordAutofilled(true);
+                          if (event.currentTarget.value) setPassphrase(event.currentTarget.value);
+                        } else if (event.animationName === "vault-password-autofill-cleared") {
+                          setPasswordAutofilled(false);
+                        }
+                      }}
+                      data-vault-password=""
                       autoFocus
                       autoComplete="current-password"
                       autoCorrect="off"
@@ -2429,7 +2454,7 @@ function OwnerVaultFlow({
                     fullWidth
                     className="h-[50px] rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
                     onClick={() => void handleUnlockPassphrase()}
-                    disabled={isUnlocking || !passphrase || passphraseComposing}
+                    disabled={isUnlocking || (!passphrase && !passwordAutofilled) || passphraseComposing}
                   >
                     {isUnlocking ? (
                       <>
@@ -2447,7 +2472,7 @@ function OwnerVaultFlow({
                     effect="fill"
                     size="lg"
                     fullWidth
-                    className="min-h-12 rounded-full px-4 py-3 text-[16px] font-semibold whitespace-normal"
+                    className="min-h-12 rounded-full px-4 py-3 text-one-label font-semibold whitespace-normal"
                     onClick={() => handleRetryGeneratedUnlock()}
                     disabled={isUnlocking || webPrfAutoPromptBlocked}
                   >
@@ -2501,7 +2526,7 @@ function OwnerVaultFlow({
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="characters"
-                  className="h-14 px-4 font-mono text-[16px]"
+                  className="min-h-14 h-auto px-4 py-2 font-mono text-one-body"
                 />
               </div>
               <div className="flex flex-col gap-[var(--app-form-section-gap)] pt-2">
@@ -2510,7 +2535,7 @@ function OwnerVaultFlow({
                   effect="fill"
                   size="default"
                   fullWidth
-                  className="h-12 rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
+                  className="min-h-12 h-auto whitespace-normal rounded-full py-2.5 type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
                   onClick={handleRecoveryKeySubmit}
                   disabled={isUnlocking || !recoveryKeyInput}
                 >
@@ -2567,7 +2592,7 @@ function OwnerVaultFlow({
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 rounded-full text-[15px] font-semibold"
+                  className="min-h-12 h-auto whitespace-normal rounded-full py-2.5 text-one-label font-semibold"
                   disabled={isUnlocking || !pendingUnlockKey || !recommendedQuickMethod}
                   onClick={() => { void handleEnableQuickUnlock(); }}
                 >
@@ -2591,7 +2616,7 @@ function OwnerVaultFlow({
                   effect="fade"
                   size="lg"
                   fullWidth
-                  className="h-12 rounded-full border border-[color:var(--app-accent-border)] !bg-[color:var(--app-accent-tint)] px-4 text-center text-[15px] font-medium !text-[color:var(--app-accent-deep)] transition-colors hover:!bg-[color:var(--app-accent-surface-strong)]"
+                  className="min-h-12 h-auto whitespace-normal rounded-full border border-[color:var(--app-accent-border)] !bg-[color:var(--app-accent-tint)] px-4 py-2.5 text-center text-one-label font-medium !text-[color:var(--app-accent-deep)] transition-colors hover:!bg-[color:var(--app-accent-surface-strong)]"
                   disabled={isSigningOut || !pendingUnlockKey}
                   onClick={() => { void handleSkipQuickUnlock(); }}
                 >
@@ -2622,7 +2647,7 @@ function OwnerVaultFlow({
 
               {/* One plain line, no alert chrome: the warning is the content, not decoration.
                   It must still say the key cannot be shown again. */}
-              <p data-vault-recovery-warning className="text-[13.5px] leading-[1.4] text-muted-foreground">
+              <p data-vault-recovery-warning className="text-one-caption text-muted-foreground">
                 Save it somewhere safe and private. We can’t show it again.
               </p>
 
@@ -2659,7 +2684,7 @@ function OwnerVaultFlow({
               ) : null}
 
               <div data-vault-recovery-code className="rounded-[18px] border border-dashed border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] p-4">
-                <code className="break-all font-mono text-[15px] font-medium leading-[1.5] tracking-normal">
+                <code className="break-all font-mono text-one-body font-medium">
                   {recoveryKey}
                 </code>
               </div>

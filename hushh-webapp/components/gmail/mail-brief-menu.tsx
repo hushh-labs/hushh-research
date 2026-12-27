@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { ChevronRight } from "@/components/icons";
+import { Check, ChevronRight } from "@/components/icons";
 import { SNOOZE_LABEL, snoozeEnds, type SnoozePreset } from "@/lib/mail/mail-reminder-model";
 import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief-menu.module.css";
@@ -14,18 +14,23 @@ export function BriefDialog({
   onOpenChange,
   title,
   description,
+  onCloseAutoFocus,
+  className = "",
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  onCloseAutoFocus?: (event: Event) => void;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <AdaptiveDetailSurface
       open={open}
-      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
+      onCloseAutoFocus={onCloseAutoFocus}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${className}`}
       onOpenChange={onOpenChange}
       title={title}
       description={description}
@@ -54,6 +59,7 @@ export function MenuItem({
   onSelect,
   disabled,
   danger,
+  current,
   testId,
 }: {
   icon?: ReactNode;
@@ -62,17 +68,19 @@ export function MenuItem({
   onSelect: () => void;
   disabled?: boolean;
   danger?: boolean;
+  /** This is what is set now. */
+  current?: boolean;
   testId?: string;
 }) {
   return (
     <li>
-      <button type="button" className={styles.item} data-danger={danger ? "true" : undefined} disabled={disabled} onClick={onSelect} data-testid={testId}>
+      <button type="button" className={styles.item} data-danger={danger ? "true" : undefined} disabled={disabled} aria-current={current || undefined} onClick={onSelect} data-testid={testId}>
         {icon ? <span className={styles.itemIcon} aria-hidden="true">{icon}</span> : null}
         <span className={styles.itemText}>
           <span className={styles.itemLabel}>{label}</span>
           {note ? <span className={styles.itemNote}>{note}</span> : null}
         </span>
-        <ChevronRight aria-hidden="true" className={styles.itemChevron} />
+        {current ? <Check aria-hidden="true" className={styles.itemCheck} /> : <ChevronRight aria-hidden="true" className={styles.itemChevron} />}
       </button>
     </li>
   );
@@ -86,7 +94,8 @@ export function whenLabel(when: Date, now: Date = new Date()): string {
   return `${day}, ${time}`;
 }
 
-function localInput(when: Date): string {
+/** A time as a `datetime-local` field holds it. */
+export function localInput(when: Date): string {
   return new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
@@ -94,9 +103,12 @@ export type WhenOption = { key: string; label: string; note?: string; when: Date
 
 /** The standard "Later today / Tomorrow / Next week" options with the time each one means. */
 export function snoozeOptions(now: Date): WhenOption[] {
-  return (["later_today", "tomorrow", "next_week"] as SnoozePreset[]).map((preset) => {
+  const tomorrow = snoozeEnds("tomorrow", now).getTime();
+  return (["later_today", "tomorrow", "next_week"] as SnoozePreset[]).flatMap((preset) => {
     const when = snoozeEnds(preset, now);
-    return { key: preset, label: SNOOZE_LABEL[preset], note: whenLabel(when, now), when };
+    // Late in the evening "Later today" is tomorrow morning, and on a Sunday so is "Next week".
+    if (preset !== "tomorrow" && when.getTime() === tomorrow) return [];
+    return [{ key: preset, label: SNOOZE_LABEL[preset], note: whenLabel(when, now), when }];
   });
 }
 
@@ -118,9 +130,16 @@ export function remindChoices(now: Date, latest: Date | null, suggested: Date | 
   return options;
 }
 
+/** Where the date field starts: the time already set, else an hour from now, and never after `latest`. */
+function firstCustom(now: Date, current?: Date | null, latest?: Date): Date {
+  if (current && current > now) return current;
+  const hour = new Date(now.getTime() + 3_600_000);
+  return latest && hour > latest ? latest : hour;
+}
+
 /**
  * Choose when. A few ready times, then "Choose date and time" for any other. Nothing is saved until
- * the owner picks one; a time that has already passed is never accepted.
+ * the owner picks one; a time that has already passed is never accepted, and it says so.
  */
 export function WhenChoices({
   options,
@@ -128,6 +147,7 @@ export function WhenChoices({
   busy,
   onPick,
   latest,
+  current,
   customLabel = "Choose date and time",
   onBack,
 }: {
@@ -137,18 +157,22 @@ export function WhenChoices({
   onPick: (when: Date) => void;
   /** A time after this is never accepted (a reminder is never later than the date it is about). */
   latest?: Date;
+  /** The time that is set now, when this changes one. It is ticked, and the date field starts there. */
+  current?: Date | null;
   customLabel?: string;
   onBack?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
-  const [value, setValue] = useState(() => localInput(new Date(now.getTime() + 3_600_000)));
+  const [value, setValue] = useState(() => localInput(firstCustom(now, current, latest)));
   const inputId = useId();
   const chosen = new Date(value);
-  const valid =
-    Number.isFinite(chosen.getTime()) &&
-    localInput(chosen) === value &&
-    chosen.getTime() > now.getTime() &&
-    (!latest || chosen.getTime() <= latest.getTime());
+  const real = Number.isFinite(chosen.getTime()) && localInput(chosen) === value;
+  const problem = !real ? null
+    : chosen.getTime() <= now.getTime() ? "Choose a time that has not passed."
+    : latest && chosen.getTime() > latest.getTime() ? `Choose a time before ${whenLabel(latest, now)}.`
+    : null;
+  const valid = real && !problem;
+  const ready = options.some((option) => option.when.getTime() === current?.getTime());
   if (custom) {
     return (
       <form
@@ -169,8 +193,11 @@ export function WhenChoices({
           min={localInput(now)}
           {...(latest ? { max: localInput(latest) } : {})}
           value={value}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? `${inputId}-problem` : undefined}
           onChange={(event) => setValue(event.target.value)}
         />
+        {problem ? <p id={`${inputId}-problem`} className={styles.problem} role="alert">{problem}</p> : null}
         <div className={styles.actions}>
           <button type="submit" className={styles.primary} disabled={busy || !valid}>
             Save
@@ -186,9 +213,9 @@ export function WhenChoices({
     <>
     <MenuList label="When">
       {options.map((option) => (
-        <MenuItem key={option.key} label={option.label} note={option.note} disabled={busy} onSelect={() => onPick(option.when)} testId={`when-${option.key}`} />
+        <MenuItem key={option.key} label={option.label} note={option.note} current={option.when.getTime() === current?.getTime()} disabled={busy} onSelect={() => onPick(option.when)} testId={`when-${option.key}`} />
       ))}
-      <MenuItem label={customLabel} disabled={busy} onSelect={() => setCustom(true)} testId="when-custom" />
+      <MenuItem label={customLabel} note={current && !ready ? whenLabel(current, now) : undefined} current={Boolean(current && !ready)} disabled={busy} onSelect={() => setCustom(true)} testId="when-custom" />
     </MenuList>
     {onBack ? <button type="button" className={styles.quiet} disabled={busy} onClick={onBack}>Back</button> : null}
     </>

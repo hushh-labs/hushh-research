@@ -9,6 +9,7 @@ and single-writer checkpoint saves intact.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -24,6 +25,8 @@ from hushh_mcp.one_adk import core_files_tools, tasks_feed_tools
 from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
 from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
 from hushh_mcp.services import (
+    calendar_insights_memory,
+    calendar_pod_booking,
     pod_action_proposals,
     pod_agent_chat_store,
     pod_fold_checkpoint,
@@ -34,6 +37,8 @@ from hushh_mcp.services import (
     pod_pkm_store,
     pod_scheduled_journal,
 )
+from hushh_mcp.services.calendar_insights_memory import CalendarInsightsMemory
+from hushh_mcp.services.calendar_pod_booking import GRANT_KIND, PodBookingGrants
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
@@ -849,6 +854,20 @@ async def _slot_history(store: CountingStore, key: str):
         await _save_watch(log, 7)
         await _unrelated(log)
         read, expected = _watch_state, "7"
+    elif key == pod_fold_checkpoint.CALENDAR_INSIGHTS_KEY:
+        log = _open(store)
+        await log.append(
+            "calendar.insights.v1", {"id": _INSIGHT_ID, "owner": OWNER, "kind": "note"}
+        )
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _insights_state, [_INSIGHT_ID]
+    elif key == pod_fold_checkpoint.CALENDAR_BOOKING_KEY:
+        log = _open(store)
+        await log.append(GRANT_KIND, {"owner": OWNER, "link_id": "link-1"})
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _booking_state, ["link-1"]
     elif key == pod_fold_checkpoint.ACTION_PROPOSALS_KEY:
         log = _open(store)
         assert await _claim(store, await _cancel_proposal(store, "first"))
@@ -879,6 +898,25 @@ async def _slot_history(store: CountingStore, key: str):
         read, expected = _chat_state, ["first"]
     assert await read(_open(store)) == expected
     return read, expected
+
+
+_INSIGHT_ID = (
+    "calendar-insights-v1-"
+    + hashlib.sha256(json.dumps(["a1", "subject-1"]).encode()).hexdigest()
+    + "-note"
+)
+
+
+async def _insights_state(log: PodCommitLog):
+    memory = CalendarInsightsMemory(owner=OWNER, account="a1", subject="subject-1", private=True)
+    object.__setattr__(memory, "_pod_log", lambda: log)  # the test's handle, not the pod's
+    return [row["id"] for row in await memory.read()]
+
+
+async def _booking_state(log: PodCommitLog):
+    grants = PodBookingGrants(OWNER, log, provider=SimpleNamespace())
+    links, _claims, _sequence = await grants.snapshot()
+    return sorted(links)
 
 
 async def _pkm_state(log: PodCommitLog):
@@ -1130,6 +1168,8 @@ SLOTS = [
     pod_fold_checkpoint.MAIL_STATE_KEY,
     pod_fold_checkpoint.GMAIL_WATCH_KEY,
     pod_fold_checkpoint.ACTION_PROPOSALS_KEY,
+    pod_fold_checkpoint.CALENDAR_INSIGHTS_KEY,
+    pod_fold_checkpoint.CALENDAR_BOOKING_KEY,
 ]
 
 
@@ -1321,6 +1361,8 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
             pod_mail_private_state,
             pod_gmail_doorbell,
             pod_action_proposals,
+            calendar_insights_memory,
+            calendar_pod_booking,
         ):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
         monkeypatch.setattr(pod_scheduled_journal, "MAX_CHECKPOINT_BYTES", 16)

@@ -21,6 +21,7 @@ from hushh_mcp.one_adk.plaid_connector_tools import (
     validate_plaid_tool_result,
 )
 from hushh_mcp.one_adk.queued_input import registry
+from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RESULT_SECONDS
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
 
 PLAID_READ_TIMEOUT = 25
@@ -187,7 +188,7 @@ class NativePlaidContext:
                     ],
                 }
             ),
-            ttl_seconds=60,
+            ttl_seconds=PRIVATE_RESULT_SECONDS,
         )
         self._handoffs.append(handoff)
         tool_context.state[STATE_PLAID_RESULT] = handoff
@@ -247,7 +248,7 @@ class NativePlaidContext:
                     ],
                 }
             ),
-            ttl_seconds=60,
+            ttl_seconds=PRIVATE_RESULT_SECONDS,
         )
         self._handoffs.append(handoff)
         tool_context.state[STATE_PLAID_RESULT] = handoff

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -220,6 +221,9 @@ def _conflicts(accounts: list[dict[str, Any]], zone: str) -> list[dict[str, Any]
             )
         active.append((start, end, event))
     return pairs
+
+
+PeopleBusy = Callable[[datetime, datetime], Awaitable[list[tuple[datetime, datetime]]]]
 
 
 def _union_busy(groups: list[list[tuple[datetime, datetime]]]) -> list[tuple[datetime, datetime]]:
@@ -440,6 +444,7 @@ class CalendarAccountBoardService:
         focus: dict[str, Any],
         invited_account_id: str,
         time_zone: str,
+        review_events: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Name busy meetings overlapping one invitation on the owner's other accounts.
 
@@ -482,7 +487,16 @@ class CalendarAccountBoardService:
                 return {**account, "reason_code": exc.reason_code or "calendar_unavailable"}
             email = snapshot["account_email"]
             conflicts = []
-            for event in snapshot["window_events"]:
+            if review_events is not None:
+                from hushh_mcp.services.calendar_invitations import add_conflicts
+
+                candidates = [
+                    {**e, "account_id": identity["account_id"]}
+                    for e in snapshot["window_events"]
+                    if _event_is_busy(e, email)
+                ]
+                add_conflicts(review_events, candidates, email, time_zone)
+            for event in snapshot["window_events"] if review_events is None else []:
                 if not _event_is_busy(event, email) or _same_meeting(focus, event, time_zone):
                     continue
                 left, right = event_bounds(event, time_zone)
@@ -527,8 +541,13 @@ class CalendarAccountBoardService:
         days: int = 7,
         limit: int = 3,
         prefer_buffer: bool = False,
+        people_busy: PeopleBusy | None = None,
     ) -> list[dict[str, str]]:
-        """Earliest full-duration openings free on every connected account, else none."""
+        """Earliest full-duration openings free on every connected account, else none.
+
+        ``people_busy`` reads when the other people asked about are busy across the same days, so an
+        opening suits them too. Only people who could be read count; no one else is called free.
+        """
         from hushh_mcp.services.calendar_opening_selection import opening_options
 
         start, end = event_bounds(focus, time_zone)
@@ -573,6 +592,8 @@ class CalendarAccountBoardService:
             )
         except GoogleConnectionError:
             return []
+        if people_busy is not None:
+            union = _union_busy([union, await people_busy(windows[0][0], windows[-1][1])])
         gaps = [
             gap
             for day_start, day_end in windows

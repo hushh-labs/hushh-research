@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -16,6 +17,11 @@ from hushh_mcp.consent.scope_labels import human_scope_label
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.connections_service import ConnectionsService
 from hushh_mcp.services.consent_db import ConsentDBService
+from hushh_mcp.services.consent_history_clear import (
+    drop_cleared_entries,
+    drop_cleared_trails,
+    load_cleared_at,
+)
 from hushh_mcp.services.drive_sharing_center_contributor import (
     BUCKETS as DRIVE_BUCKETS,
 )
@@ -25,6 +31,7 @@ from hushh_mcp.services.drive_sharing_center_contributor import (
 from hushh_mcp.services.drive_sharing_center_contributor import (
     DriveSharingCenterContributor,
 )
+from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS, OWNER_RECEIPT_KIND
 from hushh_mcp.services.ria_iam_service import (
     IAMSchemaNotReadyError,
     RIAIAMPolicyError,
@@ -51,7 +58,7 @@ REQUESTER_IDENTITY_METADATA_KEYS: tuple[str, ...] = (
 # Audit rows that record something happening to a grant without changing its
 # state. History keeps them as events but never lets one decide a group's
 # status, label, or position.
-NON_TRANSITION_CONSENT_ACTIONS: frozenset[str] = frozenset({"EXPORT_READ"})
+NON_TRANSITION_CONSENT_ACTIONS: frozenset[str] = frozenset({"EXPORT_READ", *OWNER_RECEIPT_ACTIONS})
 
 
 def requester_identity_metadata(metadata: Any) -> dict[str, Any]:
@@ -129,9 +136,19 @@ class ConsentCenterService:
     _PENDING_STATUSES = {"pending", "request_pending", "sent"}
     _ACTIVE_STATUSES = {"active"}
 
-    def __init__(self, *, read_only: bool = False, require_complete: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        read_only: bool = False,
+        require_complete: bool = False,
+        hide_cleared_history: bool = False,
+    ) -> None:
         self._read_only = read_only
         self._require_complete = require_complete
+        # Only the owner's own Access screen hides what they cleared. Chat and
+        # source reads keep the default and see the whole history.
+        self._hide_cleared_history = hide_cleared_history
+        self._cleared_at_task: asyncio.Task[datetime | None] | None = None
         self._consent_db = ConsentDBService()
         self._identity = ActorIdentityService()
         self._ria = RIAIAMService()
@@ -182,10 +199,30 @@ class ConsentCenterService:
                 )
                 self._marketplace_center = None
 
+    async def _history_cleared_at(self, user_id: str) -> datetime | None:
+        """The owner's clear mark, read once; None shows the whole history."""
+        if not getattr(self, "_hide_cleared_history", False):
+            return None
+
+        async def load() -> datetime | None:
+            try:
+                return await asyncio.to_thread(load_cleared_at, user_id)
+            except Exception as exc:  # never block the consent surface
+                logger.warning(
+                    "consent_center.history_mark_unavailable type=%s", type(exc).__name__
+                )
+                return None
+
+        if self._cleared_at_task is None:
+            self._cleared_at_task = asyncio.create_task(load())
+        return await self._cleared_at_task
+
     async def _drive_counts(self, user_id: str) -> dict[str, int]:
         contributor = getattr(self, "_drive_center", None)
         result = (
-            await contributor.counts(user_id) if contributor else dict.fromkeys(DRIVE_BUCKETS, 0)
+            await contributor.counts(user_id, cleared_at=await self._history_cleared_at(user_id))
+            if contributor
+            else dict.fromkeys(DRIVE_BUCKETS, 0)
         )
         self._drive_schema_available = bool(result.get("schema_available", False))
         return result
@@ -218,6 +255,7 @@ class ConsentCenterService:
             query=query or "",
             offset=drive_offset,
             limit=start + limit - drive_offset,
+            cleared_at=await self._history_cleared_at(user_id),
         )
         self._drive_schema_available = projection["schema_available"]
         if getattr(self, "_require_complete", False) and not self._drive_schema_available:
@@ -262,6 +300,11 @@ class ConsentCenterService:
             return empty
 
     async def _extra_buckets_async(self, user_id: str) -> dict[str, list[dict[str, Any]]]:
+        buckets = await self._load_extra_buckets(user_id)
+        cleared_at = await self._history_cleared_at(user_id)
+        return {**buckets, "history": drop_cleared_entries(buckets["history"], cleared_at)}
+
+    async def _load_extra_buckets(self, user_id: str) -> dict[str, list[dict[str, Any]]]:
         contributor = getattr(self, "_answer_center", None)
         if contributor is None:
             return await self._marketplace_buckets_async(user_id)
@@ -317,14 +360,17 @@ class ConsentCenterService:
         db_client. Run it in a worker thread so it never stalls the asyncio
         event loop and serialises concurrent consent/vault/persona requests.
         """
-        return await run_in_threadpool(self._location_buckets, user_id)
+        buckets = await run_in_threadpool(self._location_buckets, user_id)
+        cleared_at = await self._history_cleared_at(user_id)
+        return {**buckets, "history": drop_cleared_entries(buckets["history"], cleared_at)}
 
     async def _location_counts_async(self, user_id: str) -> dict[str, int]:
         if not getattr(self, "_location_center", None):
             return {"pending": 0, "active": 0, "previous": 0}
         # Keep the contributor's count authority, without loading the full picker.
         try:
-            return await run_in_threadpool(self._location_center.counts, user_id)
+            cleared_at = await self._history_cleared_at(user_id)
+            return await run_in_threadpool(self._location_center.counts, user_id, cleared_at)
         except Exception as exc:
             if getattr(self, "_require_complete", False):
                 raise
@@ -1202,7 +1248,10 @@ class ConsentCenterService:
                 counterpart_type=counterpart_type,
             ),
             "allowed_next_action": self._map_next_action(status, "history"),
-            "issued_at": item.get("issued_at"),
+            # A receipt can reach the ledger long after what it records.
+            "issued_at": metadata.get("occurred_at_ms")
+            if metadata.get("audit_kind") == OWNER_RECEIPT_KIND
+            else item.get("issued_at"),
             "expires_at": item.get("expires_at"),
             "request_url": metadata.get("request_url"),
             "reason": metadata.get("reason"),
@@ -1352,6 +1401,9 @@ class ConsentCenterService:
             or "unknown"
         ).strip()
         parts = [counterpart_type, counterpart_id, cls._chain_subject(entry)]
+        if cls._metadata(entry.get("metadata")).get("audit_kind") == OWNER_RECEIPT_KIND:
+            # Their own row, not mixed with the agent's blocked access.
+            parts.append(OWNER_RECEIPT_KIND)
         return "|".join(part.lower() for part in parts if part)
 
     @staticmethod
@@ -1792,7 +1844,16 @@ class ConsentCenterService:
             history_result.get("items", [])
         ):
             raise RuntimeError("consent_source_history_incomplete")
-        entries = [self._normalize_history(item) for item in history_result.get("items", [])]
+        rows = history_result.get("items", [])
+        entries = [self._normalize_history(item) for item in rows]
+        cleared_at = await self._history_cleared_at(user_id)
+        if cleared_at is not None:
+            entries = drop_cleared_trails(
+                entries,
+                rows,
+                cleared_at,
+                lambda entry: self._chain_key(entry, include_lifecycle=True),
+            )
         return (
             entries
             if getattr(self, "_skip_summary_hydration", False)

@@ -36,6 +36,11 @@ async function openSavedChat() {
       content: conversationId === row.id ? "QA saved answer" : "QA Main answer",
     }] }));
   const composer = () => screen.getByRole("textbox", { name: "Message One" });
+  const expectDraftEmpty = (empty: boolean) => {
+    const group = screen.getByRole("group", { name: empty ? "Message composer, empty" : "Message composer, in use" });
+    expect(group).toContainElement(composer());
+    expect(group).toHaveAttribute("data-composer-draft-empty", String(empty));
+  };
   const choose = async (name: string | RegExp) => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
     fireEvent.click(await screen.findByRole("button", { name }));
@@ -47,20 +52,57 @@ async function openSavedChat() {
   </AgentDockProvider>);
   await choose(/^QA saved chat/);
   await screen.findByText("QA saved answer");
-  return { choose, composer, textPort };
+  return { choose, composer, textPort, expectDraftEmpty };
 }
 
+it("reports content-free composer readiness across literal placeholders, attachments and optimistic sends", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () => {
+    await pending;
+    return calendarChatStream("state");
+  });
+  const { composer, expectDraftEmpty } = await openSavedChat();
+  await waitFor(() => expectDraftEmpty(true));
+  for (const text of ["Message One", " "]) {
+    fireEvent.change(composer(), { target: { value: text } });
+    expectDraftEmpty(false);
+  }
+  fireEvent.change(composer(), { target: { value: "" } });
+  expectDraftEmpty(true);
+  fireEvent.paste(composer(), { clipboardData: { getData: () => "Attached notes. ".repeat(100) } });
+  expect(composer()).toHaveValue("");
+  expectDraftEmpty(false);
+  fireEvent.click(screen.getByRole("button", { name: "Remove text attachment" }));
+  expectDraftEmpty(true);
+
+  fireEvent.change(composer(), { target: { value: "Find a time tomorrow" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  try {
+    expect(composer()).toHaveValue("");
+    expectDraftEmpty(false);
+    await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+    expectDraftEmpty(false);
+  } finally {
+    await act(async () => { release(); });
+  }
+  await waitFor(() => expectDraftEmpty(true));
+}, 15_000);
+
 it.each(["", "Saved chat edits"])("isolates unsent New text when returning to a saved secondary chat with draft %j", async savedDraft => {
-  const { choose, composer } = await openSavedChat();
+  const { choose, composer, expectDraftEmpty } = await openSavedChat();
   if (savedDraft) fireEvent.change(composer(), { target: { value: savedDraft } });
   await choose("Create new chat");
   expect(composer()).toHaveValue("");
+  await waitFor(() => expectDraftEmpty(true));
   expect(screen.queryByText("QA saved answer")).toBeNull();
   fireEvent.change(composer(), { target: { value: "Only in New" } });
   expect(composer()).toHaveValue("Only in New");
+  expectDraftEmpty(false);
   await choose(/^QA saved chat/);
   await screen.findByText("QA saved answer");
   expect(composer()).toHaveValue(savedDraft);
+  await waitFor(() => expectDraftEmpty(!savedDraft));
   await choose("Create new chat");
   expect(composer()).toHaveValue("");
   expect(vi.mocked(ApiService.agentChatRequest).mock.calls.some(([, , streaming]) => streaming)).toBe(false);

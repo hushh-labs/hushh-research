@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const CANONICAL_UID_KEY = "REVIEWER_UID";
@@ -6,6 +7,10 @@ const CANONICAL_PASSPHRASE_KEY = "REVIEWER_VAULT_PASSPHRASE";
 // Second non-production fixture for two-person proofs. No deprecated aliases.
 const COUNTERPART_UID_KEY = "REVIEWER_COUNTERPART_UID";
 const COUNTERPART_PASSPHRASE_KEY = "REVIEWER_COUNTERPART_VAULT_PASSPHRASE";
+// Optional local operator counterpart keys for two-account device/browser tests.
+const OPERATOR_COUNTERPART_UID_KEY = "HUSHH_OPERATOR_COUNTERPART_UID";
+const OPERATOR_COUNTERPART_EMAIL_KEY = "HUSHH_OPERATOR_COUNTERPART_EMAIL";
+const OPERATOR_COUNTERPART_PASSPHRASE_KEY = "HUSHH_OPERATOR_COUNTERPART_VAULT_PASSPHRASE";
 
 const DEPRECATED_UID_KEYS = [
   "NEXT_PUBLIC_REVIEWER_UID",
@@ -52,8 +57,19 @@ export function parseEnvFile(filePath) {
   return parsed;
 }
 
-export function defaultReviewerIdentityEnvFiles({ repoRoot, webDir }) {
+export function defaultOperatorTestSurfacesEnvFile({ homeDir = os.homedir() } = {}) {
+  const trimmed = String(homeDir || "").trim();
+  if (!trimmed) return "";
+  return path.join(trimmed, ".config", "hushh", "operator-test-surfaces.env");
+}
+
+export function defaultReviewerIdentityEnvFiles({
+  repoRoot,
+  webDir,
+  homeDir = os.homedir(),
+}) {
   const candidates = [
+    defaultOperatorTestSurfacesEnvFile({ homeDir }),
     path.join(repoRoot, ".env"),
     path.join(repoRoot, ".env.local"),
     path.join(repoRoot, ".env.local.local"),
@@ -62,7 +78,7 @@ export function defaultReviewerIdentityEnvFiles({ repoRoot, webDir }) {
     path.join(webDir, ".env.uat.local"),
     path.join(repoRoot, "consent-protocol", ".env"),
     path.join(repoRoot, "consent-protocol", ".env.local"),
-  ];
+  ].filter(Boolean);
   return [...new Set(candidates)];
 }
 
@@ -174,13 +190,86 @@ export function resolveReviewerCounterpartIdentity({
 
 // Test surface map: which account each test surface is signed into, so
 // automation never stops to ask the developer for a user or passphrase.
-// Keys: HUSHH_TEST_SURFACE_<NAME>_{UID,VAULT_PASSPHRASE,ENV,DEVICE,ORIGIN}.
+// Keys: HUSHH_TEST_SURFACE_<NAME>_{UID,EMAIL,VAULT_PASSPHRASE,ENV,DEVICE,ORIGIN}.
 // A surface without its own UID uses the canonical reviewer pair. Values are
 // never logged; error messages name keys only.
 export const TEST_SURFACES = Object.freeze(["IPHONE", "SIMULATOR", "ANDROID", "BROWSER"]);
 const TEST_SURFACE_ENVIRONMENTS = Object.freeze(["dev", "uat", "prod"]);
 const UID_PATTERN = /^[^\s'"`\\$]{1,128}$/;
+const EMAIL_PATTERN = /^[^\s'"`\\$@]{1,64}@[^\s'"`\\$@]{1,189}\.[^\s'"`\\$@]{2,63}$/;
 const DEVICE_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function validateEmail(key, value) {
+  if (value.length > 254 || !EMAIL_PATTERN.test(value)) {
+    throw new Error(`${key} must be a valid email address without spaces or quotes.`);
+  }
+  return value;
+}
+
+/**
+ * Resolve the optional local operator counterpart identity used for two-account
+ * device or browser proofs, falling back to resolveReviewerCounterpartIdentity.
+ *
+ * Reads HUSHH_OPERATOR_COUNTERPART_{UID,EMAIL,VAULT_PASSPHRASE} from process.env
+ * first, then envFiles. Never mixes an operator UID with a reviewer passphrase
+ * or vice versa, and never echoes values in errors.
+ */
+export function resolveOperatorCounterpartIdentity({
+  envFiles = [],
+  required = false,
+  requireVaultPassphrase = true,
+} = {}) {
+  const sources = buildSources(envFiles);
+  const uidMatch = lookupValue({ sources, keys: [OPERATOR_COUNTERPART_UID_KEY] });
+  const emailMatch = lookupValue({ sources, keys: [OPERATOR_COUNTERPART_EMAIL_KEY] });
+  const passphraseMatch = lookupValue({
+    sources,
+    keys: [OPERATOR_COUNTERPART_PASSPHRASE_KEY],
+  });
+
+  const email = emailMatch ? validateEmail(OPERATOR_COUNTERPART_EMAIL_KEY, emailMatch.value) : "";
+
+  if (!uidMatch) {
+    if (passphraseMatch) {
+      throw new Error(
+        `${OPERATOR_COUNTERPART_PASSPHRASE_KEY} is set without ${OPERATOR_COUNTERPART_UID_KEY}; an operator counterpart passphrase is never paired with another account.`
+      );
+    }
+    const reviewerCounterpart = resolveReviewerCounterpartIdentity({
+      envFiles,
+      required,
+      requireVaultPassphrase,
+    });
+    if (!reviewerCounterpart) return null;
+    return {
+      ...reviewerCounterpart,
+      email,
+      emailSourceKey: emailMatch?.key || "",
+      fallbackToReviewerCounterpart: true,
+    };
+  }
+
+  if (!UID_PATTERN.test(uidMatch.value)) {
+    throw new Error(
+      `${OPERATOR_COUNTERPART_UID_KEY} must be a single account id without spaces or quotes.`
+    );
+  }
+  if (requireVaultPassphrase && !passphraseMatch) {
+    throw new Error(
+      `${OPERATOR_COUNTERPART_UID_KEY} is set without ${OPERATOR_COUNTERPART_PASSPHRASE_KEY}; set both or neither.`
+    );
+  }
+
+  return {
+    reviewerUid: uidMatch.value,
+    reviewerVaultPassphrase: passphraseMatch?.value || "",
+    email,
+    uidSourceKey: uidMatch.key,
+    passphraseSourceKey: passphraseMatch?.key || "",
+    emailSourceKey: emailMatch?.key || "",
+    fallbackToReviewerCounterpart: false,
+  };
+}
 
 export function testSurfaceKey(surface, field) {
   return `HUSHH_TEST_SURFACE_${surface}_${field}`;
@@ -230,11 +319,14 @@ export function resolveTestSurfaceIdentity({
   const read = (field) => lookupValue({ sources, keys: [testSurfaceKey(name, field)] });
 
   const uidMatch = read("UID");
+  const emailMatch = read("EMAIL");
   const passphraseMatch = read("VAULT_PASSPHRASE");
+  const email = emailMatch?.value || "";
   const environment = read("ENV")?.value || "";
   const device = read("DEVICE")?.value || "";
   const origin = read("ORIGIN")?.value || "";
 
+  if (email) validateEmail(testSurfaceKey(name, "EMAIL"), email);
   if (environment && !TEST_SURFACE_ENVIRONMENTS.includes(environment)) {
     throw new Error(
       `${testSurfaceKey(name, "ENV")} must be one of ${TEST_SURFACE_ENVIRONMENTS.join(", ")}.`
@@ -245,7 +337,7 @@ export function resolveTestSurfaceIdentity({
   }
   if (origin) validateOrigin(testSurfaceKey(name, "ORIGIN"), origin);
 
-  const placement = { surface: name, environment, device, origin };
+  const placement = { surface: name, email, environment, device, origin };
 
   if (!uidMatch) {
     if (passphraseMatch) {

@@ -157,6 +157,35 @@ describe("FeedPushPrompt", () => {
     await waitFor(() => expect(state.openSettings).toHaveBeenCalledOnce());
   });
 
+  it("keeps notification settings available after a native bridge failure", async () => {
+    state.native = true;
+    state.deliveryMode = "push_blocked";
+    state.openSettings.mockRejectedValueOnce(new Error("bridge detail"))
+      .mockResolvedValueOnce({ opened: false }).mockResolvedValueOnce({ opened: true });
+    render(<FeedPushPrompt />);
+    const open = () => screen.getByRole("button", { name: "Open settings" });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fireEvent.click(open());
+      expect(await screen.findByText("Couldn’t open notification settings. Try again.")).toBeVisible();
+      expect(open()).toBeEnabled();
+    }
+    fireEvent.click(open());
+    expect(await screen.findByText("Notifications are off in device settings.")).toBeVisible();
+    expect(state.retry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the alarm prompt available when the device request rejects", async () => {
+    state.native = true;
+    state.deliveryMode = "push_active";
+    state.deliveryDetail = "native_emergency_alarm_not_authorized";
+    state.requestAlarm.mockRejectedValueOnce(new Error("bridge detail"));
+    render(<FeedPushPrompt />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow alarms" }));
+    expect(await screen.findByText("Couldn’t request alarm permission. Try again.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Allow alarms" })).toBeEnabled();
+    expect(state.retry).not.toHaveBeenCalled();
+  });
+
   it("does not hide quiet OS settings behind a successfully registered token", async () => {
     state.native = true;
     state.deliveryMode = "push_active";
@@ -269,9 +298,21 @@ describe("OneAppNotificationBanner", () => {
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
 
-  it("stays hidden on Chat, /one home, Location, and Connect routes", () => {
+  it("stays hidden on Chat, /one home, Consent Center, Location, and Connect routes", () => {
     setPermission("default");
-    for (const suppressedPath of ["/", "/agent", "/one", "/one/location", "/one/location/map", "/one/connect", "/one/connect/settings", "/connect"]) {
+    for (const suppressedPath of [
+      "/",
+      "/agent",
+      "/one",
+      "/one/consent",
+      "/one/consents",
+      "/consents",
+      "/one/location",
+      "/one/location/map",
+      "/one/connect",
+      "/one/connect/settings",
+      "/connect",
+    ]) {
       expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
       const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
       expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
@@ -301,12 +342,10 @@ describe("OneAppNotificationBanner", () => {
     });
 
     expect(screen.getByTestId("one-notification-permission-dialog")).toBeTruthy();
-    expect(screen.getByText("Allow notifications?")).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Allow notifications?" })).toBeTruthy();
+    expect(screen.getByText("You can change this anytime in Settings.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Not now" }).className).toContain("h-11");
+    expect(screen.getByRole("button", { name: "Allow" }).className).toContain("h-11");
 
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
 

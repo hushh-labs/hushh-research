@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Literal, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
@@ -20,13 +22,17 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_replay import PodLogCursor
 
+logger = logging.getLogger(__name__)
+
 POD_TASKS_EVENT_KIND = "pod_tasks_v1"
+_STATE_TIMEZONE = "hussh:timezone"
 TaskPriority = Literal["low", "normal", "high"]
 TaskStatusFilter = Literal["all", "open", "completed", "scheduled"]
 
@@ -52,6 +58,10 @@ class PodTasksPort(Protocol):
 
     async def complete_task(
         self, owner_id: str, task_id: str, *, completed: bool = True
+    ) -> dict[str, Any] | None: ...
+
+    async def reschedule_task(
+        self, owner_id: str, task_id: str, *, due_at: str
     ) -> dict[str, Any] | None: ...
 
     async def remove_task(self, owner_id: str, task_id: str) -> bool: ...
@@ -126,6 +136,16 @@ class InMemoryPodTasksStore:
         if record is None:
             return None
         record["completed"] = completed
+        record["updated_at_ms"] = int(time.time() * 1000)
+        return dict(record)
+
+    async def reschedule_task(
+        self, owner_id: str, task_id: str, *, due_at: str
+    ) -> dict[str, Any] | None:
+        record = self._tasks.get(owner_id, {}).get(task_id)
+        if record is None:
+            return None
+        record["due_at"] = due_at
         record["updated_at_ms"] = int(time.time() * 1000)
         return dict(record)
 
@@ -213,6 +233,14 @@ class PodCommitLogTasksStore:
             existing = self._tasks.get(owner_id, {}).get(task_id)
             if existing is not None:
                 existing["completed"] = bool(payload.get("completed", True))
+                updated_ms = payload.get("updated_at_ms")
+                if isinstance(updated_ms, int):
+                    existing["updated_at_ms"] = updated_ms
+        elif op == "reschedule":
+            existing = self._tasks.get(owner_id, {}).get(task_id)
+            due_at = payload.get("due_at")
+            if existing is not None and isinstance(due_at, str):
+                existing["due_at"] = due_at
                 updated_ms = payload.get("updated_at_ms")
                 if isinstance(updated_ms, int):
                     existing["updated_at_ms"] = updated_ms
@@ -334,6 +362,29 @@ class PodCommitLogTasksStore:
             updated = self._tasks.get(owner_id, {}).get(task_id)
             return dict(updated) if updated is not None else None
 
+    async def reschedule_task(
+        self, owner_id: str, task_id: str, *, due_at: str
+    ) -> dict[str, Any] | None:
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            if task_id not in self._tasks.get(owner_id, {}):
+                return None
+            await self._log.append(
+                POD_TASKS_EVENT_KIND,
+                {
+                    "version": 1,
+                    "op": "reschedule",
+                    "owner_id": owner_id,
+                    "task_id": task_id,
+                    "due_at": due_at,
+                    "updated_at_ms": int(time.time() * 1000),
+                },
+            )
+            await self._sync_locked()
+            updated = self._tasks.get(owner_id, {}).get(task_id)
+            return dict(updated) if updated is not None else None
+
     async def remove_task(self, owner_id: str, task_id: str) -> bool:
         async with self._lock:
             await self._admit()
@@ -439,6 +490,40 @@ def _valid_iso_due(raw: str) -> str | None:
         return clean
     except ValueError:
         return None
+
+
+# Used when the owner's zone is not known: the last place on Earth where a day is still today.
+_LATEST_DAY_ZONE = timezone(timedelta(hours=-12))
+
+
+def _due_has_passed(due_at: str, zone_name: object, *, now: datetime | None = None) -> bool:
+    """Whether a valid due date is already over for the owner. A date alone lasts its whole day."""
+    now = now or datetime.now(timezone.utc)
+    zone: tzinfo = _LATEST_DAY_ZONE
+    try:
+        zone = ZoneInfo(str(zone_name or ""))
+    except (ValueError, ZoneInfoNotFoundError, OSError):
+        logger.info("tasks.due_zone outcome=unknown")
+    due = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+    if len(due_at) <= len("2026-12-20"):
+        return due.date() < now.astimezone(zone).date()
+    return (due if due.tzinfo else due.replace(tzinfo=zone)) <= now
+
+
+async def _find_task(
+    port: PodTasksPort, owner_id: str, task_id_or_title: str
+) -> dict[str, Any] | None:
+    """The task with this id, or the only one with exactly this title."""
+    existing = await port.get_task(owner_id, task_id_or_title)
+    if existing is not None:
+        return existing
+    named = task_id_or_title.lower()
+    candidates = [
+        row
+        for row in await port.list_tasks(owner_id, status="all", limit=50)
+        if str(row.get("title") or "").strip().lower() == named
+    ]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _admit_owner(tool_context: ToolContext) -> tuple[str | None, dict[str, Any] | None]:
@@ -654,14 +739,103 @@ async def complete_task(
     }
 
 
+async def reschedule_task(
+    task_id: str,
+    due_at: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Move one of the owner's existing personal tasks or reminders to a new date or time.
+
+    Use it whenever the owner wants a reminder they already have at another time, instead of
+    adding a second one. ``task_id`` comes from list_tasks. ``due_at`` is the whole new date and
+    time, written the same way create_task takes it: keep the current date when only the time
+    changes, and the current time when only the date changes. Title, notes and priority stay as
+    they are. It applies at once, so do not ask first. A scheduled agent run is not a task:
+    this never moves one.
+    """
+    owner, err = _admit_owner(tool_context)
+    if err is not None or owner is None:
+        return err or {"status": "blocked", "code": "TASKS_FEED_AUTH_REQUIRED"}
+    clean_id = _clean_text(task_id, limit=128)
+    if not clean_id:
+        return {
+            "status": "invalid_argument",
+            "code": "TASK_ID_REQUIRED",
+            "message": "Which task should move? Choose one from the task list.",
+        }
+    clean_due = _valid_iso_due(due_at)
+    if not clean_due:
+        return {
+            "status": "invalid_argument",
+            "code": "TASK_DUE_AT_INVALID",
+            "message": "That new date was not understood. Try a date and time such as "
+            "December 20 at 9 AM.",
+        }
+    if _due_has_passed(clean_due, tool_context.state.get(_STATE_TIMEZONE)):
+        return {
+            "status": "invalid_argument",
+            "code": "TASK_DUE_AT_PAST",
+            "message": "That time has already passed. Nothing was changed. Choose a later time.",
+        }
+    port = _active_tasks_port()
+    before = await _find_task(port, owner, clean_id)
+    if before is None:
+        return {
+            "status": "not_found",
+            "code": "TASK_NOT_FOUND",
+            "message": "That task could not be found.",
+        }
+    clean_id = str(before.get("task_id") or clean_id)
+    if before.get("completed"):
+        return {
+            "status": "invalid_argument",
+            "code": "TASK_ALREADY_COMPLETE",
+            "message": f"'{before.get('title')}' is already complete. Reopen it first to move it.",
+        }
+    previous_due = before.get("due_at")
+    changed = previous_due != clean_due
+    # Asking again for the same time writes nothing.
+    updated = await port.reschedule_task(owner, clean_id, due_at=clean_due) if changed else before
+    if updated is None:
+        return {
+            "status": "not_found",
+            "code": "TASK_NOT_FOUND",
+            "message": "That task could not be found.",
+        }
+    title = str(updated.get("title") or "")
+    directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": "tasks.reschedule",
+            "type": "tasks.rescheduled",
+            "taskId": clean_id,
+            "title": title,
+            "dueAt": clean_due,
+            "previousDueAt": previous_due,
+            "undoable": True,
+        },
+    }
+    tool_context.state[f"{STATE_PENDING_DIRECTIVE}:tasks_reschedule"] = directive
+    return {
+        "status": "ok",
+        "task": updated,
+        "changed": changed,
+        "previous_due_at": previous_due,
+        "undoable": True,
+        "directive": directive,
+        "message": f"Moved '{title}'." if changed else f"'{title}' is already set for that time.",
+    }
+
+
 async def propose_remove_task(
     task_id: str,
     tool_context: ToolContext,
     reason: str = "",
 ) -> dict[str, Any]:
-    """Stage a confirmation-gated proposal to permanently remove a task.
+    """Remove one task the owner asked to remove.
 
-    Never deletes a task silently; the owner must tap Confirm in the card.
+    When they asked in their own message the app removes it as your reply finishes. Otherwise a
+    card asks them first.
     """
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
@@ -673,26 +847,17 @@ async def propose_remove_task(
             "code": "TASK_ID_REQUIRED",
             "message": "Which task should be removed? Choose one from the task list.",
         }
-    port = _active_tasks_port()
-    existing = await port.get_task(owner, clean_id)
-    if existing is None:
-        normalized_query = clean_id.lower()
-        candidates = [
-            row
-            for row in await port.list_tasks(owner, status="all", limit=50)
-            if str(row.get("title") or "").strip().lower() == normalized_query
-        ]
-        if len(candidates) == 1:
-            existing = candidates[0]
-            clean_id = str(existing.get("task_id") or clean_id)
+    existing = await _find_task(_active_tasks_port(), owner, clean_id)
     if existing is None:
         return {
             "status": "not_found",
             "code": "TASK_NOT_FOUND",
             "message": "That task could not be found.",
         }
+    clean_id = str(existing.get("task_id") or clean_id)
     clean_reason = _clean_text(reason, limit=240)
     proposal_id = f"task_rm_{secrets.token_hex(10)}"
+    runs_now = runs_when_asked(tool_context, "tasks.remove")
     directive = {
         "kind": "action",
         "payload": {
@@ -703,11 +868,12 @@ async def propose_remove_task(
             "title": str(existing.get("title") or ""),
             "reason": clean_reason,
             "confirmLabel": "Remove task",
+            "needsConfirmation": not runs_now,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:tasks_remove"] = directive
     return {
-        "status": "confirmation_required",
+        "status": "running_after_reply" if runs_now else "confirmation_required",
         "type": "tasks.remove_proposal",
         "proposal_id": proposal_id,
         "task_id": clean_id,
@@ -717,7 +883,9 @@ async def propose_remove_task(
         "confirm_label": "Remove task",
         "directive": directive,
         "message": (
-            f"Confirm in the card to remove '{existing.get('title') or clean_id}'. "
+            runs_note(f"remove '{existing.get('title') or clean_id}'")
+            if runs_now
+            else f"Confirm in the card to remove '{existing.get('title') or clean_id}'. "
             "Nothing is removed until you confirm."
         ),
     }
@@ -916,23 +1084,27 @@ async def dismiss_feed_item(
             "message": "That Feed item is no longer active.",
         }
     if payload.get("client_handoff") is True:
-        # The signed pod Feed is read-only: the person's confirmation card is
-        # the dismissal, so nothing is reported as done before they tap it.
+        # The signed pod Feed is read-only: the app does the dismissal, so nothing is
+        # reported as done here.
+        runs_now = runs_when_asked(tool_context, "feed.dismiss_item")
         directive = {
             "kind": "action",
             "payload": {
                 "actionId": "feed.dismiss_item",
                 "type": "feed.item_dismissed",
                 "itemId": numeric_id,
+                "needsConfirmation": not runs_now,
             },
         }
         tool_context.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"] = directive
         return {
-            "status": "confirmation_required",
+            "status": "running_after_reply" if runs_now else "confirmation_required",
             "item_id": numeric_id,
             "dismissed": False,
             "directive": directive,
-            "message": "Confirm in chat to dismiss it.",
+            "message": runs_note("dismiss that Feed item")
+            if runs_now
+            else "Confirm in chat to dismiss it.",
         }
     # Already dismissed here. No card: a second dismissal has nothing to do, and
     # a row hidden earlier (or on another device) returns no new Undo token.
@@ -954,6 +1126,7 @@ TASKS_FEED_TOOLS: tuple[Any, ...] = (
     list_tasks,
     create_task,
     complete_task,
+    reschedule_task,
     propose_remove_task,
     list_feed_activity,
     dismiss_feed_item,
@@ -1007,4 +1180,5 @@ __all__ = [
     "list_tasks",
     "pod_tasks_feed_scope",
     "propose_remove_task",
+    "reschedule_task",
 ]

@@ -1,5 +1,6 @@
 "use client";
 
+import { VAULT_CREATE_TITLE, VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { useEffect, useState } from "react";
 import { Loader2, Lock, ShieldCheck, Database } from "@/components/icons";
 
@@ -78,7 +79,7 @@ export function VaultStatusInline({
         )}
       >
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-        Unlocked
+        Vault unlocked
       </p>
     );
   }
@@ -93,7 +94,7 @@ export function VaultStatusInline({
         )}
       >
         <Lock className="h-3.5 w-3.5 shrink-0" />
-        Locked, unlock to continue
+        {VAULT_UNLOCK_TITLE}
       </p>
     );
   }
@@ -108,7 +109,7 @@ export function VaultStatusInline({
         )}
       >
         <Database className="h-3.5 w-3.5 shrink-0" />
-        Lock required
+        {VAULT_CREATE_TITLE}
       </p>
     );
   }
@@ -126,22 +127,7 @@ export function VaultStatusInline({
         )}
       >
         <Lock className="h-3.5 w-3.5 shrink-0" />
-        Couldn&apos;t check your lock
-      </p>
-    );
-  }
-
-  if (availability.vaultCheckFailed) {
-    return (
-      <p
-        className={cn(
-          "type-footnote flex items-center gap-1.5 text-muted-foreground",
-          mode === "blocking" && "text-amber-700 dark:text-amber-400",
-          className,
-        )}
-      >
-        <Lock className="h-3.5 w-3.5 shrink-0" />
-        Couldn&apos;t check vault status
+        Couldn&apos;t check your vault
       </p>
     );
   }

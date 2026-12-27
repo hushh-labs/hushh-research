@@ -23,19 +23,15 @@ export const CONNECT_CONNECTIONS_SUMMARY_CHEVRON_CLASSNAME =
  */
 export const CONNECT_PAGE_CONTENT_CLASSNAME = "min-w-0";
 
-/**
- * SwipeViews clips neighbouring panes. Give its clipping viewport an 8px
- * guard on either side, then restore the content's original alignment inside
- * each pane. Without this, the Circles heading and first tile sit flush with
- * the clip edge: a sub-pixel swipe offset can trim the first letter, and the
- * tile's hover/focus border is cut at the same edge.
- */
-export const CONNECT_SWIPE_CLIP_GUARD_CLASSNAME = "-mx-2 w-[calc(100%+1rem)]";
+// Include the shell gutters in the gesture surface. Restore the same inset
+// inside each pane so the list, sticky search and Circles stay aligned.
+export const CONNECT_SWIPE_CLIP_GUARD_CLASSNAME =
+  "-mx-[var(--app-bottom-shell-inline-inset)] w-auto";
 // Inert panes still paint. The Connections sticky search has negative gutters
 // that otherwise cross into Circles. Clip only the inactive pane horizontally;
 // `clip` preserves the app scroll root and the active search's sticky behavior.
 export const CONNECT_SWIPE_PANE_INSET_CLASSNAME =
-  "px-2 [[role=tabpanel][aria-hidden=true]_&]:overflow-x-clip";
+  "px-[var(--app-bottom-shell-inline-inset)] [[role=tabpanel][aria-hidden=true]_&]:overflow-x-clip";
 
 /** Let identities use the room a responsive row gives them instead of cutting
  * meaningful names and masked contact details behind an ellipsis. */

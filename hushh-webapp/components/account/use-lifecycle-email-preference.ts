@@ -26,7 +26,31 @@ export interface LifecycleEmailDraft {
   timeZone: string | null;
 }
 
-const lifecyclePreferenceWarmCache = new Map<string, LifecycleEmailPreference>();
+type CachedLifecyclePreference = {
+  generation: number;
+  value: LifecycleEmailPreference;
+};
+
+type LifecyclePreferenceListener = (
+  sourceScope: object,
+  ownerId: string,
+  sessionGeneration: number,
+  value: LifecycleEmailPreference,
+) => void;
+
+const lifecyclePreferenceWarmCache = new Map<string, CachedLifecyclePreference>();
+const lifecyclePreferenceListeners = new Set<LifecyclePreferenceListener>();
+
+function publishLifecyclePreferenceUpdate(
+  sourceScope: object,
+  ownerId: string,
+  sessionGeneration: number,
+  value: LifecycleEmailPreference,
+): void {
+  for (const listener of lifecyclePreferenceListeners) {
+    listener(sourceScope, ownerId, sessionGeneration, value);
+  }
+}
 
 export function useLifecycleEmailPreference(userId: string | null) {
   const generation = getAuthSessionGeneration();
@@ -56,14 +80,51 @@ export function useLifecycleEmailPreference(userId: string | null) {
     const unsubscribe = Capacitor.isNativePlatform()
       ? subscribeNativePrivacyObservation(retireToast)
       : () => undefined;
+    const onPeerUpdate: LifecyclePreferenceListener = (
+      sourceScope,
+      ownerId,
+      sessionGeneration,
+      value,
+    ) => {
+      if (
+        sourceScope === scope ||
+        !userId ||
+        ownerId !== userId ||
+        sessionGeneration !== generation ||
+        !scope.active ||
+        !scope.owner ||
+        scope.owner.userId !== userId ||
+        scope.owner.generation !== generation ||
+        !isValidatedAuthSessionOwnerCurrent(scope.owner) ||
+        scope.saving
+      ) {
+        return;
+      }
+      scope.sequence++;
+      scope.action++;
+      setSnapshot({
+        scope,
+        value,
+        actionRemindersDraft: value.actionRemindersEnabled,
+        nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
+        quietHoursDraft: value.quietHoursEnabled,
+        timeZoneDraft: value.timeZone,
+        loading: false,
+        busy: false,
+        error: null,
+        saved: false,
+      });
+    };
+    lifecyclePreferenceListeners.add(onPeerUpdate);
     return () => {
       scope.active = false;
       scope.sequence++;
       scope.action++;
+      lifecyclePreferenceListeners.delete(onPeerUpdate);
       retireToast();
       unsubscribe();
     };
-  }, [scope]);
+  }, [scope, userId, generation]);
 
   const current = useCallback(
     () =>
@@ -98,7 +159,8 @@ export function useLifecycleEmailPreference(userId: string | null) {
 
   const empty = useCallback(
     (): Snapshot => {
-      const cached = userId ? lifecyclePreferenceWarmCache.get(userId) ?? null : null;
+      const entry = userId ? lifecyclePreferenceWarmCache.get(userId) ?? null : null;
+      const cached = entry && entry.generation === generation ? entry.value : null;
       if (cached) {
         return {
           scope,
@@ -126,7 +188,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
         saved: false,
       };
     },
-    [scope, userId],
+    [scope, userId, generation],
   );
 
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
@@ -138,13 +200,16 @@ export function useLifecycleEmailPreference(userId: string | null) {
     const attempt = ++scope.sequence;
     scope.action++;
     const isCurrent = () => current() && scope.sequence === attempt;
-    if (!userId || !lifecyclePreferenceWarmCache.has(userId)) {
+    const cachedEntry = userId ? lifecyclePreferenceWarmCache.get(userId) : undefined;
+    if (!userId || !cachedEntry || cachedEntry.generation !== generation) {
       setSnapshot(empty());
     }
     try {
       const value = await LifecycleEmailPreferenceService.read(userId!, isCurrent);
-      if (userId) lifecyclePreferenceWarmCache.set(userId, value);
       if (isCurrent()) {
+        if (userId && generation !== null) {
+          lifecyclePreferenceWarmCache.set(userId, { generation, value });
+        }
         setSnapshot({
           ...empty(),
           value,
@@ -164,7 +229,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
         });
       }
     }
-  }, [current, scope, empty, userId]);
+  }, [current, scope, empty, userId, generation]);
 
   useEffect(() => {
     void refresh();
@@ -236,6 +301,9 @@ export function useLifecycleEmailPreference(userId: string | null) {
       });
       const value = await operation;
       if (isCurrent()) {
+        if (userId && generation !== null) {
+          lifecyclePreferenceWarmCache.set(userId, { generation, value });
+        }
         setSnapshot((s) => ({
           ...s,
           value,
@@ -246,6 +314,9 @@ export function useLifecycleEmailPreference(userId: string | null) {
           busy: false,
           saved: true,
         }));
+        if (userId && generation !== null) {
+          publishLifecyclePreferenceUpdate(scope, userId, generation, value);
+        }
       }
       return true;
     } catch (error) {

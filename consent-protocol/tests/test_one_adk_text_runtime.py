@@ -1458,6 +1458,65 @@ def test_puppy_final_cut_keeps_latest_pair_when_a_four_turn_step_would_erase_it(
     assert request.contents == contents[-3:]
 
 
+async def test_a_direct_turn_runs_no_further_step_once_its_device_is_removed(monkeypatch):
+    """Nothing is cancelled here, so only the check in front of each tool can refuse."""
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp.services import pod_subject_work
+
+    removed: set[str] = set()
+    ran: list[str] = []
+    monkeypatch.setattr(pod_subject_work, "subject_revoked", lambda device: device in removed)
+
+    async def first() -> dict:
+        ran.append("first")
+        removed.add("tdv_lost")
+        return {"ok": True}
+
+    async def second() -> dict:
+        ran.append("second")
+        return {"ok": True}
+
+    steps = iter(["first", "second"])
+
+    class _Model(BaseLlm):
+        async def generate_content_async(self, llm_request, stream=False):
+            name = next(steps, None)
+            call = genai_types.FunctionCall(name=name, args={}) if name else None
+            part = genai_types.Part(function_call=call) if call else genai_types.Part(text="Done")
+            yield LlmResponse(content=genai_types.Content(role="model", parts=[part]))
+
+    monkeypatch.setattr(
+        text_runtime,
+        "build_one_text_agent",
+        lambda **_kwargs: LlmAgent(
+            name="one", model=_Model(model="fixture"), tools=[first, second]
+        ),
+    )
+
+    async def turn() -> None:
+        async for _event in text_runtime.stream_one_text_turn(
+            user_id="u1",
+            consent_token="opaque",  # noqa: S106 - synthetic authority fixture
+            conversation_id="c1",
+            message="do both",
+            history=[],
+            timezone="America/Los_Angeles",
+            screen_context={},
+            pkm_context="",
+            runtime_provider="gemini",
+            runtime_model="gemini-4-hydrogen",
+            runtime_mode="hushh_managed_vertex",
+            runtime_credential=None,
+        ):
+            pass
+
+    await pod_subject_work.run_until_revoked("tdv_lost", turn())
+    assert ran == ["first"]
+
+
 @pytest.mark.parametrize("oversized", [False, True])
 def test_puppy_fits_the_latest_digest_lines_in_a_narrow_window(oversized):
     from google.adk.models.llm_request import LlmRequest
@@ -1495,10 +1554,11 @@ def test_puppy_fits_the_latest_digest_lines_in_a_narrow_window(oversized):
 
 
 @pytest.mark.parametrize("single_memory", [True, False])
-async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_one_memory(
+async def test_a_pod_turn_leaves_out_older_memory_when_the_owner_has_one_memory(
     monkeypatch, tmp_path, single_memory
 ):
     """The caller does not say which memory format the owner uses, so the pod checks."""
+    from hushh_mcp.one_adk.memory_page_tools import MEMORY_PAGE_TOOLS
     from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
     from hushh_mcp.services import pod_memory_document, pod_memory_service
     from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
@@ -1533,7 +1593,8 @@ async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_on
     def _build(**kwargs):
         agent = build(**kwargs)
         seen["tools"] = {
-            getattr(tool, "name", None) or getattr(tool, "__name__", "") for tool in agent.tools
+            getattr(tool, "name", None) or getattr(tool, "__name__", ""): tool
+            for tool in agent.tools
         }
         return agent
 
@@ -1574,4 +1635,6 @@ async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_on
     assert ("peanuts" in str(seen["state"])) is not single_memory
     assert seen["state"].get(STATE_SINGLE_MEMORY, False) is single_memory
     assert (seen["memory_service"] is None) is single_memory
-    assert (recall & seen["tools"]) == (set() if single_memory else recall)
+    # Both can look pages up; only the one-memory lookup is bound to memory.md.
+    assert recall <= set(seen["tools"])
+    assert ({seen["tools"][name] for name in recall} == set(MEMORY_PAGE_TOOLS)) is single_memory

@@ -42,30 +42,70 @@ function formatHeadlinePublished(value: string | null | undefined): string | nul
 }
 
 const NEWS_SYMBOL_ALIASES: Record<string, readonly string[]> = {
-  AAPL: ["apple"],
-  AMZN: ["amazon"],
+  AAPL: ["apple", "iphone", "ipad", "macbook", "tim cook"],
+  AMZN: ["amazon", "aws", "prime video"],
   BA: ["boeing"],
-  GOOGL: ["google", "alphabet"],
-  META: ["meta", "facebook", "instagram"],
-  MSFT: ["microsoft"],
+  "BRK.B": ["berkshire", "berkshire hathaway", "warren buffett"],
+  COST: ["costco"],
+  CVX: ["chevron"],
+  GOOGL: ["google", "alphabet", "youtube", "waymo"],
+  JNJ: ["johnson & johnson", "johnson and johnson"],
+  JPM: ["jpmorgan", "jp morgan", "chase"],
+  META: ["meta platforms", "facebook", "instagram", "whatsapp"],
+  MSFT: ["microsoft", "azure", "xbox", "copilot"],
   NFLX: ["netflix"],
-  NVDA: ["nvidia"],
-  TSLA: ["tesla"],
+  NVDA: ["nvidia", "geforce", "blackwell", "jensen huang"],
+  TSLA: ["tesla", "cybertruck"],
+  VOO: ["vanguard s&p 500"],
+  XOM: ["exxon", "exxonmobil", "exxon mobil"],
 };
+
+function textMentionsNewsSymbol(text: string, symbol: string): boolean {
+  const cleanSym = normalizeMarketSymbol(symbol);
+  if (!cleanSym || !text) return false;
+  if (cleanSym.length >= 2) {
+    const escapedSym = cleanSym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|[^A-Za-z0-9])${escapedSym}($|[^A-Za-z0-9])`).test(text)) {
+      return true;
+    }
+  }
+  const lowered = text.toLowerCase();
+  const aliases = NEWS_SYMBOL_ALIASES[cleanSym] || [];
+  return aliases.some((alias) => {
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(lowered);
+  });
+}
+
+export function resolveRelevantNewsSymbol(row: KaiHomeNewsItem, preferredSymbol?: string | null): string | null {
+  const title = String(row.title || "");
+  const summary = String(row.summary || "");
+  const combined = `${title} ${summary}`.trim();
+  const preferred = normalizeMarketSymbol(preferredSymbol);
+  if (preferred && preferred !== "ALL" && textMentionsNewsSymbol(combined, preferred)) {
+    return preferred;
+  }
+  // Prefer a symbol directly mentioned in the headline over an incidental provider bucket tag
+  for (const candidate of Object.keys(NEWS_SYMBOL_ALIASES)) {
+    if (textMentionsNewsSymbol(title, candidate)) {
+      return candidate;
+    }
+  }
+  const raw = normalizeMarketSymbol(row.symbol);
+  if (raw && raw !== "MARKET" && raw !== "GENERAL" && raw !== "NEWS" && raw !== "MACRO") {
+    if (textMentionsNewsSymbol(combined, raw)) {
+      return raw;
+    }
+  }
+  return null;
+}
 
 export function shouldShowNewsCompanyLogo(row: KaiHomeNewsItem): boolean {
   const symbol = normalizeMarketSymbol(row.symbol);
-  const title = String(row.title || "").toLowerCase();
-  if (!symbol || symbol === "MARKET" || !title) return false;
-
-  const aliases = [
-    symbol.toLowerCase(),
-    ...(NEWS_SYMBOL_ALIASES[symbol] || []),
-  ];
-  return aliases.some((alias) => {
-    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(title);
-  });
+  if (!symbol || symbol === "MARKET" || symbol === "GENERAL" || symbol === "NEWS" || symbol === "MACRO") {
+    return false;
+  }
+  return textMentionsNewsSymbol(String(row.title || ""), symbol);
 }
 
 export function marketNewsImageUrl(value: unknown): string | null {
@@ -118,15 +158,16 @@ export function OneMarketNewsCover({ row, className, thumbnail = false }: { row:
   );
 }
 
-export function OneMarketNewsRow({ row, showSummary = false, className }: {
+export function OneMarketNewsRow({ row, showSummary = false, className, activeSymbol }: {
   row: KaiHomeNewsItem;
   showSummary?: boolean;
   className?: string;
+  activeSymbol?: string | null;
 }) {
   const href = validArticleUrl(row.url);
   const published = formatHeadlinePublished(row.published_at);
-  const symbol = normalizeMarketSymbol(row.symbol);
-  const showTickerBadge = Boolean(symbol && symbol !== "MARKET" && symbol !== "GENERAL" && symbol !== "NEWS");
+  const displaySymbol = resolveRelevantNewsSymbol(row, activeSymbol);
+  const showTickerBadge = Boolean(displaySymbol);
   const fullTimestamp = row.published_at ? new Date(row.published_at).toLocaleString() : undefined;
 
   return (
@@ -142,7 +183,7 @@ export function OneMarketNewsRow({ row, showSummary = false, className }: {
           <span className={cn(marketBriefingStyles.newsMetadata, "mt-1 flex flex-wrap items-center gap-1.5 truncate")}>
             {showTickerBadge ? (
               <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-foreground">
-                {symbol}
+                {displaySymbol}
               </span>
             ) : null}
             <span className="truncate">{row.source_name?.trim() || "Market news"}</span>

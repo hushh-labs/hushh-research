@@ -201,7 +201,7 @@ describe("native Memory workspace ownership", () => {
   });
 
   it("does not admit the Memory workspace on a child route", () => {
-    harness.pathname = "/one/pkm/recent/";
+    harness.pathname = "/one/pkm/location/";
     render(<Fixture />);
     expect(harness.options!.active).toBe(false);
     expect(harness.registrations).toBe(0);

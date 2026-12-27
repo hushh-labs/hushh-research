@@ -48,6 +48,7 @@ describe("Files form submission", () => {
         screen.getByRole("button", { name: "New folder", exact: true }),
       ).toBeEnabled(),
     );
+    expect(screen.queryByTestId("files-recent")).toBeNull();
   });
 
   it("waits for the initial library read before enabling file actions", async () => {
@@ -344,6 +345,18 @@ describe("Files form submission", () => {
     const tablist = within(switcher).getByRole("tablist");
     expect(tablist).toHaveAttribute("data-ui-variant", "compact");
     expect(within(tablist).getByRole("tab", { name: "Personal wiki" })).toBeInTheDocument();
+  });
+
+  it("keeps the Files upload link and picker out of Personal wiki", async () => {
+    render(<FilesWorkspace initialFolder="personal-wiki" initialAction="upload" />);
+    await screen.findByTestId("files-personal-wiki-view");
+    expect(screen.queryByLabelText("Choose a file to upload")).toBeNull();
+    expect(screen.queryByTestId("files-link-notice")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(await screen.findByLabelText("Choose a file to upload")).toBeInTheDocument();
+    expect(screen.getByTestId("files-link-notice")).toHaveAttribute("data-notice", "upload");
+    expect(files.upload).not.toHaveBeenCalled();
   });
 
   // QA 18 Dec Fx1: the label read 100% while the bar was nearly empty. Both

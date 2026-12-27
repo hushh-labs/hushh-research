@@ -201,6 +201,67 @@ esac
         self.assertEqual(len(set(observed_parallel)), 4)
         self.assertEqual(collection_calls, 1)
 
+    def test_real_database_manifest_runs_every_file_once_and_keeps_slow_files_apart(self):
+        manifest = [
+            line.strip() for line in
+            (ROOT / "consent-protocol/scripts/test-ci.manifest.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        result, calls = self._run_manifest(manifest, "database")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = calls[0][1:]
+        slow = [
+            {"tests/test_private_agent_adoption_postgres.py"},
+            {"tests/test_account_erasure_lock_timeout_postgres.py",
+             "tests/services/test_drive_pay_stream_acceptance_postgres.py"},
+            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py",
+             "tests/services/test_drive_request_bulk_postgres.py",
+             "tests/services/test_drive_reusable_packets_postgres.py"},
+            {"tests/test_hosted_pod_preparation_postgres.py",
+             "tests/test_hosted_pilot_admission_postgres.py",
+             "tests/test_legacy_cloud_removal_postgres.py"},
+        ]
+        every_slow = set().union(*slow)
+        # A renamed slow file would quietly rejoin the rotation.
+        self.assertLessEqual(every_slow, set(expected))
+        for count in (2, 4):
+            shards = []
+            for index in range(1, count + 1):
+                result, calls = self._run_manifest(manifest, "database", shard={
+                    "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                shards.append(calls[0][1:])
+            self.assertCountEqual([name for shard in shards for name in shard], expected)
+            ordinary = [len(set(shard) - every_slow) for shard in shards]
+            self.assertLessEqual(max(ordinary) - min(ordinary), 1)
+        self.assertEqual([set(shard) & every_slow for shard in shards], slow)
+
+    def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
+        replay = "tests/test_migrations_are_replay_safe.py"
+        moved = replay + "::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
+        endpoint = "tests/test_endpoint_version_across_homes.py"
+        files = ["tests/a.py", endpoint, replay, "tests/b.py"]
+        args = ["-q", "-n", "auto", "--dist", "loadfile"]
+        shards = [
+            [f"--deselect={moved}", files[0], replay, files[3]],
+            [moved],
+            [endpoint],
+        ]
+        for index, expected in enumerate(shards, 1):
+            result, calls = self._run_manifest(files, "parallel", shard={
+                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": str(index),
+            })
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls[0], [*args, *expected])
+
+        result, calls = self._run_manifest(files, "parallel", shard={
+            "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1",
+            "PROTOCOL_TEST_SCOPE": "affected", "PROTOCOL_SELECTED_TESTS": replay,
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[0], [*args, replay])
+
     def test_invalid_or_empty_database_shards_fail_before_pytest(self):
         files = ["tests/a_postgres.py"]
         cases = [("database", {"PROTOCOL_DATABASE_SHARD_COUNT": "2"}),

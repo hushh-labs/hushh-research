@@ -429,12 +429,16 @@ class MarketplaceRequestService:
                 return {"ok": False, "reason": "not_found_or_not_approved", "requestId": request_id}
             metadata = _parse_metadata(row.get("metadata"))
             if metadata.get("commercial_required"):
+                from hushh_mcp.services.consent_commerce_ports import delete_purchase_export
                 from hushh_mcp.services.scope_commerce.service import ScopeCommerceService
 
                 await ScopeCommerceService().revoke_purchase(
                     owner_user_id=owner_user_id,
                     purchase_id=metadata["commerce_purchase_id"],
                     conn=conn,
+                )
+                await delete_purchase_export(
+                    conn, owner_user_id=owner_user_id, request_id=str(row["id"])
                 )
             row = dict(
                 await conn.fetchrow(

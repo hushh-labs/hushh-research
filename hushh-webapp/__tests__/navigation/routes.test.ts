@@ -173,13 +173,12 @@ describe("navigation routes", () => {
     expect(
       buildProfileRoute({ panel: "my-data", detail: "domain:finance" }),
     ).toBe("/one/profile/my-data/domain?key=finance");
-    // Sharing and its per-connection detail are sub-views of the unified Memory
-    // panel but keep the legacy /one/profile/access URLs for deep-link parity.
+    // Only per-connection details retain the legacy profile URL.
     expect(
       buildProfileRoute({ panel: "my-data", detail: "connection:abc 123" }),
     ).toBe("/one/profile/access/connection?id=abc+123");
     expect(buildProfileRoute({ panel: "my-data", detail: "sharing" })).toBe(
-      "/one/profile/access",
+      "/one/pkm?tab=sharing",
     );
     expect(
       buildProfileRoute({
@@ -221,6 +220,9 @@ describe("navigation routes", () => {
         "tab=privacy&detail=connection:abc",
       ),
     ).toEqual({ panel: "my-data", detail: "connection:abc" });
+    for (const query of ["tab=sharing", "detail=sharing"]) {
+      expect(resolveProfileRouteState("/one/pkm", query)).toEqual({ panel: "my-data", detail: "sharing" });
+    }
     expect(resolveProfileRouteState("/one/profile/access")).toEqual({
       panel: "my-data",
       detail: "sharing",

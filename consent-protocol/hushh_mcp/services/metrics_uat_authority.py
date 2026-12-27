@@ -20,6 +20,19 @@ UAT_METRICS_POOL_MAX_CONNECTIONS = 2
 _pool_admission = asyncio.Semaphore(1)
 
 
+def setting(suffix: str) -> str:
+    """Legacy adoption keys are one authority. Never mix its signing key and newer gates."""
+    if suffix.startswith("ADOPTION_"):
+        canonical = any(
+            f"ONE_METRICS_ADOPTION_{field}" in os.environ
+            for field in ("ENABLED", "SECRET", "BINDING_JSON")
+        )
+    else:
+        canonical = f"ONE_METRICS_{suffix}" in os.environ
+    prefix = "ONE_METRICS_" if canonical else "ONE_METRICS_UAT_"
+    return os.environ.get(prefix + suffix, "")
+
+
 @asynccontextmanager
 async def dedicated_pool(binding: dict):
     """Create each request's pool against the fixed native UAT socket only."""
@@ -149,7 +162,7 @@ async def current_records(user_ids):
 
 def policy() -> ReportingPolicy:
     """A dedicated test-account policy; never reads the production policy."""
-    raw = os.environ.get("ONE_METRICS_UAT_REPORTING_POLICY_JSON", "")
+    raw = setting("REPORTING_POLICY_JSON")
     if not raw or len(raw) > 250_000:
         raise RuntimeError("UAT Metrics policy unavailable")
     try:

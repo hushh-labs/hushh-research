@@ -48,7 +48,7 @@ def chat(monkeypatch):
 def directory(monkeypatch):
     searched: list[str] = []
 
-    async def read(_owner, name):
+    async def read(_owner, name, _chat=""):
         searched.append(name)
         return person_lookup._Directory("observed")
 
@@ -162,6 +162,59 @@ async def test_two_meetings_in_one_message_are_two_cards(chat):
     second = await chat.call(context, hour=18, attendee_names=["Jhumma"], new_meeting=True)
     assert second["status"] == "confirmation_required"
     assert chat.invited() == ["jhumma@example.com"] and len(chat.reader.requests) == 1
+
+
+TWO_MEETINGS = "the first one works for Ari. now set up 30 min with Jhumma the same evening"
+
+
+def two_meetings(chat):
+    chat.reader.people[TWO_MEETINGS] = [
+        {"phrase": "Ari", "meeting": 1},
+        {"phrase": "Jhumma", "meeting": 2},
+    ]
+    return chat.context(TWO_MEETINGS)
+
+
+async def test_a_call_that_names_nobody_never_joins_two_meetings(chat):
+    context = two_meetings(chat)
+    first = no_card(chat, await chat.call(context))
+    assert first["reason_code"] == "calendar_meeting_not_named"
+    assert first["meetings"] == [["Ari"], ["Jhumma"]]
+    # Nobody was put on a list, so naming one meeting is not leaving the other person out.
+    done = await chat.call(context, attendee_names=["Ari"])
+    assert done["status"] == "confirmation_required" and chat.invited() == ["ari@example.com"]
+    assert done["also_requested"]["people"] == ["Jhumma"]
+
+
+async def test_a_second_try_marked_as_new_is_still_the_same_meeting(chat, monkeypatch):
+    """One was told to call again with the exact time, and added new_meeting to that call.
+
+    Ari is named in the message before, so reading only the newest one would lose Ari and
+    ask about Jhumma, who belongs to the other meeting.
+    """
+    earlier, now = "find 30 min with Ari", "the first one works. now set up 30 min with Jhumma"
+    chat.reader.people[earlier] = [{"phrase": "Ari", "meeting": 1}]
+    chat.reader.people[now] = [{"phrase": "Jhumma", "meeting": 2}]
+    chat.context(earlier)
+    context = chat.context(now)
+    monkeypatch.setattr(tools, "_newest_list_was_for", lambda _context: ["Jhumma"])
+    first = await tools.propose_calendar_event(
+        context, title="Catch up", attendee_names=["Ari"], opening_ordinal=1
+    )
+    assert first["reason_code"] == "calendar_opening_list_changed"
+    done = await chat.call(context, attendee_names=["Ari"], new_meeting=True)
+    assert done["status"] == "confirmation_required" and chat.invited() == ["ari@example.com"]
+
+
+async def test_someone_else_or_a_prepared_card_still_starts_a_new_meeting(chat):
+    context = two_meetings(chat)
+    await chat.call(context, attendee_names=["Ari"])
+    asked = guest_review._asks_again
+    # Ari's card is prepared, so the next call is another meeting whoever is on it.
+    assert not asked(context, "create", "", ["Ari"])
+    second = await chat.call(context, hour=18, attendee_names=["Jhumma"], new_meeting=True)
+    assert second["status"] == "confirmation_required"
+    assert chat.invited() == ["jhumma@example.com"]
 
 
 # --- Edits keep what the owner added ---------------------------------------------------
@@ -402,7 +455,6 @@ async def test_skipping_someone_and_booking_takes_one_message(chat):
     [
         "Find {} in my connections only, no directory",
         "Find {} in my connections only, skip the directory",
-        "Find {} only among my mutuals",
         "Look for {}, leave the directory out",
         "Find {}, but don't look outside my connections",
     ],

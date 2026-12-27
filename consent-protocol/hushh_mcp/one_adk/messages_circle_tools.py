@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import secrets
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -25,7 +27,11 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
-from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.approval_policy import always_allowed, approval_note
+from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_EXECUTION_SURFACE,
+    STATE_INVOCATION_TOOLS_EXECUTED,
+)
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.owner_time import owner_zone
@@ -362,6 +368,11 @@ async def read_message_thread(
     }
 
 
+def _is_chat_circle(circle: dict[str, Any]) -> bool:
+    """Match Messages UI Circles visibility: exclude Trusted/SMS system circles."""
+    return not bool(circle.get("isSystem") or circle.get("systemKind"))
+
+
 async def list_circle_messages(
     tool_context: ToolContext,
     circle_name: str = "",
@@ -383,7 +394,9 @@ async def list_circle_messages(
             "code": "CIRCLE_CHAT_UNAVAILABLE",
             "message": "Circle chat is temporarily unavailable right now. Please try again in a moment.",
         }
-    all_circles = [c for c in (state.get("circles") or []) if isinstance(c, dict)]
+    all_circles = [
+        c for c in (state.get("circles") or []) if isinstance(c, dict) and _is_chat_circle(c)
+    ]
     clean_name = _clean_text(circle_name, limit=80)
     if clean_name:
         matched, candidates = _match_circle(all_circles, clean_name)
@@ -432,9 +445,11 @@ async def list_circle_messages(
         }
         for c in all_circles
     ]
+    total_unread = sum(int(c.get("unreadCount") or 0) for c in all_circles)
     return {
         "status": "ok",
         "channel": "one_circle_chat",
+        "unread_count": total_unread,
         "count": len(overview),
         "circles": _in_owner_time(overview, tool_context),
     }
@@ -566,7 +581,7 @@ async def list_circle_members(
 
 
 def _circle_recipient_matches(
-    state: dict[str, Any], needle: str, *, partial: bool
+    state: dict[str, Any], needle: str, *, partial: bool, require_connected: bool = False
 ) -> dict[str, tuple[str, bool]]:
     """Compare distinct people, never treating a missing identity as a non-match."""
     matches: dict[str, tuple[str, bool]] = {}
@@ -575,23 +590,98 @@ def _circle_recipient_matches(
             if member.get("isSelf") is True:
                 continue
             name = member["displayName"]
-            normalized = name.strip().lower()
+            normalized = name.strip().casefold() if require_connected else name.strip().lower()
             if normalized == needle or (partial and needle in normalized):
                 ref = member.get("personRef")
                 if not isinstance(ref, str) or not ref.strip():
                     raise ValueError("member unavailable")
                 relationship = member.get("relationship")
                 member_can_send = (
-                    True
+                    not require_connected
                     if relationship is None
                     else str(relationship).strip().lower() == "connected"
                 )
                 clean_ref = ref.strip()
                 existing = matches.get(clean_ref)
+                if require_connected and existing and existing[1] != member_can_send:
+                    raise ValueError("conflicting relationship")
                 matches[clean_ref] = (
                     name.strip(),
                     member_can_send if existing is None else (existing[1] or member_can_send),
                 )
+    return matches
+
+
+def _memory_read_this_turn(tool_context: ToolContext) -> bool:
+    invocation = getattr(tool_context, "invocation_id", None)
+    tracker = tool_context.state.get(STATE_INVOCATION_TOOLS_EXECUTED)
+    if (
+        not invocation
+        or not isinstance(tracker, Mapping)
+        or tracker.get("invocation") != invocation
+    ):
+        return False
+    return any(
+        f"OTHER:{name}" in (tracker.get("domains") or ())
+        for name in (
+            "search_wiki",
+            "read_wiki_page",
+            "trace_claim",
+            "ask_memory_agent",
+            "load_memory",
+        )
+    )
+
+
+async def _verified_memory_items(owner: str, items: list[str]) -> bool:
+    """Only the owner's current saved statements may appear on a sharing card."""
+    from hushh_mcp.one_adk.memory_page_tools import MemoryDocumentPages
+    from hushh_mcp.services.pod_memory_document import (
+        get_cached_deletion_fence,
+        read_memory_document,
+    )
+    from hushh_mcp.services.pod_memory_service import _resolve_log
+
+    if (
+        not items
+        or any(not isinstance(item, str) or not item or len(item) > 2000 for item in items)
+        or len(set(items)) != len(items)
+    ):
+        return False
+    hushh_id = (os.getenv("HUSSH_ID") or "").strip()
+    try:
+        document = await read_memory_document(
+            await asyncio.to_thread(_resolve_log), hushh_id=hushh_id, owner_user_id=owner
+        )
+        fence = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id)
+        if not document or not document.markdown or not fence or fence.unreadable:
+            return False
+        active = {
+            claim["statement"]
+            for page in MemoryDocumentPages(document.markdown).pages
+            for claim in page["claims"]
+            if claim["status"] == "active"
+        }
+        active.difference_update(document.pending_facts)
+        return all(item in active and not fence.matches_text(item) for item in items)
+    except Exception as exc:  # noqa: BLE001 - never substitute a supplied or cached memory copy
+        logger.warning("messages_circle_tools.memory_unavailable error=%s", type(exc).__name__)
+        return False
+
+
+def _exact_recipient(
+    conversations: list[dict[str, Any]], name: str, thread: str
+) -> list[dict[str, Any]]:
+    """A thread must identify its named peer. A name alone cannot act as a reference."""
+    matches = []
+    for conversation in conversations:
+        if thread and thread != conversation.get("conversationId"):
+            continue
+        peer = conversation.get("peerDisplayName")
+        if not isinstance(peer, str) or not peer.strip() or peer.strip() == "Hussh member":
+            raise ValueError("recipient unavailable")
+        if not name or name.casefold() == peer.strip().casefold():
+            matches.append(conversation)
     return matches
 
 
@@ -600,25 +690,42 @@ async def propose_send_message(
     body: str,
     tool_context: ToolContext,
     thread_id: str = "",
+    memory_items: list[str] | None = None,
 ) -> dict[str, Any]:
     """Stage a confirmation-gated One Direct Message proposal without sending or using email.
 
     Always routes through One Direct Messages (never falls back to Gmail or asks for an
-    email address). Nothing is sent until the owner explicitly taps Confirm.
+    email address). Nothing is sent until the owner approves it.
+
+    To share saved memories you MUST provide memory_items as exact saved statements
+    without bullet prefixes. Use the full recipient name or an exact conversation ID.
+    Pass an empty body, which is ignored. The owner chooses what to send on the card.
+    Never substitute a regular message if the memory selection cannot be verified.
     """
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
     clean_recipient = _clean_text(recipient_name, limit=160)
-    clean_body = _clean_body(body, limit=2000)
+    sharing = memory_items is not None
+    if not sharing and _memory_read_this_turn(tool_context):
+        return {
+            "status": "blocked",
+            "code": "MESSAGE_MEMORY_ITEMS_REQUIRED",
+            "sent": False,
+            "message": "Use memory_items to let the owner review the exact saved facts.",
+        }
+    clean_body = "" if sharing else _clean_body(body, limit=2000)
     clean_thread = _clean_text(thread_id, limit=64)
-    if not clean_recipient and not clean_thread:
+    if (not clean_recipient and not clean_thread) or (
+        sharing and (clean_recipient != recipient_name or clean_thread != thread_id)
+    ):
         return {
             "status": "invalid_argument",
             "code": "MESSAGE_RECIPIENT_REQUIRED",
-            "message": "Provide the person's name to draft a One direct message.",
+            "sent": False,
+            "message": "Choose an exact recipient name or conversation.",
         }
-    if not clean_body:
+    if not sharing and not clean_body:
         return {
             "status": "invalid_argument",
             "code": "MESSAGE_BODY_REQUIRED",
@@ -631,9 +738,19 @@ async def propose_send_message(
     can_send = True
     try:
         msg_state = await _load_messages_state(owner)
-        conversations = [c for c in (msg_state.get("conversations") or []) if isinstance(c, dict)]
-        lookup_key = clean_thread or clean_recipient
-        matched, candidates = _match_conversation(conversations, lookup_key)
+        if sharing:
+            conversations = msg_state.get("conversations")
+            if not isinstance(conversations, list):
+                raise ValueError("conversations unavailable")
+            candidates = _exact_recipient(conversations, clean_recipient, clean_thread)
+            matched = candidates[0] if len(candidates) == 1 else None
+        else:
+            conversations = [
+                c for c in (msg_state.get("conversations") or []) if isinstance(c, dict)
+            ]
+            matched, candidates = _match_conversation(
+                conversations, clean_thread or clean_recipient
+            )
         if matched is None and candidates:
             return {
                 "status": "ambiguous",
@@ -655,7 +772,9 @@ async def propose_send_message(
             if not isinstance(resolved_person_ref, str) or not resolved_person_ref.strip():
                 raise ValueError("recipient unavailable")
             resolved_name = str(matched.get("peerDisplayName") or resolved_name)
-            can_send = bool(matched.get("canSend", True))
+            can_send = (
+                matched.get("canSend") is True if sharing else bool(matched.get("canSend", True))
+            )
     except Exception as exc:  # noqa: BLE001 - don't guess when the owner feed is unavailable
         logger.warning(
             "messages_circle_tools.propose_send_message_feed_failed error=%s", type(exc).__name__
@@ -670,11 +789,16 @@ async def propose_send_message(
     if clean_recipient and not clean_thread:
         try:
             circle_state = await _load_circle_chat_state(owner)
-            needle = clean_recipient.lower()
+            needle = clean_recipient.casefold() if sharing else clean_recipient.lower()
             matches = _circle_recipient_matches(
-                circle_state, needle, partial=resolved_name.lower() != needle
+                circle_state,
+                needle,
+                partial=not sharing and resolved_name.lower() != needle,
+                require_connected=sharing,
             )
             if resolved_person_ref:
+                if sharing and resolved_person_ref in matches:
+                    can_send = can_send and matches[resolved_person_ref][1]
                 matches[resolved_person_ref] = (resolved_name, can_send)
             if len(matches) > 1:
                 return {
@@ -718,6 +842,24 @@ async def propose_send_message(
             ),
         }
 
+    content: dict[str, Any]
+    if memory_items is not None:
+        items = memory_items.copy() if isinstance(memory_items, list) else []
+        if not await _verified_memory_items(owner, items):
+            return {
+                "status": "blocked",
+                "code": "MESSAGE_MEMORY_ITEMS_UNVERIFIED",
+                "sent": False,
+                "message": "Choose exact facts from current saved memory and try again.",
+            }
+        content = {"memoryItems": items, "trustedActivationRequired": True}
+        summary = f"Choose what to share with {resolved_name} on the card."
+    else:
+        content = {"body": clean_body}
+        summary = f"Ready to send your One direct message to {resolved_name}."
+        if always_allowed(tool_context, "messages.send_direct"):
+            content["alwaysAllowed"] = True
+
     proposal_id = f"dm_send_{secrets.token_hex(10)}"
     directive = {
         "kind": "action",
@@ -730,7 +872,7 @@ async def propose_send_message(
             "conversationId": resolved_thread_id,
             "recipientPersonRef": resolved_person_ref,
             "recipientName": resolved_name,
-            "body": clean_body,
+            **content,
             "needsConfirmation": True,
             "confirmLabel": "Send message",
         },
@@ -745,14 +887,14 @@ async def propose_send_message(
         "conversation_id": resolved_thread_id,
         "recipient_person_ref": resolved_person_ref,
         "recipient_name": resolved_name,
-        "body": clean_body,
+        **({} if sharing else {"body": clean_body}),
         "requires_confirmation": True,
         "sent": False,
         "confirm_label": "Send message",
         "directive": directive,
         "message": (
-            f"Ready to send your One direct message to {resolved_name}. "
-            "Review and tap Send message to confirm; nothing has been sent yet."
+            f"{summary} {approval_note('messages.send_direct', 'Send message', tap_only=sharing)} "
+            "Nothing has been sent yet."
         ),
     }
 
@@ -782,7 +924,11 @@ async def propose_send_circle_message(
         }
 
     try:
-        all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
+        all_circles = [
+            c
+            for c in verified_circle_rosters(await _load_circle_chat_state(owner))
+            if _is_chat_circle(c)
+        ]
         matched, candidates = _match_circle(all_circles, clean_circle)
         if matched is None:
             if len(candidates) > 1:
@@ -864,7 +1010,8 @@ async def propose_send_circle_message(
         "directive": directive,
         "message": (
             f"Ready to post your message to the {resolved_circle_name} circle. "
-            "Review and confirm before sending; nothing has been posted yet."
+            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}')} "
+            "Nothing has been posted yet."
         ),
     }
 

@@ -2,7 +2,7 @@
 
 [project]
 name = "hushh-consent-protocol"
-version = "26.12.8"
+version = "26.12.13"
 description = "Consent-first backend for Hussh Personal Data Agents"
 requires-python = ">=3.13"
 license = "Apache-2.0"
@@ -52,6 +52,8 @@ dependencies = [
     "proto-plus==1.27.0",
     "protobuf>=6.31.1,<7.0.0",
     "psycopg2-binary>=2.9.0",
+    # Bundled offline suffix data for Gmail signer alignment, including tenant boundaries.
+    "publicsuffixlist==1.1.2.20261222",
     "pyjwt[crypto]>=2.15.0",
     "pydantic>=2.0,<3.0",
     "python-a2a>=0.4.0",
@@ -191,15 +193,9 @@ exclude = [
     "hushh_mcp/agents/",
     "hushh_mcp/adk_bridge/",
     "hushh_mcp/services/",
-    "hushh_mcp/vault/",
-    "hushh_mcp/tools/",
     "hushh_mcp/hushh_adk/",
-    "hushh_mcp/consent/",
-    "hushh_mcp/constants\\.py",
     "api/routes/finance/",
-    "api/routes/analysis\\.py",
     "api/routes/consent\\.py",
-    "api/routes/session\\.py",
 ]
 
 [[tool.mypy.overrides]]
@@ -208,15 +204,9 @@ module = [
     "hushh_mcp.agents.*",
     "hushh_mcp.adk_bridge.*",
     "hushh_mcp.services.*",
-    "hushh_mcp.vault.*",
-    "hushh_mcp.tools.*",
     "hushh_mcp.hushh_adk.*",
-    "hushh_mcp.consent.*",
-    "hushh_mcp.constants",
     "api.routes.finance.*",
-    "api.routes.analysis",
     "api.routes.consent",
-    "api.routes.session",
 ]
 follow_imports = "skip"
 

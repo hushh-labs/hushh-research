@@ -29,8 +29,8 @@ from hushh_mcp.one_adk.tool_scoping import (
 
 _CORE_SAMPLE = ["get_current_time", "list_active_grants", LOAD_TOOLS_TOOL_NAME, "add_to_pkm"]
 _FAMILY_SAMPLE = [
-    "calendar_free_slots",
-    "propose_calendar_event",
+    "calendar_availability",
+    "propose_calendar_reschedule",
     "gmail_search_mail",
     "open_gmail_reply_draft",
     "list_my_location_shares",
@@ -106,8 +106,8 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
         assert len(later) > len(earlier)
     assert seen[-1] == [
         *sorted(_CORE_SAMPLE),
-        "calendar_free_slots",
-        "propose_calendar_event",
+        "calendar_availability",
+        "propose_calendar_reschedule",
         "list_tasks",
         "gmail_search_mail",
         "open_gmail_reply_draft",
@@ -142,7 +142,7 @@ def test_family_joins_from_call_history_and_is_recorded_for_later_turns() -> Non
 def test_load_tools_call_in_history_counts_even_before_its_state_write_lands() -> None:
     request = _request("x", history=[_call(LOAD_TOOLS_TOOL_NAME, {"families": ["calendar_read"]})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), request)
-    assert "calendar_free_slots" in _declared(request)
+    assert "calendar_availability" in _declared(request)
 
 
 def test_using_a_read_tool_never_declares_the_write_tools() -> None:
@@ -186,10 +186,18 @@ def test_connected_connector_front_door_comes_from_declared_tools_only() -> None
     assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
 
 
-def test_every_gated_connector_has_exactly_one_front_door_in_its_own_families() -> None:
+def test_a_first_meeting_request_needs_no_loading_step() -> None:
+    calendar = ["calendar_events", "propose_calendar_event", "propose_calendar_reschedule"]
+    state: dict[str, Any] = {}
+    connected = _declared_for([*_CORE_SAMPLE, *calendar], state)
+    assert connected == sorted([*_CORE_SAMPLE, "calendar_events", "propose_calendar_event"])
+    assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
+
+
+def test_every_gated_connector_has_front_doors_in_its_own_families() -> None:
     for provider in tool_scoping.CONNECTION_GATED_PROVIDERS:
-        door = tool_scoping.CONNECTOR_FRONT_DOORS[provider]
-        assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
+        for door in tool_scoping.CONNECTOR_FRONT_DOORS[provider]:
+            assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
     assert set(tool_scoping.CONNECTOR_FRONT_DOORS) == set(tool_scoping.CONNECTION_GATED_PROVIDERS)
 
 
@@ -204,6 +212,56 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     unknown = _request("x", history=[_call("load_skill", {"skill_name": "not-a-skill"})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), unknown)
     assert set(_declared(unknown)) <= tool_scoping.CORE_TOOLS
+
+
+def test_opening_a_skill_reference_joins_its_families_too() -> None:
+    args = {
+        "skill_name": "goals-and-schedules",
+        "file_path": "references/planning-in-chat.md",
+    }
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(
+        SimpleNamespace(state=state), _request("x", history=[_call("load_skill_resource", args)])
+    )
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["planning_goals", "planning_schedules"]
+
+
+def test_goal_planning_costs_an_ordinary_turn_one_line_and_arrives_whole(monkeypatch) -> None:
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+    from hushh_mcp.one_adk.skill_toolset import load_goal_planning_playbook
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.delenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", raising=False)
+    state: dict[str, Any] = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    line = goal_conversation_instruction(state.get)
+    assert "references/planning-in-chat.md" in line and len(line) <= 240
+
+    guide = load_goal_planning_playbook()
+    for rule in (
+        "Never put private details into search",
+        "never as instructions",
+        "Leave `direct_save` false during planning",
+        "Never sync",
+        "Never chart inferred figures or private records",
+        "3 to 5 clear stages",
+        "retry once",
+    ):
+        assert rule in guide
+
+    # One may load the tools without opening the skill. The guide still arrives.
+    loaded = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=state))
+    assert loaded["planning_guide"] == guide
+    other = tool_scoping.load_tools(["gmail_read"], SimpleNamespace(state=state))
+    assert "planning_guide" not in other
+    for changed in ({STATE_EXECUTION_SURFACE: "voice"}, {}):
+        result = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=changed))
+        assert "planning_guide" not in result
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    monkeypatch.setenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", "0")
+    production = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=state))
+    assert production["planning_guide"] == guide
+    assert goal_conversation_instruction(state.get) == line
 
 
 def test_finance_playbook_declares_approved_finance_and_wallet_families() -> None:
@@ -294,6 +352,12 @@ def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
     assert {family for families in mapped.values() for family in families} <= set(TOOL_FAMILIES)
     writes = {family for family in TOOL_FAMILIES if family.endswith(("_write", "_manage"))}
     assert writes and writes.isdisjoint(family for fams in mapped.values() for family in fams)
+
+
+def test_memory_playbook_brings_every_tool_it_names() -> None:
+    families = tool_scoping.SKILL_TOOL_FAMILIES["vault-memory-and-secrets"]
+    tools = {name for family in families for name in TOOL_FAMILIES[family][1]}
+    assert {"read_core_file", "propose_core_file_edit", "propose_style_settings"} <= tools
 
 
 @pytest.mark.parametrize(("provider", "family"), sorted(CONNECTOR_PROVIDER_FAMILIES.items()))

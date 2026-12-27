@@ -3,12 +3,15 @@ import { expect, type Page } from "@playwright/test";
 /** Confirm that a roster option opens one accessible, legible removal choice. */
 export async function assertConnectionRemoveDialog(page: Page, name: string, viewportWidth: number) {
   await page.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
+  await page.getByTestId("connect-row-options-menu")
+    .getByRole("menuitem", { name: "Remove connection", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toBeVisible();
   await expect(page.locator('[data-slot="alert-dialog-overlay"]')).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Remove connection" })).toBeVisible();
   await expect(dialog).toContainText(`Remove ${name} from your connections?`);
-  await expect(dialog.locator('[data-slot="alert-dialog-footer"] button')).toHaveCount(2);
+  await expect(dialog.locator('[data-slot="alert-dialog-footer"] button')).toHaveCount(3);
+  await expect(dialog.getByRole("button", { name: "Block user", exact: true })).toBeEnabled();
 
   const removeAction = dialog.getByRole("button", { name: "Remove", exact: true });
   await expect(removeAction).toBeVisible();

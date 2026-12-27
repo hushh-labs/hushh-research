@@ -141,6 +141,6 @@ export function readPuppySurface() {
     pinOnLabel: puppyPinLabels[1],
     pinOffLabel: puppyPinLabels[2],
     pickerClass: puppyPickerMatch[1],
-    pickerTitle: puppyPickerMatch[2],
+    pickerTitle: puppyPickerMatch[2] ?? fail("Puppy model picker title", PUPPY_PICKER_PATH),
   };
 }

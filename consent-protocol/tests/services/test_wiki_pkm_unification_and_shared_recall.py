@@ -732,3 +732,38 @@ async def test_phase6_cutover_classic_writer_retirement_and_96k_soul_bound(
     # 3. Verify Phase 6 conformance evaluator passes 100%
     phase6 = await evaluate_phase6_cutover_and_retirement()
     assert phase6["all_passed"] is True
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_paged_wiki_scope_starts_private_then_respects_saved_choice(enabled: bool) -> None:
+    service = PersonalKnowledgeModelService.__new__(PersonalKnowledgeModelService)
+    manifest = service._normalize_manifest_payload(
+        user_id="wiki-owner",
+        domain="travel",
+        payload={
+            "top_level_scope_paths": ["preferences", "other"],
+            "externalizable_paths": ["preferences.seat", "other.note"],
+            "paths": [
+                {
+                    "json_path": "preferences.seat",
+                    "path_type": "leaf",
+                    "source_agent": "one_paged_wiki",
+                    "projection_state": "materialized",
+                    "projection_receipt_id": "wpr_0123456789abcdef",
+                },
+                {"json_path": "other.note", "path_type": "leaf"},
+            ],
+        },
+        structure_decision=None,
+    )
+    scopes = {
+        entry.summary_projection["top_level_scope_path"]: entry for entry in manifest.scope_registry
+    }
+    wiki, other = scopes["preferences"], scopes["other"]
+    row = service._serialize_scope_registry_entry(manifest, wiki)
+    assert row["exposure_enabled"] is False and row["visibility_posture"] == "private"
+    assert other.exposure_enabled and other.visibility_posture == "consent_required"
+    posture = "consent_required" if enabled else "private"
+    row.update(exposure_enabled=enabled, visibility_posture=posture)
+    service._preserve_scope_registry_posture(manifest, {"scope_registry": [row]})
+    assert wiki.exposure_enabled is enabled and wiki.visibility_posture == posture

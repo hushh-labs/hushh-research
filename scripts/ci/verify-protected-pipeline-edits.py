@@ -229,7 +229,11 @@ def resolve_allowed_users(main_policy: dict) -> list[str]:
             "its absence promote anyone."
         )
     raw = main_policy.get("protected_pipeline_edit_users") or []
-    users = sorted({str(login).strip() for login in raw if str(login).strip()})
+    if not isinstance(raw, list) or not all(
+        isinstance(login, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", login) for login in raw
+    ):
+        raise PolicyError("#11902: Malformed pipeline-editors authority")
+    users = sorted(set(raw))
     if not users:
         raise PolicyError(
             "main.protected_pipeline_edit_users is empty. Refusing to widen to another "
@@ -420,45 +424,77 @@ def owner_queue_approval(*, author: str, requester: str, review: str | None, mai
     return []
 
 
-def _latest_reviews(repo: str, number: int, token: str = "", *, read=None) -> dict[str, dict]:
-    """Read bounded decisive review history; comments do not withdraw a review."""
+def _review_pages(read, path: str, label: str):
+    for page in range(1, 21):
+        rows = read(f"{path}?per_page=100&page={page}")
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise GuardResolutionError(f"Malformed {label} inventory")
+        yield from rows
+        if len(rows) < 100:
+            return
+    raise GuardResolutionError(f"{label} inventory exceeded its bound")
+
+
+def _latest_reviews(repo: str, number: int, token: str = "", *, read=None,
+                    dismissal_context=None) -> dict[str, dict]:
+    """Keep the full history until all dismissals are reconciled, then project decisions."""
     from github_security_authority import GitHub
 
     read_page = read if read is not None else GitHub(repo, token).read
+    reviews = list(_review_pages(read_page, f"repos/{repo}/pulls/{number}/reviews", "protected-review"))
     latest: dict[str, dict] = {}
-    for page in range(1, 21):
-        rows = read_page(f"repos/{repo}/pulls/{number}/reviews?per_page=100&page={page}")
-        if not isinstance(rows, list) or len(rows) > 100:
-            raise GuardResolutionError("Malformed protected-review inventory")
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("user"), dict):
-                raise GuardResolutionError("Malformed protected review")
-            login = row["user"].get("login")
-            if (not isinstance(login, str) or not login or type(row.get("id")) is not int
-                    or row["id"] <= 0 or row.get("state") not in
-                    {"APPROVED", "CHANGES_REQUESTED", "DISMISSED", "COMMENTED", "PENDING"}):
-                raise GuardResolutionError("Unverified protected review")
-            if row["state"] not in {"COMMENTED", "PENDING"}:
-                if not isinstance(row.get("commit_id"), str) or not re.fullmatch(r"[a-f0-9]{40}", row["commit_id"]):
-                    raise GuardResolutionError("Protected review has no verified commit")
-                if row["id"] > latest.get(login, {}).get("id", 0):
-                    latest[login] = row
-        if len(rows) < 100:
-            return latest
-    raise GuardResolutionError("Protected-review inventory exceeded its bound")
+    for row in reviews:
+        if not isinstance(row, dict) or not isinstance(row.get("user"), dict):
+            raise GuardResolutionError("Malformed protected review")
+        login = row["user"].get("login")
+        if (not isinstance(login, str) or not login or type(row.get("id")) is not int
+                or row["id"] <= 0 or row.get("state") not in
+                {"APPROVED", "CHANGES_REQUESTED", "DISMISSED", "COMMENTED", "PENDING"}):
+            raise GuardResolutionError("Unverified protected review")
+        if row["state"] not in {"COMMENTED", "PENDING"}:
+            if not isinstance(row.get("commit_id"), str) or not re.fullmatch(r"[a-f0-9]{40}", row["commit_id"]):
+                raise GuardResolutionError("Protected review has no verified commit")
+            if row["id"] > latest.get(login, {}).get("id", 0):
+                latest[login] = row
+    if dismissal_context is not None and any(row["state"] == "DISMISSED" for row in reviews):
+        from review_dismissal_authority import check_review_dismissals
+
+        author, head, owners = dismissal_context
+        if not owners:
+            raise PolicyError("#11902: Missing pipeline-editors authority")
+        editors = {login.lower() for login in owners}
+        try:
+            events = list(_review_pages(read_page, f"repos/{repo}/issues/{number}/events", "#11902 dismissal"))
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise GuardResolutionError("#11902: Could not verify complete dismissal history") from exc
+        try:
+            resolved = check_review_dismissals(
+                author=author, head=head, events=events, reviews=reviews, is_authority=editors.__contains__,
+            )
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from None
+        # Removing a resolved withdrawal must never revive an older approval.
+        latest = {login: row for login, row in latest.items() if row["id"] not in resolved}
+    return latest
+
+
+def approved_owners(latest: dict[str, dict], head: str, allowed: list[str]) -> list[str]:
+    return sorted(login for login, row in latest.items()
+                  if login in allowed and row["state"] == "APPROVED" and row["commit_id"] == head)
 
 
 def _owner_approvals(repo: str, number: int, head: str, allowed: list[str], token: str = "", *, read=None) -> list[str]:
     """Only a current-head, non-dismissed approval from a protected owner counts."""
-    return sorted(login for login, row in _latest_reviews(repo, number, token, read=read).items()
-                  if login in allowed and row.get("state") == "APPROVED" and row.get("commit_id") == head)
+    return approved_owners(_latest_reviews(repo, number, token, read=read), head, allowed)
 
 
-def require_uncontested_owner_approval(repo: str, number: int, head: str, *, read):
-    for row in _latest_reviews(repo, number, read=read).values():
-        if row.get("state") == "CHANGES_REQUESTED" or (
-                row.get("state") == "DISMISSED" and row.get("commit_id") == head):
-            raise PolicyError("Resolve the outstanding or withdrawn review before owner self-approval")
+def uncontested_reviews(repo: str, number: int, head: str, *, author: str, owners: list[str], read):
+    latest = _latest_reviews(repo, number, read=read, dismissal_context=(author, head, owners))
+    for row in latest.values():
+        if row["state"] == "CHANGES_REQUESTED" or (
+                row["state"] == "DISMISSED" and row["commit_id"] == head):
+            raise PolicyError("Resolve the outstanding or withdrawn review before merge")
+    return latest
 
 
 def _self_test() -> int:
@@ -478,6 +514,8 @@ def _self_test() -> int:
     wide = ["kushaltrivedi5", "someone-else", "a-third-person"]
     resolver_cases: list[tuple[str, dict, object]] = [
         ("cohort stated", {"protected_pipeline_edit_users": ["b", "a"], "review_bypass_users": wide}, ["a", "b"]),
+        ("malformed roster", {"protected_pipeline_edit_users": "owner"}, PolicyError),
+        ("unverified identity", {"protected_pipeline_edit_users": [None]}, PolicyError),
         ("cohort missing", {"review_bypass_users": wide}, PolicyError),
         ("cohort empty", {"protected_pipeline_edit_users": [], "review_bypass_users": wide}, PolicyError),
         ("cohort blank entries", {"protected_pipeline_edit_users": ["  "], "review_bypass_users": wide}, PolicyError),

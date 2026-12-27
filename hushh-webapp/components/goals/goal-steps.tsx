@@ -20,8 +20,10 @@ export function goalProgress(goal: Goal, tasks: ReadonlyMap<string, TodoItem>): 
   return `${goal.taskIds.filter(id => tasks.get(id)?.status === "done").length} of ${goal.taskIds.length} steps done`;
 }
 
-export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, onRename, onAdd, onRemoveUnavailable }: {
+export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus, onConfirmEnded, onToggle, onRename, onAdd, onRemoveUnavailable }: {
   goal: Goal; tasks: ReadonlyMap<string, TodoItem>; saving: boolean; showSummary?: boolean;
+  /** Open steps whose booked calendar time has ended. Each one asks; none completes by itself. */
+  endedFocus?: ReadonlySet<string>; onConfirmEnded?: (task: TodoItem) => Promise<boolean>;
   onToggle: (task: TodoItem) => Promise<boolean>;
   onRename: (task: TodoItem, title: string) => Promise<boolean>;
   onAdd: (title: string) => Promise<boolean>;
@@ -58,7 +60,8 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
               const task = tasks.get(id);
               const done = task?.status === "done";
               return (
-                <li key={id} className="flex min-h-[52px] items-center gap-2 px-3 py-1.5 sm:px-4">
+                <li key={id} className="px-3 py-1.5 sm:px-4">
+                  <div className="flex min-h-10 items-center gap-2">
                   {task ? (
                     <>
                       <ShellActionSurface
@@ -97,6 +100,12 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                             disabled={saving}
                             className="min-w-[140px] flex-1"
                             onChange={event => setName(event.target.value)}
+                            onKeyDown={event => {
+                              if (event.key === "Escape" && !saving) {
+                                event.preventDefault();
+                                close();
+                              }
+                            }}
                           />
                           <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Save</ActionButton>
                           <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
@@ -104,8 +113,9 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                       ) : (
                         <button
                           type="button"
+                          data-one-type-role="label"
                           className={cn(
-                            "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-[15px] font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
+                            "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-one-label font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
                             done ? "text-muted-foreground line-through" : "text-foreground",
                           )}
                           disabled={saving || goal.status !== "active"}
@@ -122,6 +132,14 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                       <Button variant="none" disabled={saving} onClick={() => void onRemoveUnavailable(id)}>Remove step</Button>
                     </>
                   )}
+                  </div>
+                  {task && !done && goal.status === "active" && editing !== id && onConfirmEnded && endedFocus?.has(id) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1 pl-12">
+                      <HelperText as="p">The time you booked has ended. Is this done?</HelperText>
+                      <ActionButton type="button" variant="secondary" size="compact" disabled={saving}
+                        aria-label={`Mark ${task.title} done`} onClick={() => void onConfirmEnded(task)}>Mark done</ActionButton>
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
@@ -135,7 +153,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
               <ClipboardCheck className="size-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-[15px] font-semibold leading-5 text-foreground">Add your first step</p>
+              <p data-one-type-role="label" className="text-one-label font-semibold leading-5 text-foreground">Add your first step</p>
               <HelperText as="p" className="mt-0.5">Break this goal into small steps you can check off.</HelperText>
             </div>
           </div>
@@ -159,6 +177,12 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                   disabled={saving}
                   className="min-w-[160px] flex-1 bg-[color:var(--app-card-surface-default-solid)]"
                   onChange={event => setName(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Escape" && !saving) {
+                      event.preventDefault();
+                      close();
+                    }
+                  }}
                 />
                 <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Add</ActionButton>
                 <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
@@ -168,7 +192,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                 type="button"
                 disabled={saving}
                 onClick={() => { setEditing("new"); setName(""); }}
-                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-[14px] font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-one-label font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
               >
                 <Plus className="size-4 shrink-0" aria-hidden="true" />
                 Add step

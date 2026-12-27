@@ -9,7 +9,7 @@ vi.mock("@/lib/auth/firebase-session-owner", () => ({
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => session.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === session.epoch }));
 
-import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
+import { confirmedMemoryCopy, syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
 
 const save = (markdown: string, updatedAt: string | null = "2026-12-19T10:00:00.000Z", userId = "owner") =>
   syncMemoryDocumentToPod({ userId, markdown, updatedAt });
@@ -22,6 +22,20 @@ beforeEach(() => {
 });
 
 describe("the sandbox's copy of memory.md", () => {
+  it("only acknowledges the exact current receipt, including across a chat switch", async () => {
+    const time = "2026-12-19T10:00:00.000Z";
+    const old = save("Old city", time);
+    const check = confirmedMemoryCopy("owner", "Old city", time);
+    await save("New city", time);
+    await old;
+    expect(await check).toBe(false);
+    expect(await confirmedMemoryCopy("owner", "New city", time)).toBe(true);
+    expect(await confirmedMemoryCopy("owner", "New city", "2026-12-19T09:00:00.000Z")).toBe(false);
+    session.epoch++;
+    expect(await confirmedMemoryCopy("owner", "New city", time)).toBe(false);
+    expect(sent()).toHaveLength(2);
+  });
+
   it("sends each new text once and dates an unsaved memory before any save", async () => {
     await save("one", null);
     await save("one", null);
@@ -55,6 +69,51 @@ describe("the sandbox's copy of memory.md", () => {
     ownerPodRequest.mockImplementationOnce(async () => reply(422))
       .mockImplementationOnce(async () => new Response(JSON.stringify({ stored })));
     expect(await save("looks like a key")).toBe(confirmed);
+  });
+
+  describe("what is known about each fact", () => {
+    const provenance = { uploads: [{ name: "garden plan.txt", compiledAt: "2026-12-24T12:00:00.000Z", factIds: ["wcl_1"] }], firstSaved: { wcl_1: "2026-12-24" } };
+    const named = (markdown: string, updatedAt = "2026-12-19T10:00:00.000Z") =>
+      syncMemoryDocumentToPod({ userId: "owner", markdown, updatedAt, provenance });
+    const takesIt = async () => new Response('{"stored":true,"provenanceVersion":1}');
+    const bodies = () => sent().map(([, , body]) => [body.markdown, Boolean(body.provenance)]);
+
+    it("never goes to a sandbox that has not said it takes it", async () => {
+      expect(await named("one")).toBe(true);
+      expect(await named("two")).toBe(true);
+      expect(bodies()).toEqual([["one", false], ["two", false]]);
+    });
+
+    it("follows the first answer, then travels with each save", async () => {
+      ownerPodRequest.mockImplementation(takesIt);
+      expect(await named("one")).toBe(true);
+      expect(await named("one")).toBe(true);
+      expect(await named("two")).toBe(true);
+      expect(bodies()).toEqual([["one", false], ["one", true], ["two", true]]);
+    });
+
+    it("never costs the owner the copy when the sandbox was moved back to an older version", async () => {
+      ownerPodRequest.mockImplementation(takesIt);
+      await named("one");
+      ownerPodRequest.mockReset().mockImplementation(async (_route, init) => reply(JSON.parse(init.body).provenance ? 422 : 200));
+      expect(await named("two")).toBe(true);
+      expect(await named("three")).toBe(true);
+      expect(bodies()).toEqual([["two", true], ["two", false], ["three", false]]);
+    });
+
+    it("does not undo a confirmed save when sending it fails", async () => {
+      ownerPodRequest.mockImplementationOnce(takesIt).mockRejectedValueOnce(new Error("offline"));
+      expect(await named("one")).toBe(true);
+      expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("is sent again when only it changed", async () => {
+      ownerPodRequest.mockImplementation(takesIt);
+      await named("one");
+      await syncMemoryDocumentToPod({ userId: "owner", markdown: "one", updatedAt: "2026-12-19T10:00:00.000Z",
+        provenance: { ...provenance, firstSaved: { wcl_1: "2026-12-01" } } });
+      expect(ownerPodRequest).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("skips texts that were replaced while one was being sent", async () => {
@@ -163,5 +222,35 @@ describe("the sandbox's copy of memory.md", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("reviewed Pod additions", () => {
+  const copy = { userId: "owner", markdown: "one", updatedAt: null };
+  const response = (pendingFacts: unknown, stored = true) => Response.json({ stored, pendingFacts });
+
+  it("requests the protected response only on explicit exchanges, including an unchanged wake", async () => {
+    const exchange = vi.fn(async () => {});
+    ownerPodRequest.mockImplementation(async () => response(["Likes tea"]));
+    await syncMemoryDocumentToPod(copy);
+    await syncMemoryDocumentToPod({ ...copy, exchange });
+    await syncMemoryDocumentToPod({ ...copy, exchange: false });
+    expect(ownerPodRequest.mock.calls.map(([path]) => path)).toEqual([
+      "memory/document", "memory/document?pending_facts=1", "memory/document?pending_facts=0",
+    ]);
+    expect(exchange).toHaveBeenCalledExactlyOnceWith(["Likes tea"]);
+    expect(sent().every(([, , body]) => Object.keys(body).sort().join() === "markdown,updatedAt")).toBe(true);
+  });
+
+  it("does not consume a stale, malformed, oversized or previous-unlock response", async () => {
+    const exchange = vi.fn(async () => {});
+    for (const answer of [response(["stale"], false), response([{}]), response(["x".repeat(1025)]),
+      response(Array(129).fill("over limit"))]) {
+      ownerPodRequest.mockResolvedValueOnce(answer);
+      await syncMemoryDocumentToPod({ ...copy, exchange });
+    }
+    ownerPodRequest.mockImplementationOnce(async () => { session.epoch++; return response(["late"]); });
+    await expect(syncMemoryDocumentToPod({ ...copy, exchange })).resolves.toBe(false);
+    expect(exchange).not.toHaveBeenCalled();
   });
 });

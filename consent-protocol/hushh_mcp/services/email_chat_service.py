@@ -204,6 +204,7 @@ class EmailChatService(LegacyEmailChatOperations):
         receipt_memory: object | None = None,
         receipt_cursor: str | None = None,
         read_offer: dict[str, Any] | None = None,
+        mail_choices: str = "",
         require_explicit_latest: bool = False,
         memory_markdown: str = "",
         history: list[Any] | None = None,
@@ -291,6 +292,7 @@ class EmailChatService(LegacyEmailChatOperations):
             receipt_cursor=receipt_cursor,
             receipt_reads=True,
             read_offer=read_offer,
+            mail_choices=mail_choices,
             require_explicit_latest=require_explicit_latest,
         )
 

@@ -2257,3 +2257,95 @@ def test_inbox_rejects_unbounded_batches_before_database_access():
         with pytest.raises(CircleChatError) as error:
             service.inbox("alice", ids)
         assert error.value.status == 422
+
+
+def test_circle_safety_authorizes_inbound_only_and_excludes_blocked_delivery(chat_db, monkeypatch):
+    from unittest.mock import Mock
+
+    from hushh_mcp.services import message_safety
+
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("ALTER TABLE direct_message_blocks ADD UNIQUE(blocker_user_id, blocked_user_id)")
+        )
+        conn.execute(
+            text(
+                "INSERT INTO one_location_circle_memberships(circle_id,user_id) VALUES (:id,'carol')"
+            ),
+            {"id": circle},
+        )
+    original = service.send("alice", circle, _payload(service, circle))
+    mail = Mock()
+    mail.send_message.return_value = {"accepted": True, "message_id": "verified"}
+    monkeypatch.setattr(message_safety, "get_support_email_service", lambda: mail)
+    monkeypatch.setattr(chat_routes, "CircleChatService", lambda: service)
+    app = FastAPI()
+    app.include_router(router)
+    owner = {"user_id": "alice"}
+    app.dependency_overrides[require_vault_owner_token] = lambda: owner
+    client = TestClient(app)
+    path = f"/api/one/circles/{circle}/chat/safety"
+    report = {"messageId": original["id"], "action": "report", "reason": "spam"}
+    assert client.post(path, json=report).status_code == 404
+    owner["user_id"] = "bob"
+    assert client.post(path, json={**report, "sender": "carol"}).status_code == 422
+    mail.send_message.assert_not_called()
+    assert client.post(path, json=report).json() == {"reported": True}
+    sent = mail.send_message.call_args.kwargs
+    assert sent["user_id"] == "bob" and "alice" in sent["message"]
+    assert original["ciphertext"] not in str(sent)
+    for _ in range(2):
+        assert client.post(path, json={"messageId": original["id"], "action": "block"}).json() == {
+            "blocked": True
+        }
+    assert service.resolve("bob", circle, [original["id"]])["items"]
+    for sender, excluded in [("alice", "bob"), ("bob", "alice")]:
+        outgoing = _payload(service, circle, sender)
+        outgoing["notificationPreviews"] = {str(uuid.uuid4()): "unregistered-device"}
+        new = service.send(sender, circle, outgoing)
+        assert not service.resolve(excluded, circle, [new["id"]])["items"]
+        assert service.resolve("carol", circle, [new["id"]])["items"]
+        with chat_db.engine.begin() as conn:
+            assert not conn.execute(
+                text("SELECT 1 FROM feed_events WHERE source_row_id=:source"),
+                {"source": f"circle-chat:{new['id']}:{excluded}"},
+            ).first()
+    with chat_db.engine.begin() as conn:
+        assert conn.execute(
+            text("SELECT blocker_user_id,blocked_user_id FROM direct_message_blocks")
+        ).all() == [("bob", "alice")]
+        conn.execute(
+            text(
+                "UPDATE one_location_circle_memberships SET joined_at=clock_timestamp() WHERE user_id='bob'"
+            )
+        )
+    assert client.post(path, json=report).status_code == 404
+    mail.send_message.assert_called_once()
+
+
+def test_dm_block_rejects_strangers_then_persists_and_fences_both_directions(chat_db):
+    from hushh_mcp.services.direct_messages_service import (
+        DirectMessagesError,
+        DirectMessagesService,
+    )
+
+    _seed(chat_db)
+    service = DirectMessagesService(db=chat_db)
+    with pytest.raises(DirectMessagesError) as denial:
+        service.block_user("bob", blocked_user_id="alice")
+    assert denial.value.status_code == 403
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("""
+            ALTER TABLE direct_message_blocks ADD COLUMN id UUID DEFAULT gen_random_uuid(),
+                ADD COLUMN created_at TIMESTAMPTZ DEFAULT now(),
+                ADD UNIQUE(blocker_user_id, blocked_user_id);
+            INSERT INTO connections(user_a_id,user_b_id) VALUES('alice','bob');
+        """)
+        )
+    assert service.block_user("bob", blocked_user_id="alice")["blocked"]
+    assert service._pair_is_blocked("bob", "alice")
+    assert service._pair_is_blocked("alice", "bob")
+    assert not service._pair_is_blocked("alice", "carol")

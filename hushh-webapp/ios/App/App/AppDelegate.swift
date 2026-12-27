@@ -446,9 +446,9 @@ private extension AppDelegate {
     }
 
     func prepareEmergencySmsSound() {
-        // The short file is the APNs alert sound. The longer siren is used only by
-        // the background hand-off notifications; iOS plays at most 30 s of either.
-        writeEmergencySiren(named: Self.emergencySmsSound, duration: 0.94)
+        // Use a full 10.2 s (30 * 0.34 s seamless loop) siren for APNs lock-screen
+        // delivery and foreground looping, well within iOS's 30 s custom sound cap.
+        writeEmergencySiren(named: Self.emergencySmsSound, duration: 10.2)
         writeEmergencySiren(named: EmergencySmsCueHandoff.sound, duration: EmergencySmsCueHandoff.soundSeconds)
     }
 
@@ -470,11 +470,18 @@ private extension AppDelegate {
                 withIntermediateDirectories: true
             )
             let soundURL = soundsDirectory.appendingPathComponent(name)
-            if fileManager.fileExists(atPath: soundURL.path) {
+            let sampleRate = 44_100.0
+            let minExpectedBytes = Int(sampleRate * duration * 2.0 * 0.9)
+            if fileManager.fileExists(atPath: soundURL.path),
+               let attrs = try? fileManager.attributesOfItem(atPath: soundURL.path),
+               let fileSize = attrs[.size] as? Int,
+               fileSize >= minExpectedBytes {
                 return
             }
+            if fileManager.fileExists(atPath: soundURL.path) {
+                try? fileManager.removeItem(at: soundURL)
+            }
 
-            let sampleRate = 44_100.0
             guard
                 let format = AVAudioFormat(
                     commonFormat: .pcmFormatInt16,

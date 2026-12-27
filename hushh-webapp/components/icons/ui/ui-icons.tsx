@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Armchair,
   ArrowLeft,
   ArrowRight,
   ArrowSquareOut,
@@ -14,12 +15,14 @@ import {
   DotsThree,
   EnvelopeSimple,
   GearSix,
+  House,
   Info,
   Laptop,
   List,
   LockKey,
   MagnifyingGlass,
   Microphone,
+  Moon,
   PaperPlaneRight,
   PencilSimple,
   Plus,
@@ -589,3 +592,10 @@ export function LogOutIcon({
     />
   );
 }
+
+export {
+  Armchair,
+  House,
+  Moon,
+  PencilSimple,
+};

@@ -1,3 +1,4 @@
+import type { NextAction } from "@/lib/agent/follow-up-suggestions";
 import {
   readNativeAdkTurn,
   type NativeAdkTurnOutput,
@@ -43,7 +44,7 @@ export type PodChatMirrorHandlers = {
   onThinkingSummary?: (chunk: string) => void;
   onNativeOutput?: (output: NativeAdkTurnOutput) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
-  onFollowUpSuggestions?: (suggestions: string[]) => void;
+  onFollowUpSuggestions?: (suggestions: NextAction[]) => void;
   onComplete?: () => void;
   onError?: (code?: string) => void;
 };

@@ -7,7 +7,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
+from hushh_mcp.services.gmail_metadata_reader import (
+    MAX_ALSO_FIND,
+    GmailMetadataReader,
+    RequireAccess,
+)
 from hushh_mcp.services.pod_mail_observation import (
     MailObservation,
     MailObservationContext,
@@ -31,6 +35,7 @@ class EmailReadOptions(BaseModel):
     query: str | None = Field(default=None, min_length=1, max_length=512)
     limit: int = Field(default=10, ge=1, le=25)
     mailbox: Literal["inbox", "sent", "anywhere"] = "inbox"
+    also_find: list[str] = Field(default_factory=list, max_length=MAX_ALSO_FIND)
     observation: MailObservation | None = None
 
     @model_validator(mode="after")
@@ -42,6 +47,8 @@ class EmailReadOptions(BaseModel):
             and self.query is not None
         ):
             raise ValueError("query requires search")
+        if self.also_find and self.operation not in {"search_inbox", "read_message"}:
+            raise ValueError("further searches require a search")
         if (self.operation == "validate") != (self.observation is not None):
             raise ValueError("observation requires validation")
         if (
@@ -70,6 +77,8 @@ class EmailReadOptions(BaseModel):
             arguments["limit"] = self.limit
         if self.query is not None:
             arguments["query"] = self.query
+        if self.also_find:
+            arguments["also_find"] = self.also_find
         return arguments
 
 

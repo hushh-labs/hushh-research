@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from functools import lru_cache
 from typing import Any
 
@@ -19,6 +20,13 @@ DRIVE_READ_TOOL_NAME = "read_google_drive"
 DRIVE_DISCOVERY_TOOL_NAME = "discover_google_drive_tools"
 DRIVE_CHAT_ADMISSION_STATE = "temp:hussh:drive_chat_admission"
 DRIVE_PRIVATE_SOURCE = "google_drive_mcp"
+# The same wait as a look at the day: the person is watching the chat.
+READ_SECONDS = 8
+# About 20,000 tokens. A long meeting transcript is read from its start, and says so.
+MAX_TEXT_CHARS = 80_000
+_reading_now = asyncio.Semaphore(3)
+
+_NOT_READ = " The file was not read, so say nothing about what is in it."
 
 
 @lru_cache(maxsize=1)
@@ -105,6 +113,61 @@ async def discover_google_drive_tools(tool_context: ToolContext) -> dict[str, An
     return {"status": "ok", "tools": tools}
 
 
+def _within_budget(user_id: str, tool_context: ToolContext) -> bool:
+    """Count one read for the person and for this chat, before Google is asked anything."""
+    from api.middlewares.rate_limit import RateLimits, consume_shared_rate_limit_budget
+
+    chat = str(tool_context.state.get("hussh:conversation_id") or "")
+    return consume_shared_rate_limit_budget(
+        limit_value=RateLimits.DRIVE_CHAT_READ, scope="drive_chat_read", key=f"user:{user_id}"
+    ) and consume_shared_rate_limit_budget(
+        limit_value=RateLimits.DRIVE_CHAT_READ_ONE_CHAT,
+        scope="drive_chat_read_one_chat",
+        key=f"user:{user_id}:{chat}",
+    )
+
+
+async def _bounded_read(user_id: str, tool_name: str, arguments: dict[str, Any]) -> Any:
+    """One read, a few at a time, never longer than the person would wait."""
+    async with asyncio.timeout(READ_SECONDS), _reading_now:
+        return await _reader_for(user_id).read_tool(
+            user_id=user_id, tool_name=tool_name, arguments=arguments
+        )
+
+
+def _for_one(
+    tool_name: str, arguments: dict[str, Any], payload: Any, tool_context: ToolContext
+) -> tuple[Any, bool, str]:
+    """The result One may see: short enough, with no address, and how to answer from it."""
+    from hushh_mcp.one_adk.contacts_tool import mailbox_hint
+    from hushh_mcp.one_adk.drive_offer import email_guidance, linked_in_mail
+    from hushh_mcp.one_adk.person_history import without_raw_addresses
+
+    if not isinstance(payload, dict):
+        return payload, False, ""
+    text = payload.get("fileContent")
+    shown = without_raw_addresses(
+        {key: value for key, value in payload.items() if key != "fileContent"},
+        instead=mailbox_hint,
+    )
+    # Someone else's file, opened from their email. The owner's own search keeps its words.
+    from_mail = tool_name == "read_file_content" and linked_in_mail(
+        tool_context, arguments.get("fileId")
+    )
+    if not isinstance(text, str):
+        return shown, False, email_guidance("no-text") if from_mail else ""
+    cut = len(text) > MAX_TEXT_CHARS
+    text = text[:MAX_TEXT_CHARS]
+    shown["fileContent"] = without_raw_addresses(text, instead=mailbox_hint) if from_mail else text
+    return (
+        shown,
+        cut,
+        (email_guidance("summary") + (" " + email_guidance("partial") if cut else ""))
+        if from_mail
+        else "",
+    )
+
+
 async def read_google_drive(
     tool_name: str, arguments: dict[str, Any], tool_context: ToolContext
 ) -> dict[str, Any]:
@@ -116,17 +179,33 @@ async def read_google_drive(
     user_id = await _owner(tool_context)
     if user_id is None:
         return {"status": "blocked", "message": "Unlock your private agent to read Drive."}
+    from hushh_mcp.one_adk.drive_offer import admit_resumed_read
+
+    if not admit_resumed_read(tool_context, tool_name, arguments):
+        return {"status": "blocked", "message": "Only the offered file can be read once."}
+    if not _within_budget(user_id, tool_context):
+        return {
+            "status": "unavailable",
+            "reason": "rate_limited",
+            "provider": "drive",
+            "message": "Too many Drive reads in a row. Try again in a minute." + _NOT_READ,
+        }
     try:
-        result = await _reader_for(user_id).read_tool(
-            user_id=user_id, tool_name=tool_name, arguments=arguments
-        )
+        result = await _bounded_read(user_id, tool_name, arguments)
+    except TimeoutError:
+        return {
+            "status": "unavailable",
+            "reason": "timeout",
+            "provider": "drive",
+            "message": "Drive took too long to answer. Try again." + _NOT_READ,
+        }
     except DriveReadError as error:
         if error.code == "source_unavailable":
             return {
                 "status": "not_accessible",
                 "reason": "file_not_accessible",
                 "provider": "drive",
-                "message": "That file is not accessible from your connected Drive.",
+                "message": "That file is not accessible from your connected Drive." + _NOT_READ,
             }
         if error.code == "unsupported_format":
             return {
@@ -139,7 +218,7 @@ async def read_google_drive(
             "status": "unavailable",
             "reason": error.code,
             "provider": "drive",
-            "message": "Drive could not complete that read.",
+            "message": "Drive could not complete that read." + _NOT_READ,
         }
     except DriveOAuthError as error:
         if pod_mode():
@@ -164,10 +243,12 @@ async def read_google_drive(
         return {"status": "blocked", "message": "The Drive session changed. Try again."}
     if result.is_error:
         return {"status": "unavailable", "message": "Drive could not complete that read."}
+    shown, cut, how_to_answer = _for_one(tool_name, arguments, result.payload, tool_context)
     return {
         "source": DRIVE_PRIVATE_SOURCE,
         "status": "ok",
         "operation": tool_name,
-        "result": result.payload,
-        "truncated": result.truncated,
+        "result": shown,
+        "truncated": result.truncated or cut,
+        **({"how_to_answer": how_to_answer} if how_to_answer else {}),
     }

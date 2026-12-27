@@ -1472,7 +1472,7 @@ export function DebateStreamView({
         </div>
         <Collapsible open={detailsExpanded ?? localDetailsExpanded} onOpenChange={open => { setLocalDetailsExpanded(open); onDetailsExpandedChange?.(open); }}>
           <CollapsibleTrigger asChild><button type="button" data-voice-control-id="analysis_tab_debate" className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-sm font-medium">
-            {decision ? "Full debate and research" : "Live analysis and research"}<ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+            {decision ? "Full research breakdown" : "Live research breakdown"}<ChevronDown className="size-4 shrink-0 text-muted-foreground" />
           </button></CollapsibleTrigger>
           <CollapsibleContent>
         <div className="mx-auto w-full space-y-4 px-4 py-3">
@@ -1480,8 +1480,8 @@ export function DebateStreamView({
           {!decision ? (
             <RoundTabsCard
               roundNumber={1}
-              title="Initial Deep Analysis"
-              description="Agents analyze the source information independently."
+              title="Initial Research"
+              description="Independent review of business, market, and price."
               isCollapsed={collapsedRounds[1] || false}
               onToggleCollapse={() => setCollapsedRounds((prev) => ({ ...prev, 1: !prev[1] }))}
               activeAgent={activeRound === 1 ? activeAgent : undefined}
@@ -1494,8 +1494,8 @@ export function DebateStreamView({
           (activeRound >= 2 || AGENTS.some((agent) => round2States[agent]?.stage !== "idle")) ? (
             <RoundTabsCard
               roundNumber={2}
-              title="Strategic Debate"
-              description="Agents challenge and refine positions."
+              title="Cross-Check & Trade-Offs"
+              description="Weighing key risks and counterarguments."
               isCollapsed={collapsedRounds[2] || false}
               onToggleCollapse={() => setCollapsedRounds((prev) => ({ ...prev, 2: !prev[2] }))}
               activeAgent={activeRound === 2 ? activeAgent : undefined}
@@ -1508,8 +1508,8 @@ export function DebateStreamView({
             <>
               <RoundTabsCard
                 roundNumber={1}
-                title="Initial Deep Analysis"
-                description="Agents analyze the source information independently."
+                title="Initial Research"
+                description="Independent review of business, market, and price."
                 isCollapsed={collapsedRounds[1] ?? true}
                 onToggleCollapse={() => setCollapsedRounds((prev) => ({ ...prev, 1: !prev[1] }))}
                 activeAgent={undefined}
@@ -1518,8 +1518,8 @@ export function DebateStreamView({
               />
               <RoundTabsCard
                 roundNumber={2}
-                title="Strategic Debate"
-                description="Agents challenge and refine positions."
+                title="Cross-Check & Trade-Offs"
+                description="Weighing key risks and counterarguments."
                 isCollapsed={collapsedRounds[2] ?? true}
                 onToggleCollapse={() => setCollapsedRounds((prev) => ({ ...prev, 2: !prev[2] }))}
                 activeAgent={undefined}

@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import androidx.core.app.NotificationManagerCompat
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.RingtoneManager
@@ -27,6 +30,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.lang.ref.WeakReference
 
@@ -69,6 +73,8 @@ class HushhNotificationsPlugin : Plugin() {
     }
     @PluginMethod
     fun getNotificationSettings(call: PluginCall) {
+        ensureActivityChannel(context)
+        ensureDailyBriefsChannel(context)
         ChatMessagingService.ensureChannel(context)
         val allowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -80,17 +86,30 @@ class HushhNotificationsPlugin : Plugin() {
         }
         val alerts = allowed && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             (manager?.getNotificationChannel(ACTIVITY_CHANNEL_ID)?.importance ?: 0) > NotificationManager.IMPORTANCE_NONE)
+        val dailyBriefsAlerts = allowed && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            (manager?.getNotificationChannel(DAILY_BRIEFS_CHANNEL_ID)?.importance ?: 0) > NotificationManager.IMPORTANCE_NONE)
         call.resolve(JSObject().put("alertsEnabled", alerts)
             .put("soundsEnabled", audible(ACTIVITY_CHANNEL_ID))
             .put("chatAlertsEnabled", allowed && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
                 (manager?.getNotificationChannel(ChatMessagingService.CHANNEL)?.importance ?: 0) > NotificationManager.IMPORTANCE_NONE))
             .put("chatSoundsEnabled", audible(ChatMessagingService.CHANNEL))
+            .put("dailyBriefsAlertsEnabled", dailyBriefsAlerts)
+            .put("dailyBriefsSoundsEnabled", audible(DAILY_BRIEFS_CHANNEL_ID))
             .put("emergencySoundEnabled", audible(EMERGENCY_SMS_CHANNEL_ID)))
     }
+    @PluginMethod
+    fun setBadgeCount(call: PluginCall) {
+        call.resolve(JSObject().put("ok", true))
+    }
     private val emergencyHandler = Handler(Looper.getMainLooper())
+    private var timezoneReceiver: BroadcastReceiver? = null
     override fun handleOnDestroy() {
         // Activity recreation must not acknowledge an admitted alarm. The service
         // owns Home/lock; auth/key disposal owns account teardown.
+        timezoneReceiver?.let { receiver ->
+            try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+            timezoneReceiver = null
+        }
         if (emergencyPlugin?.get() === this) emergencyPlugin = null
         super.handleOnDestroy()
     }
@@ -139,8 +158,49 @@ class HushhNotificationsPlugin : Plugin() {
         super.load()
         emergencyPlugin = WeakReference(this)
         ensureActivityChannel(context)
+        ensureDailyBriefsChannel(context)
         ensureEmergencySmsChannel(context)
         ChatMessagingService.ensureChannel(context)
+        if (timezoneReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                        notifyListeners("timezoneChanged", JSObject().put("timeZone", TimeZone.getDefault().id))
+                    }
+                }
+            }
+            val filter = IntentFilter(Intent.ACTION_TIMEZONE_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+            timezoneReceiver = receiver
+        }
+    }
+
+    private fun ensureDailyBriefsChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        // Channel choices belong to the person. Never recreate/reset a muted channel.
+        if (manager.getNotificationChannel(DAILY_BRIEFS_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            DAILY_BRIEFS_CHANNEL_ID,
+            context.getString(R.string.daily_briefs_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = context.getString(R.string.daily_briefs_channel_description)
+            enableVibration(true)
+            setBypassDnd(false)
+            setSound(
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+        }
+        manager.createNotificationChannel(channel)
     }
 
     private fun ensureActivityChannel(context: Context) {
@@ -211,6 +271,7 @@ class HushhNotificationsPlugin : Plugin() {
             }
         }
         const val ACTIVITY_CHANNEL_ID = "hushh_activity_alerts_v1"
+        const val DAILY_BRIEFS_CHANNEL_ID = "hushh_daily_briefs_v1"
         const val EMERGENCY_SMS_CHANNEL_ID = "one_location_sms_emergency_v1"
         @Volatile var activityActive = false
         @Volatile var activeChatTag = ""
@@ -283,6 +344,7 @@ class HushhNotificationsPlugin : Plugin() {
                     .put("user_id", userId)
                     .put("token", token)
                     .put("platform", platform)
+                    .put("time_zone", call.getString("timeZone") ?: TimeZone.getDefault().id)
                     .put("device_id", call.getString("deviceId"))
                     .put("preview_key_id", call.getString("previewKeyId"))
                     .put("sms_alarm_version", if (call.getString("previewKeyId").isNullOrBlank()) 0 else 1)

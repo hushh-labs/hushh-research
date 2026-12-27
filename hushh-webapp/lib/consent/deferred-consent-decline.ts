@@ -54,7 +54,15 @@ export interface ScheduleConsentDeclineOptions {
 export function scheduleConsentDecline(
   options: ScheduleConsentDeclineOptions,
 ): DeferredConsentDecline {
-  const toastId = `consent-decline:${options.key}`;
+  return scheduleDeferredConsentDecision(options, "consent-decline:" + options.key);
+}
+
+// Declines and stops share a deadline and an idempotent Undo action. Only
+// declines flush on unmount. Closing a detail sheet must never shorten Undo.
+export function scheduleDeferredConsentDecision(
+  options: ScheduleConsentDeclineOptions,
+  toastId: string,
+): DeferredConsentDecline {
   let state: "waiting" | "sent" | "undone" = "waiting";
 
   const close = () => {

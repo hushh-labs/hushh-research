@@ -94,6 +94,8 @@ class TombstoneRecord:
     at_version: int
     reason: str
     recorded_at_ms: int
+    #: The owner's receipt, when this is the tombstone that ended the subject's access.
+    receipt_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -202,6 +204,7 @@ class PodAuthorityStore:
             at_version=at_version,
             reason=_clean(payload.get("reason"))[:64],
             recorded_at_ms=int(payload.get("recorded_at_ms") or 0),
+            receipt_id=_clean(payload.get("receipt_id")),
         )
         self._tombstones[subject_id] = record
         return record
@@ -290,6 +293,10 @@ class PodAuthorityStore:
             "reason": _clean(reason)[:64],
             "recorded_at_ms": int(time.time() * 1000),
         }
+        known = self.subject(key)
+        # A subject that never had access, or keeps a newer one, lost none.
+        if known.state == "trusted" and known.trust and version >= known.trust.version:
+            payload["receipt_id"] = f"rcp_{secrets.token_hex(16)}"
         await self._log.append(AUTHORITY_TOMBSTONE_KIND, payload)
         return self._fold_tombstone(payload)
 

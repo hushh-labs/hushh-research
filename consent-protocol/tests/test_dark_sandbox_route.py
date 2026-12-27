@@ -217,7 +217,7 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     executable = env["REPO"] + "@" + child
     assert "--image=" + executable in cloud
     assert "--image " + executable in (tmp_path / "proof").read_text()
-    assert "--no-traffic" in cloud and "--min-instances=0" in cloud
+    assert "--no-traffic" in cloud and "--min-instances=1" in cloud
     assert "--allow-unauthenticated" not in cloud and "--tag=" + TAG in cloud
     assert "services update" not in cloud and cloud.count("run deploy ") == 1
     kube = (tmp_path / "kube").read_text()
@@ -453,3 +453,94 @@ def test_chat_tasks_in_the_ordinary_sandbox_pool(tmp_path, environment, expected
     template, _ = yaml.safe_load_all((tmp_path / "sandbox-template-and-pool.yaml").read_text())
     sandbox = template["spec"]["podTemplate"]["spec"]["containers"][0]
     assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == expected
+
+
+def stage_traffic(route):
+    """Public release, its rollback, two older stage copies and the new stage."""
+    edge = {
+        "status": {
+            "url": EDGE,
+            "traffic": [
+                {"revisionName": LIVE, "percent": 100},
+                {"revisionName": f"{route.EDGE}-dark-100-1-warm", "tag": "dark-100-1"},
+                {"revisionName": f"{route.EDGE}-dark-90-1", "tag": "dark-90-1"},
+                {"revisionName": f"{route.EDGE}-{TAG}-warm", "tag": TAG},
+            ],
+        }
+    }
+    api = {
+        "status": {
+            "url": HUB,
+            "traffic": [
+                # Cloud Run can split a serving revision and its tag across two rows.
+                {"revisionName": "api-live", "percent": 100},
+                {"revisionName": "api-live", "tag": "account-deletion-80"},
+                {"revisionName": "api-rollback", "tag": "account-deletion-70"},
+                {"revisionName": "api-phone", "tag": "account-deletion-75"},
+                {"revisionName": "api-phone", "tag": "phone-rollback-75"},
+                {"revisionName": "api-old-stage", "tag": "account-deletion-100"},
+                {"revisionName": "api-new-stage", "tag": "account-deletion-112233"},
+                {"revisionName": "api-new-stage", "tag": "stage"},
+            ],
+        }
+    }
+    return {
+        route.EDGE: edge,
+        route.API: api,
+        "api-rollback": revision("api-rollback", HUSSH_HUB_BASE_URL=HUB),
+        "api-old-stage": revision("api-old-stage", HUSSH_HUB_BASE_URL=STAGE),
+    }
+
+
+def test_only_superseded_stage_copies_are_retired(monkeypatch):
+    route = load_route()
+    docs = stage_traffic(route)
+    calls = []
+    monkeypatch.setattr(route, "describe", lambda kind, name: docs[name])
+    monkeypatch.setattr(route.subprocess, "check_call", lambda cmd, **kw: calls.append(cmd))
+    route.retire_superseded_stage(TAG, "api-new-stage")
+    assert [(cmd[4], cmd[7]) for cmd in calls] == [
+        (route.API, "--remove-tags=account-deletion-100"),
+        (route.EDGE, "--remove-tags=dark-100-1,dark-90-1"),
+    ]
+
+    # A second run has nothing left to retire and changes nothing.
+    for name in (route.API, route.EDGE):
+        removed = {"account-deletion-100", "dark-100-1", "dark-90-1"}
+        rows = docs[name]["status"]["traffic"]
+        docs[name]["status"]["traffic"] = [r for r in rows if r.get("tag") not in removed]
+    calls.clear()
+    route.retire_superseded_stage(TAG, "api-new-stage")
+    assert calls == []
+
+
+@pytest.mark.parametrize("service", ["edge", "api"])
+def test_retirement_refuses_until_the_new_stage_is_tagged(monkeypatch, service):
+    route = load_route()
+    docs = stage_traffic(route)
+    name, tag = (route.EDGE, TAG) if service == "edge" else (route.API, "stage")
+    rows = docs[name]["status"]["traffic"]
+    docs[name]["status"]["traffic"] = [r for r in rows if r.get("tag") != tag]
+    monkeypatch.setattr(route, "describe", lambda kind, name: docs[name])
+    monkeypatch.setattr(route.subprocess, "check_call", lambda *a, **k: pytest.fail("changed"))
+    with pytest.raises(SystemExit, match="refused"):
+        route.retire_superseded_stage(TAG, "api-new-stage")
+
+
+def test_retirement_runs_only_after_the_stage_proof():
+    document = yaml.safe_load((ROOT / ".github/workflows/deploy-production.yml").read_text())
+    steps = next(
+        job["steps"]
+        for job in document["jobs"].values()
+        if any(step.get("id") == "dark-proof" for step in job.get("steps", ()))
+    )
+    ids = [step.get("id") for step in steps]
+    retire = steps[ids.index("retire-superseded-stage")]
+    assert ids.index("retire-superseded-stage") == ids.index("dark-proof") + 1
+    assert "steps.dark-proof.outcome == 'success'" in retire["if"]
+    # A leftover warm copy must not turn a proven stage red.
+    assert retire["continue-on-error"] is True
+    # Nothing retires a gateway before the proof.
+    assert "--retire-superseded" not in (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
+    for step in steps[: ids.index("dark-proof") + 1]:
+        assert "--retire-superseded" not in step.get("run", "")

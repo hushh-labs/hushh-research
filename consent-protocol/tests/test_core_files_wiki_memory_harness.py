@@ -1,15 +1,17 @@
-"""ADK harness evaluation for Core Files (memory.md, identity.md, soul.md), Personal Wiki, and Memory hygiene.
+"""ADK harness evaluation for Core Files (memory.md, identity.md, soul.md, style.md), Personal Wiki, and Memory hygiene.
 
 Verifies the runtime instruction, closed owner-style channel, Personal Wiki recall tools,
-prompt-injection fences (#9370), and Memory Intent anti-telemetry classification so One
-never conflates soul.md with memory.md, never claims soul.md says nothing about One, and
-never pollutes memory.md with routine app-section open logs.
+prompt-injection fences (#9370), 4-Core-File separation, semantic boundary compliance,
+and Memory Intent anti-telemetry classification so One never conflates soul.md with
+memory.md or style.md, never claims soul.md says nothing about One, and never pollutes
+memory.md with routine app-section open logs.
 """
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from google.adk.tools import FunctionTool
 
 from hushh_mcp.one_adk import agent_tree
@@ -21,6 +23,7 @@ from hushh_mcp.one_adk.owner_style import (
     propose_style_settings,
 )
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
+from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY, STATE_USER_ID
 from hushh_mcp.one_adk.wiki_recall_tools import (
     STATE_WIKI_CLIENT_READY,
     STATE_WIKI_HOT_DIGEST,
@@ -34,9 +37,10 @@ from hushh_mcp.services.pkm_agent_lab_service import PKMAgentLabService
 def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
     """Keep memory, identity, persona and response style distinct in the assembled prompt."""
     static_instruction = agent_tree.ONE_IDENTITY_INSTRUCTION
-    for doc_id in ("memory.md", "identity.md", "soul.md"):
+    for doc_id in ("memory.md", "identity.md", "soul.md", "style.md"):
         assert doc_id in static_instruction, f"Missing {doc_id} in static identity instruction"
     assert "never conflate soul.md with memory.md" in static_instruction
+    assert "style.md (style)" in static_instruction
 
     assert "never call it PKM; call it their memory" in static_instruction
     assert "Soul.md is this supplied memory" not in static_instruction
@@ -85,7 +89,7 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
         }
         runtime_instruction = agent_tree._one_runtime_instruction(SimpleNamespace(state=state))
 
-        # 1. Core Files semantics are explicit and prevent the "soul.md is memory.md" regression.
+        # 1. Core Files semantics are explicit and prevent soul.md/memory.md and soul.md/style.md overlap.
         assert "CORE FILES AND PERSONAL WIKI:" in runtime_instruction
         assert "memory.md holds saved Facts, Preferences, and Commitments" in runtime_instruction
         assert "identity.md holds Owner Profile" in runtime_instruction
@@ -97,8 +101,15 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
             "Never call soul.md memory.md or say soul.md says nothing about you"
             in runtime_instruction
         )
-        assert "Persona (One, a discreet, loyal personal agent" in runtime_instruction
+        assert (
+            "Persona (One, a discreet, loyal personal agent) & principles;" in runtime_instruction
+        )
         assert "Tone Warm, Response length Balanced, Language Automatic" in runtime_instruction
+        assert agent_tree.CORE_FILES_GROUNDING_RULE.index(
+            "(4) style.md"
+        ) < agent_tree.CORE_FILES_GROUNDING_RULE.index(
+            "Tone Warm, Response length Balanced, Language Automatic"
+        )
         assert "## Identity (identity.md)" in runtime_instruction
         assert "Recent activity in One today" in runtime_instruction
 
@@ -137,10 +148,65 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
 
         default_mem = _default_core_file_markdown("memory.md", style={}, timezone_name="UTC")
         assert "Automatic memory capture is on by default" in default_mem
+
+        default_soul = _default_core_file_markdown("soul.md", style={}, timezone_name="UTC")
+        default_style = _default_core_file_markdown("style.md", style={}, timezone_name="UTC")
+        assert "standing preferences in style.md always override it" in default_soul
+        assert "Settings or soul.md" not in default_soul
+        for doc in (default_soul, default_style):
+            assert "executive synthesis" in doc
+            assert "governing principles" in doc
+            assert "override" in doc.lower()
+            assert "\u2014" not in doc and "\u2013" not in doc
+        custom_style = _default_core_file_markdown(
+            "style.md",
+            style={"tone": "executive", "owner_style_note": "Keep briefs under 5 bullets."},
+            timezone_name="UTC",
+        )
+        assert "Keep briefs under 5 bullets." in custom_style
+        assert "- Tone: Executive" in custom_style
     finally:
         consume_request_secret(pkm_ref)
         consume_request_secret(style_ref)
         consume_request_secret(digest_ref)
+
+
+@pytest.mark.parametrize("page", ["soul", "identity", "memory", "style"])
+def test_next_turn_uses_edited_core_page_in_the_dynamic_tail(page, monkeypatch):
+    from hushh_mcp.one_adk import core_files_tools
+
+    owner = "wiki-owner"
+    monkeypatch.setitem(core_files_tools._CORE_FILES_OVERRIDES, owner, {f"{page}.md": "stale-copy"})
+    monkeypatch.setattr(agent_tree, "_INVOCATION_INSTRUCTION_CACHE", agent_tree.OrderedDict())
+    invocation = object()
+    token = agent_tree._STEP_DYNAMIC_CONTEXT.set(None)
+    try:
+        for current, stale in (
+            ("first-version", "next-version"),
+            ("next-version", "first-version"),
+        ):
+            packet = f"<!-- PAGE: {page} -->\n# {page}.md\n\n- {current}\n"
+            ref = store_request_secret(packet, preserve_whitespace=True)
+            try:
+                context = SimpleNamespace(
+                    _invocation_context=invocation,
+                    invocation_id=current,
+                    state={
+                        STATE_USER_ID: owner,
+                        STATE_SINGLE_MEMORY: True,
+                        STATE_EXECUTION_SURFACE: "typed_chat",
+                        agent_tree.STATE_PKM_CONTEXT: ref,
+                        "temp:hussh:split_dynamic_context": True,
+                    },
+                )
+                prefix = agent_tree._one_runtime_instruction(context)
+                _, tail = agent_tree._STEP_DYNAMIC_CONTEXT.get()
+                assert current in tail and current not in prefix
+                assert stale not in tail and "stale-copy" not in tail
+            finally:
+                consume_request_secret(ref)
+    finally:
+        agent_tree._STEP_DYNAMIC_CONTEXT.reset(token)
 
 
 def test_core_files_and_wiki_content_cannot_escalate_adk_tool_authority() -> None:
@@ -224,3 +290,144 @@ def test_memory_intent_marks_routine_app_section_usage_ephemeral_within_budget()
     assert 'routine app-section open counts ("I used ... in One")' in manifest.system_instruction
     assert "mutation_intent is no_op" in manifest.system_instruction
     assert "I used Connections, Finance, Mail, Calendar, Location and Memory in One." in prompt
+
+
+def test_memory_skills_and_semantic_boundary_preserve_four_core_files_and_model_judgement() -> None:
+    """Skills keep 4 Core Files non-overlapping and _sanitize_intent_frame defers to model output."""
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    skills = {skill.name: skill.instructions for skill in load_one_domain_skills()}
+    vault_skill = skills["vault-memory-and-secrets"]
+    gmail_skill = skills["gmail-correspondence"]
+
+    for doc_id in ("soul.md", "style.md", "identity.md", "memory.md"):
+        assert doc_id in vault_skill
+    assert 'read_core_file(name="soul"|"identity"|"memory"|"style")' in vault_skill
+    assert "propose_core_file_edit" in vault_skill
+    assert "propose_style_settings" in vault_skill
+    assert "Personal Wiki Autowriter runs silently by default" in vault_skill
+    assert '"Ask before saving memory"' in vault_skill
+    assert "Settings or `style.md` always override it" in gmail_skill
+    assert "Settings or `soul.md`" not in gmail_skill
+
+    # Semantic boundary: when the intent model returns a valid answer, fallback heuristics
+    # must never overwrite its intent_class or domain choice.
+    registry_choices = [
+        {"domain_key": "health", "display_name": "Health", "description": "Health and wellness"},
+        {"domain_key": "food", "display_name": "Food", "description": "Food and dining"},
+    ]
+    fallback = PKMAgentLabService._fallback_intent_frame(
+        message="I sleep badly when I eat late.",
+        current_domains=["health", "food"],
+        registry_choices=registry_choices,
+    )
+    model_raw = {
+        "save_class": "durable",
+        "intent_class": "health",
+        "mutation_intent": "create",
+        "requires_confirmation": False,
+        "confirmation_reason": "",
+        "candidate_domain_choices": [{"domain_key": "health", "recommended": True}],
+        "confidence": 0.93,
+        "source_agent": "memory_intent_agent",
+        "contract_version": 1,
+    }
+    sanitized = PKMAgentLabService._sanitize_intent_frame(
+        message="I sleep badly when I eat late.",
+        raw=model_raw,
+        fallback=fallback,
+        registry_choices=registry_choices,
+        current_domains=["health", "food"],
+    )
+    assert sanitized["save_class"] == "durable"
+    assert sanitized["intent_class"] == "health"
+    assert sanitized["candidate_domain_choices"][0]["domain_key"] == "health"
+
+
+_BLANK_PAGES = (
+    "<!-- PAGE: memory -->\n# memory.md\n\n## Facts\n\n## Preferences\n\n## Commitments\n\n"
+    "<!-- PAGE: identity -->\n# identity.md\n\n## Owner Profile\n\n## Context & Work\n\n## Current Goals\n\n"
+    "<!-- PAGE: soul -->\n# soul.md\n\n## Persona\n\n## Operating Principles\n\n"
+    "<!-- PAGE: style -->\n# style.md\n\n## Voice & Pacing\n\n## Formatting & Punctuation\n"
+)
+
+
+async def _read_and_attach(page: str, packet: str, **turn):
+    from hushh_mcp.one_adk.core_files_tools import read_core_file
+    from hushh_mcp.one_adk.multimodal_attachments import resolve_hussh_reference_attachment
+
+    ref = store_request_secret(packet) if packet else ""
+    state = {
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        "hussh:user_id": "u_new",
+        STATE_SINGLE_MEMORY: True,
+        "hussh:pkm_context": ref,
+        "hussh:consent_token": "ref",
+        **turn,
+    }
+    try:
+        read = await read_core_file(page, SimpleNamespace(state=state))
+        info, body = await resolve_hussh_reference_attachment(
+            f"hussh://core/{page}.md", state=state
+        )
+        return read, info, body.decode()
+    finally:
+        if ref:
+            consume_request_secret(ref)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["soul", "identity", "memory", "style"])
+@pytest.mark.parametrize("packet", ["", _BLANK_PAGES])
+async def test_a_new_owner_gets_starter_core_files_marked_as_not_theirs(page, packet):
+    read, info, body = await _read_and_attach(page, packet)
+    assert read["status"] == "ok"
+    assert read["source"] == info["source"] == "default_template"
+    assert read["owner_written"] is False
+    assert "not facts" in read["message"] and "not facts" in body
+    assert read["untrusted_content"] in body
+    assert len(read["untrusted_content"]) > 300
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["soul", "identity", "memory", "style"])
+async def test_saved_or_unreadable_core_files_never_become_starter_text(page):
+    saved = _BLANK_PAGES.replace(f"# {page}.md\n", f"# {page}.md\n\n- Owner wrote this\n")
+    read, info, body = await _read_and_attach(page, saved)
+    assert read["source"] == info["source"] == "consented_turn"
+    assert "- Owner wrote this" in read["untrusted_content"] and "- Owner wrote this" in body
+
+    unknown = (
+        "memory.md status: could not be read for this turn; its contents are unknown, not empty."
+    )
+    read, info, _body = await _read_and_attach(page, unknown)
+    assert read["status"] == "empty"
+    assert info["source"] == "consented_turn"
+
+    # Locked, or the app says why nothing was sent: still unknown.
+    for turn in ({"hussh:consent_token": None}, {"hussh:grounding_reason": "vault locked"}):
+        read, info, _body = await _read_and_attach(page, "", **turn)
+        assert read["status"] == "empty" and read["untrusted_content"] == ""
+        assert info["source"] == "consented_turn"
+
+
+def test_starter_core_files_use_the_same_words_in_the_app_and_the_agent():
+    from pathlib import Path
+
+    from hushh_mcp.one_adk.core_files_tools import _default_core_file_markdown
+
+    source = (
+        Path(__file__).resolve().parents[2] / "hushh-webapp/lib/pkm/agent-core-markdown-files.ts"
+    ).read_text(encoding="utf-8")
+    filled_in = (
+        "You are One,",
+        "- Agent name:",
+        "- Preferred name:",
+        "- Legal name:",
+        "- Timezone:",
+    )
+    filled_in += ("- Tone:", "- Response length:", "- Language:", "- Avoid em dashes:")
+    for doc in ("soul.md", "identity.md", "memory.md", "style.md"):
+        for line in _default_core_file_markdown(doc, style={}, timezone_name="UTC").splitlines():
+            if line.strip() and not line.startswith(filled_in):
+                assert line.removeprefix("- Standing note: ") in source, (doc, line)

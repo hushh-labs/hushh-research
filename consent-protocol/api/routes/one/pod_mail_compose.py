@@ -34,6 +34,7 @@ from hushh_mcp.services.gmail_sensitive_content import (
     EPHEMERAL_REF_PATTERN,
     reveal_ephemeral_code,
 )
+from hushh_mcp.services.pod_mail_draft import clean_person_name
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,9 @@ class PrivateEmailDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     instruction: str = Field(min_length=1, max_length=12_000)
+    # The Mail window: a body without Markdown, signed with the owner's own name when it is a real one.
+    plain: bool = False
+    signer: str | None = Field(default=None, max_length=80)
 
 
 async def run_private_email_draft(
@@ -59,11 +63,15 @@ async def run_private_email_draft(
     owner = await _suggestion_owner(door)
     resolve_model = model_factory or private_workspace_model
     compose_fn = composer or compose_email_draft_from_instruction
+    instruction = payload.instruction
+    if payload.plain:
+        # The Mail window sends the body as typed, so Markdown would reach the reader as symbols.
+        instruction += "\n\nWrite the body in plain text. Use no Markdown or other markup."
     draft = await compose_fn(
-        instruction=payload.instruction,
+        instruction=instruction,
         user_id=owner,
         consent_token=door["consent_token"],
-        owner_display_name="",
+        owner_display_name=clean_person_name(payload.signer) or "",
         model=resolve_model(),
     )
     return dict(draft)

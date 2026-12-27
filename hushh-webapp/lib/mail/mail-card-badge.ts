@@ -1,3 +1,4 @@
+import type { WhyLine } from "./mail-why-lines";
 import type { BriefPriority, BriefSignals } from "./mail-brief-client";
 
 /**
@@ -45,13 +46,15 @@ export function cardBadge(priority: BriefPriority | undefined, signals: BriefSig
   return null;
 }
 
-/** Every fact behind the badge, as plain sentences for "Why this?", including the ones the badge did not need. */
-export function cardNotes(priority: BriefPriority | undefined, signals: BriefSignals | undefined): string[] {
+/** Every fact behind the badge, as rows for "Why this?", including the ones the badge did not need. */
+export function cardNotes(priority: BriefPriority | undefined, signals: BriefSignals | undefined): WhyLine[] {
   const notes: string[] = [];
   const mark = markedPriority(priority);
-  if (mark) notes.push(`${mark.label}: ${mark.why}`);
   if (signals?.starred) notes.push("You starred this conversation.");
   if (signals?.important) notes.push(mark ? "Your mailbox marks it important too." : "Your mailbox marks it important.");
   if (signals?.reaction) notes.push(`${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}.`);
-  return notes;
+  return [
+    ...(mark ? [{ label: mark.label, text: mark.why }] : []),
+    ...(notes.length ? [{ label: "Mailbox", text: notes.join(" ") }] : []),
+  ];
 }

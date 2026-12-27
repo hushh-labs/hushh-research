@@ -50,6 +50,7 @@ export function AgentAppNotifiers() {
     <AgentChatTurnNotifier />
     <AgentConsentContinuationNotifier />
     <AgentFeedAttentionNotifier />
-    {!isCanonicalChatSurface ? <AgentReleaseNotifier /> : null}
+    {/* Stays mounted in Chat: it holds the one-announcement-per-visit record. */}
+    <AgentReleaseNotifier paused={isCanonicalChatSurface} />
   </>;
 }

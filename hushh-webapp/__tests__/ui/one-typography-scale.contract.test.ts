@@ -10,6 +10,7 @@ import {
   oneTypeClass,
   oneTypeRoleProps,
 } from "@hushh/morphy/tokens/one-typography";
+import { cn } from "@hushh/morphy/ui/cn";
 
 /**
  * Single-source One Agent typography scale contract (Apple Design §15).
@@ -132,5 +133,79 @@ describe("One Agent single-source typography scale", () => {
     for (const [file, marker] of optInFiles) {
       expect(read(file)).toContain(marker);
     }
+  });
+
+  it("registers all text-one-* utilities as font-size classes in cn() so adjacent text colors survive", () => {
+    expect(cn("text-destructive", "text-one-action")).toBe(
+      "text-destructive text-one-action",
+    );
+    expect(cn("text-one-label", "text-muted-foreground")).toBe(
+      "text-one-label text-muted-foreground",
+    );
+    expect(cn("text-sm", "text-one-label")).toBe("text-one-label");
+    for (const role of ONE_TYPE_ROLES) {
+      const merged = cn("text-destructive", `text-one-${role}`);
+      expect(merged).toContain("text-destructive");
+      expect(merged).toContain(`text-one-${role}`);
+    }
+  });
+
+  it("enforces the literal 16px mobile and any-pointer coarse input floor (including contenteditable and portals) across One, Connect, PKM, Consent, and Feed", () => {
+    const mobileFloorQuery = "@media (max-width: 767px), (any-pointer: coarse)";
+    expect(globals).toContain(mobileFloorQuery);
+    expect(globals).toContain("font-size: max(16px, 1rem) !important;");
+    expect(globals).toContain('[contenteditable="true"]');
+    expect(globals).toContain('[contenteditable="plaintext-only"]');
+
+    const oneScaleStart = globals.indexOf("/* Shared 16 / 14 / 12 agent typography hierarchy opt-in.");
+    expect(oneScaleStart).toBeGreaterThan(-1);
+    const oneScaleSection = globals.slice(oneScaleStart);
+
+    const floorIdx = oneScaleSection.indexOf(mobileFloorQuery);
+    expect(floorIdx).toBeGreaterThan(-1);
+    const floorBlock = oneScaleSection.slice(floorIdx, floorIdx + 1800);
+    expect(floorBlock).toContain("max(16px, var(--one-type-input-mobile-floor)) !important");
+    expect(floorBlock).toContain('[contenteditable="true"]');
+    expect(floorBlock).toContain('html:has([data-one-type-scale="16-14-12"])');
+    expect(floorBlock).toContain('[data-slot="dialog-content"]');
+    expect(oneScaleSection).toContain("@media (min-width: 768px) and (pointer: fine)");
+    expect(oneScaleSection).not.toContain("@media (max-width: 620px)");
+
+    expect(globals).not.toMatch(/@media\s*\(max-width:\s*620px\)/);
+  });
+
+  it("keeps in-chat goal, A2UI, experience, and email cards on the 16/14/12 scale and eliminates chat prose size drift", () => {
+    const chatCardFiles: ReadonlyArray<[string, string]> = [
+      ["components/goals/chat-saved-goals-card.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/goals/chat-goal-plan-card.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/a2ui/a2ui-surface-view.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/agent/agent-experience-shell.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/agent/email-draft-card.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+    ];
+
+    for (const [file, marker] of chatCardFiles) {
+      expect(read(file)).toContain(marker);
+    }
+
+    const savedGoals = read("components/goals/chat-saved-goals-card.tsx");
+    expect(savedGoals).toContain('data-one-type-role="title"');
+    expect(savedGoals).toContain("text-one-title");
+    expect(savedGoals).toContain("text-one-body");
+    expect(savedGoals).toContain("text-one-caption");
+    expect(savedGoals).not.toContain("text-[11px]");
+
+    const goalDraft = read("components/goals/chat-goal-plan-card.tsx");
+    expect(goalDraft).toContain('data-one-type-role="title"');
+    expect(goalDraft).toContain("text-one-title");
+    expect(goalDraft).not.toContain("text-[11px]");
+
+    const chatStyles = read("components/agent/chat-message-styles.tsx");
+    expect(chatStyles).toMatch(
+      /ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME\s*=\s*"px-0 py-1 text-one-body text-foreground"/,
+    );
+    expect(chatStyles).not.toContain("text-[15px]");
+    expect(chatStyles).not.toContain("text-[11.5px]");
+    expect(chatStyles).not.toContain("text-[12px]");
+    expect(chatStyles).not.toContain("text-[14px]");
   });
 });

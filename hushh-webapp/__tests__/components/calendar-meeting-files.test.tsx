@@ -10,6 +10,7 @@ vi.mock("@/lib/services/calendar-insights-service", async importOriginal => ({
 }));
 
 import { CalendarMeetingFiles, fileStateCopy, readLibrary, recordingEmbedUrl } from "@/components/calendar/calendar-meeting-files";
+import { CacheService } from "@/lib/services/cache-service";
 
 const account = { account_id: "default", google_email: "owner@example.com", connected: true } as unknown as GoogleCalendarAccount;
 const event = { account_id: "default", calendar_id: "primary", id: "e1", title: "Team stand-up", organizer: { email: "boss@example.com" },
@@ -29,6 +30,20 @@ beforeEach(() => {
   mocks.popup.location.replace.mockReset();
   vi.spyOn(window, "open").mockReturnValue(mocks.popup as unknown as Window);
   mocks.read.mockImplementation(async (path: string) => (path === "meetings" ? library : detail([doc, pdf, video])));
+});
+
+it("reads one meeting once for both views when asked to remember it", async () => {
+  CacheService.getInstance().clear();
+  const both = () => render(<>{(["notes", "recording"] as const).map(kind => <CalendarMeetingFiles key={kind} remember userId="owner-remember"
+    account={account} event={event} date="2026-11-25" zone="UTC" kind={kind} getIdToken={async () => "token"} />)}</>);
+  const details = () => mocks.read.mock.calls.filter(([path]) => path === "meetings/detail").length;
+  const first = both();
+  await screen.findByText("Original notes");
+  expect(details()).toBe(1);
+  first.unmount();
+  both();
+  await screen.findByText("Original notes");
+  expect(details()).toBe(1);
 });
 
 it("refuses a meeting library returned for a different account", async () => {

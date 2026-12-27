@@ -4,10 +4,14 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
+import threading
 import time
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 _JOB_ID_RE = re.compile(r"^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
@@ -38,7 +42,9 @@ class GcpRunJobsClientMixin:
         timeout_s: float,
         interval_s: float,
         label: str,
+        stop: threading.Event | None = None,
     ) -> dict[str, Any]:
+        stop = stop or threading.Event()
         parent = self._jobs_parent()
         op_prefix = f"{parent}/operations/"
         op_name = operation_body.get("name")
@@ -62,7 +68,8 @@ class GcpRunJobsClientMixin:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeError(f"Cloud Run {label} operation timed out")
-            time.sleep(min(interval_s, remaining))
+            if stop.wait(min(interval_s, remaining)):
+                raise RuntimeError(f"Cloud Run {label} was cancelled")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeError(f"Cloud Run {label} operation timed out")
@@ -165,7 +172,9 @@ class GcpRunJobsClientMixin:
         timeout_s: float = 300.0,
         interval_s: float = 1.0,
         session: Any = None,
+        stop: threading.Event | None = None,
     ) -> dict[str, Any]:
+        """Run the job and wait for it. Setting ``stop`` cancels the running execution."""
         import requests  # type: ignore[import-untyped]
 
         clean_id = self._validate_job_id(job_id)
@@ -182,10 +191,36 @@ class GcpRunJobsClientMixin:
         )
         if run_res.status_code != 200:
             raise RuntimeError(f"Cloud Run jobs:run failed status={run_res.status_code}")
-        return self._poll_v2_operation(
-            run_res.json(),
-            http=http,
-            timeout_s=timeout_s,
-            interval_s=interval_s,
-            label="job execution",
+        operation = run_res.json()
+        try:
+            return self._poll_v2_operation(
+                operation,
+                http=http,
+                timeout_s=timeout_s,
+                interval_s=interval_s,
+                label="job execution",
+                stop=stop,
+            )
+        except Exception:
+            if stop is not None and stop.is_set():
+                try:
+                    self._cancel_execution(operation, f"{parent}/jobs/{clean_id}/executions/", http)
+                except Exception as exc:  # noqa: BLE001 - keep the first error
+                    logger.warning("gcp_run_jobs.cancel_failed kind=%s", type(exc).__name__)
+            raise
+
+    def _cancel_execution(self, operation: dict[str, Any], prefix: str, http: Any) -> None:
+        metadata = operation.get("metadata")
+        name = str(metadata.get("name") or "") if isinstance(metadata, dict) else ""
+        if not name.startswith(prefix) or not _JOB_ID_RE.fullmatch(name[len(prefix) :]):
+            logger.warning("gcp_run_jobs.cancel_skipped reason=execution_unnamed")
+            return
+        res = http.post(
+            f"https://run.googleapis.com/v2/{name}:cancel",
+            headers=self._headers(),
+            json={},
+            timeout=10,
+            allow_redirects=False,
         )
+        if res.status_code != 200:
+            logger.warning("gcp_run_jobs.cancel_refused status=%s", res.status_code)

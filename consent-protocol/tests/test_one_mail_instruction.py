@@ -47,7 +47,8 @@ def test_mail_routing_has_one_owner_per_request_kind():
     assert "searching across all connected mailboxes by default" in composed
     assert "unless the person explicitly asks for saved receipts" not in composed
     assert "purchase history or recorded invoice status" in composed
-    assert "Ask before widening to Mail" in composed
+    assert "When it says to search Gmail, do it at once; never ask first." in composed
+    assert "Ask before widening" not in composed
     assert "list_recent_receipts on device when offered" in composed
     assert "receipt_spending for totals" in composed
     assert "Never infer payment." in composed
@@ -55,6 +56,18 @@ def test_mail_routing_has_one_owner_per_request_kind():
     # Regression: "bills due" briefs went to ask_email_agent while bills belonged to the
     # receipt functions, so the same question had two owners.
     assert "bills due" not in composed
+
+
+def test_counts_go_to_the_exact_counting_tools_and_not_to_the_reader():
+    # Regression: "How many unread emails do I have?" was answered from the ten emails the
+    # specialist had read, while the Inbox showed over a thousand.
+    assert "standalone mail questions (not counts)" in _typed_chat_instruction()
+    reader = FunctionTool(agent_tree.ask_email_agent)._get_declaration().description
+    said = " ".join(reader.split())
+    assert "Not for how many are unread" in said
+    assert (
+        'load_tools with gmail_insights first, then gmail_mailbox_insights(mode="counts")' in said
+    )
 
 
 def test_draft_waits_for_requested_attachment_even_with_a_known_recipient():
@@ -140,6 +153,8 @@ def test_draft_message_names_the_send_blocker_only_when_there_is_one():
     assert "Allow sending" in draft_opened_message("send_permission_required")
     assert draft_opened_message("ready") == draft_opened_message("unknown")
     assert "Connect" not in draft_opened_message("ready")
+    # Live model, 2026-12-25: 2 of 10 replies repeated the address beside its own card.
+    assert "by name" in draft_opened_message("ready")
 
 
 @pytest.mark.parametrize("contract", [None, 1, 2])

@@ -5,15 +5,7 @@ an account and billable compute: a verified phone and a validated AI key. That i
 correct for a development environment and catastrophic anywhere else, so the
 decision gets its own module, one function, and a fail-CLOSED rule.
 
-Fail-closed matters here specifically. The existing review-mode check
-(``actor_identity_service._may_return_review_alias_code``) asks "is this
-production?" and permits everything else — while ``_runtime_environment()``
-defaults to ``"development"`` when ``ENVIRONMENT``, ``HUSHH_DEPLOY_ENV`` and
-``APP_ENV`` are ALL unset. So a container that lost its environment configuration
-is treated as a development box and the bypass turns on. For an alias code that
-is a defensible trade. For "provision fifty pods with no verification" it is not.
-
-This module therefore inverts the question. A bypass is permitted only when the
+A bypass is permitted only when the
 environment **positively asserts** that it is a development lane AND an explicit
 opt-in flag is set. Absence of configuration denies. There is deliberately no
 "unknown" state that resolves to permitted.

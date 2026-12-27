@@ -126,7 +126,7 @@ export function MailConnectionStatus({
               connectActionId
             }
             data-voice-label={primaryActionLabel}
-            data-voice-purpose="starts Gmail connection or reconnection from this receipts page."
+            data-voice-purpose="starts Gmail connection or reconnection from Mail."
           >
             {primaryActionLabel}
           </Button>

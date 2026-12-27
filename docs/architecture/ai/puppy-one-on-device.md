@@ -5,9 +5,9 @@
 **Status:** implemented and measured on real hardware, 2026-08-28; status and
 toggle wiring audited and repaired 2026-09-02 (see the last section).
 
-The measurements below concern local execution. Dev also has a bounded remote
-inference path through a private pod and sealed device relay. The loopback
-bridge described here remains local-only. See the
+The measurements below concern local execution. One also has a bounded remote
+inference path through a private pod and sealed device relay, in each environment
+where Puppy is enabled. The loopback bridge described here remains local-only. See the
 [canonical relay view](../views/deployment.md#puppy-and-direct-connections)
 and [current acceptance evidence](../../operations/acceptance/private-agents.md).
 
@@ -196,8 +196,9 @@ reason. Silent omission is not permitted.
 | **iOS** | Source implemented; physical acceptance pending | The native app uses the same signed app-role admission and its native HTTP/SSE transport. The phone is an app client; the trusted inference device maintains the separate sealed WSS connection. |
 | **Android** | Source implemented; physical acceptance pending | The same app-role admission and native HTTP/SSE boundary applies. A native source path does not prove an installed-device rehearsal. |
 
-Puppy is available only through a registry-confirmed owner-cloud deployment;
-Shared and Hussh-hosted pods cannot grant its inference binding. Browser/app and
+Puppy works with an admitted Private Sandbox or a registry-confirmed owner-cloud
+pod, in each environment where it is enabled. Shared pods, and hosted pods outside
+the Private Sandbox, cannot grant its inference binding. Browser/app and
 trusted device must reach the same owner and pod incarnation. Independent active
 internet connections remain a live acceptance item; cellular specifically is not
 required. See the dated [readiness memo](../../operations/acceptance/private-agents.md)
@@ -294,7 +295,7 @@ can be enrolled, healthy and still signed out of Hussh One, every other reading
 keeps saying "healthy" while that is true, and an owner with no reason to open
 anything is exactly the owner who needs to be told. So a `link.session` that is
 neither `ok` nor `not_connected` is shown on the page itself, and it is shown
-there only — the sheet does not repeat it. This is also why the five-minute
+there only. The sheet does not repeat it. This is also why the five-minute
 reading survives a shut sheet: the banner cannot announce what nothing re-read.
 
 ## Status and toggles, audited 2026-09-02
@@ -389,8 +390,8 @@ channel.
 
 ## Private-agent inference relay
 
-See [Puppy setup and qualification](../modules/puppy.md) for the Dev Confidential
-Sandbox pilot and the owner-cloud path. The app sends turns to its pinned pod.
+See [Puppy setup and qualification](../modules/puppy.md) for the Private Sandbox
+and owner-cloud paths. The app sends turns to its pinned pod.
 The pod requires a local owner session and a linked, approved device bound to
 the same placement. A missing device or unavailable local model fails closed.
 The Mac exposes inference only. Installed-device qualification is tracked in

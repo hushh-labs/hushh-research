@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { fileKey, type FileKind } from "@/lib/calendar/calendar-insights-library-model";
+import { coalescedInsightsRead, insightsResourceKey, insightsSnapshot, storeInsightsSnapshot } from "@/lib/calendar/calendar-insights-resource";
 import type { MeetingLibrary } from "@/lib/services/calendar-insights-service";
 import { readPrivateMeetingLibrary, type PrivateMeetingLibrary } from "@/lib/calendar/calendar-schedule-reads";
-import { shiftDate } from "@/lib/calendar/calendar-schedule-model";
+import { CacheService } from "@/lib/services/cache-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { readLibrary } from "./calendar-meeting-files";
 
-/** How many days back the index looks. Older meetings still list; their files are checked when opened. */
+/** How many days back the bounded summary index looks in one cached request. */
 export const FILE_INDEX_DAYS = 14;
 
 export type FileIndex = {
@@ -21,11 +22,21 @@ export type FileIndex = {
 
 const OFF: FileIndex = { files: new Map(), missing: new Set(), state: "off" };
 
+type CachedFileIndex = { files: [string, FileKind[]][]; missing: string[]; state: FileIndex["state"] };
+
+function hydrateCached(cached: CachedFileIndex): FileIndex {
+  return {
+    files: new Map(cached.files),
+    missing: new Set(cached.missing),
+    state: cached.state,
+  };
+}
+
 /**
- * Which recent meetings have notes or a recording, read from the same meeting library the files
- * view uses and only for accounts that already allowed that access. It never asks for a new
- * permission and never opens a sign-in: with nothing allowed, or any single day failing, the page
- * simply shows Calendar-only meetings. A day that fails is skipped, not retried in a loop.
+ * Which recent meetings have notes or a recording, read in one bounded cached summary request
+ * per connected account (instead of 14 sequential per-day POSTs). A remembered answer paints at
+ * once and is re-checked after a minute; a failed read is never remembered. Never asks for a new
+ * permission and never retries disabled doors in a loop.
  */
 export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, getIdToken, privateOwner = false, generation }: {
   enabled: boolean; privateOwner?: boolean; generation?: string; userId: string; accountIds: readonly string[]; today: string; zone: string;
@@ -40,13 +51,20 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
   useEffect(() => {
     const ids = accounts.current;
     if (!enabled || !ids.length) return;
-    const controller = new AbortController();
     const owner = snapshotValidatedAuthSessionOwner();
     const epoch = snapshotVaultSessionEpoch();
+    const cacheKey = insightsResourceKey(userId, [
+      "meeting-file-index", ids, today, zone, privateOwner, owner?.generation, epoch,
+    ]);
+    const fresh = Boolean(CacheService.getInstance().peek(cacheKey)?.isFresh);
+    const kept = insightsSnapshot<CachedFileIndex>(cacheKey);
+    if (kept) setRead({ identity, value: { ...hydrateCached(kept), state: fresh ? kept.state : "loading" } });
+    if (fresh) return;
+    const controller = new AbortController();
     const current = () => !controller.signal.aborted && isVaultSessionEpochCurrent(epoch) && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const files = new Map<string, FileKind[]>();
     const missing = new Set<string>();
-    let allowed = 0;
+    let allowed = 0, failed = 0;
     const add = (accountId: string, calendarId: string, id: string, kinds: readonly FileKind[]) => {
       const key = fileKey({ account_id: accountId, calendar_id: calendarId, id });
       if (kinds.length) files.set(key, [...new Set([...(files.get(key) ?? []), ...kinds])]);
@@ -56,45 +74,46 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
     };
     void (async () => {
       await Promise.all(ids.map(async accountId => {
-        for (let back = 0; back < FILE_INDEX_DAYS; back += 1) {
+        if (!current()) return;
+        try {
+          // Both shapes share one read per account while it is in flight.
+          const library: PrivateMeetingLibrary | MeetingLibrary = privateOwner
+            ? await coalescedInsightsRead(
+                insightsResourceKey(userId, ["private-library", accountId, today, zone, FILE_INDEX_DAYS]), controller.signal,
+                async signal => readPrivateMeetingLibrary({
+                  date: today, timeZone: zone, accountId, days: FILE_INDEX_DAYS,
+                  firebaseIdToken: await token.current(), signal,
+                }))
+            : await readLibrary(userId, accountId, today, zone, () => token.current(), controller.signal, FILE_INDEX_DAYS);
           if (!current()) return;
-          try {
-            const date = shiftDate(today, -back);
-            let cursor: string | null = null;
-            const seen = new Set<string>();
-            do {
-              const library: PrivateMeetingLibrary | MeetingLibrary = privateOwner
-                ? await readPrivateMeetingLibrary({ date, timeZone: zone, accountId, cursor, firebaseIdToken: await token.current(), signal: controller.signal, isEffectCurrent: current })
-                : await readLibrary(userId, accountId, date, zone, () => token.current(), controller.signal);
-              if (!current()) return;
-              if (library.meeting_file_access === "missing") {
-                missing.add(accountId);
-                for (const key of files.keys()) if (JSON.parse(key)[0] === accountId) files.delete(key);
-                publish("loading");
-                return;
-              }
-              if (library.meeting_file_access !== "ready") break;
-              allowed += 1;
-              for (const meeting of library.meetings) {
-                if ("sources" in meeting) {
-                  add(accountId, meeting.calendar_id, meeting.id, meeting.artifact_kinds);
-                  for (const source of meeting.sources) add(accountId, source.calendar_id, source.event_id, meeting.artifact_kinds);
-                } else {
-                  // Private event IDs are opaque and already bind the calendar.
-                  for (const id of [meeting.id, ...meeting.ids]) add(accountId, "", id, meeting.artifact_kinds);
-                }
-              }
-              cursor = privateOwner ? library.next_cursor : null;
-              if (!cursor || seen.has(cursor)) break;
-              seen.add(cursor);
-            } while (seen.size < 10 && current());
-            publish("loading");
-          } catch {
-            if (!current() || privateOwner) return;
+          if (library.meeting_file_access === "missing") {
+            missing.add(accountId);
+            return;
           }
+          if (library.meeting_file_access !== "ready") return;
+          allowed += 1;
+          for (const meeting of library.meetings) {
+            if ("sources" in meeting) {
+              add(accountId, meeting.calendar_id, meeting.id, meeting.artifact_kinds);
+              for (const source of meeting.sources) add(accountId, source.calendar_id, source.event_id, meeting.artifact_kinds);
+            } else {
+              // Private event IDs are opaque and already bind the calendar.
+              for (const id of [meeting.id, ...meeting.ids]) add(accountId, "", id, meeting.artifact_kinds);
+            }
+          }
+        } catch {
+          // Stop cleanly on disabled/unavailable doors rather than looping.
+          failed += 1;
         }
       }));
-      publish(allowed ? "ready" : "off");
+      if (!current()) return;
+      const finalState: FileIndex["state"] = allowed ? "ready" : "off";
+      if (!failed) storeInsightsSnapshot<CachedFileIndex>(cacheKey, {
+        files: Array.from(files.entries()),
+        missing: Array.from(missing),
+        state: finalState,
+      });
+      publish(finalState);
     })();
     return () => controller.abort();
   }, [identity, enabled, userId, today, zone, privateOwner]);

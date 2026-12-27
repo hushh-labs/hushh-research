@@ -2587,6 +2587,8 @@ async def test_metrics_uat_provisional_aggregate_labels_and_pins_cutoff(
         "databaseUser": "uat_user",
         "provisionalUtcDay": today,
     }
+    for field in ("ENABLED", "SECRET", "BINDING_JSON"):
+        monkeypatch.delenv(f"ONE_METRICS_ADOPTION_{field}", raising=False)
     monkeypatch.setenv("ONE_METRICS_UAT_ADOPTION_BINDING_JSON", json.dumps(binding))
     monkeypatch.setattr(_metrics_source.metrics_uat_authority, "runtime_authority", lambda _b: None)
     monkeypatch.setattr(_metrics_source.metrics_uat_authority, "verify_database", AsyncMock())
@@ -2613,8 +2615,9 @@ async def test_metrics_uat_provisional_aggregate_labels_and_pins_cutoff(
     assert metrics_aggregate_database.summaries.await_args.args[-1] == cutoff
 
 
+@pytest.mark.parametrize("prefix", ["ONE_METRICS_UAT_", "ONE_METRICS_"])
 def test_metrics_uat_route_requires_separate_lane_secret_binding_and_signing_purpose(
-    metrics_aggregate_setup, monkeypatch
+    metrics_aggregate_setup, monkeypatch, prefix
 ):
     from hushh_mcp.services import metrics_uat_authority
 
@@ -2623,9 +2626,11 @@ def test_metrics_uat_route_requires_separate_lane_secret_binding_and_signing_pur
     uat_binding = {**f.binding, "databaseName": "uat_fixture", "databaseUser": "uat_user"}
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
     monkeypatch.setattr(_metrics_route, "current_auth_lane", lambda: "uat")
-    monkeypatch.setenv("ONE_METRICS_UAT_ADOPTION_ENABLED", "true")
-    monkeypatch.setenv("ONE_METRICS_UAT_ADOPTION_SECRET", uat_secret)
-    monkeypatch.setenv("ONE_METRICS_UAT_ADOPTION_BINDING_JSON", json.dumps(uat_binding))
+    for field in ("ENABLED", "SECRET", "BINDING_JSON"):
+        monkeypatch.delenv(f"ONE_METRICS_ADOPTION_{field}")
+    monkeypatch.setenv(prefix + "ADOPTION_ENABLED", "true")
+    monkeypatch.setenv(prefix + "ADOPTION_SECRET", uat_secret)
+    monkeypatch.setenv(prefix + "ADOPTION_BINDING_JSON", json.dumps(uat_binding))
     run = AsyncMock(return_value={"coverage": "partial"})
     monkeypatch.setattr(_metrics_source, "bounded_adoption_aggregate", run)
     raw = json.dumps(f.body, separators=(",", ":")).encode()
@@ -2661,7 +2666,7 @@ def test_metrics_uat_route_requires_separate_lane_secret_binding_and_signing_pur
             == 404
         )
     with monkeypatch.context() as scoped:
-        scoped.delenv("ONE_METRICS_UAT_ADOPTION_ENABLED")
+        scoped.delenv(prefix + "ADOPTION_ENABLED")
         assert (
             f.client.post(
                 "/api/one/metrics/adoption",
@@ -2852,6 +2857,8 @@ async def test_metrics_uat_aggregate_rechecks_uat_authorities_and_both_connectio
     )
     monkeypatch.setenv("DB_NAME", "uat_fixture")
     monkeypatch.setenv("DB_USER", "uat_user")
+    for field in ("ENABLED", "SECRET", "BINDING_JSON"):
+        monkeypatch.delenv(f"ONE_METRICS_ADOPTION_{field}", raising=False)
     monkeypatch.setenv("ONE_METRICS_UAT_ADOPTION_BINDING_JSON", json.dumps(binding))
     uat_app = SimpleNamespace(project_id="hushh-pda-uat")
     monkeypatch.setattr(uat, "auth_app", lambda: uat_app)
@@ -3574,6 +3581,7 @@ async def test_feature_aggregate_distinct_all_accounts_and_retention_separate_fr
     binding = fixture.binding
     if environment == "uat":
         binding = {**binding, "databaseName": "fixture", "databaseUser": "fixture"}
+        monkeypatch.delenv("ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON", raising=False)
         monkeypatch.setenv("ONE_METRICS_UAT_FEATURE_OBSERVATIONS_BINDING_JSON", json.dumps(binding))
         monkeypatch.setattr(
             _feature_source.metrics_uat_authority, "runtime_authority", lambda binding: None
@@ -3790,11 +3798,10 @@ async def test_feature_explicit_result_column_is_optional_and_never_inferred(
 def test_feature_binding_hydrates_optionally_from_existing_runtime_config(monkeypatch, environment):
     from hushh_mcp import runtime_settings
 
-    env_name = (
-        "ONE_METRICS_UAT_FEATURE_OBSERVATIONS_BINDING_JSON"
-        if environment == "uat"
-        else "ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON"
+    monkeypatch.setenv(
+        "GOOGLE_CLOUD_PROJECT", "hushh-pda-uat" if environment == "uat" else "hushh-pda"
     )
+    env_name = "ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON"
     key = (
         "one_metrics_uat_feature_observations_binding_json"
         if environment == "uat"

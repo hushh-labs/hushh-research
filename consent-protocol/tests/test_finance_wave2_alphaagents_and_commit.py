@@ -2,7 +2,7 @@
 
 Covers all 4 Wave 2 deliverables:
 - 2A: Real AlphaAgents (arXiv:2508.11152) ADK 2.15 3-specialist committee on
-      gemini-4-hydrogen wired into both One Chat (run_stock_debate) and DebateEngine.
+      the fleet default wired into both One Chat (run_stock_debate) and DebateEngine.
 - 2B: Real encrypted PodEncryptedArtifactService + ToolConfirmation statement
       commit with SHA-256 verification and zero fake committed=True stubs.
 - 2C: Live managed Vertex AI eval runner measuring real TTFT, p50/p95 latency,
@@ -50,7 +50,7 @@ class _StubSpecialist(BaseAgent):
 
 
 @pytest.mark.asyncio
-async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_weighted(monkeypatch):
+async def test_wave2a_alphaagents_follow_fleet_default_and_are_risk_weighted(monkeypatch):
     from hushh_mcp import constants as constants_mod
     from hushh_mcp.agents.finance.stock_committee_adk import (
         DEFAULT_COMMITTEE_MODEL,
@@ -59,7 +59,7 @@ async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_we
     )
 
     assert DEFAULT_COMMITTEE_MODEL == "gemini-default"
-    assert constants_mod.FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
+    assert constants_mod.FLEET_TEXT_MODEL_DEFAULT == "gemini-helium"
     assert (
         constants_mod.fleet_text_model_from_env({"HUSSH_GEMINI_TEXT_MODEL": "gemini-2.5-pro"})
         == "gemini-2.5-pro"

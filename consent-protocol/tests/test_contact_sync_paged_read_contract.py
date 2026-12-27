@@ -343,22 +343,38 @@ def test_circle_member_search_uses_only_visible_name_or_email_handle():
     assert "identity.phone_number" not in service._db.sql
 
 
-def test_eligible_search_uses_only_visible_name_or_email_handle():
+def test_eligible_search_matches_only_what_the_viewer_is_shown():
+    """Name and email are returned for an existing connection. A phone number never is."""
     service = OneLocationCircleService.__new__(OneLocationCircleService)
     service._db = _VisibleCircleSearchDb(kind="eligible")
-    hidden = service.list_eligible_direct_connections_page(
-        actor_user_id="viewer",
-        circle_id="550e8400-e29b-41d4-a716-446655440000",
-        query="private.example",
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    missed = service.list_eligible_direct_connections_page(
+        actor_user_id="viewer", circle_id=circle_id, query="nobody"
     )
-    handle = service.list_eligible_direct_connections_page(
-        actor_user_id="viewer", circle_id="550e8400-e29b-41d4-a716-446655440000", query="alex"
+    found = service.list_eligible_direct_connections_page(
+        actor_user_id="viewer", circle_id=circle_id, query="alex"
     )
-    assert hidden["items"] == []
-    assert handle["items"][0]["displayName"] == "alex"
-    assert "SPLIT_PART(identity.email, '@', 1)" in service._db.sql
-    assert "NULLIF(identity.email" not in service._db.sql
-    assert "identity.phone_number" not in service._db.sql
+    assert missed["items"] == []
+    [person] = found["items"]
+    assert person["displayName"] == "alex"
+    assert person["email"] == "alex@private.example"
+    assert not any("phone" in key.casefold() for key in person)
+
+    sql = service._db.sql
+    assert "SPLIT_PART(identity.email, '@', 1)" in sql
+    columns = sql[sql.index("candidates AS (") : sql.index("FROM authorized_circle circle")]
+    # Phones decide one thing only: whether a row is the viewer's own second account.
+    own_account = sql[
+        sql.index("FROM actor_identity_cache viewer_identity") : sql.index(
+            "SELECT 1 FROM one_location_circle_memberships membership"
+        )
+    ]
+    search = sql[sql.index("matched AS (") :]
+    assert sql.count("phone_number") == own_account.count("phone_number") > 0
+    for exposed in (columns, search):
+        assert "phone" not in exposed
+    assert "POSITION(:query IN normalized_name)" in search
+    assert "POSITION(:query IN LOWER(COALESCE(candidates.email, '')))" in search
 
 
 def test_viewer_relative_paged_reads_are_private_and_not_cacheable():

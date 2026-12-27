@@ -1,4 +1,4 @@
-/** Synthetic service ports only. The machine, hook, writer, coordinator,
+/** Synthetic service ports only. The hook, writer, coordinator,
  * domain resource, display-name hook and AES implementation remain production. */
 import type { Ref } from "react";
 import { decryptData, encryptData, type EncryptedPayload } from "@/lib/vault/encrypt";
@@ -15,13 +15,31 @@ export const RUNTIME_CREDENTIAL_MODE_REF = "fixture:credential_mode";
 
 const userId = "synthetic-owner";
 const vaultKey = "ab".repeat(32);
+export const app = {};
+export const auth = { currentUser: null, settings: {} };
+export const getRecaptchaVerifier = () => {
+  throw new Error("No authentication mutation in this fixture");
+};
+export const prepareRecaptchaVerifier = async () => {
+  throw new Error("No authentication mutation in this fixture");
+};
+export const resetRecaptcha = () => {};
+export const AuthService = {
+  getIdToken: async () => "synthetic-id-token",
+  getCurrentUser: () => ({ uid: userId }),
+};
 export const useAuth = () => ({ user: { uid: userId }, userId });
 export const useVault = () => ({ isVaultUnlocked: true, vaultKey, vaultOwnerToken: "synthetic-owner-token" });
 export function useNativeNavigationOverlayRef<T extends HTMLElement>(ref?: Ref<T>) { return ref; }
 export const useLiveMirrorView = () => ({ status: "locked" as const });
+let progress: unknown;
 export const PreVaultUserStateService = {
-  bootstrapState: async () => ({ oneChatOnboarding: null }),
-  syncOneChatOnboarding: async () => ({}),
+  getCachedBootstrapState: () => ({ setupCompleted: true, oneChatOnboarding:
+    progress ??
+    { version: 1, firstChat: true, status: "in_progress", answered: [], skipped: ["focus", "tone"] } }),
+  syncOneChatOnboarding: async (_owner: string, state: unknown) => {
+    progress = state;
+  },
 };
 export class ApiService {
   static apiFetch(path: string, options?: RequestInit) {

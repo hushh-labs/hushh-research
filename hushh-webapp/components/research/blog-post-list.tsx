@@ -21,7 +21,7 @@ export function BlogPostList({ posts }: { posts: readonly BlogPost[] }) {
           title={post.title}
           description={post.excerpt}
           trailing={
-            <span className="hidden whitespace-nowrap text-right text-xs leading-5 text-muted-foreground sm:block">
+            <span className="hidden whitespace-nowrap text-right text-one-caption text-muted-foreground sm:block">
               {formatBlogDate(post.date)}
               <br />
               {post.readingMinutes} min read

@@ -201,7 +201,7 @@ export function useOneModelPreference(user: Owner | null, active: boolean) {
     return () => { alive = false; unsubscribe(); document.removeEventListener("visibilitychange", visible); };
   }, [user, active]);
 
-  const change = (model: string) => {
+  const change = (model: string, onConfirmed?: () => void) => {
     if (!active || !user || !observed?.current() || savingRequest.current !== null) return;
     const request = ++sequence.current;
     const current = () => observed.current() && sequence.current === request;
@@ -214,6 +214,7 @@ export function useOneModelPreference(user: Owner | null, active: boolean) {
         if (current()) {
           writeCachedOwnerPreference(user, value);
           setObserved({ value, current: observed.current });
+          if (value.effective_model === model && model !== observed.value.effective_model) onConfirmed?.();
         }
       } catch {
         // Keep the last verified value; an unconfirmed choice is never displayed.

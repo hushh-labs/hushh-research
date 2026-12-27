@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Check, ChevronRight, ChevronDown } from "@/components/icons";
 import { mailSyncComplete } from "@/lib/mail/mail-all-mail";
+import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
 import type { MailBrief, MailHistoryChoice, SharedMailHistoryDays } from "@/lib/mail/mail-brief-client";
 import { MailHero } from "./mail-hero";
 import mailStyles from "./mail-workspace.module.css";
@@ -22,6 +23,8 @@ export type OverviewBannerProps = {
   mailboxCount?: number;
   checkingMailbox?: boolean;
   mailboxFailed?: boolean;
+  /** Emails that are listed and not checked yet, in every mailbox shown. */
+  unchecked?: number;
 };
 
 const windows = [
@@ -45,13 +48,20 @@ export function MailOverviewBanner({
   mailboxCount = 1,
   checkingMailbox,
   mailboxFailed,
+  unchecked = brief?.pending?.count ?? 0,
   needsInput,
+  reviewable,
   review,
+  retry,
   failed,
 }: OverviewBannerProps & {
   brief?: MailBrief | null;
+  /** The rows under "Needs your attention". */
   needsInput: number;
+  reviewable: boolean;
   review: () => void;
+  /** Checks again after a sync that did not finish. */
+  retry?: () => void;
   failed: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -67,6 +77,9 @@ export function MailOverviewBanner({
   const analysisPending = !!brief?.incomplete?.length || (complete && coverage?.mayBePartial);
   const partial = unavailable || !!gaps.length || analysisPending || (!syncing && coverage?.mayBePartial);
   const customEpoch = Date.parse(custom) / 1000;
+  const future = customEpoch >= Date.now() / 1000;
+  const seen = brief?.scanProgress?.checked ?? 0;
+  const doubtful = brief?.verification?.threads ?? 0;
   const selectedDate = coverage?.historySince;
   const days = coverage?.windowDays ?? 7;
   const range = coverage?.mixedWindows ? "Mailboxes" : selectedDate
@@ -83,32 +96,39 @@ export function MailOverviewBanner({
   const canChoose = !!(extendHistory || changeHistory);
   return (
     <>
-      <MailHero variant="overview">
+      <MailHero
+        variant="overview"
+        keep
+        action={
+          // Out of sight and reach until there is something to review. Its room stays, so nothing moves.
+          <button type="button" style={{ visibility: reviewable ? undefined : "hidden" }} onClick={review}>
+            Review emails <ChevronRight aria-hidden="true" className="size-4" />
+          </button>
+        }
+        chip={
+          <button
+            type="button"
+            aria-label={state === "Mail history" ? state : "Mail history, " + state}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+          >
+            <span data-synced={complete}>
+              <i aria-hidden="true" /><span>{state}</span><ChevronDown aria-hidden="true" className="size-4" />
+            </span>
+          </button>
+        }
+      >
         <h2>
           {count === undefined || (!count && (partial || initial || syncing)) ? (
             failed ? "Mail needs another check" : initial ? "Setting up your mailbox" : "Your mail"
           ) : (
             <>
               {first && !first.includes("@") ? first + ", " : ""}
-              {count} {count === 1 ? "email needs" : "emails need"} your input{partial ? " so far" : ""}
+              {count} {count === 1 ? "email needs" : "emails need"} you{partial ? <span className={styles.soFar}> so far</span> : null}
             </>
           )}
         </h2>
-        <button type="button" className={styles.review} disabled={!needsInput} onClick={review}>
-          Review emails <ChevronRight aria-hidden="true" className="size-4" />
-        </button>
-        <button
-          type="button"
-          aria-label={state === "Mail history" ? state : "Mail history, " + state}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          className={styles.chip}
-          onClick={() => setOpen(true)}
-        >
-          <span data-synced={complete}>
-            <i aria-hidden="true" />{state}<ChevronDown aria-hidden="true" className="size-4" />
-          </span>
-        </button>
       </MailHero>
       {open && (
         <AdaptiveDetailSurface
@@ -151,7 +171,7 @@ export function MailOverviewBanner({
                       Custom date
                       <input
                         type="date"
-                        className="block min-h-11 w-full rounded-xl border px-3 ui-text-input-value"
+                        className="block min-h-11 w-full rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value"
                         max={new Date().toISOString().slice(0, 10)}
                         value={custom}
                         onChange={(event) => setCustom(event.target.value)}
@@ -159,8 +179,8 @@ export function MailOverviewBanner({
                     </label>
                     <button
                       type="button"
-                      className="min-h-11 rounded-[var(--app-radius-pill)] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
-                      disabled={!(customEpoch > 0 && customEpoch < Date.now() / 1000)}
+                      className="min-h-11 rounded-[var(--mail-radius-button,var(--app-radius-pill))] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
+                      disabled={!(customEpoch > 0) || future}
                       onClick={() => {
                         extendHistory({ since: customEpoch });
                         setOpen(false);
@@ -172,12 +192,26 @@ export function MailOverviewBanner({
                 )}
               </>
             )}
-            {synced ? <p>Last checked {new Date(synced * 1000).toLocaleString()}</p> : null}
-            {unavailable && <p role="status">Mail could not finish syncing. Try again.</p>}
-            {coverage?.extendingSince && <p role="status">Checking older mail from {dateLabel(coverage.extendingSince)}.</p>}
-            {analysisPending && <p role="status">Some messages still need review. Other requests may be missing.</p>}
+            {future && <p role="alert">Choose a date that has already passed.</p>}
+            {synced ? <p>Last checked {formatMailMoment(new Date(synced * 1000).toISOString())}</p> : null}
+            {unavailable && (
+              <p role="status">
+                Mail could not finish syncing.
+                {retry && <> <button type="button" className="min-h-11 font-semibold text-[var(--app-accent)]" onClick={() => { retry(); setOpen(false); }}>Try again</button></>}
+              </p>
+            )}
+            {coverage?.extendingSince && (
+              <p role="status">
+                Going back to {dateLabel(coverage.extendingSince)}.{seen > 0 ? ` ${seen.toLocaleString("en-US")} conversations gone through so far.` : ""} You can close this. Counts can rise until it is done.
+              </p>
+            )}
+            {unchecked > 0 ? (
+              <p role="status">One has not checked {unchecked === 1 ? "1 email" : `${unchecked.toLocaleString("en-US")} emails`} yet. A request in {unchecked === 1 ? "it" : "them"} is not listed until then.</p>
+            ) : analysisPending ? (
+              <p role="status">One could not be sure about {doubtful > 0 ? `${doubtful} ${doubtful === 1 ? "conversation" : "conversations"}` : "some conversations"}, so a request in {doubtful === 1 ? "it" : "them"} may be missing here.</p>
+            ) : null}
             {gaps.map((gap, index) => (
-              <p key={gap.from + "-" + index}>Missing from {dateLabel(gap.from)} to {dateLabel(gap.to)}</p>
+              <p key={gap.from + "-" + index}>Mail from {dateLabel(gap.from)} to {dateLabel(gap.to)} has not been checked.</p>
             ))}
             {!canChoose && !synced && <p>Mail history is unavailable until this mailbox is connected.</p>}
           </div>
