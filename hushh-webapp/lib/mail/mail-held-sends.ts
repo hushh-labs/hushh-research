@@ -288,7 +288,7 @@ export function holdSend(email: HeldSend): void {
       email.onDrafts?.();
     }
   };
-  const timer = setTimeout(() => void send(), HOLD_MS);
+  const timer = setTimeout(send, HOLD_MS);
   sendOnLeaving();
   waiting.set(id, { due, send: () => void send(), takeBack: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } });
   showWaiting();
