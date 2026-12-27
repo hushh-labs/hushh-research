@@ -134,7 +134,7 @@ function BriefItem({
         <Icon className="size-5" />
       </span>
       <div className="min-w-0 flex-1">
-        <span data-profile-role="description" className="block truncate">{meta}</span>
+        <span data-profile-role="description" className="block break-words">{meta}</span>
         <span data-profile-role="label" className="mt-0.5 block break-words [overflow-wrap:anywhere]">
           {item.subject ?? item.detail ?? "Mail"}
         </span>

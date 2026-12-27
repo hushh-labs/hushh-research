@@ -2902,7 +2902,7 @@ export function AgentChatWorkspace({
         conversationId: keptEmailSlotId(conversationId, open.slot) },
       value: { draft, instruction: open.instruction, options: open.options, openedAt: open.openedAt,
         cardId: open.cardId ?? undefined, from: [...open.from], replySource: open.replySource ?? undefined,
-        ...(open.leaving ? { leaving: true } : {}),
+        ...(open.leaving ? { leaving: true } : {}), ...(open.fromMail ? { fromMail: true } : {}),
         replyTo: (draft.sourceMailRef && mailReplyBindings.source(draft.sourceMailRef)) || undefined },
     };
   }, [applicationOwnerId, mailReplyBindings]);
@@ -2980,7 +2980,7 @@ export function AgentChatWorkspace({
           reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
       }
       const restored = newEmailDraft({ slot, instruction: kept.instruction, initialValue: draft, options: kept.options,
-        cardId: kept.cardId ?? null, from: kept.from ?? [], leaving: Boolean(kept.leaving),
+        cardId: kept.cardId ?? null, from: kept.from ?? [], leaving: Boolean(kept.leaving), fromMail: Boolean(kept.fromMail),
         replySource: kept.replySource ?? replyTo?.sourceId ?? null, openedAt: kept.openedAt ?? 0 });
       updateEmailDrafts((drafts) => [...drafts, restored].sort(byOpened));
       return true;
@@ -5598,6 +5598,7 @@ export function AgentChatWorkspace({
         draft,
         ...settled,
         slot: open.slot,
+        fromMail: open.fromMail,
         from: [open.cardId ?? "", ...open.from],
         sourceBoundWorkflowId: open.workflowId,
         anchorMessageId:
@@ -5678,7 +5679,7 @@ export function AgentChatWorkspace({
     const slot = sent && !emailDraftsRef.current.some((draft) => draft.slot === sent.slot) ? sent.slot : undefined;
     openEmailDraft({ instruction: item.instruction, initialValue: item.draft, deliveryId: item.id,
       anchorMessageId: sent?.anchorMessageId ?? null, workflowId: item.sourceBoundWorkflowId ?? null,
-      from: sent?.from ?? [],
+      from: sent?.from ?? [], fromMail: sent?.fromMail ?? false,
       ...(slot === undefined ? {} : { slot }) });
   };
 
@@ -21445,7 +21446,7 @@ export function AgentChatWorkspace({
                   />
                 </Fragment>
               ))}
-              {mailReturnDraft && !emailDraftIsAnchored(mailReturnDraft) ? renderMailReturn() : null}
+              {renderMailReturn()}
               {renderEmailDrafts((draft) => !emailDraftIsAnchored(draft))}
               {pendingReview === "specialist" && calendarConnectDirective &&
                 (!calendarConnectAnchorId || !visibleMessageIds.includes(calendarConnectAnchorId))

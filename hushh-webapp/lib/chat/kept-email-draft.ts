@@ -57,6 +57,8 @@ export type KeptEmailDraft = {
   leaving?: true;
   /** The email a reply answers, so a new version of that reply finds it. */
   replySource?: string;
+  /** Opened from Mail, so it still offers the way back. */
+  fromMail?: true;
 };
 export type KeptEmailDraftChat = { ownerId: string; vaultKey: string | null; conversationId: string };
 
