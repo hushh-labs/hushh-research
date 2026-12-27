@@ -10,9 +10,10 @@ import { senderOf } from "@/lib/mail/mail-inbox-copy";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { addressesOf, isFiltered, ME, type MailFilters } from "@/lib/mail/mail-filters";
-import { isPlainSearch, mailSearchQuery, matchesFirst, searchLabel, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
+import { isPlainSearch, mailSearchQuery, matchesFirst, searchLabel, searchWords, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { cn } from "@/lib/utils";
+import { Marked } from "./mail-marked";
 import workspace from "./mail-workspace.module.css";
 import styles from "./mail-search.module.css";
 
@@ -115,12 +116,18 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   const suggested = matchesFirst(found?.items ?? [], text).slice(0, SUGGESTED);
   const nothing = Boolean(found && !found.items.length);
   const near = nothing && !typed.person ? people.near(text) : [];
+  const spelled = nothing && isPlainSearch(typed) ? people.spelled(text).texts.filter((words) => !near.some(({ name }) => name.toLowerCase() === words.toLowerCase())) : [];
+  const marked = searchWords(typed);
   const now = useMemo(() => (found ? new Date() : null), [found]);
   const options: Option[] = !opened || !asking ? [] : [
     ...[...matched, ...near].map((person: MailPerson): Option => ({
       id: person.address, group: "people", label: `${person.name}, ${addressesOf(person).join(", ")}`,
       run: () => finish(() => onSearch({ text: "", person, filters })),
       content: <><User aria-hidden="true" /><span className={styles.main}><b>{person.name}</b><small>{addressesOf(person).join(", ")}</small></span></>,
+    })),
+    ...spelled.map((words): Option => ({
+      id: `spelled ${words}`, group: "people", label: words, run: () => finish(() => onSearch({ text: words, person: null, filters })),
+      content: <><Search aria-hidden="true" /><span className={styles.main}><b>{words}</b></span></>,
     })),
     ...suggested.map((item): Option => {
       const time = formatMailTime(item.received_at, now ?? undefined);
@@ -130,7 +137,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         content: (
           <>
             <Mail aria-hidden="true" />
-            <span className={styles.main}><b>{item.subject.trim() || "No subject"}</b><small>{senderOf(item)}</small></span>
+            <span className={styles.main}><b><Marked text={item.subject.trim() || "No subject"} words={marked} /></b><small><Marked text={senderOf(item)} words={marked} /></small></span>
             <span className={styles.when}>{item.has_attachment ? <Paperclip aria-hidden="true" /> : null}{time}</span>
           </>
         ),
@@ -215,7 +222,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         })}
       </div>
       <div id={`${prefix}list`} role="listbox" aria-label="Suggestions">
-        {group("people", near.length ? "Did you mean" : "People")}
+        {group("people", near.length || spelled.length ? "Did you mean" : "People")}
         {group("mail", "Emails")}
         {group("all", "All results")}
       </div>

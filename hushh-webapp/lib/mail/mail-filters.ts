@@ -13,6 +13,7 @@ export const mailTimes = [
 export const mailListFilters = {
   sent: ["days", "attachment", "to"],
   drafts: ["days", "attachment"],
+  label: ["days", "attachment", "from", "unread"],
   results: ["days", "attachment", "from", "to", "unread"],
 } as const satisfies Record<string, readonly MailFilterKey[]>;
 /** Gmail's own word for the owner, in every mailbox. */

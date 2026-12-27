@@ -43,15 +43,15 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
         <div role="group" aria-label="Email actions" className={styles.readerActions}>
           <button type="button" aria-label="Star" aria-pressed={item.starred} title={item.starred ? "Remove star" : "Star"}
             onClick={() => onChange(item.starred ? "unstar" : "star")}>
-            <Star aria-hidden="true" weight={item.starred ? "fill" : "regular"} />
+            <Star aria-hidden="true" weight={item.starred ? "fill" : "regular"} /><span>{item.starred ? "Starred" : "Star"}</span>
           </button>
           {kind === "mail" ? (
             <>
-              <button type="button" aria-label="Archive" title="Archive" onClick={() => onChange("archive")}><Archive aria-hidden="true" /></button>
-              {onSnooze ? <button type="button" aria-label="Snooze" title="Snooze" onClick={onSnooze}><Clock3 aria-hidden="true" /></button> : null}
+              <button type="button" aria-label="Archive" title="Archive" onClick={() => onChange("archive")}><Archive aria-hidden="true" /><span>Archive</span></button>
+              {onSnooze ? <button type="button" aria-label="Snooze" title="Snooze" onClick={onSnooze}><Clock3 aria-hidden="true" /><span>Snooze</span></button> : null}
               {item.unread
-                ? <button key="read" type="button" aria-label="Mark read" title="Mark read" onClick={() => onChange("mark_read")}><MailOpen aria-hidden="true" /></button>
-                : <button key="read" type="button" aria-label="Mark unread" title="Mark unread" onClick={() => onChange("mark_unread")}><Mail aria-hidden="true" /></button>}
+                ? <button key="read" type="button" aria-label="Mark read" title="Mark read" onClick={() => onChange("mark_read")}><MailOpen aria-hidden="true" /><span>Mark read</span></button>
+                : <button key="read" type="button" aria-label="Mark unread" title="Mark unread" onClick={() => onChange("mark_unread")}><Mail aria-hidden="true" /><span>Mark unread</span></button>}
             </>
           ) : null}
           {kind === "trash"

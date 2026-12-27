@@ -15,9 +15,9 @@ import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnkno
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const mail = vi.hoisted(() => ({ page: vi.fn(), receiptsSince: vi.fn(), act: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
+const mail = vi.hoisted(() => ({ page: vi.fn(), receiptsSince: vi.fn(), act: vi.fn(), choose: vi.fn(), menu: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
-  ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, receiptsSince: mail.receiptsSince, act: mail.act },
+  ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, receiptsSince: mail.receiptsSince, act: mail.act, choose: mail.choose, menu: mail.menu },
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: mail.conversationAhead, folderCounts: mail.folderCounts } }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: Object.assign(mail.toast, {
@@ -65,12 +65,13 @@ beforeEach(() => {
   serve({ [work.account]: rowsOf("work", 120), [home.account]: rowsOf("home", 60, 30) });
   mail.act.mockImplementation(confirmAll);
   mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "412.60" }], counted: 14, not_counted: 3, partial: false, rows: [] });
-  mail.folderCounts.mockResolvedValue({ inbox: null, drafts: 2 });
+  mail.folderCounts.mockResolvedValue({ inbox: null, drafts: 2, sent: 1204 });
+  mail.menu.mockResolvedValue({ receipts: null, labels: null });
   mail.conversation.mockImplementation(async (_box: unknown, source: string) => ({ truncated: false, items: [
     { source, subject: "work subject 1", sender: "Sender 1", body: "The whole letter.", body_truncated: false, files: [], received_at: "2026-12-20T12:00:00Z" },
   ] }));
 });
-afterEach(() => { cleanup(); for (const mock of [mail.page, mail.receiptsSince, mail.act, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); for (const mock of [mail.page, mail.receiptsSince, mail.act, mail.choose, mail.menu, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
 it("reads an email ahead when the owner reaches for its row", async () => {
   show();
@@ -131,7 +132,7 @@ describe("the mailboxes in the menu of lists", () => {
     expect(mailMenu()).toHaveAccessibleName("Main, home@example.test. Choose a list");
     expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test7 unread", "home@example.test2 unread"]);
     // Another list has no count of its own, so it shows none rather than the Inbox's.
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Sent" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Sent/ }));
     expect(mailMenu()).toHaveAccessibleName("Sent, home@example.test. Choose a list");
     expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test", "home@example.test"]);
   });
@@ -851,6 +852,90 @@ describe("Places in Mail", () => {
     expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts");
   });
 
+  describe("the owner's own labels", () => {
+    const trips = (id: string, count: number | null) => ({ id, name: id === "Label_9" ? "trips" : "Trips", count });
+    beforeEach(() => {
+      mail.page.mockImplementation(async (box, { folder }) => ({ items: rowsOf(folder === "label" ? (box === work ? "trip" : "away") : "work", 3, box === work ? 0 : 30), next_cursor: null, total: 3 }));
+      mail.menu.mockImplementation(async (box) => (box === work ? { receipts: { count: 500, more: true }, labels: [trips("Label_1", 3), { id: "Label_2", name: "Bills", count: 8 }] }
+        : { receipts: { count: 20, more: false }, labels: [trips("Label_9", 4)] }));
+    });
+    const labels = async () => { openMailMenu(); return within(await screen.findByRole("group", { name: "Labels" })).getAllByRole("menuitemradio"); };
+    const close = () => fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    it("counts only once the menu is open, and never shows a limit as a total", async () => {
+      render(<Sections boxes={[work, home]} />);
+      await screen.findAllByText("work subject 1");
+      expect(mail.menu).not.toHaveBeenCalled();
+      expect((await labels()).map((item) => item.getAttribute("aria-label"))).toEqual(["Bills, 8", "Trips, 7"]);
+      expect(screen.getByRole("menuitemradio", { name: "Receipts, 520+" })).toBeVisible();
+      expect(screen.getByRole("menuitemradio", { name: "Sent, 2,408" })).toBeVisible();
+      close();
+      await labels();
+      expect(mail.menu).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens a label in each mailbox that has it, keeps archived mail there, and Back leaves it", async () => {
+      const boxes = [work, home];
+      render(<Sections boxes={boxes} />);
+      await screen.findAllByText("work subject 1");
+      const [bills, both] = await labels();
+      expect(bills).toHaveAccessibleName("Bills, 8");
+      mail.page.mockClear();
+      fireEvent.click(both!);
+      expect(await screen.findByText("away subject 1")).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Trips" })).toBeVisible();
+      expect(mail.page.mock.calls.map(([box, input]) => [box, input.folder, input.label])).toEqual([[work, "label", "Label_1"], [home, "label", "Label_9"]]);
+      expect(window.location.search).toBe("?label=account-work.Label_1");
+      fireEvent.click(tool("trip subject 2", "Archive"));
+      expect(screen.getByText("trip subject 2")).toBeVisible();
+      fireEvent.click(filter("Unread"));
+      await waitFor(() => expect(mail.page.mock.lastCall![1]).toMatchObject({ folder: "label", filters: { unread: true } }));
+      act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+      expect(await screen.findByText("away subject 1")).toBeVisible();
+      mail.page.mockClear();
+      fireEvent.click((await labels())[0]!);
+      await waitFor(() => expect(mail.page.mock.calls.map(([box, input]) => [box, input.label])).toEqual([[work, "Label_2"]]));
+      goToMail("Inbox");
+      expect(window.location.search).toBe("");
+      await act(async () => undefined);
+    });
+
+    it("opens the label in the address, and says when it is not there", async () => {
+      window.history.replaceState(null, "", "/one/gmail?workspace=label&label=account-work.Label_1");
+      const view = render(<Sections start="label" />);
+      expect(await screen.findByText("trip subject 1")).toBeVisible();
+      view.unmount();
+      window.history.replaceState(null, "", "/one/gmail?workspace=label&label=account-work.Label_404");
+      render(<Sections start="label" />);
+      expect(await screen.findByText("This label isn’t in the mailboxes shown.")).toBeVisible();
+    });
+
+    it("shows no labels from an older agent", async () => {
+      mail.menu.mockRejectedValue(new Error("synthetic"));
+      render(<Sections />);
+      await screen.findByText("work subject 1");
+      openMailMenu();
+      await act(async () => undefined);
+      expect(screen.queryByRole("group", { name: "Labels" })).toBeNull();
+      expect(screen.getByRole("menuitemradio", { name: "Receipts" })).toBeVisible();
+    });
+  });
+
+  it("puts drafts that look the same in one line, which only opens", async () => {
+    const drafts = rowsOf("draft", 4).map((item, index) => ({ ...item, subject: index < 3 ? "Hall booking" : item.subject, to: "Maya Rao", recipients: index === 2 ? "others" : "maya", draft: true }));
+    mail.page.mockImplementation(async () => ({ items: drafts, next_cursor: null, total: 4 }));
+    const onDraft = vi.fn();
+    render(<Sections start="drafts" onDraft={onDraft} />);
+    const group = await screen.findByRole("button", { name: /^2 drafts, To: Maya Rao, Hall booking/ });
+    // The one to somebody else stays apart, though it reads the same.
+    expect(screen.getAllByRole("button", { name: /Draft, To: Maya Rao, Hall booking/ })).toHaveLength(1);
+    expect(within(group.closest("li")!).getAllByRole("button")).toEqual([group]);
+    fireEvent.click(group);
+    expect(onDraft).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("list", { name: "2 drafts, Hall booking" })).getAllByRole("button", { name: /Draft, To/ })[1]!);
+    expect(onDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: drafts[1]!.source }), false, expect.any(Function));
+  });
+
   it("writes in One when it can", async () => {
     const onCompose = vi.fn();
     render(<Sections onCompose={onCompose} boxes={[work, home]} />);
@@ -1140,6 +1225,89 @@ describe("Inbox actions", () => {
     expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t delete this email. Back in the list.", expect.anything());
   });
 
+  describe("more than one page at once", () => {
+    const group = () => within(screen.getByRole("group", { name: "Selected emails" }));
+    const picks = (count: number) => rowsOf("work", count).map(({ source, thread_ref, unread }) => ({ source, thread_ref, unread }));
+    const selectAll = async (offer: string | RegExp) => {
+      fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      expect(screen.queryByRole("button", { name: offer })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Select all 50 on this page" }));
+      fireEvent.click(screen.getByRole("button", { name: offer }));
+      await act(async () => undefined);
+    };
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const start = async () => {
+      show();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("asks with the exact number, goes 50 at a time and no faster than Gmail allows, says what failed, and undoes only what changed", async () => {
+      mail.choose.mockResolvedValue({ items: picks(120), more: false });
+      await start();
+      await selectAll("Select all 120 in Inbox");
+      expect(screen.getByText("120 selected")).toBeVisible();
+      fireEvent.click(group().getByRole("button", { name: "Archive" }));
+      expect(mail.act).not.toHaveBeenCalled();
+      const ask = screen.getByRole("alertdialog", { name: "Archive 120 emails?" });
+      mail.act.mockImplementationOnce(confirmAll).mockImplementationOnce(async (_box, action, sources) => ({ action, done: sources.slice(3), failed: sources.slice(0, 3) }));
+      fireEvent.click(within(ask).getByRole("button", { name: "Archive" }));
+      await wait(0);
+      expect(mail.act).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Archiving. 50 of 120 done.")).toBeVisible();
+      await wait(41_000);
+      expect(mail.act).toHaveBeenCalledTimes(1);
+      await wait(2_000);
+      expect(mail.act).toHaveBeenCalledTimes(2);
+      await wait(43_000);
+      expect(mail.act.mock.calls.map(([, action, sources]) => [action, sources.length])).toEqual([["archive", 50], ["archive", 50], ["archive", 20]]);
+      expect(screen.getByText("117 archived. 3 not changed.")).toBeVisible();
+      mail.act.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await wait(0); await wait(43_000); await wait(43_000);
+      expect(mail.act.mock.calls.map(([, action, sources]) => [action, sources.length])).toEqual([["unarchive", 50], ["unarchive", 50], ["unarchive", 17]]);
+      expect(screen.getByText("117 put back.")).toBeVisible();
+    });
+
+    it("stops when asked, and when an answer was lost, and never counts what was not confirmed", async () => {
+      mail.choose.mockResolvedValue({ items: picks(120), more: false });
+      await start();
+      await selectAll("Select all 120 in Inbox");
+      const run = () => { fireEvent.click(group().getByRole("button", { name: "Delete" })); fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" })); };
+      run();
+      await wait(0);
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      await wait(0);
+      expect(screen.getByText("50 moved to Trash. 70 not changed.")).toBeVisible();
+      await wait(100_000);
+      expect(mail.act).toHaveBeenCalledTimes(1);
+    });
+
+    it("marks read only the unread ones, and leaves out what is hidden or was never offered", async () => {
+      mail.choose.mockResolvedValue({ items: picks(120).map((item, index) => ({ ...item, unread: index === 0 || index === 110 })), more: false });
+      await start();
+      await selectAll("Select all 120 in Inbox");
+      fireEvent.click(group().getByRole("button", { name: "Read" }));
+      expect(screen.getByRole("alertdialog", { name: "Mark 2 emails read?" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      // Turning the page starts the choice again, so nothing out of sight stays picked.
+      fireEvent.click(screen.getByRole("button", { name: /next/i }));
+      await wait(0);
+      expect(screen.getByText("0 selected")).toBeVisible();
+    });
+
+    it("offers no more when an older agent cannot name them", async () => {
+      mail.choose.mockRejectedValue(new MailInboxNotAvailableError());
+      await start();
+      await selectAll("Select all 120 in Inbox");
+      expect(mail.toast.error).toHaveBeenCalledWith("Your agent needs an update to select more.");
+      expect(screen.getByText("50 selected")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /in Inbox$/ })).toBeNull();
+    });
+  });
+
   it("swipes right to archive and left to delete, where it cannot snooze, with a finger, and lets the page scroll", async () => {
     show();
     await screen.findByText("1 to 50 of 120");
@@ -1225,6 +1393,18 @@ describe("Reading and the view", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: /work subject 3,/ }));
     expect(await screen.findByText("4 emails")).toBeVisible();
+  });
+
+  it("leaves the first words of every email out once previews are hidden, and remembers it", async () => {
+    const first = show();
+    expect(await screen.findByText("Preview 1")).toBeVisible();
+    openMailMenu();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Hide previews" }));
+    expect(screen.queryByText("Preview 1")).toBeNull();
+    first.unmount();
+    show();
+    await screen.findByText("work subject 1");
+    expect(screen.queryByText("Preview 1")).toBeNull();
   });
 
   it("moves between conversations with the arrow keys", async () => {

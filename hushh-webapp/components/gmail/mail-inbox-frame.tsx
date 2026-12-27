@@ -16,9 +16,11 @@ import search from "./mail-search.module.css";
 const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 /** The line above a list: what Gmail counted as unread, or which other list is open, and when that was read. */
-export function MailInboxBanner({ place = "inbox", heading, unread = null, checkedAt = null, checking = false, onCheck }: {
+export function MailInboxBanner({ place = "inbox", label, heading, unread = null, checkedAt = null, checking = false, onCheck }: {
   /** The list on screen, or null for the results of a search. */
   place?: MailPlace | null;
+  /** The name of the owner's label that is open. */
+  label?: string | null;
   heading?: Ref<HTMLHeadingElement>;
   /** Null when Gmail or an older agent gave no number. */
   unread?: number | null;
@@ -32,7 +34,7 @@ export function MailInboxBanner({ place = "inbox", heading, unread = null, check
         Check for new mail <RefreshCw aria-hidden="true" className={`size-4 ${checking ? "motion-safe:animate-spin" : ""}`} />
       </button>
     }>
-      <h2 ref={heading} tabIndex={-1} className="outline-none">{place !== "inbox" ? place ? placeLabel(place) : "Search results" : unread === null ? "Your inbox" : unread ? `${unread.toLocaleString()} unread in your inbox` : "Nothing unread in your inbox"}</h2>
+      <h2 ref={heading} tabIndex={-1} title={(place === "label" && label) || undefined} className="line-clamp-1 break-all outline-none">{place !== "inbox" ? place ? (place === "label" && label) || placeLabel(place) : "Search results" : unread === null ? "Your inbox" : unread ? `${unread.toLocaleString()} unread in your inbox` : "Nothing unread in your inbox"}</h2>
     </MailLine>
   );
 }
@@ -60,7 +62,7 @@ export function MailInboxLoading({ place, onPlace }: { place: MailPlace; onPlace
         tools={<MailControl label="Select" icon={CheckCircle2} disabled />}>
         <div className={search.field} aria-hidden="true" />
       </MailControls>
-      {list === "sent" || list === "drafts" ? <div className={styles.bar} /> : null}
+      {list === "sent" || list === "drafts" || list === "label" ? <div className={styles.bar} /> : null}
       <div className={styles.card}><MailMessageListSkeleton message={`Loading ${placeLabel(place)}`} /></div>
     </MailFrame>
   );
