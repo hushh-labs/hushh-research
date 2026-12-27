@@ -87,9 +87,9 @@
   .row .stack .addReaction { top: 0; left: auto; right: 44px; transform: translateY(-100%); }
   .row .stack .messageOptions { top: 0; left: auto; right: 0; transform: translateY(-100%); }
   .row .stack .messageOptions button { pointer-events: none; }
-  .row .stack .addReaction:focus-visible,
-  .row .stack .messageOptions:has(:focus-visible) { opacity: 1; pointer-events: auto; }
-  .row .stack .messageOptions:has(:focus-visible) button { pointer-events: auto; }
+  .row .stack .addReaction:is(:focus-visible, [aria-expanded="true"], [data-state="open"]),
+  .row .stack .messageOptions:has(:focus-visible, [aria-expanded="true"], [data-state="open"]) { opacity: 1; pointer-events: auto; }
+  .row .stack .messageOptions:has(:focus-visible, [aria-expanded="true"], [data-state="open"]) button { pointer-events: auto; }
   .bubble { -webkit-touch-callout: none; }
   :global([data-circle-chat-lane]) .bubble { padding: var(--messages-bubble-inset-block) var(--messages-bubble-inset-inline); }
   :global([data-circle-chat-lane]) .stack { max-width: var(--messages-bubble-max-width); }
