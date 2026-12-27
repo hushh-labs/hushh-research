@@ -12,6 +12,7 @@ import {
   MapPin,
   Pencil,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Star,
@@ -164,6 +165,7 @@ export function SavedLocationsSection({
   // One row open at a time: this is a short list a person scans, not a set of
   // panels they compare, and several open rows push the rest off the screen.
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [repairingId, setRepairingId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [saveLocationModalOpen, setSaveLocationModalOpen] = useState(false);
@@ -226,6 +228,7 @@ export function SavedLocationsSection({
     setLocationsSession(null);
     setLoadError(null);
     setExpandedId(null);
+    setSearchQuery("");
     setPendingDeleteLocation(null);
     setSaveLocationSaving(false);
     setLocationBlocked(false);
@@ -466,6 +469,12 @@ export function SavedLocationsSection({
   useEffect(() => {
     if (locationControl.paused) discardPlaceDraft();
   }, [discardPlaceDraft, locationControl.paused]);
+
+  useEffect(() => {
+    if (locations.length < 3 && searchQuery) {
+      setSearchQuery("");
+    }
+  }, [locations.length, searchQuery]);
 
   const handleResume = async () => {
     if (!userId || !vaultOwnerToken || !hasVaultAccess || resuming) return;
@@ -1085,16 +1094,33 @@ export function SavedLocationsSection({
 
   if (!userId || loadedUserId !== userId) return null;
 
+  const normalizedQuery =
+    locations.length >= 3 ? searchQuery.trim().toLowerCase() : "";
+  const filteredLocations = normalizedQuery
+    ? locations.filter((location) => {
+        const haystack = [
+          location.label,
+          location.placeName,
+          location.address,
+          resolvedAddresses[location.id],
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(normalizedQuery);
+      })
+    : locations;
+
   const placeGroups = [
     {
       key: "favorite",
       title: "Favorite Places",
-      locations: locations.filter((location) => location.savedFrom !== "check_in"),
+      locations: filteredLocations.filter((location) => location.savedFrom !== "check_in"),
     },
     {
       key: "checked-in",
       title: "Checked In Places",
-      locations: locations.filter((location) => location.savedFrom === "check_in"),
+      locations: filteredLocations.filter((location) => location.savedFrom === "check_in"),
     },
   ].filter(
     (group) =>
@@ -1161,6 +1187,23 @@ export function SavedLocationsSection({
           busy={capturing}
           onRetry={() => void handleAdd()}
         />
+        {hasVaultAccess && locations.length >= 3 ? (
+          <label className="relative block">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--app-tertiary-label)]"
+              aria-hidden="true"
+            />
+            <span className="sr-only">Search saved places</span>
+            <input
+              type="search"
+              data-testid="saved-locations-search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search saved places"
+              className="h-11 w-full rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] pl-10 pr-4 text-sm text-foreground placeholder:text-[color:var(--app-tertiary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            />
+          </label>
+        ) : null}
         {hasVaultAccess && locations.length > 0 && loadError ? (
           <div role="status" className="flex min-w-0 items-center justify-between gap-3">
             <p
@@ -1258,16 +1301,32 @@ export function SavedLocationsSection({
                   </button>
                 </div>
               ) : group.locations.length === 0 ? (
-                <div className="flex min-h-[110px] items-center justify-center p-5 text-center sm:min-h-[119px]">
-                  <div>
+                <div className="flex min-h-[84px] items-center justify-center px-5 py-4 text-center">
+                  <div className="flex flex-col items-center gap-1.5">
                     <p data-location-type-role="section-heading" className="text-[15px] font-semibold leading-5 text-[color:var(--app-secondary-label)]">
-                      {group.key === "favorite" ? "No places yet" : "No checked-in places yet"}
+                      {normalizedQuery
+                        ? "No matching places"
+                        : group.key === "favorite"
+                          ? "No places yet"
+                          : "No checked-in places yet"}
                     </p>
-                    <p data-location-type-role="row-description" className={group.key === "favorite" ? "sr-only" : "mt-1 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"}>
-                      {group.key === "favorite"
-                        ? "Add Home, Work, or another place to see it here."
-                        : "Save a place after checking out to find it here."}
+                    <p data-location-type-role="row-description" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                      {normalizedQuery
+                        ? "Try a different name or address."
+                        : group.key === "favorite"
+                          ? "Add Home, Work, or another place to see it here."
+                          : "Save a place after checking out to find it here."}
                     </p>
+                    {!normalizedQuery && group.key === "checked-in" ? (
+                      <Link
+                        href={ROUTES.ONE_LOCATION_CHECK_IN}
+                        data-testid="saved-locations-empty-check-in"
+                        data-location-type-role="utility-action"
+                        className="mt-1 inline-flex min-h-11 items-center justify-center rounded-full px-4 text-[13px] font-semibold text-[color:var(--app-accent)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
+                      >
+                        Check in
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
               ) : (
@@ -1523,6 +1582,7 @@ export function SavedLocationsSection({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removingId !== null}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               disabled={removingId !== null}
               onClick={() => {
                 const target = pendingDeleteLocation;
@@ -1530,7 +1590,7 @@ export function SavedLocationsSection({
                 if (target) void handleRemove(target.id);
               }}
             >
-              Delete
+              {removingId !== null ? "Deleting…" : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
