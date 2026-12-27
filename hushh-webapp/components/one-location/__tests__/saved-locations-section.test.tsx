@@ -985,4 +985,84 @@ describe("SavedLocationsSection", () => {
     });
     expect(confirmButton.className).toMatch(/destructive/i);
   });
+
+  it("clears saved places search query when locations drop below 3 and on vault reset", async () => {
+    const work = {
+      ...HOME,
+      id: "work",
+      category: "work" as const,
+      label: "Work",
+      address: "MG Road, Bengaluru",
+    };
+    const gym = {
+      ...HOME,
+      id: "gym",
+      category: "other" as const,
+      label: "Peak Gym",
+      address: "Indiranagar, Bengaluru",
+    };
+    mocks.loadSavedLocations.mockResolvedValue([HOME, work, gym]);
+    mocks.removeSavedLocation.mockResolvedValueOnce([HOME, work]);
+
+    const { rerender } = render(<SavedLocationsSection />);
+    await screen.findByText("Peak Gym");
+
+    const searchInput = screen.getByTestId("saved-locations-search");
+    fireEvent.change(searchInput, { target: { value: "Peak Gym" } });
+    expect(screen.getByText("Peak Gym")).toBeInTheDocument();
+    expect(screen.queryByText("Kasturba Road, Bengaluru")).toBeNull();
+
+    // Deleting the 3rd place drops count below 3: search hides AND remaining places appear.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Peak Gym, Indiranagar, Bengaluru" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete", hidden: true }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("saved-locations-search")).toBeNull(),
+    );
+    expect(
+      await screen.findByText("Kasturba Road, Bengaluru"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("MG Road, Bengaluru")).toBeInTheDocument();
+
+    // Resetting the vault clears any active search query when unlocking again.
+    mocks.loadSavedLocations.mockResolvedValue([HOME, work, gym]);
+    mocks.vault = {
+      isVaultUnlocked: false,
+      vaultKey: null,
+      vaultOwnerToken: null,
+    };
+    rerender(<SavedLocationsSection />);
+    mocks.vault = {
+      isVaultUnlocked: true,
+      vaultKey: "vault-key-2",
+      vaultOwnerToken: "vault-owner-token-2",
+    };
+    rerender(<SavedLocationsSection />);
+    const reopenedSearch = await screen.findByTestId("saved-locations-search");
+    expect(reopenedSearch).toHaveValue("");
+    fireEvent.change(reopenedSearch, { target: { value: "MG Road" } });
+    expect(screen.queryByText("Kasturba Road, Bengaluru")).toBeNull();
+
+    mocks.vault = {
+      isVaultUnlocked: false,
+      vaultKey: null,
+      vaultOwnerToken: null,
+    };
+    rerender(<SavedLocationsSection />);
+    mocks.vault = {
+      isVaultUnlocked: true,
+      vaultKey: "vault-key-3",
+      vaultOwnerToken: "vault-owner-token-3",
+    };
+    rerender(<SavedLocationsSection />);
+    expect(await screen.findByTestId("saved-locations-search")).toHaveValue("");
+    expect(
+      await screen.findByText("Kasturba Road, Bengaluru"),
+    ).toBeInTheDocument();
+  });
 });

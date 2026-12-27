@@ -3633,6 +3633,18 @@ function scopeMemberCountLabel(count: number): string {
   return `${count} people`;
 }
 
+function sanitizeAutoApproveScopeForSelectableCircles(
+  scope: AutoApproveScope | null,
+  selectableCircleIds: ReadonlySet<string>,
+): AutoApproveScope | null {
+  if (!scope) return null;
+  if (scope.kind === "all_contacts") return scope;
+  const filtered = autoApproveScopeCircleIds(scope).filter((id) =>
+    selectableCircleIds.has(id),
+  );
+  return filtered.length ? { kind: "circles", circleIds: filtered } : null;
+}
+
 function formatSettingsEndTime(iso: string): string {
   const timestampMs = Date.parse(iso);
   if (!Number.isFinite(timestampMs)) return "";
@@ -3729,13 +3741,46 @@ function LocationSettingsFlow({
     () => ownedCircles.filter((circle) => circle.memberCount > 1),
     [ownedCircles],
   );
+  const selectableOwnedCircleIds = useMemo(
+    () => new Set(selectableOwnedCircles.map((circle) => circle.id)),
+    [selectableOwnedCircles],
+  );
+  const sanitizedActiveScope = useMemo(
+    () =>
+      sanitizeAutoApproveScopeForSelectableCircles(
+        activeScope,
+        selectableOwnedCircleIds,
+      ),
+    [activeScope, selectableOwnedCircleIds],
+  );
+  const sanitizedDraftScope = useMemo(
+    () =>
+      sanitizeAutoApproveScopeForSelectableCircles(
+        draftScope,
+        selectableOwnedCircleIds,
+      ),
+    [draftScope, selectableOwnedCircleIds],
+  );
+  useEffect(() => {
+    setDraftScope((current) => {
+      if (!current || current.kind === "all_contacts") return current;
+      const next = sanitizeAutoApproveScopeForSelectableCircles(
+        current,
+        selectableOwnedCircleIds,
+      );
+      return autoApproveScopeEqual(current, next) ? current : next;
+    });
+  }, [selectableOwnedCircleIds]);
   const draftCircleIds = useMemo(
-    () => autoApproveScopeCircleIds(draftScope),
-    [draftScope],
+    () => autoApproveScopeCircleIds(sanitizedDraftScope),
+    [sanitizedDraftScope],
   );
   const draftCircles = useMemo(
-    () => ownedCircles.filter((circle) => draftCircleIds.includes(circle.id)),
-    [ownedCircles, draftCircleIds],
+    () =>
+      selectableOwnedCircles.filter((circle) =>
+        draftCircleIds.includes(circle.id),
+      ),
+    [selectableOwnedCircles, draftCircleIds],
   );
   const allDraftCirclesSelected =
     selectableOwnedCircles.length > 0 &&
@@ -3755,10 +3800,10 @@ function LocationSettingsFlow({
   }, [allDraftCirclesSelected, selectableOwnedCircles]);
 
   const openScopeSheet = useCallback(() => {
-    setDraftScope(vm.autoApproveRequestsEnabled ? activeScope : null);
+    setDraftScope(vm.autoApproveRequestsEnabled ? sanitizedActiveScope : null);
     setDraftDurationHours(null);
     setScopeSheetOpen(true);
-  }, [activeScope, vm.autoApproveRequestsEnabled]);
+  }, [sanitizedActiveScope, vm.autoApproveRequestsEnabled]);
 
   const handleAutoApproveToggle = useCallback(
     (next: boolean) => {
@@ -3768,29 +3813,57 @@ function LocationSettingsFlow({
       }
       // Turning this on grants standing permission. Keep it off until the
       // person explicitly chooses who that permission covers.
-      setDraftScope(activeScope);
+      setDraftScope(sanitizedActiveScope);
       setDraftDurationHours(null);
       setScopeSheetOpen(true);
     },
-    [activeScope, vm],
+    [sanitizedActiveScope, vm],
   );
 
   const commitAutoApproveScope = useCallback(() => {
-    if (!draftScope) return;
+    const scopeToSave = sanitizeAutoApproveScopeForSelectableCircles(
+      draftScope,
+      selectableOwnedCircleIds,
+    );
+    if (!scopeToSave) return;
     vm.onAutoApproveRequestsChange({
       enabled: true,
-      scope: draftScope,
+      scope: scopeToSave,
       ...(draftDurationHours !== null ? { durationHours: draftDurationHours } : {}),
     });
     setScopeSheetOpen(false);
-  }, [draftDurationHours, draftScope, vm]);
+  }, [draftDurationHours, draftScope, selectableOwnedCircleIds, vm]);
 
   useBackLayer(ROUTES.ONE_LOCATION, native && scopeSheetOpen ? 3 : 0, () => { setScopeSheetOpen(false); return true; }, { action: "settings" });
   const scopeSections: NativeWorkspaceSurfaceSection[] = [
     { key: "scope-description", rows: [{ key: "scope-description", label: "Approve automatically for", detail: "New requests from current and future contacts or Circle members will be approved automatically. Requests already waiting still need your answer." }] },
-    { key: "scope-contacts", rows: [{ key: "all-contacts", label: "All contacts", selected: draftScope?.kind === "all_contacts", run: () => setDraftScope(draftScope?.kind === "all_contacts" ? null : allContactsScope) }] },
-    ...(ownedCircles.length ? [{ key: "scope-circles", title: "Circles", rows: [{ key: "all-circles", label: allDraftCirclesSelected ? "Clear all" : "Select all", run: toggleAllDraftCircles }, ...ownedCircles.map(circle => ({ key: circle.id, label: circle.name, detail: scopeMemberCountLabel(circle.memberCount), selected: draftCircleIds.includes(circle.id), run: () => setDraftScope(current => toggleAutoApproveCircle(current, circle.id)) }))] }] : []),
-    { key: "scope-actions", rows: [{ key: "scope-save", label: timed ? primaryScopeAction : "Turn on auto-approval", prominent: true, enabled: Boolean(draftScope), run: commitAutoApproveScope }, { key: "scope-cancel", label: "Cancel", run: () => setScopeSheetOpen(false) }] },
+    { key: "scope-contacts", rows: [{ key: "all-contacts", label: "All contacts", selected: sanitizedDraftScope?.kind === "all_contacts", run: () => setDraftScope(sanitizedDraftScope?.kind === "all_contacts" ? null : allContactsScope) }] },
+    ...(ownedCircles.length ? [{ key: "scope-circles", title: "Circles", rows: [
+      ...(selectableOwnedCircles.length > 0 ? [{ key: "all-circles", label: allDraftCirclesSelected ? "Clear all" : "Select all", run: toggleAllDraftCircles }] : []),
+      ...ownedCircles.map((circle) => {
+        const isEmptyCircle = circle.memberCount <= 1;
+        return {
+          key: circle.id,
+          label: circle.name,
+          detail: scopeMemberCountLabel(circle.memberCount),
+          enabled: !isEmptyCircle,
+          selected: !isEmptyCircle && draftCircleIds.includes(circle.id),
+          run: () => {
+            if (isEmptyCircle) return;
+            setDraftScope((current) =>
+              toggleAutoApproveCircle(
+                sanitizeAutoApproveScopeForSelectableCircles(
+                  current,
+                  selectableOwnedCircleIds,
+                ),
+                circle.id,
+              ),
+            );
+          },
+        };
+      }),
+    ] }] : []),
+    { key: "scope-actions", rows: [{ key: "scope-save", label: timed ? primaryScopeAction : "Turn on auto-approval", prominent: true, enabled: Boolean(sanitizedDraftScope), run: commitAutoApproveScope }, { key: "scope-cancel", label: "Cancel", run: () => setScopeSheetOpen(false) }] },
   ];
   const nativeSections: NativeWorkspaceSurfaceSection[] = [
     { key: "automatic-approval", title: "Automatic approval", rows: [
@@ -4007,7 +4080,7 @@ function LocationSettingsFlow({
           <div className="space-y-4">
             <AutoApproveScopeOption
               title="All contacts"
-              selected={autoApproveScopeEqual(draftScope, allContactsScope)}
+              selected={autoApproveScopeEqual(sanitizedDraftScope, allContactsScope)}
               onSelect={() => setDraftScope((current) => current?.kind === "all_contacts" ? null : allContactsScope)}
               multi
             />
@@ -4041,7 +4114,13 @@ function LocationSettingsFlow({
                         onSelect={() => {
                           if (isEmptyCircle) return;
                           setDraftScope((current) =>
-                            toggleAutoApproveCircle(current, circle.id),
+                            toggleAutoApproveCircle(
+                              sanitizeAutoApproveScopeForSelectableCircles(
+                                current,
+                                selectableOwnedCircleIds,
+                              ),
+                              circle.id,
+                            ),
                           );
                         }}
                         multi
@@ -4052,7 +4131,7 @@ function LocationSettingsFlow({
                 </div>
               </div>
             ) : null}
-            {!draftScope ? (
+            {!sanitizedDraftScope ? (
               <p
                 role="status"
                 data-testid="one-location-auto-approve-empty-hint"
@@ -4094,9 +4173,9 @@ function LocationSettingsFlow({
             </div>
           </div>
 
-          {draftScope ? (
+          {sanitizedDraftScope ? (
             <p className="ui-text-helper-text">
-              {draftScope.kind === "all_contacts"
+              {sanitizedDraftScope.kind === "all_contacts"
                 ? "New requests from current and future contacts will be approved automatically."
                 : draftCircles.length === 1
                   ? `New requests from current and future members of ${draftCircles[0]?.name ?? "this Circle"} will be approved automatically.`
@@ -4119,7 +4198,7 @@ function LocationSettingsFlow({
                 <Button
                   type="button"
                   size="prominent"
-                  disabled={!draftScope}
+                  disabled={!sanitizedDraftScope}
                   onClick={commitAutoApproveScope}
                 >
                   {primaryScopeAction}

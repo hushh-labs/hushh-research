@@ -228,6 +228,7 @@ export function SavedLocationsSection({
     setLocationsSession(null);
     setLoadError(null);
     setExpandedId(null);
+    setSearchQuery("");
     setPendingDeleteLocation(null);
     setSaveLocationSaving(false);
     setLocationBlocked(false);
@@ -468,6 +469,12 @@ export function SavedLocationsSection({
   useEffect(() => {
     if (locationControl.paused) discardPlaceDraft();
   }, [discardPlaceDraft, locationControl.paused]);
+
+  useEffect(() => {
+    if (locations.length < 3 && searchQuery) {
+      setSearchQuery("");
+    }
+  }, [locations.length, searchQuery]);
 
   const handleResume = async () => {
     if (!userId || !vaultOwnerToken || !hasVaultAccess || resuming) return;
@@ -1087,7 +1094,8 @@ export function SavedLocationsSection({
 
   if (!userId || loadedUserId !== userId) return null;
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const normalizedQuery =
+    locations.length >= 3 ? searchQuery.trim().toLowerCase() : "";
   const filteredLocations = normalizedQuery
     ? locations.filter((location) => {
         const haystack = [
