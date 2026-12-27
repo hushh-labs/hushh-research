@@ -183,7 +183,7 @@ export function MailOverviewBanner({
                         Custom date
                         <input
                           type="date"
-                          className="block min-h-11 w-full rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value"
+                          className="block min-h-11 w-full items-center rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value supports-[-webkit-touch-callout:none]:flex"
                           max={new Date().toISOString().slice(0, 10)}
                           value={custom}
                           onChange={(event) => setCustom(event.target.value)}
@@ -191,7 +191,7 @@ export function MailOverviewBanner({
                       </label>
                       {/* An iPhone draws an empty date box blank. Other browsers show the format in it. */}
                       {custom ? null : (
-                        <span aria-hidden="true" className="pointer-events-none absolute bottom-0 start-3 hidden h-11 items-center text-[var(--app-secondary-label)] ui-text-input-value supports-[-webkit-touch-callout:none]:flex">Choose a date</span>
+                        <span aria-hidden="true" className="pointer-events-none absolute bottom-0 start-3 hidden h-11 items-center text-[var(--app-secondary-label)]! ui-text-input-value supports-[-webkit-touch-callout:none]:flex">Choose a date</span>
                       )}
                     </div>
                     <button
