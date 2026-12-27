@@ -746,6 +746,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                       : "bg-[color:var(--app-accent)]"
                   }
                 />
+                {selected.status === "active" ? (
+                  <p data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">
+                    Progress tracks completed steps. Use Entries below to log progress notes and milestones.
+                  </p>
+                ) : null}
               </div>
             </div>
             {selectedNextStep ? (
