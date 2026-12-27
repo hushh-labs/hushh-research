@@ -213,27 +213,6 @@ def _has_factual_contradiction(summary: ReviewInput, candidate: PortfolioReview)
     return False
 
 
-def _reconcile_contradiction(summary: ReviewInput, candidate: PortfolioReview) -> PortfolioReview:
-    """Deterministically rewrite a contradicting concentration claim on the final attempt."""
-    largest = max(summary.top_positions, key=lambda item: item.percent, default=None)
-    if largest is None or not _has_factual_contradiction(summary, candidate):
-        return candidate
-    replacement = (
-        f"Your largest position is {largest.name} at {largest.percent:.1f}% of the portfolio."
-    )
-    fixed_takeaway = _LOW_CONCENTRATION_CLAIM_RE.sub(replacement, candidate.takeaway)
-    fixed_reason = _LOW_CONCENTRATION_CLAIM_RE.sub(replacement, candidate.reason)
-    return PortfolioReview.model_validate(
-        {
-            "score": candidate.score,
-            "takeaway": fixed_takeaway,
-            "reason": fixed_reason,
-            "next_step": candidate.next_step,
-            "advisor_reason": candidate.advisor_reason,
-        }
-    )
-
-
 async def _generate_review(
     summary: ReviewInput,
     *,
@@ -250,11 +229,12 @@ async def _generate_review(
 
     agent = build_single_turn_agent(_load_portfolio_review_gene(), output_schema=PortfolioReview)
     review: PortfolioReview | None = None
+    active_prompt: str | list[str] = prompt
     for attempt in range(2):
         try:
             result = await run_single_turn(
                 agent,
-                prompt_parts=prompt,
+                prompt_parts=active_prompt,
                 user_id=user_id,
                 consent_token=consent_token,
                 timeout_seconds=_REVIEW_BUDGET_SECONDS,
@@ -271,9 +251,23 @@ async def _generate_review(
             if _has_factual_contradiction(summary, candidate):
                 if attempt == 0:
                     logger.warning("portfolio_review.factual_contradiction_retry")
+                    largest = max(
+                        summary.top_positions, key=lambda item: item.percent, default=None
+                    )
+                    if largest is not None:
+                        active_prompt = [
+                            prompt,
+                            (
+                                "Factual consistency retry: your prior draft claimed every "
+                                "holding stayed below a lower cap, contradicting top_positions "
+                                f"(largest holding is {largest.percent:.1f}%). Return a "
+                                "corrected review consistent with top_positions."
+                            ),
+                        ]
                     await check_current()
                     continue
-                candidate = _reconcile_contradiction(summary, candidate)
+                logger.warning("portfolio_review.factual_contradiction_rejected")
+                raise ValueError("contradictory portfolio review")
             review = candidate
             break
         except (SingleTurnDecodeError, ValidationError) as error:

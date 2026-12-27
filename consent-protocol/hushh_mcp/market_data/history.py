@@ -51,6 +51,11 @@ def require_us_equity_listing(listing: dict[str, Any], symbol: str) -> None:
         raise UnsupportedHistoryListing("unsupported_us_listing")
 
 
+def daily_history_max_points(days_back: int) -> int:
+    """Derive the maximum number of observed daily points for a requested window."""
+    return 260 if int(days_back) >= 365 else 32
+
+
 def daily_history_snapshot(
     points: list[dict[str, Any]],
     *,

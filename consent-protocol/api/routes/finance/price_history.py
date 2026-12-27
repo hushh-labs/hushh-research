@@ -14,6 +14,7 @@ from api.middlewares.rate_limit import consume_shared_rate_limit_budget
 from hushh_mcp.market_data.history import (
     LISTING_TRANSITIONS,
     UnsupportedHistoryListing,
+    daily_history_max_points,
     fetch_daily_history,
     require_us_equity_listing,
 )
@@ -191,16 +192,25 @@ async def get_stock_price_history(
                     "source": row.get("source"),
                 }
             else:
-                history = await fetch_daily_history(
-                    provider_symbol,
-                    require_us_listing=verify_listing,
-                    days_back=365 if period == "1y" else 30,
+                history = (
+                    await fetch_daily_history(
+                        provider_symbol,
+                        require_us_listing=verify_listing,
+                        days_back=365,
+                    )
+                    if period == "1y"
+                    else await fetch_daily_history(
+                        provider_symbol,
+                        require_us_listing=verify_listing,
+                    )
                 )
             if degraded_provider_resources():
                 raise RuntimeError("Provider history is cached after a failed refresh")
         finally:
             finish_provider_call_counts(token)
-        max_points = 240 if period == "1d" else (260 if period == "1y" else 32)
+        max_points = (
+            240 if period == "1d" else daily_history_max_points(365 if period == "1y" else 30)
+        )
         points = [
             {"t": float(point["t"]), "p": float(point["p"])}
             for point in history.get("points", [])
@@ -231,7 +241,7 @@ async def get_stock_price_history(
     cache_key = (
         f"quotes:{cache_prefix}:{cache_version}:{provider_symbol}:1d"
         if period == "1d"
-        else f"{cache_prefix}:{cache_version}:{provider_symbol}:1mo"
+        else f"{cache_prefix}:{cache_version}:{provider_symbol}:{period}"
     )
     try:
         value, stale, _, _, cached = await _get_or_refresh_public_module(

@@ -317,36 +317,6 @@ export function PortfolioAgentReview({
   const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
   const preferences = savedPreferences ?? input?.preferences;
 
-  // Client-side live reconciliation guard so stale/contradicting concentration prose
-  // never conflicts with the live Largest Stock figure rendered right below it.
-  const reconciledReview = useMemo(() => {
-    if (!review || !activeModel || activeModel.hero.totalValue <= 0) return review;
-    const nonCash = activeModel.canonicalModel.positions
-      .filter((p) => !p.isCashEquivalent && p.marketValue > 0)
-      .sort((a, b) => b.marketValue - a.marketValue);
-    const largest = nonCash[0];
-    if (!largest) return review;
-    const largestPct = (largest.marketValue / activeModel.hero.totalValue) * 100;
-    const lowCapRe =
-      /\b(?:no\s+single\s+(?:holding|position|stock)\s+(?:exceeds|is\s+above|tops|over)\s+(\d+(?:\.\d+)?)%|(?:every|all)\s+(?:holding|holdings|position|positions)\s+(?:is|are)\s+(?:under|below)\s+(\d+(?:\.\d+)?)%)/i;
-    const replaceIfContradicted = (text: string): string => {
-      const m = text.match(lowCapRe);
-      if (!m) return text;
-      const cap = Number(m[1] ?? m[2]);
-      if (Number.isFinite(cap) && largestPct > cap + 0.5) {
-        return text.replace(
-          lowCapRe,
-          `your largest position is ${largest.displaySymbol} at ${largestPct.toFixed(1)}%`,
-        );
-      }
-      return text;
-    };
-    const nextTakeaway = replaceIfContradicted(review.takeaway);
-    const nextReason = replaceIfContradicted(review.reason);
-    if (nextTakeaway === review.takeaway && nextReason === review.reason) return review;
-    return { ...review, takeaway: nextTakeaway, reason: nextReason };
-  }, [activeModel, review]);
-
   const handoffTrigger = useMemo(() => {
     if (!activeModel || activeModel.hero.totalValue <= 0) return null;
     const nonCash = activeModel.canonicalModel.positions
@@ -399,21 +369,21 @@ export function PortfolioAgentReview({
               <p role="status" className="ui-text-helper-text">The saved portfolio could not be read.</p>
               <button type="button" className={styles.quietAction} onClick={refresh}>Retry</button>
             </div>
-          ) : reconciledReview ? (
+          ) : review ? (
             <>
-              <p className="ui-text-row-label-emphasized">{reconciledReview.takeaway}</p>
-              {reconciledReview.next_step ? (
+              <p className="ui-text-row-label-emphasized">{review.takeaway}</p>
+              {review.next_step ? (
                 <div>
                   <h3 className="ui-text-section-label">Recommended next step</h3>
-                  <p className="ui-text-row-description">{reconciledReview.next_step}</p>
+                  <p className="ui-text-row-description">{review.next_step}</p>
                 </div>
               ) : null}
               <details className="ui-text-row-description">
                 <summary className="w-fit cursor-pointer">Why this matters</summary>
-                <p>{reconciledReview.reason}</p>
-                {reconciledReview.advisor_reason ? (
+                <p>{review.reason}</p>
+                {review.advisor_reason ? (
                   <div className="mt-1.5 space-y-1.5">
-                    <p>{reconciledReview.advisor_reason}</p>
+                    <p>{review.advisor_reason}</p>
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 text-xs font-semibold text-primary underline-offset-4 hover:underline"
@@ -474,7 +444,7 @@ export function PortfolioAgentReview({
                 }}
               />
             ) : null}
-            {reconciledReview ? (
+            {review ? (
               <div className="space-y-2.5">
                 <div className={styles.row}>
                   <div>
@@ -483,8 +453,8 @@ export function PortfolioAgentReview({
                       Overall fit across spread, concentration, and risk comfort
                     </p>
                   </div>
-                  {reconciledReview.score !== null ? (
-                    <PortfolioScoreGauge score={reconciledReview.score} />
+                  {review.score !== null ? (
+                    <PortfolioScoreGauge score={review.score} />
                   ) : missing && preferences ? (
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       <p className="ui-text-helper-text">Add {missing}</p>
@@ -500,7 +470,7 @@ export function PortfolioAgentReview({
                     <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>
                   )}
                 </div>
-                {reconciledReview.score !== null && scorePillars ? (
+                {review.score !== null && scorePillars ? (
                   <div
                     data-testid="portfolio-score-pillars"
                     className="grid grid-cols-3 gap-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-[11px]"
