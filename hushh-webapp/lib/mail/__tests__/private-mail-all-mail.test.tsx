@@ -110,15 +110,6 @@ it("shows any mix of mailboxes together, remembers it, and drops one that is gon
   await screen.findByText("shown:B,D");
 });
 
-it("saves every mailbox as all, so one connected later is shown too", async () => {
-  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
-  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
-  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
-  await screen.findByText("shown:A,B,C");
-  fireEvent.click(screen.getByText("choose every one"));
-  await waitFor(() => expect(Object.values({ ...localStorage })).toContain("all"));
-});
-
 it("checks only the mailboxes on screen when the owner asks for the waiting mail", async () => {
   mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
   mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
@@ -135,4 +126,13 @@ it("checks only the mailboxes on screen when the owner asks for the waiting mail
   mocks.brief.mockClear();
   fireEvent.click(screen.getByText("check now"));
   await waitFor(() => expect(asked()).toEqual(["A:true"]));
+});
+
+it("saves every mailbox as all, so one connected later is shown too", async () => {
+  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:A,B,C");
+  fireEvent.click(screen.getByText("choose every one"));
+  await waitFor(() => expect(Object.values({ ...localStorage })).toContain("all"));
 });
