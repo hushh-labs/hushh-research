@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 
+import { MailReceiptRecurring } from "@/components/gmail/mail-receipt-recurring";
 import { useReceiptNotes, useReceiptRecurring } from "@/components/gmail/use-receipt-recurring";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { EMPTY_NOTES, withNote, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
@@ -11,6 +12,7 @@ import { MailInboxService } from "@/lib/services/mail-inbox-service";
 const work: FollowupMailbox = { account: "work", connection: "work", address: "work@example.com" };
 const home: FollowupMailbox = { account: "home", connection: "home", address: "home@example.com" };
 const boxes = [work, home];
+afterEach(cleanup);
 const paidIn = (box: FollowupMailbox) => ({ key: "pattern:streambox|USD", payments: [{ box }] }) as unknown as RecurringPayment;
 
 async function notes() {
@@ -65,4 +67,15 @@ it("keeps a Google Play plan off the list, and its own date, once Google bills i
   expect(listed().found[0]).toMatchObject({ nextOn: on, ownDate: true });
   rerender({ hidden: ["pattern:google play|USD"], bills: none });
   expect([listed().found.length, listed().removed.length]).toEqual([0, 1]);
+});
+
+it("asks the owner to say they paid only for payments, never for a refund", async () => {
+  const { result } = await notes();
+  const unclear = (refund: boolean) => ({ refund, not_counted: "amount" });
+  const none = (rows: object[]) => <MailReceiptRecurring notes={result.current} box={work} currency="USD" onRetry={() => {}} onClose={() => {}}
+    state={{ status: "ready", found: [], removed: [], reading: false, rows } as never} />;
+  const { rerender } = render(none([unclear(true)]));
+  expect(screen.getByRole("status").textContent).toBe("No repeating payments found in the past year of receipts.");
+  rerender(none([unclear(true), unclear(false)]));
+  expect(screen.getByRole("status")).toHaveTextContent("1 receipt isn’t counted as paid, so it wasn’t checked.");
 });

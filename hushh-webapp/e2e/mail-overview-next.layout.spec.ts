@@ -55,10 +55,10 @@ async function openCardMenu(page: Page, card: Locator = page.getByTestId("attent
   await card.getByTestId("attention-more").click();
 }
 
-/** "Why this?" is behind the dots of the row. */
+/** "Why am I seeing this?" is behind the dots of the row. */
 async function openWhy(page: Page, card: Locator) {
   await openCardMenu(page, card);
-  await page.getByRole("dialog").getByRole("button", { name: "Why this?" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Why am I seeing this?" }).click();
 }
 
 /** The row itself, clear of the title and the buttons on it. */
@@ -690,7 +690,7 @@ for (const width of [360, 390, 768, 1280]) {
       await page.screenshot({ path: testInfo.outputPath(`needs-you-${width}-${theme}.png`) });
       await openWhy(page, cards.first());
       const why = page.getByTestId("brief-why");
-      await expect(why.getByRole("term")).toHaveText(["Owed", "Due", "Important", "Mailbox"]);
+      await expect(why.getByRole("term")).toHaveText(["What to do", "Due", "Important", "Mailbox"]);
       await expect(why.getByText(/^Prof\. Sen · .* · 7:57 AM$/)).toBeVisible();
       const edges = await why.getByRole("definition").evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().left)));
       expect(new Set(edges).size, "every answer starts on one edge").toBe(1);
