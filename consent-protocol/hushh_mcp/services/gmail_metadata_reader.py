@@ -2679,6 +2679,12 @@ class GmailMetadataReader:
             for item in items:
                 if item.pop("attachments", None):
                     content_shortened = result["truncated"] = True
+        # So are its links. Tracking links can be longer than the email's own text. The last go first.
+        for item in reversed(items):
+            if len(json.dumps(result).encode("utf-8")) <= result_json_budget:
+                break
+            if item.pop("extracted_links", None):
+                content_shortened = result["truncated"] = True
         while len(json.dumps(result).encode("utf-8")) > result_json_budget and items:
             if operation == "read_thread" and len(items) > 1:
                 items.pop(0)

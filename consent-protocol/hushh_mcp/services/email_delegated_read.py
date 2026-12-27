@@ -122,7 +122,11 @@ _DEADLINE_NOTHING_READ = (
 
 
 class MailReadPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Asked for by name: with the owner's own key the model leaves out what is optional, and
+    # "my 3 newest" then read one email.
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra={"required": ["operation", "limit"]}
+    )
     operation: Literal[
         "mail_brief",
         "list_followups",
@@ -156,7 +160,15 @@ class MailReadPlan(BaseModel):
         ),
     )
     # Omitted means the operation's default: ten listed, one message read, 40 analyzed.
-    limit: int | None = Field(default=None, ge=1, le=50)
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=50,
+        description=(
+            "How many emails they asked for: 3 for 'my 3 newest', for read_message too. "
+            "Null only when they named no number."
+        ),
+    )
     mailbox: Literal["inbox", "sent", "anywhere"] = "inbox"
     clarification: str = Field(default="", max_length=500)
     categories: list[AnalysisCategory] = Field(default_factory=list, max_length=5)
