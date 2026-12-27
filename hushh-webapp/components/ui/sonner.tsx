@@ -31,6 +31,9 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
   const holdWebNotices = customNativePresentationEnabled() && (nativeWorkspaceActive || nativeShellAvailable)
 
   return (
+    // An open dialog turns clicks off outside itself and closes on one. A notice stays usable over it, and its
+    // press never reaches the dialog, so Undo works there.
+    <div className="contents" onPointerDown={(event) => event.stopPropagation()}>
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
@@ -50,8 +53,9 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       }}
       toastOptions={{
         classNames: {
+          // Also over an open dialog, see above.
           toast:
-            "w-full text-left sm:max-w-[22rem]",
+            "pointer-events-auto w-full text-left sm:max-w-[22rem]",
           // Clamped, and this is the only place a toast's height is
           // actually bounded. `toast.error("...")` sets the TITLE, which is
           // nearly every toast in this app, and the title used to have no
@@ -83,6 +87,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       }
       {...props}
     />
+    </div>
   )
 }
 
