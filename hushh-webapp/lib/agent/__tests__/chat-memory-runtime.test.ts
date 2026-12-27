@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), replace: vi.fn(), read: vi.fn(), write: vi.fn(), version: vi.fn(), rewrite: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), replace: vi.fn(), read: vi.fn(), write: vi.fn(), version: vi.fn(), rewrite: vi.fn(), check: vi.fn() }));
 vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, replaceChatMarkdownMemory: mocks.replace,
   subscribeMarkdownMemory: () => () => undefined, peekMarkdownMemory: () => null }));
 vi.mock("@/lib/services/secure-durable-resource-service", () => ({
@@ -10,6 +10,8 @@ vi.mock("@/lib/services/secure-durable-resource-service", () => ({
 vi.mock("@/lib/agent/agent-pkm-auto-save-policy", () => ({ AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT: "2026-09-04T00:00:00.000Z" }));
 vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => "v1", resolveMemoryFormatForSaving: async () => "v1" }));
 vi.mock("@/lib/agent/chat-memory-rewrite", () => ({ rewriteChatMemory: mocks.rewrite }));
+vi.mock("@/lib/agent/memory-autowriter-telemetry", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/agent/memory-autowriter-telemetry")>(), recordMemoryCheck: mocks.check }));
 import { awaitOwnerChatMemorySettled, ownerChatMemory } from "../chat-memory-owner";
 import {
   createChatMemoryRuntime,
@@ -478,6 +480,25 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(addsInvalidMemoryDate("- Feb 30", "- Feb 30\n- Coffee")).toBe(false);
   });
 
+  it("never mistakes a phone number, a reference or a count for a date", () => {
+    for (const line of ["Phone: +44-20-7946-0958", "Phone: 44-20-7946 0958", "Phone: +33-1-42-68-5300",
+      "Phone: 020-7946-09-58", "Phone: +1-415-555-0100", "Order 35-40-2026",
+      "In March 50 people joined the team", "Runs may 45 minutes later"]) {
+      expect(addsInvalidMemoryDate("", "- " + line), line).toBe(false);
+    }
+    for (const line of ["Trip on 2026-02-30", "Trip on 31-04-2027.", "Trip (30/02/2027)", "Trip on 30 February 2027", "Birthday: March 50"]) {
+      expect(addsInvalidMemoryDate("", "- " + line), line).toBe(true);
+    }
+  });
+
+  it("records a refused owner edit", async () => {
+    memory.markdown = emptyMemoryV2();
+    const { runtime } = paged(vi.fn(async () => ({ markdown: doc("- Birthday: February 30") })));
+    await expect(runtime.applyOwnerInstruction({ mode: "edit", text: "My birthday is February 30" }))
+      .resolves.toMatchObject({ ok: false });
+    expect(mocks.check.mock.calls).toEqual([["edit", 1, "rejected"]]);
+  });
+
   it("rejects an impossible date before review, without surfacing a save", async () => {
     memory.markdown = emptyMemoryV2();
     const onV2Saved = vi.fn(), onV2Dropped = vi.fn(), onV2Held = vi.fn();
@@ -486,6 +507,7 @@ describe("paged memory (Confidential Sandbox)", () => {
     await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a", "My birthday is February 30")] });
     await runtime.trigger("remember");
     expect(onV2Dropped).toHaveBeenCalledWith("invalid_date");
+    expect(mocks.check.mock.calls).toEqual([["chat", 1, "rejected"]]);
     expect(onV2Held).not.toHaveBeenCalled();
     expect(onV2Saved).not.toHaveBeenCalled();
     expect(memory.markdown).toBe(emptyMemoryV2());
@@ -590,6 +612,8 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.chatMemoryCheckpoint.conversations).toEqual({});
     await runtime.trigger("remember");
     expect(onV2Dropped).toHaveBeenCalledOnce();
+    // Three runs with two rewrites each, and every refused rewrite counts.
+    expect(mocks.check.mock.calls).toEqual(Array(6).fill(["chat", 1, "rejected"]));
     expect(memory.chatMemoryCheckpoint.conversations).toEqual({ chat: ["a"] });
     expect(memory.markdown).toBe(emptyMemoryV2());
   });
@@ -677,8 +701,10 @@ describe("paged memory (Confidential Sandbox)", () => {
       const { runtime, rewrite, held, say } = asking();
       await say("a");
       await runtime.trigger("idle");
+      expect(mocks.check.mock.calls).toEqual([["chat", 1, "held"]]);
       held[0]!.answer(false);
       held[0]!.answer(true);
+      expect(mocks.check.mock.calls).toEqual([["chat", 1, "held"], ["chat", 1, "declined"]]);
       await runtime.waitForCommit();
       await say("a");
       expect(await runtime.trigger("remember")).toBe(false);

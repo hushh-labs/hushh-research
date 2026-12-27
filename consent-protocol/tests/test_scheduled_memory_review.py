@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -198,3 +199,51 @@ async def test_missing_or_changed_grounding_rejects_old_result(case, value):
     await review.review_scheduled_result(**case)
     assert case["model"].calls == 0
     assert not await pending(case)
+
+
+def outcomes(caplog):
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("one.scheduled_memory_review ")
+    ]
+
+
+@pytest.mark.parametrize(
+    "setup,outcome",
+    [
+        ({}, "applied"),
+        ({"response": '{"index":null,"confidence":0}'}, "nothing_to_save"),
+        ({"response": "no"}, "failed"),
+        ({"finish": types.FinishReason.MAX_TOKENS}, "failed"),
+        ({"response": None}, "timeout"),
+    ],
+)
+async def test_each_review_records_one_content_free_outcome(
+    case, caplog, monkeypatch, setup, outcome
+):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(review, "_REVIEW_SECONDS", 0.15 if outcome == "timeout" else 5)
+    case["model"].model = "gemini-helium"
+    for name, value in setup.items():
+        setattr(case["model"], name, value)
+    await review.review_scheduled_result(**case)
+    [line] = outcomes(caplog)
+    assert f"outcome={outcome} ops_count={int(outcome == 'applied')}" in line
+    assert "model=gemini-helium" in line
+    assert "train" not in line and "travel" not in line
+
+
+async def test_policy_no_evidence_and_lost_authority_are_distinct_outcomes(case, caplog):
+    caplog.set_level(logging.INFO)
+    case["summary"], summary = "Nothing matched.", case["summary"]
+    await review.review_scheduled_result(**case)
+    case["summary"] = summary
+    case["check"].side_effect = PermissionError()
+    with pytest.raises(PermissionError):
+        await review.review_scheduled_result(**case)
+    case["check"].side_effect = None
+    await record_pod_config(case["log"], hushh_id="pod", changes={"memory_review_on_close": False})
+    await review.review_scheduled_result(**case)
+    found = [line.split("outcome=")[1].split()[0] for line in outcomes(caplog)]
+    assert found == ["nothing_to_review", "refused_authority", "disabled"]

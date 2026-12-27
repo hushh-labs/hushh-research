@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateAndSanitizeEvent } from "@/lib/observability/schema";
-import { measureMemoryOperation } from "../memory-autowriter-telemetry";
+import { measureMemoryOperation, recordMemoryCheck } from "../memory-autowriter-telemetry";
 
 const track = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/observability/client", async importOriginal => ({
@@ -19,6 +19,18 @@ describe("autowriter measurements", () => {
       operation: "compile", source_kind: "import", outcome: "prepared",
       ops_bucket: "2_5", duration_ms_bucket: "100ms_300ms",
     }]]);
+  });
+
+  it("records why a prepared change stopped, and a broken adapter cannot stop the chat", () => {
+    for (const outcome of ["rejected", "held", "declined"] as const) recordMemoryCheck("chat", 2, outcome);
+    expect(track.mock.calls.map(([name, row]) => [name, row.operation, row.outcome, row.ops_bucket])).toEqual(
+      ["rejected", "held", "declined"].map(outcome => ["one_memory_autowriter", "check", outcome, "2_5"]));
+    for (const [, row] of track.mock.calls) {
+      expect(validateAndSanitizeEvent("one_memory_autowriter", {
+        env: "uat", platform: "web", event_category: "system", app_version: "1.0.0", ...row }).fatal).toBe(false);
+    }
+    track.mockImplementation(() => { throw new Error("sink"); });
+    expect(() => recordMemoryCheck("chat", 1, "held")).not.toThrow();
   });
 
   it("rejects every non-enum value and strips unexpected fields in the production schema", () => {
