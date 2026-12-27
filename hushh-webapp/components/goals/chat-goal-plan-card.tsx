@@ -445,9 +445,9 @@ export function ChatGoalPlanCard({
           onReview={openReview} onDismiss={() => settle({ kind: "goal", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
-        <DialogContent data-one-type-scale="16-14-12" className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
+        <DialogContent data-one-type-scale="16-14-12" className="flex max-h-[85dvh] flex-col overflow-hidden p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
           onEscapeKeyDown={event => { event.preventDefault(); back(); }}>
-          <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
+          <DialogHeader className="shrink-0 px-4 pt-4 sm:px-5 sm:pt-5">
             <DialogTitle>{draft ? "Review goal plan" : "Choose an approach"}</DialogTitle>
             <DialogDescription>{draft
               ? "Edit the plan before saving. These tasks are for you to complete."
