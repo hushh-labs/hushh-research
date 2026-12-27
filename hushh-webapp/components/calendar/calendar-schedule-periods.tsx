@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import {
-  dayBounds, eventInterval, isBusyMeeting, monthGrid, rangeLabel, shiftDate, summarizeDay, weekDays, weekStart, occurrenceKey,
+  dayBounds, eventInterval, isBusyMeeting, monthGrid, rangeLabel, shiftDate, weekDays, weekStart, occurrenceKey,
   type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import styles from "./calendar-schedule-view.module.css";
@@ -29,15 +29,15 @@ function dateLabel(date: string, options: Intl.DateTimeFormatOptions) {
 }
 
 /** `events` is null for a day the page has not read: it is drawn, but never described as free or busy. */
-function DateButton({ date, selected, today, zone, events, onPick, month }: {
-  date: string; selected: string; today: string; zone: string; events: CalendarEventSummary[] | null; onPick: (date: string) => void; month?: string;
+function DateButton({ date, selected, today, events, onPick, month }: {
+  date: string; selected: string; today: string; events: CalendarEventSummary[] | null; onPick: (date: string) => void; month?: string;
 }) {
-  const summary = events ? summarizeDay(events, dayBounds(date, zone)) : null;
   const label = [dateLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), date === today ? "today" : "",
-    summary ? `${summary.count} meeting${summary.count === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+    events ? `${events.length} event${events.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
   const outside = month ? !date.startsWith(month) : false;
-  return <button type="button" className={[styles.date, events?.length ? styles.booked : "", outside ? styles.outside : ""].filter(Boolean).join(" ")}
-    aria-label={label} aria-pressed={date === selected} aria-current={date === today ? "date" : undefined} data-date={date} onClick={() => onPick(date)}>
+  const past = date < today;
+  return <button type="button" className={[styles.date, events?.length ? styles.booked : "", outside ? styles.outside : "", past ? styles.past : ""].filter(Boolean).join(" ")}
+    aria-label={label} aria-pressed={date === selected} aria-current={date === today ? "date" : undefined} data-date={date} data-past={past ? "true" : undefined} onClick={() => onPick(date)}>
     {month ? null : <span className={styles.weekday}>{dateLabel(date, { weekday: "short" })}</span>}
     <span className={styles.number}>{Number(date.slice(-2))}</span>
   </button>;
@@ -102,7 +102,7 @@ export function WeekStrip({ date, today, zone, events, onPick, open = false, rea
   return <div className={open ? styles.openStrip : styles.calendar}>
     {/* A horizontal scroller inside a tabbed page: it keeps its own sideways drags from turning the Calendar tab. */}
     <div ref={scroller} onScroll={scrolled} className={`${styles.week} ${styles.stripScroll}`} role="group" aria-label="Choose a day" data-calendar-day-strip data-no-route-swipe data-swipe-views-horizontal-scroll>
-      {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={dayEvents.get(day) ?? null} onPick={onPick} />)}
+      {days.map(day => <DateButton key={day} date={day} selected={date} today={today} events={dayEvents.get(day) ?? null} onPick={onPick} />)}
     </div>
   </div>;
 }
@@ -111,7 +111,7 @@ export function MonthGrid({ date, today, zone, events, onPick }: { date: string;
   const days = monthGrid(date), month = date.slice(0, 7);
   return <div className={styles.calendar}><div className={styles.month} role="group" aria-label="Choose a date">
     {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(name => <span key={name} className={styles.monthDay} aria-hidden="true">{name}</span>)}
-    {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={eventsOn(events, day, zone)} onPick={onPick} month={month} />)}
+    {days.map(day => <DateButton key={day} date={day} selected={date} today={today} events={eventsOn(events, day, zone)} onPick={onPick} month={month} />)}
   </div></div>;
 }
 
@@ -150,7 +150,7 @@ export function WeekBoard({ date, today, zone, events, onPick, onOpenEvent, onOp
   const offset = (instant: number, end = false) => ((end ? wallHours(instant, zone) || 24 : wallHours(instant, zone)) - startHour) / hours * 100;
   const hourLabel = (hour: number) => `${hour % 12 || 12} ${hour % 24 < 12 ? "am" : "pm"}`;
   return <div className={`${styles.calendar} ${styles.weekBoard}`}><div className={styles.board} role="group" aria-label="Schedule this week">
-    <div className={styles.boardHead}><span />{days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={eventsOn(events, day, zone)} onPick={onPick} />)}</div>
+    <div className={styles.boardHead}><span />{days.map(day => <DateButton key={day} date={day} selected={date} today={today} events={eventsOn(events, day, zone)} onPick={onPick} />)}</div>
     <div className={styles.plot} style={{ height }}>
       <div className={styles.axis} aria-hidden="true">{Array.from({ length: hours + 1 }, (_, index) => <span key={index} className={styles.hour} style={{ top: `${index / hours * 100}%` }}>{hourLabel(startHour + index)}</span>)}</div>
       <div className={styles.cols}>

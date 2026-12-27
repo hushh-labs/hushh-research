@@ -33,12 +33,30 @@ const hosted = (event: CalendarEventSummary) => ownsMeeting(event, event.account
 
 export type KeepMeeting = (kept: CalendarEventSummary, others: CalendarEventSummary[]) => Promise<void>;
 
+function hostContext(event: CalendarEventSummary): string {
+  const guests = (event.attendees ?? []).filter(person => !person.self && person.email?.toLowerCase() !== event.account_email?.toLowerCase());
+  const guestLabel = guests.length ? `${guests.length} ${guests.length === 1 ? "guest" : "guests"}` : "";
+  if (hosted(event)) return guestLabel ? `Hosted by you · ${guestLabel}` : "Hosted by you";
+  const org = event.organizer?.displayName?.trim() || event.organizer?.email?.split("@")[0]?.replace(/[._-]+/g, " ");
+  if (org && guestLabel) return `Host: ${org} · ${guestLabel}`;
+  if (org) return `Host: ${org}`;
+  return guestLabel;
+}
+
+function overlapDateLabel(event: CalendarEventSummary | undefined, zone: string): string {
+  const interval = event ? eventInterval(event) : null;
+  if (!interval) return "";
+  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short" }).format(new Date(interval.start));
+}
+
 /**
  * One card for one clash: tap Keep and what overlaps it is declined, or cancelled when it is yours.
  * Either one reaches other people, so Keep always asks first and names every meeting it will change.
  */
-export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep, onOpen }: {
+export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep, onKeepBoth, onOpen }: {
   events: CalendarEventSummary[]; zone: string; disabled: boolean; onKeep: KeepMeeting;
+  /** Dismiss this overlap without changing any meeting. */
+  onKeepBoth?: (events: CalendarEventSummary[]) => void;
   /** Keep is offered only when every meeting it overlaps can actually be declined or cancelled. */
   canRemove?: (event: CalendarEventSummary) => boolean;
   onOpen?: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
@@ -61,16 +79,25 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
     askedFrom.current = button;
     setAsking(occurrenceKey(kept));
   };
+  const dateLabel = overlapDateLabel(events[0], zone);
+  const heading = `${events.length} meetings overlap${dateLabel ? ` · ${dateLabel}` : ""}`;
   return <div className={styles.clash} data-calendar-clash data-leaving={busy ? "true" : undefined}>
-    <h3><AlertTriangle aria-hidden />These overlap. Keep one.</h3>
+    <div className={styles.clashHead}>
+      <h3><AlertTriangle aria-hidden />{heading}</h3>
+      {onKeepBoth ? <button type="button" className={styles.keepBoth} disabled={disabled || Boolean(busy)} onClick={() => onKeepBoth(events)}>
+        {events.length > 2 ? "Keep all" : "Keep both"}
+      </button> : null}
+    </div>
     <ul>{events.map(event => {
       const interval = eventInterval(event)!;
       const title = nameOf(event);
-      const copy = <><strong>{title}</strong><small>{rangeLabel(interval.start, interval.end, zone)}{hosted(event) ? " · Yours" : ""}</small></>;
+      const context = hostContext(event);
+      const meta = [rangeLabel(interval.start, interval.end, zone), context].filter(Boolean).join(" · ");
+      const copy = <><strong>{title}</strong><small>{meta}</small></>;
       return <li key={occurrenceKey(event)}>
         {onOpen ? <button type="button" className={styles.copy} aria-haspopup="dialog" aria-label={`Open ${title}, ${rangeLabel(interval.start, interval.end, zone)}`} onClick={click => onOpen(event, click.currentTarget)}>{copy}</button> : <span className={styles.copy}>{copy}</span>}
         {!canRemove || clashingWith(event, events).every(canRemove) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep ${title}`} onClick={click => tapKeep(event, click.currentTarget)}>
-          {busy === occurrenceKey(event) ? "Keeping…" : "Keep"}
+          {busy === occurrenceKey(event) ? "Keeping…" : `Keep ${title}`}
         </button> : null}
       </li>;
     })}</ul>
