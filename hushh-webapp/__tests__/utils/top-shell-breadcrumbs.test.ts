@@ -750,11 +750,11 @@ describe("top shell breadcrumbs", () => {
     // this is the fix for the "two back buttons" UX. The in-content back arrows
     // were removed so this is the ONLY back affordance on those screens.
     const cases: Array<[string, string]> = [
-      ["check-in", "Check-In"],
+      ["check-in", "Check in"],
       // Must equal the flow's own TaskFlowHeader title. A crumb that reads
       // differently from the screen it names is how a trail stops describing
       // where you are.
-      ["places-visited", "Places you've been"],
+      ["places-visited", "Place ratings"],
       ["private-check-in", "Private Check-In"],
       // The implementation action id stays sos; the visible product name is SMS.
       ["sos", "SMS"],
@@ -763,7 +763,7 @@ describe("top shell breadcrumbs", () => {
       // opened it), so its label and back href are asserted separately below.
       ["share", "Share location"],
       ["ask", "Ask for location"],
-      ["invite", "Invite to Circle"],
+      ["invite", "Connection invite"],
       ["temp-link", "Public link"],
       ["settings", "Settings"],
       // Legacy bookmarks are labelled correctly while the hub canonicalizes
@@ -836,7 +836,7 @@ describe("top shell breadcrumbs", () => {
       items: [
         { label: "Profile", href: "/one/profile" },
         { label: "Location", href: "/one/location?view=now" },
-        { label: "Check-In" },
+        { label: "Check in" },
       ],
     });
 

@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   describeShareElapsed,
   describeShareRemaining,
+  formatExpiresAtLabel,
+  formatLocationPrecisionLabel,
   formatShareDuration,
+  formatShareEndsAt,
   parseTimestamp,
   shareProgressRatio,
 } from "@/lib/one-location/share-countdown";
@@ -98,5 +101,36 @@ describe("parseTimestamp", () => {
     expect(parseTimestamp(null)).toBeNull();
     expect(parseTimestamp("")).toBeNull();
     expect(parseTimestamp("not a date")).toBeNull();
+  });
+});
+
+describe("formatShareEndsAt and formatExpiresAtLabel", () => {
+  it("always uses 12-hour AM/PM time with timezone and adds the date when crossing midnight", () => {
+    const morning = new Date(2026, 7, 16, 10, 0, 0).getTime();
+    const sameDay = new Date(2026, 7, 16, 14, 30, 0).getTime();
+    const nextDay = new Date(2026, 7, 17, 14, 30, 0).getTime();
+
+    const sameDayFormatted = formatShareEndsAt(sameDay, morning);
+    expect(sameDayFormatted).toMatch(/2:30\s?PM/i);
+    expect(sameDayFormatted).not.toMatch(/Aug\s+16/);
+
+    const nextDayFormatted = formatShareEndsAt(nextDay, morning);
+    expect(nextDayFormatted).toMatch(/Aug\s+17/);
+    expect(nextDayFormatted).toMatch(/2:30\s?PM/i);
+
+    expect(formatExpiresAtLabel(new Date(nextDay).toISOString(), morning)).toBe(
+      `Expires ${nextDayFormatted}`,
+    );
+    expect(formatExpiresAtLabel(null, morning)).toBe("Active");
+  });
+});
+
+describe("formatLocationPrecisionLabel", () => {
+  it("labels precise and approximate modes consistently", () => {
+    expect(formatLocationPrecisionLabel("approximate")).toBe(
+      "Nearby area (~1 km)",
+    );
+    expect(formatLocationPrecisionLabel("precise")).toBe("Exact spot");
+    expect(formatLocationPrecisionLabel(undefined)).toBe("Exact spot");
   });
 });

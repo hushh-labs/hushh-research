@@ -84,12 +84,65 @@ export function shareProgressRatio(
   return Math.min(1, Math.max(0, spent));
 }
 
-/** `Ends 9:04 PM` — the absolute time, for people who prefer a wall clock. */
-export function formatShareEndsAt(endsAtMs: number): string {
-  return new Intl.DateTimeFormat(undefined, {
+function isSameLocalCalendarDay(left: Date, right: Date): boolean {
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate()
+  );
+}
+
+/**
+ * Absolute wall-clock end time with explicit AM/PM, local timezone, and short
+ * calendar date whenever the window crosses midnight (`9:04 PM IST` or
+ * `Dec 28, 9:04 PM IST`).
+ */
+export function formatShareEndsAt(
+  endsAtMs: number,
+  nowMs: number = Date.now(),
+): string {
+  const endDate = new Date(endsAtMs);
+  const nowDate = new Date(nowMs);
+  const timeText = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(endsAtMs));
+    hour12: true,
+    timeZoneName: "short",
+  }).format(endDate);
+  if (!isSameLocalCalendarDay(endDate, nowDate)) {
+    const dateText = new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+    }).format(endDate);
+    return `${dateText}, ${timeText}`;
+  }
+  return timeText;
+}
+
+/**
+ * Canonical "Expires ..." read-back for invite links and public links, using
+ * the same AM/PM, cross-day date, and local timezone grammar as live shares.
+ */
+export function formatExpiresAtLabel(
+  value: string | null | undefined,
+  nowMs: number = Date.now(),
+): string {
+  const parsed = parseTimestamp(value);
+  if (parsed === null) return "Active";
+  return `Expires ${formatShareEndsAt(parsed, nowMs)}`;
+}
+
+/**
+ * Canonical precision copy shared by Settings, Share review, Now, and Active
+ * shares so every screen uses one vocabulary (`Exact spot` vs
+ * `Nearby area (~1 km)`).
+ */
+export function formatLocationPrecisionLabel(
+  precision: string | null | undefined,
+): string {
+  if (precision === "approximate") return "Nearby area (~1 km)";
+  if (precision === "city") return "City area";
+  return "Exact spot";
 }
 
 const OFFSET_LESS_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;

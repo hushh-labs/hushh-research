@@ -242,7 +242,7 @@ import {
   resolveShareDurationHours,
   shareReplacementsLosingTime,
 } from "@/lib/one-location/share-replacement";
-import { parseTimestamp } from "@/lib/one-location/share-countdown";
+import { formatExpiresAtLabel, parseTimestamp } from "@/lib/one-location/share-countdown";
 import { summarizeShareAudience, summarizeShareEndTimes } from "@/lib/one-location/grant-lanes";
 import { driveEtaText } from "@/app/one/location/drive-eta";
 import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
@@ -3646,9 +3646,11 @@ export function OneLocationAgentPageContent({
   const activeReceivedGrants = useMemo(
     () =>
       (state?.receivedGrants ?? []).filter(
-        (grant) => grant.status === "active",
+        (grant) =>
+          grant.status === "active" &&
+          (!auth.userId || grant.ownerUserId !== auth.userId),
       ),
-    [state?.receivedGrants],
+    [auth.userId, state?.receivedGrants],
   );
   const visibleReceivedGrants = useMemo(() => {
     void openedGrantTick;
@@ -3661,8 +3663,13 @@ export function OneLocationAgentPageContent({
   const activeOwnerGrants = useMemo(() => {
     // Pending stops come from the local queue, separately from the server grant state.
     void stopQueueRevision;
-    return (state?.ownerGrants ?? []).filter((grant) =>
-      grant.status === "active" && grant.shareKind !== "pin" && !hasQueuedLocationStop(auth.userId, grant.id));
+    return (state?.ownerGrants ?? []).filter(
+      (grant) =>
+        grant.status === "active" &&
+        grant.shareKind !== "pin" &&
+        (!auth.userId || grant.recipientUserId !== auth.userId) &&
+        !hasQueuedLocationStop(auth.userId, grant.id),
+    );
   }, [auth.userId, state?.ownerGrants, stopQueueRevision]);
   const continuousOwnerGrants = useMemo(
     () => activeOwnerGrants.filter((grant) => !isFixedLocationGrant(grant)),
@@ -3670,10 +3677,14 @@ export function OneLocationAgentPageContent({
   );
   const activeOwnerPins = useMemo(() => {
     void stopQueueRevision;
-    return (state?.ownerGrants ?? []).filter((grant) =>
-      grant.status === "active" && grant.shareKind === "pin" &&
-      Boolean(grant.expiresAt && Date.parse(grant.expiresAt) > nowMs) &&
-      !hasQueuedLocationStop(auth.userId, grant.id));
+    return (state?.ownerGrants ?? []).filter(
+      (grant) =>
+        grant.status === "active" &&
+        grant.shareKind === "pin" &&
+        (!auth.userId || grant.recipientUserId !== auth.userId) &&
+        Boolean(grant.expiresAt && Date.parse(grant.expiresAt) > nowMs) &&
+        !hasQueuedLocationStop(auth.userId, grant.id),
+    );
   }, [auth.userId, nowMs, state?.ownerGrants, stopQueueRevision]);
   /**
    * Live Save My Soul shares the server holds for this owner, whichever
@@ -14116,8 +14127,8 @@ export function OneLocationAgentPageContent({
         LocationAccountSettingsResource.write(auth.userId, result.settings);
         toast.success(
           precision === "approximate"
-            ? "Location precision set to Approximate (~1 km)."
-            : "Location precision set to Precise.",
+            ? "Location precision set to Nearby area (~1 km)."
+            : "Location precision set to Exact spot.",
         );
       } catch (error) {
         toast.error(
@@ -15338,10 +15349,10 @@ export function OneLocationAgentPageContent({
     grantRecipientLabel: grantCounterpartyLabel,
     grantOwnerLabel: receivedGrantOwnerLabel,
     formatDateTime,
-    expiresLabel: (value) =>
-      value ? `Live until ${formatDateTime(value)}` : "Live now",
+    expiresLabel: (value) => formatExpiresAtLabel(value, nowMs),
     expiresCountdownLabel: (value) =>
       expiresCountdownLabel(value, nowMs) ?? "Active",
+    ownerDisplayName: auth.user?.displayName ?? null,
     nowMs,
     renderMapPreview: (
       point,

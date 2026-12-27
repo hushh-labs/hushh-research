@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LiveShareStatusCard,
   ShareCountdownText,
+  liveShareNamesSummary,
   liveShareTitle,
   type LiveShareStatus,
 } from "@/components/one-location/redesign/live-share-status-card";
@@ -487,5 +488,43 @@ describe("ShareCountdownText", () => {
   it("falls back without an expiry rather than rendering an empty row", () => {
     render(<ShareCountdownText expiresAt={null} />);
     expect(screen.getByText("Active")).toBeTruthy();
+  });
+});
+
+describe("LiveShareStatusCard Wave 1 polish", () => {
+  it("lists multi-person names and exposes Stop all without repeating location count", () => {
+    const onStopAll = vi.fn();
+    render(
+      <LiveShareStatusCard
+        status={status({
+          count: 3,
+          grantCount: 3,
+          names: ["Ankit Kumar", "Kushal Trivedi", "Neelesh Meena"],
+          locationCount: 3,
+          smsCount: 0,
+          stoppableGrantId: null,
+        })}
+        precisionLabel="Exact spot"
+        onManage={vi.fn()}
+        onStopAll={onStopAll}
+      />,
+    );
+
+    expect(
+      liveShareNamesSummary(
+        status({
+          count: 3,
+          names: ["Ankit Kumar", "Kushal Trivedi", "Neelesh Meena"],
+        }),
+      ),
+    ).toBe("Ankit Kumar, Kushal Trivedi +1");
+    expect(
+      screen.getByTestId("one-location-live-share-names").textContent,
+    ).toBe("Ankit Kumar, Kushal Trivedi +1");
+    expect(screen.queryByTestId("one-location-live-share-audience")).toBeNull();
+    expect(screen.getByText(/Exact spot/)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("one-location-live-share-stop-all"));
+    expect(onStopAll).toHaveBeenCalledTimes(1);
   });
 });

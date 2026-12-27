@@ -25,6 +25,7 @@ import {
   type OneLocationGrantLaneGroup,
 } from "@/lib/one-location/grant-lanes";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
+import { formatShareEndsAt, parseTimestamp } from "@/lib/one-location/share-countdown";
 import type { OneLocationGrant } from "@/lib/one-location/types";
 import { cn } from "@/lib/utils";
 import {
@@ -81,6 +82,8 @@ export function ShareLaneRow({
   avatar?: ReactNode;
 }) {
   const isSms = isSmsTriggeredGrant(grant);
+  const endsAtMs =
+    grant.durationMode === "until_stopped" ? null : parseTimestamp(grant.expiresAt);
   const removing = action === "remove";
   const comparison = layout === "comparison";
   const category = layout === "category";
@@ -135,7 +138,12 @@ export function ShareLaneRow({
           ) : formatEndsAt && grant.expiresAt ? (
             `Access until ${formatEndsAt(grant.expiresAt)}`
           ) : (
-            <ShareCountdownText expiresAt={grant.expiresAt} />
+            <>
+              <ShareCountdownText expiresAt={grant.expiresAt} />
+              {endsAtMs !== null ? (
+                <span>{` · Ends ${formatShareEndsAt(endsAtMs)}`}</span>
+              ) : null}
+            </>
           )}
         </p>
       </div>

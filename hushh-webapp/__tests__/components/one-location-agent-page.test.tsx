@@ -1055,7 +1055,14 @@ async function openShareConfirmStep() {
   expect(
     await screen.findByRole("heading", { name: "Ready to share?" }),
   ).toBeTruthy();
-  expect(screen.getByText("They'll be notified and see your live location until sharing ends. You can stop sharing at any time.")).toBeVisible();
+  expect(
+    screen.getByText((_, node) =>
+      node?.tagName === "P" &&
+      /They'll be notified and see your .* until sharing ends\. You can stop anytime\./.test(
+        node.textContent ?? "",
+      ),
+    ),
+  ).toBeVisible();
 }
 
 async function openAskFlow() {
@@ -2501,7 +2508,7 @@ describe("OneLocationAgentPage", () => {
       }),
     ).toBeTruthy();
     expect(within(actions).getByText("Ask for location")).toBeTruthy();
-    expect(within(actions).getByText("Check In")).toBeTruthy();
+    expect(within(actions).getByText("Check in")).toBeTruthy();
     const retiredActionLabel = ["Their", "Location"].join(" ");
     expect(actions.textContent).not.toContain(retiredActionLabel);
     expect(within(actions).queryByText("Confirm Arrival")).toBeNull();

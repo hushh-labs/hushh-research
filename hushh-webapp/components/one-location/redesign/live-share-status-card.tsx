@@ -116,6 +116,22 @@ export function liveShareTitle(status: LiveShareStatus): string {
   return `Sharing with ${count} people`;
 }
 
+/** Readable recipient summary for multi-person shares (`Ankit and Kushal`, `Ankit, Kushal +1`). */
+export function liveShareNamesSummary(status: LiveShareStatus): string | null {
+  const cleanNames = status.names
+    .map((name) => name.trim())
+    .filter(Boolean);
+  if (cleanNames.length < 2) return null;
+  if (cleanNames.length === 2 && status.count <= 2) {
+    return `${cleanNames[0]} and ${cleanNames[1]}`;
+  }
+  const visible = cleanNames.slice(0, 2);
+  const remaining = Math.max(status.count, cleanNames.length) - visible.length;
+  return remaining > 0
+    ? `${visible.join(", ")} +${remaining}`
+    : visible.join(", ");
+}
+
 function initialsForName(name: string): string {
   return (
     name
@@ -218,10 +234,13 @@ export function LiveShareStatusCard({
   status,
   paused = false,
   pausedUntil = null,
+  precisionLabel = null,
   onResume,
   onManage,
   onStop,
   stopBusy,
+  onStopAll,
+  stopAllBusy,
   onChangeDuration,
   onShareMore,
   onEnded,
@@ -231,6 +250,8 @@ export function LiveShareStatusCard({
   paused?: boolean;
   /** Optional ISO timestamp when a timed pause expires. */
   pausedUntil?: string | null;
+  /** Precision currently active for ordinary shares (`Exact spot` / `Nearby area (~1 km)`). */
+  precisionLabel?: string | null;
   /** Resumes live location updates when paused. */
   onResume?: () => void;
   /** Opens the Active shares screen. */
@@ -238,6 +259,9 @@ export function LiveShareStatusCard({
   /** Ends the single live share. Omitted when more than one is running. */
   onStop?: () => void;
   stopBusy?: boolean;
+  /** Ends all active shares when more than one is running. */
+  onStopAll?: () => void;
+  stopAllBusy?: boolean;
   /**
    * Opens the editor for a new end time. Same single-share gate as `onStop`:
    * with several running there is no one share to change.
@@ -258,7 +282,8 @@ export function LiveShareStatusCard({
   const singleGrant = status.grantCount === 1 && Boolean(status.stoppableGrantId);
   const canChangeDuration =
     singleGrant && !status.singleGrantIsSms && Boolean(onChangeDuration);
-  const shareMoreOnly = Boolean(onShareMore) && !canChangeDuration;
+  const canStopAll = !singleGrant && Boolean(onStopAll);
+  const shareMoreOnly = Boolean(onShareMore) && !canChangeDuration && !canStopAll;
 
   // Seconds only matter inside the last hour. Above that they are noise, and a
   // once-a-second re-render for a 24-hour share is waste.
@@ -301,23 +326,23 @@ export function LiveShareStatusCard({
     : describeShareRemaining(remainingMs ?? 0);
 
   const title = liveShareTitle(status);
+  const namesSummary = liveShareNamesSummary(status);
+  const hasSmsAudience = Boolean(status.audience && status.audience.smsCount > 0);
   /*
-   * `endsAt` is the LATEST end across every running share (see
-   * summarizeLiveShareEntries), which is the right number for one card: listing
-   * ten end times on the hub would be a crowd, and the last one is the moment
-   * after which nobody can see you.
-   *
-   * But "Ends 10:38 AM" over "Sharing with 2 people" reads as ONE window when
-   * the first of those two shares may stop in 29 minutes. One word fixes it,
-   * and only when there is more than one share to be last of.
+   * Only render the channel breakdown when an SMS alert is active alongside or
+   * instead of ordinary shares. Showing "3 Location shares" directly under
+   * "Sharing with 3 people" repeated the same count three times while hiding
+   * when sharing ends.
    */
-  const foldedSummary = status.audience ? null : liveShareTimeSummary(status);
-  const footer = !singleGrant && status.audience
+  const foldedSummary = hasSmsAudience ? null : liveShareTimeSummary(status);
+  const footer = !singleGrant && hasSmsAudience
     ? null
     : foldedSummary ?? (openEnded
         ? "Until you stop"
-        : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs)}` : null);
+        : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs, nowMs)}` : null);
   const showClock = singleGrant;
+  const visiblePrecision =
+    status.singleGrantIsSms ? "Exact spot" : precisionLabel;
 
   const runChildAction =
     (action?: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -461,13 +486,22 @@ export function LiveShareStatusCard({
           >
             {title}
           </p>
+          {namesSummary ? (
+            <p
+              data-testid="one-location-live-share-names"
+              data-location-type-role="row-description"
+              className="mt-0.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)] [overflow-wrap:anywhere]"
+            >
+              {namesSummary}
+            </p>
+          ) : null}
           {isUpdatesPaused ? (
             <p className="mt-1 text-[13px] leading-[18px] text-amber-700 dark:text-amber-300">
               Location updates are paused on this device. Resume to send fresh updates or stop this share.
             </p>
           ) : null}
 
-          {showClock || footer ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
+          {showClock || footer || visiblePrecision ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
             {showClock ? (
               <>
                 <span
@@ -509,12 +543,30 @@ export function LiveShareStatusCard({
                 </span>
               </>
             ) : null}
+            {visiblePrecision ? (
+              <>
+                {showClock || footer ? (
+                  <span
+                    aria-hidden="true"
+                    className="text-[color:var(--app-tertiary-label)]"
+                  >
+                    ·
+                  </span>
+                ) : null}
+                <span
+                  data-testid="one-location-live-share-precision"
+                  className="shrink-0 text-[color:var(--app-secondary-label)]"
+                >
+                  {visiblePrecision}
+                </span>
+              </>
+            ) : null}
             {showClock ? <span className="sr-only">{spoken}</span> : null}
           </p> : null}
         </div>
       </div>
 
-      {status.audience ? (
+      {hasSmsAudience && status.audience ? (
         <div className="mt-2" data-testid="one-location-live-share-audience">
           <div className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, "flex flex-wrap items-center gap-x-4 gap-y-1")} aria-label="Sharing methods">
             {status.audience.locationCount > 0 ? (
@@ -548,7 +600,7 @@ export function LiveShareStatusCard({
         </div>
       ) : null}
 
-      {onShareMore || canChangeDuration ? (
+      {onShareMore || canChangeDuration || canStopAll ? (
         // Content-width actions wrap at narrow widths without shrinking targets.
         <div className={cn(LIVE_SHARE_FOOTER_ROW_CLASSNAME, shareMoreOnly && "items-start justify-start")}>
           {onShareMore ? (
@@ -585,6 +637,28 @@ export function LiveShareStatusCard({
               data-testid="one-location-live-share-change-time"
             >
               {openEnded ? "Set an end time" : "Change end time"}
+            </Button>
+          ) : null}
+          {canStopAll && onStopAll ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="standard"
+              disabled={stopAllBusy}
+              onClick={runChildAction(onStopAll)}
+              className={cn(
+                LIVE_SHARE_ACTION_CLASSNAME,
+                "w-full justify-center bg-[color:var(--app-destructive)]/10 text-[color:var(--app-destructive)] hover:bg-[color:var(--app-destructive)]/15 min-[360px]:w-auto max-sm:px-3",
+              )}
+              data-ui-contract="occlusion-sensitive"
+              data-ui-role="control"
+              data-ui-id="location-live-share-stop-all"
+              data-testid="one-location-live-share-stop-all"
+            >
+              {stopAllBusy ? (
+                <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+              ) : null}
+              {stopAllBusy ? "Stopping…" : "Stop all"}
             </Button>
           ) : null}
         </div>
