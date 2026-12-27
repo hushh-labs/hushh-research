@@ -11186,20 +11186,6 @@ body[data-vault-unlock-active] [data-agent-bar-shell] {
   pointer-events: none !important;
 }
 
-/* When any modal Radix Dialog, AlertDialog, Sheet, or Vaul Drawer overlay is
-   open, suppress the persistent Talk to One dock so it never peeks over or
-   competes with the active modal surface. Exclude non-modal popovers and any
-   panel owned by the agent bar shell itself. */
-body:has(
-    [role="dialog"][data-state="open"]:not([data-slot="popover-content"]):not([data-agent-bar-shell] *),
-    [role="alertdialog"][data-state="open"]:not([data-agent-bar-shell] *),
-    [data-vaul-drawer][data-state="open"]:not([data-agent-bar-shell] *)
-  )
-  [data-agent-bar-shell] {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
 /* Never let an exiting boot mascot visually linger over or intercept clicks on
    the Vault unlock CTA when the credential sheet is already active. */
 .boot-surface[data-boot-phase="exiting"] {
@@ -11873,8 +11859,7 @@ html.dark [data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"]
 [data-slot="settings-row"][data-tone="destructive"]
   [data-slot="settings-row-title"].ui-text-row-label,
 [data-slot="settings-row"][data-tone="destructive"]
-  [data-slot="settings-row-title"],
-[data-tone="destructive"] [data-slot="settings-row-title"] {
+  [data-slot="settings-row-title"] {
   color: var(--app-destructive) !important;
 }
 
