@@ -268,6 +268,21 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
     expect(within(screen.getByTestId("vault-keys-governance-group")).getByText(message)).toBeTruthy();
   });
 
+  it("keeps one actionable warning when a failed refresh has saved rows or no matches", () => {
+    const model = { ...createSecretsModel(), failed: true };
+    render(<SecretsListGroup model={model} singleList />);
+    const warning = "Saved keys could not be refreshed.";
+    expect(screen.getByText(warning)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(model.refresh).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zebra" } });
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(screen.getByText("Keys, IDs, and notes are not available right now")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reload keys, IDs, and notes" }));
+    expect(model.refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("offers one Add menu and routes card and manual creation to the existing owners", async () => {
     render(<SecretsListGroup model={createSecretsModel()} singleList />);
     const open = () => fireEvent.keyDown(screen.getByTestId("vault-add-secret-button"), { key: "Enter" });
