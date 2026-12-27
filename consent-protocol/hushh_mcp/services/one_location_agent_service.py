@@ -4982,8 +4982,16 @@ class OneLocationAgentService:
                 SELECT 1
                 FROM actor_identity_cache owner_identity
                 WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
-                  AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
-                  AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                  AND (
+                    (LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                     AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email)))
+                    OR
+                    (COALESCE(owner_identity.phone_verified, FALSE) = TRUE
+                     AND COALESCE(a.phone_verified, FALSE) = TRUE
+                     AND REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g') <> ''
+                     AND REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g')
+                         = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'))
+                  )
               )
               AND NOT EXISTS (
                 SELECT 1 FROM public.account_deletion_tombstones tombstone
@@ -5152,7 +5160,9 @@ class OneLocationAgentService:
                         AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
                       )
                       OR (
-                        LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
+                        COALESCE(owner_identity.phone_verified, FALSE) = TRUE
+                        AND COALESCE(identity.phone_verified, FALSE) = TRUE
+                        AND LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
                         AND REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
                           = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')
                       )
@@ -11168,6 +11178,8 @@ class OneLocationAgentService:
             FROM one_location_share_grants g
             LEFT JOIN actor_identity_cache r ON r.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
+              AND g.recipient_user_id <> :owner_user_id
+              AND BTRIM(g.recipient_user_id) <> BTRIM(:owner_user_id)
               AND g.status = 'active'
             ORDER BY g.created_at DESC
             LIMIT 50
@@ -11194,6 +11206,8 @@ class OneLocationAgentService:
             FROM one_location_share_grants g
             LEFT JOIN actor_identity_cache o ON o.user_id = g.owner_user_id
             WHERE g.recipient_user_id = :recipient_user_id
+              AND g.owner_user_id <> :recipient_user_id
+              AND BTRIM(g.owner_user_id) <> BTRIM(:recipient_user_id)
               AND g.status = 'active'
             ORDER BY g.created_at DESC
             LIMIT 50
