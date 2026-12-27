@@ -20,7 +20,15 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/vault/vault-context", () => ({
-  useVault: () => ({ vaultKey: "vault-key", vaultOwnerToken: "vault-owner-token" }),
+  useVault: () => ({ vaultKey: "vault-key", vaultOwnerToken: "vault-owner-token", getVaultOwnerToken: () => "vault-owner-token" }),
+}));
+
+const sheet = vi.hoisted(() => ({ props: null as null | { open: boolean; backRoute?: string; ownerId: string } }));
+vi.mock("@/components/files/edit-memory-sheet", () => ({
+  EditMemorySheet: (props: { open: boolean; backRoute?: string; ownerId: string }) => {
+    sheet.props = props;
+    return props.open ? <div role="dialog" aria-label="Update memory with One" /> : null;
+  },
 }));
 
 const memoryState = vi.hoisted(() => ({
@@ -90,6 +98,7 @@ beforeEach(() => {
   search = "";
   asking.on = false;
   asking.save.mockReset();
+  sheet.props = null;
 });
 
 afterEach(() => cleanup());
@@ -165,6 +174,33 @@ describe("MemoryFilesHome", () => {
     memoryState.pages = PAGES.filter((entry) => entry.folder !== "career");
     render(<MemoryFilesHome ownerId={ownerId} sharing={<div />} />);
     expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
+  });
+
+  it("offers the Personal wiki's Update with One chat on Files, at the top and inside folders", () => {
+    const ownerId = renderHome();
+    const button = screen.getByRole("button", { name: "Update with One" });
+    expect(sheet.props?.open).toBe(false);
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: "Update memory with One" })).toBeTruthy();
+    expect(sheet.props).toMatchObject({ open: true, ownerId, backRoute: ROUTES.PKM });
+    cleanup();
+    renderHome();
+    openFolder("career");
+    expect(screen.getByRole("button", { name: "Update with One" })).toBeTruthy();
+  });
+
+  it("holds Update with One until memory opens, and leaves it out without the single memory file", () => {
+    memoryState.loading = true;
+    renderHome();
+    expect(screen.getByRole("button", { name: "Update with One" })).toBeDisabled();
+    cleanup();
+    memoryState.loading = false;
+    sheet.props = null;
+    memoryState.format = "v1";
+    memoryState.pages = [];
+    renderHome();
+    expect(screen.queryByRole("button", { name: "Update with One" })).toBeNull();
+    expect(sheet.props).toBeNull();
   });
 
   it("opens memory files in the existing Personal wiki viewer", () => {

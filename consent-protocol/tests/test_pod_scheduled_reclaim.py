@@ -1,11 +1,12 @@
 """Parked review is the same occurrence; lease rotation grants no effect authority."""
 
 import asyncio
+import logging
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -293,3 +294,213 @@ async def test_cancelled_caller_retains_terminal_reconciliation_and_permit_relea
     world.permit.release.assert_awaited_once()
     state = (await world.runtime.get(delivery[0]))["last_run"]["state"]
     assert state == ("outcome_uncertain" if stage == "settlement" else "completed")
+
+
+_PRIVATE = "private-person@example.invalid"
+_GRANT = {"subject_id": "browser", "version": 1}
+
+
+def _events(caplog, *, linked=False):
+    prefix = "one.schedule_lifecycle event="
+    suffix = f" goal_linked={str(linked).lower()}"
+    messages = [message for message in caplog.messages if message.startswith(prefix)]
+    assert all(message.endswith(suffix) for message in messages)
+    assert _PRIVATE not in caplog.text
+    return [message.removeprefix(prefix).removesuffix(suffix) for message in messages]
+
+
+@pytest.mark.parametrize("outcome", ["completed", "failed", "cancelled", "needs_review"])
+async def test_replayed_delivery_counts_one_claim_and_one_commit(scheduled_tasks, caplog, outcome):
+    world = scheduled_tasks
+    await world.runtime.create(schedule_request(title=_PRIVATE), grant=_GRANT)
+    delivery = world.delivery.offer.await_args.args
+    world.clock[0] = delivery[-1]
+    world.capability.run.return_value = outcome
+    with caplog.at_level(logging.INFO):
+        await world.runtime.run(*delivery[:3])
+        await world.build().run(*delivery[:3])
+    world.capability.run.assert_awaited_once()
+    assert _events(caplog) == ["triggered", outcome]
+
+
+async def test_outbox_retry_does_not_repeat_goal_completion(scheduled_tasks, caplog):
+    world = scheduled_tasks
+    world.capability.prepare.return_value = {"goal_id": "private-goal-id", "goal": _PRIVATE}
+    await world.runtime.create(
+        schedule_request(repeat="daily", authorization_expires_at=200000), grant=_GRANT
+    )
+    delivery = world.delivery.offer.await_args.args
+    world.clock[0] = delivery[-1]
+    with caplog.at_level(logging.INFO):
+        world.delivery.offer.side_effect = ScheduleRefused(_PRIVATE)
+        with pytest.raises(ScheduleRefused):
+            await world.runtime.run(*delivery[:3])
+        world.delivery.offer.side_effect = None
+        assert (await world.build().run(*delivery[:3]))["state"] == "scheduled"
+    world.capability.run.assert_awaited_once()
+    assert _events(caplog, linked=True) == [
+        "triggered",
+        "completed",
+        "delivery_failed",
+        "delivery_retry",
+    ]
+    assert "private-goal-id" not in caplog.text
+
+
+async def test_reclaim_counts_only_the_admitted_approval_as_resumed(parked_task, caplog):
+    parked = parked_task
+    changed = replace(parked.continuation, confirmation_id=_PRIVATE)
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(ScheduleRefused):
+            await _continue(parked, continuation=changed)
+        parked.cap.continue_claimed.assert_not_awaited()
+        parked.permit.release.assert_awaited_once()
+        await _continue(parked)
+    parked.cap.continue_claimed.assert_awaited_once()
+    assert parked.permit.release.await_count == 2
+    assert _events(caplog) == ["approval_refused", "approval_resumed", "completed"]
+
+
+@pytest.mark.parametrize("gate", ["caller", "admission"])
+async def test_refusal_before_permit_never_releases_unowned_work(parked_task, caplog, gate):
+    from fastapi import HTTPException
+
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmissionRefused
+
+    task = parked_task.world.task
+    runner = task.runtime.runner
+    row = await task.runtime.get(task.lease.claimed["id"])
+    check = AsyncMock()
+    if gate == "caller":
+        check.side_effect = HTTPException(403, detail=_PRIVATE)
+    else:
+        runner.admission.acquire_turn.side_effect = PodUpgradeAdmissionRefused(_PRIVATE)
+    with caplog.at_level(logging.INFO), pytest.raises((HTTPException, PodUpgradeAdmissionRefused)):
+        await runner.continue_review(
+            row["id"],
+            row["revision"],
+            row["last_run"]["id"],
+            parked_task.continuation,
+            caller_check=check,
+            caller_grant={"subject_id": task.subject.subject_id, "version": 1},
+        )
+    assert _events(caplog) == ["approval_refused"]
+    parked_task.cap.continue_claimed.assert_not_awaited()
+    parked_task.permit.release.assert_not_awaited()
+
+
+async def test_failed_journal_append_never_claims_completion(scheduled_tasks, caplog, monkeypatch):
+    from hushh_mcp.services.pod_scheduled_lease import ScheduledExecutionLease
+
+    world = scheduled_tasks
+    world.capability.prepare.return_value = {"goal_id": "private-goal-id"}
+    await world.runtime.create(schedule_request(), grant=_GRANT)
+    runner = world.runtime.runner
+    delivery = world.delivery.offer.await_args.args
+    world.clock[0] = delivery[-1]
+    claim = await runner._claim(*delivery[:3], 180)
+    lease = ScheduledExecutionLease(runner.journal, claim)
+    with caplog.at_level(logging.INFO):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                runner.journal.log, "append", AsyncMock(side_effect=RuntimeError(_PRIVATE))
+            )
+            with pytest.raises(RuntimeError):
+                await runner._settle_lease(lease, "completed")
+        assert not lease.settled
+        assert _events(caplog, linked=True) == ["settlement_failed"]
+        await runner._settle_lease(lease, "completed")
+        assert lease.settled
+        await runner._settle_lease(lease, "completed")
+    assert _events(caplog, linked=True) == ["settlement_failed", "completed"]
+
+
+async def test_exception_has_an_uncertain_outcome_and_no_diagnostics(scheduled_tasks, caplog):
+    world = scheduled_tasks
+    await world.runtime.create(schedule_request(), grant=_GRANT)
+    delivery = world.delivery.offer.await_args.args
+    world.clock[0] = delivery[-1]
+    world.capability.run.side_effect = RuntimeError(_PRIVATE)
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError):
+        await world.runtime.run(*delivery[:3])
+    assert _events(caplog) == ["triggered", "outcome_uncertain"]
+
+
+async def test_model_retry_and_correction_require_remaining_budget(monkeypatch, caplog):
+    from google.adk.models.llm_request import LlmRequest
+    from google.adk.models.llm_response import LlmResponse
+    from google.genai import types
+    from google.genai.errors import ClientError
+
+    from hushh_mcp.one_adk import scheduled_one_agent, scheduled_one_execution
+
+    async def generate(request, stream):
+        yield LlmResponse(
+            finish_reason=types.FinishReason.STOP,
+            content=types.Content(role="model", parts=[types.Part(text=_PRIVATE)]),
+        )
+
+    monkeypatch.setattr(scheduled_one_agent, "admitted_scheduled_surface", lambda _: True)
+    monkeypatch.setattr(scheduled_one_execution, "scheduled_finish_tool", lambda *_: True)
+    model = SimpleNamespace(generate_content_async=generate)
+    count = Mock(side_effect=[RuntimeError(_PRIVATE), None, None])
+    context = SimpleNamespace(
+        agent_name="one", _invocation_context=SimpleNamespace(increment_llm_call_count=count)
+    )
+
+    async def recover():
+        plugin = scheduled_one_execution._AccessPlugin(
+            AsyncMock(), gemini_model=model, allow_result_repair=True, goal_linked=True
+        )
+        await plugin.on_model_error_callback(
+            callback_context=context,
+            llm_request=LlmRequest(
+                config=types.GenerateContentConfig(
+                    tool_config=types.ToolConfig(
+                        function_calling_config=types.FunctionCallingConfig(mode="ANY")
+                    )
+                )
+            ),
+            error=ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT"}}),
+        )
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(RuntimeError):
+            await recover()
+        assert not _events(caplog)
+        await recover()
+    assert _events(caplog, linked=True) == ["model_retry", "terminal_correction"]
+
+
+@pytest.mark.parametrize("event", ["paused", "missed"])
+async def test_nonexecuting_occurrence_is_not_a_trigger(scheduled_tasks, caplog, event):
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+
+    world = scheduled_tasks
+    request = schedule_request(
+        repeat="daily", missed_run_policy="skip", authorization_expires_at=200000
+    )
+    await world.runtime.create(request, grant=_GRANT)
+    delivery = world.delivery.offer.await_args.args
+    world.clock[0] = delivery[-1]
+    if event == "paused":
+        await world.log.append(
+            POD_CONFIG_RECORD_KIND,
+            {"hushh_id": "pod", "config": {"session_only_lockdown": True}},
+        )
+    else:
+        world.clock[0] += 600
+    with caplog.at_level(logging.INFO):
+        await world.build().run(*delivery[:3])
+    world.capability.run.assert_not_awaited()
+    assert _events(caplog) == [event]
+
+
+async def test_cleanup_failure_keeps_repair_identity_out_of_logs(scheduled_tasks, caplog):
+    world = scheduled_tasks
+    world.permit.release.side_effect = RuntimeError(_PRIVATE)
+    runner = world.runtime.runner
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError):
+        await runner._finish_permit(None, world.permit)
+    assert _events(caplog) == ["cleanup_failed"]
+    assert runner.cleanup_failures["admission"] not in caplog.text

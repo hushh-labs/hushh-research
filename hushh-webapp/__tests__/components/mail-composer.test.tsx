@@ -10,12 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MailComposer, type MailComposerRequest, type MailReplyCard } from "@/components/gmail/mail-composer";
 import { HOLD_MS } from "@/lib/mail/mail-held-sends";
 import { DraftRefused, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { forgetRecentPeople } from "@/lib/mail/mail-recent-people";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ReplyRefused, SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 const mail = vi.hoisted(() => ({
   blankReply: vi.fn(), draft: vi.fn(), sendReply: vi.fn(), settleSend: vi.fn(), scheduleReply: vi.fn(),
-  attach: vi.fn(), discardAttachments: vi.fn(async () => {}), forgetDrafts: vi.fn(),
+  recentPeople: vi.fn(), attach: vi.fn(), discardAttachments: vi.fn(async () => {}), forgetDrafts: vi.fn(),
 }));
 const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), readSavedDraft: vi.fn() }));
@@ -71,6 +72,7 @@ const close = () => fireEvent.click(button("Close detail panel"));
 /** The 30 seconds before an email goes out are over at once, unless a test is about them. */
 const hold: { waits: boolean; over?: () => void } = { waits: false };
 const realTimeout = globalThis.setTimeout;
+const realNow = Date.now;
 type MailDraft = Parameters<MailReplyCard["keep"]>[0];
 const notice = (says: string | RegExp) => waitFor(() => {
   const found = toast.noticeText.mock.calls.findLast(([text]) => (typeof says === "string" ? text === says : says.test(text)));
@@ -82,6 +84,9 @@ const sentDraft = () => mail.sendReply.mock.calls[0]![1].draft;
 beforeEach(() => {
   mail.blankReply.mockResolvedValue({ to: "ada@example.test", subject: "Re: Venue", replyAllCc: ["lee@example.test"] });
   mail.sendReply.mockResolvedValue({ proposalId: "gmod_1", source: null });
+  // An older agent, unless a test is about a newer one.
+  mail.recentPeople.mockResolvedValue(null);
+  forgetRecentPeople();
   mail.discardAttachments.mockResolvedValue(undefined);
   pod.later = false;
   drafts.saveMailDraft.mockResolvedValue(savedAs);
@@ -166,6 +171,29 @@ describe("a reply", () => {
     show({ ...reply, to: null });
     expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
     expect(button("Confirm and send")).toBeDisabled();
+  });
+
+  it("goes to everyone the owner wrote to when it answers their own email, and Reply all adds the rest", async () => {
+    mail.blankReply.mockResolvedValue({ to: "desk@example.test", subject: "Re: Venue", cc: ["kay@example.test"], replyAllCc: ["kay@example.test", "lee@example.test"] });
+    show({ ...reply, to: work.address });
+    await ready();
+    expect(goesTo()).toEqual(["desk@example.test"]);
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent("kay@example.test");
+    const all = screen.getByRole("checkbox", { name: /Reply all/ });
+    fireEvent.click(all);
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent(/kay@example.test.*lee@example.test/);
+    fireEvent.click(all);
+    type("Message", "One more thing.");
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    expect(sentDraft()).toMatchObject({ to: "desk@example.test", cc: ["kay@example.test"] });
+  });
+
+  it("goes to the owner for a note they wrote to themselves, once the email says so", async () => {
+    mail.blankReply.mockResolvedValue({ to: work.address, subject: "Re: Note", replyAllCc: [] });
+    show({ ...reply, to: work.address });
+    await ready();
+    expect(goesTo()).toEqual([work.address]);
   });
 
   it("says why an email cannot be answered, and does not offer to try again", async () => {
@@ -580,7 +608,67 @@ describe("what is asked before an email goes out", () => {
 
   it("asks when the message mentions a file and there is none", () => {
     written("Please see attached.");
-    expect(screen.getByRole("alert")).toHaveTextContent("Your message mentions an attachment, but no file is attached. Send it anyway?");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your message mentions an attachment, but no file is attached.");
+    expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
+    expect(button("Attach file")).toBeEnabled();
+    expect(button("Send without file")).toBeEnabled();
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+  });
+
+  it("sends without the file, or goes back to Send once there is one", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    written("Please see attached.");
+    fireEvent.click(button("Send without file"));
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+    clock.mockReturnValue(1_002_000);
+    const open = vi.spyOn(screen.getByTestId("attach-input"), "click");
+    fireEvent.click(button("Attach file"));
+    expect(open).toHaveBeenCalledTimes(1);
+    mail.attach.mockResolvedValue({ id: "a1", name: "plan.pdf", mime: "application/pdf", size: 3, sha256: "f".repeat(64) });
+    fireEvent.change(screen.getByTestId("attach-input"), { target: { files: [new File(["abc"], "plan.pdf", { type: "application/pdf" })] } });
+    await ready();
+    expect(screen.queryByRole("button", { name: "Send without file" })).toBeNull();
+    clock.mockRestore();
+  });
+
+  it("asks the same for Send later, and keeps the time until a file is really added", async () => {
+    pod.later = true;
+    mail.scheduleReply.mockResolvedValue({});
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "Please see attached.");
+    await sendLater();
+    const clock = vi.spyOn(Date, "now");
+    fireEvent.click(button("Schedule send"));
+    clock.mockReturnValue(realNow() + 2_000);
+    fireEvent.click(button("Attach file"));
+    expect(field("Send at").value).not.toBe("");
+    mail.attach.mockResolvedValue({ id: "a1", name: "plan.pdf", mime: "application/pdf", size: 3, sha256: "f".repeat(64) });
+    fireEvent.change(screen.getByTestId("attach-input"), { target: { files: [new File(["abc"], "plan.pdf", { type: "application/pdf" })] } });
+    await ready();
+    expect(screen.queryByLabelText("Send at")).toBeNull();
+    expect(screen.getByText(/^Not scheduled any more/)).toBeVisible();
+    fireEvent.click(button("Remove plan.pdf"));
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    clock.mockReturnValue(realNow() + 4_000);
+    fireEvent.click(button("Send without file"));
+    clock.mockRestore();
+    await waitFor(() => expect(mail.scheduleReply).toHaveBeenCalledTimes(1));
+    expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  it("asks once when the file is another kind of document than the subject names", async () => {
+    mail.attach.mockResolvedValue({ id: "a1", name: "Jane_Resume.pdf", mime: "application/pdf", size: 3, sha256: "f".repeat(64) });
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Invoice for December");
+    type("Message", "Here it is.");
+    fireEvent.change(screen.getByTestId("attach-input"), { target: { files: [new File(["abc"], "Jane_Resume.pdf", { type: "application/pdf" })] } });
+    await screen.findByTestId("attachment-row");
+    fireEvent.click(button("Confirm and send"));
+    expect(screen.getByRole("alert")).toHaveTextContent("The subject is about an invoice, but the file looks like a resume. Send it anyway?");
     expect(drafts.saveMailDraft).not.toHaveBeenCalled();
   });
 
@@ -735,6 +823,20 @@ describe("finding a person by name", () => {
     expect(screen.getByRole("list", { name: `${box.slice(4)} recipients` })).toHaveTextContent("alex.example@example.com");
   });
 
+  it("finds someone lately written to from half a name, and reads them once until Mail locks", async () => {
+    mail.recentPeople.mockResolvedValue([{ name: "Priyanka Example", address: "priyanka@example.com" }]);
+    for (const [reads, after] of [[1, "renewal"], [1, "lock"], [2, "lock"]] as const) {
+      const { unmount } = show(fresh);
+      type("To", "priy");
+      expect(await screen.findByRole("option", { name: "Priyanka Example, priyanka@example.com" })).toBeVisible();
+      expect(mail.recentPeople).toHaveBeenCalledTimes(reads);
+      // The newest mail is not read as well.
+      expect(inbox.page.mock.calls.every(([, input]) => (input as { filters?: object }).filters)).toBe(true);
+      unmount();
+      advanceVaultSessionEpoch({ renewal: after === "renewal" });
+    }
+  });
+
   it("closes the list on Escape, and not the email", async () => {
     await twins();
     fireEvent.keyDown(field("To"), { key: "Escape" });
@@ -823,6 +925,43 @@ describe("Write it for me", () => {
     expect(field("Subject")).toHaveValue("Hall");
     expect(field("To")).toHaveValue("");
     expect(screen.getByText("The time is not stated.")).toBeVisible();
+  });
+});
+
+describe("Change it", () => {
+  it("is offered only when there are words, and changes them in place with one Undo", async () => {
+    delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Other", body: "Hi Ada,\n\nThe small hall.", missingDetails: ["Who is it for?"] });
+    show();
+    await ready();
+    expect(screen.queryByRole("button", { name: "Change it" })).toBeNull();
+    const before = "Hi Ada,\n\nI think that the small hall would work.\n\n---------- Forwarded message ---------\nPrivate words";
+    type("Message", before);
+    fireEvent.click(button("Change it"));
+    expect(delivery.draft).not.toHaveBeenCalled();
+    type("What should change?", "make it shorter");
+    fireEvent.click(button("Change it"));
+    await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall.\n\n---------- Forwarded message ---------\nPrivate words"));
+    expect(delivery.draft).toHaveBeenCalledTimes(1);
+    expect(mail.draft).not.toHaveBeenCalled();
+    const { instruction } = delivery.draft.mock.calls[0]![0];
+    expect(instruction).toContain("make it shorter");
+    expect(instruction).toContain("I think that the small hall would work.");
+    expect(instruction).not.toContain("Private words");
+    expect(field("Subject")).toHaveValue("Re: Venue");
+    fireEvent.click(button("Undo"));
+    expect(field("Message")).toHaveValue(before);
+    expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for more than the agent takes", async () => {
+    show();
+    await ready();
+    type("Message", "न".repeat(9_000));
+    fireEvent.click(button("Change it"));
+    type("What should change?", "make it shorter");
+    fireEvent.click(button("Change it"));
+    expect(screen.getByRole("alert")).toHaveTextContent("This message is too long for One to change.");
+    expect(delivery.draft).not.toHaveBeenCalled();
   });
 });
 

@@ -159,6 +159,30 @@ describe("OneVoiceLiveAudioSessionBridge contract", () => {
     expect(capacitorHarness.plugin.addListener).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { supported: undefined },
+    { supported: false },
+    { mode: undefined },
+    { mode: "voice_communication" },
+    { sessionId: "another-owner" },
+  ])("keeps ownership evidence but denies AEC for an inconsistent receipt %j", async (change) => {
+    capacitorHarness.native = true;
+    capacitorHarness.platform = "ios";
+    capacitorHarness.plugin.startLiveAudioSession.mockResolvedValueOnce({
+      active: true,
+      supported: true,
+      hardwareAec: true,
+      mode: "voice_chat",
+      sessionId: "requested",
+      ...change,
+    });
+    const result = await OneVoiceLiveAudioSessionBridge.start({ sessionId: "requested" });
+    expect(result.active).toBe(true);
+    expect(result.sessionId).toBe(change.sessionId ?? "requested");
+    expect(result.supported).toBe(!("supported" in change));
+    expect(result.hardwareAec).toBe(false);
+  });
+
   it("starts and stops the native .voiceChat lease on native iOS and composes with decideHalfDuplex", async () => {
     capacitorHarness.native = true;
     capacitorHarness.platform = "ios";

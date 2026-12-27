@@ -13,7 +13,6 @@ import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { PhoneVerificationFlow } from "@/components/auth/phone-verification-flow";
 import { usePhoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
 import { PhoneVerificationScene } from "@/components/auth/phone-verification-scene";
-import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,7 +25,6 @@ import {
   buildWelcomeRoute,
   normalizeStaticExportPathname,
   normalizeInvitationReturnTo,
-  KAI_MARKET_PATH,
   ROUTES,
 } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -52,24 +50,6 @@ import { resolvePostPhoneOnboardingPhase } from "@/lib/onboarding/onboarding-jou
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
 import styles from "./page.module.css";
-
-function requiresVaultUnlockForRedirect(path?: string | null): boolean {
-  const normalizedPath = String(path ?? "").trim();
-  if (!normalizedPath) {
-    return false;
-  }
-
-  return (
-    normalizedPath === KAI_MARKET_PATH ||
-    normalizedPath.startsWith(`${KAI_MARKET_PATH}/`) ||
-    normalizedPath === ROUTES.RIA_HOME ||
-    normalizedPath.startsWith(`${ROUTES.RIA_HOME}/`) ||
-    normalizedPath === ROUTES.CONSENTS ||
-    normalizedPath.startsWith(`${ROUTES.CONSENTS}/`) ||
-    normalizedPath === ROUTES.PROFILE_PKM_AGENT_LAB ||
-    normalizedPath.startsWith(`${ROUTES.PROFILE_PKM_AGENT_LAB}/`)
-  );
-}
 
 export function PhoneMandatePageContent() {
   const router = useRouter();
@@ -438,7 +418,10 @@ export function PhoneMandatePageContent() {
   if (admission?.userId !== user.uid || admission.status !== "ready") {
     return <HushhLoader stage="phone" label="Checking phone requirement..." />;
   }
-  const shell = (
+  // No vault gate here, whatever comes next. This page opens nothing private,
+  // and every page that does has its own gate. A gate around the form also took
+  // it away on each session re-check, losing the code screen part-way through.
+  return (
     <main className={styles.shell} data-testid="phone-mandate-screen" data-phone-step={verificationStep}>
       <NativeRouteMarker
         routeId={ROUTES.PHONE_MANDATE}
@@ -533,12 +516,6 @@ export function PhoneMandatePageContent() {
       </div>
     </main>
   );
-
-  if (requiresVaultUnlockForRedirect(redirectPath)) {
-    return <VaultLockGuard>{shell}</VaultLockGuard>;
-  }
-
-  return shell;
 }
 
 export default function RegisterPhonePage() {

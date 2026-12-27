@@ -480,6 +480,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/brief",
         "/api/one/pod/gmail/followups/recent",
+        "/api/one/pod/gmail/followups/people",
         "/api/one/pod/gmail/followups/inbox",
         "/api/one/pod/gmail/followups/overview-search",
         "/api/one/pod/gmail/followups/thread",

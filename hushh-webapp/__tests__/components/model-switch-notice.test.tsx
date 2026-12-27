@@ -49,7 +49,7 @@ it("shows the effective cloud choice only after confirmation, then clears on own
   rerender(saved);
   const view = render(<ModelSwitchNotice message={result.current.message} />);
   expect(screen.getByRole("status").textContent).toBe(
-    "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache",
+    "Switched to Gemini 4 Hydrogen · Same chat. The new model may reread earlier messages.",
   );
   rerender({ ...saved, ownerId: "next-owner" });
   rerender(saved);
@@ -66,8 +66,8 @@ it("retires a pending confirmation when leaving a thread, even after returning",
   expect(result.current.message).toBeNull();
 });
 
-it("distinguishes local history from the resumed cloud thread, including a new choice on return", () => {
-  const { result, rerender, options } = setup();
+it("keeps the resumed cloud thread until the new choice is confirmed on return", () => {
+  const { result, rerender, options, change } = setup();
   act(() => result.current.onSurfaceChange("puppy"));
   expect(options.onSurfaceChange).toHaveBeenCalledWith("puppy");
   expect(result.current.message).toBeNull();
@@ -79,8 +79,26 @@ it("distinguishes local history from the resumed cloud thread, including a new c
   });
   rerender(options);
   expect(result.current.message).toBe("Switched to Gemini Helium · Cloud thread resumed");
+  act(() => change.mock.calls[0]![1]!());
+  expect(result.current.message).toBe("Switched to Gemini Helium · Cloud thread resumed");
   rerender({ ...options, preference: preference(hydrogen) });
-  expect(result.current.message).toBe("Switched to Gemini 4 Hydrogen · Cloud thread resumed");
+  expect(result.current.message).toBe("Switched to Gemini 4 Hydrogen · Same chat. The new model may reread earlier messages.");
+  expect(result.current.compact).toBe("Gemini 4 Hydrogen · May reread this chat");
+});
+
+it("keeps a simple resume on an unchanged or rejected selection and retires stale notices", () => {
+  const { result, rerender, options } = setup({ surface: "puppy" });
+  act(() => {
+    result.current.onSurfaceChange("one");
+    result.current.onModelChange(hydrogen);
+  });
+  const cloud = { ...options, surface: "one" as const };
+  rerender(cloud);
+  expect(result.current.message).toBe("Switched to Gemini Helium · Cloud thread resumed");
+  rerender({ ...cloud, preference: preference(hydrogen) });
+  expect(result.current.message).toBeNull();
+  rerender(cloud);
+  expect(result.current.message).toBeNull();
 });
 
 it("keeps an empty chat silent even when its first turn appears later", () => {

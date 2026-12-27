@@ -20,9 +20,6 @@ function oneLineLimit(field: HTMLTextAreaElement): number | null {
   return line > 0 ? line * 1.5 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : null;
 }
 
-/** Spaces alone are an empty draft. A line break is not: it needs the second row. */
-const isBlank = (text: string) => !text.trim() && !text.includes("\n");
-
 /**
  * The one-line composer opens into two rows when its text wraps or holds a line
  * break, or when `held` says the draft carries something besides text: a file, a
@@ -55,7 +52,7 @@ export function useComposerExpansion(
     // Rotation and new actions narrow the line without changing the text.
     const observer = new ResizeObserver(() => {
       limit.current = oneLineLimit(field);
-      if (!isBlank(field.value) && limit.current !== null && field.scrollHeight >= limit.current) setExpanded(true);
+      if (field.value.length > 0 && limit.current !== null && field.scrollHeight >= limit.current) setExpanded(true);
     });
     observer.observe(field);
     return () => observer.disconnect();
@@ -67,7 +64,7 @@ export function useComposerExpansion(
       if (!expanded) setExpanded(true);
       return;
     }
-    if (isBlank(text)) {
+    if (text.length === 0) {
       if (expanded) setExpanded(false);
       return;
     }

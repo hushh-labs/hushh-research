@@ -45,7 +45,7 @@ def test_sample_brokerage_fixture_has_expected_holdings() -> None:
     sample = json.loads(SAMPLE_BROKERAGE_PATH.read_text(encoding="utf-8"))
 
     assert len(sample["holdings"]) == 20
-    assert sample["account_info"]["brokerage"] == "Demo Brokerage"
+    assert sample["account_info"]["brokerage"] == "Sample Brokerage"
     assert sample["account_info"]["statement_period_start"] == "2026-06-01"
     assert sample["account_info"]["statement_period_end"] == "2026-06-30"
 
@@ -72,7 +72,7 @@ def test_reviewer_export_projects_the_approved_brokerage_information() -> None:
     )
 
     assert len(payload["financial"]["portfolio"]["holdings"]) == 20
-    assert payload["financial"]["portfolio"]["account_info"]["brokerage"] == "Demo Brokerage"
+    assert payload["financial"]["portfolio"]["account_info"]["brokerage"] == "Sample Brokerage"
     assert (
         payload["financial"]["portfolio"]["account_info"]["statement_period_start"] == "2026-06-01"
     )
