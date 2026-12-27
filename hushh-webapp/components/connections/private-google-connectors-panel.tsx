@@ -14,7 +14,7 @@ import {
   type PrivateGoogleConnectorStatusValue,
 } from '@/lib/cache/connector-status-cache';
 import { GOOGLE_CONNECTORS, type GoogleConnector } from '@/lib/one/connector-credential-seal';
-import { connectGoogleConnector, connectRefusalMessage, type PhoneHandoff } from '@/lib/one/google-native-connect';
+import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled, type PhoneHandoff } from '@/lib/one/google-native-connect';
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
@@ -24,6 +24,7 @@ import {
   isProductionVisitorPostureEnabled,
 } from '@/lib/agent/production-visitor-posture';
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from '@/lib/auth/session-owner';
+import { announceMailAccounts } from '@/lib/mail/mail-accounts-read';
 import { calendarPermissionRows } from '@/lib/calendar/calendar-permissions';
 import { MAX_CALENDAR_ACCOUNTS, lapsedAccountsNote } from '@/lib/calendar/calendar-account-status';
 import {
@@ -163,6 +164,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       const checkedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       setAccountChecks(prev => ({ ...prev, [connector]: accounts ? { accounts, checkedAt } : null }));
+      if (accounts && connector === 'gmail') announceMailAccounts(accounts);
     };
     // Start every row, but release the detail's refresh control as soon as its own check finishes.
     const rows = GOOGLE_CONNECTORS.map(refreshRow);
@@ -268,7 +270,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: false }); }
+        else if (!signInWasCancelled(outcome.code)) { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: false }); }
         return;
       }
       if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
@@ -291,7 +293,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: true }); }
+        else if (!signInWasCancelled(outcome.code)) { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: true }); }
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
@@ -320,7 +322,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
+        else if (!signInWasCancelled(outcome.code)) setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
@@ -459,8 +461,8 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         description: lockedDown
           ? 'Paused while Session-only lockdown is on in Hosting.'
           : bgEnabled
-            ? 'Prepares drafts and saves useful information while you’re away.'
-            : 'Used only when you ask in chat.',
+            ? `Lets One look when there is something new in ${LABELS[connector]} while you’re away, up to ${backgroundConfig.dailyWakeCap} times a day, to prepare drafts and save useful details. It can’t send or delete anything.`
+            : `One does not prepare anything from ${LABELS[connector]} while you’re away.`,
         change: (next: boolean) => { void changeBackgroundPrep(connector, next); },
       } };
   });
