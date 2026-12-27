@@ -5,7 +5,8 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { connectGoogleConnector, connectRefusalMessage } from "@/lib/one/google-native-connect";
 
-const { request, prepare } = vi.hoisted(() => ({ request: vi.fn(), prepare: vi.fn() }));
+const { request, prepare, toastError } = vi.hoisted(() => ({ request: vi.fn(), prepare: vi.fn(), toastError: vi.fn() }));
+vi.mock("@hushh/morphy/ui/toast-utils", () => ({ morphyToast: { error: toastError } }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: request, apiFetch: prepare } }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: "owner" }) } }));
 
@@ -224,7 +225,15 @@ it("recovers quickly when the Google popup closes silently and focus returns to 
     window.dispatchEvent(new Event("blur"));
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(await pending).toEqual({ ok: false, code: "SIGN_IN_INCOMPLETE" });
+    // Closing the window is the person's own choice, reported or not.
+    expect(await pending).toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
+    expect(toastError).not.toHaveBeenCalled();
+    refused({ type: "popup_closed" });
+    expect(toastError).not.toHaveBeenCalled();
+    // It was still open after all: the sign-in they finished there is lost, so they are told.
+    callback({ code: "too-late" });
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Google did not finish signing you in. Try again.");
+    expect(request).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
   }
@@ -241,6 +250,18 @@ it("still completes sign-in if the OAuth code arrives during the focus-return gr
     callback({ code: "arrived-on-return" });
     expect(await pending).toMatchObject({ ok: true });
     expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("says so when Google never answers and the person never came back", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = connectGoogleConnector("gmail", opts);
+    await vi.waitFor(() => expect(requestCode).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(await pending).toEqual({ ok: false, code: "SIGN_IN_INCOMPLETE" });
   } finally {
     vi.useRealTimers();
   }
