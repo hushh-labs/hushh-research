@@ -1114,7 +1114,7 @@ async def test_gmail_scan_receipts_autopaginates_retries_429_computes_exact_tota
     assert "coverage_note" not in res
     # The answer copies these names into its table, so none of them may look like code.
     invoice = res["pending_invoices"][0]
-    assert (invoice["type"], invoice["due"]) == ("Unpaid invoice", "Nov 30, 2026")
+    assert (invoice["type"], invoice["due"]) == ("Unpaid", "Nov 30, 2026")
     names = {name for item in res["items"] for name in item} - {"source_ref"}
     assert not [name for name in names if "_" in name]
 

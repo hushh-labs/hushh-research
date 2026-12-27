@@ -106,7 +106,7 @@ _RECEIPT_COLUMNS = {
 _RECEIPT_TYPES = {
     "paid_receipt": "Paid",
     "refund": "Refund",
-    "pending_invoice": "Unpaid invoice",
+    "pending_invoice": "Unpaid",
     "inward_credit": "Money received",
     "card_payment": "Card payment",
     "statement": "Statement",
