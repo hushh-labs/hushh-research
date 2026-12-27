@@ -2115,8 +2115,8 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
   .messageFeedItem article[data-message-role] .messageActions { top: 0; left: auto; right: 0; width: max-content; transform: translateY(-100%); opacity: 0; pointer-events: none; }
   .messageFeedItem article[data-message-role] .messageActions > :first-child:not(:last-child) { position: static; left: auto; right: auto; }
   .messageFeedItem article[data-message-role] .messageActionButton { pointer-events: none; }
-  .messageFeedItem article[data-message-role]:has(.messageActionButton:focus-visible) .messageActions { opacity: 1; }
-  .messageFeedItem article[data-message-role] .messageActionButton:focus-visible { pointer-events: auto; }
+  .messageFeedItem article[data-message-role]:has(.messageActionButton:focus-visible, [data-state="open"], [aria-expanded="true"]) .messageActions { opacity: 1; pointer-events: auto; }
+  .messageFeedItem article[data-message-role]:has(.messageActionButton:focus-visible, [data-state="open"], [aria-expanded="true"]) .messageActionButton { pointer-events: auto; }
   .messageBubble, article[data-message-role="user"] .messageBubble { padding: var(--messages-bubble-inset-block) var(--messages-bubble-inset-inline) !important; -webkit-touch-callout: none; }
   .messageCluster { max-width: var(--messages-bubble-max-width); }
   article[data-message-role="peer"] .messageCluster { max-width: var(--messages-bubble-max-width); }
