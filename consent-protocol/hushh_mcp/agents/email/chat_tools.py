@@ -106,7 +106,7 @@ _RECEIPT_COLUMNS = {
 _RECEIPT_TYPES = {
     "paid_receipt": "Paid",
     "refund": "Refund",
-    "pending_invoice": "Unpaid invoice",
+    "pending_invoice": "Unpaid",
     "inward_credit": "Money received",
     "card_payment": "Card payment",
     "statement": "Statement",
@@ -278,10 +278,15 @@ async def _ensure_pod_mail_credentials_loaded() -> None:
 
 
 def _asks_for_files(query: str) -> bool:
-    """Whether Gmail returns only emails with a file. A choice such as (a OR b) is set aside."""
-    outside = re.sub(r"\([^()]*\)|\{[^{}]*\}", " ", query)
-    return " OR " not in outside and bool(
-        re.search(r"(?<![\w:-])has:attachment\b", outside, re.IGNORECASE)
+    """Whether Gmail returns only emails with a file. Anything unclear counts as no."""
+    # Quoted words are text to find, and a group may be a choice or left out, so neither counts.
+    outside = re.sub(r"\([^()]*\)|\{[^{}]*\}", " _ ", re.sub(r'"[^"]*"', " _ ", query))
+    if re.search(r'["\u201c\u201d(){}]', outside):
+        return False
+    words = outside.lower().split()
+    return "or" not in words and any(
+        word == "has:attachment" and before != "not" and not before.endswith((":", "-"))
+        for before, word in zip(["", *words], words, strict=False)
     )
 
 

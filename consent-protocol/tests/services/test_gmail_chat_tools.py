@@ -1114,7 +1114,7 @@ async def test_gmail_scan_receipts_autopaginates_retries_429_computes_exact_tota
     assert "coverage_note" not in res
     # The answer copies these names into its table, so none of them may look like code.
     invoice = res["pending_invoices"][0]
-    assert (invoice["type"], invoice["due"]) == ("Unpaid invoice", "Nov 30, 2026")
+    assert (invoice["type"], invoice["due"]) == ("Unpaid", "Nov 30, 2026")
     names = {name for item in res["items"] for name in item} - {"source_ref"}
     assert not [name for name in names if "_" in name]
 
@@ -2696,6 +2696,20 @@ def test_an_email_not_checked_for_files_is_never_counted_as_having_none():
         ("-has:attachment", False),
         ("invoice OR has:attachment", False),
         ("(invoice OR has:attachment)", False),
+        ('subject:"weekly plan" has:attachment', True),
+        ("from:(alex OR sam) HAS:attachment", True),
+        ('subject:"has:attachment"', False),
+        ('"how to use has:attachment in search"', False),
+        ('"(" has:attachment ")"', True),
+        ('from:alex "has:attachment', False),
+        ("subject:(plan has:attachment)", False),
+        ("((plan OR draft) OR has:attachment)", False),
+        ("-(plan (draft) has:attachment)", False),
+        ("{(plan) has:attachment}", False),
+        ("- has:attachment", False),
+        ("NOT has:attachment", False),
+        ("subject: has:attachment", False),
+        ("has:attachment-list", False),
     ],
 )
 def test_only_a_search_for_files_proves_every_result_has_one(query, expected):
