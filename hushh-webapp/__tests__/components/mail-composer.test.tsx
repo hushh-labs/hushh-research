@@ -587,6 +587,45 @@ it("greets the one person a new email goes to by name", async () => {
   await waitFor(() => expect(field("Message")).toHaveValue("Hello Alex,\n\nIs the hall free?"));
 });
 
+describe("an email that is passed on", () => {
+  const quote = "---------- Forwarded message ---------\nFrom: Alex Example\n\nHi Jordan,\n\nThe plan is attached.";
+  const passed: MailComposerRequest = { kind: "new", box: work, prefill: { to: "", subject: "Fwd: Plan", body: "", title: "Forward", quote, attachments: [{ id: `att_${"f".repeat(24)}`, name: "plan.pdf", mime: "application/pdf", size: 4, sha256: "d".repeat(64) }] } };
+
+  it("opens with the signature above it and its files, and closes without a question", async () => {
+    show(passed);
+    expect(screen.getByRole("dialog", { name: "Forward" })).toBeVisible();
+    await waitFor(() => expect(field("To")).toHaveFocus());
+    expect(field("Message")).toHaveValue(`Sam Rivera\n\n${quote}`);
+    expect(screen.getByText("plan.pdf")).toBeVisible();
+    close();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mail.discardAttachments).toHaveBeenCalledWith([`att_${"f".repeat(24)}`]);
+  });
+
+  it("is not questioned for words the owner did not write, and keeps them under new ones", async () => {
+    delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "", body: "Here is the plan.", missingDetails: [] });
+    show(passed);
+    type("To", "ada@example.test");
+    fireEvent.click(button("Remove plan.pdf"));
+    fireEvent.click(button("Write it for me"));
+    type("What should this email say?", "Pass on the plan");
+    fireEvent.click(button("Write it"));
+    await waitFor(() => expect(field("Message")).toHaveValue(`Here is the plan.\n\n${quote}`));
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+  });
+});
+
+it("starts with everyone in Cc for Reply all", async () => {
+  show({ ...reply, replyAll: true } as MailComposerRequest);
+  await ready();
+  expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent("lee@example.test");
+  type("Message", "Yes.");
+  fireEvent.click(button("Confirm and send"));
+  await waitFor(() => expect(drafts.saveMailDraft).toHaveBeenCalled());
+  expect(drafts.saveMailDraft.mock.calls[0]![1].draft).toMatchObject({ cc: ["lee@example.test"], replyAll: true });
+});
+
 describe("a new email", () => {
   it("is sent from the mailbox chosen in the window, to everyone typed", async () => {
     show(fresh, [work, home]);

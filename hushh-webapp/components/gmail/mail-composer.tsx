@@ -11,7 +11,7 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments";
 import { mailAvatarIdentity } from "@/lib/mail/mail-avatar-identity";
 import { draftAge } from "@/lib/mail/mail-card-record";
-import type { FollowupMailbox, MailFollowup } from "@/lib/mail/mail-followup-model";
+import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
@@ -53,11 +53,21 @@ export type MailReplyCard = {
   schedule?: false | { at?: string; send: (draft: Draft, when: Date, signal: AbortSignal) => Promise<string> };
 };
 /** A new email another screen already started for the owner. `about` says what it is for, above the fields. */
-export type MailPrefill = { to: string; subject: string; body: string; about?: string };
+export type MailPrefill = {
+  to: string; subject: string; body: string; about?: string;
+  /** The name of the window. */
+  title?: string;
+  /** An email passed on, below the owner's own words and signature. */
+  quote?: string;
+  /** Files already with the private agent. */
+  attachments?: MailAttachment[];
+};
 export type MailComposerRequest =
   | { kind: "new"; box: FollowupMailbox; prefill?: MailPrefill }
   | {
       kind: "reply"; box: FollowupMailbox; source: string; subject: string; to: string | null;
+      /** Starts with the others on the email in Cc, as the Reply all box does. */
+      replyAll?: boolean;
       /** The owner asked for this reply to be written, so writing starts at once. Otherwise it opens empty. */
       ask?: { expectation: string; obligations?: DraftObligation[]; writing?: DraftWriting };
       card?: MailReplyCard;
@@ -138,7 +148,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const { vaultOwnerToken } = useVault();
   // Signed once, when the window opens, so an untouched draft is never mistaken for the owner's own words.
   const [prefill] = useState(() => request.kind === "new" && request.prefill
-    ? { ...request.prefill, body: [request.prefill.body, ownerSignatureName(user, request.box.address)].filter(Boolean).join("\n") }
+    ? { ...request.prefill, body: withQuote([request.prefill.body, ownerSignatureName(user, request.box.address)].filter(Boolean).join("\n"), request.prefill.quote) }
     : undefined);
   /** Until Mail locks. A silent renewal of the session leaves an open email able to send and save. */
   const [unlocked] = useState(snapshotVaultUnlockGeneration);
@@ -155,7 +165,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     : prefill ? { subject: prefill.subject, body: prefill.body }
     : held ? { subject: held.kept.subject, body: held.kept.body }
     : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: "" });
-  const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : held ? { cc: list(held.kept.cc), bcc: list(held.kept.bcc), attachments: held.draft.attachments } : {});
+  const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : held ? { cc: list(held.kept.cc), bcc: list(held.kept.bcc), attachments: held.draft.attachments } : prefill ? { attachments: prefill.attachments } : {});
   /** The email can ask the owner to take over, or to pass it on: the reply is then for that person. */
   const [goes, setGoes] = useState<Pick<Draft, "handOver" | "delegate">>({ handOver: card?.draft?.handOver, delegate: card?.draft?.delegate });
   /** The owner turned this reply into an email of its own, so nothing ties it to the conversation. */
@@ -224,6 +234,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         setTo(found.to);
         setWords((now) => ({ ...now, subject: found.subject }));
         setReplyAllCc(found.replyAllCc);
+        if (reply.replyAll && found.replyAllCc.length) setExtra((now) => ({ ...now, replyAll: true, cc: [...new Set([...(now.cc ?? []), ...found.replyAllCc])] }));
       }, (cause) => {
         if (controller.signal.aborted || !(cause instanceof ReplyRefused)) return;
         setTo("");
@@ -302,7 +313,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body !== card.draft.body || words.subject !== card.draft.subject || to !== card.draft.to || unfinished ||
     JSON.stringify(pickExtra(extra)) !== JSON.stringify(pickExtra(card.draft))
 ) : prefill ? Boolean(
-    words.body !== prefill.body || words.subject !== prefill.subject || to !== prefill.to || files.length ||
+    words.body !== prefill.body || words.subject !== prefill.subject || to !== prefill.to || files.map((file) => file.id).join() !== (prefill.attachments ?? []).map((file) => file.id).join() ||
     extra.cc?.length || extra.bcc?.length || unfinished || wish.trim(),
   ) : Boolean(
     words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
@@ -554,7 +565,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           instruction: words.subject.trim() ? `${wish.trim()}\n\nSubject: ${words.subject.trim()}` : wish.trim(),
         });
         notes = answer.missingDetails;
-        after = { subject: words.subject.trim() ? words.subject : answer.subject, body: answer.body };
+        // An email that is passed on stays under the new words.
+        const quote = prefill?.quote && words.body.includes(prefill.quote) ? prefill.quote : undefined;
+        after = { subject: words.subject.trim() ? words.subject : answer.subject, body: withQuote(answer.body, quote) };
       }
       signal.throwIfAborted();
       // An empty greeting gets the name of the one person this goes to, or goes.
@@ -687,7 +700,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     <>
     <AdaptiveDetailSurface
       open={open}
-      title={inThread ? "Reply" : saved ? "Draft" : prefill ? "Mail draft" : "New email"}
+      title={inThread ? "Reply" : saved ? "Draft" : prefill ? prefill.title ?? "Mail draft" : "New email"}
       onOpenChange={(next) => { if (!next) askToClose(); }}
       onCloseAutoFocus={(event) => {
         const back = typeof opener.from === "function" ? opener.from() : opener.from;
@@ -765,7 +778,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
               {past ? <p role="status" className={styles.note}>That time has passed. Choose a later time.</p> : null}
               <div className={styles.actions}>
                 <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
-                  {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill ? "Approve & send" : "Confirm and send"}
+                  {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
                 </button>
                 {prefill && !sendAt ? (
                   <button type="button" className={styles.link} disabled={still || attaching || !words.body.trim()} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
@@ -870,7 +883,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           : answering ? "One can read this conversation and write the message. You can change it before you send." : "One can write the message once you say what it is about. You can change it before you send."}
       </p>
       {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
-      {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill ? bodyField : firstField} />}
+      {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill?.to ? bodyField : firstField} />}
     </AdaptiveDetailSurface>
     <BriefDialog open={open && timing !== null} onOpenChange={(next) => { if (!next) setTiming(null); }} title="Send later"
       description={`Times are in ${zoneName(timing ?? new Date())}.`}
@@ -883,6 +896,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
 /** "India Standard Time": the time zone this device is in on that day. */
 const zoneName = (when: Date) => new Intl.DateTimeFormat(undefined, { timeZoneName: "long" }).formatToParts(when).find(({ type }) => type === "timeZoneName")?.value ?? "your local time";
+
+const withQuote = (body: string, quote?: string) => (quote ? `${body}\n\n${quote}` : body);
 
 function Mailbox({ address }: { address: string }) {
   const { label, seed, initials } = mailAvatarIdentity(null, address);

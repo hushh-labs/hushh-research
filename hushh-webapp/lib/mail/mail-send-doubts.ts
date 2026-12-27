@@ -9,6 +9,9 @@ const NOBODY = new Set(("all everyone everybody team folks there both sir madam 
   "committee board staff department recruiter concerned whom it may").split(" "));
 /** An address like this does not say who reads it. */
 const SHARED = /^(?:info|contact|hello|hi|support|sales|admin|office|team|desk|help|billing|accounts?|hr|careers|jobs|mail|no-?reply|service|enquiries|inquiries)\b/;
+/** An email that is passed on is below this line. Its words are not the owner's. */
+const FORWARDED = /^[ \t]*-{2,}[ \t]*Forwarded message[ \t]*-{2,}[ \t]*$/imu;
+const ownWords = (body: string) => body.split(FORWARDED)[0]!;
 const letters = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const words = (text: string) => letters(text).split(/[^\p{L}]+/u).filter(Boolean);
 
@@ -23,7 +26,7 @@ function couldBe(name: string, address: string) {
 
 /** The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits. */
 export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
-  const found = GREETING.exec(body)?.[1];
+  const found = GREETING.exec(ownWords(body))?.[1];
   if (!found) return "";
   const seen = [...to.split(","), ...cc].map((address) => address.trim()).filter(Boolean);
   for (const person of found.split(/\s*(?:&|\band\b)\s*/iu)) {
@@ -43,4 +46,4 @@ const NOT_MINE = /\b(?:you(?:'ve|’ve| have)?|your|no|not|without|any|an? earli
 
 /** The words promise a file and there is none. */
 export const attachmentDoubt = ({ body, attachments }: Draft): string =>
-  !attachments?.length && ATTACHED.test(body.replace(NOT_MINE, "")) ? "Your message mentions an attachment, but no file is attached." : "";
+  !attachments?.length && ATTACHED.test(ownWords(body).replace(NOT_MINE, "")) ? "Your message mentions an attachment, but no file is attached." : "";
