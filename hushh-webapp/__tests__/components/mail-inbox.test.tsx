@@ -570,6 +570,31 @@ describe("Places in Mail", () => {
 
   it("shows in Trash what was just deleted elsewhere, and reads Trash again each time", async () => {
     mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3 }));
+  it("does not answer an open email in Spam or Trash, and restores one from Trash", async () => {
+    mail.page.mockImplementation(async (_box, { query }) => ({ items: rowsOf(query === "in:trash" ? "binned" : query ? "junk" : "work", 3), next_cursor: null, total: 3 }));
+    render(<Sections onForward={vi.fn()} />);
+    await screen.findByText("work subject 1");
+    const has = (name: RegExp) => within(screen.getByRole("article", { name: "Opened email" })).queryAllByRole("button", { name }).length > 0;
+    const answers = [/^Reply/, /^Forward$/, /^Summarize$/];
+    const read = async (subject: RegExp) => { fireEvent.click(row(subject)); await screen.findByText("The whole letter."); };
+    await read(/work subject 2,/);
+    expect(answers.map(has)).toEqual([true, true, true]);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Inbox" }));
+    goToMail("Spam");
+    await screen.findByText("junk subject 2");
+    await read(/junk subject 2,/);
+    expect([...answers, /^Delete$/, /^Restore$/].map(has)).toEqual([false, false, false, true, false]);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Spam" }));
+    goToMail("Trash");
+    await screen.findByText("binned subject 2");
+    await read(/binned subject 2,/);
+    expect([...answers, /^Delete$/, /^Restore$/].map(has)).toEqual([false, false, false, false, true]);
+    fireEvent.click(within(screen.getByRole("article", { name: "Opened email" })).getByRole("button", { name: "Restore" }));
+    expect(screen.queryByRole("article", { name: "Opened email" })).toBeNull();
+    expect(subjects()).toEqual(["binned subject 1", "binned subject 3"]);
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toContain("untrash"));
+  });
+
     render(<Sections />);
     await screen.findByText("work subject 2");
     goToMail("Trash");

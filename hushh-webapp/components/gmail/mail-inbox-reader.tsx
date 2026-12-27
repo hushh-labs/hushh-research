@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { Archive, ChevronLeft, Clock3, Mail, MailOpen, Star, Trash2 } from "@/components/icons";
+import { Archive, ArchiveRestore, ChevronLeft, Clock3, Mail, MailOpen, Star, Trash2 } from "@/components/icons";
 import type { MailForward } from "@/lib/mail/mail-forward";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailInboxAction } from "@/lib/mail/mail-inbox-model";
@@ -28,6 +28,8 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
   tools?: ReactNode;
 }) {
   const { box, source } = item;
+  // What is in Trash or Spam is put back or deleted, never answered.
+  const answerable = kind !== "trash" && kind !== "spam";
   const reader = useRef<HTMLElement>(null);
   // Opening is a change of place, so focus moves to it.
   useEffect(() => { reader.current?.focus({ preventScroll: true }); }, []);
@@ -52,14 +54,17 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
                 : <button key="read" type="button" aria-label="Mark unread" title="Mark unread" onClick={() => onChange("mark_unread")}><Mail aria-hidden="true" /></button>}
             </>
           ) : null}
-          <button type="button" className={own.delete} onClick={() => onChange("trash")}><Trash2 aria-hidden="true" />Delete</button>
+          {kind === "trash"
+            ? <button type="button" className={own.named} onClick={() => onChange("untrash")}><ArchiveRestore aria-hidden="true" />Restore</button>
+            : <button type="button" className={own.named} onClick={() => onChange("trash")}><Trash2 aria-hidden="true" />Delete</button>}
         </div>
       </div>
       <div className={`${styles.card} ${styles.readerCard}`}>
         {showMailbox ? <p className={styles.readerMailbox}>{box.address}</p> : null}
         {tools}
         <MailThread box={box} source={source} subject={item.subject} sender={item.sender} receivedAt={item.received_at} count={item.message_count} marked={null}
-          onReply={(from) => onReply({ ...item, source: from })} onReplyAll={(from) => onReply({ ...item, source: from }, true)} onForward={onForward} />
+          onReply={answerable ? (from) => onReply({ ...item, source: from }) : undefined} onReplyAll={answerable ? (from) => onReply({ ...item, source: from }, true) : undefined}
+          onForward={answerable ? onForward : undefined} />
       </div>
     </article>
   );

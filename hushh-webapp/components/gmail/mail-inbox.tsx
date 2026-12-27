@@ -507,11 +507,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
-            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : kind === "trash" ? (
-              <button type="button" className={styles.link} onClick={() => { change("untrash", [openedNow]); close(); }}>Restore from Trash</button>
-            ) : null}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
             onChange={(action) => {
-              if (kind === "trash" && action === "trash") return void toast("Already in Trash");
               change(action, [openedNow]);
               if (action === "archive" || action === "trash" || action === "untrash") close();
             }} onForward={onForward && ((prefill) => onForward(openedNow, prefill))} />
