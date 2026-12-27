@@ -224,7 +224,8 @@ describe("Invitations for a private agent's own login", () => {
     const partial: InvitationCheck = { ...free, state: "unknown", complete: false, uncheckedNames: ["work@example.test"] };
     load("private", [invite()], partial);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await waitForCheck();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
     expect(within(sheet).getByText(/Couldn’t check work@example\.test/)).toBeInTheDocument();
     const reads = mock.readInvitationCheck.mock.calls.length;
@@ -241,7 +242,8 @@ describe("Invitations for a private agent's own login", () => {
   it("accepts plainly once Check again finds the time free, and keeps the question when the check fails", async () => {
     load("private", [invite()], { ...free, state: "unknown", complete: false });
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await waitForCheck();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
     mock.readInvitationCheck.mockResolvedValue(free);
     fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
@@ -254,7 +256,8 @@ describe("Invitations for a private agent's own login", () => {
   it("shows an all-day event as all day, never as a meeting at that time", async () => {
     load("private", [invite()], { ...busy, clashes: [{ title: "Annual leave", start: { date: "2026-11-25" }, end: { date: "2026-11-26" }, accountEmail: null }] });
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await waitForCheck();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
     expect(within(sheet).getByText("Annual leave")).toBeInTheDocument();
     expect(within(sheet).getByText("All day")).toBeInTheDocument();
