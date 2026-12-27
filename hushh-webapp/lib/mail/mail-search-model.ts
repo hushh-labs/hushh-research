@@ -112,11 +112,17 @@ export const isPlainSearch = ({ text, person }: MailSearch) => !person && Boolea
 /** The words of a search as Gmail takes them. `people` are those the typed letters stand for. */
 export function mailSearchQuery({ text, person }: MailSearch, people: readonly MailPerson[] = []): string {
   const typed = text.trim().replace(/\s+/g, " ");
-  const query = person
-    ? `{${["from", "to"].flatMap((word) => addressesOf(person).map((address) => `${word}:${address}`)).join(" ")}}`
-    : typed && !hasOperators(typed) && people.length
-      ? `{(${typed}) ${people.flatMap(addressesOf).map((address) => `from:${address}`).join(" ")}}`
-      : typed;
+  if (person) {
+    const own = addressesOf(person);
+    const of = (count: number) => `{${["from", "to"].flatMap((word) => own.slice(0, count).map((address) => `${word}:${address}`)).join(" ")}}`;
+    let count = own.length;
+    // Long addresses: the last ones are left out. Without any, the search would find every email.
+    while (count > 1 && of(count).length > MAX_QUERY) count -= 1;
+    return of(count);
+  }
+  const query = typed && !hasOperators(typed) && people.length
+    ? `{(${typed}) ${people.flatMap(addressesOf).map((address) => `from:${address}`).join(" ")}}`
+    : typed;
   return query.length <= MAX_QUERY ? query : typed.slice(0, MAX_QUERY);
 }
 
