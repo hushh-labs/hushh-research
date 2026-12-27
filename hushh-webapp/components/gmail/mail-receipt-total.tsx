@@ -5,7 +5,7 @@ import styles from "./mail-inbox.module.css";
 import own from "./mail-receipt-total.module.css";
 
 /** One line above the Receipts list: what they add up to in a month, and the months before it. */
-export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAdded, onShowMath, onShowRecurring }: {
+export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAdded, addedRead = !withoutAdded, onShowMath, onShowRecurring }: {
   state: ReceiptMonthState | null;
   /** Missing where there is no month to go to. */
   onEarlier?: () => void;
@@ -13,6 +13,8 @@ export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAd
   onRetry: () => void;
   /** The owner's own costs could not be read, so they are not in the sum. */
   withoutAdded?: boolean;
+  /** The owner's own costs are in the sum. Not so while they are still being read. */
+  addedRead?: boolean;
   onShowMath: () => void;
   onShowRecurring: () => void;
 }) {
@@ -37,7 +39,7 @@ export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAd
     <div className={styles.total}>
       <div role="status">
         <p>{month} spending</p>
-        <strong>{ready ? monthTotalCopy(ready) : "Adding up…"}</strong>
+        <strong>{ready ? monthTotalCopy(ready, addedRead) : "Adding up…"}</strong>
         {ready?.partial ? <small>Some receipts weren’t read.</small> : null}
         {ready && withoutAdded ? <small>Costs you added aren’t included. They couldn’t be read.</small> : null}
       </div>
