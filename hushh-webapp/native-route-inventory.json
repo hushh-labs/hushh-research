@@ -1470,8 +1470,8 @@
       "route": "/one/setup",
       "classification": "native-required-functional",
       "initialRoute": "/login?redirect=%2Fone%2Fsetup",
-      "expectedMarker": "native-route-one-setup",
-      "expectedRoute": "/one/setup",
+      "expectedMarker": "native-route-home",
+      "expectedRoute": "/",
       "autoReviewerLogin": true,
       "expectedAuth": "authenticated",
       "allowedDataStates": [
@@ -1568,8 +1568,8 @@
       "route": "/one/setup/gmail",
       "classification": "native-required-functional",
       "initialRoute": "/login?redirect=%2Fone%2Fsetup%2Fgmail",
-      "expectedMarker": "native-route-one-setup",
-      "expectedRoute": "/one/setup",
+      "expectedMarker": "native-route-home",
+      "expectedRoute": "/",
       "autoReviewerLogin": true,
       "expectedAuth": "authenticated",
       "allowedDataStates": [

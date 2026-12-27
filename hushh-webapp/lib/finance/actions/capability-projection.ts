@@ -154,12 +154,6 @@ export function projectKaiActionCapability(input: {
   ) {
     return terminalProjection(action, "One is already claimed for this session.");
   }
-  if (
-    action.action_id === "setup.hub_master_ack" &&
-    input.state.onboarding.root_resolved
-  ) {
-    return terminalProjection(action, "Setup acknowledgement is already complete.");
-  }
   if (action.action_id === "phone_mandate.submit_number") {
     if (input.state.onboarding.phone_verified === true) {
       return terminalProjection(action, "Phone verification is already complete.");

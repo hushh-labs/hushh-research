@@ -3,11 +3,10 @@
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { phoneRecoveryRouteFromHref } from "@/lib/auth/phone-recovery-route";
 import { AuthService } from "@/lib/services/auth-service";
-import { OneSetupGateService } from "@/lib/services/one-setup-gate-service";
 import { PreVaultOnboardingService } from "@/lib/services/pre-vault-onboarding-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
-  buildOneSetupRoute,
+  buildOneChatEntry,
   buildPhoneMandateRoute,
   buildProfileVaultRoute,
   isFirebaseSessionOnlyRoute,
@@ -20,12 +19,6 @@ import {
 import { shouldRequirePhoneMandate } from "@/lib/services/phone-mandate-service";
 import type { PreVaultOnboardingAnswers } from "@/lib/services/pre-vault-onboarding-service";
 
-// Unresolved onboarding opens One's value-first conversational A2UI setup at
-// `/one/setup` (silently provisioning the default private workspace while
-// keeping `/one/setup/cloud` reachable via Hosting settings).
-const PRE_VAULT_ROUTE = ROUTES.ONE_SETUP;
-// The canonical post-auth landing is the root Chat workspace. `/one` remains
-// an explicit dashboard destination; it must not win over an organic login.
 const DEFAULT_HOME_ROUTE = ROUTES.HOME;
 const NO_VAULT_DEFAULT_ROUTE = ROUTES.HOME;
 
@@ -98,40 +91,6 @@ function inviteRedirectTargetFor(path: string): string | null {
 }
 
 export class PostAuthRouteService {
-  /**
-   * Apply the soft first-run One Setup gate to a home-bound destination.
-   *
-   * Returns `ROUTES.ONE_SETUP` only when the caller opted in, the login is
-   * organic (no explicit redirect target), the destination isn't the chat
-   * workspace, and the user has not yet seen the one-time setup nudge.
-   * Otherwise returns the original home route unchanged.
-   *
-   * The chat-workspace exclusion is load-bearing, not cosmetic:
-   * `OnboardingJourneyGuard` unconditionally ejects an already
-   * `setupResolved` account from ANY setup surface back to `ROUTES.ONE_HOME`
-   * ("the one place that catches every arrival path after the one-time gate
-   * resolves" — see that guard's own comment). `applyFirstRunSetupGate` is
-   * only ever invoked for a `setupResolved` user, so once `DEFAULT_HOME_ROUTE`
-   * became `ROUTES.HOME` (chat), nudging here sent a resolved user straight
-   * into that guard's eject path: chat -> ONE_SETUP -> immediately bounced to
-   * ONE_HOME, so the person landed on the dashboard instead of chat, or the
-   * nudge, either one. That guard's rule is intentionally absolute (it exists
-   * to stop a dismissed user ever re-entering setup by any path), so the fix
-   * belongs here: stop attempting a redirect the guard can never let land.
-   */
-  private static applyFirstRunSetupGate(params: {
-    userId: string;
-    homeRoute: string;
-    enableFirstRunSetupGate?: boolean;
-    hasExplicitRedirect: boolean;
-  }): string {
-    if (!params.enableFirstRunSetupGate) return params.homeRoute;
-    if (params.hasExplicitRedirect) return params.homeRoute;
-    if (params.homeRoute === ROUTES.HOME) return params.homeRoute;
-    if (OneSetupGateService.hasSeen(params.userId)) return params.homeRoute;
-    return ROUTES.ONE_SETUP;
-  }
-
   static async resolveAfterLogin(params: {
     userId: string;
     redirectPath?: string;
@@ -139,7 +98,6 @@ export class PostAuthRouteService {
     phoneNumber?: string | null;
     phoneVerified?: boolean | null;
     hostname?: string | null;
-    enableFirstRunSetupGate?: boolean;
     allowNativeRouteAuditBypass?: boolean;
   }): Promise<string> {
     const requestedRoute = normalizeRedirectPath(params.redirectPath);
@@ -181,40 +139,17 @@ export class PostAuthRouteService {
     );
     let phoneVerified = params.phoneVerified === true ||
       remoteState.phoneVerified === true || cachedPhoneVerified;
+    const entry = buildOneChatEntry(
+      isSetupHubRedirect || fallbackPathname === ROUTES.HOME ? setupReturnTo : fallbackRoute,
+    );
     if (remoteState.hasVault) {
-      const setupResolved =
-        PreVaultUserStateService.isSetupResolved(remoteState);
-      if (remoteState.setupCompleted === false && !setupResolved) {
-        if (
-          hasExplicitRedirect &&
-          (isSetupHubRedirect ||
-            fallbackPathname === PRE_VAULT_ROUTE ||
-            fallbackPathname === ROUTES.ONE_SETUP_CLOUD ||
-            fallbackPathname === ROUTES.ONE_SETUP_CONNECTIONS)
-        )
-          return fallbackRoute;
-        return hasExplicitRedirect && fallbackRoute !== PRE_VAULT_ROUTE
-          ? buildOneSetupRoute({ returnTo: fallbackRoute })
-          : PRE_VAULT_ROUTE;
+      if (remoteState.setupCompleted === false) {
+        return !isSetupHubRedirect && isOneSetupSurfaceRoute(fallbackPathname)
+          ? fallbackRoute : entry;
       }
-      if (
-        (isSetupHubRedirect ||
-          fallbackRoute === ROUTES.ONE_SETUP_FINANCE ||
-          fallbackRoute === ROUTES.ONE_SETUP_KAI ||
-          fallbackRoute === ROUTES.LEGACY_ONE_KAI_ONBOARDING ||
-          fallbackRoute === ROUTES.LEGACY_KAI_ONBOARDING) &&
-        setupResolved
-      ) {
-        return setupReturnTo || DEFAULT_HOME_ROUTE;
-      }
-      if (setupResolved && fallbackRoute === DEFAULT_HOME_ROUTE) {
-        return PostAuthRouteService.applyFirstRunSetupGate({
-          userId: params.userId,
-          homeRoute: fallbackRoute,
-          enableFirstRunSetupGate: params.enableFirstRunSetupGate,
-          hasExplicitRedirect,
-        });
-      }
+      if (isSetupHubRedirect) return entry === ROUTES.HOME ? ROUTES.HOME : setupReturnTo ?? ROUTES.HOME;
+      if (fallbackRoute === ROUTES.LEGACY_ONE_KAI_ONBOARDING ||
+          fallbackRoute === ROUTES.LEGACY_KAI_ONBOARDING) return DEFAULT_HOME_ROUTE;
       return fallbackRoute;
     }
 
@@ -266,11 +201,11 @@ export class PostAuthRouteService {
     );
     const resolvedNoVaultRoute = inviteRedirectTarget
       ? invitationNeedsSetup && !setupResolved
-        ? buildOneSetupRoute({ returnTo: inviteRedirectTarget })
+        ? buildOneChatEntry(inviteRedirectTarget)
         : buildProfileVaultRoute(inviteRedirectTarget)
       : setupResolved
         ? NO_VAULT_DEFAULT_ROUTE
-        : PRE_VAULT_ROUTE;
+        : !isSetupHubRedirect && isOneSetupSurfaceRoute(fallbackPathname) ? fallbackRoute : entry;
 
     // Brand-new Google accounts may not have an identity shadow yet. Resolve
     // that missing claim through the existing identity refresh before deciding;
@@ -299,17 +234,10 @@ export class PostAuthRouteService {
         throw new Error("Unable to verify account onboarding. Please try again.");
       }
       return buildPhoneMandateRoute(
-        inviteRedirectTarget ?? resolvedNoVaultRoute,
+        inviteRedirectTarget ?? (resolvedNoVaultRoute === entry
+          ? new URL(entry, "https://one.local").searchParams.get("return_to") ?? ROUTES.HOME
+          : resolvedNoVaultRoute),
       );
-    }
-
-    if (resolvedNoVaultRoute === NO_VAULT_DEFAULT_ROUTE) {
-      return PostAuthRouteService.applyFirstRunSetupGate({
-        userId: params.userId,
-        homeRoute: resolvedNoVaultRoute,
-        enableFirstRunSetupGate: params.enableFirstRunSetupGate,
-        hasExplicitRedirect,
-      });
     }
 
     return resolvedNoVaultRoute;

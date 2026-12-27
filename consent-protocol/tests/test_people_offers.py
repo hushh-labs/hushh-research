@@ -650,3 +650,14 @@ async def test_address_review_is_private_grant_bound_and_replica_safe(chat, monk
     person["email"] = "lani@studio.example"
     monkeypatch.setattr(review, "now", lambda: 9999999999)
     assert await read() is None
+
+
+async def test_a_prior_name_cannot_trigger_a_new_standing_send(chat):
+    chat.state["temp:one_verified_approvals"] = ["connect_requests"]
+    await action_tools.list_my_connections(chat.context("find Menasri"), query="Menasri")
+    chat.state.pop(people_offers.CONNECT_DIRECTIVE)
+    await action_tools.list_my_connections(
+        chat.context("connect"), query="Menasri", request_connection=True
+    )
+    directive = chat.state.get(people_offers.CONNECT_DIRECTIVE, {})
+    assert not directive.get("payload", {}).get("alwaysAllowed")

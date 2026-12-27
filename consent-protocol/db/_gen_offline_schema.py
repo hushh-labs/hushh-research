@@ -13,6 +13,7 @@ TABLES = [
     "consent_audit",
     "consent_exports",
     "consent_export_refresh_jobs",
+    "information_subscriptions",
     "internal_access_events",
     "pkm_blobs",
     "pkm_data",

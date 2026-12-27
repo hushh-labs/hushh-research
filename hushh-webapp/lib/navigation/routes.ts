@@ -443,11 +443,7 @@ export const SETUP_CAPABILITY_ROUTES: Readonly<Record<string, string>> = {
  * generated voice action.
  */
 export const SETUP_NAVIGATION_ROUTES: readonly string[] = [
-  // The hub itself is a browsable home for "what's left to set up" — its own
-  // header contract says a person who has finished onboarding can still browse
-  // here without being trapped. Ejecting the setup-complete owner from the hub
-  // stranded exactly the person the pod-provisioning journey needs: they could
-  // deep-link to the cloud step but never reach it through the product.
+  // Legacy bookmarks must reach the exact redirect before any child guard.
   ROUTES.ONE_SETUP,
   // Product order: the cloud is named and authorized before AI access is chosen.
   ROUTES.ONE_SETUP_CLOUD,
@@ -680,6 +676,14 @@ export function resolveOneSetupReturnTo(
     : null;
 }
 
+export function buildOneChatEntry(returnTo?: string | null): string {
+  const target = normalizeInternalRouteHref(returnTo);
+  if (!target) return ROUTES.HOME;
+  const path = normalizeStaticExportPathname(new URL(target, "https://one.local").pathname);
+  if (isOneSetupRoute(path) || [ROUTES.HOME, ROUTES.LOGIN, ROUTES.PHONE_MANDATE, "/setup", "/onboarding", "/one/onboarding"].some((route) => path === route)) return ROUTES.HOME;
+  return withQuery(ROUTES.HOME, { return_to: target });
+}
+
 export function buildOneSetupConnectionsRoute(
   returnTo?: string | null,
 ): string {
@@ -825,11 +829,7 @@ export function buildKaiAnalysisPreviewRoute(entries?: {
   });
 }
 
-/**
- * The `/one/setup` capability hub — the canonical setup entry. A fresh user
- * lands here; the investor-preferences wizard opens from the finance tile and
- * lives at `/one/setup/finance`.
- */
+/** Match the retired root only, including its static export spelling. */
 export function isOneSetupRoute(pathname: string): boolean {
   return normalizeStaticExportPathname(pathname) === ROUTES.ONE_SETUP;
 }
@@ -875,7 +875,7 @@ export function isOneSetupNavigationRoute(pathname: string): boolean {
  * source-selection child. The legacy `/one/setup/kai` route is compatibility-only.
  * This is distinct from
  * {@link isOneSetupRoute} and {@link isOneSetupCapabilityRoute}: the wizard is
- * the guided preferences sub-step, while the hub is the root setup surface and
+ * the guided preferences sub-step, while the old hub redirects to chat and
  * the capability handoff is a transient redirector.
  */
 export function isOneSetupWizardRoute(pathname: string): boolean {
@@ -888,7 +888,7 @@ export function isOneSetupWizardRoute(pathname: string): boolean {
 }
 
 /**
- * True for any route in the One setup surface: the canonical `/one/setup` hub,
+ * True for any route in the One setup surface: the legacy `/one/setup` redirect,
  * the investor-preferences wizard at `/one/setup/finance`, OR a per-capability
  * handoff at `/one/setup/<id>`. Guards and chrome use this so all render setup
  * chrome and are allowed through the setup gate while the root flow is
