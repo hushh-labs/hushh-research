@@ -109,7 +109,7 @@ def verify_inputs(operation: str) -> dict[str, str]:
         "phone_schema_origin_attempt": "",
         "nearby_check_in_cohort": "all",
         "frontend_auth_domain_refresh": "false",
-        "traffic_posture": "live",
+        "traffic_posture": "stage_dark",
         "promote_dark_train": "false",
     }
 
@@ -120,14 +120,18 @@ def validate_dispatch(
     event_name="workflow_dispatch",
     ref="refs/heads/main",
     repository=REPOSITORY,
+    hold_active=False,
 ):
-    return verify.validate_dispatch(
-        inputs,
-        event_name=event_name,
-        ref=ref,
-        repository=repository,
-        hold_path=Path("/nonexistent/production-dark-stage-hold.json"),
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        hold_path = Path(directory) / "production-dark-stage-hold.json"
+        hold_path.write_text(json.dumps({"active": hold_active}), encoding="utf-8")
+        return verify.validate_dispatch(
+            inputs,
+            event_name=event_name,
+            ref=ref,
+            repository=repository,
+            hold_path=hold_path,
+        )
 
 
 class ProductionVerificationTests(unittest.TestCase):
@@ -286,7 +290,7 @@ class ProductionVerificationTests(unittest.TestCase):
             "phone_schema_origin_run_id": "123",
             "phone_schema_origin_attempt": "1",
             "nearby_check_in_cohort": "account-1",
-            "traffic_posture": "stage_dark",
+            "traffic_posture": "live",
             "promote_dark_train": "true",
         }
         for field, value in mutations.items():
@@ -315,6 +319,51 @@ class ProductionVerificationTests(unittest.TestCase):
         unknown = verify_inputs("verify_current") | {"unexpected": "true"}
         with self.assertRaises(verify.VerificationError):
             validate_dispatch(unknown)
+
+    def test_dark_stage_posture_defaults_and_missing_hold_fail_closed(self):
+        # Missing hold file must fail closed on deploy.
+        with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_missing"):
+            verify.validate_dispatch(
+                verify_inputs("deploy"),
+                event_name="workflow_dispatch",
+                ref="refs/heads/main",
+                repository=REPOSITORY,
+                hold_path=Path("/nonexistent/production-dark-stage-hold.json"),
+            )
+
+        # Hold file without explicit boolean "active" must fail closed.
+        with tempfile.TemporaryDirectory() as directory:
+            bad_hold = Path(directory) / "hold.json"
+            bad_hold.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_invalid"):
+                verify.load_dark_stage_hold(bad_hold)
+
+        # Empty/omitted traffic_posture defaults fail-closed to stage_dark.
+        omitted_posture = verify_inputs("deploy")
+        omitted_posture["traffic_posture"] = ""
+        self.assertEqual(validate_dispatch(omitted_posture, hold_active=True), "deploy")
+
+        # Non-emergency live deploy with promote_dark_train=false fails closed even when hold is inactive.
+        live_without_promote = verify_inputs("deploy")
+        live_without_promote["traffic_posture"] = "live"
+        live_without_promote["promote_dark_train"] = "false"
+        with self.assertRaisesRegex(verify.VerificationError, "dark_stage_promotion_required"):
+            validate_dispatch(live_without_promote, hold_active=False)
+
+        # Explicit promote_dark_train=true succeeds only when hold is inactive.
+        live_with_promote = {**live_without_promote, "promote_dark_train": "true"}
+        self.assertEqual(validate_dispatch(live_with_promote, hold_active=False), "deploy")
+        with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_active"):
+            validate_dispatch(live_with_promote, hold_active=True)
+
+        # Isolated emergency hotfix stays admitted for live posture with promote_dark_train=false.
+        emergency = {
+            **live_without_promote,
+            "emergency_source_ref": "hotfix/live-recovery",
+            "emergency_reason": "INC-202 isolated emergency hotfix",
+        }
+        self.assertEqual(validate_dispatch(emergency, hold_active=True), "deploy")
+        self.assertEqual(validate_dispatch(emergency, hold_active=False), "deploy")
 
     def test_compare_blocks_serving_drift_and_failed_public_health(self):
         with tempfile.TemporaryDirectory() as directory:
