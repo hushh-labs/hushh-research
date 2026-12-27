@@ -2070,9 +2070,11 @@ tests/services/test_plaid_runtime_config.py
 tests/test_approval_policy.py
 tests/test_confidential_sandbox_domain_tools.py
 tests/test_cross_ring_isolation.py
+tests/test_finance_jhumma_pdf_regressions.py
 tests/test_helium_autowriter.py
 tests/test_one_adk_agent_parity_toolsets.py
 tests/test_one_location_list_state_resilience.py
+tests/test_p0_goals_loop_guard_and_telemetry.py
 tests/test_scheduled_memory_review.py
 tests/test_shared_chat_summary.py
 

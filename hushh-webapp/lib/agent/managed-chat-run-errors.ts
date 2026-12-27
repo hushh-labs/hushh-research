@@ -5,6 +5,8 @@ const MESSAGES: Record<string, string> = {
   // No chat was created. The person keeps the most chats One holds; say how to go on.
   CHAT_LIMIT_REACHED:
     "You have 1,000 chats, the most One can keep. Open an older chat to continue it, or delete one to start a new chat.",
+  AGENT_RUNTIME_LLM_CALL_LIMIT:
+    "One reached the step limit for this request. Check completed steps before continuing with a smaller request.",
   RESOURCE_EXHAUSTED: MODEL_CAPACITY_MESSAGE,
   MODEL_UNAVAILABLE: "One's model service was briefly unavailable. Please try again.",
   SERVER_RESTARTING: "One was interrupted because the service restarted. Please send that again.",

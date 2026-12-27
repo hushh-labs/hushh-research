@@ -19,6 +19,15 @@ describe("Chat limit", () => {
     expect(copy).toContain("delete one");
   });
 
+  it("distinguishes a turn step limit from the number of saved chats", () => {
+    const { output } = consumeNativeAdkFrames(
+      createNativeAdkTurnOutput(),
+      'event: error\ndata: {"code":"AGENT_RUNTIME_LLM_CALL_LIMIT"}\n\n',
+    );
+    expect(output.errorCode).toBe("AGENT_RUNTIME_LLM_CALL_LIMIT");
+    expect(formatAgentChatErrorMessage("", output.errorCode)).toContain("Check completed steps");
+  });
+
   it("an unknown code still reads as the generic failure", () => {
     const { output } = consumeNativeAdkFrames(
       createNativeAdkTurnOutput(),

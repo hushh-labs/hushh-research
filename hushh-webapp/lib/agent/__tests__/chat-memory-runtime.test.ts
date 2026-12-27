@@ -603,6 +603,30 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toContain("- Owner detail a");
   });
 
+  it.each([
+    ["is refused", { success: false }, 1],
+    ["keeps finding newer memory", { success: false, conflict: true }, 3],
+  ])("waits longer after each run whose save %s, and starts afresh once one lands", async (_name, refused, perRun) => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const save = mocks.replace.getMockImplementation()!;
+    mocks.replace.mockImplementation(async () => refused);
+    const rewrite: Rewrite = vi.fn(async input => ({ markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Owner detail a") }));
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    // Runs at 1, 2, 4, 8, 16 and 32 minutes, not one every minute.
+    expect(rewrite).toHaveBeenCalledTimes(6 * perRun);
+    mocks.replace.mockImplementation(save);
+    expect(await runtime.trigger("remember")).toBe(true);
+    expect(memory.markdown).toContain("- Owner detail a");
+    mocks.replace.mockImplementation(async () => refused);
+    const paid = rewrite.mock.calls.length;
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a"), source("b")] });
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(rewrite).toHaveBeenCalledTimes(paid + 2 * perRun);
+  });
+
   it("tells the owner when a chat could not be saved, and only then lets it go", async () => {
     memory.markdown = emptyMemoryV2();
     const onV2Dropped = vi.fn();
@@ -967,6 +991,21 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite).toHaveBeenCalledOnce();
     expect(rewrite.mock.calls[0]![0].messages.map(m => m.id)).toEqual(["fact-1", "fact-2"]);
     expect(memory.markdown).toContain("Prefers morning flights");
+  });
+
+  it("keeps the mutation barrier closed when one registration fails before its sibling settles", async () => {
+    vi.useFakeTimers();
+    const { runtime } = create();
+    let finish!: () => void;
+    runtime.trackRegistration(Promise.reject(new Error("registration failed")));
+    runtime.trackRegistration(new Promise<void>(resolve => { finish = resolve; }));
+    const released = vi.fn();
+    const reader = runtime.awaitSettled(5000, "mutations").then(released);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(released).not.toHaveBeenCalled();
+    finish();
+    await reader;
+    expect(released).toHaveBeenCalledWith(true);
   });
 
   it("joins source hashing and concurrent completed turns without blocking registration or rewriting twice", async () => {

@@ -23,7 +23,7 @@ vi.mock("@/lib/vault/one-chat-key", () => ({
 import { ApiError } from "@/lib/services/api-client";
 import {
   WorldModelResearchService,
-  isWorldModelPrivateRuntimeRequiredError,
+  worldModelPlacementRefusal,
   pwmReportSchema,
   pwmResultSchema,
 } from "@/lib/services/world-model-research-service";
@@ -969,19 +969,59 @@ describe("PWM live progress", () => {
     await expect(run).rejects.toThrow();
   });
 
+  it.each(["pending", "unplaced", undefined])("retries %s placement and recovers without disabling research", async (hostingMode) => {
+    const code = "AGENT_PRIVATE_RUNTIME_REQUIRED";
+    const saved = { status: "saved", pkm_written: false };
+    api.mockRejectedValueOnce(new ApiError(code, 409, { detail: { code, hostingMode } }))
+      .mockResolvedValueOnce(saved);
+    const onResult = vi.fn();
+    const onInterrupted = vi.fn();
+    const onPlacementUnavailable = vi.fn();
+    const run = WorldModelResearchService.observe({
+      ...session, signal: new AbortController().signal, onResult, onInterrupted, onPlacementUnavailable,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(onInterrupted).toHaveBeenCalledOnce();
+    await vi.runAllTimersAsync();
+    await run;
+    expect(api.mock.calls.map(call => call[0])).toEqual(["/api/one/world-model/ensure", "/api/one/world-model/jobs"]);
+    expect(onPlacementUnavailable).not.toHaveBeenCalled();
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it("retains a refused ensure through the POST cooldown when no job exists yet", async () => {
+    api.mockRejectedValueOnce(new ApiError("Request failed: 409", 409, {
+      error: { detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED:pending" } },
+    })).mockImplementation(async path => path.endsWith("/jobs")
+      ? { status: "unavailable", pkm_written: false }
+      : { status: "saved", pkm_written: false });
+    const onResult = vi.fn();
+    const run = WorldModelResearchService.observe({
+      ...session, signal: new AbortController().signal, onResult,
+    });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(onResult).not.toHaveBeenCalled();
+    expect(api.mock.calls.filter(([path]) => path.endsWith("/ensure"))).toHaveLength(1);
+    await vi.runAllTimersAsync();
+    await run;
+    expect(api.mock.calls.filter(([path]) => path.endsWith("/ensure"))).toHaveLength(2);
+    expect(onResult).toHaveBeenCalledExactlyOnceWith({ status: "saved", pkm_written: false });
+  });
+
   it("treats BYOC 409 AGENT_PRIVATE_RUNTIME_REQUIRED on ensure, jobs, and stream as a clean placement boundary without retrying or throwing", async () => {
     const byocError = new ApiError("AGENT_PRIVATE_RUNTIME_REQUIRED", 409, {
-      detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED" },
+      detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED", hostingMode: "byoc" },
     });
-    expect(isWorldModelPrivateRuntimeRequiredError(byocError)).toBe(true);
+    expect(worldModelPlacementRefusal(byocError)).toBe("byoc");
     expect(
-      isWorldModelPrivateRuntimeRequiredError(
+      worldModelPlacementRefusal(
         new ApiError("Wait for current research, then update your research details.", 409, {
           detail: "Wait for current research, then update your research details.",
         }),
       ),
-    ).toBe(false);
-    expect(isWorldModelPrivateRuntimeRequiredError(new ApiError("AGENT_PRIVATE_RUNTIME_REQUIRED", 503))).toBe(false);
+    ).toBeNull();
+    expect(worldModelPlacementRefusal(new ApiError("AGENT_PRIVATE_RUNTIME_REQUIRED", 503))).toBeNull();
 
     // 1. POST /ensure -> 409 AGENT_PRIVATE_RUNTIME_REQUIRED settles via onPlacementUnavailable without onInterrupted or retries.
     api.mockRejectedValueOnce(byocError);
@@ -1023,7 +1063,7 @@ describe("PWM live progress", () => {
     streamFetch.mockReset();
     api.mockResolvedValueOnce(pending);
     streamFetch.mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED" } }), {
+      new Response(JSON.stringify({ detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED", hostingMode: "byoc" } }), {
         status: 409,
         headers: { "Content-Type": "application/json" },
       }),
