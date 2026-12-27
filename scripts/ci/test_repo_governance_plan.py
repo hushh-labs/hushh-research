@@ -157,6 +157,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/test_watch_ci_window.py",
         "scripts/ci/tag-last-known-good.sh",
         "scripts/ci/verify-predecessor-acceptance.py",
+        "scripts/ci/image_input_manifest.py",
+        "scripts/ci/reuse-uat-pod-image.sh",
         "scripts/ops/audit_env_toggles.py",
         "scripts/ops/sync_backend_runtime_secrets.py",
         "scripts/ops/reconcile_oauth_and_mail_posture.py",
@@ -275,6 +277,7 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
         focused = build_selection({"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": name})
         assert "agent-map-integrity" in focused.check_ids
     assert "web-lane-partition" not in selection.check_ids
+    assert "backend-test-selection" not in selection.check_ids
     assert "governance-teams" not in selection.check_ids
     # Owning package/fixture changes retain the topology check without turning
     # ordinary package edits into the entire release-controller regression group.
@@ -310,6 +313,15 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
                         ("focused", ".github/workflows/ci.yml")):
         selected = build_selection({"CI_VALIDATION_LEVEL": level, "CI_CHANGED_FILES": path})
         assert "web-lane-partition" in selected.check_ids
+        assert "backend-test-selection" in selected.check_ids
+    for path in (
+        "consent-protocol/hushh_mcp/consent/token.py",
+        ".agents/skills/backend/SKILL.md",
+        "scripts/ci/backend_test_selection.py",
+    ):
+        selected = build_selection({"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": path})
+        assert selected.error is None
+        assert "backend-test-selection" in selected.check_ids
 
 
 def test_hyphenated_memory_gate_has_the_same_controller_owner_as_its_tests() -> None:
@@ -507,6 +519,47 @@ def test_runner_reports_every_failure_instead_of_stopping_early() -> None:
             assert run.call_count == 1
 
 
+def test_runner_skips_protected_pipeline_edits_only_when_preflight_verified_pr() -> None:
+    from unittest.mock import patch
+
+    checks = (
+        Check("protected-pipeline-edits", (sys.executable, "-c", "raise SystemExit(1)")),
+        Check("protected-pipeline-selftest", (sys.executable, "-c", "raise SystemExit(0)")),
+    )
+    # Without the preflight flag, protected-pipeline-edits still runs and fails closed.
+    with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+        os.environ.pop("CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT", None)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert _run_checks(checks, max_workers=1) == 1
+    # With the preflight flag on a non-PR event, it still executes normally (no silent skip).
+    with patch.dict(
+        os.environ,
+        {
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT": "1",
+        },
+        clear=False,
+    ):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert _run_checks(checks, max_workers=1) == 1
+    # With the preflight flag on a pull_request event, protected-pipeline-edits is skipped
+    # while protected-pipeline-selftest still runs (both serial and parallel modes).
+    with patch.dict(
+        os.environ,
+        {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT": "1",
+        },
+        clear=False,
+    ):
+        for workers in (1, 2):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                assert _run_checks(checks, max_workers=workers) == 0
+            assert "verified in PR Base Policy preflight gate" in stdout.getvalue()
+            assert "[governance:protected-pipeline-selftest]" in stdout.getvalue()
+
+
 def test_local_preflight_preserves_ci_ownership_and_hosted_browser_boundary() -> None:
     from unittest.mock import patch
     source = ROOT / ".agents/skills/repo-operations/scripts/pre_pr_readiness.py"
@@ -640,6 +693,80 @@ def test_local_env_and_runtime_scripts_are_controller_owned() -> None:
         assert "local-runtime-contracts" in selection.check_ids, path
 
 
+def test_parallel_runner_preserves_order_serial_isolation_and_cancellation() -> None:
+    import repo_governance_plan as plan
+
+    with tempfile.TemporaryDirectory() as raw:
+        marker_dir = Path(raw)
+        # Prove two parallel checks genuinely overlap before either finishes,
+        # while the SERIAL_CHECK_IDS check starts strictly after both finish.
+        barrier_code = (
+            "from pathlib import Path; import sys, time; "
+            "d = Path(sys.argv[1]); me = sys.argv[2]; other = sys.argv[3]; "
+            "(d / f'{me}.started').touch(); "
+            "deadline = time.monotonic() + 5.0\n"
+            "while not (d / f'{other}.started').exists() and time.monotonic() < deadline: time.sleep(0.02)\n"
+            "assert (d / f'{other}.started').exists(), 'parallel checks did not overlap'; "
+            "(d / f'{me}.done').touch(); raise SystemExit(int(sys.argv[4]))"
+        )
+        serial_code = (
+            "from pathlib import Path; import sys; d = Path(sys.argv[1]); "
+            "assert (d / 'a.done').exists() and (d / 'b.done').exists(), 'serial check overlapped parallel batch'; "
+            "raise SystemExit(5)"
+        )
+        checks = (
+            Check("web-lane-partition", (sys.executable, "-c", serial_code, raw)),
+            Check("first-parallel", (sys.executable, "-c", barrier_code, raw, "a", "b", "7")),
+            Check("second-parallel", (sys.executable, "-c", barrier_code, raw, "b", "a", "9")),
+        )
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = _run_checks(checks, max_workers=2)
+        assert status == 1
+        err_text = err.getvalue()
+        # Canonical order matches input order (web-lane-partition, first-parallel, second-parallel).
+        i0 = err_text.index("web-lane-partition (exit 5)")
+        i1 = err_text.index("first-parallel (exit 7)")
+        i2 = err_text.index("second-parallel (exit 9)")
+        assert i0 < i1 < i2, err_text
+
+        # Interrupt code (>=124) stops queued work and skips serial tail.
+        serial_ran = marker_dir / "serial.ran"
+        cancel_checks = (
+            Check("interrupt-now", (sys.executable, "-c", "raise SystemExit(130)")),
+            Check("web-lane-partition", (sys.executable, "-c", f"from pathlib import Path; Path({str(serial_ran)!r}).touch()")),
+        )
+        err2 = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err2):
+            assert _run_checks(cancel_checks, max_workers=2) == 130
+        assert not serial_ran.exists()
+        assert "Governance interrupted: interrupt-now (exit 130)" in err2.getvalue()
+
+    # Execution-only PYTEST_ADDOPTS keeps --plan argv untouched while enabling xdist.
+    controller = next(c for c in CHECKS if c.check_id == "release-controller-contracts")
+    env = plan._check_env(controller, {}, parallel_pytest=True)
+    assert env.get("PYTEST_ADDOPTS") == "-n 2 --dist=loadfile"
+    assert "-n" not in controller.argv
+    from unittest.mock import patch
+    with patch.object(plan.os, "cpu_count", return_value=16):
+        cb_env = plan._check_env(controller, {"HUSSH_CI_COMPUTE": "cloudbuild"}, parallel_pytest=True)
+        assert cb_env.get("PYTEST_ADDOPTS") == "-n 6 --dist=loadfile"
+        assert plan._governance_workers({"HUSSH_CI_COMPUTE": "cloudbuild"}) == 8
+    preserved = plan._check_env(controller, {"PYTEST_ADDOPTS": "-n 4"}, parallel_pytest=True)
+    assert preserved.get("PYTEST_ADDOPTS") == "-n 4"
+    # ci-compute-mirror imports gha_workflow/PyYAML and must use the uv project python.
+    mirror = next(c for c in CHECKS if c.check_id == "ci-compute-mirror")
+    assert mirror.argv[:6] == ("uv", "run", "--frozen", "--project", "consent-protocol", "python")
+    assert plan._governance_workers({"CI_GOVERNANCE_WORKERS": "3"}) == 3
+    try:
+        plan._governance_workers({"CI_GOVERNANCE_WORKERS": "0"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("CI_GOVERNANCE_WORKERS=0 must be rejected")
+
+
 def main() -> int:
     tests = (
         test_generated_mirrors_recompute_contracts_without_selecting_controller_regressions,
@@ -662,6 +789,7 @@ def main() -> int:
         test_changed_file_input_is_bounded_and_rejects_traversal,
         test_cli_commands_group_is_machine_readable_and_static,
         test_runner_reports_every_failure_instead_of_stopping_early,
+        test_parallel_runner_preserves_order_serial_isolation_and_cancellation,
         test_validation_results_collect_independent_failures_and_preserve_stops,
     )
     for test in tests:

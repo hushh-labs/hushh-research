@@ -38,7 +38,7 @@ steps:
           >/dev/null 2>&1 || docker buildx use hushh-builder
         docker buildx build \
           --cache-from=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol:buildcache \
-          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol:buildcache,mode=max \
+          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol:buildcache,mode=max,compression=zstd,compression-level=3 \
           --tag gcr.io/$PROJECT_ID/consent-protocol:manual \
           --tag gcr.io/$PROJECT_ID/consent-protocol:latest \
           --tag gcr.io/$PROJECT_ID/consent-protocol:${_IMAGE_TAG} \
@@ -99,7 +99,7 @@ steps:
           >/dev/null 2>&1 || docker buildx use hushh-builder
         docker buildx build \
           --cache-from=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol-pod:buildcache \
-          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol-pod:buildcache,mode=max \
+          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/consent-protocol-pod:buildcache,mode=max,compression=zstd,compression-level=3 \
           --tag gcr.io/$PROJECT_ID/consent-protocol-pod:latest \
           --tag gcr.io/$PROJECT_ID/consent-protocol-pod:${_IMAGE_TAG} \
           --build-arg POD_IMAGE_TAG=${_IMAGE_TAG} \
@@ -970,4 +970,4 @@ substitutions:
 # Options
 options:
   logging: CLOUD_LOGGING_ONLY
-  machineType: "E2_HIGHCPU_8"
+  machineType: "E2_HIGHCPU_32"

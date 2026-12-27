@@ -66,8 +66,14 @@ def test_workflow_is_single_source_zero_checkout_and_public_repo_safe() -> None:
         "issues",
         "pull_request",
     }
-    # pull_request must run ONLY on opened/edited (never synchronize code pushes).
-    assert triggers["pull_request"] == {"types": ["opened", "edited"]}
+    # pull_request must run ONLY on edited (opened is already scanned by Secret Scan;
+    # synchronize code pushes never trigger comment-secret-guard).
+    assert triggers["pull_request"] == {"types": ["edited"]}
+
+    concurrency = workflow["concurrency"]
+    assert concurrency["cancel-in-progress"] is True
+    assert "github.event.comment.id" in concurrency["group"]
+    assert "github.event_name" in concurrency["group"]
 
     permissions = workflow["permissions"]
     assert permissions == {

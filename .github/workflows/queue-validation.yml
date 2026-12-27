@@ -72,6 +72,7 @@ jobs:
           ref: ${{ github.event.merge_group.head_sha }}
           # Preserve the full graph for speculative predecessors and exact tree hashes.
           fetch-depth: 0
+          filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: /config/ci-governance.json
           persist-credentials: false
@@ -142,6 +143,7 @@ jobs:
           ref: ${{ github.event.merge_group.head_sha }}
           # Preserve the full graph for speculative predecessors and exact tree hashes.
           fetch-depth: 0
+          filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: /config/ci-governance.json
           persist-credentials: false

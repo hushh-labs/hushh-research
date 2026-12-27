@@ -20,6 +20,8 @@ DRIVE_PRODUCTION_TOOLS = (
 
 
 CI_PRODUCTION_TOOLS = (
+    "image_input_manifest.py",
+    "reuse-uat-pod-image.sh",
     "github_team_authority.py",
     "github_security_receipt.py",
     "capture_managed_provider_receipt.py",
@@ -76,6 +78,8 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
         "config/ci-governance.json",
         "config/release-cadence.json",
         "scripts/ci/verify-predecessor-acceptance.py",
+        "scripts/ci/await-prebuilt-image.sh",
+        "scripts/ci/uat_backend_build_config.py",
         "scripts/ci/production_recovery_ci.py",
         "scripts/ci/release_acceptance_provenance.py",
         "scripts/ci/uat_exact_ci.py",
