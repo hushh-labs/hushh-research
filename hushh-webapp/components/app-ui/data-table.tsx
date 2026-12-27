@@ -430,7 +430,7 @@ export function DataTable<TData, TValue>({
           // One list: on a wide screen the table scrolls on its own with the
           // header in view, and hands the scroll to the page at either end.
           !paginate &&
-            "md:[&_[data-slot=table-container]]:max-h-[min(70vh,44rem)] md:[&_[data-slot=table-container]]:overflow-y-auto md:[&_[data-slot=table-container]]:overscroll-y-auto",
+            "md:[&_[data-slot=table-container]]:max-h-[min(70vh,44rem)] md:[&_[data-slot=table-container]]:overflow-y-auto md:[&_[data-slot=table-container]]:overscroll-y-auto md:[&_[data-slot=table-container]]:scroll-pt-11",
           resolvedTableShellClassName,
         )}
         data-slot="surface-data-table-shell"
@@ -439,7 +439,7 @@ export function DataTable<TData, TValue>({
           <TableHeader
             className={
               stickyHeader || !paginate
-                ? "sticky top-0 z-10 bg-[color:var(--app-card-surface-sticky-header-solid)] backdrop-blur"
+                ? "sticky top-0 z-20 border-b border-border bg-[color:var(--app-card-surface-sticky-header-solid)] [&_th]:bg-[color:var(--app-card-surface-sticky-header-solid)]"
                 : undefined
             }
           >

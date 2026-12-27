@@ -678,17 +678,19 @@ export function EditHoldingModal({
             onCalendarOpenChange={setCalendarOpen}
             onChange={(value) => handleChange("acquisition_date", value)}
           />
+        </div>
 
-          {/* Gain/Loss Preview */}
+        <DrawerFooter className="shrink-0 space-y-2.5 border-t bg-background/95 pb-[max(1rem,var(--app-safe-area-bottom-effective))]">
+          {/* Keep Gain/Loss summary pinned above the fold right next to Save */}
           {!cashLike && (gainPreview.gainLossValue !== null || gainPreview.gainLossPct !== null) && (
-            <div className="p-4 rounded-2xl bg-muted/30 border border-border/50">
-              <p className="ui-text-row-description text-muted-foreground">Unrealized gain / loss</p>
-              <HoldingGainLoss holding={gainPreview} showPercentage className="ui-text-row-label-emphasized mt-1 block tabular-nums" />
+            <div
+              data-testid="edit-holding-gain-preview"
+              className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2"
+            >
+              <span className="ui-text-row-description text-muted-foreground">Unrealized gain / loss</span>
+              <HoldingGainLoss holding={gainPreview} showPercentage className="ui-text-row-label-emphasized tabular-nums" />
             </div>
           )}
-        </div>
- 
-        <DrawerFooter className="shrink-0 border-t bg-background/80 pb-[max(1rem,var(--app-safe-area-bottom-effective))]">
           <div className="grid w-full grid-cols-2 gap-3">
             <DrawerClose asChild>
               <Button

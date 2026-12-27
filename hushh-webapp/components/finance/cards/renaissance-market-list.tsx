@@ -31,6 +31,7 @@ import {
   formatNativeCurrency,
   inferListingCurrency,
 } from "@/lib/finance/market-value-format";
+import { formatMarketQuoteTime } from "@/lib/finance/market-quote-time";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { isMarketSessionOpen, useLiveMarketQuotes } from "@/lib/finance/use-live-market-quotes";
 import {
@@ -162,6 +163,7 @@ export function RiaPicksList({
   const baseSelectedRow = selectedSeed ? rows.find(row =>
     (row.quote_symbol || row.symbol) === (selectedSeed.quote_symbol || selectedSeed.symbol)) || selectedSeed : null;
   const [query, setQuery] = useState("");
+  const [sortOrder, setSortOrder] = useState<"curated" | "az" | "gainers" | "cap">("curated");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
     const trimmed = query.trim();
@@ -294,7 +296,13 @@ export function RiaPicksList({
 
   const filteredRows = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    const baseMatches = rows.filter((row) => {
+    const upperQuery = query.trim().toUpperCase();
+    const canonicalRoot = (sym: string) => sym.trim().toUpperCase().replace(/\.[A-Z]+$/, "");
+
+    const seenSymbols = new Set<string>();
+    const seenNameKeys = new Set<string>();
+    const baseMatches: KaiHomeRenaissanceItem[] = [];
+    for (const row of rows) {
       const matchesTier =
         tierFilter === ALL_FILTER ||
         String(row.tier || "")
@@ -305,25 +313,50 @@ export function RiaPicksList({
         rowSector(row) === sectorFilter;
       const matchesQuery =
         !normalizedQuery || rowSearchText(row).includes(normalizedQuery);
-      return matchesTier && matchesSector && matchesQuery;
-    });
+      if (!matchesTier || !matchesSector || !matchesQuery) continue;
+      const sym = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
+      const root = canonicalRoot(sym);
+      const nameKey = `${root}:${String(row.company_name || "").trim().toLowerCase()}`;
+      if (sym && (seenSymbols.has(sym) || seenSymbols.has(root) || seenNameKeys.has(nameKey))) continue;
+      if (sym) {
+        seenSymbols.add(sym);
+        seenSymbols.add(root);
+        seenNameKeys.add(nameKey);
+      }
+      baseMatches.push(row);
+    }
 
-    if (!normalizedQuery) return baseMatches;
+    if (!normalizedQuery) {
+      if (sortOrder === "curated") return baseMatches;
+      return [...baseMatches].sort((left, right) => {
+        if (sortOrder === "az") {
+          return String(left.symbol || "").localeCompare(String(right.symbol || ""));
+        }
+        if (sortOrder === "gainers") {
+          const leftChg = typeof left.change_pct === "number" && Number.isFinite(left.change_pct) ? left.change_pct : -Infinity;
+          const rightChg = typeof right.change_pct === "number" && Number.isFinite(right.change_pct) ? right.change_pct : -Infinity;
+          return rightChg - leftChg;
+        }
+        const leftCap = left.company_facts?.market_cap ?? left.market_cap ?? -Infinity;
+        const rightCap = right.company_facts?.market_cap ?? right.market_cap ?? -Infinity;
+        return rightCap - leftCap;
+      });
+    }
 
     // Include ALL user portfolio holdings, popular stocks/ETFs (TSLA, SPY, VOO, CCL, etc.),
     // full ticker universe (equities, ETFs, mutual funds, REITs, ADRs), and direct ticker lookup,
-    // strictly honoring the active sector filter and skipping synthetic placeholder entries.
-    const existingSymbols = new Set(
-      baseMatches.map((row) => String(row.quote_symbol || row.symbol || "").trim().toUpperCase()),
-    );
+    // strictly honoring the active sector filter and deduplicating canonical tickers.
     const extras: KaiHomeRenaissanceItem[] = [];
     const pushExtra = (symbol: string, companyName: string, sector?: string | null) => {
       const cleanSym = symbol.trim().toUpperCase();
-      if (!cleanSym || existingSymbols.has(cleanSym)) return;
+      const root = canonicalRoot(cleanSym);
+      const cleanName = (companyName || cleanSym).trim();
+      const nameKey = `${root}:${cleanName.toLowerCase()}`;
+      if (!cleanSym || seenSymbols.has(cleanSym) || seenSymbols.has(root) || seenNameKeys.has(nameKey)) return;
       const resolvedSector =
         resolveEquitySector({
           symbol: cleanSym,
-          name: companyName,
+          name: cleanName,
           holdingSector: sector,
         }) ||
         canonicalizeSectorLabel(sector) ||
@@ -331,11 +364,13 @@ export function RiaPicksList({
       if (sectorFilter !== ALL_FILTER && resolvedSector !== sectorFilter) {
         return;
       }
-      existingSymbols.add(cleanSym);
+      seenSymbols.add(cleanSym);
+      seenSymbols.add(root);
+      seenNameKeys.add(nameKey);
       extras.push({
         symbol: cleanSym,
         quote_symbol: cleanSym,
-        company_name: companyName || cleanSym,
+        company_name: cleanName,
         sector: resolvedSector,
         tier: "",
       } as KaiHomeRenaissanceItem);
@@ -375,7 +410,6 @@ export function RiaPicksList({
       }
     }
 
-    const upperQuery = query.trim().toUpperCase();
     if (
       baseMatches.length === 0 &&
       extras.length === 0 &&
@@ -385,8 +419,27 @@ export function RiaPicksList({
       pushExtra(upperQuery, `${upperQuery} (Listed security)`, resolveEquitySector({ symbol: upperQuery }));
     }
 
-    return [...baseMatches, ...extras];
-  }, [portfolioSearchRows, query, rowSector, rows, sectorFilter, tickerUniverse, tierFilter]);
+    // Strict relevance ranking: exact ticker match -> ticker prefix -> name prefix/word -> name substring -> thesis/sector noise.
+    const relevanceRank = (item: KaiHomeRenaissanceItem): number => {
+      const sym = String(item.symbol || "").trim().toUpperCase();
+      const qSym = String(item.quote_symbol || "").trim().toUpperCase();
+      const name = String(item.company_name || "").trim().toLowerCase();
+      if (sym === upperQuery || qSym === upperQuery) return 0;
+      if (sym.startsWith(upperQuery) || qSym.startsWith(upperQuery)) return 1;
+      if (name.startsWith(normalizedQuery) || name.includes(` ${normalizedQuery}`)) return 2;
+      if (name.includes(normalizedQuery)) return 3;
+      return 4;
+    };
+
+    return [...baseMatches, ...extras].sort((left, right) => {
+      const rankDiff = relevanceRank(left) - relevanceRank(right);
+      if (rankDiff !== 0) return rankDiff;
+      const leftSym = String(left.symbol || "").trim().toUpperCase();
+      const rightSym = String(right.symbol || "").trim().toUpperCase();
+      if (leftSym.length !== rightSym.length) return leftSym.length - rightSym.length;
+      return leftSym.localeCompare(rightSym);
+    });
+  }, [portfolioSearchRows, query, rowSector, rows, sectorFilter, sortOrder, tickerUniverse, tierFilter]);
 
   useEffect(() => {
     setVisibleCount(PICKS_BATCH_SIZE);
@@ -625,7 +678,38 @@ export function RiaPicksList({
       <StockListToolbar query={query} setQuery={setQuery} tier={tierFilter} setTier={setTierFilter}
         sector={sectorFilter} setSector={setSectorFilter} sectors={sectors}
         sources={availableSources} activeSource={activeSource?.id || "default"} onSourceChange={onSourceChange} actions={toolbarActions} />
-      <h2 className="ui-text-section-label">Companies</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <h2 className="ui-text-section-label">Companies</h2>
+          <span
+            data-testid="stocks-list-count"
+            className="text-xs tabular-nums text-muted-foreground"
+          >
+            {filteredRows.length.toLocaleString()} {filteredRows.length === 1 ? "company" : "companies"}
+          </span>
+        </div>
+        {!query.trim() ? (
+          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span>Sort:</span>
+            <select
+              aria-label="Sort companies"
+              data-testid="stocks-sort-select"
+              value={sortOrder}
+              onChange={(event) =>
+                setSortOrder(event.target.value as "curated" | "az" | "gainers" | "cap")
+              }
+              className="rounded-md border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="curated">Curated order</option>
+              <option value="az">A–Z</option>
+              <option value="gainers">Top movers</option>
+              <option value="cap">Market cap</option>
+            </select>
+          </label>
+        ) : (
+          <span className="text-xs text-muted-foreground">Sorted by relevance</span>
+        )}
+      </div>
       <SettingsGroup className={marketSettingsGroupClassName}>
         {filteredRows.length === 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-sm text-muted-foreground">
@@ -706,7 +790,14 @@ export function RiaPicksList({
                     <p data-stock-meta className="mt-1 flex flex-wrap gap-x-2 text-xs leading-[18px] text-muted-foreground">
                       {rowSector(row) ? <span>{rowSector(row)}</span> : null}
                       {capLabel ? <span>{capLabel}</span> : null}
-                      {row.degraded ? <span>Delayed</span> : null}
+                      {row.degraded ? (
+                        <span>
+                          Delayed
+                          {row.quoted_at || row.as_of
+                            ? ` · ${formatMarketQuoteTime(row.quoted_at || row.as_of)}`
+                            : ""}
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                   <div

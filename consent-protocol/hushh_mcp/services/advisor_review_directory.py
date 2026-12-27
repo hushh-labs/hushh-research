@@ -108,11 +108,11 @@ def format_numeric_fee_summary(
         ]
     ).lower()
     if any(k in blob for k in ("cfp", "estate", "tax")):
-        benchmark = "0.85%-1.10% AUM or $2,500 flat (Form ADV)"
+        benchmark = "Est. 0.85%-1.10% AUM or $2,500 flat (confirm in Form ADV)"
     elif any(k in blob for k in ("chfc", "cross-border")):
-        benchmark = "0.65%-0.95% AUM (Form ADV)"
+        benchmark = "Est. 0.65%-0.95% AUM (confirm in Form ADV)"
     else:
-        benchmark = "0.75%-1.00% AUM (Form ADV)"
+        benchmark = "Est. 0.75%-1.00% AUM (confirm in Form ADV)"
     if clean_raw and re.search(r"\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min", clean_raw, re.IGNORECASE):
         return f"{clean_raw} · {benchmark}"
     clean_modes = [
@@ -383,6 +383,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                               AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
                               AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
                               AND COALESCE(to_jsonb(mp)->'metadata'->>'is_test_profile', 'false') <> 'true'
+                            ORDER BY LOWER(COALESCE(r.display_name, '')) ASC, r.user_id ASC
                             LIMIT 60"""
                     else:
                         verified_sql = """SELECT r.user_id FROM ria_profiles r
@@ -393,6 +394,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                               AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
                               AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
                               AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                            ORDER BY LOWER(COALESCE(r.display_name, '')) ASC, r.user_id ASC
                             LIMIT 60"""
                     verified_ids = conn.execute(text(verified_sql)).scalars().all()
                 ids = list(dict.fromkeys([*ids, *verified_ids]))

@@ -47,7 +47,8 @@ const MAX_BATCH_MESSAGES = 2048;
 const MAX_PENDING_CHARS = 1_000_000;
 const MAX_REJECTED_RUNS = 3;
 const MAX_RETRY_MS = 60 * 60_000;
-/** Fallback for partial snapshots and retries. Completed chat turns dispatch immediately. */
+/** Completed ordinary turns share a short quiet window. Partial turns and retries keep their longer delay. */
+export const COMPLETED_CHAT_MEMORY_IDLE_MS = 4_000;
 export const DEFAULT_CHAT_MEMORY_IDLE_MS = 60_000;
 /** Base backoff after a failed v2 rewrite so provider outages do not spin rapidly. */
 const DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS = 60_000;
@@ -184,6 +185,9 @@ export function hasImmediateMemoryMutationCue(text: string): boolean {
   return ownerFacts(trimmed) !== "";
 }
 
+const isImmediateMutation = (message: ChatMemoryMessage) =>
+  message.role === "user" && !message.consentDerived && hasImmediateMemoryMutationCue(message.content);
+
 function isEphemeralZeroFactBatch(messages: readonly ChatMemoryMessage[]): boolean {
   const userMessages = messages.filter((m) => m.role === "user");
   if (userMessages.length === 0) return true;
@@ -283,6 +287,7 @@ export function createChatMemoryRuntime(deps: {
   }
   let running: Promise<boolean> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let completedTurnQueued = false;
   let rerun = false;
   let pendingReason: ChatMemoryTrigger = "idle";
   let disposed = false;
@@ -379,10 +384,7 @@ export function createChatMemoryRuntime(deps: {
     } else version = await SecureDurableResourceService.version(session.userId, RESOURCE);
     loaded = true;
     if (pending.messages.length > 0 && !timer && !running) {
-      const hasImmediateMutation = pending.messages.some(
-        (message) => message.role === "user" && !message.consentDerived && hasImmediateMemoryMutationCue(message.content),
-      );
-      if (hasImmediateMutation) {
+      if (pending.messages.some(isImmediateMutation)) {
         void trigger("remember").catch(() => undefined);
       } else {
         scheduleIdle();
@@ -419,7 +421,15 @@ export function createChatMemoryRuntime(deps: {
   const tokenCount = (format: ChatMemoryFormat) => format === "v2"
     ? pending.messages.reduce((sum, message) => sum + approximateTokens(message.content), 0)
     : pending.requests.reduce((sum, request) => sum + request.inputTokens, 0);
-  const scheduleIdle = (delayMs = deps.idleMs ?? DEFAULT_CHAT_MEMORY_IDLE_MS) => {
+  function cancelIdle() {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    completedTurnQueued = false;
+  }
+  // activity() and an assistant-only snapshot may reset the clock, but must
+  // not turn a completed turn's short delay into the partial-turn fallback.
+  const scheduleIdle = (delayMs = deps.idleMs ??
+    (completedTurnQueued ? COMPLETED_CHAT_MEMORY_IDLE_MS : DEFAULT_CHAT_MEMORY_IDLE_MS)) => {
     if (disposed) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, delayMs);
@@ -463,15 +473,11 @@ export function createChatMemoryRuntime(deps: {
     });
     if (added.length) {
       // Only what is new: an earlier request must not pay for a rewrite at every later message.
-      const immediateMutation = added.some(
-        (message) => message.role === "user" && hasImmediateMemoryMutationCue(message.content),
-      );
-      if (immediateMutation) {
+      if (added.some(isImmediateMutation)) {
         void trigger("remember").catch(() => undefined);
       } else if (input.turnComplete && !isEphemeralZeroFactBatch(added)) {
-        // Automatic scheduling preserves backoff and the owner's review policy.
-        // The reply never joins the writer. A subsequent reader can join it.
-        void trigger("idle").catch(() => undefined);
+        completedTurnQueued = true;
+        scheduleIdle();
       } else {
         scheduleIdle();
         if (tokenCount(await resolveFormat()) >= (deps.tokenThreshold ?? CHAT_MEMORY_TOKEN_THRESHOLD)) void trigger("tokens").catch(() => undefined);
@@ -488,10 +494,7 @@ export function createChatMemoryRuntime(deps: {
     if (immediateRemoved.length > 0) {
       pending.withdrawn = [...new Set([...pending.withdrawn, ...immediateRemoved.map(key)])];
       pending.messages = pending.messages.filter(message => message.conversationId !== conversationId);
-      if (pending.messages.length === 0 && timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
+      if (!pending.messages.length) cancelIdle();
     }
     if (inFlightConversations.has(conversationId)) {
       rerun = pending.messages.length > 0;
@@ -507,10 +510,7 @@ export function createChatMemoryRuntime(deps: {
       if (immediateRemoved.length > 0 || hydratedRemoved.length > 0) {
         await writePending();
       }
-      if (pending.messages.length === 0 && timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
+      if (!pending.messages.length) cancelIdle();
       if (deps.onWithdrawn && current()) {
         await deps.onWithdrawn({ conversationId }).catch(() => undefined);
       }
@@ -530,6 +530,7 @@ export function createChatMemoryRuntime(deps: {
       if (deleted.some(message => held?.ids.has(key(message)))) dropHeld();
       deleted.forEach(message => deletedSources.add(key(message)));
       pending.messages = pending.messages.filter(message => !isDeleted(message));
+      if (!pending.messages.length) cancelIdle();
       return deleted.length > 0;
     };
     if (drop() && inFlightConversations.has(conversationId)) {
@@ -917,8 +918,7 @@ export function createChatMemoryRuntime(deps: {
   }
 
   function trigger(reason: ChatMemoryTrigger): Promise<boolean> {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
+    cancelIdle();
     // "Remember this" always tries now; automatic saves wait out a failure.
     if (!running && reason !== "remember" && Date.now() < retryAt) { scheduleIdle(retryAt - Date.now()); return Promise.resolve(false); }
     if (running) {
@@ -979,10 +979,7 @@ export function createChatMemoryRuntime(deps: {
     if (disposed) return false;
     await enqueue(initialize);
     if (!current() || pending.messages.length === 0) return false;
-    const hasImmediateMutation = pending.messages.some(
-      (message) => message.role === "user" && !message.consentDerived && hasImmediateMemoryMutationCue(message.content),
-    );
-    return trigger(hasImmediateMutation ? "remember" : "switch");
+    return trigger(pending.messages.some(isImmediateMutation) ? "remember" : "switch");
   }
 
   async function flush(reason: ChatMemoryTrigger = "remember"): Promise<boolean> {
@@ -1008,7 +1005,7 @@ export function createChatMemoryRuntime(deps: {
    * Join registration and the automatic writer under one reader deadline.
    * Partial turns and pending owner review never require a new rewrite here.
    */
-  async function awaitSettled(maxWaitMs = 12_000): Promise<boolean> {
+  async function awaitSettled(maxWaitMs = 12_000, scope: "all" | "mutations" = "all"): Promise<boolean> {
     if (disposed) return true;
     const waitBounded = async (work: Promise<unknown>, remainingMs: number): Promise<boolean> => {
       if (remainingMs <= 0) return false;
@@ -1028,32 +1025,23 @@ export function createChatMemoryRuntime(deps: {
     if (registrations.size && !(await waitBounded(Promise.all(registrations), deadline - Date.now()))) return false;
     if (!(await waitBounded(serial, deadline - Date.now()))) return false;
     if (disposed || !current()) return true;
-    const hasExplicitOwnerRequest = pending.messages.some(
-      (message) =>
-        message.role === "user" &&
-        !message.consentDerived &&
-        !isHeld(message) &&
-        !(running && pickedUp?.has(key(message))) &&
-        hasExplicitMemoryOrDeleteAsk(message.content),
-    );
-    // A reader must not bypass a failed writer's retry delay or reopen review,
-    // while explicit owner remember/forget requests still get their promised retry.
-    if (Date.now() < retryAt && !running && !hasExplicitOwnerRequest) return false;
+    const unclaimed = (message: ChatMemoryMessage) =>
+      !message.consentDerived && !isHeld(message) && !(running && pickedUp?.has(key(message)));
+    // A reader must not bypass backoff or reopen review. Explicit owner
+    // remember/forget requests still get their promised retry.
+    if (Date.now() < retryAt && !running &&
+        !pending.messages.some(message => unclaimed(message) && asksExplicitly(message))) return false;
     if (timer && pending.messages.length > 0) {
-      const hasImmediateMutation = pending.messages.some(
-        (message) =>
-          message.role === "user" &&
-          !message.consentDerived &&
-          !isHeld(message) &&
-          !(running && pickedUp?.has(key(message))) &&
-          hasImmediateMemoryMutationCue(message.content),
-      );
+      const hasImmediateMutation = pending.messages.some(message => unclaimed(message) && isImmediateMutation(message));
       if (pendingReason === "remember" || hasImmediateMutation) {
-        clearTimeout(timer);
-        timer = undefined;
         void trigger("remember").catch(() => undefined);
       }
     }
+    // Only skip an ordinary rewrite AFTER registration and the encrypted
+    // queue have settled. Include the active snapshot as well as a mutation
+    // queued behind it. Approved review writes also run as "remember".
+    if (scope === "mutations" && running && runningReason !== "remember" && pendingReason !== "remember" &&
+        !pending.messages.some(message => !isHeld(message) && isImmediateMutation(message))) return true;
     while (running && !disposed) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) return false;
@@ -1072,9 +1060,17 @@ export function createChatMemoryRuntime(deps: {
     registrations.clear();
     withdrawnConversations.clear();
     generation += 1;
-    if (timer) clearTimeout(timer);
-    timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
+    cancelIdle();
+    bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
   return { registerSnapshot, trackRegistration, withdrawConversation, withdrawSources, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
-    applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit, awaitSettled };
+    // Edits and imports compile outside the chat writer. Register the whole
+    // operation before its first async continuation, without serializing it
+    // behind its own queue work.
+    applyOwnerInstruction(input: Parameters<typeof applyOwnerInstruction>[0]) {
+      const work = applyOwnerInstruction(input);
+      trackRegistration(work);
+      return work;
+    },
+    hydrateAndFlush, flush, waitForCommit, awaitSettled };
 }

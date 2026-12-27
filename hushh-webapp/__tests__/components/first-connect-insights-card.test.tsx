@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { validateAndSanitizeEvent } from "@/lib/observability/schema";
 
 // Only the lower layers are mocked: the card, its fetch parser and the Keep
 // path (`keepFirstConnectInsight`) run for real, so "nothing is saved until
@@ -10,6 +11,12 @@ const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   addToPKM: vi.fn(),
   clearAgentPkmContext: vi.fn(),
+  trackEvent: vi.fn(),
+}));
+
+vi.mock("@/lib/observability/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/observability/client")>()),
+  trackEvent: mocks.trackEvent,
 }));
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mocks.apiFetch } }));
@@ -75,6 +82,7 @@ describe("FirstConnectInsightsCard", () => {
     mocks.prepare.mockReset().mockImplementation(async ({ message }: { message: string }) => preparedCard(message));
     mocks.addToPKM.mockReset().mockResolvedValue({ attempted: 1, saved: 1, failed: 0, domains: ["professional"], results: [] });
     mocks.clearAgentPkmContext.mockReset();
+    mocks.trackEvent.mockReset();
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionOwner(null); delete window.__HUSHH_NATIVE_TEST__; });
 
@@ -342,6 +350,53 @@ describe("FirstConnectInsightsCard", () => {
     await waitFor(() => expect(mocks.addToPKM).toHaveBeenCalledTimes(1));
     expect(mocks.prepare).toHaveBeenCalledTimes(1);
     expect(mocks.addToPKM.mock.calls[0][0].cards).toEqual(reviewed.cards);
+  });
+
+  it("emits schema-valid, content-free telemetry for Forget, Keep sharing hold, and Keep save without leaking insight text", async () => {
+    mocks.prepare.mockImplementation(async ({ message }: { message: string }) => preparedCard(message, 2));
+    renderCard();
+    await screen.findByTestId("first-connect-insights-card");
+
+    // 1. Forget emits check/declined.
+    fireEvent.click(screen.getAllByTestId("first-connect-insight-forget")[1]!);
+    // 2. First Keep hits sharing confirmation hold: compile/prepared + check/held.
+    await act(async () => {
+      fireEvent.click(screen.getAllByTestId("first-connect-insight-keep")[0]!);
+    });
+    await screen.findByText(/share with 2 people/);
+    // 3. Confirmed Keep & share emits commit/saved.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Keep and share" }));
+    });
+    await waitFor(() => expect(mocks.addToPKM).toHaveBeenCalledTimes(1));
+
+    expect(
+      mocks.trackEvent.mock.calls.map(([name, payload]) => [
+        name,
+        payload.operation,
+        payload.source_kind,
+        payload.outcome,
+        payload.ops_bucket,
+      ]),
+    ).toEqual([
+      ["one_memory_autowriter", "check", "import", "declined", "1"],
+      ["one_memory_autowriter", "compile", "import", "prepared", "1"],
+      ["one_memory_autowriter", "check", "import", "held", "1"],
+      ["one_memory_autowriter", "commit", "import", "saved", "1"],
+    ]);
+
+    for (const [name, payload] of mocks.trackEvent.mock.calls) {
+      const checked = validateAndSanitizeEvent(name, {
+        env: "uat", platform: "web", event_category: "system", app_version: "1.0.0", ...payload,
+      });
+      expect(checked.fatal).toBe(false);
+      expect(checked.ok).toBe(true);
+    }
+    const serialized = JSON.stringify(mocks.trackEvent.mock.calls);
+    expect(serialized).not.toContain(MEETING);
+    expect(serialized).not.toContain(NEWSLETTERS);
+    expect(serialized).not.toContain("Substack");
+    expect(serialized).not.toContain("Alex");
   });
 
 });

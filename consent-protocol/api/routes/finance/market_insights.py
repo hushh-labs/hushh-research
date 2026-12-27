@@ -595,10 +595,32 @@ def _is_recommendation_gap_text(detail: str | None) -> bool:
     }
 
 
+def _quote_session_phrase(quote: dict[str, Any] | None) -> str:
+    if not isinstance(quote, dict):
+        return "in the latest session"
+    is_closed = str(quote.get("market_state") or "").strip().lower() == "closed"
+    is_stale = bool(quote.get("is_stale") or quote.get("degraded"))
+    raw_as_of = str(quote.get("quoted_at") or quote.get("as_of") or "").strip()
+    if raw_as_of:
+        try:
+            parsed = datetime.fromisoformat(raw_as_of.replace("Z", "+00:00")).astimezone(
+                timezone.utc
+            )
+            today_utc = datetime.now(timezone.utc).date()
+            if parsed.date() != today_utc or is_closed or is_stale:
+                return f"on {parsed.strftime('%b')} {parsed.day}"
+        except ValueError:
+            pass
+    if is_closed or is_stale:
+        return "in the latest session"
+    return "today"
+
+
 def _fallback_recommendation_from_quote(
     symbol: str, quote: dict[str, Any] | None
 ) -> dict[str, Any]:
     change_pct = _safe_float((quote or {}).get("change_percent"))
+    session_phrase = _quote_session_phrase(quote)
     if change_pct is None:
         return {
             "signal": "HOLD",
@@ -609,14 +631,14 @@ def _fallback_recommendation_from_quote(
     if change_pct >= 1.5:
         return {
             "signal": "BUY",
-            "detail": f"{symbol} is showing positive momentum today while analyst consensus refreshes.",
+            "detail": f"{symbol} showed positive momentum {session_phrase} while analyst consensus refreshes.",
             "source": "Momentum Fallback",
             "degraded": True,
         }
     if change_pct <= -1.5:
         return {
             "signal": "REDUCE",
-            "detail": f"{symbol} is under pressure today while analyst consensus refreshes.",
+            "detail": f"{symbol} was under pressure {session_phrase} while analyst consensus refreshes.",
             "source": "Momentum Fallback",
             "degraded": True,
         }
@@ -704,8 +726,9 @@ def _spotlight_story(row: dict[str, Any]) -> str:
 
     symbol = str(row.get("symbol") or "This name").strip() or "This name"
     change_pct = _safe_float(row.get("change_pct"))
+    session_phrase = _quote_session_phrase(row)
     momentum = (
-        f" ({change_pct:+.2f}% today)"
+        f" ({change_pct:+.2f}% {session_phrase})"
         if isinstance(change_pct, float) and not (change_pct != change_pct)
         else ""
     )

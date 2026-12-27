@@ -198,6 +198,6 @@ export function ImportProgressView({ stage, errorMessage, fileName, fileSize, li
       {showRetry ? <Button size="compact" onClick={onRetry}>Try again</Button> : null}
     </div>}
   >
-    {!failed ? <ImportReviewPlaceholder rows={liveHoldings} total={holdingsTotal} extraction={extractionProgress} /> : null}
+    {!failed && stage !== "complete" ? <ImportReviewPlaceholder rows={liveHoldings} total={holdingsTotal} extraction={extractionProgress} /> : null}
   </PortfolioReviewFrame>;
 }

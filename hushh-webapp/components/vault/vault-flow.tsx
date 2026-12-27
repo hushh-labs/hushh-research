@@ -2218,7 +2218,17 @@ function OwnerVaultFlow({
                       type={showPassphrase ? "text" : "password"}
                       placeholder="Create password"
                       value={passphrase}
-                      onChange={(e) => setPassphrase(e.target.value)}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setPassphrase(nextValue);
+                        if (!nextValue) setPasswordAutofilled(false);
+                      }}
+                      onInput={(e) => {
+                        const nextValue = e.currentTarget.value;
+                        if (nextValue !== passphrase) setPassphrase(nextValue);
+                        if (nextValue) setPasswordAutofilled(true);
+                        else setPasswordAutofilled(false);
+                      }}
                       onCompositionStart={() => {
                         passphraseComposingRef.current = true;
                         setPassphraseComposing(true);
@@ -2401,7 +2411,17 @@ function OwnerVaultFlow({
                       placeholder="Your password"
                       aria-label="Vault password"
                       value={passphrase}
-                      onChange={(e) => setPassphrase(e.target.value)}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setPassphrase(nextValue);
+                        if (!nextValue) setPasswordAutofilled(false);
+                      }}
+                      onInput={(e) => {
+                        const nextValue = e.currentTarget.value;
+                        if (nextValue !== passphrase) setPassphrase(nextValue);
+                        if (nextValue) setPasswordAutofilled(true);
+                        else setPasswordAutofilled(false);
+                      }}
                       onCompositionStart={() => {
                         passphraseComposingRef.current = true;
                         setPassphraseComposing(true);
@@ -2660,7 +2680,24 @@ function OwnerVaultFlow({
                     id="recovery-disclosure-passphrase"
                     type="password"
                     value={passphrase}
-                    onChange={(event) => setPassphrase(event.target.value)}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setPassphrase(nextValue);
+                      if (!nextValue) setPasswordAutofilled(false);
+                    }}
+                    onInput={(event) => {
+                      const nextValue = event.currentTarget.value;
+                      if (nextValue !== passphrase) setPassphrase(nextValue);
+                    }}
+                    onAnimationStart={(event) => {
+                      if (event.animationName === "vault-password-autofilled") {
+                        setPasswordAutofilled(true);
+                        if (event.currentTarget.value) setPassphrase(event.currentTarget.value);
+                      } else if (event.animationName === "vault-password-autofill-cleared") {
+                        setPasswordAutofilled(false);
+                      }
+                    }}
+                    data-vault-password=""
                     onCompositionStart={() => {
                       passphraseComposingRef.current = true;
                       setPassphraseComposing(true);

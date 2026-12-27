@@ -15,6 +15,7 @@ import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial
 import { getInvestingPersona } from "@/lib/finance/investing-persona";
 import { derivePortfolioRiskBucket, type RiskClassifiableHolding } from "@/lib/finance/portfolio-risk";
 import {
+  isSampleOrDemoPortfolio,
   marketFromHoldings,
   readRememberedPortfolioMarketRegion,
   readSelectedMarketRegion,
@@ -62,14 +63,28 @@ export type EnrichedAdvisorMatch = {
   isNearby: boolean;
 };
 
-function detectDefaultCountry(userId?: string): AdvisorCountryCode {
+export function detectDefaultCountry(userId?: string): AdvisorCountryCode {
   if (userId) {
-    // Prefer the user's active Market region or portfolio holdings region (e.g. USD/US portfolio)
-    // before falling back to browser timezone so a US portfolio defaults to United States.
+    // 1. Respect an explicit market region chosen by the user first.
     const selectedRegion = readSelectedMarketRegion(userId);
     if (selectedRegion === "US" || selectedRegion === "IN") {
       return selectedRegion;
     }
+  }
+  // 2. Check the user's device timezone next so an India user is never flipped to US
+  // just because they tried a USD sample portfolio.
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return "IN";
+    if (tz === "Europe/London") return "GB";
+    if (tz === "America/Toronto" || tz === "America/Vancouver" || tz === "America/Halifax") return "CA";
+    if (tz === "Asia/Singapore") return "SG";
+    if (tz === "Asia/Dubai") return "AE";
+    if (tz.startsWith("America/")) return "US";
+  } catch {
+    // Fall through to non-demo portfolio check.
+  }
+  if (userId) {
     const rememberedRegion = readRememberedPortfolioMarketRegion(userId);
     if (rememberedRegion === "US" || rememberedRegion === "IN") {
       return rememberedRegion;
@@ -82,26 +97,17 @@ function detectDefaultCountry(userId?: string): AdvisorCountryCode {
       cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
         ? (cached.portfolio as Record<string, unknown>)
         : cached;
-    const holdings = (portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : []) as Array<{
-      symbol?: string | null;
-      currency?: string | null;
-      iso_currency_code?: string | null;
-    }>;
-    const inferredRegion = marketFromHoldings(holdings);
-    if (inferredRegion === "US" || inferredRegion === "IN") {
-      return inferredRegion;
+    if (!isSampleOrDemoPortfolio(portfolioObj as Record<string, unknown> | null | undefined)) {
+      const holdings = (portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : []) as Array<{
+        symbol?: string | null;
+        currency?: string | null;
+        iso_currency_code?: string | null;
+      }>;
+      const inferredRegion = marketFromHoldings(holdings);
+      if (inferredRegion === "US" || inferredRegion === "IN") {
+        return inferredRegion;
+      }
     }
-  }
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-    if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return "IN";
-    if (tz === "Europe/London") return "GB";
-    if (tz === "America/Toronto" || tz === "America/Vancouver" || tz === "America/Halifax") return "CA";
-    if (tz === "Asia/Singapore") return "SG";
-    if (tz === "Asia/Dubai") return "AE";
-    if (tz.startsWith("America/")) return "US";
-  } catch {
-    // Default to US when Intl timezone resolution is unavailable.
   }
   return "US";
 }
@@ -342,7 +348,7 @@ export function scoreAdvisorPersonalFit(
       /\b(high-growth|aggressive|options|venture|speculative|concentrated)\b/.test(text) && !preservationFit;
     if (preservationFit) {
       score += 24;
-      reasons.push("Fits your conservative capital-preservation persona");
+      reasons.push("Fits your Careful (capital-preservation) persona");
     } else if (aggressiveOnly) {
       score -= 10;
     }

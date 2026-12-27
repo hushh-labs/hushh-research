@@ -198,7 +198,7 @@ FEATURE_OBSERVATIONS_WITH_SURFACES_SQL = (
         "), operations AS (",
         """), surface_counts AS (
  SELECT action_id,agent_id,source,
-   CASE WHEN surface IN ('chat','voice','direct_ui') THEN surface
+   CASE WHEN surface IN ('chat','voice','direct_ui','scheduled_task') THEN surface
         ELSE 'unclassified' END AS surface_bucket,
    COUNT(DISTINCT user_id)::int AS accounts,COUNT(*)::int AS observations
  FROM valid GROUP BY action_id,agent_id,source,surface_bucket
