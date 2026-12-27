@@ -88,6 +88,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - &prepare_isolated
         name: Prepare isolated UAT source
@@ -204,8 +205,10 @@ jobs:
         with:
           fetch-depth: 0
           # Signoff checks require complete commit history, not historical
-          # file contents. Keep all commits without downloading every old blob.
-          filter: ${{ inputs.uat_candidate_sha == '' && 'blob:none' || '' }}
+          # file contents or the full working tree on ordinary PR runs.
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && '/scripts/ci/' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
@@ -982,6 +985,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          # UI contract checks diff against the checked-out merge base; skip
+          # downloading historical blobs from unrelated commits.
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
@@ -2302,6 +2308,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /config/ci-governance.json
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Summarize destination drift without rejecting branch age
         env:
@@ -2937,6 +2946,12 @@ jobs:
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /config/ci-governance.json
+          persist-credentials: false
       - name: Record tested merge inputs
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
