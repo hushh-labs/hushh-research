@@ -319,7 +319,7 @@ function TopShellTabsBody({
               className={cn(
                 "relative z-10 flex min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
                 usesModuleSegmentedTabs
-                  ? "min-h-8 h-auto self-stretch rounded-[8px] py-1 overflow-visible [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[6px] [@media(pointer:coarse)]:after:content-['']"
+                  ? "min-h-8 h-auto self-stretch rounded-[8px] py-1 overflow-visible pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[6px] pointer-coarse:after:content-['']"
                   : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
