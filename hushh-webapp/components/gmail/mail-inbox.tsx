@@ -149,7 +149,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const inbox = listOf("inbox");
   // A search is another list over the same mail. The section stays as it was underneath it.
   const [search, setSearch] = useState<MailSearch | null>(null);
-  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
+  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.rows(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
   const [searching, setSearching] = useState(false);
   /** Words in the search box that were not searched yet. */
   const typed = useRef<MailSearch | null>(null);
