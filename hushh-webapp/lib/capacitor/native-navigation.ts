@@ -17,6 +17,8 @@ import { NativeNavigationScrollDelivery, type NativeNavigationScroll, type Nativ
 export const NATIVE_NAVIGATION_CONTRACT_VERSION = 3;
 export const NATIVE_NAVIGATION_TABS = ["chat", "dashboard", "connect", "feed"] as const;
 export type NativeNavigationTab = typeof NATIVE_NAVIGATION_TABS[number];
+/** "none" is a screen that has no tab of its own. */
+type NativeNavigationSelection = NativeNavigationTab | "none";
 type Geometry = { supported: boolean; contentHeight: number; bottomInset: number; frame?: ChromeFrame; presentationApplied?: boolean;
   scrollGeneration?: number; privacyGeneration?: number; scrollFollowing?: boolean };
 type Selection = { documentId: string; interactionEpoch: number; privacyGeneration: number; sequence: number; tab: NativeNavigationTab };
@@ -26,7 +28,7 @@ type NavigationState = NativeControlAppearance & {
   interactionEpoch: number;
   visible: boolean;
   interactionEnabled: boolean;
-  selected: NativeNavigationTab;
+  selected: NativeNavigationSelection;
   feedAttention: boolean;
   column: NativeNavigationColumn;
   scrollFollowing?: boolean;
@@ -35,7 +37,7 @@ type NavigationState = NativeControlAppearance & {
 };
 
 export interface HushhNativeNavigationPlugin {
-  getCapabilities(): Promise<Geometry & { contractVersion: number; columnLayout?: boolean; interactionIsolation?: boolean; underlayPresentation?: boolean; contentBackedPresentation?: boolean; reservedPresentationRegions?: boolean; fullWindowOverlays?: boolean; wholeNativeDrawers?: boolean; synchronizedBottomScroll?: boolean }>;
+  getCapabilities(): Promise<Geometry & { contractVersion: number; columnLayout?: boolean; interactionIsolation?: boolean; underlayPresentation?: boolean; contentBackedPresentation?: boolean; reservedPresentationRegions?: boolean; fullWindowOverlays?: boolean; wholeNativeDrawers?: boolean; synchronizedBottomScroll?: boolean; emptySelection?: boolean }>;
   setState(options: NavigationState): Promise<Geometry>;
   setScroll?(options: NativeNavigationScroll): Promise<{ applied: boolean }>;
   confirmSelection(options: Selection): Promise<{ valid: boolean }>;
@@ -203,7 +205,7 @@ export function useNativeNavigation({ enabled: requestedEnabled, visible, intera
   enabled: boolean;
   visible: boolean;
   interactionEnabled?: boolean;
-  selected: NativeNavigationTab;
+  selected: NativeNavigationSelection;
   feedAttention: boolean;
   column: NativeNavigationColumn | null;
   onSelect: (tab: NativeNavigationTab) => void;
@@ -233,6 +235,7 @@ export function useNativeNavigation({ enabled: requestedEnabled, visible, intera
   const lastSelection = useRef(0);
   const underlayPresentation = useRef(false);
   const reservedRegions = useRef(false);
+  const emptySelection = useRef(false);
   const apertureRevision = useRef<number | undefined>(undefined);
   const applyAperture = useCallback((geometry: Geometry, state: NavigationState) => {
     if (!underlayPresentation.current) return;
@@ -307,6 +310,7 @@ export function useNativeNavigation({ enabled: requestedEnabled, visible, intera
             capability.contentBackedPresentation || capability.reservedPresentationRegions)) return;
         underlayPresentation.current = capability.underlayPresentation === true;
         reservedRegions.current = capability.reservedPresentationRegions === true;
+        emptySelection.current = capability.emptySelection === true;
         documentId ??= nativeDocumentId();
         if (capability.synchronizedBottomScroll === true && nativeNavigation().setScroll) {
           const delivery = new NativeNavigationScrollDelivery({ setScroll: sample => nativeNavigation().setScroll!(sample) },
@@ -425,7 +429,9 @@ export function useNativeNavigation({ enabled: requestedEnabled, visible, intera
         current.current.interactionEnabled !== nextInteractionEnabled) interactionEpoch += 1;
     const state: NavigationState = {
       documentId, revision: ++revision, interactionEpoch, visible: nextVisible, interactionEnabled: nextInteractionEnabled,
-      selected, feedAttention, appearance, accentHex, foregroundHex, column: retainedColumn,
+      // An older app rejects a state without a tab.
+      selected: selected === "none" && !emptySelection.current ? "dashboard" : selected,
+      feedAttention, appearance, accentHex, foregroundHex, column: retainedColumn,
       ...(scrollDelivery.current ? { scrollFollowing: !scrollFailed } : {}),
     };
     current.current = state;

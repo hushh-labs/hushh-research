@@ -268,6 +268,8 @@ export function resolveBottomNavActiveKey(
     // Keep the visible control selected rather than pointing at a removed tab.
     return "dashboard";
   }
+  // Mail is a place of its own: its tab when the bar has one, otherwise none.
+  if (resolveOneNavSlot(normalizedPathname) === "gmail") return "gmail";
 
   return "dashboard";
 }

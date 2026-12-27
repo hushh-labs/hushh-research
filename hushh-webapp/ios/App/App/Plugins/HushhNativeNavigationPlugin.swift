@@ -5,6 +5,8 @@ import UIKit
 struct HushhNativeNavigationState {
     static let contractVersion = 3
     static let tabs = ["chat", "dashboard", "connect", "feed"]
+    /// A screen that has no tab of its own.
+    static let noSelection = "none"
     private(set) var documentId: String?
     private(set) var revision = -1
     private(set) var visible = false
@@ -29,7 +31,7 @@ struct HushhNativeNavigationState {
     mutating func apply(document: String, revision: Int, visible: Bool, selected: String, interactionEpoch: Int = 0, interactionEnabled: Bool = true) -> Bool {
         guard !document.isEmpty, document.count <= 128, !retiredDocuments.contains(document),
               revision >= 0, interactionEpoch >= 0,
-              Self.tabs.contains(selected) else { return false }
+              Self.tabs.contains(selected) || selected == Self.noSelection else { return false }
         if let previous = documentId, previous != document { retireDocument() }
         guard revision > self.revision else { return false }
         documentId = document
@@ -266,6 +268,7 @@ final class HushhNativeNavigationPlugin: CAPPlugin, CAPBridgedPlugin, UITabBarDe
                               "fullWindowOverlays": self.compositor?.legacyRegionPresentation == true,
                               "wholeNativeDrawers": self.compositor?.wholeNativeDrawers == true,
                               "synchronizedBottomScroll": UIDevice.current.userInterfaceIdiom == .phone,
+                              "emptySelection": true,
                               "supported": self.navigationItems != nil,
                               "contentHeight": self.contentHeight, "bottomInset": self.bottomInset])
             } else {
@@ -504,7 +507,9 @@ final class HushhNativeNavigationPlugin: CAPPlugin, CAPBridgedPlugin, UITabBarDe
         let show = NativeDrawerQualificationPolicy.coherentPresentationEnabled && currentColumnFrame != nil &&
             state.isPresented(appIsActive: privacy.appIsActive, shielded: privacy.shielded, keyboardVisible: keyboardVisible,
                               keepPaintDuringKeyboard: compositor?.wholeNativeDrawers == true)
-        let interactive = acceptsSelection(state.selected, privacy: privacy)
+        // With no tab selected, any tab answers whether the bar takes taps.
+        let interactive = acceptsSelection(state.selected == HushhNativeNavigationState.noSelection
+            ? HushhNativeNavigationState.tabs[0] : state.selected, privacy: privacy)
         tabBar?.isHidden = !show
         tabBar?.isUserInteractionEnabled = interactive
         tabBar?.accessibilityElementsHidden = !interactive
