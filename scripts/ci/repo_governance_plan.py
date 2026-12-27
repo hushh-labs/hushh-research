@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -631,6 +635,31 @@ WEB_LANE_INPUTS = frozenset({
     'scripts/ci/web-browser-core.py',
 })
 
+BACKEND_TEST_SELECTION_PREFIXES = (
+    "consent-protocol/",
+    ".agents/",
+    "scripts/ci/",
+)
+
+# Checks that temporarily create directories inside the repository tree run
+# after the parallel wave so read-only walkers never observe transient files.
+SERIAL_CHECK_IDS = frozenset({"web-lane-partition"})
+
+# Start the longest governance checks first so parallel runs avoid tail stragglers.
+HEAVY_CHECK_PRIORITY = {
+    "release-controller-contracts": 100,
+    "backend-test-selection": 90,
+    "affected-tests-selector-contract": 80,
+    "governance-teams": 70,
+    "cloudrun-retention": 65,
+    "ci-path-ownership": 60,
+    "account-deletion-release-workflow": 55,
+    "production-restoration-fixture-owner": 50,
+    "uat-deploy-parallelism": 45,
+    "capability-graph-integrity": 40,
+    "deployment-environment-governance": 35,
+}
+
 
 def build_selection(env: dict[str, str]) -> Selection:
     raw_level = env.get("CI_VALIDATION_LEVEL")
@@ -676,6 +705,13 @@ def build_selection(env: dict[str, str]) -> Selection:
             or selection_error
             or "controller" in requested_groups
             or bool(WEB_LANE_INPUTS.intersection(files))
+        )
+        and (
+            check.check_id != "backend-test-selection"
+            or level == "release"
+            or selection_error
+            or "controller" in requested_groups
+            or any(path.startswith(BACKEND_TEST_SELECTION_PREFIXES) for path in files)
         )
     )
     return Selection(
@@ -733,12 +769,170 @@ def _checks_for_selection(selection: Selection, env: dict[str, str]) -> tuple[Ch
     return tuple(result)
 
 
-def _run_checks(checks: Sequence[Check], selection_error: str | None = None) -> int:
-    failures: list[tuple[str, str]] = []
+def _governance_workers(env: Mapping[str, str]) -> int:
+    raw = env.get("CI_GOVERNANCE_WORKERS", "").strip()
+    if raw:
+        if not raw.isdigit() or int(raw) < 1:
+            raise ValueError(f"Invalid CI_GOVERNANCE_WORKERS: {raw!r} (expected positive integer)")
+        return min(8, int(raw))
+    cpus = max(1, os.cpu_count() or 1)
+    if env.get("GITHUB_ACTIONS") == "true":
+        return min(4, cpus)
+    return min(2, cpus)
+
+
+def _check_env(check: Check, base_env: dict[str, str], *, parallel_pytest: bool) -> dict[str, str]:
+    if (
+        parallel_pytest
+        and check.check_id == "release-controller-contracts"
+        and len(check.argv) > 15
+    ):
+        existing = base_env.get("PYTEST_ADDOPTS", "").strip()
+        tokens = existing.split()
+        if "-n" not in tokens and not any(tok.startswith("-n") for tok in tokens):
+            env = dict(base_env)
+            env["PYTEST_ADDOPTS"] = f"{existing} -n 2 --dist=loadfile".strip()
+            return env
+    return base_env
+
+
+def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        pass
+
+
+def _run_checks(
+    checks: Sequence[Check],
+    selection_error: str | None = None,
+    *,
+    max_workers: int = 1,
+) -> int:
     # This selects Main's regression checks; it is not input to their child processes.
     child_env = dict(os.environ)
     child_env.pop("PRODUCTION_RECOVERY_SHA", None)
-    for check in checks:
+
+    if max_workers <= 1 or len(checks) <= 1:
+        failures: list[tuple[str, str]] = []
+        for check in checks:
+            print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
+            try:
+                result = subprocess.run(check.argv, cwd=ROOT, env=child_env, check=False)
+                status = result.returncode
+            except OSError as exc:
+                status = 127
+                print(f"unable to start check: {type(exc).__name__}: {exc}", file=sys.stderr)
+            if status < 0 or status >= 124:
+                print(
+                    f"Governance interrupted: {check.check_id} (exit {status}); no further checks started",
+                    file=sys.stderr,
+                )
+                return 128 - status if status < 0 else status
+            if status:
+                groups = ",".join(sorted(check.groups)) or "baseline"
+                failures.append((groups, f"{check.check_id} (exit {status})"))
+        if selection_error:
+            failures.append(("selection", selection_error))
+        if failures:
+            print("\nGovernance check failures:", file=sys.stderr)
+            for group, message in failures:
+                print(f"- [{group}] {message}", file=sys.stderr)
+            return 1
+        print(f"\nGovernance checks passed: {len(checks)}", flush=True)
+        return 0
+
+    indexed = list(enumerate(checks))
+    parallel_items = [(idx, c) for idx, c in indexed if c.check_id not in SERIAL_CHECK_IDS]
+    serial_items = [(idx, c) for idx, c in indexed if c.check_id in SERIAL_CHECK_IDS]
+    parallel_items.sort(key=lambda item: (-HEAVY_CHECK_PRIORITY.get(item[1].check_id, 0), item[0]))
+
+    ordered_failures: list[tuple[int, str, str]] = []
+    state_lock = threading.Lock()
+    print_lock = threading.Lock()
+    abort_event = threading.Event()
+    active_procs: set[subprocess.Popen[bytes]] = set()
+    interrupted: list[tuple[str, int]] = []
+
+    def run_one(index: int, check: Check) -> None:
+        if abort_event.is_set():
+            return
+        env = _check_env(check, child_env, parallel_pytest=True)
+        with tempfile.TemporaryFile() as capture:
+            proc: subprocess.Popen[bytes] | None = None
+            start_error: str | None = None
+            with state_lock:
+                if abort_event.is_set():
+                    return
+                try:
+                    proc = subprocess.Popen(
+                        check.argv,
+                        cwd=ROOT,
+                        env=env,
+                        stdout=capture,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=(os.name == "posix"),
+                    )
+                    active_procs.add(proc)
+                except OSError as exc:
+                    status = 127
+                    start_error = f"unable to start check: {type(exc).__name__}: {exc}"
+            if proc is not None:
+                try:
+                    status = proc.wait()
+                finally:
+                    with state_lock:
+                        active_procs.discard(proc)
+            capture.seek(0)
+            output = capture.read().decode("utf-8", errors="replace")
+
+        with print_lock:
+            print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
+            if output:
+                sys.stdout.write(output)
+                if not output.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            if start_error:
+                print(start_error, file=sys.stderr, flush=True)
+
+        if status < 0 or status >= 124:
+            to_terminate: list[subprocess.Popen[bytes]] = []
+            with state_lock:
+                if not interrupted:
+                    interrupted.append((check.check_id, status))
+                abort_event.set()
+                to_terminate = list(active_procs)
+            for running in to_terminate:
+                _terminate_process_group(running)
+            return
+
+        if status:
+            groups = ",".join(sorted(check.groups)) or "baseline"
+            with state_lock:
+                ordered_failures.append((index, groups, f"{check.check_id} (exit {status})"))
+
+    if parallel_items:
+        worker_count = min(max_workers, len(parallel_items))
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            futures = [pool.submit(run_one, idx, check) for idx, check in parallel_items]
+            for future in futures:
+                future.result()
+
+    if interrupted:
+        check_id, status = interrupted[0]
+        print(
+            f"Governance interrupted: {check_id} (exit {status}); no further checks started",
+            file=sys.stderr,
+        )
+        return 128 - status if status < 0 else status
+
+    for idx, check in serial_items:
         print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
         try:
             result = subprocess.run(check.argv, cwd=ROOT, env=child_env, check=False)
@@ -747,11 +941,17 @@ def _run_checks(checks: Sequence[Check], selection_error: str | None = None) -> 
             status = 127
             print(f"unable to start check: {type(exc).__name__}: {exc}", file=sys.stderr)
         if status < 0 or status >= 124:
-            print(f"Governance interrupted: {check.check_id} (exit {status}); no further checks started", file=sys.stderr)
+            print(
+                f"Governance interrupted: {check.check_id} (exit {status}); no further checks started",
+                file=sys.stderr,
+            )
             return 128 - status if status < 0 else status
         if status:
             groups = ",".join(sorted(check.groups)) or "baseline"
-            failures.append((groups, f"{check.check_id} (exit {status})"))
+            ordered_failures.append((idx, groups, f"{check.check_id} (exit {status})"))
+
+    ordered_failures.sort(key=lambda item: item[0])
+    failures = [(group, message) for _, group, message in ordered_failures]
     if selection_error:
         failures.append(("selection", selection_error))
     if failures:
@@ -807,13 +1007,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             tag = "release" if args.run_group == "release" else args.run_group
             selected = tuple(check for check in CHECKS if tag in check.groups)
-        return _run_checks(selected)
+        try:
+            workers = _governance_workers(os.environ)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return _run_checks(selected, max_workers=workers)
 
     selection = build_selection(dict(os.environ))
     if args.plan:
         _emit_plan(selection)
         return 2 if selection.error else 0
-    return _run_checks(_checks_for_selection(selection, dict(os.environ)), selection.error)
+    try:
+        workers = _governance_workers(os.environ)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return _run_checks(
+        _checks_for_selection(selection, dict(os.environ)),
+        selection.error,
+        max_workers=workers,
+    )
 
 
 if __name__ == "__main__":

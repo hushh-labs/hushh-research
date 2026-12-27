@@ -277,6 +277,80 @@ esac
                             if status:
                                 self.assertIn(f"{label} (exit {status})", result.stderr)
 
+    def test_web_core_shares_tsbuildinfo_and_configures_eslint_concurrency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+            env.update(
+                PATH=f"{root}{os.pathsep}{env['PATH']}",
+                WEB_CI_DEPS_INSTALLED="0",
+                WEB_CI_CLEAN_INSTALL="0",
+                UI_CONTRACT_BASE_SHA="fixture",
+            )
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / "scripts/ci").mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/web-common.sh", root / "scripts/ci")
+            (root / "deploy/mail-api").mkdir(parents=True)
+            web = root / "hushh-webapp"
+            (web / "node_modules/.bin").mkdir(parents=True)
+            (web / "package-lock.json").touch()
+            (web / "next.config.ts").touch()
+            (root / "node").write_text("#!/bin/sh\nexit 0\n")
+            (web / "node_modules/.bin/next").write_text(
+                '#!/usr/bin/env bash\nprintf "next %s\\n" "$*" >> "$CALL_LOG"\nexit 0\n'
+            )
+            (root / "npm").write_text(
+                '#!/usr/bin/env bash\nprintf "npm %s\\n" "$*" >> "$CALL_LOG"\nexit 0\n'
+            )
+            for tool in (root / "node", root / "npm", web / "node_modules/.bin/next"):
+                tool.chmod(0o755)
+
+            log = root / "calls.log"
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/web-core-check.sh")],
+                cwd=root,
+                env=dict(env, CALL_LOG=str(log), NEXT_DIST_DIR=".next-custom"),
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text().splitlines()
+            self.assertIn("next typegen", calls)
+            self.assertIn(
+                "npm run typecheck -- --declarationMap false --emitDeclarationOnly false "
+                "--tsBuildInfoFile .next-custom/cache/.tsbuildinfo",
+                calls,
+            )
+            self.assertIn("npm run lint -- --concurrency 2", calls)
+            self.assertLess(calls.index("next typegen"), calls.index("npm run build"))
+
+            log.unlink()
+            recovery = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/web-core-check.sh"), "--recovery"],
+                cwd=root,
+                env=dict(env, CALL_LOG=str(log)),
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(recovery.returncode, 0, recovery.stderr)
+            recovery_calls = log.read_text().splitlines()
+            self.assertIn("npm run typecheck", recovery_calls)
+            self.assertIn("npm run lint", recovery_calls)
+            self.assertNotIn("next typegen", recovery_calls)
+
+            bad = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/web-core-check.sh")],
+                cwd=root,
+                env=dict(env, CALL_LOG=str(log), WEB_CORE_ESLINT_CONCURRENCY="0"),
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("Invalid WEB_CORE_ESLINT_CONCURRENCY", bad.stderr)
+
     def test_core_scanner_keeps_architecture_and_accessibility_not_appearance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
