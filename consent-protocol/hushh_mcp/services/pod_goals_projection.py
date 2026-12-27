@@ -32,6 +32,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from hushh_mcp.one_adk.memory_telemetry import record_goal_task_progressed
 from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_commit_log import (
     PodLogConflict,
@@ -513,6 +514,23 @@ def _check_revisions(previous: PodGoalsPlanPayload, incoming: PodGoalsPlanPayloa
                 raise PodLogConflict("An older item cannot replace a newer revision")
 
 
+def _goal_task_progression_delta(
+    previous: PodGoalsPlanPayload | None, current: PodGoalsPlanPayload
+) -> tuple[int, int]:
+    """Count newly completed tasks and newly completed goals without retaining identifiers."""
+    prev_done_tasks = {t.id for t in (previous.tasks if previous else ()) if t.status == "done"}
+    completed_tasks = sum(
+        1 for t in current.tasks if t.status == "done" and t.id not in prev_done_tasks
+    )
+    prev_done_goals = {
+        g.id for g in (previous.goals if previous else ()) if g.status == "completed"
+    }
+    progressed_goals = sum(
+        1 for g in current.goals if g.status == "completed" and g.id not in prev_done_goals
+    )
+    return completed_tasks, progressed_goals
+
+
 async def save_goals_snapshot(
     log: Any,
     *,
@@ -523,6 +541,7 @@ async def save_goals_snapshot(
     now_ms: int | None = None,
 ) -> tuple[GoalsSnapshot, bool]:
     """Only the explicit clear operation passes None. Never rebase over another Goals edit."""
+    started = time.perf_counter()
     hushh_id, owner_user_id = (hushh_id or "").strip(), (owner_user_id or "").strip()
     plan = PodGoalsPlanPayload() if payload is None else validate_goals_plan_payload(payload)
     for _ in range(3):
@@ -532,6 +551,10 @@ async def save_goals_snapshot(
         expected_revision = current.revision
         if payload is not None and current.plan is not None:
             if current.plan == plan:
+                record_goal_task_progressed(
+                    outcome="unchanged",
+                    elapsed_ms=round((time.perf_counter() - started) * 1000),
+                )
                 return current, False
             _check_revisions(current.plan, plan)
         try:
@@ -557,6 +580,17 @@ async def save_goals_snapshot(
         saved = await read_goals_snapshot(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
         if saved.revision != record["sha"]:
             raise PodLogConflict("A later Goals edit won")
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        if payload is None:
+            record_goal_task_progressed(outcome="cleared", elapsed_ms=elapsed_ms)
+        else:
+            completed_tasks, progressed_goals = _goal_task_progression_delta(current.plan, plan)
+            record_goal_task_progressed(
+                outcome="saved",
+                completed_tasks=completed_tasks,
+                progressed_goals=progressed_goals,
+                elapsed_ms=elapsed_ms,
+            )
         return saved, True
     raise PodLogConflict("The Goals log kept moving")
 

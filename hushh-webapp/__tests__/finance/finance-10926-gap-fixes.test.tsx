@@ -260,7 +260,7 @@ describe("Issue #10926 remaining gap fixes", () => {
     );
 
     expect(presScore.score).toBeGreaterThan(growthScore.score);
-    expect(presScore.fitReason).toContain("conservative capital-preservation persona");
+    expect(presScore.fitReason).toContain("Careful (capital-preservation) persona");
 
     const aggressivePersona = {
       personaRisk: "aggressive" as const,

@@ -242,7 +242,11 @@ import {
   resolveShareDurationHours,
   shareReplacementsLosingTime,
 } from "@/lib/one-location/share-replacement";
-import { parseTimestamp } from "@/lib/one-location/share-countdown";
+import {
+  formatExpiresAtLabel,
+  parseTimestamp,
+  summarizeActiveSharesPrecision,
+} from "@/lib/one-location/share-countdown";
 import { summarizeShareAudience, summarizeShareEndTimes } from "@/lib/one-location/grant-lanes";
 import { driveEtaText } from "@/app/one/location/drive-eta";
 import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
@@ -2651,6 +2655,7 @@ export function OneLocationAgentPageContent({
   const pendingShareCircleIdsRef = useRef<Set<string>>(new Set());
   const shareComposerGenerationRef = useRef(0);
   const shareAudienceOwnerUserIdRef = useRef(auth.userId);
+  const circleInviteOwnerEpochRef = useRef(0);
   const shareDeliveryAttemptRef = useRef<symbol | null>(null);
   const [shareDeliveryPending, setShareDeliveryPending] = useState(false);
   const shareComposerMountedRef = useRef(true);
@@ -2664,6 +2669,7 @@ export function OneLocationAgentPageContent({
         // unmounts from completing a share with credentials captured by a
         // screen that is gone.
         shareComposerGenerationRef.current += 1;
+        circleInviteOwnerEpochRef.current += 1;
       };
     },
     [],
@@ -2846,7 +2852,12 @@ export function OneLocationAgentPageContent({
     generation: ReturnType<typeof getAuthSessionGeneration>;
     epoch: ReturnType<typeof snapshotVaultSessionEpoch>;
   } | null>(null);
-  const [circleInviteUrl, setCircleInviteUrl] = useState("");
+  const [createdCircleInvite, setCreatedCircleInvite] = useState<{
+    ownerUserId: string;
+    inviteId: string | null;
+    url: string;
+    seenOnServer?: boolean;
+  } | null>(null);
   const [incomingCircleMemberInvites, setIncomingCircleMemberInvites] =
     useState<OneLocationCircleMemberInvite[]>([]);
   const [
@@ -2876,18 +2887,26 @@ export function OneLocationAgentPageContent({
     // can interact; an old network response is rejected by the generation
     // check in handleSelectNamedCircleForShare.
     shareAudienceOwnerUserIdRef.current = auth.userId;
+    circleInviteOwnerEpochRef.current += 1;
     shareComposerGenerationRef.current += 1;
+    refreshInFlightRef.current = null;
     shareDeliveryAttemptRef.current = null;
     setShareDeliveryPending(false);
     pendingShareCircleIdsRef.current.clear();
     setPendingShareCircleIds((current) => (current.length ? [] : current));
     setBusy((current) =>
-      current === "share" || current === "shareCircle" ? null : current,
+      current === "share" ||
+      current === "shareCircle" ||
+      current === "circleInvite" ||
+      current === "circleRevoke"
+        ? null
+        : current,
     );
     setSelectedRecipientId("");
     setSelectedRecipientIds([]);
     setSelectedShareCircleSelections([]);
     setNamedCircleShareContext(null);
+    setCreatedCircleInvite(null);
     setShareReviewOpen(false);
   }, [
     auth.userId,
@@ -3646,9 +3665,11 @@ export function OneLocationAgentPageContent({
   const activeReceivedGrants = useMemo(
     () =>
       (state?.receivedGrants ?? []).filter(
-        (grant) => grant.status === "active",
+        (grant) =>
+          grant.status === "active" &&
+          (!auth.userId || grant.ownerUserId !== auth.userId),
       ),
-    [state?.receivedGrants],
+    [auth.userId, state?.receivedGrants],
   );
   const visibleReceivedGrants = useMemo(() => {
     void openedGrantTick;
@@ -3661,8 +3682,13 @@ export function OneLocationAgentPageContent({
   const activeOwnerGrants = useMemo(() => {
     // Pending stops come from the local queue, separately from the server grant state.
     void stopQueueRevision;
-    return (state?.ownerGrants ?? []).filter((grant) =>
-      grant.status === "active" && grant.shareKind !== "pin" && !hasQueuedLocationStop(auth.userId, grant.id));
+    return (state?.ownerGrants ?? []).filter(
+      (grant) =>
+        grant.status === "active" &&
+        grant.shareKind !== "pin" &&
+        (!auth.userId || grant.recipientUserId !== auth.userId) &&
+        !hasQueuedLocationStop(auth.userId, grant.id),
+    );
   }, [auth.userId, state?.ownerGrants, stopQueueRevision]);
   const continuousOwnerGrants = useMemo(
     () => activeOwnerGrants.filter((grant) => !isFixedLocationGrant(grant)),
@@ -3670,10 +3696,14 @@ export function OneLocationAgentPageContent({
   );
   const activeOwnerPins = useMemo(() => {
     void stopQueueRevision;
-    return (state?.ownerGrants ?? []).filter((grant) =>
-      grant.status === "active" && grant.shareKind === "pin" &&
-      Boolean(grant.expiresAt && Date.parse(grant.expiresAt) > nowMs) &&
-      !hasQueuedLocationStop(auth.userId, grant.id));
+    return (state?.ownerGrants ?? []).filter(
+      (grant) =>
+        grant.status === "active" &&
+        grant.shareKind === "pin" &&
+        (!auth.userId || grant.recipientUserId !== auth.userId) &&
+        Boolean(grant.expiresAt && Date.parse(grant.expiresAt) > nowMs) &&
+        !hasQueuedLocationStop(auth.userId, grant.id),
+    );
   }, [auth.userId, nowMs, state?.ownerGrants, stopQueueRevision]);
   /**
    * Live Save My Soul shares the server holds for this owner, whichever
@@ -3781,10 +3811,19 @@ export function OneLocationAgentPageContent({
     ).filter((person) => Boolean(person.displayName));
     const singleGrant =
       activeLiveGrants.length === 1 ? activeLiveGrants[0] : null;
+    void accountSettingsRevision;
+    const accountPrecision =
+      LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+      null;
     return {
       count: shareWindow.count,
       grantCount: effectiveEntries.length,
       audience: state ? summarizeShareAudience(activeLiveGrants) : null,
+      precisionSummary: summarizeActiveSharesPrecision(
+        activeLiveGrants,
+        accountPrecision,
+        { serverLoaded: Boolean(state) },
+      ),
       // Names come from the server state only. The device record stays
       // coordinate- and identity-free, so a cold start shows "2 people" rather
       // than inventing who they are.
@@ -3802,7 +3841,13 @@ export function OneLocationAgentPageContent({
       singleGrantIsSms: singleGrant ? isSmsTriggeredGrant(singleGrant) : false,
       stoppableGrantId: resolveStoppableGrantId(effectiveEntries),
     };
-  }, [liveOwnerGrantsForDisplay, liveShareDisplayEntries, state]);
+  }, [
+    accountSettingsRevision,
+    auth.userId,
+    liveOwnerGrantsForDisplay,
+    liveShareDisplayEntries,
+    state,
+  ]);
 
   const locationEnabled = deriveLocationEnabled(
     locationControl,
@@ -4178,6 +4223,32 @@ export function OneLocationAgentPageContent({
       )[0] ?? null
     );
   }, [activeCircleInvites]);
+  const circleInviteUrl = useMemo(() => {
+    if (!createdCircleInvite || !auth.userId) return "";
+    if (createdCircleInvite.ownerUserId !== auth.userId) return "";
+    if (createdCircleInvite.inviteId) {
+      const serverRow = (state?.circleInvites ?? []).find(
+        (invite) => invite.id === createdCircleInvite.inviteId,
+      );
+      if (serverRow && serverRow.status !== "active") {
+        return "";
+      }
+    }
+    if (!latestActiveCircleInvite) {
+      return createdCircleInvite.seenOnServer ? "" : createdCircleInvite.url;
+    }
+    if (latestActiveCircleInvite.id) {
+      return createdCircleInvite.inviteId === latestActiveCircleInvite.id
+        ? createdCircleInvite.url
+        : "";
+    }
+    return createdCircleInvite.inviteId ? "" : createdCircleInvite.url;
+  }, [
+    auth.userId,
+    createdCircleInvite,
+    latestActiveCircleInvite,
+    state?.circleInvites,
+  ]);
   const publicSubmissions = useMemo(
     () => state?.publicInviteSubmissions ?? [],
     [state?.publicInviteSubmissions],
@@ -4344,6 +4415,11 @@ export function OneLocationAgentPageContent({
       const activeUserId = auth.userId;
       const activeUser = auth.user;
       const activeVaultOwnerToken = vaultOwnerToken;
+      const activeOwnerEpoch = circleInviteOwnerEpochRef.current;
+      const isCurrentRefreshOwner = () =>
+        shareComposerMountedRef.current &&
+        shareAudienceOwnerUserIdRef.current === activeUserId &&
+        circleInviteOwnerEpochRef.current === activeOwnerEpoch;
       const hasUsableState = stateEntry?.userId === activeUserId;
       // A memory snapshot is safe only for this unlocked session. Keep it visible
       // while the network reconciles instead of replacing a usable Location page
@@ -4352,7 +4428,8 @@ export function OneLocationAgentPageContent({
       if (showForegroundLoad) {
         setBusy((current) => current ?? "load");
       }
-      const task = (async () => {
+      let task: Promise<boolean | undefined> | null = null;
+      task = (async () => {
         setLoadError(null);
         try {
           if (!activeUser) {
@@ -4370,6 +4447,9 @@ export function OneLocationAgentPageContent({
               OneLocationService.getState(activeVaultOwnerToken),
             ),
           ]);
+          if (!isCurrentRefreshOwner()) {
+            return false;
+          }
           setPermission(nextPermission);
           setCreatedPublicInvite((current) => {
             if (!current?.inviteId) return current;
@@ -4383,6 +4463,44 @@ export function OneLocationAgentPageContent({
             // Once the row has been seen, its absence or inactive state ends
             // the fallback URL along with the server's link.
             return matching || current.seenOnServer ? null : current;
+          });
+          setCreatedCircleInvite((current) => {
+            if (!current || current.ownerUserId !== activeUserId) {
+              return current;
+            }
+            const invites = nextState.circleInvites ?? [];
+            if (!current.inviteId) {
+              const hasActive = invites.some(
+                (invite) => invite.status === "active",
+              );
+              if (hasActive) {
+                return current.seenOnServer
+                  ? current
+                  : { ...current, seenOnServer: true };
+              }
+              return current.seenOnServer ? null : current;
+            }
+            const matching = invites.find(
+              (invite) => invite.id === current.inviteId,
+            );
+            if (matching?.status === "active") {
+              return current.seenOnServer
+                ? current
+                : { ...current, seenOnServer: true };
+            }
+            // A cached read immediately after creation may predate the insert.
+            // Once the row has been seen, or when the server explicitly reports
+            // revocation/expiry/claiming or a newer active invite, purge the
+            // cached URL from memory.
+            const replacedByNewerActive = invites.some(
+              (invite) =>
+                invite.status === "active" &&
+                Boolean(invite.id) &&
+                invite.id !== current.inviteId,
+            );
+            return matching || current.seenOnServer || replacedByNewerActive
+              ? null
+              : current;
           });
           const rankedNextRecipients = rankRecipientsForRecommendation(
             enrichRecipientsWithContactSignal(
@@ -4432,7 +4550,7 @@ export function OneLocationAgentPageContent({
           // ApiService handles rejected VAULT_OWNER tokens for web and native by
           // locking the vault. Do not briefly render the backend auth message
           // while VaultLockGuard switches to the standard re-unlock flow.
-          if (!isVaultOwnerAuthError(error)) {
+          if (isCurrentRefreshOwner() && !isVaultOwnerAuthError(error)) {
             setLoadError(
               oneLocationErrorMessage(
                 error,
@@ -4442,8 +4560,10 @@ export function OneLocationAgentPageContent({
           }
           return false;
         } finally {
-          refreshInFlightRef.current = null;
-          if (showForegroundLoad) setBusy(null);
+          if (refreshInFlightRef.current === task) {
+            refreshInFlightRef.current = null;
+          }
+          if (showForegroundLoad && isCurrentRefreshOwner()) setBusy(null);
         }
       })();
       refreshInFlightRef.current = task;
@@ -9110,7 +9230,13 @@ export function OneLocationAgentPageContent({
     publicInviteUrl ? handleSharePublicInvite() : handleCreatePublicInvite();
 
   const handleCreateCircleInvite = useCallback(async () => {
-    if (!vaultOwnerToken) return;
+    const owner = auth.userId;
+    if (!vaultOwnerToken || !owner) return;
+    const ownerEpoch = circleInviteOwnerEpochRef.current;
+    const isCurrentOwner = () =>
+      shareComposerMountedRef.current &&
+      shareAudienceOwnerUserIdRef.current === owner &&
+      circleInviteOwnerEpochRef.current === ownerEpoch;
     setBusy("circleInvite");
     try {
       const response = await OneLocationService.createCircleInvite({
@@ -9121,9 +9247,20 @@ export function OneLocationAgentPageContent({
         ),
         message: "Join me on One.",
       });
+      if (!isCurrentOwner()) return;
       const url = publicInviteUrlLabel(response.inviteUrl);
-      setCircleInviteUrl(url);
+      setCreatedCircleInvite(
+        url
+          ? {
+              ownerUserId: owner,
+              inviteId: response.invite?.id ?? null,
+              url,
+              seenOnServer: false,
+            }
+          : null,
+      );
       const copiedToClipboard = url ? await copyToClipboard(url) : false;
+      if (!isCurrentOwner()) return;
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
         result: "success",
@@ -9139,6 +9276,7 @@ export function OneLocationAgentPageContent({
       );
       void refresh().catch(() => null);
     } catch (error) {
+      if (!isCurrentOwner()) return;
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
         result: "error",
@@ -9150,14 +9288,30 @@ export function OneLocationAgentPageContent({
         oneLocationErrorMessage(error, "Could not create Invite to One link."),
       );
     } finally {
-      setBusy(null);
+      if (isCurrentOwner()) {
+        setBusy((current) => (current === "circleInvite" ? null : current));
+      }
     }
-  }, [activeCircleInvites.length, circleInviteDurationHours, refresh, vaultOwnerToken]);
+  }, [
+    activeCircleInvites.length,
+    auth.userId,
+    circleInviteDurationHours,
+    refresh,
+    vaultOwnerToken,
+  ]);
 
-  const handleCopyCircleInvite = useCallback(async () => {
-    if (!circleInviteUrl) return;
+  const handleCopyCircleInvite = useCallback(async (): Promise<boolean> => {
+    const owner = auth.userId;
+    if (!circleInviteUrl || !owner) return false;
+    const ownerEpoch = circleInviteOwnerEpochRef.current;
+    const isCurrentOwner = () =>
+      shareComposerMountedRef.current &&
+      shareAudienceOwnerUserIdRef.current === owner &&
+      circleInviteOwnerEpochRef.current === ownerEpoch;
+    if (!isCurrentOwner()) return false;
     try {
       const copiedToClipboard = await copyToClipboard(circleInviteUrl);
+      if (!isCurrentOwner()) return false;
       if (copiedToClipboard) {
         trackOneLocationJourneyAction({
           action: "contact_invitation_handoff",
@@ -9166,16 +9320,28 @@ export function OneLocationAgentPageContent({
           countBucket: "1",
         });
         toast.success("Invite to One link copied.");
+        return true;
       } else {
         toast.error("Could not copy the Invite to One link.");
+        return false;
       }
     } catch {
-      toast.error("Could not copy the Invite to One link.");
+      if (isCurrentOwner()) {
+        toast.error("Could not copy the Invite to One link.");
+      }
+      return false;
     }
-  }, [circleInviteUrl]);
+  }, [auth.userId, circleInviteUrl]);
 
   const handleShareCircleInvite = useCallback(async () => {
-    if (!circleInviteUrl) return;
+    const owner = auth.userId;
+    if (!circleInviteUrl || !owner) return;
+    const ownerEpoch = circleInviteOwnerEpochRef.current;
+    const isCurrentOwner = () =>
+      shareComposerMountedRef.current &&
+      shareAudienceOwnerUserIdRef.current === owner &&
+      circleInviteOwnerEpochRef.current === ownerEpoch;
+    if (!isCurrentOwner()) return;
     try {
       const delivery = await shareOneLocationLink({
         title: ONE_LOCATION_SHARE_TITLE,
@@ -9183,7 +9349,9 @@ export function OneLocationAgentPageContent({
         url: circleInviteUrl,
         dialogTitle: "Share Invite to One",
         allowCopyFallback: true,
+        isCurrent: isCurrentOwner,
       });
+      if (!isCurrentOwner()) return;
       trackOneLocationJourneyAction({
         action: "contact_invitation_handoff",
         routeId: "one_location",
@@ -9194,24 +9362,38 @@ export function OneLocationAgentPageContent({
         toast.success("Invite to One link copied.");
       }
     } catch (error) {
-      if (isShareCancellationError(error)) return;
+      if (!isCurrentOwner() || isShareCancellationError(error)) return;
       toast.error("Could not open the share sheet.");
     }
-  }, [circleInviteUrl]);
+  }, [auth.userId, circleInviteUrl]);
 
   const handleRevokeCircleInvite = useCallback(
     async (invite: OneLocationCircleInvite) => {
-      if (!vaultOwnerToken || !invite.id) return;
+      const owner = auth.userId;
+      if (!vaultOwnerToken || !invite.id || !owner) return;
+      const ownerEpoch = circleInviteOwnerEpochRef.current;
+      const isCurrentOwner = () =>
+        shareComposerMountedRef.current &&
+        shareAudienceOwnerUserIdRef.current === owner &&
+        circleInviteOwnerEpochRef.current === ownerEpoch;
       setBusy("circleRevoke");
       try {
         await OneLocationService.revokeCircleInvite({
           vaultOwnerToken,
           inviteId: invite.id,
         });
-        setCircleInviteUrl("");
+        if (!isCurrentOwner()) return;
+        setCreatedCircleInvite((current) =>
+          current &&
+          current.ownerUserId === owner &&
+          (!current.inviteId || current.inviteId === invite.id)
+            ? null
+            : current,
+        );
         toast.success("Invite to One link revoked.");
         void refresh().catch(() => null);
       } catch (error) {
+        if (!isCurrentOwner()) return;
         toast.error(
           oneLocationErrorMessage(
             error,
@@ -9219,10 +9401,12 @@ export function OneLocationAgentPageContent({
           ),
         );
       } finally {
-        setBusy(null);
+        if (isCurrentOwner()) {
+          setBusy((current) => (current === "circleRevoke" ? null : current));
+        }
       }
     },
-    [refresh, vaultOwnerToken],
+    [auth.userId, refresh, vaultOwnerToken],
   );
 
   const scheduleNamedCircleStateRefresh = useCallback(
@@ -14116,8 +14300,8 @@ export function OneLocationAgentPageContent({
         LocationAccountSettingsResource.write(auth.userId, result.settings);
         toast.success(
           precision === "approximate"
-            ? "Location precision set to Approximate (~1 km)."
-            : "Location precision set to Precise.",
+            ? "Location precision set to Nearby area (~1 km)."
+            : "Location precision set to Exact spot.",
         );
       } catch (error) {
         toast.error(
@@ -15295,7 +15479,7 @@ export function OneLocationAgentPageContent({
     onSharePublicInvite: () => void handleSharePublicInvite(),
     onRevokePublicInvite: (invite) => void handleRevokePublicInvite(invite),
     onCreateCircleInvite: () => void handleCreateCircleInvite(),
-    onCopyCircleInvite: () => void handleCopyCircleInvite(),
+    onCopyCircleInvite: handleCopyCircleInvite,
     onShareCircleInvite: () => void handleShareCircleInvite(),
     onRevokeCircleInvite: (invite) => void handleRevokeCircleInvite(invite),
     onLoadNamedCircle: handleLoadNamedCircle,
@@ -15338,10 +15522,10 @@ export function OneLocationAgentPageContent({
     grantRecipientLabel: grantCounterpartyLabel,
     grantOwnerLabel: receivedGrantOwnerLabel,
     formatDateTime,
-    expiresLabel: (value) =>
-      value ? `Live until ${formatDateTime(value)}` : "Live now",
+    expiresLabel: (value) => formatExpiresAtLabel(value, nowMs),
     expiresCountdownLabel: (value) =>
       expiresCountdownLabel(value, nowMs) ?? "Active",
+    ownerDisplayName: auth.user?.displayName ?? null,
     nowMs,
     renderMapPreview: (
       point,

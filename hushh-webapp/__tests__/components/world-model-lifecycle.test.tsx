@@ -693,4 +693,53 @@ describe("PWM owner and request isolation", () => {
     expect(mock.observe.mock.calls[2][0].researchContext).toBeUndefined();
   });
 
+  it("handles BYOC 409 AGENT_PRIVATE_RUNTIME_REQUIRED as a non-failed placement state while keeping real failures failed", async () => {
+    // 1. Clean placement callback from WorldModelResearchService.observe.
+    mock.observe.mockImplementationOnce(async ({ onPlacementUnavailable }) => {
+      onPlacementUnavailable?.();
+    });
+    const first = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    await waitFor(() => expect(mock.observe).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(screen.getByText("not failed")).toBeInTheDocument();
+    expect(screen.getByText("not retrying")).toBeInTheDocument();
+    expect(screen.getByText("idle")).toBeInTheDocument();
+    expect(screen.getByText("no retry")).toBeInTheDocument();
+    expect(worldModelResearchStore.getSnapshot().result).toEqual({ status: "disabled", pkm_written: false });
+    expect(mock.preferences).not.toHaveBeenCalled();
+    first.unmount();
+
+    // 2. Defense-in-depth: direct 409 AGENT_PRIVATE_RUNTIME_REQUIRED rejection never marks failed.
+    vi.clearAllMocks();
+    mock.preferences.mockResolvedValue({ enabled: true });
+    mock.load.mockResolvedValue({});
+    mock.ownerDecisions.mockReturnValue(decisions);
+    mock.observe.mockRejectedValueOnce(
+      Object.assign(new Error("AGENT_PRIVATE_RUNTIME_REQUIRED"), {
+        status: 409,
+        payload: { detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED" } },
+      }),
+    );
+    const second = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    await waitFor(() => expect(mock.observe).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(screen.getByText("not failed")).toBeInTheDocument();
+    expect(worldModelResearchStore.getSnapshot().result).toEqual({ status: "disabled", pkm_written: false });
+    expect(mock.preferences).not.toHaveBeenCalled();
+    second.unmount();
+
+    // 3. Negative control: real 503 server error still sets failed=true and reads preferences.
+    vi.clearAllMocks();
+    mock.preferences.mockResolvedValue({ enabled: true });
+    mock.load.mockResolvedValue({});
+    mock.ownerDecisions.mockReturnValue(decisions);
+    mock.observe.mockRejectedValueOnce(
+      Object.assign(new Error("Service unavailable"), { status: 503 }),
+    );
+    const third = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    expect(await screen.findByText("failed")).toBeInTheDocument();
+    expect(mock.preferences).toHaveBeenCalledTimes(1);
+    third.unmount();
+  });
+
 });

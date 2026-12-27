@@ -17,7 +17,7 @@ import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarDateDialog, CalendarDateTrigger } from "./calendar-date-dialog";
-import { CalendarBannerCount, CalendarBannerFigure, CalendarBannerHoliday, CalendarBannerSummary, CalendarBannerToday, CalendarHeroBanner } from "./calendar-hero-banner";
+import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarBannerToday, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
 import { CalendarOverlapCard, overlapClusters, type KeepMeeting } from "./calendar-overlap-cards";
 import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
@@ -236,11 +236,20 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const clashes = props.onKeep ? overlapClusters(dayEvents.filter(event => (eventInterval(event)?.end ?? 0) > now)).map(group =>
     <CalendarOverlapCard key={group.map(occurrenceKey).join("|")} events={group} zone={zone} disabled={props.disabled}
       canRemove={props.canRemove} onKeep={props.onKeep!} onOpen={props.onOpenEvent} />) : [];
+  // The week around the date is often read already: its count for this day stands in until the day's own read lands.
+  const weekCount = useMemo(() => {
+    const week = props.range;
+    if (board || !week?.complete || date < week.start_date || date > week.end_date) return null;
+    const day = dayBounds(date, zone);
+    const listed = rangeEvents.filter(event => {
+      const interval = isCountedBoardEvent(event) && !isAllDayEvent(event) ? eventInterval(event) : null;
+      return Boolean(interval && interval.start < day.end && interval.end > day.start);
+    });
+    return summarizeDay(listed, day).count || listed.length;
+  }, [board, props.range, rangeEvents, date, zone]);
   const scheduleBannerHeadline = board ? (
     visibleCount === 0 ? "No meetings" : <CalendarBannerCount onClick={showMeetings}>{visibleCount} {visibleCount === 1 ? "meeting" : "meetings"}</CalendarBannerCount>
-  ) : (
-    <><CalendarBannerFigure value={null} /> meetings</>
-  );
+  ) : weekCount === null ? "Meetings" : weekCount === 0 ? "No meetings" : `${weekCount} ${weekCount === 1 ? "meeting" : "meetings"}`;
   const live = meetings.filter(event => meetingPhase(event, now) === "live").length;
   const scheduleBannerDetail = !board ? "Checking schedule…" : live ? `${live} in progress` : firstAtText;
 

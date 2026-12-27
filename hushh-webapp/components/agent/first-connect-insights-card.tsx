@@ -12,6 +12,7 @@ import { Check, Lightbulb, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import type { AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { createAgentPkmCaptureGuard } from "@/lib/agent/agent-pkm-capture-runtime";
+import { recordMemoryCheck } from "@/lib/agent/memory-autowriter-telemetry";
 import {
   fetchFirstConnectInsights,
   keepFirstConnectInsight,
@@ -146,6 +147,7 @@ export function FirstConnectInsightsCard({
   const forget = (item: FirstConnectInsight) => {
     sharingReviews.current.delete(item.id);
     setForgotten((current) => new Set([...current, item.id]));
+    recordMemoryCheck("import", 1, "declined");
   };
 
   if (open.length === 0) {

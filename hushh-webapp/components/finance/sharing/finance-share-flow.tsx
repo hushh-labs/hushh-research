@@ -65,7 +65,11 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
         }
         presentation="sheet"
         bodyClassName={styles.flowBody}
-        description={step === "review" && selected.length ? `${selected.map((person) => person.displayName).join(", ")} will see this` : undefined}
+        description={
+          step === "review" && selected.length
+            ? `Read-only preview for ${selected.map((person) => person.displayName).join(", ")} (${selection.showAmounts ? "dollar amounts included" : "dollar amounts hidden"})`
+            : undefined
+        }
         surfaceClassName={`${finance.detail} ${styles.flowSurface}${step === "edit" ? "" : ` ${styles.reviewFrame}`}`}
         footer={
           <div className={styles.toolbar}>
@@ -219,6 +223,9 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
                 </dd>
               </div>
             </dl>
+            <p className={styles.heading}>
+              What {selected.map((person) => person.displayName).join(", ") || "your recipient"} will see
+            </p>
             <FinanceSharingPreview projection={preview} compact />
           </div>
         ) : step === "sent" ? (

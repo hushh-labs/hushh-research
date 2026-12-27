@@ -9,9 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from uuid import UUID, uuid4, uuid5
+
+from hushh_mcp.one_adk.memory_telemetry import record_connector_memory_saved
 
 MAX_MEMORY_CHARS = 96_000
 MAX_FACT_CHARS = 2_048
@@ -151,10 +154,21 @@ class EmailMemorySession:
         self, request_id: str, receipt: Mapping[str, Any]
     ) -> dict[str, Any]:
         """Require the owner-scoped ledger, never a model/browser success claim."""
+        started = time.perf_counter()
+
+        def _elapsed_ms() -> int:
+            return round((time.perf_counter() - started) * 1000)
+
         if not self._current():
+            record_connector_memory_saved(
+                connector="gmail", outcome="unavailable", ops_count=0, elapsed_ms=_elapsed_ms()
+            )
             return {"status": "unavailable", "saved": False, "code": "memory_authority_changed"}
         directive = self._pending.get(request_id)
         if not directive or self.commit_lookup is None:
+            record_connector_memory_saved(
+                connector="gmail", outcome="pending", ops_count=0, elapsed_ms=_elapsed_ms()
+            )
             return {"status": "pending_client_commit", "saved": False}
         plan_id = memory_save_plan_id(directive)
         if (
@@ -165,9 +179,15 @@ class EmailMemorySession:
             or type(receipt.get("saved_count")) is not int
             or not 0 <= receipt["saved_count"] <= 1
         ):
+            record_connector_memory_saved(
+                connector="gmail", outcome="refused", ops_count=0, elapsed_ms=_elapsed_ms()
+            )
             return {"status": "unavailable", "saved": False, "code": "memory_receipt_invalid"}
         committed = await self.commit_lookup(self.owner_id, plan_id)
         if not self._current():
+            record_connector_memory_saved(
+                connector="gmail", outcome="unavailable", ops_count=0, elapsed_ms=_elapsed_ms()
+            )
             return {"status": "unavailable", "saved": False, "code": "memory_authority_changed"}
         revision = committed.get("data_version") if committed else None
         if (
@@ -177,12 +197,22 @@ class EmailMemorySession:
             or revision < 0
             or receipt.get("revision") != revision
         ):
+            record_connector_memory_saved(
+                connector="gmail", outcome="pending", ops_count=0, elapsed_ms=_elapsed_ms()
+            )
             return {"status": "pending_client_commit", "saved": False}
         self._pending.pop(request_id, None)
+        saved_count = receipt["saved_count"]
+        record_connector_memory_saved(
+            connector="gmail",
+            outcome="saved" if saved_count > 0 else "unchanged",
+            ops_count=saved_count,
+            elapsed_ms=_elapsed_ms(),
+        )
         return {
             "status": "committed",
             "saved": True,
-            "saved_count": receipt["saved_count"],
+            "saved_count": saved_count,
             "revision": revision,
             "receipt_ref": plan_id,
             "request_id": request_id,

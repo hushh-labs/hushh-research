@@ -219,7 +219,7 @@ export function MailTrackDialog({
   function track(finding: MailFollowup) {
     const matches = ({ mailFollowup: item }: TodoItem) =>
       item?.key === finding.key && item.account === finding.account && item.connection === finding.connection;
-    const known = existing.some(matches);
+    const known = existing.some((task) => task.status !== "deleted" && matches(task));
     const at = epoch.current;
     void run(
       async (signal) => {

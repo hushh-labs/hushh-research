@@ -27,6 +27,7 @@ from hushh_mcp.services.pod_mail_followups import (
     Draft,
     InboxPage,
     OpenMessage,
+    RecentSelection,
     Reconcile,
     Search,
     Selection,
@@ -58,7 +59,7 @@ MailOperation = Literal[
 ]
 REQUEST_TYPES: dict[MailOperation, type[BaseModel]] = {
     "brief": BriefSelection,
-    "recent": Selection,
+    "recent": RecentSelection,
     "people": Selection,
     "inbox": InboxPage,
     "account": AccountSelection,

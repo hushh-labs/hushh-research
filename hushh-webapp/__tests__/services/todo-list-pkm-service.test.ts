@@ -755,6 +755,12 @@ it("tracking an email that is already tracked writes nothing, so the second save
   const again = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: created.domainData });
   expect(again.unchanged).toBe(true);
   expect(again.domainData).toBe(created.domainData);
+
+  // One the owner took off and tracks again is open again.
+  const [kept] = readTodoListState(created.domainData).tasks;
+  const removed = { _private: { tasks: [{ ...kept!, status: "deleted", deletedAt: new Date().toISOString() }] } };
+  const reopened = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: removed });
+  expect(readTodoListState(reopened.domainData).tasks).toEqual([expect.objectContaining({ id: kept!.id, status: "pending", deletedAt: null, revision: kept!.revision! + 1 })]);
 });
 
 describe("personal Task reminders", () => {

@@ -46,8 +46,62 @@ const setup = vi.hoisted(() => ({
   onSetupSourceSettled: vi.fn(async () => true),
   syncOnboardingJourney: vi.fn(),
 }));
+const session = vi.hoisted(() => ({
+  userId: "user-synthetic-1",
+  vaultKey: "synthetic-vault-key" as string | null,
+  isVaultUnlocked: true,
+  vaultOwnerToken: "synthetic-owner-token" as string | null,
+  reset() {
+    this.userId = "user-synthetic-1";
+    this.vaultKey = "synthetic-vault-key";
+    this.isVaultUnlocked = true;
+    this.vaultOwnerToken = "synthetic-owner-token";
+  },
+}));
+const deviceCache = vi.hoisted(() => {
+  const store = new Map<string, unknown>();
+  const write = vi.fn(async ({ userId, resourceKey, value }: Record<string, unknown>) => {
+    store.set(`${userId}:${resourceKey}`, value);
+  });
+  const read = vi.fn(async ({ userId, resourceKey }: Record<string, unknown>) =>
+    store.get(`${userId}:${resourceKey}`) ?? null,
+  );
+  const invalidateResource = vi.fn(async (userId: string, resourceKey: string) => {
+    store.delete(`${userId}:${resourceKey}`);
+  });
+  return {
+    store,
+    write,
+    read,
+    invalidateResource,
+    reset() {
+      store.clear();
+      write.mockReset();
+      read.mockReset();
+      invalidateResource.mockReset();
+      write.mockImplementation(async ({ userId, resourceKey, value }: Record<string, unknown>) => {
+        store.set(`${userId}:${resourceKey}`, value);
+      });
+      read.mockImplementation(async ({ userId, resourceKey }: Record<string, unknown>) =>
+        store.get(`${userId}:${resourceKey}`) ?? null,
+      );
+      invalidateResource.mockImplementation(async (userId: string, resourceKey: string) => {
+        store.delete(`${userId}:${resourceKey}`);
+      });
+    },
+  };
+});
 const importStream = vi.hoisted(() => vi.fn());
 const scrollReset = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/services/device-resource-cache-service", () => ({
+  DeviceResourceCacheService: {
+    write: (params: Record<string, unknown>) => deviceCache.write(params),
+    read: (params: Record<string, unknown>) => deviceCache.read(params),
+    invalidateResource: (userId: string, resourceKey: string) =>
+      deviceCache.invalidateResource(userId, resourceKey),
+  },
+}));
 
 vi.mock("@/lib/services/finance-token-guard", () => ({
   ensureKaiVaultOwnerToken: vi.fn(async () => "synthetic-owner-token"),
@@ -106,15 +160,16 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({
-    vaultKey: "synthetic-vault-key",
-    vaultOwnerToken: "synthetic-owner-token",
+    vaultKey: session.vaultKey,
+    isVaultUnlocked: session.isVaultUnlocked,
+    vaultOwnerToken: session.vaultOwnerToken,
     tokenExpiresAt: null,
     unlockVault: vi.fn(),
   }),
 }));
 
 vi.mock("@/hooks/use-auth", () => ({
-  useAuth: () => ({ user: { uid: "user-synthetic-1" } }),
+  useAuth: () => ({ user: { uid: session.userId }, userId: session.userId }),
 }));
 
 vi.mock("@/lib/cache/cache-context", () => ({
@@ -234,8 +289,10 @@ vi.mock("@/components/finance/views/analysis-view", () => ({
 
 import { KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS } from "@/lib/services/finance-import-stream-config";
 import { ApiService } from "@/lib/services/api-service";
+import { FinanceImportReviewDraftService } from "@/lib/services/finance-import-review-draft-service";
 import { KaiFlow } from "@/components/finance/finance-flow";
 import { ROUTES } from "@/lib/navigation/routes";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 // Synthetic, Schwab-shaped extraction result. Not a real person's holdings.
 function syntheticParsedPortfolio() {
@@ -313,8 +370,11 @@ function renderSetupImportFlow(vaultKey?: string) {
 describe.each<Platform>(["web", "native"])(
   "KaiFlow statement review (%s)",
   (platform) => {
-    beforeEach(() => {
+    beforeEach(async () => {
       nav.reset();
+      session.reset();
+      deviceCache.reset();
+      await FinanceImportReviewDraftService.clear(USER_ID);
       window.sessionStorage.clear();
       window.localStorage.clear();
       setPlatform(platform);
@@ -727,3 +787,185 @@ describe.each<Platform>(["web", "native"])(
     });
   },
 );
+
+describe("KaiFlow encrypted review draft lifecycle", () => {
+  beforeEach(async () => {
+    nav.reset();
+    session.reset();
+    deviceCache.reset();
+    await FinanceImportReviewDraftService.clear(USER_ID);
+    await FinanceImportReviewDraftService.clear("user-synthetic-2");
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    setPlatform("web");
+    setup.onSetupSourceSettled.mockClear();
+    setup.syncOnboardingJourney.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+  });
+
+  it("clears the encrypted review draft on Save to Vault, blocks delayed saves, and never reopens a completed review", async () => {
+    let releaseDelayedWrite!: () => void;
+    const delayedWriteStarted = new Promise<void>((resolveStarted) => {
+      deviceCache.write.mockImplementationOnce(
+        async ({ userId, resourceKey, value }: Record<string, unknown>) => {
+          resolveStarted();
+          await new Promise<void>((resolve) => {
+            releaseDelayedWrite = resolve;
+          });
+          deviceCache.store.set(`${userId}:${resourceKey}`, value);
+        },
+      );
+    });
+
+    seedCompletedImport("web", "import_run_completed_cleanup");
+    nav.navigate(`${SETUP_PATH}?stage=reviewing`);
+    const firstMount = renderSetupImportFlow("synthetic-vault-key");
+
+    expect(await screen.findByTestId("portfolio-review")).toBeTruthy();
+    await delayedWriteStarted;
+
+    // Complete save while the earlier encrypted draft write is still in flight.
+    fireEvent.click(screen.getByRole("button", { name: "Save to Vault" }));
+    await waitFor(() => expect(screen.queryByTestId("portfolio-review")).toBeNull());
+
+    // Resolve the delayed write after completion; the clear barrier must prevent resurrection.
+    await act(async () => {
+      releaseDelayedWrite();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(await FinanceImportReviewDraftService.load(USER_ID)).toBeNull();
+
+    // Reopening ?stage=reviewing on a fresh mount must not restore the completed review.
+    firstMount.unmount();
+    nav.navigate(`${SETUP_PATH}?stage=reviewing`);
+    const secondMount = renderSetupImportFlow("synthetic-vault-key");
+    try {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.queryByTestId("portfolio-review")).toBeNull();
+    } finally {
+      secondMount.unmount();
+    }
+  });
+
+  it("discards a restored draft if the vault locks while async restore is in flight", async () => {
+    let resolveLoad!: (draft: Awaited<ReturnType<typeof FinanceImportReviewDraftService.load>>) => void;
+    const loadSpy = vi
+      .spyOn(FinanceImportReviewDraftService, "load")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLoad = resolve;
+          }),
+      );
+
+    nav.navigate(`${SETUP_PATH}?stage=reviewing`);
+    const view = renderSetupImportFlow("synthetic-vault-key");
+    try {
+      await waitFor(() => expect(loadSpy).toHaveBeenCalledWith(USER_ID));
+
+      // Lock the vault before async decryption completes.
+      session.vaultKey = null;
+      session.isVaultUnlocked = false;
+      session.vaultOwnerToken = null;
+      advanceVaultSessionEpoch();
+      view.rerender(
+        <KaiFlow
+          userId={USER_ID}
+          mode="import"
+          vaultOwnerToken=""
+          onSetupSourceSettled={setup.onSetupSourceSettled}
+          deferSensitiveActionsUntilSetupFinalized
+          voicePublisherRole="chrome"
+        />,
+      );
+
+      await act(async () => {
+        resolveLoad({
+          version: 1,
+          portfolio: syntheticParsedPortfolio(),
+          updatedAt: new Date().toISOString(),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(screen.queryByTestId("portfolio-review")).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("discards a restored draft if the active owner switches during async restore", async () => {
+    let resolveLoad!: (draft: Awaited<ReturnType<typeof FinanceImportReviewDraftService.load>>) => void;
+    const loadSpy = vi
+      .spyOn(FinanceImportReviewDraftService, "load")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLoad = resolve;
+          }),
+      );
+
+    nav.navigate(`${SETUP_PATH}?stage=reviewing`);
+    const view = renderSetupImportFlow("synthetic-vault-key");
+    try {
+      await waitFor(() => expect(loadSpy).toHaveBeenCalledWith(USER_ID));
+
+      session.userId = "user-synthetic-2";
+      session.vaultKey = "test-key-two";
+      advanceVaultSessionEpoch();
+      view.rerender(
+        <KaiFlow
+          userId="user-synthetic-2"
+          mode="import"
+          vaultOwnerToken="owner-token-two"
+          onSetupSourceSettled={setup.onSetupSourceSettled}
+          deferSensitiveActionsUntilSetupFinalized
+          voicePublisherRole="chrome"
+        />,
+      );
+
+      await act(async () => {
+        resolveLoad({
+          version: 1,
+          portfolio: syntheticParsedPortfolio(),
+          updatedAt: new Date().toISOString(),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(screen.queryByTestId("portfolio-review")).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("does not load an encrypted review draft while the vault is locked", async () => {
+    await FinanceImportReviewDraftService.save({
+      userId: USER_ID,
+      portfolio: syntheticParsedPortfolio(),
+    });
+    const loadSpy = vi.spyOn(FinanceImportReviewDraftService, "load");
+
+    session.vaultKey = null;
+    session.isVaultUnlocked = false;
+    session.vaultOwnerToken = null;
+    nav.navigate(`${SETUP_PATH}?stage=reviewing`);
+    const view = renderSetupImportFlow();
+    try {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+      expect(loadSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("portfolio-review")).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+});

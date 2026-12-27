@@ -2,7 +2,7 @@
  * Microphone capture for One Live Voice.
  *
  * getUserMedia (mono, AEC/NS/AGC on) -> AudioContext -> AudioWorklet
- * (`/audio/one-live-capture.worklet.js`, 2048-sample Float32 frames + RMS)
+ * (`/audio/one-live-capture.worklet.js`, 20 ms Float32 frames + RMS)
  * -> downsample to 16 kHz -> PCM16 -> `onFrame`. The AudioContext should be
  * created from the user's gesture (pass it in) so Safari does not leave it
  * suspended; when none is passed, one is created here and closed on stop.
@@ -12,7 +12,7 @@
  */
 
 import {
-  downsampleTo16k,
+  createDownsamplerTo16k,
   floatToPcm16,
   levelFromRms,
   rms as frameRms,
@@ -312,6 +312,7 @@ export class LiveAudioCapture {
       this.node = node;
 
       const sampleRate = context.sampleRate;
+      let downsample = createDownsamplerTo16k(sampleRate);
       node.port.onmessage = (event: MessageEvent<WorkletMessage>) => {
         if (!this.active) return;
         const data = event.data;
@@ -320,13 +321,15 @@ export class LiveAudioCapture {
         if (!frame) return;
         if (this.mutedValue) {
           options.onLevel?.(0);
+          // Unmuting starts a new stretch of audio, not a continuation.
+          downsample = createDownsamplerTo16k(sampleRate);
           return;
         }
         const level = levelFromRms(
           typeof data.rms === "number" ? data.rms : frameRms(frame),
         );
         options.onLevel?.(level);
-        options.onFrame(floatToPcm16(downsampleTo16k(frame, sampleRate)));
+        options.onFrame(floatToPcm16(downsample(frame)));
       };
 
       assertCurrent();

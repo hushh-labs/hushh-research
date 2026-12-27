@@ -145,6 +145,7 @@
 .section { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; }
 .head .link { white-space: nowrap; }
+.order { margin: 0; min-height: 18px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 /* Whose mail this is, in the top bar. On a phone it leaves room for the back button and the name of the screen. */
 .mailbox.mailbox { font-size: var(--one-type-label-size, 14px); line-height: 20px; }
 .mailbox > .address { font-weight: inherit; line-height: inherit; }

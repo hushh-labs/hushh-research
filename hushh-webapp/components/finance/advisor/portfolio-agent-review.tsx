@@ -147,7 +147,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
 
       <SurfaceCard>
         <SurfaceCardContent className="space-y-1 p-3.5">
-          <p className="text-[11px] font-medium text-muted-foreground">Largest position</p>
+          <p className="text-[11px] font-medium text-muted-foreground">Largest stock</p>
           <p className="truncate text-base font-semibold tabular-nums text-foreground">
             {largest ? `${largest.displaySymbol} · ${largestWeight?.toFixed(1)}%` : "—"}
           </p>
@@ -157,7 +157,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
 
       <SurfaceCard>
         <SurfaceCardContent className="space-y-1 p-3.5">
-          <p className="text-[11px] font-medium text-muted-foreground">Top 5 weight</p>
+          <p className="text-[11px] font-medium text-muted-foreground">Top 5 stocks</p>
           <p className="text-base font-semibold tabular-nums text-foreground">
             {top5Weight !== null ? `${top5Weight.toFixed(1)}%` : "—"}
           </p>
@@ -231,11 +231,11 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
         <div className="flex items-center justify-between gap-2">
           <h3 className="ui-text-section-label">Position weights &amp; concentration</h3>
           <span className="text-xs text-muted-foreground tabular-nums">
-            Top {topPositions.length} holdings · {listedWeightSum.toFixed(1)}%
+            Top {topPositions.length} stocks · {listedWeightSum.toFixed(1)}%
           </span>
         </div>
         <p className="text-sm leading-snug text-foreground" data-testid="position-weights-plain-summary">
-          Your biggest holding is <strong>{largest.name}</strong> at{" "}
+          Your largest stock is <strong>{largest.name}</strong> at{" "}
           <strong>{largest.weightPct.toFixed(1)}%</strong>, which is {spreadAssessment}.
         </p>
         <div className="space-y-2.5">

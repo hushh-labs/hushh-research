@@ -355,10 +355,12 @@ def before_plaid_connector_tool(
             institution_count=0,
             code="plaid_not_connected",
             message=(
-                "No Plaid bank account is linked yet. Answer affordability or liquidity "
-                "questions immediately using saved brokerage cash via read_portfolio_snapshot "
-                "or read_portfolio_context, note missing bank cash-flow/debt visibility, "
-                "and offer manage_connector(provider='plaid', operation='connect')."
+                "No Plaid bank account is linked yet. Answer net worth, balance sheet, "
+                "affordability, or liquidity questions immediately using the saved brokerage "
+                "portfolio via read_portfolio_snapshot or read_portfolio_context. Never call "
+                "a brokerage portfolio total full 'net worth' — state clearly that bank "
+                "checking/savings and liabilities/debt are not linked yet, and offer "
+                "manage_connector(provider='plaid', operation='connect') as an optional step."
             ),
         )
     try:

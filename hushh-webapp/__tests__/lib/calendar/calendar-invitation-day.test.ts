@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  accountProblem, availabilityLine, hiddenLabel, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, snapMinutes, unreadAccounts, wallParts,
+  accountProblem, availabilityLine, dayBlocks, hiddenLabel, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, snapMinutes, unreadAccounts, wallParts,
   type InvitationDayColumn,
 } from "@/lib/calendar/calendar-invitation-day";
 import type { InvitationAccountRead } from "@/lib/calendar/calendar-invitation-model";
@@ -9,6 +9,23 @@ const account = (over: Partial<InvitationAccountRead> = {}): InvitationAccountRe
 const NOW = Date.parse("2030-10-14T09:00:00Z");
 const input = { now: NOW, zone: "UTC", today: "2030-10-14" };
 const at = (time: string, date = "2030-10-14") => Date.parse(`${date}T${time}:00Z`);
+
+describe("a person's day as blocks", () => {
+  it("names what can be named, keeps the rest as Busy, and puts meetings at the same time side by side", () => {
+    const busy = [{ start: at("07:00"), end: at("09:30") }];
+    expect(dayBlocks(busy, [
+      { title: "Investor call", start: at("07:00"), end: at("08:30") },
+      { title: "Standup", start: at("08:00"), end: at("08:30") },
+      { title: "Outside busy time", start: at("12:00"), end: at("13:00") },
+    ]).map(({ title, start, end, lane, lanes }) => [title, wallParts(start, "UTC").time, wallParts(end, "UTC").time, lane, lanes])).toEqual([
+      ["Investor call", "07:00", "08:30", 0, 2],
+      ["Standup", "08:00", "08:30", 1, 2],
+      ["Busy", "08:30", "09:30", 0, 1],
+    ]);
+    // An older agent sends no names: the same time is still taken.
+    expect(dayBlocks(busy)).toEqual([{ title: "Busy", ...busy[0], lane: 0, lanes: 1 }]);
+  });
+});
 
 describe("typed and picked times", () => {
   it("turns a local date and clock time into the instant it has in the owner's zone, and back", () => {

@@ -233,6 +233,7 @@ export function useFinanceShareFlow({
           if (disposed || !context.isCurrent()) return;
           const items = result.items.filter(
             (person) =>
+              person.userId !== context.userId &&
               (!verifiedAdvisorsOnly || person.isFinanceAdvisor === true) &&
               (!person.publicPersonRef || !alreadyShared.has(person.publicPersonRef)),
           );

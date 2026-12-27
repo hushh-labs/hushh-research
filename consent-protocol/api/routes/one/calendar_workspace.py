@@ -391,7 +391,8 @@ async def invitation_day_view(
 ):
     """One local day for proposing a new time: the owner's busy time and the other people's.
 
-    Read only and free/busy only: it carries no title, body or place of anyone's calendar. A person
+    Read only: busy times, and the names of the meetings behind them where the owner's own accounts
+    may see them in Google Calendar. Never a body, place, guest or link of anyone's calendar. A person
     whose calendar cannot be read is ``unknown`` with a reason, never free, and never blocks the
     day; an account of the owner that could not be read is named. It starts no reply.
     """

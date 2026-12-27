@@ -24,6 +24,8 @@ AUTHORITY_METHODS = frozenset(
 REQUEST_TYPE = "pod_voice_authority_request"
 RESULT_TYPE = "pod_voice_authority_result"
 MAX_FRAME_BYTES = 1_000_000
+# Allow 1.28 s of 20 ms audio while retaining the original eight-frame byte budget.
+_MAX_BROWSER_BYTES = 8 * MAX_FRAME_BYTES
 _CLOSE_TIMEOUT_SECONDS = 3.0
 
 
@@ -47,14 +49,15 @@ class PodLiveTransport:
         *,
         authority_timeout: float = 10.0,
         max_pending: int = 8,
-        browser_queue_size: int = 8,
+        browser_queue_size: int = 64,
     ) -> None:
         if authority_timeout <= 0 or max_pending < 1 or browser_queue_size < 1:
             raise ValueError("positive transport limits required")
         self._socket = socket
         self._timeout = authority_timeout
         self._max_pending = max_pending
-        self._browser: asyncio.Queue[str] = asyncio.Queue(maxsize=browser_queue_size)
+        self._browser: asyncio.Queue[bytes] = asyncio.Queue(maxsize=browser_queue_size)
+        self._browser_bytes = 0
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._closed = asyncio.Event()
         self._send_lock = asyncio.Lock()
@@ -74,6 +77,7 @@ class PodLiveTransport:
         self._closed.set()
         while not self._browser.empty():
             self._browser.get_nowait()
+        self._browser_bytes = 0
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(ActionDirectiveAuthorityError("voice authority unavailable"))
@@ -82,7 +86,8 @@ class PodLiveTransport:
         try:
             while not self._closed.is_set():
                 raw = await self._socket.receive_text()
-                if len(raw.encode("utf-8")) > MAX_FRAME_BYTES:
+                payload = raw.encode("utf-8")
+                if len(payload) > MAX_FRAME_BYTES:
                     raise ValueError("frame too large")
                 frame = json.loads(raw)
                 if not isinstance(frame, dict):
@@ -100,7 +105,10 @@ class PodLiveTransport:
                 elif frame.get("type") == REQUEST_TYPE:
                     raise ValueError("wrong authority direction")
                 else:
-                    self._browser.put_nowait(raw)
+                    if self._browser_bytes + len(payload) > _MAX_BROWSER_BYTES:
+                        raise ValueError("browser queue byte limit exceeded")
+                    self._browser.put_nowait(payload)
+                    self._browser_bytes += len(payload)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -110,10 +118,15 @@ class PodLiveTransport:
             self._finish()
             await self._close_socket(code=1008, reason="Voice connection ended.")
 
+    async def _take_browser(self) -> str:
+        payload = await self._browser.get()
+        self._browser_bytes -= len(payload)
+        return payload.decode("utf-8")
+
     async def receive_text(self) -> str:
         if self._closed.is_set():
             raise WebSocketDisconnect(code=1008)
-        receive = asyncio.create_task(self._browser.get())
+        receive = asyncio.create_task(self._take_browser())
         closed = asyncio.create_task(self._closed.wait())
         try:
             await asyncio.wait({receive, closed}, return_when=asyncio.FIRST_COMPLETED)

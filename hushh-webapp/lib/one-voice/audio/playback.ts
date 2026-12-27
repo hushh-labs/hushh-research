@@ -63,7 +63,8 @@ type ActiveChunk = {
   level: number;
 };
 
-const STOP_FADE_SECONDS = 0.015;
+/** Just long enough to land the waveform on zero without a click. */
+const STOP_FADE_SECONDS = 0.004;
 
 function resolveAudioContextCtor(): PlaybackAudioContextCtor | null {
   if (typeof window === "undefined") return null;
@@ -338,10 +339,22 @@ export class LivePlaybackScheduler {
       try {
         if (context) {
           const now = context.currentTime;
-          chunk.gain.gain.cancelScheduledValues(now);
-          chunk.gain.gain.setValueAtTime(chunk.gain.gain.value, now);
-          chunk.gain.gain.linearRampToValueAtTime(0, now + STOP_FADE_SECONDS);
-          chunk.node.stop(now + STOP_FADE_SECONDS);
+          const gain = chunk.gain.gain;
+          if (chunk.startAt > now) {
+            // Not heard yet, so there is nothing to fade: it must never start.
+            gain.cancelScheduledValues(now);
+            gain.setValueAtTime(0, now);
+            chunk.node.stop(now);
+          } else {
+            const held = gain.value;
+            // WebKit has shipped without cancelAndHoldAtTime.
+            if (typeof gain.cancelAndHoldAtTime === "function")
+              gain.cancelAndHoldAtTime(now);
+            else gain.cancelScheduledValues(now);
+            gain.setValueAtTime(held, now);
+            gain.linearRampToValueAtTime(0, now + STOP_FADE_SECONDS);
+            chunk.node.stop(now + STOP_FADE_SECONDS);
+          }
         } else {
           chunk.node.stop();
         }

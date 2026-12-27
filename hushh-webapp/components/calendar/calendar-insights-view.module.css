@@ -107,10 +107,12 @@
 .tileTitle { font-weight: 700; font-size: 14px; }
 .tileCount { color: var(--ins-muted); font-size: 12px; line-height: 17px; }
 .week {
-  display: flex; align-items: center; justify-self: start; gap: 8px; min-height: 34px;
-  font-size: 12px; line-height: 17px; color: var(--ins-week-sub); text-align: start; cursor: pointer;
+  display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 60px; padding: 10px 18px; border-radius: 18px;
+  background: var(--ins-week); color: var(--ins-week-title); text-align: start; cursor: pointer;
 }
-.week svg { flex: none; color: var(--ins-week-title); }
+.week svg { flex: none; color: var(--ins-week-icon); }
+.weekCopy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.weekLine { font-size: 12px; line-height: 17px; color: var(--ins-week-sub); overflow-wrap: anywhere; }
 
 .past { display: grid; gap: 12px; min-width: 0; }
 .pastHead {

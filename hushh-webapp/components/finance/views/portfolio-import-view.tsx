@@ -13,7 +13,7 @@ import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
 import finance from "@/components/finance/shared/finance-workspace.module.css";
 import { FinanceSourcePicker } from "@/components/finance/onboarding/finance-onboarding";
-import { STATEMENT_FILE_ACCEPT } from "@/lib/finance/import/statement-upload";
+import { STATEMENT_FILE_ACCEPT, statementFileError } from "@/lib/finance/import/statement-upload";
 
 const PlaidIcon = ({ className, ...props }: React.SVGProps<SVGSVGElement>) => (
   <svg
@@ -38,6 +38,9 @@ interface PortfolioImportViewProps {
   onSkip?: () => void;
   onPreloadSchema?: () => void;
   onConnectPlaid?: (environment?: string | null) => void;
+  onCancelPlaid?: () => void;
+  plaidStage?: "idle" | "preparing" | "open" | "saving";
+  plaidNotice?: string | null;
   plaidConnectionError?: string | null;
   isUploading?: boolean;
   isSkippingSource?: boolean;
@@ -60,6 +63,9 @@ export function PortfolioImportView({
   onSkip,
   onPreloadSchema,
   onConnectPlaid,
+  onCancelPlaid,
+  plaidStage = "idle",
+  plaidNotice = null,
   plaidConnectionError,
   isUploading = false,
   isSkippingSource = false,
@@ -78,31 +84,17 @@ export function PortfolioImportView({
     scrollAppToTop("auto");
   }, []);
 
-  const isSupportedFile = useCallback((file: File) => {
-    const validTypes = [
-      "application/pdf",
-      "text/csv",
-      "application/vnd.ms-excel",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ];
-    return (
-      validTypes.includes(file.type) ||
-      file.name.toLowerCase().endsWith(".csv") ||
-      file.name.toLowerCase().endsWith(".pdf") ||
-      file.name.toLowerCase().endsWith(".xlsx")
-    );
-  }, []);
-
   const selectStatement = useCallback(
     (file: File) => {
-      if (!isSupportedFile(file)) {
-        setSelectionError("Choose a PDF, CSV, or XLSX statement.");
+      const validationError = statementFileError(file);
+      if (validationError) {
+        setSelectionError(validationError);
         return;
       }
       setSelectionError(null);
       onFileSelect(file);
     },
-    [isSupportedFile, onFileSelect],
+    [onFileSelect],
   );
 
   const handleFileChange = useCallback(
@@ -143,7 +135,15 @@ export function PortfolioImportView({
     onPreloadSchema();
   }, [isPreloadingSchema, isUploading, onPreloadSchema]);
 
-  const isBusy = isUploading || isPreloadingSchema || isConnectingPlaid || isSkippingSource;
+  const isPlaidOverlayOpen = plaidStage === "open";
+  const isPlaidBusy = isConnectingPlaid && !isPlaidOverlayOpen;
+  const isBusy = isUploading || isPreloadingSchema || isPlaidBusy || isSkippingSource;
+  const plaidStatusLabel =
+    plaidStage === "saving"
+      ? "Saving brokerage connection…"
+      : plaidStage === "preparing" || isPlaidBusy
+        ? "Opening Plaid…"
+        : undefined;
 
   if (presentation !== "list") {
     const isSetup = presentation === "onboarding";
@@ -154,7 +154,9 @@ export function PortfolioImportView({
         onSample={handlePreloadSchema} onSkip={isSetup ? onSkip : undefined}
         onBack={isSetup ? onSetupBack : undefined} embedded={!isSetup} busy={isBusy}
         plaidAvailable={Boolean(onConnectPlaid && plaidConfigured)} sampleAvailable={Boolean(onPreloadSchema)}
-        status={isSkippingSource ? "Continuing…" : isConnectingPlaid ? "Opening Plaid…" : isPreloadingSchema ? "Loading sample…" : "Importing statement…"}
+        status={isSkippingSource ? "Continuing…" : plaidStatusLabel ? plaidStatusLabel : isPreloadingSchema ? "Loading sample…" : isUploading ? "Importing statement…" : undefined}
+        notice={plaidNotice}
+        onCancelPlaid={plaidStage === "preparing" ? onCancelPlaid : undefined}
         error={selectionError ?? plaidConnectionError} />
     </>;
   }
@@ -184,21 +186,38 @@ export function PortfolioImportView({
           iconTone="blue"
           title={
             plaidConfigured
-              ? isConnectingPlaid
-                ? "Opening Plaid connection"
-                : "Connect a bank or brokerage"
+              ? plaidStage === "saving"
+                ? "Saving brokerage connection"
+                : isPlaidBusy
+                  ? "Preparing Plaid connection"
+                  : "Connect a bank or brokerage"
               : "Bank connection unavailable"
           }
           description={
             plaidConfigured
-              ? "Read-only sync via Plaid"
+              ? plaidStage === "preparing"
+                ? "Starting secure Plaid Link…"
+                : "Read-only sync via Plaid · Credentials never shared"
               : "Use a statement instead"
           }
           onClick={handleConnectPlaid}
           disabled={!onConnectPlaid || !plaidConfigured || isBusy}
-          chevron={!isConnectingPlaid && plaidConfigured}
+          chevron={!isPlaidBusy && plaidConfigured}
           trailing={
-            isConnectingPlaid ? (
+            plaidStage === "preparing" && onCancelPlaid ? (
+              <MorphyButton
+                type="button"
+                variant="none"
+                effect="fade"
+                size="sm"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onCancelPlaid();
+                }}
+              >
+                Cancel
+              </MorphyButton>
+            ) : isPlaidBusy ? (
               <Loader2
                 className="h-4 w-4 animate-spin text-muted-foreground"
                 aria-label="Opening brokerage connection"
@@ -211,7 +230,7 @@ export function PortfolioImportView({
           icon={FileUp}
           iconTone="accent"
           title={isUploading ? "Importing statement" : "Upload a statement"}
-          description="PDF, CSV, or XLSX from your brokerage"
+          description="PDF, CSV, or XLSX (up to 25 MB) · Broker export, encrypted in your vault"
           onClick={() => fileInputRef.current?.click()}
           disabled={isBusy}
           chevron={!isUploading}
@@ -254,6 +273,10 @@ export function PortfolioImportView({
         {selectionError || plaidConnectionError ? (
           <p className="ui-text-row-description px-1 text-destructive" role="alert">
             {selectionError ?? plaidConnectionError}
+          </p>
+        ) : plaidNotice && !isBusy ? (
+          <p className="ui-text-row-description px-1 text-muted-foreground" role="status">
+            {plaidNotice}
           </p>
         ) : null}
 

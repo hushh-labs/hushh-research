@@ -23,7 +23,7 @@ import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/servi
 import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 import { MailAddressField, parseAddresses, useKnownPeople } from "./mail-address-field";
-import { BriefDialog, localInput, snoozeOptions, WhenChoices, whenLabel } from "./mail-brief-menu";
+import { BriefDialog, localInput, snoozeOptions, WhenChoices, whenLabel, zoneName } from "./mail-brief-menu";
 import { MailSmallFace } from "./mail-card-avatars";
 import styles from "./mail-composer.module.css";
 import { MailDraftAttachments } from "./mail-draft-attachments";
@@ -974,16 +974,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill?.to ? bodyField : firstField} />}
     </AdaptiveDetailSurface>
     <BriefDialog open={open && timing !== null} onOpenChange={(next) => { if (!next) setTiming(null); }} title="Send later"
-      description={`Times are in ${zoneName(timing ?? new Date())}.`}
       onCloseAutoFocus={(event) => { event.preventDefault(); (atField.current ?? laterButton.current)?.focus(); }}>
       {timing ? <WhenChoices options={snoozeOptions(timing)} now={timing} onPick={(when) => { setSendAt(localInput(when)); setFileOverTime(false); setError(""); setTiming(null); }} /> : null}
     </BriefDialog>
     </>
   );
 }
-
-/** "India Standard Time": the time zone this device is in on that day. */
-const zoneName = (when: Date) => new Intl.DateTimeFormat(undefined, { timeZoneName: "long" }).formatToParts(when).find(({ type }) => type === "timeZoneName")?.value ?? "your local time";
 
 /** The owner's agent writes from an instruction alone, so the words to change go with it. */
 const changeRequest = (wish: string, subject: string, body: string) => [

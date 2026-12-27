@@ -459,6 +459,14 @@ describe("Follow-ups and the Overview hold the same open requests", () => {
     // Tracked before the mailbox was connected again: the board has no row for it, so the card stays.
     expect(split([waits], auto("w", {}, { waiting_on: "participant", connection: "earlier" }))).toEqual([[], [], [waits.id], []]);
     expect(split([a], auto("a", {}, { connection: "earlier" }))).toEqual([[a.id], [], [], []]);
+    // A second request that nothing tracks is only on the card, so the card stays beside the draft for the first.
+    const both = asking("a", "b"), drafted = auto("a", {}, { draft: { subject: "Re", body: "Hello", to: "x@example.test" } });
+    expect(split([both], drafted)).toEqual([[both.id], [task.id], [], []]);
+    expect(split([both], drafted, auto("b"))).toEqual([[], [task.id, auto("b").id], [], []]);
+    // Tracked by hand and taken off again: it is on no board, so the card is listed again.
+    const undone = { status: "deleted" } as const;
+    expect(split([a], auto("a", undone, { automatic: undefined }))).toEqual([[a.id], [], [], []]);
+    expect(split([waits], auto("w", undone, { waiting_on: "participant", automatic: undefined }))).toEqual([[], [], [waits.id], []]);
     // A send that is approved is on its way.
     expect(split([], auto("a", {}, { scheduleId: `schedule_${"a".repeat(32)}` }))).toEqual([[], [], [], [task.id]]);
   });

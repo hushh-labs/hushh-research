@@ -1,10 +1,10 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import { ArrowLeft, ArrowUp, Bell, Plus } from "@/components/icons";
+import { ArrowLeft, ArrowUp, Bell, Check, Plus, X } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
-import { datedBill, editCost, newCost, reminderChoices, removeCost, type CostInput } from "@/lib/mail/mail-receipt-added";
+import { datedBill, detectedBill, editCost, newCost, reminderChoices, removeCost, repeatsBill, type CostInput } from "@/lib/mail/mail-receipt-added";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { MonthReceipt } from "@/lib/mail/mail-receipt-month";
 import { signedMoney } from "@/lib/mail/mail-receipt-month";
@@ -51,7 +51,8 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
   const list = useRef<HTMLDivElement>(null);
   const now = new Date();
   const ready = state.status === "ready" ? state : null;
-  const payments = [...(ready?.found ?? []), ...(ready?.removed ?? [])];
+  const maybe = ready?.maybe ?? [];
+  const payments = [...(ready?.found ?? []), ...maybe, ...(ready?.removed ?? [])];
   const opened = payments.find(({ key, added }) => chosen !== null && (key === chosen || added?.bill.patternKey === chosen));
   /** Back to the row that was pressed. */
   function back() {
@@ -76,9 +77,21 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
     setForm(null);
   }
   function setDate(payment: RecurringPayment, on: string) {
-    const held = notes.bills.find(({ bill }) => bill.source === "detected" && bill.patternKey === payment.key);
+    const held = detectedBill(payment, notes.bills);
     told(notes.change(held?.box ?? boxOf(payment), { kind: "bill", bill: datedBill(payment, on, held?.bill, now, crypto.randomUUID()) }));
   }
+  /** The row moves, so the next question gets the keyboard, or the list when there is none. */
+  function answer(payment: RecurringPayment, yes: boolean) {
+    told(yes ? notes.change(boxOf(payment), { kind: "bill", bill: repeatsBill(payment, now, crypto.randomUUID()) }) : notes.setRecurring(payment, false));
+    setChosen(null);
+    requestAnimationFrame(() => (list.current?.querySelector<HTMLElement>("[data-choice]") ?? list.current?.querySelector<HTMLElement>("button"))?.focus());
+  }
+  const choice = (payment: RecurringPayment) => payment.maybe && notes.ready && maybe.includes(payment) ? (
+    <div className={styles.choice} role="group" aria-label={`Does ${payment.shop} repeat?`}>
+      <button type="button" data-choice="paid" onClick={() => answer(payment, true)}><Check aria-hidden="true" />Yes, it repeats</button>
+      <button type="button" data-choice="not" onClick={() => answer(payment, false)}><X aria-hidden="true" />No</button>
+    </div>
+  ) : null;
   const lists = [["Recurring payments", ready?.found ?? []], ["Not recurring", ready?.removed ?? []]] as const;
   /** Only a list or an email needs the tall window. A form or a short message is as tall as it is. */
   const tall = !form && (state.status === "loading" || payments.length > 0);
@@ -98,7 +111,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
       ) : opened ? (
         <OnePayment payment={opened} now={now} mine={Boolean(own(opened))} reminders={reminders} onBack={back} onRead={setReading}
           onEdit={notes.ready && opened.added?.bill.status === "tracking" ? () => setForm("edit") : undefined} onDate={notes.ready && !own(opened) ? (on) => setDate(opened, on) : undefined}
-          onStop={notes.ready && ready!.found.includes(opened) ? () => { mark(opened, false); back(); } : undefined} />
+          choice={choice(opened)} onStop={notes.ready && ready!.found.includes(opened) ? () => { mark(opened, false); back(); } : undefined} />
       ) : null}
       <div ref={list} hidden={Boolean(opened) || form !== null}>
         {notes.ready ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={() => setForm("add")}><Plus size={16} aria-hidden="true" />Add a cost</button> : null}
@@ -106,9 +119,23 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
           {state.status === "loading" ? "Checking the past year of receipts…"
             : state.status === "failed" ? "Couldn’t check your receipts."
             : ready!.reading ? "Still reading older receipts, so some may be missing."
-            : ready!.found.length ? "From the past year of receipts, and what you add." : `No repeating payments found in the past year of receipts.${unclear ? ` ${unclear === 1 ? "1 receipt isn’t counted as paid, so it wasn’t" : `${unclear.toLocaleString()} receipts aren’t counted as paid, so they weren’t`} checked. Go back to a receipt’s month to say you paid it.` : ""}`}
+            : ready!.found.length || maybe.length ? "From the past year of receipts, and what you add." : `No repeating payments found in the past year of receipts.${unclear ? ` ${unclear === 1 ? "1 receipt isn’t counted as paid, so it wasn’t" : `${unclear.toLocaleString()} receipts aren’t counted as paid, so they weren’t`} checked. Go back to a receipt’s month to say you paid it.` : ""}`}
         </p>
         {state.status === "failed" ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={onRetry}>Try again</button> : null}
+        {maybe.length ? (
+          <section className={styles.mathList}>
+            <h3>May repeat</h3>
+            <ul aria-label="May repeat" className={styles.snoozed}>
+              {maybe.map((payment) => (
+                <li key={payment.key}>
+                  <button type="button" data-payment={payment.key} onClick={() => setChosen(payment.key)}><b>{payment.shop}</b><small>{whenCopy(payment, now)}</small></button>
+                  <span className={styles.recurringAmount}>{signedMoney(payment.last)}</span>
+                  {choice(payment)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {lists.map(([name, rows], removed) => rows.length ? (
           <section key={name} className={styles.mathList}>
             {removed ? <h3>{name}</h3> : null}
@@ -137,12 +164,14 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
   );
 }
 
-function OnePayment({ payment, now, mine, reminders, onBack, onRead, onEdit, onDate, onStop }: {
+function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onEdit, onDate, onStop }: {
   payment: RecurringPayment;
   now: Date;
   /** The owner added it, and no receipt stands for it. */
   mine: boolean;
   reminders?: RecurringReminders;
+  /** The question about a payment that only may repeat. */
+  choice?: ReactNode;
   onEdit?: () => void;
   onDate?: (on: string) => void;
   onBack: () => void;
@@ -150,7 +179,7 @@ function OnePayment({ payment, now, mine, reminders, onBack, onRead, onEdit, onD
   /** Missing until the owner's choices are known, and for one already taken off. */
   onStop?: () => void;
 }) {
-  const { shop, every, last, nextOn, rise, up, payments, ownDate } = payment;
+  const { shop, every, last, nextOn, rise, up, payments, ownDate, maybe } = payment;
   const [dating, setDating] = useState(false);
   function pick(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -161,9 +190,10 @@ function OnePayment({ payment, now, mine, reminders, onBack, onRead, onEdit, onD
     <>
       <button type="button" autoFocus className={`${styles.link} ${styles.mathBack}`} onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />Back to recurring costs</button>
       <dl className={styles.math} aria-label="How it repeats">
-        <div><dt>{everyLabel[every]}</dt><dd>{signedMoney(last)}</dd></div>
-        <div><dt>{ownDate ? "Next" : nextOn < isoDate(now) ? "Expected around" : "Next around"}</dt><dd>{shortDay(nextOn)}</dd></div>
+        <div><dt>{maybe ? "May repeat" : everyLabel[every]}</dt><dd>{signedMoney(last)}</dd></div>
+        {maybe ? null : <div><dt>{ownDate ? "Next" : nextOn < isoDate(now) ? "Expected around" : "Next around"}</dt><dd>{shortDay(nextOn)}</dd></div>}
       </dl>
+      {choice}
       {dating ? (
         <form className={styles.amount} onSubmit={pick}>
           <label htmlFor="recurring-date">Next payment date</label>
@@ -188,7 +218,7 @@ function OnePayment({ payment, now, mine, reminders, onBack, onRead, onEdit, onD
           ))}
         </ul>
       </section> : null}
-      <p className={styles.recurringNote}>{mine ? "It counts in your spending each time it’s due. If a receipt comes for it, the receipt is counted instead." : payment.added ? "You added this too. Only its receipts are counted." : "To cancel, ask One for the link."}</p>
+      <p className={styles.recurringNote}>{mine ? "It counts in your spending each time it’s due. If a receipt comes for it, the receipt is counted instead." : payment.added ? "You added this too. Only its receipts are counted." : maybe ? "There aren’t enough payments to be sure." : "To cancel, ask One for the link."}</p>
       {onStop ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={onStop}>{mine ? "Remove" : "Not recurring"}</button> : null}
     </>
   );

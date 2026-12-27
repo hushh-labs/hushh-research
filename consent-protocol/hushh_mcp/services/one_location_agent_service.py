@@ -5146,8 +5146,17 @@ class OneLocationAgentService:
                   SELECT 1
                   FROM actor_identity_cache owner_identity
                   WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
-                    AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
-                    AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                    AND (
+                      (
+                        LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                        AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                      )
+                      OR (
+                        LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
+                        AND REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                          = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')
+                      )
+                    )
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone
@@ -10677,6 +10686,8 @@ class OneLocationAgentService:
                     FROM one_location_share_grants g
                     LEFT JOIN actor_identity_cache r ON r.user_id = g.recipient_user_id
                     WHERE g.owner_user_id = :user_id
+                      AND g.recipient_user_id <> :user_id
+                      AND BTRIM(g.recipient_user_id) <> BTRIM(:user_id)
                     ORDER BY (
                       g.status = 'active'
                       AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
@@ -10941,11 +10952,18 @@ class OneLocationAgentService:
                 if row.get(key) and row[key] != user_id
             }
             active_ids = self._live_location_account_ids_cached(sorted(peer_ids)) | {user_id}
+            normalized_user_id = str(user_id or "").strip()
             owner_grants = [
-                row for row in owner_grants if row.get("recipient_user_id") in active_ids
+                row
+                for row in owner_grants
+                if row.get("recipient_user_id") in active_ids
+                and str(row.get("recipient_user_id") or "").strip() != normalized_user_id
             ]
             received_grants = [
-                row for row in received_grants if row.get("owner_user_id") in active_ids
+                row
+                for row in received_grants
+                if row.get("owner_user_id") in active_ids
+                and str(row.get("owner_user_id") or "").strip() != normalized_user_id
             ]
             requests = [
                 row
@@ -12872,6 +12890,22 @@ class OneLocationAgentService:
                         "This request needs approval.",
                         status_code=403,
                     )
+                if automatic_scope == "all_contacts":
+                    # Sharing a Circle is enough for the owner to choose someone by hand. It
+                    # does not make that person a contact. This holds the connection until the
+                    # grant is written.
+                    only_circle_id = self._lock_circle_share_eligibility(
+                        connection,
+                        owner_user_id=owner_user_id,
+                        recipient_user_id=requester_user_id,
+                        requested_circle_id=None,
+                    )
+                    if only_circle_id is not None:
+                        raise OneLocationAgentError(
+                            "LOCATION_AUTO_APPROVE_REQUEST_OUT_OF_SCOPE",
+                            "This request needs approval.",
+                            status_code=403,
+                        )
                 if automatic_scope == "circles":
                     automatic_circle_ids = [
                         str(value)

@@ -395,11 +395,13 @@ export function ReasonChips({
   value,
   onChange,
   label = "Reason",
+  optional = false,
   placeholder = "Pick a reason…",
 }: {
   value: ReasonValue | null;
   onChange: (next: ReasonValue) => void;
   label?: string;
+  optional?: boolean;
   /** Both legacy presentations now use the same inline picker. */
   presentation?: "buttons" | "select";
   placeholder?: string;
@@ -448,9 +450,16 @@ export function ReasonChips({
       }}
     >
       {label ? (
-        <FormLabel as="p" id={labelId}>
-          {label}
-        </FormLabel>
+        <div className="flex flex-wrap items-baseline gap-x-1.5">
+          <FormLabel as="p" id={labelId}>
+            {label}
+          </FormLabel>
+          {optional ? (
+            <span className="text-xs font-normal text-[color:var(--app-secondary-label)]">
+              (optional)
+            </span>
+          ) : null}
+        </div>
       ) : null}
       <CollapsibleTrigger
         ref={triggerRef}

@@ -5,8 +5,8 @@
  *
  * The card is the receipt the model narrates from: the summary, the real
  * entities (names and photos the server sent, never ids), the tier, and a
- * countdown to `expires_at`. Voice-tier actions accept a spoken yes or a tap;
- * tap-tier actions accept only the tap (the receipt token rides with it).
+ * countdown to `expires_at`. The tier does not prove the active transport
+ * supports spoken approval. The Confirm button works on both transports.
  *
  * Focus lands on the card when it mounts so a screen reader hears the ask;
  * Cancel is the first tab stop so the safe exit is the nearest one. Nothing
@@ -104,15 +104,6 @@ export function pendingActionRole(
   )
     return "danger";
   return "action";
-}
-
-/** The instruction line under the summary; the tier decides it. */
-export function pendingActionInstruction(
-  action: Pick<PendingActionView, "requiresTap">,
-): string {
-  return action.requiresTap
-    ? "Tap Confirm to continue"
-    : "Say yes, or tap Confirm";
 }
 
 export const RESOLVED_LABEL: Record<
@@ -470,7 +461,7 @@ export function PendingActionCard({
               data-testid="one-voice-pending-instruction"
               className="mt-0.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
             >
-              {pendingActionInstruction(action)}
+              Tap Confirm to continue
             </p>
           ) : (
             <p

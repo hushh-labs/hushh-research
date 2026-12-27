@@ -28,6 +28,7 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
   return <ShellActionSurface
     variant="avatar"
     aria-label="Open Profile"
+    title="Open Profile"
     aria-description={verified ? "Identity verified" : undefined}
     onPointerEnter={requestProfilePanePrewarm}
     onFocus={requestProfilePanePrewarm}

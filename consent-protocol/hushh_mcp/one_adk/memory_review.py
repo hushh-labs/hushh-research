@@ -703,8 +703,10 @@ async def run_memory_review(
         InMemorySessionService,
     )
     from google.genai import types as genai_types  # noqa: PLC0415
+    from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins  # noqa: PLC0415
+    from hushh_mcp.hushh_adk.telemetry import private_telemetry  # noqa: PLC0415
 
     session_service = InMemorySessionService()
     runner = Runner(
@@ -728,22 +730,28 @@ async def run_memory_review(
     )
     final_text = ""
     try:
+        review_telemetry = private_telemetry()
         # The configuration record bounds the budget at 5 s or more in a pod; the
         # small floor here only keeps a test's deliberately tiny budget honest.
-        async with asyncio.timeout(max(0.05, float(budget_seconds))):
-            async for event in runner.run_async(
-                user_id=session.user_id,
-                session_id=session.id,
-                new_message=prompt,
-                run_config=RunConfig(streaming_mode=StreamingMode.NONE),
-            ):
-                if bool(getattr(event, "partial", False)):
-                    continue
-                content = getattr(event, "content", None)
-                for part in getattr(content, "parts", None) or []:
-                    text = getattr(part, "text", None)
-                    if isinstance(text, str) and text.strip():
-                        final_text = text.strip()
+        with suppress_instrumentation():
+            async with asyncio.timeout(max(0.05, float(budget_seconds))):
+                async for event in runner.run_async(
+                    user_id=session.user_id,
+                    session_id=session.id,
+                    new_message=prompt,
+                    run_config=RunConfig(
+                        streaming_mode=StreamingMode.NONE,
+                        max_llm_calls=8,
+                        telemetry=review_telemetry,
+                    ),
+                ):
+                    if bool(getattr(event, "partial", False)):
+                        continue
+                    content = getattr(event, "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        text = getattr(part, "text", None)
+                        if isinstance(text, str) and text.strip():
+                            final_text = text.strip()
     except (asyncio.TimeoutError, TimeoutError):
         # Append nothing: a half-reviewed set must not become half-remembered.
         checkpoint = None

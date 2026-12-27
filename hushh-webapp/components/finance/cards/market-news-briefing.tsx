@@ -22,16 +22,18 @@ function formatHeadlinePublished(value: string | null | undefined): string | nul
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  const diffMs = Date.now() - date.getTime();
-  if (diffMs >= 0 && diffMs < 60_000) return "Just now";
-  if (diffMs >= 60_000 && diffMs < 3_600_000) {
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay && diffMs >= 0 && diffMs < 60_000) return "Just now";
+  if (sameDay && diffMs >= 60_000 && diffMs < 3_600_000) {
     return `${Math.floor(diffMs / 60_000)}m ago`;
   }
-  if (diffMs >= 3_600_000 && diffMs < 86_400_000) {
+  if (sameDay && diffMs >= 3_600_000 && diffMs < 86_400_000) {
     return `${Math.floor(diffMs / 3_600_000)}h ago`;
-  }
-  if (diffMs >= 86_400_000 && diffMs < 172_800_000) {
-    return "Yesterday";
   }
   return date.toLocaleString(undefined, {
     month: "short",
