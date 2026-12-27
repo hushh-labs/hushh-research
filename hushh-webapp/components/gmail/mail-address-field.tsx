@@ -28,6 +28,7 @@ export function parseAddresses(text: string): { addresses: string[]; problem: st
 }
 
 export type KnownPeople = {
+  /** People to write to, one row for each address. */
   match: (text: string) => MailPerson[];
   /** The person this address belongs to, when their mail was read. */
   at: (address: string) => MailPerson | undefined;
@@ -71,7 +72,7 @@ export function useKnownPeople(boxes: readonly FollowupMailbox[]): KnownPeople {
     }, PAUSE_MS);
     asked.current = { timer, controller };
   }
-  return { match: (text) => people.match(text), at: (address) => people.match(address).find((person) => person.address === address), look };
+  return { match: (text) => people.match(text, true), at: (address) => people.match(address).find((person) => person.address === address), look };
 }
 
 const sameName = (a: MailPerson, b: MailPerson) => a.address !== b.address && a.name.toLowerCase() === b.name.toLowerCase();
