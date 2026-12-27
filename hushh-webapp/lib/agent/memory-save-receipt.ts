@@ -8,6 +8,7 @@ import { singleMemoryItem, undoMemoryItem } from "./memory-item-undo";
 import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 // Sonner's bottom offset tracks the live shell and safe-area inset.
@@ -125,6 +126,28 @@ type Receipt = {
   markdown: string;
 };
 
+/** Specific user-initiated Undo confirmation naming the restored or reversed item when unambiguous. */
+export function memoryUndoneToastTitle(previousMarkdown: string, markdown: string): string {
+  const item = singleMemoryItem(previousMarkdown, markdown);
+  const stripBullet = (line: string) => line.replace(/^[-*+]\s+/, "").trim();
+  if (item?.before && item.after) {
+    const prefix = "Undone: back to ";
+    const restored = clipAtWord(stripBullet(item.before), TITLE_BUDGET - prefix.length - 1);
+    return `${prefix}${restored}.`;
+  }
+  if (!item?.before && item?.after) {
+    const prefix = "Undone: removed ";
+    const removed = clipAtWord(stripBullet(item.after), TITLE_BUDGET - prefix.length - 1);
+    return `${prefix}${removed}.`;
+  }
+  if (item?.before && !item?.after) {
+    const prefix = "Undone: restored ";
+    const restored = clipAtWord(stripBullet(item.before), TITLE_BUDGET - prefix.length - 1);
+    return `${prefix}${restored}.`;
+  }
+  return "Memory change undone.";
+}
+
 export function memoryUndoAction(params: Receipt, onUndone?: () => void) {
   const epoch = snapshotVaultSessionEpoch();
   const owner = params.getSession()?.userId;
@@ -138,7 +161,7 @@ export function memoryUndoAction(params: Receipt, onUndone?: () => void) {
     const toast = await toaster();
     if (undone && current()) {
       onUndone?.();
-      toast.success("Memory change undone.", SAVED_TOAST);
+      toast.success(memoryUndoneToastTitle(params.previousMarkdown, params.markdown), SAVED_TOAST);
     } else {
       toast.error("Couldn’t undo this change. Check History in your Personal wiki.", SAVED_TOAST);
     }
@@ -169,7 +192,7 @@ export function showMemorySaved(params: Receipt): void {
           label: "View Wiki",
           onClick: () => {
             if (!current()) return;
-            requestInternalAppNavigation({ href: "/one/memory?tab=files" });
+            requestInternalAppNavigation({ href: `${ROUTES.ONE_FILES}?folder=personal-wiki` });
           },
         };
     toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), {

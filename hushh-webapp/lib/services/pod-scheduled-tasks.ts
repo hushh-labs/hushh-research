@@ -238,6 +238,8 @@ export type ScheduledTask = {
   review_available?: boolean;
   /** An agent update ended this approval. Only the owner's own tap restores it. */
   approval_needed?: boolean;
+  /** The model it runs on once approved. Older agents do not send it. */
+  approval_model?: string;
   authorization_expires_at: number;
   last_run: (ScheduledRun & { sent_source?: string }) | null;
   recent_runs?: RecentScheduledRun[];
@@ -349,6 +351,9 @@ function parseTask(value: unknown): ScheduledTask {
     ...(row.run_now_pending !== undefined ? { run_now_pending: row.run_now_pending } : {}),
     ...(row.review_available === true ? { review_available: true } : {}),
     ...(row.approval_needed === true ? { approval_needed: true } : {}),
+    ...(row.approval_needed === true && typeof row.approval_model === "string" &&
+        row.approval_model.trim() && row.approval_model.length <= 128
+      ? { approval_model: row.approval_model.trim() } : {}),
     authorization_expires_at: row.authorization_expires_at,
     last_run: row.last_run === null ? null : {
       ...parseRun(row.last_run),

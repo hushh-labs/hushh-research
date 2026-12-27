@@ -2921,6 +2921,12 @@ def _one_roster_tools(
                 RegisteredMcpToolset(authorize_call=review_private_call),
             ]
         )
+    from hushh_mcp.one_adk.tool_scoping import identity_read_available
+
+    if identity_read_available(typed_chat=allow_planning_review):
+        from hushh_mcp.one_adk.identity_verification_tools import read_identity_verification
+
+        tools.append(read_identity_verification)
     if allow_planning_review:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             propose_goal_plan,
@@ -2996,7 +3002,7 @@ def _one_roster_tools(
     tools.extend(
         [
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
-            build_load_tools(),
+            build_load_tools(typed_chat=allow_planning_review),
             CoreFilesToolset(),
             PersonalLedgerToolset(),
             PreferencesToolset(),

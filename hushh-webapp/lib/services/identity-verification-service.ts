@@ -17,6 +17,12 @@ export type IdentityVerificationStatus = {
   status: (typeof STATUSES)[number];
   errorCode: string | null;
   verifiedAt: string | null;
+  failure_code?: string | null;
+  failure_category?: string | null;
+  user_summary?: string | null;
+  recovery_action?: string | null;
+  retryable?: boolean;
+  can_resume_existing_session?: boolean;
 };
 
 type Owner = AuthSessionOwnerSnapshot;
@@ -73,10 +79,23 @@ export function refreshIdentityVerificationStatus(
     }
     if (!response || !STATUSES.includes(response.status)) throw new Error("Unknown verification status");
     if (!isCurrent()) throw new Error("Session changed");
-    const value = {
+    // Keep provider payloads out of the owner cache. Older servers omit recovery fields.
+    const input = response.status === "requires_input";
+    const failure = input && typeof response.failure_code === "string" && response.failure_code
+      ? response.failure_code : null;
+    const retryable = response.retryable === true && (Boolean(failure) || response.status === "canceled");
+    const value: IdentityVerificationStatus = {
       status: response.status,
-      errorCode: typeof response.errorCode === "string" ? response.errorCode : null,
-      verifiedAt: typeof response.verifiedAt === "string" ? response.verifiedAt : null,
+      errorCode: input && typeof response.errorCode === "string" ? response.errorCode : null,
+      verifiedAt: response.status === "verified" && typeof response.verifiedAt === "string"
+        ? response.verifiedAt : null,
+      failure_code: failure,
+      failure_category: failure && typeof response.failure_category === "string" ? response.failure_category : null,
+      user_summary: failure && typeof response.user_summary === "string" ? response.user_summary : null,
+      recovery_action: failure && typeof response.recovery_action === "string" ? response.recovery_action : null,
+      retryable,
+      can_resume_existing_session: input && (!failure || retryable) &&
+        response.can_resume_existing_session === true,
     };
     cache.setIfChanged(key, { generation: owner.generation, value }, STATUS_TTL_MS,
       JSON.stringify([owner.generation, value]));

@@ -13,6 +13,7 @@ from hushh_mcp.services.pod_scheduled_contracts import ScheduledContinuation, Sc
 from hushh_mcp.services.pod_scheduled_lease import ScheduledExecutionLease
 from hushh_mcp.services.pod_scheduled_model import (
     ScheduledModel,
+    approval_model_name,
     require_same_ai_choice,
     resolve_scheduled_model,
 )
@@ -69,6 +70,11 @@ class ScheduledOneTask:
             "agent_version": self._manifest_version(),
             "model_binding": model.binding.model_dump(),
         }
+
+    async def approval_model(self) -> str:
+        return await approval_model_name(
+            self.log, pod_id=self.grants.authority.hushh_id, check=self.check
+        )
 
     async def renew(self, terms: dict) -> dict:
         """The same goal for the updated agent, checked as strictly as a first approval."""

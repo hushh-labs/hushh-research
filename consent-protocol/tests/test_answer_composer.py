@@ -14,6 +14,7 @@ from hushh_mcp.services.answer_composer import (
     AnswerComposerError,
     omitted_coverage_sentence,
 )
+from hushh_mcp.services.answer_projection_contract import valid_answer_projection
 
 PROJECTION = {"attr.travel.trips": {"trips": [{"city": "Tokyo", "amount": 1200}]}}
 
@@ -116,9 +117,7 @@ class TestPromptBoundary:
             )
         assert not called
 
-    async def test_the_answer_is_written_from_the_person_s_memory_document(self):
-        # The whole point of this lane: the answer comes from the person's own
-        # living memory, sliced to what they approved -- not from a file fetch.
+    async def test_travel_approval_excludes_account_details_from_display_markdown(self):
         seen: list[str] = []
 
         async def runner(prompt):
@@ -139,13 +138,108 @@ class TestPromptBoundary:
         prompt = seen[0]
         assert "How much on travel?" in prompt
         assert "2026-01-01 to 2026-12-31" in prompt
-        # Who the person is travels with the answer.
-        assert "Ankit Kumar Singh" in prompt
-        assert "| Initial | A |" in prompt
-        assert "https://example.test/a.png" in prompt
+        # Account details in the rendered document are outside the travel grant.
+        assert "Ankit Kumar Singh" not in prompt
+        assert "| Initial | A |" not in prompt
+        assert "https://example.test/a.png" not in prompt
         # And the approved values, structured, so figures can be cited exactly.
         assert "Tokyo" in prompt
         assert "limited to what they approved" in prompt
+
+    async def test_explicit_identity_fact_is_preserved_without_markdown(self):
+        seen = []
+
+        async def runner(prompt):
+            seen.append(prompt)
+            return {"answer": "ok"}
+
+        scope = "attr.identity.identity_profile.full_name"
+        await AnswerComposer(runner=runner).compose(
+            question="What is my name?",
+            projection={
+                "memory": "",
+                "values": {scope: {"identity": {"identity_profile": {"full_name": "Test Owner"}}}},
+            },
+        )
+        assert "Test Owner" in seen[0]
+        assert '"memory"' not in seen[0]
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {"identity_profile": {"full_name": "Test Owner", "private_notes": "hidden"}},
+            {
+                "identity": {"identity_profile": {"full_name": "Test Owner"}},
+                "private_notes": "hidden",
+            },
+            {
+                "identity": {
+                    "identity_profile": {"full_name": "Test Owner"},
+                    "private_notes": "hidden",
+                }
+            },
+        ],
+    )
+    async def test_siblings_are_refused_at_every_wrapper_before_dispatch(self, value):
+        scope = "attr.identity.identity_profile.full_name"
+        projection = {"memory": "", "values": {scope: value}}
+        assert not valid_answer_projection({"approvedScopes": [scope]}, projection)
+
+        async def runner(prompt):
+            pytest.fail("unexpected dispatch")
+
+        with pytest.raises(AnswerComposerError):
+            await AnswerComposer(runner=runner).compose(question="Name?", projection=projection)
+
+    async def test_approved_wildcard_keeps_nested_facts_and_derived_age_provenance(self):
+        scope = "attr.professional.profile.*"
+        facts = {"profile": {"age": 29, "projects": [{"role": "Designer"}, None]}}
+        projection = {
+            "memory": "unverified display-only prose",
+            "values": {scope: facts},
+            "sourceFreshness": {
+                scope: {
+                    "sources": [
+                        {
+                            "domain": "identity",
+                            "contentRevision": 7,
+                            "manifestRevision": 9,
+                            "absent": False,
+                        }
+                    ],
+                    "derivedOn": "2026-01-01",
+                    "builtAt": "2026-01-01T00:00:00Z",
+                }
+            },
+        }
+        assert valid_answer_projection({"approvedScopes": [scope]}, projection)
+        seen = []
+
+        async def runner(prompt):
+            seen.append(prompt)
+            return {"answer": "ok"}
+
+        await AnswerComposer(runner=runner).compose(question="Profile?", projection=projection)
+        assert len(seen) == 1
+        assert all(
+            token in seen[0]
+            for token in ("Designer", '"age": 29', '"contentRevision": 7', "2026-01-01")
+        )
+        assert projection["memory"] not in seen[0]
+
+    async def test_whole_domain_approval_keeps_a_branch_named_like_the_domain(self):
+        scope = "attr.goals.*"
+        facts = {"goals": [{"title": "Run a marathon"}], "habits": ["Evening walk"]}
+        projection = {"memory": "", "values": {scope: facts}}
+        assert valid_answer_projection({"approvedScopes": [scope]}, projection)
+        seen = []
+
+        async def runner(prompt):
+            seen.append(prompt)
+            return {"answer": "ok"}
+
+        await AnswerComposer(runner=runner).compose(question="Goals?", projection=projection)
+        assert "Run a marathon" in seen[0] and "Evening walk" in seen[0]
 
     async def test_a_bare_projection_still_works(self):
         # Older callers send values with no memory document; that is handled
