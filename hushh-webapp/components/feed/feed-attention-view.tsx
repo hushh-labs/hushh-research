@@ -108,6 +108,7 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
   const proof = detail.proof;
   const area = feedScopeLabel(proof?.scope || detail.agent);
   const expiresAt = proof?.term_expires_at || detail.expires_at;
+  const validExpiresAt = expiresAt && Number.isFinite(Date.parse(expiresAt)) ? expiresAt : null;
   const peopleCount = proof?.people_count ?? 0;
   return <div className="space-y-3" data-testid="feed-attention-proof">
     <p className="text-sm text-muted-foreground">{detail.why}</p>
@@ -128,9 +129,9 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
         <dt className="text-muted-foreground">Updated</dt>
         <dd className="font-medium text-foreground"><time dateTime={detail.at}>{new Date(detail.at).toLocaleString()}</time></dd>
       </div>
-      {expiresAt ? <div className="col-span-2">
+      {validExpiresAt ? <div className="col-span-2">
         <dt className="text-muted-foreground">Valid until</dt>
-        <dd className="font-medium text-foreground"><time dateTime={expiresAt}>{new Date(expiresAt).toLocaleString()}</time></dd>
+        <dd className="font-medium text-foreground"><time dateTime={validExpiresAt}>{new Date(validExpiresAt).toLocaleString()}</time></dd>
       </div> : null}
     </dl>
     {proof?.money ? <AttentionMoneySummary money={proof.money} payoutState={proof.payout_state} /> : null}
@@ -382,6 +383,9 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
   const icon = attentionAgentIconId(item.agent);
   const priceCents = item.proof?.money?.price_cents ?? null;
   const expiresAt = item.proof?.term_expires_at || item.expires_at;
+  const formattedExpiresAt = expiresAt && Number.isFinite(Date.parse(expiresAt))
+    ? new Date(expiresAt).toLocaleString()
+    : null;
   const peopleCount = item.proof?.people_count ?? 0;
   const chip = stateLabel(item);
   const chipTone = item.protected
@@ -458,7 +462,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
         aria-expanded={expanded}
         aria-label={expanded ? "Collapse details" : "Expand details"}
         data-testid="feed-attention-expand-toggle"
-        className="size-9 shrink-0 rounded-full p-0 text-[color:var(--app-tertiary-label)] hover:text-[color:var(--app-label)]"
+        className="size-11 shrink-0 rounded-full p-0 text-[color:var(--app-tertiary-label)] hover:text-[color:var(--app-label)]"
         onClick={(event) => {
           event.stopPropagation();
           setExpanded(prev => !prev);
@@ -487,10 +491,10 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
           <span>Area: <strong className="font-medium text-[color:var(--app-label)]">{label}</strong></span>
           <span>Status: <strong className="font-medium text-[color:var(--app-label)]">{chip}</strong></span>
           {peopleCount > 0 ? <span>People: <strong className="font-medium text-[color:var(--app-label)]">{peopleCount === 1 ? "1 person" : `${peopleCount} people`}</strong></span> : null}
-          {expiresAt ? <span>Valid until: <strong className="font-medium text-[color:var(--app-label)]">{new Date(expiresAt).toLocaleString()}</strong></span> : null}
+          {formattedExpiresAt ? <span>Valid until: <strong className="font-medium text-[color:var(--app-label)]">{formattedExpiresAt}</strong></span> : null}
         </div>
         <div>
-          <Button type="button" variant="ghost" size="compact" className="h-7 px-2 text-one-caption text-[color:var(--app-accent)]" onClick={open}>
+          <Button type="button" variant="ghost" size="compact" className="min-h-11 px-2 text-one-caption text-[color:var(--app-accent)]" onClick={open}>
             See full proof
           </Button>
         </div>
@@ -663,8 +667,14 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged);
     return () => { retired = true; retirePage(); clearInterval(timer); window.removeEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged); };
   }, [active, refresh, retirePage]);
+  useEffect(() => {
+    setOpenCategories({});
+    setCategoryShowAll({});
+  }, [owner, view]);
   const open = useCallback(async (id: string, item?: AttentionCase) => {
     const generation = ++detailGeneration.current;
+    const originView = viewRef.current;
+    const originPageGeneration = pageGeneration.current;
     const current = () => generation === detailGeneration.current && isCurrent();
     setDetail(item ?? null); setDetailFailed(false); setSeenFailed(false);
     try {
@@ -675,9 +685,15 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       // A stale acknowledgement cannot invalidate an authorized proof read.
       try {
         await FeedAttentionService.feedback(scope, owner, value, "seen");
-        // Informational notifications automatically disappear from the feed once seen.
-        if (current() && !value.needs_you && !value.protected) {
-          setPage(previous => previous
+        // Informational notifications automatically disappear from the originating view once seen.
+        if (
+          current() &&
+          originPageGeneration === pageGeneration.current &&
+          viewRef.current === originView &&
+          !value.needs_you &&
+          !value.protected
+        ) {
+          setPage(previous => previous && previous.view === originView
             ? { ...previous, items: previous.items.filter(entry => entry.id !== value.id) }
             : previous);
         }
@@ -885,20 +901,20 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
       {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
     </div>
-    {page && !loading ? (
+    {page && !loading && (view === "for_you" || view === "needs_you") ? (
       <p className="px-1 text-sm text-[color:var(--app-secondary-label)]" data-testid="feed-attention-summary">
-        {totalNeedsYou + (page.live?.length ?? 0) === 0 ? (
+        {totalNeedsYou === 0 && !(page.live?.length) ? (
           "All caught up. Nothing needs you."
         ) : (
           <>
-            <strong className="font-semibold text-[color:var(--app-label)]">{totalNeedsYou + (page.live?.length ?? 0)} need you</strong>
+            {totalNeedsYou > 0 ? (
+              <strong className="font-semibold text-[color:var(--app-label)]">{totalNeedsYou} need you</strong>
+            ) : null}
+            {totalNeedsYou > 0 && page.live?.length ? " · " : null}
             {page.live?.length ? (
-              <>
-                {" · "}
-                <span className="font-semibold text-[color:var(--app-destructive)]">
-                  {page.live.length === 1 ? "1 emergency" : `${page.live.length} emergencies`}
-                </span>
-              </>
+              <span className="font-semibold text-[color:var(--app-destructive)]">
+                {page.live.length === 1 ? "1 emergency" : `${page.live.length} emergencies`}
+              </span>
             ) : null}
           </>
         )}
@@ -908,16 +924,18 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {failed ? <Button variant="ghost" onClick={() => void refresh(null, expandedLimit())}>Refresh Feed</Button> : null}
     {page?.live?.length ? <div className="space-y-1.5" data-testid="feed-attention-live">
       <p className="px-1 text-one-caption font-semibold text-[color:var(--app-destructive)]">Active emergency</p>
-      <div className="overflow-hidden rounded-[var(--app-card-radius-standard,18px)] shadow-[inset_3px_0_0_var(--app-destructive)]">
-        <SettingsGroup separatorInset>{page.live.map(item =>
-          <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
-      </div>
+      <SettingsGroup
+        separatorInset
+        shellClassName="shadow-[inset_3px_0_0_var(--app-destructive),var(--app-card-shadow-standard)]"
+      >{page.live.map(item =>
+        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
     {urgentVisibleItems.length ? <div className="space-y-1.5" data-testid="feed-attention-urgent-section">
-      <div className="overflow-hidden rounded-[var(--app-card-radius-standard,18px)] shadow-[inset_3px_0_0_var(--app-destructive)]">
-        <SettingsGroup separatorInset>{urgentVisibleItems.map(item =>
-          <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
-      </div>
+      <SettingsGroup
+        separatorInset
+        shellClassName="shadow-[inset_3px_0_0_var(--app-destructive),var(--app-card-shadow-standard)]"
+      >{urgentVisibleItems.map(item =>
+        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
     {groupedStandardItems.length > 1 ? (
       <SettingsGroup title="Today" headingClassName="mt-3 mb-2" separatorInset={false}>
@@ -978,7 +996,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
                       type="button"
                       data-testid={`feed-attention-category-show-more-${group.key}`}
                       onClick={() => setCategoryShowAll(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
-                      className="flex w-full items-center gap-1 border-t border-[color:var(--app-separator)] py-2.5 text-left text-one-caption font-medium text-[color:var(--app-accent)] hover:opacity-80"
+                      className="flex min-h-11 w-full items-center gap-1 border-t border-[color:var(--app-separator)] py-2.5 text-left text-one-caption font-medium text-[color:var(--app-accent)] hover:opacity-80"
                     >
                       {showAll ? "Show less" : `Show more · ${hiddenCount} more`}
                     </button>
