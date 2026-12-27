@@ -1799,8 +1799,12 @@ async def test_toolbar_counts_are_conversations_like_the_lists():
         )
 
     result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
-    assert result == {"inbox": 4, "drafts": 3, "inbox_after": 1700000000}
-    assert sorted(asked) == [("DRAFT", "threadsTotal"), ("INBOX", "threadsUnread")]
+    assert result == {"inbox": 4, "drafts": 3, "sent": 3, "inbox_after": 1700000000}
+    assert sorted(asked) == [
+        ("DRAFT", "threadsTotal"),
+        ("INBOX", "threadsUnread"),
+        ("SENT", "threadsTotal"),
+    ]
 
 
 @pytest.mark.parametrize("invalid", [None, False, -1, "9"])
@@ -1808,7 +1812,7 @@ async def test_toolbar_counts_omit_an_uncertain_unread_number(invalid):
     result = await _reader(
         _Gmail(), lambda _: _response({"threadsUnread": invalid, "threadsTotal": 5})
     ).folder_counts(inbox_after=1700000000)
-    assert result == {"inbox": None, "drafts": 5, "inbox_after": 1700000000}
+    assert result == {"inbox": None, "drafts": 5, "sent": 5, "inbox_after": 1700000000}
 
 
 @pytest.mark.parametrize("invalid", [None, False, -1, "9"])

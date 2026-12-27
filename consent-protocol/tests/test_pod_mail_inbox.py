@@ -54,6 +54,7 @@ class Gmail:
         self.total: Any = 2341
         self.unread: Any = 12
         self.sent: list[dict[str, Any]] = []
+        self.own_labels: list[dict[str, Any]] = []
 
     def add(self, thread_id: str, *messages: dict[str, Any]) -> None:
         self.threads[thread_id] = [
@@ -108,19 +109,23 @@ class Gmail:
         asked = h.query(request)
         if path == "/profile":
             return {"emailAddress": "b@example.test", "historyId": "1"}, 200
-        if re.fullmatch(r"/labels/(INBOX|SENT|DRAFT|STARRED|SPAM|TRASH)", path):
+        if re.fullmatch(r"/labels/(INBOX|SENT|DRAFT|STARRED|SPAM|TRASH|Label_\w+)", path):
             return {"threadsTotal": self.total, "threadsUnread": self.unread}, 200
         if path == "/messages/send":
             self.sent.append(h.body(request))
             return {"id": f"sent{len(self.sent)}", "threadId": self.sent[-1].get("threadId")}, 200
         if path == "/labels":
             names = ("INBOX", "STARRED", "TRASH")
-            return {"labels": [{"id": n, "name": n, "type": "system"} for n in names]}, 200
+            system = [{"id": n, "name": n, "type": "system"} for n in names]
+            return {"labels": system + self.own_labels}, 200
         if path == "/messages":
             wanted = asked.get("labelIds")
             every = [m for messages in self.threads.values() for m in messages]
-            found = [m for m in every if not wanted or wanted[0] in m["labelIds"]]
-            return {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in found]}, 200
+            found = [m for m in every if set(wanted or []) <= set(m["labelIds"])]
+            start, size = int(asked.get("pageToken", ["0"])[0]), int(asked["maxResults"][0])
+            more = {"nextPageToken": str(start + size)} if start + size < len(found) else {}
+            rows = [{"id": m["id"], "threadId": m["threadId"]} for m in found[start : start + size]]
+            return {"messages": rows, **more}, 200
         if path == "/messages/batchModify":
             change = h.body(request)
             for message in (m for messages in self.threads.values() for m in messages):
@@ -427,6 +432,89 @@ def test_a_whole_label_has_a_total_asked_for_once(gmail, client, folder, query, 
     assert after["total"] is None and len(asked()) == 1
     narrowed = _page(client, folder, query=query, filters={"unread": True}).json()
     assert narrowed["total"] is None and len(asked()) == 1
+
+
+def test_an_own_label_lists_its_mail_and_nothing_else_can_be_named(gmail, client):
+    gmail.add("trip", _at(10, "Label_7"), _at(20, "INBOX"))
+    gmail.add("other", _at(30, "INBOX"))
+    page = _page(client, "label", label="Label_7", filters={"unread": True}).json()
+    assert [row["source"] for row in page["items"]] == [_source("tripm2")]
+    (listed,) = gmail.lists()
+    assert listed["labelIds"] == ["Label_7"] and listed["q"] == ["is:unread"]
+    assert _page(client, "label", label="Label_7").json()["total"] == 2341
+    asked = len(gmail.requests)
+    for folder, terms in (
+        ("label", {}),
+        ("label", {"label": "TRASH"}),
+        ("label", {"label": "Label_7 in:trash"}),
+        ("inbox", {"label": "Label_7"}),
+    ):
+        assert _page(client, folder, **terms).status_code == 422
+    assert len(gmail.requests) == asked
+
+
+def test_a_position_in_one_label_never_opens_in_another(gmail, client):
+    for index in range(51):
+        gmail.add(f"t{index}", _at(index, "Label_1", "Label_2"))
+    cursor = _page(client, "label", label="Label_1").json()["next_cursor"]
+    refused = _page(client, "label", label="Label_2", cursor=cursor)
+    assert refused.json()["detail"]["code"] == "MAIL_PAGE_TOKEN_EXPIRED"
+
+
+def _menu(client) -> dict[str, Any]:
+    body = {"account": ACCOUNT, "connection": GRANT, "mail_menu": True}
+    path = INBOX.replace("inbox", "account")
+    return client.post(path, headers=SESSION, json=body).json()["menu"]
+
+
+def test_the_menu_counts_receipts_to_five_hundred_and_names_the_owners_labels(gmail, client):
+    gmail.own_labels = [
+        {"id": "Label_2", "name": "Trips", "type": "user"},
+        {"id": "Label_1", "name": "bills", "type": "user"},
+        {"id": "Label_3", "name": "Old", "type": "user", "labelListVisibility": "labelHide"},
+    ]
+    for index in range(500):
+        gmail.add(f"t{index}")
+    gmail.broken[("GET", "/labels/Label_2")] = 500
+    menu = _menu(client)
+    assert menu["receipts"] == {"count": 500, "more": False}
+    assert menu["labels"] == [
+        {"id": "Label_1", "name": "bills", "count": 2341},
+        {"id": "Label_2", "name": "Trips", "count": None},
+    ]
+    gmail.add("one-more")
+    assert _menu(client)["receipts"] == {"count": 500, "more": True}
+    gmail.broken[("GET", "/threads")] = 500
+    assert _menu(client)["receipts"] is None
+
+
+def test_a_choice_names_up_to_five_hundred_conversations_without_reading_them(gmail, client):
+    gmail.add("long", _at(9, "INBOX"), _at(8, "INBOX", "UNREAD"))
+    gmail.add("sent", _at(7, "SENT"))
+    for index in range(500):
+        gmail.add(f"t{index}")
+    choice = _page(client, choose=True).json()
+    assert choice["more"] is True and len(choice["items"]) == 500
+    assert choice["items"][0]["source"] == _source("longm1") and choice["items"][0]["unread"]
+    assert [row["unread"] for row in choice["items"][1:3]] == [False, False]
+    assert len({row["thread_ref"] for row in choice["items"]}) == 500
+    asked = {r.url.path.rsplit("/", 1)[-1] for r in gmail.requests if r.method == "GET"}
+    assert asked == {"messages"}
+    # The same names a change takes.
+    assert _change(client, "mark_read", choice["items"][0]["source"])["failed"] == []
+
+
+def test_a_draft_says_when_it_is_to_the_same_people(gmail, client):
+    def draft(to: str) -> dict[str, Any]:
+        headers = [{"name": "To", "value": to}, {"name": "Subject", "value": "Hello"}]
+        return {"labelIds": ["DRAFT"], "payload": {"mimeType": "text/plain", "headers": headers}}
+
+    gmail.add("a", draft("Maya <maya@example.com>, Lee <lee@example.com>"))
+    gmail.add("b", draft("lee@example.com, MAYA@example.com"))
+    gmail.add("c", draft("Maya <maya@example.com>, Sam <sam@example.com>"))
+    rows = _page(client, "all", query="in:drafts").json()["items"]
+    first, second, third = (row["recipients"] for row in rows)
+    assert first == second != third
 
 
 def test_a_search_is_told_by_the_newest_message_and_ordered_by_the_time_shown(gmail, client):
