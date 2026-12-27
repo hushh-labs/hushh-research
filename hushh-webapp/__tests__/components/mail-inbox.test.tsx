@@ -337,7 +337,8 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockImplementation(async (_box, _since, _signal, before) => ({ net: before ? [] : [{ currency: "USD", amount: "412.60" }], counted: before ? 0 : 14, not_counted: 0, partial: false, rows: [] }));
       render(<Sections start="receipts" />);
       await waitFor(() => expect(total()).toHaveTextContent("$412.60"));
-      const go = (name: string) => screen.getByRole("button", { name });
+      // By label: about 35 lookups by role here take most of the 5 second limit.
+      const go = (name: string) => screen.getByLabelText(name, { selector: "button" });
       expect(go("Next month")).toBeDisabled();
       const now = new Date();
       for (let back = 1; back <= 11; back++) {
