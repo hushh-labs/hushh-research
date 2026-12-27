@@ -14,7 +14,7 @@ import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/m
 import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
-import { holdSend, isHeld, keepForSending, reopened, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { holdSend, isHeld, keepForSending, reopened, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, greetingDoubt } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
@@ -131,6 +131,11 @@ export function MailComposer({ request: asked, onClose, ...rest }: MailComposerP
   useEffect(() => reopened.join(here), [here]);
   const held = useSyncExternalStore(reopened.subscribe, () => reopened.first(here), () => null);
   const back = useMemo<MailComposerRequest | null>(() => held && { kind: "draft", box: held.box, source: held.kept.source, subject: held.draft.subject, held }, [held]);
+  const { userId } = useAuth();
+  useEffect(() => (userId ? tellUnsent(userId) : undefined), [userId]);
+  // The window open now keeps its place, so the owner hears that Undo worked.
+  const later = Boolean(asked && held && !held.error);
+  useEffect(() => { if (later) toast("Not sent. That email opens when you close this one."); }, [later]);
   const request = asked ?? back;
   const [shown, setShown] = useState({ request, count: 0 });
   // Kept while the window closes, and replaced by the next request.

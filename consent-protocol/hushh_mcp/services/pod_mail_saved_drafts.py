@@ -242,7 +242,20 @@ class SavedDrafts:
             found = await self._get(f"/drafts/{draft_id}", format="raw")
         except GmailApiError as exc:
             raise gone() from None if exc.status_code == 404 else exc
-        return parse(draft_id, found["message"], address=self._address)
+        draft = parse(draft_id, found["message"], address=self._address)
+        if draft.read_only == "sender" and (usual := await self._usual_sender()):
+            # What this window writes names no sender, so Gmail puts the owner's default there.
+            return parse(draft_id, found["message"], address=usual)
+        return draft
+
+    async def _usual_sender(self) -> str:
+        """The address Gmail sends from when an email names none. It can be another one of the owner's."""
+        try:
+            found = await self._get("/settings/sendAs", fields="sendAs(sendAsEmail,isDefault)")
+        except GmailApiError:
+            return ""
+        rows = found.get("sendAs") or []
+        return next((str(row.get("sendAsEmail") or "") for row in rows if row.get("isDefault")), "")
 
     async def find(self, message_id: str) -> SavedDraft:
         """The draft with this message, or the one in this message's conversation."""
