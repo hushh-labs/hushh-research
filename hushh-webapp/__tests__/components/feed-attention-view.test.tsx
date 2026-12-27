@@ -1033,7 +1033,7 @@ it("auto-removes a seen informational notification from the visible list while k
   };
   mocks.attentionPage.mockResolvedValue({
     items: [infoCard], live: [], next_cursor: null, remaining_count: 0,
-    covered_operation_keys: [], view: "following", config: { snooze_days: 30, act_today_cap: 5 },
+    covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
   });
   mocks.attentionDetail.mockResolvedValue(infoCard);
   mocks.attentionFeedback.mockClear().mockResolvedValue(undefined);
@@ -1048,6 +1048,90 @@ it("auto-removes a seen informational notification from the visible list while k
   fireEvent.click(screen.getByText("Jhumma accepted your request"));
   await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledWith(expect.anything(), "feed-user", infoCard, "seen"));
   await waitFor(() => expect(screen.queryByTestId("feed-attention-row")).not.toBeInTheDocument());
+  view.unmount();
+});
+
+it("resets category expansion on owner switch, keeps summary aligned with Needs you, guards tab-switch seen races, and ignores malformed expires_at", async () => {
+  let resolveSeen!: () => void;
+  const sosCard = {
+    id: "s".repeat(64), material_version: "1".repeat(64), intent: "location_emergency",
+    agent: "location", state: "active", why: "Live emergency active", child_count: 1,
+    needs_you: false, protected: true, at: "2026-12-27T09:00:00Z", children: [],
+  };
+  const infoCard = {
+    id: "m".repeat(64), material_version: "2".repeat(64), intent: "connect",
+    agent: "connections", state: "accepted", why: "Accepted update", child_count: 1,
+    needs_you: false, protected: false, expires_at: "not-a-valid-date",
+    at: "2026-12-27T08:00:00Z", children: [],
+  };
+  const mailCard = {
+    id: "e".repeat(64), material_version: "3".repeat(64), intent: "information_request",
+    agent: "mail", state: "pending", why: "Invoice needs approval", child_count: 1,
+    needs_you: true, protected: false, at: "2026-12-27T07:00:00Z", children: [],
+  };
+  mocks.attentionPage.mockImplementation(async (_scope: unknown, requestedView: string) => {
+    if (requestedView === "following") {
+      return {
+        items: [infoCard], live: [], next_cursor: null, remaining_count: 0,
+        needs_you_count: 0, covered_operation_keys: [], view: "following", config: { snooze_days: 30, act_today_cap: 5 },
+      };
+    }
+    return {
+      items: [infoCard, mailCard], live: [sosCard], next_cursor: null, remaining_count: 0,
+      needs_you_count: 1, covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    };
+  });
+  mocks.attentionDetail.mockResolvedValue(infoCard);
+  mocks.attentionFeedback.mockClear().mockImplementationOnce(
+    () => new Promise<void>(resolve => { resolveSeen = resolve; }),
+  );
+
+  const view = render(
+    <FeedAttentionView owner="owner-a" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  // Summary matches Needs you (1 need you · 1 emergency) rather than inflating to 2 need you.
+  const summary = await screen.findByTestId("feed-attention-summary");
+  expect(summary).toHaveTextContent("1 need you · 1 emergency");
+
+  // Open Connect group, expand malformed-date item, and verify "Invalid Date" never renders.
+  const connectGroup = screen.getByTestId("feed-attention-category-group-connections");
+  fireEvent.click(within(connectGroup).getByRole("button", { name: /Connect/i }));
+  expect(connectGroup).toHaveAttribute("data-open", "true");
+  const expandButtons = within(connectGroup).getAllByTestId("feed-attention-expand-toggle");
+  fireEvent.click(expandButtons[0]!);
+  expect(screen.queryByText(/Invalid Date/i)).not.toBeInTheDocument();
+
+  // Start opening informational card (triggers in-flight seen feedback), close detail, then switch to Following before seen resolves.
+  fireEvent.click(within(connectGroup).getAllByText("Accepted update")[0]!);
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Following", hidden: true }));
+  await waitFor(() => {
+    expect(within(screen.getByTestId("feed-attention-row")).getByText("Accepted update")).toBeInTheDocument();
+  });
+  // Summary line is hidden on Following so it never contradicts visible updates with "All caught up".
+  expect(screen.queryByTestId("feed-attention-summary")).not.toBeInTheDocument();
+
+  await act(async () => {
+    resolveSeen();
+  });
+  // Late seen completion from For you must NOT strip Following's visible row.
+  expect(within(screen.getByTestId("feed-attention-row")).getByText("Accepted update")).toBeInTheDocument();
+
+  // Switch back to For you, expand Connect, then switch owner -> category state resets to collapsed.
+  fireEvent.click(screen.getByRole("button", { name: "For you", hidden: true }));
+  const connectForOwnerA = await screen.findByTestId("feed-attention-category-group-connections");
+  fireEvent.click(within(connectForOwnerA).getByRole("button", { name: /Connect/i, hidden: true }));
+  expect(connectForOwnerA).toHaveAttribute("data-open", "true");
+
+  view.rerender(
+    <FeedAttentionView owner="owner-b" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId("feed-attention-category-group-connections")).toHaveAttribute("data-open", "false");
+  });
   view.unmount();
 });
 
