@@ -18,7 +18,8 @@ DARK_EDGE_TAG="${DARK_EDGE_TAG:-}"
 if [[ -n "$SANDBOX_HUB_TAG$DARK_EDGE_TAG" ]]; then
   [[ "$PROJECT_ID:$REGION:$SANDBOX_HUB_TAG" == hushh-pda:us-central1:stage &&
      "$EDGE_SERVICE:$BACKEND_SERVICE" == sandbox-edge-gateway:consent-protocol &&
-     "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 && -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
+     ( "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 || "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 1 ) &&
+     -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
      "${HUSSH_EXPECTED_POD_TAG:-}" =~ ^prod-([a-f0-9]{40})-([1-9][0-9]*)-([1-9][0-9]*)$ &&
      "$DARK_EDGE_TAG" == "dark-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}" &&
      -n "${PUBLIC_EDGE_REVISION:-}" ]] || {
@@ -1044,6 +1045,22 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --update-env-vars="HUSSH_SANDBOX_EDGE_PUBLIC_URL=${DEPLOYED_EDGE_URL}" \
     --quiet
 fi
+
+# After a --no-traffic staged deploy, Cloud Run pins traffic to prior revisions until routed explicitly.
+PROMOTED_EDGE_REVISION="$(gcloud run services describe "${EDGE_SERVICE}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --format='value(status.latestReadyRevisionName)')"
+if [[ -z "${PROMOTED_EDGE_REVISION}" ]]; then
+  echo "Sandbox cluster reconcile (${DEPLOY_ENV}): failed to resolve promoted ${EDGE_SERVICE} revision." >&2
+  exit 1
+fi
+echo "Routing 100% traffic on ${EDGE_SERVICE} to promoted revision ${PROMOTED_EDGE_REVISION}..."
+gcloud run services update-traffic "${EDGE_SERVICE}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --to-revisions="${PROMOTED_EDGE_REVISION}=100" \
+  --quiet
 
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   echo "Verifying live production ${EDGE_SERVICE} routing invariant..."
