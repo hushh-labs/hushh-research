@@ -186,7 +186,7 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
         "DARK_URL": DARK,
         "DARK_EDGE_TAG": TAG,
         "PUBLIC_EDGE_REVISION": LIVE,
-        "HUSSH_SANDBOX_WARM_REPLICAS": "0",
+        "HUSSH_SANDBOX_WARM_REPLICAS": "1",
         "SANDBOX_HUB_TAG": "stage",
         "DIGEST": "sha256:" + hashlib.sha256(manifest.encode()).hexdigest(),
         "HUB_URL_STUB": HUB,
@@ -204,7 +204,8 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
             timeout=12,
         )
 
-    assert reconcile(HUSSH_SANDBOX_WARM_REPLICAS="1").returncode
+    for bad_replicas in ("", "2", "-1", "01", "true"):
+        assert reconcile(HUSSH_SANDBOX_WARM_REPLICAS=bad_replicas).returncode
     assert reconcile(DARK_EDGE_TAG="dark-456-1").returncode
     assert reconcile(DIGEST="").returncode
     assert reconcile(MANIFEST=manifest + " ").returncode
@@ -225,7 +226,7 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     template, pool = yaml.safe_load_all((tmp_path / "rendered.yaml").read_text())
     edge = yaml.safe_load((tmp_path / "edge.yaml").read_text())
     assert pool["metadata"]["name"] == edge["HUSSH_SANDBOX_POOL"] == "one-" + TAG
-    assert pool["spec"]["replicas"] == 0
+    assert pool["spec"]["replicas"] == 1
     assert (
         pool["spec"]["sandboxTemplateRef"]["name"] == template["metadata"]["name"] == "pod-" + TAG
     )
@@ -236,6 +237,13 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == "1"
     assert "ONE_CHAT_TASKS_ENABLED" not in edge
     assert edge["HUSSH_HUB_URL"] == STAGE and edge["HUSSH_SANDBOX_EDGE_PUBLIC_URL"] == DARK
+
+    # Explicit cold opt-out (replicas=0) stays valid on stage_dark.
+    cold = reconcile(HUSSH_SANDBOX_WARM_REPLICAS="0")
+    assert cold.returncode == 0, cold.stderr
+    _, cold_pool = yaml.safe_load_all((tmp_path / "rendered.yaml").read_text())
+    assert cold_pool["metadata"]["name"] == "one-" + TAG
+    assert cold_pool["spec"]["replicas"] == 0
 
 
 def test_primary_and_phone_fallback_do_not_share_dark_bindings():
@@ -544,3 +552,47 @@ def test_retirement_runs_only_after_the_stage_proof():
     assert "--retire-superseded" not in (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
     for step in steps[: ids.index("dark-proof") + 1]:
         assert "--retire-superseded" not in step.get("run", "")
+    assert "--retire-pools" in retire["run"]
+
+
+def test_stage_dark_workflow_defaults_to_one_warm_standby_pod():
+    step = workflow_steps()[
+        "Build and reconcile Production Confidential Sandbox cluster and Edge Gateway"
+    ]
+    assert (
+        step["env"]["STAGE_DARK_WARM_REPLICAS"]
+        == "${{ vars.HUSSH_STAGE_DARK_WARM_REPLICAS || '1' }}"
+    )
+    assert 'HUSSH_SANDBOX_WARM_REPLICAS="${STAGE_DARK_WARM_REPLICAS:-1}"' in step["run"]
+
+
+def test_only_superseded_dark_warm_pools_scale_to_zero(monkeypatch):
+    route = load_route()
+    pools = {
+        "items": [
+            {"metadata": {"name": "hussh-one-warm-pool"}, "spec": {"replicas": 2}},
+            {"metadata": {"name": "one-dark-90-1"}, "spec": {"replicas": 1}},
+            {"metadata": {"name": "one-dark-100-1"}, "spec": {"replicas": 0}},
+            {"metadata": {"name": f"one-{TAG}"}, "spec": {"replicas": 1}},
+            {"metadata": {"name": "one-dark-95-1"}, "spec": {"replicas": 1}},
+        ]
+    }
+    assert route.superseded_dark_pools(pools, tag=TAG) == ["one-dark-90-1", "one-dark-95-1"]
+    patched = []
+    monkeypatch.setattr(route, "_cluster_connection", lambda: ("192.0.2.1", b"ca", "tok"))
+
+    def fake_k8s(endpoint, ca_pem, token, path, *, method="GET", payload=None):
+        if method == "GET":
+            return pools
+        patched.append((method, path, payload))
+        return {}
+
+    monkeypatch.setattr(route, "_k8s_request", fake_k8s)
+    assert route.retire_superseded_dark_pools(TAG) == ["one-dark-90-1", "one-dark-95-1"]
+    assert patched == [
+        ("PATCH", f"{route.SANDBOX_WARMPOOL_API}/one-dark-90-1", {"spec": {"replicas": 0}}),
+        ("PATCH", f"{route.SANDBOX_WARMPOOL_API}/one-dark-95-1", {"spec": {"replicas": 0}}),
+    ]
+    missing = {"items": [p for p in pools["items"] if p["metadata"]["name"] != f"one-{TAG}"]}
+    with pytest.raises(SystemExit, match="current dark warm pool is missing"):
+        route.superseded_dark_pools(missing, tag=TAG)
