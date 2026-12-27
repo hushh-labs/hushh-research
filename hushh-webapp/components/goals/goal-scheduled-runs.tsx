@@ -25,10 +25,10 @@ export function useGoalScheduledRuns(ownerId: string, goalId: string | null) {
 export function GoalScheduledRuns({ client, tasks }: ReturnType<typeof useGoalScheduledRuns>) {
   if (!tasks.length) return null;
   return <section aria-label="Scheduled work" className="space-y-2 border-t border-border pt-4">
-    <h2 className="font-semibold">Scheduled work</h2>
+    <h2 data-one-type-role="label" className="text-one-label font-semibold text-foreground">Scheduled work</h2>
     <ul className="divide-y divide-border">
-      {tasks.map(task => <li key={task.id} className="space-y-1 py-3 text-sm">
-        <p className="font-medium">{task.title}</p>
+      {tasks.map(task => <li key={task.id} className="space-y-1 py-3 text-one-body">
+        <p className="font-medium text-foreground">{task.title}</p>
         <ScheduledRunInformation task={task} renderResult={run => run.id &&
           (run.state === "completed" || run.state === "failed") &&
           <AgentRunResult key={run.id} client={client} task={task} occurrenceId={run.id} />} />
