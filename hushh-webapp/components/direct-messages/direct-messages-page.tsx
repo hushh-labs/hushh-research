@@ -7,7 +7,12 @@ import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-locati
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
-import { formatMessageTime, formatMessageFeedMarker, formatConversationTime } from "@/lib/direct-messages/message-timestamps";
+import {
+  formatMessageTime,
+  formatMessageFeedMarker,
+  formatConversationTime,
+  parseMessageTimestamp,
+} from "@/lib/direct-messages/message-timestamps";
 import { replaceMessageHistory } from "@/lib/direct-messages/message-history";
 import { beginReaction, reconcileReactions, settleReaction } from "@/lib/direct-messages/reaction-mutation";
 import { VaultContext } from "@/lib/vault/vault-context";
@@ -446,14 +451,17 @@ function isNewMessageDay(
   previous: DirectMessage | undefined,
 ): boolean {
   if (!previous) return true;
-  const currentDate = new Date(message.createdAt);
-  const previousDate = new Date(previous.createdAt);
+  const currentDate = parseMessageTimestamp(message.createdAt);
+  const previousDate = parseMessageTimestamp(previous.createdAt);
+  if (!currentDate || !previousDate) return false;
   return currentDate.toDateString() !== previousDate.toDateString();
 }
 
 function compareMessages(left: DirectMessage, right: DirectMessage): number {
   const fraction = (value: string) => (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
-  return Date.parse(left.createdAt) - Date.parse(right.createdAt)
+  const leftMs = parseMessageTimestamp(left.createdAt)?.getTime() ?? Date.parse(left.createdAt);
+  const rightMs = parseMessageTimestamp(right.createdAt)?.getTime() ?? Date.parse(right.createdAt);
+  return leftMs - rightMs
     || fraction(left.createdAt).localeCompare(fraction(right.createdAt))
     || left.id.localeCompare(right.id);
 }
@@ -1373,6 +1381,56 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           reconcileReplyDrafts(incoming, snapshot.filter(message => !retained.some(item =>
             item.id === message.id && item.conversationId === message.conversationId)));
         };
+        const syncInboxFromHistory = (
+          conversationId: string,
+          historyConversation: DirectMessageConversation,
+          historyItems: DirectMessage[],
+          hasOlderHistory: boolean,
+        ) => {
+          const latestFromThread =
+            sortMessages(historyItems).at(-1) ?? historyConversation.latestMessage ?? null;
+          setInbox((current) => {
+            if (!current || current.ownerId !== userId) return current;
+            let changed = false;
+            const nextItems = current.items.map((item) => {
+              if (item.id !== conversationId) return item;
+              if (latestFromThread) {
+                const shouldAdvance =
+                  !item.latestMessage ||
+                  latestFromThread.id === item.latestMessage.id ||
+                  compareMessages(latestFromThread, item.latestMessage) >= 0;
+                if (!shouldAdvance) return item;
+                const nextLastMessageAt =
+                  latestFromThread.createdAt || historyConversation.lastMessageAt || item.lastMessageAt;
+                const sameLatest =
+                  item.latestMessage?.id === latestFromThread.id &&
+                  item.latestMessage?.content === latestFromThread.content &&
+                  item.latestMessage?.editedAt === latestFromThread.editedAt &&
+                  item.latestMessage?.deletedForEveryoneAt === latestFromThread.deletedForEveryoneAt &&
+                  item.lastMessageAt === nextLastMessageAt &&
+                  !item.latestMessageRemoval;
+                if (sameLatest) return item;
+                changed = true;
+                return {
+                  ...item,
+                  latestMessage: latestFromThread,
+                  lastMessageAt: nextLastMessageAt,
+                  latestMessageRemoval: undefined,
+                };
+              }
+              if (!hasOlderHistory && item.latestMessage) {
+                changed = true;
+                return {
+                  ...item,
+                  latestMessage: null,
+                  latestMessageRemoval: undefined,
+                };
+              }
+              return item;
+            });
+            return changed ? { ...current, items: nextItems } : current;
+          });
+        };
         if (requestedPersonRef) {
           const peer = await DirectMessagesService.getConversationWithPerson({
             idToken,
@@ -1409,6 +1467,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           );
           reconcileHistoryReplies(history.items);
           setMessages((current) => reconcileHistory(current, history.items));
+          syncInboxFromHistory(peer.conversation.id, history.conversation, history.items, Boolean(history.nextBefore));
           settleReadScope(requestScope);
           setThreadError(null);
           return;
@@ -1431,6 +1490,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         );
         reconcileHistoryReplies(history.items);
         setMessages((current) => reconcileHistory(current, history.items));
+        syncInboxFromHistory(requestedConversationId, history.conversation, history.items, Boolean(history.nextBefore));
         settleReadScope(requestScope);
         setThreadError(null);
       } catch (error) {
@@ -2585,6 +2645,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessages((current) =>
       current.map((message) => (message.id === updated.id && message.conversationId === updated.conversationId ? reconcileReactions(message, updated) : message)),
     );
+    setInbox((current) => {
+      if (!current || current.ownerId !== userId) return current;
+      let changed = false;
+      const items = current.items.map((item) => {
+        if (item.id !== updated.conversationId || item.latestMessage?.id !== updated.id) return item;
+        changed = true;
+        return { ...item, latestMessage: updated };
+      });
+      return changed ? { ...current, items } : current;
+    });
   };
 
   const jumpToOriginal = async (messageId: string) => {

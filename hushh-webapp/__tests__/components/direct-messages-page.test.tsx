@@ -3674,4 +3674,60 @@ describe("DirectMessagesPage", () => {
     expect(document.activeElement).toBe(searchInput);
   });
 
+  it("syncs a stale sidebar preview and timestamp with newer loaded thread history and latest-message edits", async () => {
+    const stalePreview = {
+      ...visibleMessage,
+      id: "msg-older",
+      content: "Stale inbox preview",
+      createdAt: "2026-10-06T09:00:00Z",
+    };
+    const newerInThread = {
+      ...visibleMessage,
+      id: "msg-newer",
+      senderIsViewer: true,
+      content: "Fresh thread message",
+      createdAt: "2026-10-06T10:30:00Z",
+    };
+    mocks.listConversations.mockResolvedValue({
+      items: [{
+        ...mocks.conversation,
+        latestMessage: stalePreview,
+        lastMessageAt: stalePreview.createdAt,
+      }],
+      unreadCount: 0,
+      nextCursor: null,
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: {
+        ...mocks.conversation,
+        latestMessage: newerInThread,
+        lastMessageAt: newerInThread.createdAt,
+      },
+      items: [stalePreview, newerInThread],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+
+    renderConnectionThread();
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    expect(await within(list).findByText("You: Fresh thread message")).toBeVisible();
+    expect(within(list).queryByText("Stale inbox preview")).toBeNull();
+    expect(list.querySelector('time[datetime="2026-10-06T10:30:00Z"]')).not.toBeNull();
+
+    // Editing the latest message updates the sidebar preview immediately.
+    mocks.editMessage.mockResolvedValueOnce({
+      ...newerInThread,
+      content: "Fresh edited preview",
+      editedAt: "2026-10-06T10:31:00Z",
+    });
+    const optionsButtons = screen.getAllByRole("button", { name: "Message options" });
+    fireEvent.keyDown(optionsButtons.at(-1)!, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const editBox = await screen.findByRole("textbox", { name: "Edit message" });
+    fireEvent.change(editBox, { target: { value: "Fresh edited preview" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    expect(await within(list).findByText("You: Fresh edited preview")).toBeVisible();
+  });
+
 });
