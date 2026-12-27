@@ -131,13 +131,13 @@ on:
         default: "all"
         type: string
       traffic_posture:
-        description: "Traffic target: live (100% public traffic) or stage_dark (0% public traffic tagged stage, cold sandbox pool)"
+        description: "Traffic target: stage_dark (0% public traffic tagged stage, cold sandbox pool) or live (100% public traffic)"
         required: true
-        default: "live"
+        default: "stage_dark"
         type: choice
         options:
-          - live
           - stage_dark
+          - live
       promote_dark_train:
         description: "Request 100% live promotion only after separate dark-stage hold clearance"
         required: true
@@ -166,7 +166,7 @@ env:
   # This explicitly authorized production lane requires immutable status proof.
   HUSSH_PRODUCTION_MAINTENANCE_EVIDENCE_REPAIR: "true"
   PHONE_DEPLOY_PHASE: ${{ inputs.phone_phase || 'standard' }}
-  TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'live' }}
+  TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'stage_dark' }}
   GCP_PROJECT_ID: hushh-pda
   GCP_REGION: us-central1
   BACKEND_SERVICE: consent-protocol
@@ -242,7 +242,7 @@ jobs:
           INPUT_PHONE_SCHEMA_ORIGIN_RUN_ID: ${{ inputs.phone_schema_origin_run_id }}
           INPUT_PHONE_SCHEMA_ORIGIN_ATTEMPT: ${{ inputs.phone_schema_origin_attempt }}
           INPUT_NEARBY_CHECK_IN_COHORT: ${{ inputs.nearby_check_in_cohort }}
-          INPUT_TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'live' }}
+          INPUT_TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'stage_dark' }}
           INPUT_PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
         run: python3 scripts/ci/verify-current-production.py validate-dispatch
 
@@ -631,7 +631,7 @@ jobs:
           git checkout --detach "${{ github.event.inputs.sha }}"
           cp "${RUNNER_TEMP}/release-tools/backend.cloudbuild.yaml" \
             deploy/backend.cloudbuild.yaml
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             cp "${RUNNER_TEMP}/release-tools/frontend.cloudbuild.yaml" \
               deploy/frontend.cloudbuild.yaml
           fi
@@ -1583,7 +1583,7 @@ jobs:
             --json-output /tmp/prod-backend-image.json)"
           # Retained and UAT images may predate the serving gate. Check the exact
           # executable child before changing shared infrastructure or deploying it.
-          if [[ "${TRAFFIC_POSTURE:-live}" == live && "${PHONE_DEPLOY_PHASE:-standard}" == standard ]]; then
+          if [[ "${TRAFFIC_POSTURE:-stage_dark}" == live && "${PHONE_DEPLOY_PHASE:-standard}" == standard ]]; then
             docker buildx imagetools inspect "$image_reference" --format '{{json .Image}}' |
               python3 -c 'import json,sys
           labels = json.load(sys.stdin)["config"]["Labels"]
@@ -2120,8 +2120,12 @@ jobs:
           TARGET_SHA: ${{ github.event.inputs.sha }}
         run: |
           set -euo pipefail
-          if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$PROMOTE_DARK_TRAIN" != "true" ] && [ -f deploy/production-dark-stage-hold.json ]; then
-            if python3 -c "import json,sys; from pathlib import Path; sys.exit(0 if json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is True else 1)"; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ]; then
+            if [ ! -f deploy/production-dark-stage-hold.json ]; then
+              echo "Missing deploy/production-dark-stage-hold.json; refusing live sandbox cluster promotion." >&2
+              exit 1
+            fi
+            if [ "$PROMOTE_DARK_TRAIN" != "true" ] && python3 -c "import json,sys; from pathlib import Path; sys.exit(0 if json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is True else 1)"; then
               echo "Active dark-stage hold with promote_dark_train=false; preserving dark-staged Production Confidential Sandbox cluster and Edge Gateway."
               exit 0
             fi
@@ -2139,7 +2143,7 @@ jobs:
             --project="${{ env.GCP_PROJECT_ID }}" \
             --config=deploy/pod-image.cloudbuild.yaml \
             "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" \
               HUSSH_SANDBOX_WARM_REPLICAS=0 SANDBOX_HUB_TAG=stage \
               DARK_EDGE_TAG="${{ steps.sandbox-baseline.outputs.tag }}" \
@@ -2233,7 +2237,7 @@ jobs:
           if grep -q '^  _PUPPY_ONE_ENABLED:' deploy/backend.cloudbuild.yaml; then
             BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS},_PUPPY_ONE_ENABLED=${PUPPY_ONE_ENABLED:-0}"
           fi
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             BACKEND_SUBSTITUTIONS+=",_DARK_EDGE_ROUTE=${{ steps.sandbox-baseline.outputs.tag }}:${{ steps.sandbox-baseline.outputs.public }}"
           fi
           # Same sizing as UAT: two gunicorn workers plus the E5 query leaf
@@ -2583,7 +2587,7 @@ jobs:
         run: |
           set -euo pipefail
           SUBSTITUTIONS="_FRONTEND_SERVICE=${{ env.FRONTEND_SERVICE }},_REGION=${{ env.GCP_REGION }},_CLOUD_RUN_NO_TRAFFIC=true,_CLOUD_RUN_MEMORY=1Gi,_CLOUD_RUN_CONCURRENCY=25,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=20,_CLOUD_RUN_TIMEOUT_SECONDS=300,_DEPLOY_SOURCE=deploy-production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             SUBSTITUTIONS+=",_TRAFFIC_POSTURE=stage_dark"
           fi
           if [ -z "${FRONTEND_BUILD_SUBSTITUTIONS}" ]; then
@@ -2884,10 +2888,14 @@ jobs:
         if: env.PHONE_DEPLOY_PHASE != 'cold' && (steps.verify-parity.outcome == 'success' && (steps.scope.outputs.deploy_backend != 'true' || (steps.phone-rollback-qualified.outcome == 'success' && steps.verify-connected-systems.outcome == 'success')) && (env.TRAFFIC_POSTURE == 'stage_dark' || steps.scope.outputs.deploy_backend != 'true' || steps.drive-mode.outputs.active != 'true' || steps.deploy-drive-worker.outcome == 'success')) && (inputs.restoration_validation_run != '' || steps.dispatch-authority.outputs.mode == 'manual-emergency' || steps.main-source-recheck.outcome == 'success')
         continue-on-error: true
         shell: bash
+        env:
+          PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          DISPATCH_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          RESTORATION_VALIDATION_RUN: ${{ inputs.restoration_validation_run }}
         run: |
           set -euo pipefail
           # Only governed retention can prove that an idle revision is not a rollback.
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ]; then
               python3 scripts/deploy/dark_sandbox_route.py \
                 --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
@@ -2907,6 +2915,10 @@ jobs:
               bash scripts/ci/cloudrun-http-health.sh "https://stage.one.hussh.ai" "/" 3 30 5 200
             fi
             exit 0
+          fi
+          if [ "${PROMOTE_DARK_TRAIN:-false}" != "true" ] && [ "${DISPATCH_MODE:-}" != "manual-emergency" ] && [ -z "${RESTORATION_VALIDATION_RUN:-}" ]; then
+            echo "Refusing live production traffic promotion without promote_dark_train=true on a non-emergency deploy." >&2
+            exit 1
           fi
           if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ]; then
             gcloud run services update-traffic "${{ env.BACKEND_SERVICE }}" \
@@ -2991,7 +3003,7 @@ jobs:
           # 200<->503) can never reach a stable streak, so this fails and the
           # rollback step below reverts traffic to the predeploy revision.
           target_backend_url="${{ steps.backend-url.outputs.url }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             target_backend_url="https://stage.api.hussh.ai"
           fi
           bash scripts/ci/cloudrun-http-health.sh \
@@ -3005,7 +3017,7 @@ jobs:
         run: |
           set -euo pipefail
           target_frontend_url="${{ steps.frontend-url.outputs.url }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             target_frontend_url="https://stage.one.hussh.ai"
           fi
           bash scripts/ci/cloudrun-http-health.sh \
@@ -3027,7 +3039,7 @@ jobs:
           # skew and must roll the selected release back instead of stranding users
           # behind the fail-closed reconnect screen.
           target_session_origin="${{ env.CONSENT_API_PUBLIC_ORIGIN }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             target_session_origin="https://stage.api.hussh.ai"
           fi
           bash scripts/ci/cloudrun-http-health.sh \
@@ -3116,7 +3128,7 @@ jobs:
           if [ "$DEPLOY_BACKEND" = "true" ] && [ "$CONNECTED_SYSTEMS_OUTCOME" != "success" ]; then
             connected_systems_failed=true
           fi
-          if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$DEPLOY_BACKEND" = "true" ] && [ "$PARITY_OUTCOME" = "success" ] \
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$DEPLOY_BACKEND" = "true" ] && [ "$PARITY_OUTCOME" = "success" ] \
              && [ "$CONNECTED_SYSTEMS_OUTCOME" = "success" ] && [ "$PROMOTE_OUTCOME" = "success" ]; then
             if [ "$DRIVE_ENABLED" = "true" ] && [ "$DRIVE_WORKER_OUTCOME" != "success" ]; then
               drive_worker_failed=true
@@ -3140,17 +3152,17 @@ jobs:
             fi
           fi
           if [ "$DEPLOY_BACKEND" = "true" ] && [ "$PROMOTE_OUTCOME" = "success" ] \
-             && [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$BACKEND_PROVENANCE_OUTCOME" != "success" ]; then
+             && [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$BACKEND_PROVENANCE_OUTCOME" != "success" ]; then
             backend_provenance_failed=true
             backend_failure=true
           fi
           if [ "$DEPLOY_FRONTEND" = "true" ] && [ "$PROMOTE_OUTCOME" = "success" ] \
-             && [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$FRONTEND_PROVENANCE_OUTCOME" != "success" ]; then
+             && [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$FRONTEND_PROVENANCE_OUTCOME" != "success" ]; then
             frontend_provenance_failed=true
             frontend_failure=true
           fi
           if [ "$DEPLOY_FRONTEND" = "true" ] && [ "$PROMOTE_OUTCOME" = "success" ] \
-             && [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$PASSKEY_ASSOCIATIONS_OUTCOME" != "success" ]; then
+             && [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$PASSKEY_ASSOCIATIONS_OUTCOME" != "success" ]; then
             passkey_associations_failed=true
             frontend_failure=true
           fi
@@ -3496,24 +3508,24 @@ jobs:
           STATUS="blocked"
           if [ "${{ steps.classify.outputs.release_failed }}" = "false" ]; then
             STATUS="healthy"
-            if [[ "${TRAFFIC_POSTURE:-live}" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
+            if [[ "${TRAFFIC_POSTURE:-stage_dark}" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
               STATUS="blocked"
             fi
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
                && [ "${{ steps.final-state.outputs.backend_serving }}" != "${{ steps.candidate-state.outputs.backend_revision }}" ]; then
               STATUS="blocked"
             fi
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ] \
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ] \
                && [ "${{ steps.final-state.outputs.frontend_serving }}" != "${{ steps.candidate-state.outputs.frontend_revision }}" ]; then
               STATUS="blocked"
             fi
             # A backend release is healthy only once tombstone-aware deletion is
             # activated; until then the fence keeps account deletion fail-closed.
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
                && [ "${{ steps.activate-account-deletion.outcome }}" != "success" ]; then
               STATUS="blocked"
             fi
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$STATUS" = healthy ] && [ "${{ steps.scope.outputs.deploy_backend }}" = true ]; then
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$STATUS" = healthy ] && [ "${{ steps.scope.outputs.deploy_backend }}" = true ]; then
               if [ "${{ steps.activate-account-deletion.outputs.activated }}" = true ]; then
                 :
               elif [ "${{ steps.activate-account-deletion.outputs.pending }}" = true ]; then
@@ -3850,7 +3862,7 @@ jobs:
           SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             if [[ "${{ steps.promote-traffic.outcome }}" != success || "${{ steps.classify.outputs.release_failed }}" != false ||
                   "${{ steps.dark-proof.outcome }}" != success || "${{ steps.release-status.outputs.status }}" != healthy ]]; then
               echo "Zero-traffic dark staging deploy did not pass stage tag promotion and health verification." >&2
