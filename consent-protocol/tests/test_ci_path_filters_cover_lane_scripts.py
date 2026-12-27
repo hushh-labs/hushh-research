@@ -536,11 +536,21 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
         dispatch[lane] == "true" for lane in ("frontend", "backend", "ios", "android", "editor")
     )
     jobs = _workflow()["jobs"]
+    pr_base = jobs["pr-base-policy"]
+    protected_step = next(
+        step for step in pr_base["steps"] if step.get("name") == "Verify protected pipeline edits"
+    )
+    assert protected_step["if"] == "github.event_name == 'pull_request'"
+    assert protected_step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "python3 scripts/ci/verify-protected-pipeline-edits.py" in protected_step["run"]
     governance = jobs["repo-governance"]
-    assert governance["needs"] == ["paths"]
-    # Run despite an independent path failure, but stop superseded work.
-    # The final required gate separately remains always-running/fail-closed.
-    assert governance["if"] == "${{ !cancelled() }}"
+    assert governance["needs"] == ["preflight-gate"]
+    # Run after preflight passes and allow self-bootstrapping Cloud Build offload without secrets.
+    assert " ".join(str(governance["if"]).split()) == (
+        "!cancelled() && needs['preflight-gate'].result == 'success' && "
+        "!(needs['preflight-gate'].outputs.compute == 'cloudbuild' && "
+        "contains(needs['preflight-gate'].outputs.mirrored_lanes, ',repo-governance,'))"
+    )
     steps = governance["steps"]
     setup = next(
         i
@@ -549,11 +559,14 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
     )
     focused = next(step for step in steps if step.get("name") == "Run exact auth-health contracts")
     assert setup < steps.index(focused)
-    assert focused["if"] == "needs.paths.outputs.auth_health == 'true'"
+    assert focused["if"] == "needs['preflight-gate'].outputs.auth_health == 'true'"
     assert set(focused["run"].split()[4:]) == {
         path.removeprefix("consent-protocol/") for path in AUTH_HEALTH_TESTS
     }
     assert jobs["paths"]["outputs"]["auth_health"] == "${{ steps.filter.outputs.auth_health }}"
+    assert (
+        jobs["preflight-gate"]["outputs"]["auth_health"] == "${{ needs.paths.outputs.auth_health }}"
+    )
 
     # A CI edit must not hide the observer owner or select unrelated DB suites.
     mixed_outputs, mixed = _auth_health_decision(
@@ -593,8 +606,10 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
     )
     assert (
         governance_step["env"]["CI_PROTOCOL_CONTROLLER_OWNER"]
-        == "${{ inputs.production_recovery_sha == '' && needs.paths.outputs.backend_required || 'false' }}"
+        == "${{ inputs.production_recovery_sha == '' && needs['preflight-gate'].outputs.backend || 'false' }}"
     )
+    assert governance_step["env"]["CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT"] == "1"
+    assert "GH_TOKEN" not in governance_step["env"]
     assert jobs["preflight-gate"]["needs"] == [
         "ui-contracts",
         "secret-scan",

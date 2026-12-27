@@ -977,7 +977,12 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
 # it consumes as an artifact are never Cloud Build lanes.
 GITHUB_ONLY_LANES = frozenset({"ios-native-check", "ios-web-export"})
 CLOUD_BUILD_LANES = tuple(
-    lane for lanes in LANES.values() for lane in lanes if lane not in GITHUB_ONLY_LANES
+    dict.fromkeys(
+        (
+            "repo-governance",
+            *(lane for lanes in LANES.values() for lane in lanes if lane not in GITHUB_ONLY_LANES),
+        )
+    )
 )
 
 
@@ -999,6 +1004,7 @@ def _on_cloud_build(run: Run, verdict: str = "success", lanes_job: str = "succes
 def test_cloud_build_verdicts_stand_in_for_skipped_github_lanes(tmp_path):
     passed, output = _verdict(_on_cloud_build(EVERYTHING), tmp_path)
     assert passed, output
+    assert "repo-governance=success" in output
     assert "web-core-check=success" in output
 
 
@@ -1009,12 +1015,15 @@ def test_cloud_build_mode_fails_closed_when_cloud_build_lanes_did_not_succeed(tm
     assert f"Cloud Build Lanes reported {lanes_job}" in output
 
 
-def test_a_failed_cloud_build_lane_fails_the_gate_although_its_github_job_skipped(tmp_path):
+@pytest.mark.parametrize("failed_lane", ["repo-governance", "protocol-check"])
+def test_a_failed_cloud_build_lane_fails_the_gate_although_its_github_job_skipped(
+    tmp_path, failed_lane
+):
     run = _on_cloud_build(EVERYTHING)
-    run = replace(run, cloudbuild_outputs={**run.cloudbuild_outputs, "protocol-check": "failure"})
+    run = replace(run, cloudbuild_outputs={**run.cloudbuild_outputs, failed_lane: "failure"})
     passed, output = _verdict(run, tmp_path)
     assert not passed, output
-    assert "protocol-check=failure" in output
+    assert f"{failed_lane}=failure" in output
 
 
 def test_github_mode_ignores_cloud_build_outputs(tmp_path):

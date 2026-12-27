@@ -1269,7 +1269,7 @@ def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails
                 read_artifact=fake_artifact(valid_payload),
             )
 
-    # Negative control 5: auth-health path impact still requires Governance auth-health step.
+    # Negative control 5: auth-health path impact fails closed without verified auth_health proof.
     with_auth_health = large_paths + ["deploy/observability/auth_health_job.py"]
     with patch.object(queue, "git", return_value="\0".join(with_auth_health)):
         assert not queue._api_truncated_full_matrix_reusable(
@@ -1279,18 +1279,19 @@ def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails
             read=fake_read(cb_jobs_inventory),
             read_artifact=fake_artifact(valid_payload),
         )
-        cb_with_auth_step = [
-            {**job, "steps": [{"name": "Run exact auth-health contracts", "conclusion": "success"}]}
-            if job["name"] == "Governance"
-            else job
-            for job in cb_jobs_inventory
-        ]
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact({**valid_payload, "auth_health": False}),
+        )
         assert queue._api_truncated_full_matrix_reusable(
             truncated,
             state,
             validation,
-            read=fake_read(cb_with_auth_step),
-            read_artifact=fake_artifact(valid_payload),
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact({**valid_payload, "auth_health": True}),
         )
 
     # Negative control 6: ordinary (<3,000-file) PRs never bypass exact selection even with Cloud Build.

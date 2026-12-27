@@ -396,12 +396,40 @@ jobs:
             --head-sha "$PR_HEAD_SHA" \
             --actor "$PR_AUTHOR"
 
+      - name: Verify protected pipeline edits
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Restore the tested PR merge checkout if UAT base policy detached HEAD.
+          git switch --detach "$GITHUB_SHA" 2>/dev/null || true
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            REFSPECS=("+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}")
+            if [ -n "$PR_NUMBER" ]; then
+              REFSPECS+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pull/${PR_NUMBER}/head")
+            fi
+            git -c protocol.version=2 fetch --no-tags --filter=blob:none --unshallow origin "${REFSPECS[@]}"
+          fi
+          for required_sha in "$PR_BASE_SHA" "$PR_HEAD_SHA"; do
+            if [ -n "$required_sha" ] && ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
+              git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$required_sha"
+            fi
+          done
+          python3 scripts/ci/verify-protected-pipeline-edits.py
+
   repo-governance:
     name: "Governance"
-    needs: [paths]
-    # Keep independent failure collection, but release superseded/cancelled work.
-    # The final required status gate still runs always and refuses cancellation.
-    if: ${{ !cancelled() }}
+    needs: [preflight-gate]
+    # Keep independent failure collection, but release superseded/cancelled work
+    # and allow Linux compute offload to Cloud Build when selected.
+    if: >-
+      !cancelled() && needs['preflight-gate'].result == 'success' &&
+      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',repo-governance,'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -459,6 +487,36 @@ jobs:
           UNSHALLOW_FLAG=()
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
             UNSHALLOW_FLAG=(--unshallow)
+          else
+            all_present=true
+            for ref in refs/remotes/origin/main refs/remotes/origin/dev refs/remotes/origin/uat; do
+              if ! git rev-parse --verify --quiet "$ref" >/dev/null; then
+                all_present=false
+                break
+              fi
+            done
+            if [ "$all_present" = true ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_REF" ]; then
+              if ! git rev-parse --verify --quiet "refs/remotes/origin/${PR_BASE_REF}" >/dev/null; then
+                all_present=false
+              fi
+            fi
+            if [ "$all_present" = true ] && [ "$EVENT_NAME" = "merge_group" ] && [ -n "${mg_branch:-}" ]; then
+              if ! git rev-parse --verify --quiet "refs/remotes/origin/${mg_branch}" >/dev/null; then
+                all_present=false
+              fi
+            fi
+            if [ "$all_present" = true ]; then
+              for required_sha in "${REQUIRED_SHAS[@]}"; do
+                if ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
+                  all_present=false
+                  break
+                fi
+              done
+            fi
+            if [ "$all_present" = true ]; then
+              echo "Governance history refs and required commits already present; skipping redundant fetch."
+              exit 0
+            fi
           fi
           git -c protocol.version=2 fetch --no-tags --filter=blob:none "${UNSHALLOW_FLAG[@]}" origin "${REFSPECS[@]}"
           for required_sha in "${REQUIRED_SHAS[@]}"; do
@@ -503,16 +561,15 @@ jobs:
         run: bash scripts/ci/orchestrate.sh governance
         env:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
-          CI_PROTOCOL_CONTROLLER_OWNER: ${{ inputs.production_recovery_sha == '' && needs.paths.outputs.backend_required || 'false' }}
+          CI_PROTOCOL_CONTROLLER_OWNER: ${{ inputs.production_recovery_sha == '' && needs['preflight-gate'].outputs.backend || 'false' }}
           CAPABILITY_GRAPH_BASE_REF: ${{ inputs.uat_candidate_sha && inputs.uat_base_sha || github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
-          # Required so verify-protected-pipeline-edits.py can resolve the PR's
-          # changed-file list from the GitHub API. Without a token the guard
-          # silently resolves zero files and passes (fails open). The job
-          # already declares `pull-requests: read`, which is sufficient.
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Protected pipeline edit classification already ran in the GitHub
+          # PR Base Policy preflight job with pull-requests: read, keeping
+          # Governance secret-free so it can mirror cleanly onto Cloud Build.
+          CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT: "1"
 
       - name: Run exact auth-health contracts
-        if: needs.paths.outputs.auth_health == 'true'
+        if: needs['preflight-gate'].outputs.auth_health == 'true'
         working-directory: consent-protocol
         run: >-
           .venv/bin/python -m pytest -q
@@ -1263,6 +1320,7 @@ jobs:
       mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
       owner_route: ${{ needs.paths.outputs.owner_route }}
       unit_selection: ${{ needs.paths.outputs.unit_selection }}
+      auth_health: ${{ needs.paths.outputs.auth_health }}
       # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
       compute: ${{ steps.compute-plan.outputs.compute }}
       mirrored_lanes: ${{ steps.compute-plan.outputs.mirrored_lanes }}
@@ -2692,6 +2750,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      repo-governance: ${{ steps.lanes.outputs['repo-governance'] }}
       web-core-check: ${{ steps.lanes.outputs['web-core-check'] }}
       web-targeted-check: ${{ steps.lanes.outputs['web-targeted-check'] }}
       web-full-suite-check: ${{ steps.lanes.outputs['web-full-suite-check'] }}
@@ -2835,6 +2894,7 @@ jobs:
           CLOUDBUILD_LANES="${{ needs['cloudbuild-lanes'].result }}"
           if [ "$COMPUTE" = cloudbuild ]; then
             # Same lane names and rules; results come from the Cloud Build builds.
+            REPO_GOVERNANCE="${{ needs['cloudbuild-lanes'].outputs['repo-governance'] || needs['repo-governance'].result }}"
             WEB_CORE="${{ needs['cloudbuild-lanes'].outputs['web-core-check'] || needs['web-core-check'].result }}"
             WEB_TARGETED="${{ needs['cloudbuild-lanes'].outputs['web-targeted-check'] || needs['web-targeted-check'].result }}"
             WEB_FULL_SUITE="${{ needs['cloudbuild-lanes'].outputs['web-full-suite-check'] || needs['web-full-suite-check'].result }}"

@@ -1308,6 +1308,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "event": facts.event,
             "sha": facts.sha,
             "base_sha": facts.base_sha,
+            "auth_health": facts.needs.get("preflight-gate", {}).get("auth_health") == "true",
             "jobs": jobs,
             "lanes": results,
             "telemetry": data,

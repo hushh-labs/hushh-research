@@ -205,16 +205,16 @@ class LaneSelectionParity(unittest.TestCase):
             "integration-check",
         ]
         table = [
-            (preflight(frontend="true"), frontend),
-            (preflight(backend="true"), backend),
+            (preflight(frontend="true"), ["repo-governance", *frontend]),
+            (preflight(backend="true"), ["repo-governance", *backend]),
             (
                 preflight(backend="true", database="false"),
-                [lane for lane in backend if "database" not in lane],
+                ["repo-governance", *(lane for lane in backend if "database" not in lane)],
             ),
-            (preflight(document="true"), ["integration-check"]),
-            (preflight(android="true"), ["android-native-check"]),
-            (preflight(ios="true"), []),
-            (preflight(), []),
+            (preflight(document="true"), ["repo-governance", "integration-check"]),
+            (preflight(android="true"), ["repo-governance", "android-native-check"]),
+            (preflight(ios="true"), ["repo-governance"]),
+            (preflight(), ["repo-governance"]),
         ]
         for outputs, expected in table:
             lanes = [
@@ -258,17 +258,23 @@ class DefaultGraphUnchanged(unittest.TestCase):
 
     def test_new_mirrored_lanes_bootstrap_on_github_when_base_lacks_them(self):
         outputs = preflight(backend="true")
-        new_shards = (
+        new_lanes = (
+            "repo-governance",
             "protocol-database-check-five",
             "protocol-database-check-six",
             "protocol-database-check-seven",
             "protocol-database-check-eight",
         )
-        # Older base branch (empty mirrored_lanes): newly added shards stay on GitHub
-        # while existing mirrored shards offload to Cloud Build.
-        for job in new_shards:
+        # Older base branch (empty or pre-Pack-2A mirrored_lanes): newly added lanes stay
+        # on GitHub while existing mirrored lanes offload to Cloud Build.
+        pre_pack2a = "," + ",".join(j for j in POLICY.lanes if j != "repo-governance") + ","
+        for job in new_lanes:
             self.assertTrue(job_runs(job, outputs, "cloudbuild", mirrored_lanes=""), job)
             self.assertFalse(job_runs(job, outputs, "cloudbuild"), job)
+        self.assertTrue(job_runs("repo-governance", outputs, "cloudbuild", mirrored_lanes=pre_pack2a))
+        self.assertFalse(
+            job_runs("protocol-database-check-five", outputs, "cloudbuild", mirrored_lanes=pre_pack2a)
+        )
         self.assertFalse(
             job_runs("protocol-database-check", outputs, "cloudbuild", mirrored_lanes="")
         )
@@ -629,8 +635,8 @@ class BackendDecision(unittest.TestCase):
                     self.subTest(cap=cap, extra=extra),
                     patch.object(cb, "load_policy", return_value=policy),
                 ):
-                    # The fixture selects 11 lanes after expanding shards.
-                    builds = [{"status": "WORKING"}] * (cap - 11)
+                    # The fixture selects 12 lanes after expanding shards (including repo-governance).
+                    builds = [{"status": "WORKING"}] * (cap - 12)
                     if extra:
                         builds.append({"status": "PENDING"})
                     output, _ = self.plan(
@@ -661,7 +667,7 @@ class BackendDecision(unittest.TestCase):
 
         output, log = self.plan(get)
         self.assertEqual(output, "compute=github")
-        self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=github")
+        self.assertEqual(log, "in_progress=14 queued=0 planned=12 oldest=0s -> compute=github")
 
     def test_preflight_xcode_and_cost_controls(self):
         self.assertEqual(POLICY.daily_spend_cap_usd, 200.0)
