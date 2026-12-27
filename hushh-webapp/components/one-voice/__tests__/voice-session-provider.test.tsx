@@ -1718,7 +1718,35 @@ describe("VoiceSessionProvider typed name edit", () => {
     expect(FakeClient.instances[3]!.options.auth()?.locationChatReview).toBeUndefined();
   });
 
-  it("maps genuine microphone 401 unauthorized errors to auth and never shows a voice error on typed fallback", async () => {
+  it.each([
+    [1008, "provider_unavailable", "voice_unavailable"],
+    [1008, "pod_admission_failed", "pod_admission_failed"],
+    [4003, "pod_admission_failed", "pod_admission_failed"],
+    [4004, "ticket", "voice_session_auth_failed"],
+  ] as const)("keeps an unlocked session honest on close %i (%s)", async (code, reason, expected) => {
+    mount();
+    await act(async () => { await controller!.start(); });
+    await act(async () => FakeClient.instances[0]!.options.onClose({
+      code, reason, clean: false, resumable: false,
+    }));
+    const error = useVoiceSessionStore.getState().state.error;
+    expect(error?.code).toBe(expected);
+    expect(error?.message).not.toMatch(/unlock|sign in|expired/i);
+  });
+
+  it("does not echo a stale unlock prompt from a relay to an unlocked user", async () => {
+    mount();
+    await act(async () => { await controller!.start(); });
+    act(() => FakeClient.instances[0]!.options.onFrame({
+      type: "error", code: "auth", message: "Unlock again to talk to One.",
+    }));
+    expect(useVoiceSessionStore.getState().state.error).toMatchObject({
+      code: "voice_session_auth_failed",
+      message: "Voice couldn't verify access. Try again.",
+    });
+  });
+
+  it("keeps an unlocked microphone 401 retryable and never shows a voice error on typed fallback", async () => {
     const view = mount();
     const unauthorized = new VoiceUnavailableError("unauthorized", {
       status: 401,
@@ -1740,15 +1768,15 @@ describe("VoiceSessionProvider typed name edit", () => {
       </VoiceSessionProvider>,
     );
 
-    // Microphone voice 401 maps to `auth` with clear session-expired copy.
+    // The local vault is still unlocked.
     await act(async () => {
       await controller!.start({ source: "agent_bar" });
     });
     expect(useVoiceSessionStore.getState().state.error).toMatchObject({
-      code: "auth",
+      code: "voice_session_auth_failed",
       recoverable: true,
+      message: "Voice couldn't verify access. Try again.",
     });
-    expect(useVoiceSessionStore.getState().state.error?.message).toMatch(/session expired/i);
 
     // Reset, then typed Ask One 401 rejects cleanly without leaving a voice error card.
     act(() => {
