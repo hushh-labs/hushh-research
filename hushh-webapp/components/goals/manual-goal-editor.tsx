@@ -31,14 +31,28 @@ export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
   return <form noValidate onSubmit={submit} className="space-y-5" aria-label={initial.title ? "Edit goal" : "New goal"}>
     <fieldset disabled={saving} className="space-y-4">
       <div className="space-y-2">
-        <Label htmlFor={`${id}-name`}>Goal name <span aria-hidden="true">*</span></Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={`${id}-name`}>Goal name <span aria-hidden="true">*</span></Label>
+          {title.length >= 180 ? (
+            <span data-one-type-role="caption" className="text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
+              {title.length} / 240
+            </span>
+          ) : null}
+        </div>
         <Input className="h-11" id={`${id}-name`} aria-label="Goal name" autoFocus required maxLength={240} value={title}
           aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
           onChange={event => { setTitle(event.target.value); setInvalid(false); }} />
         {invalid ? <HelperText id={`${id}-error`} role="alert">Write a goal name to save.</HelperText> : null}
       </div>
       <div className="space-y-2">
-        <Label htmlFor={`${id}-outcome`}>Why / outcome (optional)</Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={`${id}-outcome`}>Why / outcome (optional)</Label>
+          {outcome.length >= 180 ? (
+            <span data-one-type-role="caption" className="text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
+              {outcome.length} / 240
+            </span>
+          ) : null}
+        </div>
         <Input className="h-11" id={`${id}-outcome`} aria-label="Why / outcome (optional)" maxLength={240} value={outcome}
           placeholder="What does success look like?"
           onChange={event => setOutcome(event.target.value)} />
