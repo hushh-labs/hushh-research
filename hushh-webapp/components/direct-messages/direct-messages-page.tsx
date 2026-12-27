@@ -2896,7 +2896,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       type="button"
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      title={`Theme: ${normalizedThemeMode} (switch to ${nextThemeMode})`}
+      title={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
       onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
     >
       {normalizedThemeMode === "light" ? (
