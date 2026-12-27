@@ -1,18 +1,22 @@
 "use client";
 
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
 } from "@hushh/morphy/ui/searchable-combobox";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
-import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
+import type { MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { compactRange, dayLabel, intervalOf, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
+import { seriesSummary } from "@/lib/calendar/invitation-series";
+import type { Scope } from "@/lib/calendar/invitation-review";
+import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
+import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 
@@ -58,31 +62,26 @@ export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose
   </Sheet>;
 }
 
-function Notice({ text }: { text: string | null }) {
-  return text ? <p role="alert" className={styles.notice}>{text}</p> : null;
+/** The owner's answer to a repeating invitation: every date, or only the next one. Only a tap here sends it. */
+export function SeriesReplySheet({ event, response, incomplete, started, busy, onConfirm, onClose }: {
+  event: CalendarInvitation; response: "accepted" | "tentative";
+  /** Some calendars could not be read, so accepting every date at once would be a guess. */
+  incomplete: boolean; started: boolean; busy: boolean; onConfirm: (scope: Scope) => void; onClose: () => void;
+}) {
+  const accepting = response === "accepted", blocked = accepting && incomplete;
+  const [scope, setScope] = useState<Scope>(blocked && !started ? "instance" : "series");
+  const verb = accepting ? "Accept" : "Maybe for";
+  return <Sheet title={accepting ? "Accept invitation" : "Reply Maybe"} onClose={onClose} busy={busy}
+    footer={<><button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending…" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button></>}>
+    <p className={styles.sheetCopy}><strong>{event.title}</strong><br />{seriesSummary(event)}</p>
+    <SeriesScope event={event} scope={scope} started={started} seriesDisabled={blocked} busy={busy} onScope={setScope} />
+    {accepting && event.conflicts.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
+    {blocked ? <p className={styles.sheetCopy}>Some calendars couldn’t be checked, so the whole series can’t be accepted right now.</p> : null}
+  </Sheet>;
 }
 
-export function DeclineReasonSheet({ title, organizer, initial, busy, notice, onDraft, onDeclineOnly, onClose }: {
-  title: string; organizer: string; initial: string; busy: boolean; notice: string | null;
-  onDraft: (reason: string) => void; onDeclineOnly: (reason: string) => void; onClose: () => void;
-}) {
-  const field = useId();
-  const [reason, setReason] = useState(initial);
-  const line = reason.trim();
-  const submit = (event: FormEvent) => { event.preventDefault(); if (line) onDraft(line); };
-  return <Sheet title={`Decline ${title}`} onClose={onClose} busy={busy}
-    footer={<>
-      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !line}>{busy ? "Drafting…" : "Draft reply"}</button>
-      <button type="button" className={styles.link} disabled={busy} onClick={() => onDeclineOnly(line)}>Decline without email</button>
-    </>}>
-    <div className={styles.paper}><Stamp text={`Reply to ${organizer}`} /></div>
-    <form id={`${field}-form`} className={styles.form} onSubmit={submit}>
-      <label htmlFor={field}>Reason (one line)</label>
-      <input id={field} name="reason" maxLength={Math.min(240, MAX_REASON)} required autoComplete="off" placeholder="I have another commitment." value={reason} onChange={event => setReason(event.target.value)} />
-      <p className={styles.hint}>Only the organizer gets your email.</p>
-    </form>
-    <Notice text={notice} />
-  </Sheet>;
+function Notice({ text }: { text: string | null }) {
+  return text ? <p role="alert" className={styles.notice}>{text}</p> : null;
 }
 
 /** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */

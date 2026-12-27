@@ -71,6 +71,7 @@ export const APPROVAL_POLICY: Readonly<Record<string, ApprovalPolicy>> = {
   "core_files.apply_edit": auto,
   "tasks.create": auto,
   "tasks.complete": auto,
+  "tasks.reschedule": auto,
   "tasks.remove": auto,
   "feed.dismiss_item": auto,
   "finance.review_portfolio_import": auto,

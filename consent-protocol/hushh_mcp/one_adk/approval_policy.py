@@ -32,6 +32,7 @@ AUTO_EXECUTE_ACTIONS: Final = frozenset(
         "core_files.apply_edit",
         "tasks.create",
         "tasks.complete",
+        "tasks.reschedule",
         "tasks.remove",
         "feed.dismiss_item",
         "finance.review_portfolio_import",

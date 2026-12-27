@@ -86,6 +86,15 @@ export function proposalProblem(proposal: Proposal | null, input: { now: number;
   return null;
 }
 
+/** Why a whole day cannot be proposed, in words for the owner, or null when it can. */
+export function wholeDayProblem(date: string, input: { today: string; requested?: string }): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "Choose a day.";
+  if (date === input.requested) return "That is the day they asked for. Choose another day.";
+  if (date <= input.today) return "Choose a day after today.";
+  if (date > shiftDate(input.today, PROPOSAL_HORIZON_DAYS)) return `Choose a day within ${PROPOSAL_HORIZON_DAYS} days.`;
+  return null;
+}
+
 export function overlaps(proposal: Proposal, busy: ScheduleInterval[]): boolean {
   return busy.some(block => proposal.start < block.end && proposal.end > block.start);
 }

@@ -824,25 +824,30 @@ describe("three-account Calendar board", () => {
     }));
   });
 
-  it("requires a reason and a second action before cancelling the bound meeting", async () => {
+  it.each([
+    ["the owner's own reason", "Project was postponed", "Project was postponed"],
+    ["no reason", "", "No reason given"],
+  ])("asks once for %s, then needs a second action before cancelling the bound meeting", async (_case, typed, sent) => {
     mocks.boardDay.mockImplementation(async ({ date, timeZone }) => ({ ...board, date, time_zone: timeZone, accounts: board.accounts.map(account =>
       account.account_id === "default" ? { ...account, events: [{ ...meetingA, can_manage: true }] } : account) }));
     mocks.executeProposal.mockResolvedValue({ action: "cancel", event: { id: meetingA.id } });
     render(page());
-    // The meeting is picked first; Cancel asks for the reason inline and cannot go further without it.
+    // The meeting is picked first; Cancel offers one optional reason inline.
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel Planning review" }));
     const form = screen.getByRole("form", { name: "Cancel meeting" });
-    expect(within(form).getByRole("button", { name: "Cancel meeting" })).toBeDisabled();
-    fireEvent.change(within(form).getByLabelText("Reason for cancelling"), { target: { value: "Project was postponed" } });
+    expect(form).toHaveTextContent("Google tells any guests it is cancelled. Your reason is not sent to them unless you email them.");
+    fireEvent.change(within(form).getByLabelText("Reason (optional)"), { target: { value: typed } });
     expect(within(form).getByRole("button", { name: "Cancel meeting" })).toBeEnabled();
     fireEvent.click(within(form).getByRole("button", { name: "Cancel meeting" }));
     // The reviewed step opens already answered; nothing is written until the owner confirms it.
     const dialog = await screen.findByRole("dialog", { name: "Cancel meeting" });
     const confirm = await within(dialog).findByRole("button", { name: "Confirm cancellation" });
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(dialog).toHaveTextContent(`Reason: ${sent}`);
     expect(mocks.executeProposal).not.toHaveBeenCalled();
     expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({
-      accountId: "default", cancelReason: "Project was postponed", change: expect.objectContaining({ kind: "cancel", id: meetingA.id }),
+      accountId: "default", cancelReason: sent, change: expect.objectContaining({ kind: "cancel", id: meetingA.id }),
     }));
     fireEvent.click(confirm);
     await waitFor(() => expect(mocks.executeProposal).toHaveBeenCalledOnce());

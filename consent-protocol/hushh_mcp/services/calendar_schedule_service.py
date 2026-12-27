@@ -123,14 +123,25 @@ def proposed_time_paragraph(
         datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(display_zone)
         for value in (start_at, end_at)
     )
-    until = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%a %d %b %Y, %H:%M}"
-    text = (
-        f"\n\nProposed time: {start:%a %d %b %Y, %H:%M} – {until} ({time_zone}), {minutes} minutes. "
-        "Please confirm and update your invitation."
-    )
+    whole_day = whole_local_day(start, end, time_zone)
+    if whole_day:
+        text = f"\n\nProposed time: {start:%a %d %b %Y}, all day ({time_zone}). "
+    else:
+        until = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%a %d %b %Y, %H:%M}"
+        text = f"\n\nProposed time: {start:%a %d %b %Y, %H:%M} – {until} ({time_zone}), {minutes} minutes. "
+    text += "Please confirm and update your invitation."
     if hold:
-        text += f"\nI am holding this time for {hold_hours()} hours."
+        text += f"\nI am holding this {'day' if whole_day else 'time'} for {hold_hours()} hours."
     return text
+
+
+def whole_local_day(start: datetime, end: datetime, time_zone: str) -> bool:
+    """Whether these instants are exactly one civil day in this zone, however many hours it has."""
+    try:
+        day = start.astimezone(ZoneInfo(time_zone)).date().isoformat()
+        return local_day_window(day, time_zone) == (start.astimezone(UTC), end.astimezone(UTC))
+    except (GoogleConnectionError, ValueError, KeyError):
+        return False
 
 
 def signed_message(body: str, signature: str) -> str:

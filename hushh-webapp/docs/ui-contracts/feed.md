@@ -407,7 +407,7 @@ consumed by Feed; unrelated response fields do not create extra Feed controls.
 | Rendered family / trigger | Read request | Response projection → UI |
 | --- | --- | --- |
 | History load/refresh/next page | GET `/api/one/feed?limit=20[&cursor=<decimal string>]`,F | `{items,next_cursor,unread_count}`; each `{id,source_domain,event_type,actor_label,metadata,read,created_at}`→event renderer, timestamp/emphasis/destination. IDs stay strings. All historical rows share this read, not one request per row. |
-| Shared unread dot | GET `/api/one/feed/unread-count`,F | `{unread_count}`; first history page can seed same badge cache, avoiding extra call. |
+| Shared unread count | GET `/api/one/feed/unread-count`,F | `{unread_count}`; first history page can seed same badge cache, avoiding extra call. |
 | Pending discovery | GET `/api/consent/center/summary?mode=consents`,F | `{user_id,actor,mode,counts:{pending,active,previous}}`; pending count enables slice/overflow. |
 | Needs you consent | GET `/api/consent/center/list?mode=consents&surface=pending&page=1&limit=20`,F | `{user_id,actor,mode,surface,query,page,limit,total,has_more,items}`→pending rows. |
 | Received documents | Same list pending default received,limit100 | Setup discovery and passive progress independent of ordinary pending count; ordinary incoming decisions are built from the limit20 consent slice. |

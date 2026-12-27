@@ -419,15 +419,6 @@
 .card .outcome[data-response="accepted"] .replyState { color: #08734d; }
 :global(.dark) .card .outcome[data-response="accepted"] .replyState { color: #75e1b5; }
 .card .outcome .replyState svg { color: currentColor; }
-.declineForm { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--iv-card-line); }
-.declineForm input { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid #fecdd3; border-radius: 12px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: var(--one-type-label-size, 14px); }
-.declineForm input:focus-visible { outline: 2px solid #c81e3a; outline-offset: 1px; }
-.declineActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.declineActions button { min-height: 40px; padding: 8px 18px; border-radius: 9px; font-size: var(--one-type-label-size, 14px); font-weight: 600; cursor: pointer; }
-.sendDecline { border: 0; background: #c81e3a; color: #ffffff; }
-.sendDecline:disabled { opacity: 0.5; cursor: default; }
-.mailInstead { justify-self: start; min-height: 36px; padding: 0; border: 0; background: none; color: var(--iv-link); font-size: var(--one-type-caption-size, 12px); font-weight: 600; cursor: pointer; }
-.mailInstead:disabled { opacity: 0.5; cursor: default; }
 .utility { display: flex; align-items: center; gap: 12px; }
 .card .suggest, .card .utility .link { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; border: 0; background: none; color: #0056b3; font-size: var(--one-type-caption-size, 12px); font-weight: 600; text-decoration: none; cursor: pointer; }
 :global(.dark) .card .suggest, :global(.dark) .card .utility .link { color: #72adff; }

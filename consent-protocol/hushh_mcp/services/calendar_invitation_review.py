@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import json
 import re
+import secrets
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -309,3 +311,57 @@ def sign_review(owner, chat, card, account, email, start, end, zone, ref, revisi
         binding,
     )
     return hmac.digest(APP_SIGNING_KEY.encode(), fields.encode(), "sha256").hex()
+
+
+TAB_CHAT = "calendar-invitations"
+# The client refuses a longer review, as the batch door does.
+_MAX_SIGNED_SERIES = 50
+
+
+async def series_review(schedule, owner, account, snapshot):
+    """Signed rows for the whole-series replies the Invitations tab can offer, or None.
+
+    The same proof a chat card carries, for the window this list was read in. Only a pending
+    series whose master was read is signed. A row changes nothing: the owner's tap sends it back
+    to the batch door, which reads the series again before it writes.
+    """
+    pending = [
+        event
+        for event in snapshot.get("events") or []
+        if event.get("response_status") == "needsAction"
+        and event.get("series_available")
+        and event.get("can_respond")
+        and event.get("review_revision")
+    ][:_MAX_SIGNED_SERIES]
+    if not pending or not snapshot.get("account_email"):
+        return None
+    try:
+        binding = await schedule._read_binding(owner)
+    except GoogleConnectionError:
+        return None
+    card = f"{int(time.time())}.{secrets.token_hex(12)}"
+    return {
+        "card": card,
+        "chat": TAB_CHAT,
+        "total": len(pending),
+        "rows": [
+            {
+                "ref": event["review_ref"],
+                "revision": event["review_revision"],
+                "proof": sign_review(
+                    owner,
+                    TAB_CHAT,
+                    card,
+                    account,
+                    snapshot["account_email"],
+                    snapshot["start_at"],
+                    snapshot["end_at"],
+                    snapshot["time_zone"],
+                    event["review_ref"],
+                    event["review_revision"],
+                    binding,
+                ),
+            }
+            for event in pending
+        ],
+    }

@@ -125,6 +125,15 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
     "calendar.execute_proposal": f"{STATE_PENDING_DIRECTIVE}:calendar",
     "calendar.invitations": f"{STATE_PENDING_DIRECTIVE}:calendar_invitations",
 }
+# The Calendar cards a turn can ask the app to show for the owner to act on.
+_CALENDAR_REVIEW_ACTIONS = frozenset(
+    {
+        *_CALENDAR_STATE_PROVENANCE_DIRECTIVES,
+        "calendar.review_booking",
+        "calendar.booking_requests",
+    }
+)
+_CALENDAR_READ_TOOLS = frozenset({"calendar_summary", "calendar_events"})
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
         "people.profile.connect",
@@ -309,6 +318,24 @@ def _validate_client_directive(
 def client_directives(event: Event) -> list[dict[str, Any]]:
     """The reviewed actions this event asks the app to show, live or read back from history."""
     return _read_directives(event)[0]
+
+
+def shows_calendar_review(event: Event) -> bool:
+    """Whether this event puts a Calendar review card in front of the owner."""
+    if event.partial is True or event.author != "one":
+        return False
+    if any(
+        _extract_directive_action_key(directive["payload"]) in _CALENDAR_REVIEW_ACTIONS
+        for directive in client_directives(event)
+    ):
+        return True
+    responses = [part.function_response for part in getattr(event.content, "parts", None) or []]
+    return any(
+        response is not None
+        and response.name in _CALENDAR_PROPOSAL_TOOLS
+        and bool(_enriched_tool_a2ui_surfaces(response.name, response.response))
+        for response in responses
+    )
 
 
 def unshown_card(event: Event) -> str | None:
@@ -1016,7 +1043,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             ]
 
-        if tool_name in {"calendar_summary", "calendar_events"} and status == "ok":
+        if tool_name in _CALENDAR_READ_TOOLS and status == "ok":
             if payload.get("suppress_surface") is True or payload.get("silent") is True:
                 return []
             raw_events = payload.get("events") or payload.get("items")
@@ -2228,8 +2255,34 @@ def _scrub_finance_chat_jargon(text: str) -> str:
     return out
 
 
-def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:
-    """Project an admitted One event without exposing provider or session state."""
+def _output_frame(event: Event, parts: list[dict[str, Any]]) -> str:
+    return (
+        "data: "
+        + json.dumps(
+            {
+                "id": event.id,
+                "author": "one",
+                "partial": event.partial is True,
+                "content": {"parts": parts},
+            },
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        + "\n\n"
+    )
+
+
+def encode_native_chat_output(
+    event: Event,
+    *,
+    location_chat_review: bool = False,
+    held_schedules: list[bytes] | None = None,
+) -> bytes:
+    """Project an admitted One event without exposing provider or session state.
+
+    A schedule table goes to ``held_schedules`` when the caller passes it: only the whole turn
+    shows whether the calendar was the answer or was read to prepare a review card.
+    """
     if event.author != "one":
         return b""
 
@@ -2334,14 +2387,18 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 _enriched_tool_a2ui_surfaces(response.name, response.response), response, event.id
             )
             if enriched:
-                parts.append(
-                    {
-                        "functionResponse": {
-                            "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": enriched},
-                        }
+                part_out = {
+                    "functionResponse": {
+                        "name": A2UI_TOOL_NAME,
+                        "response": {"validated_a2ui_json": enriched},
                     }
-                )
+                }
+                if held_schedules is None or response.name not in _CALENDAR_READ_TOOLS:
+                    parts.append(part_out)
+                else:
+                    held = _output_frame(event, [part_out])
+                    if not any(marker in held for marker in current_chat_key_markers()):
+                        held_schedules.append(held.encode())
             continue
         messages = (response.response or {}).get("validated_a2ui_json")
         if not isinstance(messages, list) or not 0 < len(messages) <= 24:
@@ -2362,20 +2419,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             {"functionResponse": {"name": unshown, "response": {"status": CARD_UNAVAILABLE}}}
         )
     if parts:
-        frames.append(
-            "data: "
-            + json.dumps(
-                {
-                    "id": event.id,
-                    "author": "one",
-                    "partial": event.partial is True,
-                    "content": {"parts": parts},
-                },
-                allow_nan=False,
-                separators=(",", ":"),
-            )
-            + "\n\n"
-        )
+        frames.append(_output_frame(event, parts))
     frames.extend(_client_directive_frames(event))
     payload = "".join(frames)
     if not payload or any(marker in payload for marker in current_chat_key_markers()):

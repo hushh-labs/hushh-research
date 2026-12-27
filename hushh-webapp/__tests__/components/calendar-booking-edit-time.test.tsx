@@ -8,6 +8,7 @@ import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-servi
 
 const state = vi.hoisted(() => ({ review: vi.fn(), execute: vi.fn(), confirmed: vi.fn() }));
 vi.mock("@/lib/services/google-calendar-service", () => ({ GoogleCalendarService: { reviewBoardBooking: state.review, executeProposal: state.execute } }));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => null }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: vi.fn() }));
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: vi.fn() }));
 vi.mock("@/components/calendar/calendar-person-avatar", () => ({ CalendarPersonAvatar: () => null }));

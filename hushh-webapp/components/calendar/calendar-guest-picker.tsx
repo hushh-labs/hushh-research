@@ -25,7 +25,7 @@ function toneOf(email: string): number {
 }
 
 /**
- * Pick guests from people you already know, or type an address. Photos come from Hushh profiles we already
+ * Pick guests from people you already know or have met, or type an address. Photos come from Hussh profiles we already
  * have; nothing new is asked of Google.
  */
 export function CalendarGuestPicker({ inputId, guests, onChange, people, userId, text, onText, disabled }: {
@@ -126,7 +126,7 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
       </ul>
       <div className={styles.foot}>
         <span className={styles.keys}>↑↓ navigate · Enter to select · Esc to close</span>
-        <span>{matches.length} {matches.length === 1 ? "contact" : "contacts"}</span>
+        <span>{matches.length} {matches.length === 1 ? "person" : "people"}</span>
       </div>
     </div> : null}
   </div>;

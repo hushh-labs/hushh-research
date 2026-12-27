@@ -319,18 +319,19 @@ describe("Invitations for a shared owner", () => {
     expect(mock.withdrawOffer.mock.calls[0]![1]).toBe("h".repeat(32));
   });
 
-  it("opens Decline invitation dialog with quick pills and prefilled one-line reason (Screenshot 7)", async () => {
+  it("declines without asking for a reason, and offers quick reasons that can be taken back", async () => {
     load("shared", [invite({ calendar_id: "primary", id: "evt" })]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Decline invitation" })).toBeInTheDocument();
-    const input = within(dialog).getByLabelText("One-line reason for Maya Desai") as HTMLInputElement;
-    expect(input.value).toBe("I'm unavailable at that time");
+    const input = within(dialog).getByLabelText("One-line reason for Maya Desai (optional)") as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(within(dialog).getByRole("button", { name: "Decline" })).toBeEnabled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Travelling" }));
     expect(input.value).toBe("Travelling");
-    fireEvent.change(input, { target: { value: "" } });
-    expect(within(dialog).getByRole("button", { name: "Draft email" })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Travelling" }));
+    expect(input.value).toBe("");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close decline invitation" }));
     expect(screen.queryByRole("heading", { name: "Decline invitation" })).toBeNull();
     expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
@@ -403,7 +404,7 @@ describe("Email, offered times and holds, for either hosting", () => {
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
     const declineDialog = await screen.findByRole("dialog");
-    fireEvent.change(within(declineDialog).getByLabelText("One-line reason for Maya Desai"), { target: { value: "I have another commitment." } });
+    fireEvent.change(within(declineDialog).getByLabelText("One-line reason for Maya Desai (optional)"), { target: { value: "I have another commitment." } });
     fireEvent.click(within(declineDialog).getByRole("button", { name: "Draft email" }));
     const review = await screen.findByRole("dialog", { name: "Mail draft" });
     expect(mock.draftEmail.mock.calls[0]![0]).toMatchObject({ custody: "private" });

@@ -379,12 +379,13 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "tasks": (
-        "list, add, complete, remove tasks; feed activity",
+        "list, add, move, complete, remove tasks and reminders; feed activity",
         frozenset(
             {
                 "list_tasks",
                 "create_task",
                 "complete_task",
+                "reschedule_task",
                 "propose_remove_task",
                 "list_feed_activity",
                 "dismiss_feed_item",

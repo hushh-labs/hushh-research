@@ -8,7 +8,7 @@ import {
   type InvitationDayOpenings, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 import {
-  accountProblem, availabilityLine, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts,
+  accountProblem, availabilityLine, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts, wholeDayProblem,
   type InvitationDayView, type Proposal,
 } from "@/lib/calendar/calendar-invitation-day";
 import { availabilityFor } from "@/lib/calendar/calendar-invitation-availability";
@@ -288,5 +288,96 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
         </div>
       </form>
     </div>
+  </Sheet>;
+}
+
+/**
+ * Offer another day: an all-day invitation is answered with one whole day, never a time slot. The
+ * day must be clear on every calendar of the owner's, because it is held until the organizer replies.
+ * What other people have that day only warns. The same two steps follow: review the email, then send.
+ */
+export function ProposeDaySheet({ event, organizer, zone, today, initial, loadDayView, onReconnect, revision = 0, busy, notice, mailBlocked = false, onSend, onClose }: {
+  event: CalendarInvitation; organizer: string; zone: string; today: string; initial?: Proposed;
+  loadDayView: (date: string) => Promise<InvitationDayView>; onReconnect?: (accountId: string) => void; revision?: number;
+  busy: boolean; notice: string | null; mailBlocked?: boolean;
+  onSend: (proposed: Proposed) => void; onClose: () => void;
+}) {
+  const field = useId();
+  const requested = event.start?.date, first = shiftDate(today, 1), lastDay = shiftDate(today, PROPOSAL_HORIZON_DAYS);
+  const [date, setDate] = useState(() => {
+    if (initial) return wallParts(Date.parse(initial.opening.start_at), zone).date;
+    const next = requested && requested >= today ? shiftDate(requested, 1) : first;
+    return next <= lastDay ? next : requested === first ? shiftDate(first, 1) : first;
+  });
+  const [attempt, setAttempt] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const [late, setLate] = useState<string | null>(null);
+  const [day, forgetDay] = useDayRead(date, attempt, revision, loadDayView, value => value.you.complete);
+  const ready = day.state === "ready" && day.date === date ? day.result : null;
+  const reading = day.state === "loading" || day.date !== date;
+  const busyNow = busy || checking;
+  const problem = wholeDayProblem(date, { today, requested });
+  const whole = problem ? null : dayBounds(date, zone);
+  const youBusy = Boolean(whole && ready && overlaps(whole, ready.you.busy));
+  const busyPeople = whole && ready ? ready.people.filter(person => person.state === "known" && overlaps(whole, person.busy)) : [];
+  const problems = unreadAccounts(ready?.you.accounts);
+  const canSend = Boolean(whole && ready?.you.complete) && !youBusy && !busyNow;
+  const change = (value: string) => { setLate(null); if (value) setDate(value); };
+
+  let status: Status;
+  if (late) status = { tone: "error", text: late };
+  else if (problem) status = { tone: "error", text: problem };
+  else if (reading) status = { tone: "info", text: "Checking this day…" };
+  else if (!ready) status = { tone: "error", text: "This day couldn’t be checked, so it can’t be confirmed as free.", retry: true };
+  else if (!ready.you.complete) status = { tone: "error", text: "Some of your calendars couldn’t be checked, so this day can’t be confirmed as free.", retry: true };
+  else if (youBusy) status = { tone: "error", text: "You already have something that day. Choose a day that is clear." };
+  else if (busyPeople.length) status = { tone: "warn", text: `Your day is clear. ${busyPeople.length === 1 ? `${busyPeople[0]!.label} has` : `${busyPeople.length} people have`} something that day.` };
+  else status = { tone: "ok", text: "Your day is clear." };
+
+  const submit = async () => {
+    if (!whole || !canSend) return;
+    setChecking(true); setLate(null);
+    try {
+      const fresh = await loadDayView(date);
+      if (!fresh.you.complete || overlaps(whole, fresh.you.busy)) {
+        setLate("That day is no longer clear on every calendar. Choose another day. Nothing was sent.");
+        forgetDay(date); setAttempt(value => value + 1);
+        return;
+      }
+    } catch { setLate("Your calendars couldn’t be re-checked just now. Nothing was sent. Try again."); return; }
+    finally { setChecking(false); }
+    onSend({ opening: { start_at: new Date(whole.start).toISOString(), end_at: new Date(whole.end).toISOString() } });
+  };
+  const words = (value: string) => dayLabel(Date.parse(`${value}T12:00:00Z`), "UTC", { weekday: "long", day: "numeric", month: "long" });
+  return <Sheet title="Offer another day" onClose={onClose} busy={busyNow}
+    footer={<button type="submit" form={`${field}-form`} className={`${boardStyles.primary} ${styles.review}`} disabled={!canSend}>
+      {busy ? "Drafting…" : checking ? "Checking…" : "Review draft"}
+    </button>}>
+    <form id={`${field}-form`} className={boardStyles.form} onSubmit={submitted => { submitted.preventDefault(); void submit(); }}>
+      <div className={styles.eventHead}><strong>{event.title}</strong><span>{`${requested ? `${words(requested)} · ` : ""}All day · From ${organizer}`}</span></div>
+      <div className={styles.bar}>
+        <strong>{words(date)}</strong>
+        <span className={styles.step}>
+          <button type="button" aria-label="Previous day" disabled={busyNow || date <= first} onClick={() => change(shiftDate(date, -1))}>‹</button>
+          <button type="button" aria-label="Next day" disabled={busyNow || date >= lastDay} onClick={() => change(shiftDate(date, 1))}>›</button>
+        </span>
+      </div>
+      <div className={styles.when} role="group" aria-label="Proposed day">
+        <input type="date" aria-label="Day" required min={first} max={lastDay} value={date} disabled={busyNow} onChange={changed => change(changed.target.value)} />
+      </div>
+      <p className={styles.line} data-tone={status.tone} role="status" aria-live="polite">
+        {status.tone === "ok" ? <CheckCircle aria-hidden weight="fill" className={styles.lineIcon} /> : status.tone === "warn" || status.tone === "error" ? <AlertTriangle aria-hidden weight="fill" className={styles.lineIcon} /> : null}
+        <span>{status.text}{status.retry ? <> <button type="button" className={boardStyles.inlineLink} disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></> : null}</span>
+      </p>
+      {problems.length ? <ul className={styles.problems} role="alert">
+        {problems.map(account => { const fix = accountProblem(account); return <li key={`${account.accountId}:${account.reason}`}>
+          <span>{fix.text}</span>
+          {fix.reconnect && onReconnect ? <button type="button" disabled={busyNow} onClick={() => onReconnect(account.accountId)}>Reconnect</button> : null}
+        </li>; })}
+      </ul> : null}
+      <p className={boardStyles.hint}>Holds this day until they reply.</p>
+      {notice ? <p role="alert" className={boardStyles.notice}>{notice}</p> : null}
+      {mailBlocked && whole ? <CopyMessage text={proposalMessage({ first: organizerFirstName(event.organizer), title: event.title, requested: requested ? `${words(requested)}, all day` : "", proposed: `${words(date)}, all day`, note: "" })} disabled={busyNow} /> : null}
+    </form>
   </Sheet>;
 }

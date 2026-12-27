@@ -590,6 +590,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "core_files.apply_edit": "Update Core File",
   "tasks.create": "Create task",
   "tasks.complete": "Complete task",
+  "tasks.reschedule": "Move reminder",
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
   "messages.send_direct": "Send message",
@@ -1692,6 +1693,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Tasks",
     message: "Marking the task complete.",
     activity: "Completing a task",
+  },
+  reschedule_task: {
+    label: "Tasks",
+    message: "Moving the reminder.",
+    activity: "Moving a reminder",
   },
   propose_remove_task: {
     label: "Tasks",

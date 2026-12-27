@@ -554,6 +554,7 @@ import {
   removeChatTaskFromTodoList,
   syncChatCompletedTaskToTodoList,
   syncChatCreatedTaskToTodoList,
+  syncChatRescheduledTaskToTodoList,
   type ChatPodTaskPayload,
 } from "@/lib/todos/chat-task-sync";
 import {
@@ -10932,6 +10933,32 @@ export function AgentChatWorkspace({
         });
         return {
           status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: summary,
+        };
+      }
+
+      if (toolEvent.actionId === "tasks.reschedule") {
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const moved = await syncChatRescheduledTaskToTodoList({
+          taskId: String(toolEvent.slots?.taskId ?? "").trim() || null,
+          title: title || null,
+          dueAt: String(toolEvent.slots?.dueAt ?? "").trim() || null,
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+        });
+        const summary = !moved.synced
+          ? "I couldn’t move this reminder. Try again from Tasks."
+          : title
+            ? `Moved reminder: ${title}.`
+            : "Reminder moved.";
+        if (moved.synced) toast.success(summary);
+        else toast.error(summary);
+        return {
+          status: moved.synced ? "succeeded" : "failed",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,

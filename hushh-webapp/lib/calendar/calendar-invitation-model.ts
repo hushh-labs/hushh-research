@@ -113,6 +113,19 @@ export function openingLabel(opening: InvitationOpening, zone: string): string |
   const interval = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at });
   return interval ? compactRange(interval, zone) : null;
 }
+/** An offered time in words: "All day" for one whole local day, else its clock range. */
+export function offerRange(interval: ScheduleInterval, zone: string): string {
+  const day = dayBounds(civilDate(interval.start, zone), zone);
+  return interval.start === day.start && interval.end === day.end ? "All day" : compactRange(interval, zone);
+}
+/**
+ * What the owner can propose instead: a time for a timed invitation, a whole day for a one-day
+ * all-day one. Nothing for one that spans several days, which a single day would not answer.
+ */
+export function offerMode(event: { start?: CalendarEventTime; end?: CalendarEventTime }): "time" | "day" | null {
+  if (!event.start?.date) return "time";
+  return !event.end?.date || event.end.date <= shiftDate(event.start.date, 1) ? "day" : null;
+}
 export function civilDate(instant: number, zone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
   return parts;
@@ -162,7 +175,7 @@ export function invitationGuidance(input: {
     case "waiting": {
       const interval = hold ? { start: Date.parse(hold.startAt), end: Date.parse(hold.endAt) } : null;
       const label = interval && Number.isFinite(interval.start) && Number.isFinite(interval.end)
-        ? `${dayLabel(interval.start, zone, { weekday: "short", day: "numeric", month: "short" })} · ${compactRange(interval, zone)}` : "Your offered time";
+        ? `${dayLabel(interval.start, zone, { weekday: "short", day: "numeric", month: "short" })} · ${offerRange(interval, zone)}` : "Your offered time";
       return { favour: "", title: `${label} is on hold`, reason: `Kept free on your calendar until ${organizerFirst} replies.` };
     }
     default:
