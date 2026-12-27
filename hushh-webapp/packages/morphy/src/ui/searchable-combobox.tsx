@@ -32,7 +32,9 @@ export interface MorphyComboboxProps
   variant?: "default" | "pill" | "ghost";
   size?: "sm" | "default";
   align?: "start" | "center" | "end";
+  side?: "top" | "right" | "bottom" | "left";
   sideOffset?: number;
+  collisionPadding?: number;
   contentClassName?: string;
   leadingIcon?: React.ReactNode;
   onOpenTrigger?: () => void;
@@ -60,7 +62,9 @@ export function MorphyCombobox({
   variant = "default",
   size = "default",
   align = "start",
+  side,
   sideOffset = 6,
+  collisionPadding = 8,
   className,
   contentClassName,
   leadingIcon,
@@ -260,7 +264,9 @@ export function MorphyCombobox({
         </PopoverTrigger>
         <PopoverContent
           align={align}
+          side={side}
           sideOffset={sideOffset}
+          collisionPadding={collisionPadding}
           swipeToDismiss={false}
           data-slot="morphy-combobox-content"
           onOpenAutoFocus={(event) => {
