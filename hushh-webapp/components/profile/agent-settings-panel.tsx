@@ -1,5 +1,6 @@
 "use client";
 
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { Capacitor } from "@capacitor/core";
@@ -343,7 +344,7 @@ function AgentSettingsBody({
                   type="button"
                   onClick={() => openDetail("hosting-details")}
                   aria-label={`${currentHostingDescription}, hosting details`}
-                  className="group flex w-full items-start gap-3.5 px-4 pb-4 pt-4 text-left transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.92] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className="relative isolate touch-manipulation active:enabled:duration-0 group flex w-full items-start gap-3.5 px-4 pb-4 pt-4 text-left transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.92] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
                   <span
                     aria-hidden="true"
@@ -392,6 +393,7 @@ function AgentSettingsBody({
                     aria-hidden="true"
                     className="mt-1 size-4 shrink-0 text-[var(--app-text-secondary)]/70 transition-transform duration-[140ms] ease-[var(--ease-out)] group-hover:translate-x-0.5"
                   />
+                  <MaterialRipple variant="none" effect="glass" disableHover />
                 </button>
               ) : (
                 <div className="flex items-start gap-3.5 px-4 pb-4 pt-4">
@@ -448,9 +450,10 @@ function AgentSettingsBody({
                   type="button"
                   disabled={busy}
                   onClick={() => void checkStatus()}
-                  className="inline-flex min-h-8 items-center rounded-full px-3 text-xs font-semibold text-[color:var(--app-accent)] transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] hover:bg-[color:var(--app-accent)]/[0.08] active:opacity-75 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className="relative isolate touch-manipulation active:enabled:duration-0 motion-reduce:transition-none inline-flex min-h-11 items-center rounded-full px-3 text-xs font-semibold text-[color:var(--app-accent)] transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] hover:bg-[color:var(--app-accent)]/[0.08] active:opacity-75 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
                   Check hosting
+                  <MaterialRipple variant="none" effect="glass" disableHover disabled={busy} />
                 </button>
               </div>
             ) : null}

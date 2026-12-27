@@ -220,7 +220,10 @@ describe("Goals workspace", () => {
 
     it("asks, changes nothing by itself, and completes on the owner's tap", async () => {
       const step = open();
-      mocks.setTaskStatus.mockResolvedValue({ success: true });
+      mocks.setTaskStatus.mockImplementation(async () => {
+        mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, taskIds: [step.id] }], tasks: [{ ...step, status: "done" }] });
+        return { success: true };
+      });
       await show(step, range([event(step)]));
       const done = await screen.findByRole("button", { name: "Mark Draft agenda done" });
       expect(screen.getByRole("checkbox", { name: "Complete Draft agenda" })).not.toBeChecked();
@@ -771,7 +774,8 @@ describe("Goals workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
     expect(screen.queryByLabelText("Category (optional)")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    fireEvent.submit(screen.getByRole("form", { name: "New goal" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Write a goal name to save.");
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: name } });
