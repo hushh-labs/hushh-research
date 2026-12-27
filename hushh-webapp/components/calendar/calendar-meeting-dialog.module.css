@@ -20,7 +20,7 @@
   flex-direction: column;
   min-width: 0;
   width: 100%;
-  max-height: min(86dvh, 720px);
+  max-height: min(calc(100dvh - 8rem - var(--app-safe-area-top-effective, 0px) - env(safe-area-inset-bottom, 0px)), 720px);
   background: var(--md-surface);
   color: var(--md-ink);
   font-family: var(--font-app-body), system-ui, sans-serif;
@@ -119,15 +119,42 @@
   outline-offset: 2px;
 }
 
-/* Scrollable body */
+/* Compact title-first header replacing the oversized desk illustration. */
+.compactHeader {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 12px 12px 18px;
+  border-bottom: 1px solid var(--md-line);
+  background: var(--app-card-surface-default-solid, #fff);
+}
+:global(.dark) .compactHeader { background: var(--card, #181a1f); }
+.compactHeaderMain { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; flex: 1; }
+.compactHeaderActions { display: flex; align-items: center; gap: 0; flex: none; margin-top: -6px; }
+.compactCircleBtn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 999px; background: transparent; color: var(--md-muted); cursor: pointer; }
+.compactCircleBtn:hover:not(:disabled) { background: var(--md-soft); color: var(--md-ink); }
+.compactCircleBtn:disabled { opacity: .45; cursor: not-allowed; }
+.joinBtnDeclined { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--md-line); border-radius: 999px; background: transparent; color: var(--md-muted); font-size: 13px; font-weight: 600; text-decoration: none; }
+.rsvpSummary { font-size: 12px; font-weight: 500; color: var(--md-muted); }
+.rsvpBadge { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: none; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.rsvpBadge[data-status="accepted"] { background: #e4f6ed; color: #08684c; }
+.rsvpBadge[data-status="declined"] { background: var(--md-rose-bg); color: var(--md-rose-ink); }
+.rsvpBadge[data-status="tentative"] { background: var(--md-amber-bg); color: var(--md-amber-ink); }
+.rsvpBadge[data-status="needsAction"] { background: var(--md-soft); color: var(--md-muted); }
+:global(.dark) .rsvpBadge[data-status="accepted"] { background: #194434; color: #b3efcd; }
+.movePreview { padding: 8px 12px; border-radius: 10px; background: var(--md-brief-bg); color: var(--md-brief-ink); font-size: 13px; line-height: 19px; font-weight: 500; }
+.cancelAffected { font-size: 13px; line-height: 19px; color: var(--md-ink); }
+
 .body {
   flex: 1 1 auto;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 18px;
+  padding: 16px 18px 24px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
 }
 
