@@ -91,7 +91,7 @@ export function deriveVoiceRouteScreen(
     return { screen: "register_phone", subview: null };
   }
   if (normalizedPath === ROUTES.ONE_SETUP) {
-    return { screen: "one_setup_hub", subview: null };
+    return { screen: "compatibility_redirect", subview: null };
   }
   // Microsoft's return leg belongs to the cloud step it lands back on.
   if (

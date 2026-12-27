@@ -12,6 +12,7 @@ import json
 from typing import Any, AsyncIterator
 
 from hushh_mcp.services import mail_group_policy as policy
+from hushh_mcp.services.gmail_metadata_reader import attached_files
 
 _MAX_ASKS = 64
 
@@ -301,7 +302,7 @@ def file_from(candidates: dict[str, tuple]) -> tuple[str, str] | None:
     filed = [
         (str(row.get("received_at") or ""), identity, str(file["filename"]))
         for identity, row in candidates.values()
-        for file in row.get("attachment_details") or []
+        for file in attached_files(row)
         if (file.get("size_bytes") or 0) > 0 and file.get("filename")
     ]
     if not filed:

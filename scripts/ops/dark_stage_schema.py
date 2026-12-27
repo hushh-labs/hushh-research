@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Read-only 26.12.10 and 26.12.12 schema checks. Never use the projection for replay or cutover."""
+"""Read-only 26.12.13 schema checks. Never use the projection for replay or cutover."""
 
 from __future__ import annotations
 
@@ -30,6 +30,13 @@ TAIL = [
     "504_omnichannel_push_preferences_and_telemetry.sql",
 ]
 PUSH = TAIL[-1]
+EXPANSION = (
+    "505_connection_request_budgets.sql",
+    "506_one_owner_preference_budget.sql",
+    "507_information_subscriptions.sql",
+    "508_mixed_writer_erasure_hooks.sql",
+)
+TAIL.extend(EXPANSION)
 # 26.12.9 prepared 495-503 while dark and never served public traffic. Keeping its
 # record avoids re-stamping rows by hand. Checksums still pin the exact SQL.
 PRIOR_DARK_SHA = "b137804cbe0e682d97392237aa84706e16042e1c"
@@ -55,9 +62,26 @@ def dark_view(
     if (
         c["contract_name"] != "prod_core_schema"
         or c["migration_version_policy"] != "exact"
-        or c["expected_migration_version"] != 504
-        or c["expected_schema_head"] != 504
+        or c["expected_migration_version"] != 508
+        or c["expected_schema_head"] != 508
         or base[-len(TAIL) :] != TAIL
+        or any(iam.count(name) != 1 for name in EXPANSION[:2])
+        or iam.count(EXPANSION[3]) != 1
+        or c["required_functions"].count("erase_mixed_writer_owner_rows") != 1
+        or m["groups"]["pkm"].count(EXPANSION[2]) != 1
+        or not {"bucket", "user_id", "window_start", "used"}.issubset(
+            c["required_tables"].get("connection_request_budgets", ())
+        )
+        or not {"one_write_minute", "one_write_count"}.issubset(
+            c["required_tables"].get("vault_keys", ())
+        )
+        or not {
+            "owner_user_id",
+            "subscriber_id",
+            "consent_token",
+            "subscription_id",
+            "status",
+        }.issubset(c["required_tables"].get("information_subscriptions", ()))
         or "time_zone" not in c["required_tables"].get("user_push_installations", ())
         or any("user_id" not in c["required_tables"].get(t, ()) for t in PUSH_TABLES)
         or hashlib.sha256("\n".join(base[: -len(TAIL)]).encode()).hexdigest()
@@ -77,7 +101,7 @@ def dark_view(
             for name in TAIL
         )
     ):
-        raise ValueError("unexpected canonical 504 release contract")
+        raise ValueError("unexpected canonical 508 release contract")
     base.remove(STRICT)
     iam.remove(STRICT)
     overlay.insert(-1, STRICT)
@@ -210,10 +234,7 @@ async def verify_push_expansion(conn: asyncpg.Connection) -> None:
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require eight applied entries: 504 by this release or 26.12.10, 495-503 by this release or 26.12.9.
-
-    The seven earlier rows must share one source, so a partial re-run is refused.
-    """
+    """Require twelve rows. Only the historical 495–503 and 504 groups may carry forward."""
     if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
         raise ValueError("missing preparation source")
     expected = {
@@ -231,15 +252,17 @@ async def verify_preparation(
         """
         SELECT migration_id, filename, checksum_sha256, status, applied_at IS NOT NULL, deploy_sha
         FROM public.schema_migrations
-        WHERE migration_id = ANY($1::text[]) OR filename ~ '^(491|49[5-9]|50[0-4])_'
+        WHERE migration_id = ANY($1::text[]) OR filename ~ '^(491|49[5-9]|50[0-8])_'
     """,
-        ["491", *(str(n) for n in range(495, 505))],
+        ["491", *(str(n) for n in range(495, 509))],
     )
     sources = {tuple(row)[1]: tuple(row)[5] for row in rows}
     push_source = sources.pop(PUSH, None)
+    expansion_sources = {sources.pop(name, None) for name in EXPANSION}
     if (
         len(rows) != len(expected)
         or {tuple(row)[:5] for row in rows} != expected
+        or expansion_sources != {target_sha}
         or push_source not in (target_sha, PRIOR_PUSH_SHA)
         or set(sources.values()) not in ({target_sha}, {PRIOR_DARK_SHA})
     ):
@@ -261,6 +284,49 @@ async def verify_preparation(
     )
     if check != "(" + " OR ".join(f"({field} IS NOT NULL)" for field in signals) + ")":
         raise ValueError("501 erasure protection absent")
+
+
+async def verify_owner_expansion(conn: asyncpg.Connection) -> None:
+    """Fail closed on missing mixed-writer cleanup, unsafe counters or unguarded grants."""
+    await conn.execute("SET LOCAL row_security = off")
+    compatible = await conn.fetchval("""
+        SELECT (SELECT count(*) = 2 FROM pg_attribute
+                WHERE attrelid = 'public.vault_keys'::regclass
+                  AND (attname, atttypid) IN (('one_write_minute', 'int8'::regtype),
+                                              ('one_write_count', 'int4'::regtype))
+                  AND NOT attisdropped AND NOT attnotnull AND NOT atthasdef
+                  AND attgenerated = '' AND attidentity = '')
+          AND EXISTS (
+              SELECT FROM pg_class c WHERE c.oid='public.information_subscriptions'::regclass
+                AND c.relkind='r' AND c.relrowsecurity
+                AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid=c.oid)
+          )
+          AND NOT EXISTS (SELECT FROM public.information_subscriptions)
+          AND NOT EXISTS (
+              SELECT FROM public.connection_request_budgets b
+              JOIN public.account_deletion_tombstones t
+                ON t.user_id_hash='sha256:'||encode(sha256(convert_to(b.user_id,'UTF8')),'hex')
+              WHERE t.cleanup_intent_kind='full_account' AND t.erasure_phase='erased'
+          )
+          AND (SELECT count(*)=2 FROM pg_trigger
+               WHERE tgrelid='public.information_subscriptions'::regclass
+                 AND tgenabled='O' AND NOT tgisinternal AND tgqual IS NULL
+                 AND tgfoid='public.reject_deleted_account_identity_write()'::regprocedure
+                 AND tgargs=convert_to('subscriber_id','UTF8') || decode('00','hex')
+                 AND ((tgname='trg_reject_deleted_subscriber_insert'
+                       AND tgtype=7 AND tgattr=''::int2vector)
+                   OR (tgname='trg_reject_deleted_subscriber_reference_update'
+                       AND tgtype=19 AND tgattr::text=(
+                          SELECT attnum::text FROM pg_attribute
+                          WHERE attrelid=tgrelid AND attname='subscriber_id'
+                            AND NOT attisdropped))))
+    """)
+    if compatible is not True:
+        raise ValueError("incompatible 505-507 owner expansion")
+    from db.mixed_writer_erasure_adoption import QUALIFIED_ERASURE
+
+    if await conn.fetchval(QUALIFIED_ERASURE) is not True:
+        raise ValueError("missing or incompatible mixed-writer erasure")
 
 
 async def observe(output: Path, target_sha: str) -> None:
@@ -290,6 +356,7 @@ async def observe(output: Path, target_sha: str) -> None:
             await preflight_496(conn, require_installed=True)
             await verify_expansion(conn)
             await verify_push_expansion(conn)
+            await verify_owner_expansion(conn)
     finally:
         await conn.close()
     output.mkdir(mode=0o700)

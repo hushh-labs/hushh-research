@@ -12,8 +12,8 @@ import pytest
 from tests.test_dev_migration_lane import DB_DIR, _load_ops_module
 
 ROOT = DB_DIR.parents[1]
-DARK = _load_ops_module("schema_504", "scripts/ops/dark_stage_schema.py")
-GUARD = _load_ops_module("guard_504", "scripts/ops/db_migration_release_guard.py")
+DARK = _load_ops_module("schema_508", "scripts/ops/dark_stage_schema.py")
+GUARD = _load_ops_module("guard_508", "scripts/ops/db_migration_release_guard.py")
 
 
 def current_inputs():
@@ -23,29 +23,38 @@ def current_inputs():
     )
 
 
-def pinned_inputs():
-    """Reconstruct the reviewed 504 fixture without extending the live rollout pin."""
+def historical_inputs():
+    """Rebuild only the reviewed 504 fixture. The production pin must still reject drift."""
     manifest, contract = current_inputs()
-    budget = "505_connection_request_budgets.sql"
-    manifest["ordered_migrations"].remove(budget)
-    manifest["groups"]["iam"].remove(budget)
-    del manifest["rollback_migrations"][budget]
+    for group, name in (
+        ("iam", "505_connection_request_budgets.sql"),
+        ("iam", "506_one_owner_preference_budget.sql"),
+        ("pkm", "507_information_subscriptions.sql"),
+        ("iam", "508_mixed_writer_erasure_hooks.sql"),
+    ):
+        manifest["ordered_migrations"].remove(name)
+        manifest["groups"][group].remove(name)
+        del manifest["rollback_migrations"][name]
+    contract["required_functions"].remove("erase_mixed_writer_owner_rows")
     del contract["required_tables"]["connection_request_budgets"]
+    del contract["required_tables"]["information_subscriptions"]
+    for column in ("one_write_minute", "one_write_count"):
+        contract["required_tables"]["vault_keys"].remove(column)
     contract["expected_migration_version"] = 504
     contract["expected_schema_head"] = 504
     return manifest, contract
 
 
-def test_dark_view_rejects_connection_budgets_outside_the_reviewed_pin():
+def test_dark_view_rejects_migrations_outside_the_reviewed_pin():
     manifest, contract = current_inputs()
-    pinned_manifest, pinned_contract = pinned_inputs()
-    for pair in ((manifest, contract), (manifest, pinned_contract), (pinned_manifest, contract)):
-        with pytest.raises(ValueError, match="unexpected canonical 504"):
+    old_manifest, old_contract = historical_inputs()
+    for pair in ((old_manifest, old_contract), (manifest, old_contract), (old_manifest, contract)):
+        with pytest.raises(ValueError, match="unexpected canonical 508"):
             DARK.dark_view(*pair)
 
 
 def test_observe_only_projection_passes_the_production_guard(tmp_path):
-    manifest, contract = pinned_inputs()
+    manifest, contract = current_inputs()
     original = copy.deepcopy((manifest, contract))
     projected, schema = DARK.dark_view(manifest, contract)
     assert (manifest, contract) == original
@@ -61,17 +70,12 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     contract_path.write_text(json.dumps(schema))
     files, errors = GUARD._parse_migration_files(DB_DIR / "migrations")
     assert not errors
-    _, _, errors = GUARD._load_release_lane(
-        manifest_path, release_environment="production", migration_files=files
-    )
-    assert errors == [f"release_manifest_repo_head_unaccounted:{files[-1].filename}"]
-    pinned_files = [item for item in files if item.version <= 504]
     selected, _, errors = GUARD._load_release_lane(
-        manifest_path, release_environment="production", migration_files=pinned_files
+        manifest_path, release_environment="production", migration_files=files
     )
     assert not errors
     assert selected == [f for f in manifest["ordered_migrations"] if f != DARK.STRICT]
-    assert [f[:3] for f in selected[-8:]] == [
+    assert [f[:3] for f in selected[-12:]] == [
         "495",
         "496",
         "498",
@@ -80,14 +84,18 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
         "502",
         "503",
         "504",
+        "505",
+        "506",
+        "507",
+        "508",
     ]
     assert not any(f.startswith(("491_", "499_")) for f in selected)
     assert GUARD._load_contract(contract_path) == (schema, [])
 
 
-def test_production_hold_for_26_12_12():
+def test_production_hold_for_26_12_13():
     hold = json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())
-    assert hold["train"] == "26.12.12"
+    assert hold["train"] == "26.12.13"
     assert hold["active"] is True
     assert hold["live_baseline_sha"] == "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
     assert hold["dark_stage_tag"] == "stage"
@@ -99,7 +107,7 @@ def test_production_hold_for_26_12_12():
 
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
-    m, c = pinned_inputs()
+    m, c = current_inputs()
     for index in (0, -8, -2, -1):
         broken = copy.deepcopy(m)
         broken["ordered_migrations"].pop(index)
@@ -116,10 +124,27 @@ def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
 
 @pytest.mark.parametrize("table", ("user_push_installations", *DARK.PUSH_TABLES))
 def test_projection_requires_push_columns(table):
-    manifest, contract = pinned_inputs()
+    manifest, contract = current_inputs()
     column = "time_zone" if table == "user_push_installations" else "user_id"
     contract["required_tables"][table].remove(column)
     with pytest.raises(ValueError):
+        DARK.dark_view(manifest, contract)
+
+
+@pytest.mark.parametrize(
+    "table,column",
+    [
+        ("connection_request_budgets", "user_id"),
+        ("vault_keys", "one_write_minute"),
+        ("vault_keys", "one_write_count"),
+        ("information_subscriptions", "subscriber_id"),
+        ("information_subscriptions", "owner_user_id"),
+    ],
+)
+def test_projection_requires_new_owner_columns(table, column):
+    manifest, contract = current_inputs()
+    contract["required_tables"][table].remove(column)
+    with pytest.raises(ValueError, match="508"):
         DARK.dark_view(manifest, contract)
 
 
@@ -178,12 +203,31 @@ def test_legacy_writer_prevents_live_replay(posture, phase, promote, allowed):
     start = workflow.index("# 26.12.5 writers")
     script = workflow[start : workflow.index('echo "backend_sha=', start)]
     script = script.replace("${{ inputs.promote_dark_train }}", promote)
+    script = script.replace("${{ inputs.scope }}", "all")
+    sources = {
+        "backend_sha": "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
+        "frontend_sha": "35ce1508753ecd6464f134ce9fbc4a88e4f4289d",
+    }
+    if allowed:
+        for key in sources:
+            drift = subprocess.run(  # noqa: S603
+                ["/bin/bash", "-euc", script],
+                cwd=ROOT,
+                check=False,
+                env={
+                    **sources,
+                    key: "0" * 40,
+                    "TRAFFIC_POSTURE": posture,
+                    "PHONE_DEPLOY_PHASE": phase,
+                },
+            )
+            assert drift.returncode != 0
     result = subprocess.run(  # noqa: S603
         ["/bin/bash", "-euc", script],
         cwd=ROOT,
         check=False,
         env={
-            "backend_sha": "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
+            **sources,
             "TRAFFIC_POSTURE": posture,
             "PHONE_DEPLOY_PHASE": phase,
         },
@@ -212,7 +256,7 @@ async def test_push_expansion_rejects_live_catalog_drift():
                 CREATE TABLE user_push_installations(user_id text);
                 INSERT INTO user_push_installations VALUES ('legacy');
             """)
-            for name in ("201_account_deletion_tombstones.sql", DARK.TAIL[-1]):
+            for name in ("201_account_deletion_tombstones.sql", DARK.PUSH):
                 await conn.execute((DB_DIR / "migrations" / name).read_text())
             await DARK.verify_push_expansion(conn)
             assert await conn.fetchval("SELECT time_zone IS NULL FROM user_push_installations")
@@ -229,6 +273,29 @@ async def test_push_expansion_rejects_live_catalog_drift():
                     await conn.execute(drift)
                     with pytest.raises(ValueError, match="504"):
                         await DARK.verify_push_expansion(conn)
+                finally:
+                    await tx.rollback()
+            # This minimal catalog fixture predates the 418 cleanup journal.
+            await conn.execute(
+                "ALTER TABLE account_deletion_tombstones ADD COLUMN erasure_phase text"
+            )
+            for name in DARK.EXPANSION[:3]:
+                await conn.execute((DB_DIR / "migrations" / name).read_text())
+            # v201 creates identity guards but does not purge existing rows on old writers.
+            async with conn.transaction():
+                with pytest.raises(ValueError, match="mixed-writer erasure"):
+                    await DARK.verify_owner_expansion(conn)
+            for ddl in (
+                "ALTER TABLE vault_keys ALTER one_write_count SET DEFAULT 0",
+                "ALTER TABLE information_subscriptions DISABLE ROW LEVEL SECURITY",
+                "ALTER TABLE information_subscriptions DISABLE TRIGGER trg_reject_deleted_subscriber_insert",
+            ):
+                tx = conn.transaction()
+                await tx.start()
+                try:
+                    await conn.execute(ddl)
+                    with pytest.raises(ValueError, match="owner expansion"):
+                        await DARK.verify_owner_expansion(conn)
                 finally:
                     await tx.rollback()
         finally:

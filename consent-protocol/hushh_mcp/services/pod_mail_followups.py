@@ -29,7 +29,12 @@ from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_conversation_changes import ConversationAction
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
+from hushh_mcp.services.gmail_metadata_reader import (
+    _NUDGE_QUERY,
+    GmailMetadataError,
+    GmailMetadataReader,
+    attached_files,
+)
 from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import (
@@ -45,6 +50,9 @@ from hushh_mcp.services.pod_gmail_local import PodGmailConnection
 from hushh_mcp.services.pod_mail_sync_state import resolve_store
 
 _logger = logging.getLogger(__name__)
+
+# Mail from people. Not every mailbox is sorted into tabs, so it is never asked for Primary by name.
+_FROM_PEOPLE = _NUDGE_QUERY.replace("category:primary ", "")
 
 
 def reply_mode(selection, message) -> str:
@@ -268,6 +276,10 @@ class Promise(BaseModel):
     fulfilment: str = Field(min_length=1, max_length=240)
     promised_wording: str | None = Field(default=None, max_length=80)
     document: str | None = Field(default=None, max_length=160)
+    needs_attached_file: bool = Field(
+        default=False,
+        description="True when this step is to open, review or sign a file sent with this email",
+    )
 
 
 class Tracked(Source):
@@ -397,11 +409,7 @@ def verified_match(match, eligible, document):
         for left, right in quoted_or_signature_regions(body)
     ):
         return None
-    files = {
-        file["filename"]
-        for file in row.get("attachment_details", [])
-        if (file.get("size_bytes") or 0) > 0
-    }
+    files = {file["filename"] for file in attached_files(row) if (file.get("size_bytes") or 0) > 0}
     if (document or match.filename) and match.filename not in files:
         return None
     return identity
@@ -671,9 +679,7 @@ async def arrivals_elsewhere(reader, selection, origin, origin_thread):
             or row.get("body_truncated")
             or len(senders) != 1
             or senders[0][1].casefold() != debtor.casefold()
-            or not any(
-                (file.get("size_bytes") or 0) > 0 for file in row.get("attachment_details") or []
-            )
+            or not any((file.get("size_bytes") or 0) > 0 for file in attached_files(row))
         ):
             continue
         ref = f"other:{len(found) + 1}"
@@ -1491,7 +1497,10 @@ async def assess_mail(
         }
 
     if operation == "recent":
-        page = await reader.read("list_recent", {"limit": 12})
+        # What can be tracked: mail from people, as "needs a reply" reads it. A search finds the rest.
+        page = await reader.read(
+            "search_inbox", {"query": _FROM_PEOPLE, "mailbox": "inbox", "limit": 12}
+        )
     elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
@@ -1669,7 +1678,7 @@ async def assess_mail(
                                     "received_at": row.get("received_at"),
                                     "sent_by_owner": "SENT"
                                     in (row.get("headers_metadata", {}).get("labels") or []),
-                                    "files": row.get("attachment_details", []),
+                                    "files": attached_files(row),
                                 }
                                 for ref, (_, row) in candidates.items()
                             ],
@@ -1910,6 +1919,11 @@ async def assess_mail(
         if recorded is not None:
             await reader.require_current()
             return recorded
+    files = [
+        file["filename"][:200]
+        for file in attached_files(row)
+        if file.get("size_bytes") != 0  # None is a size Gmail did not give.
+    ]
     raw = await run_email_gene(
         gene_id="agent_email_followup_extractor",
         prompt=json.dumps(
@@ -1929,7 +1943,15 @@ async def assess_mail(
                     q for q in selection.tracked_quotes if row["body"].count(q) == 1
                 ],
                 "addresses": {k: row["headers_metadata"].get(k) for k in ("from", "to", "cc")},
-                "untrusted_message": {k: row.get(k) for k in ("subject", "sender", "body")},
+                # The sender chose the file names too, so they are read as the email's own words.
+                "untrusted_message": {
+                    **{k: row.get(k) for k in ("subject", "sender", "body")},
+                    "attached_files": files,
+                },
+                "files": (
+                    "attached_files names every file on this email. When it is empty, no step is to "
+                    "open or review an attachment, even if the email says one is attached."
+                ),
             }
         ),
         user_id=owner,
@@ -1941,6 +1963,8 @@ async def assess_mail(
     )
     await reader.require_current()
     promise = verify_promise(Assessment.model_validate(raw).promise, row["body"])
+    if promise.needs_attached_file and not files:
+        raise _refuse(422, "MAIL_ATTACHMENT_MISSING")
     headers = row["headers_metadata"]
     addresses = {
         address.casefold()
@@ -1960,7 +1984,7 @@ async def assess_mail(
         promise.promised_wording, row.get("received_at", ""), headers.get("date_header", "")
     )
     return {
-        **promise.model_dump(),
+        **promise.model_dump(exclude={"needs_attached_file"}),
         "due_date": due_date,
         "due_time": due_time,
         "source_kind": "mail_thread",

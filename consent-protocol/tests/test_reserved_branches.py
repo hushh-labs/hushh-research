@@ -629,13 +629,14 @@ def test_every_listed_writer_may_write_its_own_entries() -> None:
 
 @pytest.mark.parametrize("client_version", ["2.0.0", None])
 def test_every_listed_writer_passes_the_store_route_in_enforce_mode(
-    enforce, client_version
+    enforce, client_version, monkeypatch
 ) -> None:
     """The same replay through /store-domain, for a current and an old client.
 
     Writers that require a capability (Location finalize, the KYC reply) need a
     minted authority object; their route behavior has its own tests above.
     """
+    monkeypatch.setattr("api.middlewares.one_preference_budget._spend", lambda _: True)
     service = enforce()
     replayed = 0
     for entry, catalogued in _replayable():

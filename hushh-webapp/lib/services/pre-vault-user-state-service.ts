@@ -35,6 +35,7 @@ export type OneRuntimeSetupChoice =
 export type OneChatOnboardingQuestionId = "name" | "focus" | "tone";
 export type OneChatOnboardingState = {
   version: 1;
+  firstChat?: boolean;
   status: "in_progress" | "completed";
   answered: OneChatOnboardingQuestionId[];
   skipped: OneChatOnboardingQuestionId[];
@@ -189,6 +190,7 @@ export function normalizeOneChatOnboarding(value: unknown): OneChatOnboardingSta
   const answered = toQuestionIds(record.answered);
   return {
     version: 1,
+    ...(record.firstChat === true ? { firstChat: true } : {}),
     status: record.status,
     answered,
     skipped: toQuestionIds(record.skipped).filter((id) => !answered.includes(id)),
@@ -320,7 +322,7 @@ function maybeHealSetupCompletion(state: PreVaultUserState): void {
   // backend is the legacy fail-open case and must not trigger a write.
   // Never flip setupCompleted=true for an account that explicitly has NO vault
   // in the active environment (e.g. a fresh account after an environment shift).
-  if (state.setupCompleted !== false) return;
+  if (state.setupCompleted !== false || state.oneChatOnboarding?.firstChat) return;
   if (state.hasVault === false) return;
   if (!state.userId) return;
   if (!OneSetupCompletionHintService.isResolved(state.userId)) return;

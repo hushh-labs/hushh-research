@@ -233,6 +233,21 @@ describe("PreVaultUserStateService.bootstrapState", () => {
     ).toMatchObject({ userId, setupCompleted: true });
   });
 
+  it("never promotes a new owner's incomplete entry from a stale local hint", async () => {
+    const userId = "bootstrap-new-vault";
+    getIdTokenMock.mockResolvedValue("firebase-token");
+    OneSetupCompletionHintService.markResolved(userId);
+    apiJsonMock.mockResolvedValue({
+      userId, hasVault: true, setupCompleted: false,
+      oneChatOnboarding: { version: 1, status: "in_progress", firstChat: true },
+    });
+    const state = await PreVaultUserStateService.bootstrapState(userId);
+    expect(state.oneChatOnboarding?.firstChat).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(apiJsonMock).toHaveBeenCalledOnce();
+  });
+
   it("does not self-heal setupCompleted when the backend explicitly reports hasVault=false", async () => {
     const userId = "bootstrap-no-vault-no-heal-user";
     getIdTokenMock.mockResolvedValue("firebase-token");

@@ -8,7 +8,12 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from hushh_mcp.services import mail_group_read
 from hushh_mcp.services import pod_mail_followups as mail
+from hushh_mcp.services.gmail_metadata_reader import (
+    _extract_attachment_details,
+    _public_attachment_details,
+)
 from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, ScheduleRequest
@@ -813,6 +818,93 @@ async def test_wrong_mailbox_cannot_settle_the_obligation():
     reader.read_threads.assert_not_called()
 
 
+def _part(mime, name, size):
+    return {"mimeType": mime, "filename": name, "body": {"attachmentId": "a1", "size": size}}
+
+
+LOGO = {"mimeType": "multipart/related", "parts": [_part("image/png", "logo.png", 900)]}
+PDF = _part("application/pdf", "plan.pdf", 100)
+
+
+def details_of(*parts):
+    """The file list the mail reader gives for an email made of these parts."""
+    payload = {"mimeType": "multipart/mixed", "parts": list(parts)}
+    return _public_attachment_details(_extract_attachment_details(payload))
+
+
+@pytest.mark.parametrize(
+    "parts,named",
+    [
+        ([PDF], ["plan.pdf"]),
+        ([_part("application/pdf", "plan.pdf", None)], ["plan.pdf"]),
+        ([_part("application/pdf", "plan.pdf", 0)], []),
+        ([_part("image/jpeg", "scan.jpg", None)], ["scan.jpg"]),
+        ([LOGO], []),
+        ([LOGO, PDF], ["plan.pdf"]),
+        ([], []),
+    ],
+    ids=["file", "unknown-size", "empty", "attached-picture", "logo", "logo-and-file", "none"],
+)
+async def test_a_step_on_an_attached_file_needs_a_file_on_the_email(monkeypatch, parts, named):
+    quote = "Please review the attached plan."
+    message = row("mail:1", quote, "2026-11-26T11:00:00Z")
+    message["attachment_details"] = details_of(*parts)
+    promise = dict(
+        title="Review the plan",
+        reason="The plan needs your review.",
+        participant="Lab",
+        debtor="lab@example.test",
+        waiting_on="owner",
+        quote=quote,
+        fulfilment="Review the plan",
+        needs_attached_file=True,
+    )
+    gene = AsyncMock(return_value={"promise": promise})
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    reader = SimpleNamespace(
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        offered_thread_ids=lambda: ("cafe",),
+        require_current=AsyncMock(),
+    )
+
+    async def track():
+        return await mail.assess_mail(
+            "track",
+            mail.Track(account="c", connection="slot-c", source=SOURCE, expectation="anything"),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "c@example.test",
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+    if not named:
+        with pytest.raises(HTTPException) as refused:
+            await track()
+        assert refused.value.detail == {"code": "MAIL_ATTACHMENT_MISSING"}
+    else:
+        assert "needs_attached_file" not in await track()
+    asked = json.loads(gene.await_args.kwargs["prompt"])["untrusted_message"]["attached_files"]
+    assert asked == named
+
+
+def test_a_logo_in_the_text_is_never_the_promised_document():
+    reply = row("r1", "Here it is.", "2026-11-26T11:00:00Z")
+    reply["attachment_details"] = details_of(LOGO)
+    candidates = {"r1": ("m1", reply)}
+    logo = mail.Match(ref="r1", quote="Here it is.", filename="logo.png")
+    assert mail.verified_match(logo, candidates, "plan") is None
+    assert mail_group_read.file_from(candidates) is None
+
+    reply["attachment_details"] = details_of(LOGO, PDF)
+    plan = mail.Match(ref="r1", quote="Here it is.", filename="plan.pdf")
+    assert mail.verified_match(plan, candidates, "plan") == "m1"
+    assert mail_group_read.file_from(candidates) == ("m1", "plan.pdf")
+
+
 async def test_professor_promise_preserves_source_due_day_and_no_time(monkeypatch):
     quote = "I will send the signed document on the 29th."
     message = row("mail:1", quote, "2026-11-26T11:00:00Z")
@@ -1104,6 +1196,7 @@ def elsewhere_row(
     body="Signed agreement attached.",
     date="2026-11-21T09:00:00Z",
     files=("agreement.pdf",),
+    logo=False,
     truncated=False,
 ):
     return dict(
@@ -1113,7 +1206,9 @@ def elsewhere_row(
         received_at=date,
         body=body,
         body_truncated=truncated,
-        attachment_details=[{"filename": name, "size_bytes": 100} for name in files],
+        attachment_details=details_of(LOGO)
+        if logo
+        else [{"filename": name, "size_bytes": 100} for name in files],
     )
 
 
@@ -1239,6 +1334,7 @@ async def test_a_promised_document_that_arrives_in_another_conversation_is_shown
         dict(sender="Lab <lab@example.test>, Other <x@example.test>"),
         dict(date="2026-11-18T09:00:00Z"),
         dict(files=()),
+        dict(logo=True),
         dict(truncated=True),
     ],
 )
@@ -1641,8 +1737,11 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation,query,asked",
-    # Recent is the Inbox alone; a search covers all mail.
-    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+    # Recent is the Inbox without bulk and no-reply mail; a search covers all mail.
+    [
+        ("recent", {}, ("INBOX", mail._FROM_PEOPLE)),
+        ("search", {"query": "priya"}, (None, "priya")),
+    ],
 )
 async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
     monkeypatch, operation, query, asked

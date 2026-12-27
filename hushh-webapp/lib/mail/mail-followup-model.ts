@@ -183,10 +183,13 @@ export const openAsks = ({ obligations = [] }: Pick<AttentionItem, "obligations"
  * What the owner has to do, and what someone else does, each listed once. One tracks single requests by itself
  * while their card stays on the Overview. The card is then the one that is shown, except for a file to check or a
  * draft that was kept, which only the follow-up holds.
- * A card whose requests are all tracked goes where its follow-ups are.
+ * A card whose requests are all tracked goes where its follow-ups are. An email keeps its id when its mailbox is
+ * connected again, but the board does not list what was tracked before, so that must not hide the card either.
  */
-export function splitAttention<T extends AttentionItem>(cards: readonly T[], tasks: readonly TodoItem[], board: readonly BoardTask[]) {
-  const tracked = new Set(tasks.flatMap(({ mailFollowup }) => mailFollowup ? taskAsks(mailFollowup) : []));
+export function splitAttention<T extends AttentionItem>(cards: readonly T[], tasks: readonly TodoItem[], board: readonly BoardTask[],
+  mailboxes: readonly Pick<FollowupMailbox, "account" | "connection">[]) {
+  const tracked = new Set(tasks.flatMap(({ mailFollowup: item }) =>
+    item && mailboxes.some((box) => box.account === item.account && box.connection === item.connection) ? taskAsks(item) : []));
   // ponytail: a scheduled send counts as on its way. Only Follow-ups reads whether it failed.
   const owed = board.filter(({ column, item }) => column === "To Do" && (item.arrived || !item.scheduleId));
   const asksOf = (rows: readonly BoardTask[]) => new Set(rows.flatMap(({ task }) => taskAsks(task.mailFollowup!)));
@@ -209,7 +212,7 @@ export function splitAttention<T extends AttentionItem>(cards: readonly T[], tas
  * rows under "Needs your attention", which the Overview banner counts.
  */
 export function needsOwner(cards: readonly AttentionItem[], tasks: readonly TodoItem[], box: Pick<FollowupMailbox, "account" | "connection">, now: Date): number {
-  const { mine, owed } = splitAttention(visibleAttention(cards, tasks, box, now), tasks, mailboxTasks(tasks, [box], undefined, now));
+  const { mine, owed } = splitAttention(visibleAttention(cards, tasks, box, now), tasks, mailboxTasks(tasks, [box], undefined, now), [box]);
   return mine.length + owed.length;
 }
 
