@@ -66,6 +66,7 @@ import {
   readConnectCircleAction,
   type ConnectCircleAction,
 } from "@/lib/navigation/connect-routes";
+import { systemCircleDetails } from "@/lib/one-location/system-circles";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
 import type { DirectoryPerson } from "@/lib/services/connections-service";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -115,35 +116,6 @@ import {
  * there is right -- it was only ever wrong in front of "name a group".
  */
 
-/** How the two product-managed Circles explain themselves.
- *
- * A description, never a category. Each line answers the only question a
- * Circle the person did not create raises: why are these people in here, and
- * what does this one do.
- *
- * Typed as an exact record rather than `Record<string, …>` so a lookup is
- * total and the call sites need no fallback for a key that cannot exist.
- */
-const SYSTEM_CIRCLE_COPY = {
-  trusted: {
-    title: "Trusted",
-    description: "People you add yourself",
-  },
-  sms: {
-    title: "SMS Circle",
-    description: "Gets your SMS",
-  },
-} as const satisfies Record<
-  SystemCircleKind,
-  { title: string; description: string }
->;
-
-type SystemCircleKind = "trusted" | "sms";
-
-function isSystemCircleKind(value: string | null): value is SystemCircleKind {
-  return value === "trusted" || value === "sms";
-}
-
 function systemKindOf(circle: OneLocationCircleSummary): string | null {
   const kind = String(circle.systemKind || "").trim();
   if (kind) return kind;
@@ -166,31 +138,11 @@ function systemKindOf(circle: OneLocationCircleSummary): string | null {
  */
 export function circleRowDescription(circle: OneLocationCircleSummary): string {
   const count = Math.max(0, Number(circle.memberCount || 0));
-  const kind = systemKindOf(circle);
-  const owns = circle.role === "owner";
-  const people = count === 1 ? "1 person" : `${count} people`;
-
-  // Trusted is provisioned for its owner. Its members are manually curated,
-  // so the description is no longer inferred from the connection graph.
-  if (kind === "trusted" && owns) {
-    return count <= 1
-      ? SYSTEM_CIRCLE_COPY.trusted.description
-      : `${SYSTEM_CIRCLE_COPY.trusted.description} · ${people}`;
-  }
-  if (kind === "sms") {
-    // An SMS Circle appears in the list of everyone ON it, not only its
-    // owner's. "Gets your SMS" is true for exactly one of those readers;
-    // for the rest the line has to say what it means for THEM.
-    const lead = owns
-      ? SYSTEM_CIRCLE_COPY.sms.description
-      : "You'll get their SMS";
-    if (!owns) return lead;
-    const recipientCount = Math.max(0, count - 1);
-    const recipientsLabel = recipientCount === 1 ? "1 person" : `${recipientCount} people`;
-    return recipientCount === 0 ? `${lead} · no one yet` : `${lead} · ${recipientsLabel}`;
-  }
+  const system = systemCircleDetails(circle, count);
+  if (system) return system.description;
   if (count <= 0) return "No members yet";
-  return count === 1 ? "Only you — tap to add people" : people;
+  if (count === 1) return circle.role === "owner" ? "Only you — tap to add people" : "1 person";
+  return `${count} people`;
 }
 
 /** Circles you own first, with product-managed circles pinned above named ones. */
@@ -944,6 +896,7 @@ export function ConnectCirclesTab({
   if (vaultOwnerToken && actions && action === "join-circle") {
     return wrapNative((
       <JoinCircleFlow
+        pathname={ROUTES.CONNECT}
         busy={busy}
         initialCode={joinCode}
         // Wrapped, like `onJoin` on the next line. Handed raw, the Preview
@@ -974,6 +927,7 @@ export function ConnectCirclesTab({
   ) {
     return wrapNative((
       <CircleDetailFlow
+        pathname={ROUTES.CONNECT}
         livingCircleExperience
         memberSetup={searchParams.get("circleSetup") === "1"}
         onMemberSetupComplete={finishMemberSetup}
@@ -1156,12 +1110,7 @@ export function ConnectCirclesTab({
 
   const renderCircleRow = (circle: OneLocationCircleSummary) => {
     const kind = systemKindOf(circle);
-    const title =
-      isSystemCircleKind(kind) &&
-      circle.role === "owner" &&
-      circle.name === SYSTEM_CIRCLE_COPY[kind].title
-        ? SYSTEM_CIRCLE_COPY[kind].title
-        : circle.name;
+    const title = circle.name;
     const testId = kind
       ? `connect-circle-${kind}`
       : circle.role === "owner"

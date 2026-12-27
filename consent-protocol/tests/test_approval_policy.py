@@ -70,7 +70,7 @@ def test_the_server_copy_matches_the_apps_list() -> None:
     }
     always = {rule.split('"')[1] for rule in rows.values() if "always: true" in rule}
 
-    assert len(rows) == 85
+    assert len(rows) == 86
     assert auto == policy.AUTO_EXECUTE_ACTIONS
     assert smart == policy.SMART_APPROVAL_ACTIONS
     assert always == policy.ALWAYS_ALLOW_CATEGORIES

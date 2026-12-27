@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailInbox } from "@/components/gmail/mail-inbox";
+import { MailSearchBox } from "@/components/gmail/mail-search";
 import { filtersForAgent } from "@/lib/mail/mail-filters";
 import type { MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -62,6 +63,43 @@ describe("Mail search", () => {
     await act(async () => late(answer([mailRow("stale")])));
     expect(screen.queryByRole("option", { name: /stale/ })).toBeNull();
     expect(screen.getByRole("option", { name: /found subject/ })).toBeVisible();
+  });
+
+  it("keeps the highlighted option when emails arrive above it", async () => {
+    type("may");
+    fireEvent.keyDown(field(), { key: "ArrowUp" });
+    const everything = () => screen.getByRole("option", { name: "All results for may" });
+    expect(everything()).toHaveAttribute("aria-selected", "true");
+    await pause();
+    expect(screen.getByRole("option", { name: /found subject/ })).toHaveAttribute("aria-selected", "false");
+    expect(everything()).toHaveAttribute("aria-selected", "true");
+    expect(field()).toHaveAttribute("aria-activedescendant", everything().id);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    // Enter lists every result. It never opens the email that took the old place.
+    expect(mail.conversation).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeVisible();
+  });
+
+  it("never offers emails of the mailbox that was chosen before", async () => {
+    cleanup();
+    const home = { account: "account-home", connection: "grant-home", address: "me@home.test" };
+    const people = { rows: () => [], near: () => [] } as unknown as Parameters<typeof MailSearchBox>[0]["people"];
+    const of = (boxes: (typeof box)[]) => (
+      <MailSearchBox boxes={boxes} people={people} search={null} opened onOpenChange={vi.fn()} onSearch={vi.fn()} onOpenMail={vi.fn()} onClear={vi.fn()} />
+    );
+    mail.page.mockImplementation(async (of) => answer([mailRow(of === home ? "home" : "work")]));
+    const { rerender } = render(of([box]));
+    type("subject"); await pause();
+    expect(screen.getByRole("option", { name: /work subject/ })).toBeVisible();
+    rerender(of([home]));
+    expect(screen.queryByRole("option", { name: /work subject/ })).toBeNull();
+    await pause();
+    expect(screen.getByRole("option", { name: /home subject/ })).toBeVisible();
+    // The same mailboxes in another order are the same search.
+    rerender(of([home, box])); await pause();
+    rerender(of([box, home]));
+    expect(screen.getByRole("option", { name: /work subject/ })).toBeVisible();
   });
 
   it("works with the keyboard alone", async () => {

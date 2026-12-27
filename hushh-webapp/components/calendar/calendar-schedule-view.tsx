@@ -135,8 +135,11 @@ function FreeTimeDisclosure({ children, add }: { children: (close: () => void) =
 
 function FreeTime({ props, events, openings, complete, accountId, scoped, onBack }: { props: CalendarScheduleViewProps; events: CalendarEventSummary[]; openings: CalendarOpening[]; complete: boolean; accountId: string | null; scoped: CalendarBoardAccount[]; onBack: () => void }) {
   const [minutes, setMinutes] = useState<number>(30);
+  const [allHours, setAllHours] = useState(false);
   const { now, zone, date, today } = props;
-  const slots = useMemo(() => complete ? openingSlots(openings, minutes, now, zone) : [], [complete, openings, minutes, now, zone]);
+  const slots = useMemo(() => complete ? openingSlots(openings, minutes, now, zone, allHours) : [], [complete, openings, minutes, now, zone, allHours]);
+  // Early mornings, evenings and weekends stay one tap away, and are offered only when they hold an opening.
+  const outside = useMemo(() => complete && openingSlots(openings, minutes, now, zone, true).length > openingSlots(openings, minutes, now, zone).length, [complete, openings, minutes, now, zone]);
   const groups = [["Morning", slots.filter(slot => clockLabel(slot.start, zone).endsWith("am"))], ["Afternoon", slots.filter(slot => !clockLabel(slot.start, zone).endsWith("am"))]] as const;
   const signal = date === today ? timeSensitiveMeetings(events, now) : null;
   const busy = sortByStart(events.filter(event => isBusyMeeting(event)));
@@ -157,7 +160,8 @@ function FreeTime({ props, events, openings, complete, accountId, scoped, onBack
         : slots.length ? groups.filter(([, list]) => list.length).map(([name, list]) => <div key={name} className={styles.slotGroup}><h3>{name}</h3>
           <div className={styles.slotGrid}>{list.map(slot => <button key={slot.start} type="button" className={styles.slot} data-opening={slot.start} aria-haspopup="dialog" disabled={props.disabled}
             onClick={click => props.onBook(slot, accountId, click.currentTarget)}>{rangeLabel(slot.start, slot.end, zone)}</button>)}</div></div>)
-          : <p className={styles.empty}>{props.date < props.today ? "Choose today or a later date." : "No openings this long."}</p>}
+          : <p className={styles.empty}>{props.date < props.today ? "Choose today or a later date." : outside && !allHours ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}</p>}
+      {outside ? <button type="button" className={styles.backLink} onClick={() => setAllHours(value => !value)}>{allHours ? "Show weekday hours" : "Show all hours"}</button> : null}
       {busy.length ? <details className={styles.busy}><summary>Busy times</summary><ul>{busy.map(event => <li key={occurrenceKey(event)}><button type="button" onClick={click => props.onOpenEvent(event, click.currentTarget)}>
         <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span><span>{rangeLabel(eventInterval(event)!.start, eventInterval(event)!.end, zone)}</span></button></li>)}</ul></details> : null}
     </div>

@@ -191,6 +191,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "list_tasks",
         "create_task",
         "complete_task",
+        "reschedule_task",
         "propose_remove_task",
         "list_feed_activity",
         "dismiss_feed_item",

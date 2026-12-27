@@ -376,6 +376,14 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
 
     // Pick a Personal Wiki page: emits a 0ms ready reference pointer, zero synthetic File upload.
     const wikiBtn = await screen.findByTestId("attach-wiki-page-wpg_0123456789abcdef");
+    // Rows are named in plain words, and never show a line of what a page says.
+    expect(wikiBtn).toHaveTextContent("Founder Notes");
+    expect(wikiBtn).not.toHaveTextContent("Key priorities");
+    for (const [file, label] of [["memory.md", "Memory"], ["identity.md", "Identity"], ["soul.md", "Soul"], ["style.md", "Style"]] as const) {
+      const row = screen.getByTestId(`attach-wiki-core-${file}`);
+      expect(row).toHaveTextContent(label);
+      expect(row).not.toHaveTextContent(file);
+    }
     fireEvent.click(wikiBtn);
     await waitFor(() => expect(onSelectOneFile).toHaveBeenCalledTimes(1));
     expect(onSelectLocalFiles).not.toHaveBeenCalled();

@@ -52,7 +52,7 @@ describe("SosPanel", () => {
     }));
     const { rerender } = render(<SosPanel {...baseProps} recipients={contacts} deviceLocationPaused />);
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your SMS circle will receive an alert",
+      "Send an alert to your SMS Circle",
     );
     expect(getHoldButton()).toHaveAccessibleName(/to Contact 1, Contact 2, Contact 3, and 17 more$/);
     expect(screen.getByText(/^Alert Contact 1, Contact 2, Contact 3, and 17 more \(location updates are paused/)).toBeVisible();
@@ -78,7 +78,7 @@ describe("SosPanel", () => {
     );
     render(<SosPanel {...baseProps} recipients={threeContacts} />);
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your SMS circle will receive an alert",
+      "Send an alert to your SMS Circle",
     );
     expect(getHoldButton()).toHaveAccessibleName(/to Alice, Bob, and Carol$/);
   });
@@ -186,7 +186,7 @@ describe("SosPanel", () => {
       />,
     );
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your SMS circle will receive an alert",
+      "Send an alert to your SMS Circle",
     );
     expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
       /text message/i,
@@ -347,7 +347,7 @@ describe("SosPanel", () => {
       screen.queryByText("Send your location to emergency contacts."),
     ).toBeNull();
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your SMS circle will receive an alert",
+      "Send an alert to your SMS Circle",
     );
     expect(
       screen.queryByText("Your live location is included."),
@@ -649,7 +649,7 @@ describe("SosPanel", () => {
 
   it("fails closed and prompts to add a contact when none are ready", () => {
     const onTrigger = vi.fn();
-    render(<SosPanel {...baseProps} recipients={[]} onTrigger={onTrigger} />);
+    render(<SosPanel {...baseProps} recipients={[]} onTrigger={onTrigger} emergency={{countryCode: "IN", countryName: "India", number: "112"}} emergencyStatus="resolved" />);
     expect(
       screen.queryByRole("button", {
         name: /press and hold for two seconds/i,
@@ -660,7 +660,7 @@ describe("SosPanel", () => {
     expect(screen.queryByText("How SMS works")).toBeNull();
     expect(
       screen.getByText(
-        /Add trusted contacts to your SMS Circle, then hold for 2 seconds to alert them with your live location\./i,
+        /Safe preview. No alert will be sent/i,
       ),
     ).toBeInTheDocument();
     expect(
@@ -669,12 +669,17 @@ describe("SosPanel", () => {
     expect(
       screen.getByRole("button", { name: "Add emergency contacts" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Dial 112" })).toHaveAttribute("href", "tel:112");
+    expect(nativeSections.mock.lastCall?.[0]).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "activation" }),
+    ]));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     act(() => vi.advanceTimersByTime(3_000));
     expect(onTrigger).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("shows a plain-text local emergency number reference without a call link when emergency info is available", () => {
+  it("uses the resolved local number instead of the fallback", () => {
     render(
       <SosPanel
         {...baseProps}
@@ -683,14 +688,45 @@ describe("SosPanel", () => {
           countryCode: "US",
           countryName: "United States",
           number: "911",
-          label: "Emergency services",
         }}
       />,
     );
     const ref = screen.getByTestId("sms-local-emergency-reference");
     expect(ref).toHaveTextContent("911");
     expect(ref).toHaveTextContent("United States");
+    expect(screen.getByRole("link", { name: "Dial 911" })).toHaveAttribute("href", "tel:911");
+  });
+
+  it("cancels a hold before dispatch and aborts preparation", () => {
+    const prepare = vi.fn();
+    render(<SosPanel {...baseProps} onPrepareSend={prepare} />);
+    fireEvent.pointerDown(getHoldButton(), { button: 0, pointerId: 1 });
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(prepare.mock.calls[0]?.[0].aborted).toBe(true);
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(baseProps.onTrigger).not.toHaveBeenCalled();
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers an exit when preparation stalls before the owner reports busy", async () => {
+    const onTrigger = vi.fn(() => new Promise<void>(() => {}));
+    render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
+    fireEvent.pointerDown(getHoldButton(), { button: 0, pointerId: 1 });
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    expect(getHoldButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1);
+    expect(onTrigger).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the owner leave a pending dispatch without repeating or stopping it", () => {
+    render(<SosPanel {...baseProps} busy dispatchStatus="sending" emergency={null} />);
     expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1);
+    expect(baseProps.onTrigger).not.toHaveBeenCalled();
+    expect(baseProps.onStopSos).not.toHaveBeenCalled();
   });
 
   it("does not flash the empty state while the SMS Circle roster is refreshing", () => {
@@ -772,7 +808,7 @@ describe("SosPanel", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop alert" }));
     expect(onStopSos).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("alertdialog")).toBeVisible();
-    // Simulate stopBusy while promise is in flight: Escape / cancel cannot dismiss.
+    // Simulate stopBusy while promise is in flight: Escape alone cannot dismiss.
     rerender(<SosPanel {...baseProps} active stopBusy onStopSos={onStopSos} />);
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     expect(screen.getByRole("alertdialog")).toBeVisible();

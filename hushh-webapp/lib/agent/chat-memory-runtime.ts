@@ -6,8 +6,9 @@ import { SecureDurableResourceService, type DurableVersion } from "@/lib/service
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoint } from "@/lib/pkm/markdown-memory";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
-import { measureMemoryOperation } from "./memory-autowriter-telemetry";
+import { measureMemoryOperation, recordMemoryCheck } from "./memory-autowriter-telemetry";
 import { hasExplicitMemoryAsk, hasWikiCredential, wikiChatSource } from "@/lib/files/wiki/canonical-autowriter";
+import { addsInvalidMemoryDate, INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
 import { forgetRequest } from "@/lib/pkm/forget-request";
 import { removesFromDraft } from "./action-lifecycle";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
@@ -239,7 +240,7 @@ export function createChatMemoryRuntime(deps: {
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[];
     explicitChatSave?: boolean; surface?: "web" | "chat";
     /** Saved from chat without being asked about, and not a request to forget. */
-    quietly?: boolean }) => Promise<void>;
+    reviewed?: boolean; quietly?: boolean }) => Promise<void>;
   /** v2: the owner wants to see a change before it is saved. "Remember" and "forget" are already an answer. */
   askBeforeSaving?: () => boolean;
   /** v2: show a held change and call `answer` once. Returns what takes the question away. */
@@ -597,7 +598,12 @@ export function createChatMemoryRuntime(deps: {
         mode: input.mode, ownerText: [text], ownerRequests: proposed?.ownerRequests });
       if (!verdict.ok) {
         console.warn(`[ChatMemory] v2_${input.mode}_rejected reason=${verdict.reason.split(":")[0]}`);
+        recordMemoryCheck(input.mode, 1, "rejected");
         return { ok: false, reason: verdict.reason };
+      }
+      if (addsInvalidMemoryDate(currentMarkdown, verdict.markdown)) {
+        recordMemoryCheck(input.mode, 1, "rejected");
+        return { ok: false, reason: INVALID_MEMORY_DATE };
       }
       const { restoredPages } = verdict;
       if (!verdict.changedPages.length) return { ok: true, changedPages: [], restoredPages };
@@ -677,6 +683,7 @@ export function createChatMemoryRuntime(deps: {
         return;
       }
       held = null;
+      recordMemoryCheck("chat", mine.ids.size, "declined");
       void enqueue(async () => { withdrawMessages(mine.ids); await writePending(); }).catch(() => undefined);
     } });
   }
@@ -804,6 +811,7 @@ export function createChatMemoryRuntime(deps: {
           ownerText: snapshot.messages.filter(message => message.role === "user").map(message => message.content) });
         if (!verdict.ok) {
           console.warn(`[ChatMemory] v2_rewrite_rejected reason=${verdict.reason.split(":")[0]}`);
+          recordMemoryCheck("chat", snapshot.messages.length, "rejected");
           v2Rejections += 1;
           // One fresh attempt now, then two later runs with growing waits. Only
           // then is the batch given up, so it cannot hold back newer messages.
@@ -812,6 +820,11 @@ export function createChatMemoryRuntime(deps: {
           if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error(`MEMORY_REWRITE_REJECTED:${verdict.reason.split(":")[0]}`);
           nextMarkdown = currentMarkdown;
           dropped = verdict.reason;
+        } else if (addsInvalidMemoryDate(currentMarkdown, verdict.markdown)) {
+          // Consume the rejected source once without publishing or asking to approve invalid data.
+          recordMemoryCheck("chat", snapshot.messages.length, "rejected");
+          nextMarkdown = currentMarkdown;
+          dropped = "invalid_date";
         } else {
           ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict, currentMarkdown));
           removalPages = verdict.removalPages;
@@ -820,6 +833,7 @@ export function createChatMemoryRuntime(deps: {
             // The owner answered the earlier question while this was being prepared; act on that first.
             if (snapshot.shown && (held !== snapshot.shown || snapshot.shown.approved)) continue;
             hold(snapshot.messages, currentMarkdown, nextMarkdown, changedPages);
+            recordMemoryCheck("chat", snapshot.messages.length, "held");
             return false;
           }
         }
@@ -867,6 +881,7 @@ export function createChatMemoryRuntime(deps: {
             // A fast consolidation trigger is not permission to project every fact.
             explicitChatSave: !snapshot.messages.some(asksToForget) &&
               (Boolean(agreed) || (snapshot.messages.length > 0 && snapshot.messages.every(asksExplicitly))),
+            reviewed: Boolean(agreed) && !snapshot.messages.some(asksToForget),
             quietly: !agreed && !snapshot.messages.some(asksToForget) })
             .catch(() => undefined);
         }

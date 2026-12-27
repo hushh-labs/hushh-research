@@ -10,7 +10,7 @@
 .timeGrid input[type="date"], .timeGrid input[type="time"] { display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; -webkit-appearance: none; appearance: none; text-align: left; }
 .timeGrid input::-webkit-date-and-time-value { min-width: 0; margin: 0; text-align: left; }
 .timeGrid input::-webkit-datetime-edit { padding: 0; }
-.guestField { display: grid; min-width: 0; gap: .3rem; }
+.guestField, .titleField { display: grid; min-width: 0; gap: .3rem; }
 .accountIdentity { display: flex; align-items: center; gap: .5rem; min-width: 0; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 13px); font-weight: 400; line-height: var(--profile-type-description-line, normal); }
 .accountIdentity > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .description { font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, normal); }
@@ -32,3 +32,12 @@
 /* A live warning when the typed time overlaps a meeting on any connected calendar. */
 .clash { margin: 0; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fcd34d; }
+
+/* Asked over this dialog: Calendar's 16 and 14 sizes, and a shade level with the dialog so it dims it. */
+.discard {
+  --foundation-title2-size: 16px; --foundation-title2-line: 22px; --foundation-title2-weight: 600;
+  --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
+  --type-button-label-size: 14px; --type-button-label-line: 20px;
+}
+.discardShade { z-index: var(--z-dialog); }
+.discard button { min-height: 44px; }

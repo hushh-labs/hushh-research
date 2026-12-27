@@ -306,21 +306,26 @@ def test_booking_link_requires_manage_and_selects_writable_account():
     assert resolved.max_uses == 1
 
 
-def test_guests_can_book_evenings_and_weekends_by_default():
-    """Unconfigured owners are bookable all day, every day, with 15 minutes notice."""
+def whole_day(tz):
+    return AvailabilitySchedule.retired_booking_defaults(tz)[0]
+
+
+def test_guests_book_weekday_working_hours_by_default():
+    """Unconfigured owners are bookable Monday to Friday, 9 to 6, with 15 minutes notice."""
     tz = "Asia/Kolkata"
     schedule = AvailabilitySchedule.booking_default(tz)
-    assert sorted(schedule.weekly) == list(range(7))
-    now = clock("2026-03-14T04:00")  # Saturday 09:30 local
-    result = candidate_slots(schedule, EventType(), now, now + timedelta(days=2), now, [], [], tz)
+    now = clock("2026-03-13T04:00")  # Friday 09:30 local
+    result = candidate_slots(
+        schedule, EventType(), now, now + timedelta(days=3, hours=12), now, [], [], tz
+    )
     local = [
         datetime.fromisoformat(x["start_at"]).astimezone(ZoneInfo(tz)) for x in result["slots"]
     ]
-    saturday = [t for t in local if t.date().isoformat() == "2026-03-14"]
-    sunday = [t for t in local if t.date().isoformat() == "2026-03-15"]
-    assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "23:30"
-    assert sunday[0].strftime("%H:%M") == "00:00" and sunday[-1].strftime("%H:%M") == "23:30"
-    assert any(t.hour < 8 for t in local) and any(t.hour >= 22 for t in local)
+    assert {t.date().isoformat() for t in local} == {"2026-03-13", "2026-03-16"}
+    friday = [t for t in local if t.date().isoformat() == "2026-03-13"]
+    assert friday[0].strftime("%H:%M") == "10:00" and friday[-1].strftime("%H:%M") == "17:30"
+    monday = [t for t in local if t.date().isoformat() == "2026-03-16"]
+    assert monday[0].strftime("%H:%M") == "09:00" and monday[-1].strftime("%H:%M") == "17:30"
 
 
 @pytest.mark.parametrize(
@@ -328,7 +333,7 @@ def test_guests_can_book_evenings_and_weekends_by_default():
 )
 def test_a_guest_sees_whole_local_days_in_chronological_order(tz):
     """The owner's zone never decides a guest's day: each slot is filed under the guest's own date."""
-    schedule = AvailabilitySchedule.booking_default("Europe/London")
+    schedule = whole_day("Europe/London")
     event = EventType()
     now = clock("2026-03-01T00:00")
     start = clock("2026-03-10T00:00")
@@ -343,14 +348,14 @@ def test_a_guest_sees_whole_local_days_in_chronological_order(tz):
     assert middle[-1] + timedelta(minutes=event.duration_minutes) <= middle[0] + timedelta(days=1)
 
 
-def test_the_whole_day_default_is_one_full_civil_day_even_when_the_clocks_change():
+def test_a_whole_day_is_one_full_civil_day_even_when_the_clocks_change():
     """00:00 to 23:59 is stored (older pods reject 24:00) but read as the whole day, 23 or 25 hours long."""
     for tz, day, hours in [
         ("UTC", date(2026, 3, 14), 24),
         ("America/Los_Angeles", date(2026, 3, 8), 23),
         ("America/Los_Angeles", date(2026, 11, 1), 25),
     ]:
-        ((opens, closes),) = AvailabilitySchedule.booking_default(tz).ranges(day)
+        ((opens, closes),) = whole_day(tz).ranges(day)
         assert (closes - opens) == timedelta(hours=hours)
         assert opens.astimezone(ZoneInfo(tz)).strftime("%H:%M") == "00:00"
     # Negative control: an owner's own 00:00 to 18:00 is not stretched to the whole day.
@@ -359,84 +364,83 @@ def test_the_whole_day_default_is_one_full_civil_day_even_when_the_clocks_change
     assert closes - opens == timedelta(hours=18)
 
 
-def test_both_default_generations_are_guest_hours_not_the_owners_working_hours():
-    for default in (
+def _row(schedule):
+    """Stored rows are JSON: weekday keys come back as strings."""
+    return json.loads(json.dumps(schedule.model_dump(mode="json")))
+
+
+def test_only_the_wide_hours_earlier_builds_stored_count_as_never_chosen():
+    for wide in AvailabilitySchedule.retired_booking_defaults("Asia/Kolkata"):
+        assert AvailabilitySchedule.never_chosen(_row(wide))
+        # The same hours asked for by the owner are named, and stay.
+        assert not AvailabilitySchedule.never_chosen(_row(wide.as_chosen()))
+        assert wide.as_chosen().weekly == wide.weekly
+        assert not AvailabilitySchedule.never_chosen(
+            _row(wide.model_copy(update={"overrides": {date(2026, 3, 10): []}}))
+        )
+    for kept in (
         AvailabilitySchedule.booking_default("Asia/Kolkata"),
-        AvailabilitySchedule.legacy_booking_default("Asia/Kolkata"),
+        AvailabilitySchedule.standard("Asia/Kolkata"),
     ):
-        assert default.is_booking_default()
-    assert not AvailabilitySchedule.standard("Asia/Kolkata").is_booking_default()
-    legacy = json.loads(
-        json.dumps(AvailabilitySchedule.legacy_booking_default("UTC").model_dump(mode="json"))
-    )
-    assert AvailabilitySchedule.is_legacy_booking_default(legacy)
-    legacy["weekly"]["0"] = [{"start": "08:00", "end": "21:00"}]
-    assert not AvailabilitySchedule.is_legacy_booking_default(legacy)
-
-
-@pytest.mark.parametrize(
-    "saved,expected",
-    [
-        (AvailabilitySchedule.standard("Asia/Kolkata"), True),
-        (AvailabilitySchedule.booking_default("Asia/Kolkata"), False),
-        (
-            AvailabilitySchedule(
-                time_zone="Asia/Kolkata",
-                weekly={d: [{"start": "08:00", "end": "18:00"}] for d in range(5)},
-            ),
-            False,
-        ),
-        (
-            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(update={"name": "Clinic"}),
-            False,
-        ),
-        (
-            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(
-                update={"overrides": {datetime(2026, 3, 10).date(): []}}
-            ),
-            False,
-        ),
-    ],
-)
-def test_only_the_first_provisioned_hours_count_as_never_chosen(saved, expected):
-    # Stored rows are JSON: weekday keys come back as strings.
-    row = json.loads(json.dumps(saved.model_dump(mode="json")))
-    assert AvailabilitySchedule.is_first_provisioned(row) is expected
-    assert AvailabilitySchedule.is_first_provisioned({"id": "default"}) is False
+        assert not AvailabilitySchedule.never_chosen(_row(kept))
+        assert kept.as_chosen() is kept
+    edited = _row(AvailabilitySchedule.retired_booking_defaults("UTC")[1])
+    edited["weekly"]["0"] = [{"start": "08:00", "end": "21:00"}]
+    assert not AvailabilitySchedule.never_chosen(edited)
+    assert not AvailabilitySchedule.never_chosen({"id": "default"})
 
 
 @pytest.mark.asyncio
-async def test_hours_never_chosen_widen_but_chosen_hours_stay(engine):
+async def test_hours_never_chosen_become_weekdays_but_chosen_hours_stay(engine):
     kolkata = OwnerRequest(action="schedules", time_zone="Asia/Kolkata")
-    first = (await engine.owner(owner, kolkata))["schedules"][0]
-    assert (
-        first["weekly"]
-        == AvailabilitySchedule.booking_default("Asia/Kolkata").model_dump(mode="json")["weekly"]
-    )
 
-    async def store(schedule):
+    async def read():
+        return (await engine.owner(owner, kolkata))["schedules"][0]
+
+    async def store(schedule, *links):
         async with engine.store.session(owner, write=True) as db:
             await db.put("schedule", schedule.model_dump(mode="json"))
+            for link in links:
+                await db.put("link", link)
 
-    # Weekday office hours stored on the owner's behalf before this default existed.
-    await store(AvailabilitySchedule.standard("Europe/Berlin"))
-    widened = (await engine.owner(owner, kolkata))["schedules"][0]
-    assert widened["time_zone"] == "Europe/Berlin"
-    assert sorted(map(int, widened["weekly"])) == list(range(7))
-    assert widened["weekly"]["0"] == [{"start": "00:00", "end": "23:59"}]
-
-    # The 08:00 to 22:00 daily default stored earlier is widened the same way.
-    await store(AvailabilitySchedule.legacy_booking_default("Europe/Berlin"))
-    legacy = (await engine.owner(owner, kolkata))["schedules"][0]
-    assert legacy["weekly"]["6"] == [{"start": "00:00", "end": "23:59"}]
-
-    # Negative control: hours the owner chose are never rewritten.
-    chosen = AvailabilitySchedule(
-        time_zone="Europe/Berlin", weekly={0: [{"start": "10:00", "end": "12:00"}]}
+    assert await read() == AvailabilitySchedule.booking_default("Asia/Kolkata").model_dump(
+        mode="json"
     )
-    await store(chosen)
-    kept = (await engine.owner(owner, kolkata))["schedules"][0]
-    assert kept["weekly"] == chosen.model_dump(mode="json")["weekly"]
+    for wide in AvailabilitySchedule.retired_booking_defaults("Europe/Berlin"):
+        await store(wide)
+        assert await read() == AvailabilitySchedule.booking_default("Europe/Berlin").model_dump(
+            mode="json"
+        )
+
+    # Negative controls: hours the owner chose are never rewritten, office hours and any-time included.
+    whole = whole_day("Europe/Berlin")
+    for chosen in (
+        AvailabilitySchedule(
+            time_zone="Europe/Berlin", weekly={0: [{"start": "10:00", "end": "12:00"}]}
+        ),
+        AvailabilitySchedule.standard("Europe/Berlin"),
+    ):
+        await store(chosen)
+        assert await read() == chosen.model_dump(mode="json")
+    review = await engine.owner(
+        owner, OwnerRequest(action="review", schedule=whole, time_zone="Europe/Berlin")
+    )
+    await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert (await read())["weekly"] == whole.model_dump(mode="json")["weekly"]
+
+    # A private agent approved its live link with these exact hours: they hold until that link is revoked.
+    link = {
+        "id": "private",
+        "event": EventType().model_dump(mode="json"),
+        "private_booking": {"schedule": whole.model_dump(mode="json")},
+    }
+    await store(whole, link)
+    assert await read() == whole.model_dump(mode="json")
+    link["event"]["is_active"] = False
+    await store(whole, link)
+    assert await read() == AvailabilitySchedule.booking_default("Europe/Berlin").model_dump(
+        mode="json"
+    )
 
 
 @pytest.mark.asyncio

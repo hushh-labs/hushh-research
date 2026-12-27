@@ -1,0 +1,299 @@
+"""A whole series answered from the Invitations tab, and an all-day invitation offered another day."""
+
+import copy
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import HTTPException
+
+from api.routes.one import calendar_workspace as hub
+from api.routes.one import pod_calendar_invitations as doors
+from hushh_mcp.services import calendar_rsvp_batch as batch
+from hushh_mcp.services.calendar_holds import CalendarHoldService, at_held_time, organizer_digest
+from hushh_mcp.services.calendar_invitation_review import digest, series_review
+from hushh_mcp.services.calendar_schedule_service import (
+    CalendarScheduleService,
+    local_day_window,
+    proposed_time_paragraph,
+    whole_local_day,
+)
+from hushh_mcp.services.google_connection_service import GoogleConnectionError
+from tests.test_pod_calendar_invitation_offers import OFFER_DAY, served  # noqa: F401
+from tests.test_pod_calendar_invitations import WINDOW, _digest
+
+EMAIL = "owner@example.test"
+BINDING = ("person", "calendar", "grant")
+
+
+def _series(**over):
+    return {
+        "id": "i1",
+        "calendar_id": "primary",
+        "etag": "v1",
+        "can_respond": True,
+        "response_status": "needsAction",
+        "recurring_event_id": "s1",
+        "series_available": True,
+        "master_revision": digest("v1"),
+        "review_ref": digest("ref"),
+        "review_revision": digest("revision"),
+        "conflicts": [],
+        **over,
+    }
+
+
+def _snapshot(*events):
+    return {
+        **WINDOW,
+        "events": list(events),
+        "account_email": EMAIL,
+        "complete": True,
+        "unreadable_calendars": [],
+    }
+
+
+class _Log:
+    def __init__(self):
+        self.rows = []
+
+    async def replay(self):
+        return self.rows.copy()
+
+    async def append(self, kind, payload, expected_seq=None):
+        self.rows.append(
+            {"seq": len(self.rows) + 1, "kind": kind, "payload": copy.deepcopy(payload)}
+        )
+
+
+def _calendar(events, writes):
+    async def provider(**kw):
+        target = kw["path"].split("/")[-1]
+        if kw["method"] == "GET":
+            series = target.startswith("s")
+            return {
+                "id": target,
+                "etag": "v1",
+                "attendees": [{"email": EMAIL, "responseStatus": "needsAction"}],
+                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {"recurringEventId": "s1"}),
+            }
+        await kw["before_write"]()
+        writes.append(target)
+        return {"id": target, "attendees": kw["payload"]["attendees"]}
+
+    return SimpleNamespace(
+        _read_binding=AsyncMock(return_value=BINDING),
+        invitations=AsyncMock(return_value=_snapshot(*events)),
+        attendance_patch=CalendarScheduleService.attendance_patch,
+        calendar=SimpleNamespace(
+            _request=provider,
+            connections=SimpleNamespace(status=AsyncMock(return_value={"google_email": EMAIL})),
+        ),
+    )
+
+
+async def test_a_signed_series_row_answers_the_whole_series_with_one_write_and_no_reason():
+    event, writes = _series(), []
+    schedule = _calendar([event], writes)
+    review = await series_review(schedule, "person", "default", _snapshot(event))
+    (row,) = review["rows"]
+
+    def request(**over):
+        reply = {**row, "response": "declined", "scope": "series", **over}
+        return doors.InvitationBatch(
+            **WINDOW, card=review["card"], chat=review["chat"], items=[reply]
+        )
+
+    result = await batch.execute(_Log(), "person", request(), schedule, AsyncMock())
+    assert result["results"][0]["status"] == "declined"
+    # The master is written once. No single date is.
+    assert writes == ["s1"]
+    # Another owner, another account and a changed row are all refused before any write.
+    with pytest.raises(batch.ReviewRefused):
+        await batch.execute(_Log(), "someone-else", request(), schedule, AsyncMock())
+    moved = request()
+    moved.account_id = "a" * 32
+    with pytest.raises(batch.ReviewRefused):
+        await batch.execute(_Log(), "person", moved, schedule, AsyncMock())
+    with pytest.raises(batch.ReviewRefused):
+        await batch.execute(
+            _Log(), "person", request(revision=digest("other")), schedule, AsyncMock()
+        )
+    assert writes == ["s1"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"series_available": False},
+        {"response_status": "accepted"},
+        {"can_respond": False},
+        {"review_revision": None},
+    ],
+)
+async def test_nothing_but_a_pending_series_the_owner_can_answer_is_signed(change):
+    schedule = _calendar([], [])
+    assert await series_review(schedule, "person", "default", _snapshot(_series(**change))) is None
+    # A list with no series never asks for the login again.
+    schedule._read_binding.assert_not_awaited()
+
+
+async def test_a_login_that_changed_leaves_the_list_readable_without_series_replies():
+    schedule = _calendar([], [])
+    schedule._read_binding.side_effect = GoogleConnectionError("changed", status_code=409)
+    assert await series_review(schedule, "person", "default", _snapshot(_series())) is None
+
+
+async def test_the_private_list_carries_the_series_row_and_no_provider_id(served, monkeypatch):  # noqa: F811
+    times = {"start": {"dateTime": WINDOW["start_at"]}, "end": {"dateTime": WINDOW["end_at"]}}
+    snapshot = _snapshot({**_series(), "title": "Standup", **times})
+    monkeypatch.setattr(served.schedule, "invitations", AsyncMock(return_value=snapshot))
+    listed = await doors.run_invitations(doors.InvitationList(**WINDOW))
+    (row,) = listed["review"]["rows"]
+    assert row["ref"] == listed["events"][0]["review_ref"]
+    assert set(row) == {"ref", "revision", "proof"} and "s1" not in str(listed["review"])
+
+
+@pytest.mark.parametrize("from_chat", [False, True])
+async def test_the_shared_list_signs_for_the_tab_and_leaves_a_chat_card_alone(
+    monkeypatch, from_chat
+):
+    schedule = _calendar([], [])
+    monkeypatch.setattr(hub, "_selected_schedule", lambda _account: schedule)
+    monkeypatch.setattr(
+        hub, "invitation_response_with_portraits", AsyncMock(return_value=_snapshot(_series()))
+    )
+    monkeypatch.setattr(hub, "restore_receipts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(hub, "SqlReplyLedger", lambda *_: None)
+    monkeypatch.setattr(hub, "admit_hub_content", AsyncMock())
+    card = {"review_card": "1" * 10 + "." + "a" * 24, "review_chat": "chat"} if from_chat else {}
+    data = await hub.invitations(
+        hub.CalendarInvitationsWindow(**WINDOW, **card), hub.Response(), "person"
+    )
+    assert ("review" in data) is not from_chat
+    assert ("receipts" in data) is from_chat
+
+
+def _day(date=OFFER_DAY, zone="UTC"):
+    start, end = local_day_window(date, zone)
+    return {"offer_start": start.isoformat(), "offer_end": end.isoformat()}
+
+
+async def test_an_all_day_invitation_is_offered_one_whole_day_held_until_midnight(served):  # noqa: F811
+    draft = await doors.run_invitation_draft(
+        doors.InvitationDraft(**WINDOW, id=_digest(), reason="Travelling", **_day())
+    )
+    assert ", all day (UTC). Please confirm" in draft["body"]
+    assert "I am holding this day for 24 hours." in draft["body"]
+    assert "minutes" not in draft["body"] and "00:00" not in draft["body"]
+    # The double stands in for the real reader, which is given the day as 00:00 to 24:00.
+    seen = {}
+
+    async def proposed(**kw):
+        seen.update(kw)
+        return {
+            "start_at": f"{OFFER_DAY}T00:00:00Z",
+            "end_at": _day()["offer_end"].replace("+00:00", "Z"),
+            "conflicts": [],
+        }
+
+    served.schedule._proposed_time = proposed
+    result = await doors.run_invitation_offer(
+        doors.InvitationOffer(**WINDOW, id=_digest(), reason="Travelling", **_day())
+    )
+    assert (seen["date"], seen["start_time"], seen["end_time"]) == (OFFER_DAY, "00:00", "24:00")
+    assert result["calendar"] == "declined" and result["hold"]["state"] == "active"
+
+
+async def test_only_one_exact_day_passes_the_length_limit(served):  # noqa: F811
+    start, end = (datetime.fromisoformat(value) for value in _day().values())
+    for first, last in (
+        (start + timedelta(hours=1), end + timedelta(hours=1)),
+        (start, end + timedelta(days=1)),
+        (start, end - timedelta(hours=1)),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await doors.run_invitation_offer(
+                doors.InvitationOffer(
+                    **WINDOW,
+                    id=_digest(),
+                    offer_start=first.isoformat(),
+                    offer_end=last.isoformat(),
+                )
+            )
+        assert refused.value.status_code == 422
+    assert served.schedule.replies == []
+
+
+def test_a_day_is_whole_in_its_own_zone_through_a_clock_change():
+    zone = "America/Chicago"
+    for date, hours in (("2030-03-10", 23), ("2030-11-03", 25), ("2030-07-01", 24)):
+        start, end = local_day_window(date, zone)
+        assert end - start == timedelta(hours=hours) and whole_local_day(start, end, zone)
+        assert not whole_local_day(start, end, "UTC")
+    timed = proposed_time_paragraph(
+        "2030-07-01T15:00:00Z", "2030-07-01T15:30:00Z", 30, "UTC", hold=True
+    )
+    assert "30 minutes" in timed and "I am holding this time for" in timed
+
+
+@pytest.mark.parametrize(
+    "zone", ["America/Chicago", "Asia/Kolkata", "Pacific/Auckland", "Pacific/Honolulu", "UTC"]
+)
+def test_a_held_day_is_confirmed_by_that_day_only(zone):
+    start = datetime(2030, 7, 1, tzinfo=ZoneInfo(zone)).astimezone(UTC)
+    end = datetime(2030, 7, 2, tzinfo=ZoneInfo(zone)).astimezone(UTC)
+
+    def all_day(first, last):
+        return {"start": {"date": first}, "end": {"date": last}}
+
+    assert at_held_time(all_day("2030-07-01", "2030-07-02"), start, end)
+    for wrong in (
+        all_day("2030-06-30", "2030-07-01"),
+        all_day("2030-07-02", "2030-07-03"),
+        all_day("2030-07-01", "2030-07-03"),
+    ):
+        assert not at_held_time(wrong, start, end)
+    # A half-hour hold is never confirmed by an all-day event around it.
+    assert not at_held_time(
+        all_day("2030-07-01", "2030-07-02"), start, start + timedelta(minutes=30)
+    )
+    event = {
+        "id": "new",
+        "organizer": {"email": "maya@example.com"},
+        "attendees": [{"self": True, "response_status": "accepted"}],
+        **all_day("2030-07-01", "2030-07-02"),
+    }
+    row = {
+        "provider_event_id": "hold",
+        "organizer_hash": organizer_digest("maya@example.com"),
+        "start_at": start,
+        "end_at": end,
+    }
+    assert CalendarHoldService._confirms(event, row)
+    assert not CalendarHoldService._confirms({**event, "attendees": []}, row)
+
+
+@pytest.mark.parametrize("reason", ["", "Travelling that week"])
+async def test_a_calendar_only_decline_keeps_an_optional_reason_and_never_writes_mail(
+    monkeypatch, reason
+):
+    from hushh_mcp.services.calendar_attendance_confirmation import require_rsvp_review
+    from tests.services.test_calendar_attendance_service import _service
+
+    service, calendar, _db, mail = _service(monkeypatch)
+    calendar.event["attendees"][1]["responseStatus"] = "needsAction"
+    payload = hub.CalendarRsvpReview(
+        event_id="event/id", response_status="declined", time_zone="UTC", decline_reason=reason
+    )
+    review = await service.review(
+        user_id="owner",
+        review_kind="rsvp",
+        **payload.model_dump(exclude={"account_id"}, exclude_none=True),
+    )
+    plan = service._open(review["review_token"], "calendar-review-v1")
+    require_rsvp_review(plan, review_id=review["review_id"], account_id="default")
+    assert plan["decline_reason"] == reason and plan["response_status"] == "declined"
+    assert review["message"] is None and not mail.sends

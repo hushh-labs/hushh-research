@@ -9,7 +9,7 @@ vi.mock("@/lib/auth/firebase-session-owner", () => ({
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => session.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === session.epoch }));
 
-import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
+import { confirmedMemoryCopy, syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
 
 const save = (markdown: string, updatedAt: string | null = "2026-12-19T10:00:00.000Z", userId = "owner") =>
   syncMemoryDocumentToPod({ userId, markdown, updatedAt });
@@ -22,6 +22,20 @@ beforeEach(() => {
 });
 
 describe("the sandbox's copy of memory.md", () => {
+  it("only acknowledges the exact current receipt, including across a chat switch", async () => {
+    const time = "2026-12-19T10:00:00.000Z";
+    const old = save("Old city", time);
+    const check = confirmedMemoryCopy("owner", "Old city", time);
+    await save("New city", time);
+    await old;
+    expect(await check).toBe(false);
+    expect(await confirmedMemoryCopy("owner", "New city", time)).toBe(true);
+    expect(await confirmedMemoryCopy("owner", "New city", "2026-12-19T09:00:00.000Z")).toBe(false);
+    session.epoch++;
+    expect(await confirmedMemoryCopy("owner", "New city", time)).toBe(false);
+    expect(sent()).toHaveLength(2);
+  });
+
   it("sends each new text once and dates an unsaved memory before any save", async () => {
     await save("one", null);
     await save("one", null);

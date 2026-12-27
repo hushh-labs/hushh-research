@@ -185,14 +185,18 @@ function navOptionForKey(
   // Feed is the single notification home in the persistent navigation. Its
   // "Needs you" requests and unread feed_events overlap for several domains
   // but not all of them. Counts alone cannot calculate that union exactly, so
-  // use an honest attention dot instead of double-counting or hiding activity.
-  let badge: "dot" | undefined;
-  if (key === "feed") {
-    if ((pendingConsents ?? 0) > 0 || (feedUnreadCount ?? 0) > 0) {
-      badge = "dot";
-    }
-  }
-  return { ...option, badge };
+  // show the larger of the two: at least that many things wait, and nothing is
+  // counted twice. The spoken name says each part. An unknown count adds nothing.
+  if (key !== "feed") return option;
+  const requests = pendingConsents ?? 0;
+  const unread = feedUnreadCount ?? 0;
+  const badge = Math.max(requests, unread);
+  if (badge <= 0) return option;
+  const badgeLabel = [
+    requests > 0 ? `${requests} ${requests === 1 ? "request needs" : "requests need"} you` : null,
+    unread > 0 ? `${unread} unread` : null,
+  ].filter(Boolean).join(", ");
+  return { ...option, badge, badgeLabel, badgeMax: 99 };
 }
 
 export const Navbar = ({

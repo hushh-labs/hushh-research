@@ -15,11 +15,14 @@ import {
   compactRange, friendlyName, intervalOf, organizerName,
   type InvitationClash, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
+import { seriesSummary } from "@/lib/calendar/invitation-series";
+import type { Scope } from "@/lib/calendar/invitation-review";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { MeetingHeaderIllustration } from "./calendar-meeting-inspector";
 import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
+import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
 import styles from "./calendar-invitation-detail-dialog.module.css";
@@ -127,6 +130,7 @@ export function InvitationDetailDialog({
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
   const when = event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "All day");
+  const allDay = Boolean(event.start?.date);
   const orgName = organizerName(event.organizer);
   const conferenceUrl = event.response_status === "accepted" ? event.conference_url || null : null;
   const htmlLink = safeMeetingUrl(event.html_link);
@@ -194,7 +198,7 @@ export function InvitationDetailDialog({
             <MeetingHeaderIllustration />
             <div className={meeting.headerActions}>
               {onOfferTime ? (
-                <button type="button" className={meeting.circleBtn} aria-label="Edit invitation time" disabled={busy} onClick={onOfferTime}>
+                <button type="button" className={meeting.circleBtn} aria-label={allDay ? "Offer another day" : "Edit invitation time"} disabled={busy} onClick={onOfferTime}>
                   <Pencil aria-hidden size={15} strokeWidth={1.9} />
                 </button>
               ) : null}
@@ -232,6 +236,7 @@ export function InvitationDetailDialog({
               <div className={meeting.titleBlock}>
                 <DialogTitle className={meeting.title}>{title}</DialogTitle>
                 <p className={meeting.subtitle}>{when}</p>
+                {event.recurring_event_id || event.series_available ? <p className={meeting.subtitle}>{seriesSummary(event)}</p> : null}
               </div>
             </div>
 
@@ -309,7 +314,7 @@ export function InvitationDetailDialog({
 
             <div className={meeting.actionPills}>
               {onOfferTime ? (
-                <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>Offer another time</button>
+                <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>{allDay ? "Offer another day" : "Offer another time"}</button>
               ) : null}
               <button type="button" className={meeting.pillSoft} aria-expanded={briefOpen} onClick={() => setBriefOpen(open => !open)}>Prep brief</button>
             </div>
@@ -330,36 +335,47 @@ export function InvitationDetailDialog({
 }
 
 /**
- * Screenshot 7: Exact `Decline invitation` Dialog.
- * Triggered automatically when clicking `No` in Screenshot 6 or `Decline` on an invitation card.
+ * Decline an invitation. One tap answers on Calendar; the reason is optional and an email is a
+ * separate choice. A repeating invitation asks whether every date or only the next one is meant,
+ * and an email answers a single date only.
  */
 export function DeclineInvitationDialog({
-  title,
+  event,
   organizer,
   accountEmail,
   initial,
+  series,
+  started = false,
   busy,
   notice,
+  onDecline,
   onDraftEmail,
   onClose,
 }: {
-  title: string;
+  event: CalendarInvitation;
   organizer: string;
   accountEmail?: string | null;
   initial?: string;
+  /** Every date of this repeating invitation can be answered at once. */
+  series: boolean;
+  /** The next date has already begun, so only the whole series is left to answer. */
+  started?: boolean;
   busy: boolean;
   notice: string | null;
+  onDecline: (reason: string, scope: Scope) => void;
   onDraftEmail: (reason: string) => void;
   onClose: () => void;
 }) {
   const inputId = useId();
-  const [reason, setReason] = useState(initial?.trim() || DEFAULT_DECLINE_REASON);
+  const [reason, setReason] = useState(initial?.trim() ?? "");
+  // Coming back from the email means the owner had chosen the single date.
+  const [scope, setScope] = useState<Scope>(series && !initial?.trim() ? "series" : "instance");
   const trimmed = reason.trim();
   const acctLabel = accountKindLabel(accountEmail);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (trimmed) onDraftEmail(trimmed);
+  const submit = (submitted: FormEvent) => {
+    submitted.preventDefault();
+    if (!busy) onDecline(trimmed, scope);
   };
 
   return (
@@ -379,23 +395,24 @@ export function DeclineInvitationDialog({
         </header>
 
         <div className={styles.declineMetaRow}>
-          <p className={styles.declineEventTitle}>{title}</p>
+          <p className={styles.declineEventTitle}>{event.title?.trim() || "Untitled invitation"}</p>
           <span className={styles.declineAccount}>{acctLabel}</span>
         </div>
 
+        {series ? <SeriesScope event={event} scope={scope} started={started} busy={busy} onScope={setScope} /> : null}
+
         <div className={styles.reasonCard}>
           <label htmlFor={inputId} className={styles.reasonLabel}>
-            One-line reason for {organizer}
+            One-line reason for {organizer} (optional)
           </label>
           <input
             id={inputId}
             name="reason"
             className={styles.reasonInput}
             maxLength={Math.min(240, MAX_REASON)}
-            required
             autoComplete="off"
             value={reason}
-            onChange={event => setReason(event.target.value)}
+            onChange={change => setReason(change.target.value)}
           />
         </div>
 
@@ -406,8 +423,9 @@ export function DeclineInvitationDialog({
               type="button"
               className={styles.quickPill}
               data-active={trimmed === option || undefined}
+              aria-pressed={trimmed === option}
               disabled={busy}
-              onClick={() => setReason(option)}
+              onClick={() => setReason(trimmed === option ? "" : option)}
             >
               {option}
             </button>
@@ -416,9 +434,14 @@ export function DeclineInvitationDialog({
 
         {notice ? <p className={styles.notice} role="alert">{notice}</p> : null}
 
-        <button type="submit" className={styles.draftBtn} disabled={busy || !trimmed}>
-          {busy ? "Drafting…" : "Draft email"}
+        <button type="submit" className={styles.draftBtn} disabled={busy}>
+          {busy ? "Declining…" : scope === "series" ? "Decline whole series" : "Decline"}
         </button>
+        {scope === "instance" ? (
+          <button type="button" className={styles.quickPill} disabled={busy} onClick={() => onDraftEmail(trimmed || DEFAULT_DECLINE_REASON)}>
+            Draft email
+          </button>
+        ) : null}
       </form>
     </ModalShell>
   );

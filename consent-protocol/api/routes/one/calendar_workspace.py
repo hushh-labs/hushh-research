@@ -64,6 +64,7 @@ from hushh_mcp.services.calendar_directory_portraits import (
     calendar_directory_portraits,
     invitation_response_with_portraits,
 )
+from hushh_mcp.services.calendar_invitation_review import series_review
 from hushh_mcp.services.calendar_read_runtime import read_cache_scope
 from hushh_mcp.services.calendar_rsvp_batch import (
     InvitationBatch,
@@ -312,6 +313,8 @@ async def invitations(
                 SqlReplyLedger(schedule, firebase_uid), firebase_uid, payload, data["events"]
             )
             await admit_hub_content(firebase_uid, "one_calendar_invitations")
+        else:
+            data["review"] = await series_review(schedule, firebase_uid, payload.account_id, data)
         return data
     except Exception as exc:
         raise _http(exc) from exc

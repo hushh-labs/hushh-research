@@ -159,7 +159,10 @@ def test_a_brief_for_today_leaves_out_what_came_before():
     assert "Sign it" in answer.text and "Pick a date" not in answer.text
     assert "1 other thing still needs you in [Mail]" in answer.text
     none = brief([box([old])], since=today)
-    assert none.text.startswith("Nothing in your mail from today needs you.")
+    # One sentence: it never says nothing needs the owner and then that something does.
+    assert none.text == (
+        "Nothing from today needs you, but 1 other thing still needs you in [Mail](/one/gmail)."
+    )
     assert "Pick a date" not in none.text and none.message_ids == []
 
 
@@ -205,6 +208,34 @@ def test_an_unfinished_check_never_says_nothing_needs_you():
     assert late.text.startswith("Nothing needs you in the mail checked so far.")
     assert "came in after 2:00 PM" in late.text and "Reconnect it in Connections" in late.text
     assert not late.complete
+
+
+@pytest.mark.parametrize(
+    ("since", "lead"),
+    [
+        (NOW.date(), "Nothing from today needs you so far, but 2 other things still need you in "),
+        (
+            NOW.date().replace(day=23),
+            "Nothing since Dec 23 needs you so far, but 2 other things still need you in ",
+        ),
+    ],
+)
+def test_an_unfinished_brief_never_says_nothing_and_then_something(since, lead):
+    old = [card("m1", "Pick a date"), card("m2", "Sign it")]
+    for item in old:
+        item["evidence"][0]["on"] = "2026-12-20"
+    answer = brief([box(old, current=False)], since=since)
+    assert answer.text.startswith(f"{lead}[Mail](/one/gmail).\n\n") and not answer.complete
+    assert answer.text.count("still need you") == 1
+    assert "Nothing needs you" not in answer.text
+
+
+def test_an_unfinished_brief_that_shows_something_still_counts_the_rest():
+    old, new = card("m1", "Pick a date"), card("m2", "Sign it")
+    old["evidence"][0]["on"] = "2026-12-20"
+    answer = brief([box([old, new], current=False)], since=NOW.date().replace(day=23))
+    assert answer.text.startswith("1 thing needs you.")
+    assert "1 other thing still needs you in [Mail](/one/gmail)." in answer.text
 
 
 def test_mail_waiting_for_the_next_read_is_said_once():

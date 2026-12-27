@@ -38,7 +38,7 @@ describe("typed yes policy", () => {
     const known = new Set([...listKaiActions().map(action => action.action_id), ...LOCAL_CHAT_CLIENT_ACTION_IDS]);
     expect([...listed].filter(id => !known.has(id))).toEqual([]);
     const count = (tier: string) => Object.values(APPROVAL_POLICY).filter(policy => policy.tier === tier).length;
-    expect([listed.size, count("auto_execute"), count("smart_approval"), count("strict_tap_only")]).toEqual([85, 39, 11, 35]);
+    expect([listed.size, count("auto_execute"), count("smart_approval"), count("strict_tap_only")]).toEqual([86, 40, 11, 35]);
   });
 
   it("needs a tap for anything unknown, and allows plain navigation from the contract", () => {

@@ -31,6 +31,7 @@ import {
   asksBeforeSavingMemory, loadOlderNotesSource, peekMarkdownMemory, peekMemoryProvenance, replaceMarkdownMemoryDocument, setAskBeforeSavingMemory, stageMarkdownMemoryFacts,
 } from "@/lib/pkm/markdown-memory";
 import { emptyMemoryV2, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
+import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { memoryClaimId, readMemoryV3 } from "@/lib/pkm/memory-v3";
 import { loadAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
@@ -69,6 +70,28 @@ describe("the index and settings beside the pages", () => {
     expect(read.mock.calls[1]?.[0].forceRefresh).toBe(true);
     expect(a?.markdown).toContain("- Current");
     expect(b).toBe(a);
+  });
+
+  it("does not roll back a committed correction when a forced read returns an older revision", async () => {
+    await append(["Location: Mumbai"]);
+    const current = peekMarkdownMemory("owner")!;
+    const read = vi.mocked(PkmDomainResourceService.getStaleFirst);
+    read.mockResolvedValueOnce({ data: paged(current.markdown.replace("Mumbai", "Pune")),
+      key: { contentRevision: current.dataVersion! - 1 } } as Awaited<ReturnType<typeof read>>);
+    const refreshed = await loadMarkdownMemory({ ...session, forceRefresh: true });
+    expect(refreshed).toBe(current);
+    expect((await loadAgentPkmContext({ ...session, markdownOnly: true })).text).not.toContain("Location: Pune");
+  });
+
+  it("refreshes a newer revision even when its timestamp matches the warm copy", async () => {
+    await append(["Legal name: Prior"]);
+    await loadMarkdownMemory(session);
+    const current = peekMarkdownMemory("owner")!;
+    store.data = paged(slot().markdown.replace("Legal name: Prior", "Legal name: Current"));
+    dispatchLocalPkmDomainChanged({ userId: "owner", domain: "one_memory", operation: "stored",
+      updatedAt: current.updatedAt, dataVersion: current.dataVersion! + 1 });
+    await vi.waitFor(() => expect(peekMarkdownMemory("owner")?.markdown).toContain("Legal name: Current"));
+    expect((await loadAgentPkmContext({ ...session, markdownOnly: true })).text).not.toContain("Legal name: Prior");
   });
 
   it("follows every save without touching any older copy", async () => {
@@ -161,11 +184,73 @@ describe("Confidential Sandbox paged memory store", () => {
     expect(page("career")).toBe("# Career");
   });
 
+  it("rejects impossible owner dates before publishing a draft or a durable write", async () => {
+    const facts = ["Date of birth: 2025-02-29"];
+    const rejected = { success: false, message: expect.stringContaining("valid date") };
+    expect(await stageMarkdownMemoryFacts({ ...session, facts, confirmation })).toMatchObject(rejected);
+    expect(await append(facts)).toMatchObject(rejected);
+    expect(store.data).toBeNull();
+    expect(peekMarkdownMemory("owner")).toBeNull();
+  });
+
+  it("projects the correction in a fresh chat without depending on the language of the question", async () => {
+    await append(["Location: Pune"]);
+    await append(["Location: Delhi mein"]);
+    for (const snapshot of [peekMarkdownMemory("owner")!, await reload()]) {
+      const context = markdownMemoryToAgentContext(snapshot).text;
+      expect(context).toContain("Location: Delhi mein");
+      expect(context).not.toContain("Location: Pune");
+    }
+  });
+
   it("updates a profile detail in place instead of leaving two values", async () => {
     await append(["Legal name: Asha"]);
     await append(["Legal name: Asha Rao"]);
     expect(slot().markdown.match(/Legal name/g)).toHaveLength(1);
     expect(page("identity")).toContain("- Legal name: Asha Rao");
+  });
+
+  it("uses the current owner label while preserving topic facts and fenced examples", async () => {
+    const sample = "```text\n- Legal name: Example\n```";
+    const topic = "# Family\n\n- Legal name: Taylor";
+    let doc = spliceMemoryV2Page(emptyMemoryV2(), "memory", `# memory.md\n- Legal name: Old\n${sample}`);
+    doc = spliceMemoryV2Page(doc, "identity", "# identity.md\n- Legal name: Current");
+    store.data = paged(spliceMemoryV2Page(doc, "family", topic));
+    const before = markdownMemoryToAgentContext(await reload()).text;
+    expect(before).toContain("Legal name: Current");
+    expect(before).not.toContain("Legal name: Old");
+    await append(["Legal name: Interim", "Legal name: Taylor"]);
+    expect(page("identity")).toContain("Legal name: Taylor");
+    expect(page("family")).toBe(topic);
+    expect(page("memory")).toContain(sample);
+    expect(slot().markdown).not.toMatch(/Legal name: (Old|Current|Interim)/);
+  });
+
+  it.each(["v1", "v2"] as const)("does not expose an older %s label after deleting the active value", async format => {
+    store.format = format;
+    const body = "# memory.md\n- Employer: Former\n- Employer: Current";
+    store.data = format === "v2" ? paged(spliceMemoryV2Page(emptyMemoryV2(), "memory", body)) : { markdown: body };
+    await append([{ text: "", section: "Facts", mutation: { kind: "delete", target: "- Employer: Current" } }]);
+    const saved = await reload();
+    expect(saved.deletedFactLabels).toContain("employer");
+    expect(saved.markdown).not.toContain("Employer:");
+  });
+
+  it("keeps legacy identity fallbacks from reviving superseded and removed facts on the next chat", async () => {
+    store.format = "v1";
+    store.data = { markdown: "- Legal name: Earlier\n- Legal name: Recent\n",
+      identity_markdown: "- Legal name: Original\n- Employer: Removed\n- Citizenship: Kept\n",
+      _deleted_fact_labels: ["employer"] };
+    await reload();
+    await append(["Legal name: Current"]);
+    expect(store.data.markdown).not.toMatch(/Earlier|Recent/);
+    for (const fresh of [false, true]) {
+      if (fresh) await reload();
+      const turn = await loadAgentPkmContext({ ...session, markdownOnly: true, requireDecrypted: true });
+      expect(turn.text).toContain("Legal name: Current");
+      expect(turn.text).toContain("Citizenship: Kept");
+      expect(turn.text).not.toMatch(/Earlier|Recent|Original|Removed/);
+    }
   });
 
   it("corrects a fact on the page it already lives on", async () => {

@@ -115,7 +115,11 @@ const showFreeTime = async () => {
   if (!existing) {
     fireEvent.click(await screen.findByRole("button", { name: /Find free time/ }));
   }
-  return within(await screen.findByRole("region", { name: "Free time" }));
+  const free = within(await screen.findByRole("region", { name: "Free time" }));
+  // Fixture openings are fixed instants, so on some machines they fall outside local working hours.
+  const all = free.queryByRole("button", { name: "Show all hours" });
+  if (all) fireEvent.click(all);
+  return free;
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
 const chooseDate = async (day: string) => {
@@ -465,10 +469,10 @@ describe("three-account Calendar board", () => {
 
   it("uses shared openings even when the Schedule is filtered to a single account", async () => {
     const at = (time: string) => bookingInstant(date, time, calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
-    const shared = { start_at: at("18:00"), end_at: at("18:15") };
+    const shared = { start_at: at("16:00"), end_at: at("16:15") };
     mocks.boardDay.mockImplementation(async ({ timeZone }) => ({
       ...board, time_zone: timeZone, shared_free_windows: [shared],
-      accounts: board.accounts.map(account => ({ ...account, free_windows: [{ start_at: at("17:00"), end_at: at("18:15") }] })),
+      accounts: board.accounts.map(account => ({ ...account, free_windows: [{ start_at: at("15:00"), end_at: at("16:15") }] })),
     }));
     render(page());
     await screen.findByRole("button", { name: /^Planning review/ });
@@ -477,6 +481,24 @@ describe("three-account Calendar board", () => {
     const free = await showFreeTime();
     fireEvent.click(free.getByRole("button", { name: "15 min" }));
     expect(firstSlot(free)).toHaveAttribute("data-opening", String(Date.parse(shared.start_at)));
+  });
+
+  it("offers weekday hours first, and the rest of the day only when asked", async () => {
+    const at = (time: string) => bookingInstant(date, time, calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+    mocks.boardDay.mockImplementation(async ({ timeZone }) => ({
+      ...board, time_zone: timeZone, shared_free_windows: [{ start_at: at("16:29"), end_at: at("19:00") }],
+    }));
+    render(page());
+    await screen.findByRole("button", { name: /^Planning review/ });
+    fireEvent.click(screen.getByRole("button", { name: /Find free time/ }));
+    const free = within(screen.getByRole("region", { name: "Free time" }));
+    const offered = () => free.getAllByRole("button").filter(button => button.hasAttribute("data-opening")).map(button => Number(button.dataset.opening));
+    const starts = (...times: string[]) => times.map(time => Date.parse(at(time)));
+    expect(offered()).toEqual(starts("16:30", "17:00", "17:30"));
+    fireEvent.click(free.getByRole("button", { name: "Show all hours" }));
+    expect(offered()).toEqual(starts("16:30", "17:00", "17:30", "18:00", "18:30"));
+    fireEvent.click(free.getByRole("button", { name: "Show weekday hours" }));
+    expect(offered()).toHaveLength(3);
   });
 
   it("follows local midnight and collapses free time even after returning to a previous day", async () => {
@@ -802,25 +824,30 @@ describe("three-account Calendar board", () => {
     }));
   });
 
-  it("requires a reason and a second action before cancelling the bound meeting", async () => {
+  it.each([
+    ["the owner's own reason", "Project was postponed", "Project was postponed"],
+    ["no reason", "", "No reason given"],
+  ])("asks once for %s, then needs a second action before cancelling the bound meeting", async (_case, typed, sent) => {
     mocks.boardDay.mockImplementation(async ({ date, timeZone }) => ({ ...board, date, time_zone: timeZone, accounts: board.accounts.map(account =>
       account.account_id === "default" ? { ...account, events: [{ ...meetingA, can_manage: true }] } : account) }));
     mocks.executeProposal.mockResolvedValue({ action: "cancel", event: { id: meetingA.id } });
     render(page());
-    // The meeting is picked first; Cancel asks for the reason inline and cannot go further without it.
+    // The meeting is picked first; Cancel offers one optional reason inline.
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel Planning review" }));
     const form = screen.getByRole("form", { name: "Cancel meeting" });
-    expect(within(form).getByRole("button", { name: "Cancel meeting" })).toBeDisabled();
-    fireEvent.change(within(form).getByLabelText("Reason for cancelling"), { target: { value: "Project was postponed" } });
+    expect(form).toHaveTextContent("Google tells any guests it is cancelled. Your reason is not sent to them unless you email them.");
+    fireEvent.change(within(form).getByLabelText("Reason (optional)"), { target: { value: typed } });
     expect(within(form).getByRole("button", { name: "Cancel meeting" })).toBeEnabled();
     fireEvent.click(within(form).getByRole("button", { name: "Cancel meeting" }));
     // The reviewed step opens already answered; nothing is written until the owner confirms it.
     const dialog = await screen.findByRole("dialog", { name: "Cancel meeting" });
     const confirm = await within(dialog).findByRole("button", { name: "Confirm cancellation" });
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(dialog).toHaveTextContent(`Reason: ${sent}`);
     expect(mocks.executeProposal).not.toHaveBeenCalled();
     expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({
-      accountId: "default", cancelReason: "Project was postponed", change: expect.objectContaining({ kind: "cancel", id: meetingA.id }),
+      accountId: "default", cancelReason: sent, change: expect.objectContaining({ kind: "cancel", id: meetingA.id }),
     }));
     fireEvent.click(confirm);
     await waitFor(() => expect(mocks.executeProposal).toHaveBeenCalledOnce());

@@ -35,7 +35,7 @@ export type KeepMeeting = (kept: CalendarEventSummary, others: CalendarEventSumm
 
 /**
  * One card for one clash: tap Keep and what overlaps it is declined, or cancelled when it is yours.
- * Cancelling your own meeting reaches its guests and has no undo, so only that asks first.
+ * Either one reaches other people, so Keep always asks first and names every meeting it will change.
  */
 export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep, onOpen }: {
   events: CalendarEventSummary[]; zone: string; disabled: boolean; onKeep: KeepMeeting;
@@ -56,7 +56,8 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
   const asked = events.find(event => occurrenceKey(event) === asking) ?? null;
   const going = asked ? clashingWith(asked, events) : [];
   const tapKeep = (kept: CalendarEventSummary, button: HTMLButtonElement) => {
-    if (!clashingWith(kept, events).some(hosted)) { void keep(kept); return; }
+    // Nothing left to change (the other meeting moved while the card was on screen): nothing to ask.
+    if (!clashingWith(kept, events).length) { void keep(kept); return; }
     askedFrom.current = button;
     setAsking(occurrenceKey(kept));
   };
@@ -73,7 +74,7 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
         </button> : null}
       </li>;
     })}</ul>
-    <AlertDialog open={going.some(hosted)} onOpenChange={open => { if (!open) setAsking(null); }}>
+    <AlertDialog open={going.length > 0} onOpenChange={open => { if (!open) setAsking(null); }}>
       {asked ? <AlertDialogContent size="sm" className={styles.confirm} overlayClassName={styles.confirmShade}
         onCloseAutoFocus={event => {
           if (askedFrom.current?.isConnected) { event.preventDefault(); askedFrom.current.focus(); }

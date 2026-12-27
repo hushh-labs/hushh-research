@@ -275,11 +275,18 @@ def saved_brief(
             [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
         )
     notes, complete = _notes(boxes, choices, now)
+    other = owed - len(needs)
+    others = (
+        f"{_count(other, 'other thing still needs', 'other things still need')} you"
+        " in [Mail](/one/gmail)."
+    )
+    when = f"since {_day_label(since, today)}" if since and since != today else "from today"
     if needs:
         lead = f"{_count(len(needs), 'thing needs', 'things need')} you."
-    elif owed and complete:
-        when = f"since {_day_label(since, today)}" if since and since != today else "from today"
-        lead = f"Nothing in your mail {when} needs you."
+    elif owed:
+        # One sentence, so the brief never says nothing needs the owner and then that something does.
+        so_far = "" if complete else " so far"
+        lead = f"Nothing {when} needs you{so_far}, but {others}"
     elif complete:
         lead = "Nothing in your mail needs you right now."
     else:
@@ -327,11 +334,8 @@ def saved_brief(
             if more:
                 listed.append(f"\n{more} more in [Mail](/one/gmail).")
             parts.append("\n".join([f"**{title}**", *listed]))
-    if other := owed - len(needs):
-        parts.append(
-            f"{_count(other, 'other thing still needs', 'other things still need')} you"
-            " in [Mail](/one/gmail)."
-        )
+    if other and needs:
+        parts.append(others)
     if notes:
         parts.append(" ".join(notes))
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)

@@ -163,9 +163,9 @@ export const DURATION_BUCKETS = [
   "lt_100ms", "100ms_300ms", "300ms_1s", "1s_3s", "3s_10s", "gte_10s",
 ] as const;
 export type DurationBucket = (typeof DURATION_BUCKETS)[number];
-export const MEMORY_OPERATIONS = ["compile", "commit"] as const;
+export const MEMORY_OPERATIONS = ["compile", "check", "commit"] as const;
 export const MEMORY_INPUTS = ["chat", "edit", "import"] as const;
-export const MEMORY_OUTCOMES = ["prepared", "saved", "unchanged", "conflict", "failed"] as const;
+export const MEMORY_OUTCOMES = ["prepared", "rejected", "held", "declined", "saved", "unchanged", "conflict", "failed"] as const;
 
 /**
  * Minute-scale durations for background work that is measured in minutes,

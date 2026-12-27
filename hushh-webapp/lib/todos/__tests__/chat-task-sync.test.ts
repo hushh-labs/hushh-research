@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   createTodo: vi.fn(),
   setStatus: vi.fn(),
   remove: vi.fn(),
+  update: vi.fn(),
 }));
 
 vi.mock("@/lib/services/todo-list-pkm-service", async (importOriginal) => {
@@ -18,6 +19,7 @@ vi.mock("@/lib/services/todo-list-pkm-service", async (importOriginal) => {
       load: mocks.load,
       setStatus: mocks.setStatus,
       remove: mocks.remove,
+      update: mocks.update,
     },
   };
 });
@@ -28,6 +30,7 @@ import {
   removeChatTaskFromTodoList,
   syncChatCompletedTaskToTodoList,
   syncChatCreatedTaskToTodoList,
+  syncChatRescheduledTaskToTodoList,
 } from "@/lib/todos/chat-task-sync";
 
 const session = {
@@ -136,6 +139,27 @@ describe("chat-task-sync", () => {
       completed: false,
     });
     expect(reopened).toMatchObject({ synced: true, todo: { id: "todo_1", status: "pending" } });
+  });
+
+  it("moves only the date and time of a saved reminder, and writes nothing it already has", async () => {
+    mocks.load.mockResolvedValue({ tasks: [makeTodo()] });
+    mocks.update.mockResolvedValue({ success: true });
+    const move = (dueAt: string | null, over = {}) => syncChatRescheduledTaskToTodoList({ ...session, taskId: "task_abc", dueAt, ...over });
+
+    expect(await move("2026-12-27T18:00:00+05:30")).toMatchObject({ synced: true, todo: { id: "todo_1", title: "Buy birthday gift", date: "2026-12-27", time: "18:00" } });
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith({ ...session, taskId: "todo_1", update: { date: "2026-12-27", time: "18:00" } });
+    // A day with no clock time takes the old time off, so it is never left ringing at the old hour.
+    await move("2026-12-28");
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({ update: { date: "2026-12-28", time: null } }));
+
+    mocks.update.mockClear();
+    expect(await move("2026-12-26T09:30:00+05:30")).toMatchObject({ synced: true });
+    expect(await move("soon")).toEqual({ synced: false, reason: "invalid_due" });
+    expect(await move("2026-12-27", { taskId: "other", title: "Another reminder" })).toEqual({ synced: false, reason: "not_found" });
+    expect(await move("2026-12-27", { vaultKey: null })).toEqual({ synced: false, reason: "vault_locked" });
+    expect(mocks.update).not.toHaveBeenCalled();
+    mocks.update.mockResolvedValue({ success: false });
+    expect(await move("2026-12-27")).toEqual({ synced: false, reason: "pkm_write_failed" });
   });
 
   it("removes a matching task cleanly and refuses to claim removal when missing", async () => {
