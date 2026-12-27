@@ -241,16 +241,13 @@ function detailOf(entry: DirectoryPerson): {
   };
 }
 
-/** Keep distinguishing details whenever multiple candidates or lookalikes appear. */
+/** Keep a detail only where a name repeats, and make sure it then tells the people apart. */
 function tellApart(matches: DirectoryPersonMatch[]): DirectoryPersonMatch[] {
-  const multipleCandidates = matches.length > 1;
   return matches.map((match) => {
     const { detail, ...person } = match;
     const sameName = matches.filter((other) =>
       normalizeLookup(other.displayName) === normalizeLookup(match.displayName));
-    if (sameName.length < 2) {
-      return multipleCandidates && detail ? { ...person, detail } : person;
-    }
+    if (sameName.length < 2) return person;
     const unique = detail && sameName.filter((other) => other.detail === detail).length === 1;
     const position = `${sameName.indexOf(match) + 1} of ${sameName.length}`;
     return { ...person, detail: unique ? detail : detail ? `${detail}, ${position}` : position };

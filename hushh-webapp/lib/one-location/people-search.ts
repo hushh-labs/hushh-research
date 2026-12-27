@@ -166,7 +166,8 @@ export function filterPeopleByQuery<T>(
     const begins = [...leading, ...beginners];
     return begins.length ? begins : loose;
   }
-  return [...beginners, ...loose, ...fuzzy];
+  const exact = [...beginners, ...loose];
+  return exact.length ? exact : fuzzy;
 }
 
 /**
