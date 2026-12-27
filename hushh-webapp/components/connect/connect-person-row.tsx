@@ -4,7 +4,8 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import type { ComponentProps, ReactNode } from "react";
 
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
-import { ConnectionStatusBadges } from "@/components/connections/connection-status-badges";
+import { ConnectionStatusBadge } from "@/components/connections/connection-status-badges";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { connectPersonName, type ConnectPersonIdentity } from "@/lib/connections/person-label";
 import type { DirectoryPerson, MutualConnectionMetadata } from "@/lib/services/connections-service";
 import { cn } from "@/lib/utils";
@@ -95,8 +96,13 @@ export function ConnectPersonRow({
           {title}
         </span>
         {supplement ? (
-          <span className="flex min-w-0 items-center gap-x-1.5">
+          <span className="mt-0.5 flex min-w-0 flex-col items-start gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1.5">
             {secondaryText}
+            {secondaryText ? (
+              <span aria-hidden="true" className="hidden text-[color:var(--app-secondary-label)] sm:inline">
+                ·
+              </span>
+            ) : null}
             {supplement}
           </span>
         ) : secondaryText}
@@ -142,6 +148,7 @@ export function ConnectPersonRow({
 /** Discovery shows a name, never contact identifiers or masked contact captions. */
 export function ConnectDirectoryPersonRow({
   person,
+  leading,
   supplement,
   ...props
 }: Omit<ComponentProps<typeof ConnectPersonRow>, "title" | "description"> & {
@@ -150,16 +157,26 @@ export function ConnectDirectoryPersonRow({
   return (
     <ConnectPersonRow
       {...props}
+      leading={person.isRia === true ? (
+        <span className="relative inline-flex shrink-0">
+          {leading}
+          <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex size-3 items-center justify-center rounded-full bg-white">
+            <TooltipProvider>
+              <ConnectionStatusBadge
+                verified
+                interactive={false}
+                className="size-3 rounded-none bg-transparent p-0"
+                iconClassName="size-3"
+              />
+            </TooltipProvider>
+          </span>
+        </span>
+      ) : leading}
       title={connectPersonName(person)}
       description={person.relationship === "pending_outgoing"
         ? "Request sent"
         : person.relationship === "pending_incoming" ? "Wants to connect" : undefined}
-      supplement={person.isRia === true ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-          <ConnectionStatusBadges riaVerified />
-          {supplement}
-        </div>
-      ) : supplement}
+      supplement={supplement}
     />
   );
 }
@@ -171,14 +188,12 @@ export function ConnectDirectoryPersonRow({
  */
 export function MutualAvatarStack({
   previews,
-  reserveWidth = false,
 }: {
   previews: ReadonlyArray<ConnectPersonIdentity & { photoUrl?: string | null; publicPersonRef?: string | null }>;
-  reserveWidth?: boolean;
 }) {
   if (!previews.length) return null;
   return (
-    <span className={cn("isolate inline-flex shrink-0 items-center -space-x-1", reserveWidth && "min-w-9")} data-testid="mutual-avatar-stack" aria-hidden="true">
+    <span className="isolate inline-flex shrink-0 items-center -space-x-1" data-testid="mutual-avatar-stack" aria-hidden="true">
       {previews.slice(0, 2).map((peer, index) => <ConnectionPersonAvatar
         key={peer.publicPersonRef ?? index}
         size="compact"
@@ -216,7 +231,7 @@ export function DirectoryMutualLine({
   const label = count === 1 ? "Mutual connection" : `${count} mutual connections`;
   const content = (
     <>
-      <MutualAvatarStack previews={previews} reserveWidth={Boolean(networkPersonRef)} />
+      <MutualAvatarStack previews={previews} />
       <span data-slot="settings-row-description" className="min-w-0 [overflow-wrap:anywhere]">
         {label}
       </span>
@@ -233,6 +248,7 @@ export function DirectoryMutualLine({
       data-network-focus="mutual"
       className={cn(
         lineClassName,
+        !networkPersonRef && "-my-2.5",
         "min-h-11 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
         className,
       )}
