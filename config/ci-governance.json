@@ -302,7 +302,7 @@
     "region": "us-central1",
     "worker_pool": "projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror",
     "dependency_cache_bucket": "hussh-ci-dependency-cache",
-    "worker_pool_machine_type": "e2-standard-4",
+    "worker_pool_machine_type": "e2-standard-16",
     "fallback_machine_type": "E2_HIGHCPU_32",
     "worker_service_account": "hussh-ci-cloudbuild-worker@hussh-ci-compute.iam.gserviceaccount.com",
     "cache_seeder_service_account": "hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com",

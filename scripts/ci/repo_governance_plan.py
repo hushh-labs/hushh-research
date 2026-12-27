@@ -776,6 +776,8 @@ def _governance_workers(env: Mapping[str, str]) -> int:
             raise ValueError(f"Invalid CI_GOVERNANCE_WORKERS: {raw!r} (expected positive integer)")
         return min(8, int(raw))
     cpus = max(1, os.cpu_count() or 1)
+    if env.get("HUSSH_CI_COMPUTE") == "cloudbuild" and cpus >= 8:
+        return min(8, cpus)
     if env.get("GITHUB_ACTIONS") == "true":
         return min(4, cpus)
     return min(2, cpus)
@@ -791,7 +793,9 @@ def _check_env(check: Check, base_env: dict[str, str], *, parallel_pytest: bool)
         tokens = existing.split()
         if "-n" not in tokens and not any(tok.startswith("-n") for tok in tokens):
             env = dict(base_env)
-            env["PYTEST_ADDOPTS"] = f"{existing} -n 2 --dist=loadfile".strip()
+            cpus = max(1, os.cpu_count() or 1)
+            workers = 6 if base_env.get("HUSSH_CI_COMPUTE") == "cloudbuild" and cpus >= 12 else 2
+            env["PYTEST_ADDOPTS"] = f"{existing} -n {workers} --dist=loadfile".strip()
             return env
     return base_env
 

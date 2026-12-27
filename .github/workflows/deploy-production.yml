@@ -508,7 +508,7 @@ jobs:
             > "${RUNNER_TEMP}/release-tools/protected-document-reader-commit"
           cp scripts/ci/verify-predecessor-acceptance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/production_recovery_ci.py "${RUNNER_TEMP}/release-tools/"
-          cp scripts/ci/await-prebuilt-image.sh "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/await-prebuilt-image.sh scripts/ci/uat_backend_build_config.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/release_acceptance_provenance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/uat_exact_ci.py scripts/ci/github_security_authority.py scripts/ci/verify-protected-pipeline-edits.py "${RUNNER_TEMP}/release-tools/"
           cp config/ci-governance.json "${RUNNER_TEMP}/release-tools/ci-governance.json"
@@ -521,6 +521,8 @@ jobs:
           # The deployment SHA may predate this verifier; always use main's.
           cp scripts/ci/resolve-uat-verified-image.py \
             "${RUNNER_TEMP}/release-tools/resolve-uat-verified-image.py"
+          cp scripts/ci/image_input_manifest.py scripts/ci/reuse-uat-pod-image.sh \
+            "${RUNNER_TEMP}/release-tools/"
           # Release gates come from current main even when the exact UAT image
           # is older than this workflow's production voice enablement.
           cp deploy/backend.cloudbuild.yaml \
@@ -641,7 +643,7 @@ jobs:
           mkdir -p deploy/phone deploy/sso
           cp "${RUNNER_TEMP}/release-tools/phone/"*.py deploy/phone/
           cp "${RUNNER_TEMP}/release-tools/sso/"* deploy/sso/
-          for tool in verify-predecessor-acceptance.py release_acceptance_provenance.py production_recovery_ci.py await-prebuilt-image.sh; do
+          for tool in verify-predecessor-acceptance.py release_acceptance_provenance.py production_recovery_ci.py await-prebuilt-image.sh uat_backend_build_config.py; do
             cp "${RUNNER_TEMP}/release-tools/$tool" "scripts/ci/$tool"
           done
           cp "${RUNNER_TEMP}/release-tools/verify-cloudrun-revision-provenance.py" scripts/ci/
@@ -1218,8 +1220,9 @@ jobs:
       # promote-from-uat preflight. Runs before the secret sync, backup, fence
       # and migrations so a missing UAT release or missing IAM stops the run
       # before it changes anything. Evidence chain, all of which must agree:
-      #   healthy-UAT git tag for exactly this SHA -> the backend revision it
-      #   recorded -> that revision's deploy-sha label, env and @sha256 image.
+      #   healthy-UAT git tag for this SHA, or for a commit whose image inputs are
+      #   identical -> the backend revision it recorded -> that revision's
+      #   deploy-sha label, env and @sha256 image.
       - name: Resolve UAT-verified backend image for promotion
         id: uat-verified-backend-image
         if: steps.scope.outputs.deploy_backend == 'true' && github.event.inputs.backend_image_source == 'promote-from-uat'
@@ -1231,18 +1234,20 @@ jobs:
           iam_help="Grant the production deployer read access to UAT as written in deploy/iam/README.md (Production image promotion), or dispatch again with backend_image_source=build-from-source."
 
           # deploy-uat.yml writes deployed/uat/<sha8>-<time> only after a UAT
-          # release classified healthy. Newest first; each must peel to this SHA.
+          # release classified healthy. This SHA's own release comes first, then the
+          # newest release built from identical image inputs, recomputed from Git.
           git fetch --force --no-tags origin 'refs/tags/deployed/uat/*:refs/tags/deployed/uat/*'
-          release_tags="$(git for-each-ref --sort=-creatordate \
+          release_tags="$(git for-each-ref --sort=-creatordate --count=200 \
             --format='%(refname) %(*objectname)' 'refs/tags/deployed/uat/' \
-            | awk -v sha="${DEPLOY_SHA}" '$2 == sha { print $1 }')"
+            | python3 "${RUNNER_TEMP}/release-tools/image_input_manifest.py" \
+                candidates --kind backend --target "${DEPLOY_SHA}")"
           if [ -z "${release_tags}" ]; then
-            echo "Refusing promotion: ${DEPLOY_SHA} has no healthy UAT release. Deploy it to UAT first, or dispatch with backend_image_source=build-from-source." >&2
+            echo "Refusing promotion: ${DEPLOY_SHA} has no healthy UAT release, and no healthy UAT release was built from the same image inputs. Deploy it to UAT first, or dispatch with backend_image_source=build-from-source." >&2
             exit 1
           fi
 
           image_reference=""
-          while IFS= read -r release_tag; do
+          while read -r release_tag released_sha; do
             [ -n "${release_tag}" ] || continue
             git for-each-ref --format='%(contents)' "${release_tag}" > /tmp/prod-uat-release-tag.txt
             uat_revision="$(sed -n 's/^backend_revision: //p' /tmp/prod-uat-release-tag.txt | head -n 1)"
@@ -1262,7 +1267,7 @@ jobs:
               continue
             fi
             if image_reference="$(python3 "${RUNNER_TEMP}/release-tools/resolve-uat-verified-image.py" \
-              --sha "${DEPLOY_SHA}" \
+              --sha "${DEPLOY_SHA}" --released-sha "${released_sha}" \
               --revision-json /tmp/prod-uat-backend-revision.json \
               --release-tag-annotation /tmp/prod-uat-release-tag.txt \
               --expected-repository "${{ env.UAT_BACKEND_IMAGE_REPOSITORY }}" \
@@ -1525,6 +1530,8 @@ jobs:
         shell: bash
         env:
           PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          # Off by default. Needs the registry grants in deploy/iam/README.md.
+          REUSE_UAT_POD_IMAGE: ${{ vars.PRODUCTION_REUSE_UAT_POD_IMAGE || 'false' }}
         run: |
           set -euo pipefail
           # Skip exactly the releases that never reconcile the sandbox cluster.
@@ -1538,6 +1545,15 @@ jobs:
             exit 0
           fi
           pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          if [ "$REUSE_UAT_POD_IMAGE" = true ]; then
+            gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+            reused_image="$(bash "${RUNNER_TEMP}/release-tools/reuse-uat-pod-image.sh" "${{ github.event.inputs.sha }}" \
+              "us-central1-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/one-pod-release/consent-protocol-pod:${pod_tag}")"
+            if [ -n "$reused_image" ]; then
+              echo "reused_image=${reused_image}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           build_id="$(gcloud builds submit --async \
             --project="${{ env.GCP_PROJECT_ID }}" \
             --config=deploy/pod-image.cloudbuild.yaml \
@@ -2164,6 +2180,7 @@ jobs:
           STAGE_DARK_WARM_REPLICAS: ${{ vars.HUSSH_STAGE_DARK_WARM_REPLICAS || '1' }}
           TARGET_SHA: ${{ github.event.inputs.sha }}
           POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+          REUSED_POD_IMAGE: ${{ steps.start-pod-image-build.outputs.reused_image }}
         run: |
           set -euo pipefail
           if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ]; then
@@ -2187,8 +2204,11 @@ jobs:
           pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
           # Join this run's exact build. The build itself refuses an image without
           # an immutable digest; a missing build id fails here, never a fallback.
-          bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
-            --project "${{ env.GCP_PROJECT_ID }}" --build-id "$POD_IMAGE_BUILD_ID" --wait-only
+          # A reused image was copied under this run's tag and proven by digest.
+          if [ -z "$REUSED_POD_IMAGE" ]; then
+            bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+              --project "${{ env.GCP_PROJECT_ID }}" --build-id "$POD_IMAGE_BUILD_ID" --wait-only
+          fi
           if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" \
               HUSSH_SANDBOX_WARM_REPLICAS="${STAGE_DARK_WARM_REPLICAS:-1}" SANDBOX_HUB_TAG=stage \
@@ -2292,9 +2312,20 @@ jobs:
           # Payment rollout is explicitly off until production Drive parity,
           # live Stripe keys, the webhook endpoint, and acceptance are ready.
           # Keep credentials bound after switch-off for existing paid requests.
+
+          # The candidate takes no traffic, so it may warm beside its own model gate.
+          # Any other shape keeps the shared template, which runs them in series.
+          backend_config=deploy/backend.cloudbuild.yaml
+          if [[ "$PHONE_DEPLOY_PHASE" == standard && ",${BACKEND_SUBSTITUTIONS}," == *",_CLOUD_RUN_NO_TRAFFIC=true,"* ]] \
+            && "${{ env.PROTOCOL_PYTHON }}" "${RUNNER_TEMP}/release-tools/uat_backend_build_config.py" \
+              --environment production --output /tmp/prod-backend-parallel.cloudbuild.json; then
+            backend_config=/tmp/prod-backend-parallel.cloudbuild.json
+          else
+            echo "::notice title=Backend deploy::Running the model gate and the candidate in series."
+          fi
           build_id="$(gcloud builds submit \
             --project="${{ env.GCP_PROJECT_ID }}" \
-            --config=deploy/backend.cloudbuild.yaml \
+            --config="$backend_config" \
             --suppress-logs --format='value(id)' \
             "--substitutions=${BACKEND_SUBSTITUTIONS}")"
           [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Cloud Build id is invalid" >&2; exit 1; }

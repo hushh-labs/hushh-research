@@ -746,6 +746,11 @@ def test_parallel_runner_preserves_order_serial_isolation_and_cancellation() -> 
     env = plan._check_env(controller, {}, parallel_pytest=True)
     assert env.get("PYTEST_ADDOPTS") == "-n 2 --dist=loadfile"
     assert "-n" not in controller.argv
+    from unittest.mock import patch
+    with patch.object(plan.os, "cpu_count", return_value=16):
+        cb_env = plan._check_env(controller, {"HUSSH_CI_COMPUTE": "cloudbuild"}, parallel_pytest=True)
+        assert cb_env.get("PYTEST_ADDOPTS") == "-n 6 --dist=loadfile"
+        assert plan._governance_workers({"HUSSH_CI_COMPUTE": "cloudbuild"}) == 8
     preserved = plan._check_env(controller, {"PYTEST_ADDOPTS": "-n 4"}, parallel_pytest=True)
     assert preserved.get("PYTEST_ADDOPTS") == "-n 4"
     assert plan._governance_workers({"CI_GOVERNANCE_WORKERS": "3"}) == 3

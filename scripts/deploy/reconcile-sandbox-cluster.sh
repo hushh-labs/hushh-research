@@ -756,6 +756,19 @@ case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
   dev:|dev:1) PUPPY_RELAY=1 ;;
   uat:1|production:1) PUPPY_RELAY="${DEPLOY_ENV}" ;;
 esac
+# The image carries a source name only. Each release tells its agents the exact
+# release name here, so one digest can run in any environment.
+POD_IMAGE_TAG_ENV=""
+if [[ -n "${EXPECTED_TAG:-}" ]]; then
+  if [[ ! "${EXPECTED_TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+    echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid pod image tag." >&2
+    exit 1
+  fi
+  POD_IMAGE_TAG_ENV="
+            - name: HUSSH_POD_IMAGE_TAG
+              value: \"${EXPECTED_TAG}\""
+fi
+
 SANDBOX_NOTICES_ENV=""
 if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
   SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
@@ -844,7 +857,7 @@ spec:
             - name: ONE_MAIN_CHAT_LOCATION_ENABLED
               value: "${SANDBOX_LOCATION_ENABLED}"
             - name: HUSSH_SANDBOX_PROFILE
-              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
+              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}${POD_IMAGE_TAG_ENV}
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
