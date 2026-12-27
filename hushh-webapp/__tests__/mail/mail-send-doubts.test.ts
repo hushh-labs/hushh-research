@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { attachmentDoubt, greetingDoubt } from "@/lib/mail/mail-send-doubts";
+import { attachmentDoubt, greetingDoubt, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 
 const to = "alex.example@example.com";
 const file = { id: "a", name: "plan.pdf", mime: "application/pdf", size: 1, sha256: "b" };
@@ -29,6 +29,30 @@ describe("the person the greeting names", () => {
 
   it("is asked about when they are only in Bcc", () => {
     expect(greetingDoubt({ to, bcc: ["jordan@example.com"], body: "Hello Jordan," })).toBe("The greeting names Jordan, who is only in Bcc.");
+  });
+});
+
+describe("a question about a missing address", () => {
+  const ask = (field: MissingPerson["field"], name: string): MissingPerson => ({ field, name, question: `${field} ${name}` });
+  const left = (missing: MissingPerson[], on: Partial<Record<MissingPerson["field"], string[]>>) =>
+    unanswered(missing, { to: [], cc: [], bcc: [], ...on }).map(({ question }) => question);
+
+  it("stays while only another field has an address", () => {
+    expect(left([ask("bcc", "Lee")], { to: ["lee@example.com"] })).toEqual(["bcc Lee"]);
+    expect(left([ask("bcc", "")], { to: ["sam@example.com"] })).toEqual(["bcc "]);
+    expect(left([ask("bcc", "Lee")], { to: ["sam@example.com"], bcc: ["lee@example.com"] })).toEqual([]);
+  });
+
+  it("is answered for one person at a time", () => {
+    const both = [ask("to", "Lee Rivera"), ask("to", "Jordan Rivera")];
+    expect(left(both, { to: ["jordan.rivera@example.com"] })).toEqual(["to Lee Rivera"]);
+    expect(left(both, { to: ["jordan@example.com", "lee@example.com"] })).toEqual([]);
+    expect(left([ask("to", ""), ask("to", "Lee")], { to: ["lee@example.com"] })).toEqual(["to "]);
+  });
+
+  it("stays when the address does not say it is theirs", () => {
+    expect(left([ask("to", "Lee")], { to: ["sam@example.com"] })).toEqual(["to Lee"]);
+    expect(left([ask("to", "Lee")], { to: ["info@example.com"] })).toEqual(["to Lee"]);
   });
 });
 
