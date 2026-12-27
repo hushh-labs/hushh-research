@@ -3542,6 +3542,27 @@ class ConnectionsService:
         # still has to happen in Python below.
         audience_pending = audience != DIRECTORY_AUDIENCE_ALL
         exclude_pending = bool(excluded_connected_set)
+        viewer_rows = (
+            self._execute_many(
+                """
+                SELECT email, phone_number, phone_verified, display_name
+                FROM actor_identity_cache
+                WHERE BTRIM(user_id) = BTRIM(:user_id)
+                LIMIT 1
+                """,
+                {"user_id": user_id},
+            )
+            if user_id
+            else []
+        )
+        viewer_row = viewer_rows[0] if viewer_rows else None
+        viewer_email = str((viewer_row or {}).get("email") or "").strip() or None
+        viewer_phone = (
+            str((viewer_row or {}).get("phone_number") or "").strip() or None
+            if (viewer_row or {}).get("phone_verified")
+            else None
+        )
+        viewer_display_name = str((viewer_row or {}).get("display_name") or "").strip() or None
         pre_settled_metadata: dict[str, dict[str, Any]] | None = None
         pre_resolved_refs: dict[str, str] | None = None
         directory_search = getattr(self, "_directory_search", None)
@@ -3771,22 +3792,6 @@ class ConnectionsService:
             }
             for p in people
         ]
-        viewer_row = self._execute_one(
-            """
-            SELECT email, phone_number, phone_verified, display_name
-            FROM actor_identity_cache
-            WHERE BTRIM(user_id) = BTRIM(:user_id)
-            LIMIT 1
-            """,
-            {"user_id": user_id},
-        )
-        viewer_email = str((viewer_row or {}).get("email") or "").strip() or None
-        viewer_phone = (
-            str((viewer_row or {}).get("phone_number") or "").strip() or None
-            if (viewer_row or {}).get("phone_verified")
-            else None
-        )
-        viewer_display_name = str((viewer_row or {}).get("display_name") or "").strip() or None
         items = dedupe_person_entries(
             items,
             viewer_user_id=user_id,
