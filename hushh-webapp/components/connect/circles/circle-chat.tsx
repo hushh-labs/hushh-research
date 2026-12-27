@@ -38,7 +38,6 @@ import { chatReadIsBlocked, subscribeChatLayerChanges } from "@/lib/interaction/
 import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibility";
 import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
-import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 import laneStyles from "./circle-chat-lane.module.css";
 import inlineStyles from "./circle-chat-inline.module.css";
@@ -345,7 +344,9 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const [jumping, setJumping] = useState(false);
   const [pickerDismissSignal, setPickerDismissSignal] = useState(0);
   const [file, setFile] = useState<File | null>(null);
+  const fileRef = useRef<File | null>(null);
   const [validFile, setValidFile] = useState<File | null>(null);
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<SealedChatMessage | null>(null);
   const pendingRef = useRef<SealedChatMessage | null>(null);
@@ -419,8 +420,10 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     setText("");
     setDraftLimitError(null);
     setReply(null);
+    fileRef.current = null;
     setFile(null);
     setValidFile(null);
+    setAttachmentNotice(null);
     thumbnailRef.current = null;
     setPickerDismissSignal((value) => value + 1);
     clearFileInputs();
@@ -429,7 +432,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const retireDraft = persistedDraft.retire;
   const fail = useCallback((err: unknown) => {
     if (!active.current) return;
-    if (unavailable(err)) { void retireDraft().catch(() => undefined); active.current = false; clearFileInputs(); setMessages([]); messagesRef.current = []; targetsRef.current.clear(); setReplyTargets(new Map()); setReply(null); setActionRequest(null); outgoingRef.current = null; thumbnailRef.current = null; setOutgoing(null); setText(""); setFile(null); setValidFile(null); updatePending(null); onRevokedRef.current(); }
+    if (unavailable(err)) { void retireDraft().catch(() => undefined); active.current = false; clearFileInputs(); setMessages([]); messagesRef.current = []; targetsRef.current.clear(); setReplyTargets(new Map()); setReply(null); setActionRequest(null); outgoingRef.current = null; thumbnailRef.current = null; setOutgoing(null); setText(""); fileRef.current = null; setFile(null); setValidFile(null); setAttachmentNotice(null); updatePending(null); onRevokedRef.current(); }
     else setError(errorText(err));
   }, [retireDraft, clearFileInputs, updatePending]);
   const decrypt = useCallback(async (items: ChatMessage[]) => Promise.all(items.map(async (message) => {
@@ -778,26 +781,30 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     dispatchCircleChatChanged(session.userId, session.circleId, { messagesChanged: true });
   };
 
+  useEffect(() => {
+    if (!visible) setAttachmentNotice(null);
+  }, [visible]);
+
   const chooseAttachment = async (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     const next = input.files?.[0];
     if (!next) return;
     const selection = ++attachmentSelection.current;
-    if (next.size > MAX_CHAT_IMAGE_BYTES) { setError("File exceeds the 5 MB limit. Choose a smaller file."); clearFileInputs(); return; }
-    if (!next.size) { setError("This file is empty. Choose a file up to 5 MB."); clearFileInputs(); return; }
+    if (next.size > MAX_CHAT_IMAGE_BYTES) { setAttachmentNotice(null); setError("File exceeds the 5 MB limit. Choose a smaller file."); clearFileInputs(); return; }
+    if (!next.size) { setAttachmentNotice(null); setError("This file is empty. Choose a file up to 5 MB."); clearFileInputs(); return; }
     setError(null);
     try {
       const bytes = new Uint8Array(await next.arrayBuffer());
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       const kind = validateChatAttachmentBytes(bytes, next.type);
-      const previous = file;
+      const hadPrevious = fileRef.current !== null;
+      fileRef.current = next;
       setFile(next);
       setValidFile(kind === "photo" ? null : next);
-      if (previous) {
-        morphyToast.info(`Replaced ${previous.name} with ${next.name}. Only one attachment can be sent per message.`);
-      }
+      setAttachmentNotice(hadPrevious && visibleRef.current ? "Replaced previous attachment. Only one attachment can be sent per message." : null);
     } catch (caught) {
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
+      setAttachmentNotice(null);
       setError(errorText(caught)); clearFileInputs();
     }
   };
@@ -1064,12 +1071,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     <div className={chatLane ? laneStyles.composer : "relative space-y-2 border-t border-border/60 p-3 sm:px-5 sm:py-4"} data-theme={chatLane ? chatLaneTheme : undefined} data-circle-chat-composer data-messages-type-scale={chatLane || undefined}>
     {chatLane && latestControl ? <div className={laneStyles.latestControl}>{latestControl}</div> : null}
     {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
+    {attachmentNotice && file && !outgoing && visible ? <p role="status" className="text-[12px] text-muted-foreground">{attachmentNotice}</p> : null}
     {reply ? <div className="flex min-w-0 items-center gap-2 rounded-lg border-l-2 border-primary bg-muted/50 px-3 py-2" aria-label="Replying to message">
       <div className="min-w-0 flex-1 text-[12px]"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
       <Button variant="plain" size="icon-touch" aria-label="Cancel reply" disabled={sending || Boolean(pending)} onClick={() => setReply(null)}><X aria-hidden="true" className="size-4" /></Button>
     </div> : null}
-    {file && !outgoing ? file.type.startsWith("image/") ? <ImageAttachmentPreview key={`${file.name}:${file.lastModified}`} file={file} disabled={sending || Boolean(pending)} onThumbnail={(previewFile, thumbnail) => { if (previewFile === file) thumbnailRef.current = { file: previewFile, thumbnail }; }} onValidity={(previewFile, valid) => { if (previewFile === file) setValidFile(valid ? previewFile : null); }} onRemove={() => { setFile(null); setValidFile(null); thumbnailRef.current = null; clearFileInputs(); }} />
-      : <FileAttachmentPreview file={file} disabled={sending || Boolean(pending)} onRemove={() => { setFile(null); setValidFile(null); clearFileInputs(); }} /> : null}
+    {file && !outgoing ? file.type.startsWith("image/") ? <ImageAttachmentPreview key={`${file.name}:${file.lastModified}`} file={file} disabled={sending || Boolean(pending)} onThumbnail={(previewFile, thumbnail) => { if (previewFile === file) thumbnailRef.current = { file: previewFile, thumbnail }; }} onValidity={(previewFile, valid) => { if (previewFile === file) setValidFile(valid ? previewFile : null); }} onRemove={() => { fileRef.current = null; setFile(null); setValidFile(null); setAttachmentNotice(null); thumbnailRef.current = null; clearFileInputs(); }} />
+      : <FileAttachmentPreview file={file} disabled={sending || Boolean(pending)} onRemove={() => { fileRef.current = null; setFile(null); setValidFile(null); setAttachmentNotice(null); clearFileInputs(); }} /> : null}
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" tabIndex={-1} aria-label="Attach photo, video, or document" data-circle-attachment-kind="photo" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
       <input ref={videoInput} type="file" accept="video/mp4,video/webm" className="hidden" tabIndex={-1} aria-label="Choose video" data-testid="circle-attachment-video" data-circle-attachment-kind="video" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
       <input ref={documentInput} type="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt" className="hidden" tabIndex={-1} aria-label="Choose document" data-testid="circle-attachment-document" data-circle-attachment-kind="document" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
