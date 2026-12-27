@@ -1040,7 +1040,9 @@ export class CacheSyncService {
   /** Message events invalidate inactive snapshots; the active view reconciles in place. */
   static onDirectMessagesMutated(userId: string): void {
     CacheService.getInstance().invalidateMany([
-      CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId), CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_INBOX(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
     ]);
   }
 
