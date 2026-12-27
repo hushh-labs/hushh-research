@@ -198,7 +198,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
                     <button type="button" className={styles.link} disabled={!notes.ready} aria-label={`Undo, ${payment.shop}`} onClick={() => mark(payment, true)}>Undo</button>
                   ) : (
                     <span className={styles.recurringAmount}>
-                      {signedMoney(payment.last)}
+                      {signedMoney(nextCost(payment))}
                       {payment.up ? <small data-big={payment.rise ? "" : undefined} title={upLabel(payment)!}><ArrowUp aria-hidden="true" /><span className="sr-only">Up </span>{signedMoney(payment.up)}</small> : null}
                     </span>
                   )}
@@ -240,7 +240,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
   /** Missing until the owner's choices are known, and for one already taken off. */
   onStop?: () => void;
 }) {
-  const { shop, every, last, nextOn, rise, up, payments, ownDate, maybe } = payment;
+  const { shop, every, last, usual, nextOn, rise, up, payments, ownDate, maybe } = payment;
   const [dating, setDating] = useState(false);
   function pick(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -251,7 +251,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
     <>
       <button type="button" autoFocus className={`${styles.link} ${styles.mathBack}`} onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />Back to recurring costs</button>
       <dl className={styles.math} aria-label="How it repeats">
-        <div><dt>{maybe ? "May repeat" : everyLabel[every]}</dt><dd>{signedMoney(last)}</dd></div>
+        <div><dt>{maybe ? "May repeat" : everyLabel[every]}</dt><dd>{signedMoney(nextCost(payment))}</dd></div>
         {maybe ? null : <div><dt>{ownDate ? "Next" : nextOn < isoDate(now) ? "Expected around" : "Next around"}</dt><dd>{shortDay(nextOn)}</dd></div>}
       </dl>
       {choice}
@@ -267,7 +267,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
           {onEdit && mine ? <button type="button" onClick={onEdit}><span>Edit</span></button> : null}
         </div>
       )}
-      {rise ? <p className={styles.recurringRise}>{priceRiseSentence(shop, rise)}</p> : up ? <p className={styles.recurringNote}>{upLabel(payment)}.</p> : null}
+      {rise ? <p className={styles.recurringRise}>{priceRiseSentence(shop, rise)}</p> : up ? <p className={styles.recurringNote}>{upLabel(payment)}.</p> : usual ? <p className={styles.recurringNote}>The last payment, {signedMoney(last)}, looks like it covered missed ones.</p> : null}
       {payments.length ? <section className={styles.mathList}>
         <h3>Past payments</h3>
         <ul aria-label="Past payments" className={styles.snoozed}>

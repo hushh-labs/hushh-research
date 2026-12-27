@@ -128,3 +128,17 @@ it("shows what is due and worth a look, and keeps that the owner said it is fine
   expect(screen.getByRole("list", { name: "Worth a look" })).toBeVisible();
   expect(kept.get("home")!.hidden).toEqual([]);
 });
+
+it("lists what a payment usually costs when the last covered a missed one", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 12) });
+  const { result: noted } = await notes();
+  const rows = ["07", "08", "09", "10", "12"].map((month, index) => ({ source: month, thread_ref: month, shop: "Streambox", sender: "Streambox", subject: "Receipt", received_at: `2026-${month}-03T15:00:00Z`,
+    refund: false, emails: 1, not_counted: null, money: { currency: "USD", minor: index === 4 ? 3000 : 1500 }, box: work }));
+  const found = findRecurring({ rows } as never, new Date());
+  render(<MailReceiptRecurring state={{ status: "ready", found, maybe: [], removed: [], reading: false, rows } as never} notes={noted.current} box={work} currency="USD" onRetry={() => {}} onClose={() => {}} />);
+  const list = screen.getByRole("list", { name: "Recurring payments" });
+  expect(list).toHaveTextContent("$15");
+  expect(list).not.toHaveTextContent("$30");
+  fireEvent.click(list.querySelector("button")!);
+  expect(screen.getByText("The last payment, $30, looks like it covered missed ones.")).toBeVisible();
+});
