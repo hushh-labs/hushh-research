@@ -456,6 +456,40 @@ def _reconcile_run(
     )
 
 
+_HISTORY_READERS = 10
+
+
+def _reconcile_listed(
+    repository,
+    listed,
+    protocol,
+    text,
+    *,
+    api,
+    governed,
+    timestamp,
+    deadline,
+    source_command,
+    run_command,
+):
+    run = _run(repository, listed, api)
+    governed_view = {**run, "status": "completed"}
+    trusted = governed(governed_view, repository, "production")
+    _reconcile_run(
+        repository,
+        run,
+        protocol,
+        text,
+        trusted,
+        api=api,
+        governed=governed,
+        timestamp=timestamp,
+        deadline=deadline,
+        source_command=source_command,
+        run_command=run_command,
+    )
+
+
 def assert_reconciled(
     repository,
     *,
@@ -484,15 +518,21 @@ def assert_reconciled(
 
     newer = None
     pending = []
-    readers = ThreadPoolExecutor(max_workers=3)
+    readers = ThreadPoolExecutor(max_workers=_HISTORY_READERS)
     try:
         for listed in _history(repository, api, timestamp):
-            run = _run(repository, listed, api)
-            protocol, text = _protocol(run["head_sha"], newer, source_command)
-            newer = run["head_sha"]
-            governed_view = {**run, "status": "completed"}
-            trusted = governed(governed_view, repository, "production")
+            listed_sha = listed.get("head_sha")
+            _require(
+                isinstance(listed_sha, str)
+                and re.fullmatch(r"[0-9a-f]{40}", listed_sha) is not None,
+                "run origin or attempt inventory is invalid",
+            )
+            protocol, text = _protocol(listed_sha, newer, source_command)
+            newer = listed_sha
             if not protocol:
+                run = _run(repository, listed, api)
+                governed_view = {**run, "status": "completed"}
+                trusted = governed(governed_view, repository, "production")
                 if trusted and run.get("status") == "completed":
                     while pending:
                         pending.pop(0).result()
@@ -502,12 +542,11 @@ def assert_reconciled(
             pending.append(
                 readers.submit(
                     context.run,
-                    _reconcile_run,
+                    _reconcile_listed,
                     repository,
-                    run,
+                    listed,
                     protocol,
                     text,
-                    trusted,
                     api=api,
                     governed=governed,
                     timestamp=timestamp,
@@ -516,7 +555,7 @@ def assert_reconciled(
                     run_command=run_command,
                 )
             )
-            if len(pending) == 3:
+            if len(pending) == _HISTORY_READERS:
                 pending.pop(0).result()
         while pending:
             pending.pop(0).result()
