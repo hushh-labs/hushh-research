@@ -375,6 +375,21 @@ describe("the 30 seconds before an email goes out", () => {
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
   });
 
+  it("does not reuse that draft once the email is sent from another mailbox", async () => {
+    drafts.readSavedDraft.mockResolvedValueOnce(null);
+    show(fresh, [work, home]);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "The small hall.");
+    fireEvent.click(button("Confirm and send"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was sent.");
+    await ready();
+    fireEvent.change(field("From"), { target: { value: home.connection } });
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+    expect(drafts.saveMailDraft.mock.calls.map(([from, { saved }]) => [from.account, saved])).toEqual([[work.account, null], [home.account, null]]);
+  });
+
   it("leaves the email in Drafts when an older agent does not say which draft it made", async () => {
     drafts.saveMailDraft.mockResolvedValue({ content: "c".repeat(64), names: null });
     show();

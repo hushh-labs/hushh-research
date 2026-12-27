@@ -198,8 +198,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const checked = useRef(false);
   /** Finds the draft again after an edit in Gmail replaced the message it was opened by. */
   const handle = useRef<string>(held?.kept.draft);
-  /** The draft a try to send made, when it could not be read back. The next try is about that same one. */
-  const made = useRef<DraftNames | null>(null);
+  /** The draft a try to send made, when it could not be read back. The next try is about that same one, while the email still belongs there. */
+  const made = useRef<{ names: DraftNames; place: string } | null>(null);
   const refresh = useRef(onDrafts);
   useEffect(() => { refresh.current = onDrafts; }, [onDrafts]);
 
@@ -282,6 +282,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     ...(bound ? (goes.handOver ? { handOver: true } : {}) : { delegate: true }),
     ...(kept ? { saved: { draft: kept.draft, source: kept.source, tried } } : {}),
   };
+  /** The mailbox this is sent from, and the email it answers. */
+  const place = `${box.connection} ${bound ? reply?.source : ""}`;
   const hasRecipient = people.addresses.length > 0 && !people.problem;
   /** A reply keeps the conversation's own subject, so it stays in its thread. */
   const inThread = Boolean(bound || kept?.reply);
@@ -333,11 +335,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     else discard();
   }
 
+  const madeHere = () => (made.current?.place === place ? made.current.names : null);
   /** What a failed save leaves for the next try, so that one finds the same draft. */
   function rememberSave(cause: unknown) {
     if (cause instanceof SaveUnconfirmed) {
       setTried((before) => [...before, cause.content].slice(-5));
-      made.current = cause.names ?? made.current;
+      if (cause.names) made.current = { names: cause.names, place };
     } else if (cause instanceof DraftRefused) made.current = null;
   }
   /** One attempt at a time. A failure keeps the window and every word in it. */
@@ -425,7 +428,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       // Goes on when the owner moves to another screen: they pressed Send.
       const going = new AbortController().signal;
       const ready = await keepForSending({
-        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, made: made.current, answering: answered, tried,
+        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, made: madeHere(), answering: answered, tried,
         allowed: () => isVaultUnlockGenerationCurrent(unlocked),
       }, going);
       if (!ready) {
@@ -464,7 +467,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       return "Saved in Follow-ups.";
     }
     await saveMailDraft(box, {
-      owner: userId!, draft, saved: over ? await overGmail(signal) : kept ?? made.current, answering: bound ? reply?.source : undefined, tried,
+      owner: userId!, draft, saved: over ? await overGmail(signal) : kept ?? madeHere(), answering: bound ? reply?.source : undefined, tried,
       allowed: () => isVaultUnlockGenerationCurrent(unlocked),
     }, signal);
     letFilesGo();
