@@ -252,7 +252,8 @@ class SpendTest(unittest.TestCase):
             {"startTime": None},
             {"finishTime": "2026-12-24T12:02:00"},
             {"status": "STATUS_UNKNOWN"},
-            {"tags": ["machine-unknown"]},
+            {"tags": ["machine-c4-standard-192"]},
+            {"tags": ["machine-unknown", "machine-e2-standard-4"]},
             {"tags": ["machine-e2-standard-4", "machine-n2d-standard-8"]},
             {"options": {"pool": {"name": "elsewhere"}}},
             {"options": {"machineType": "E2_HIGHCPU_8"}, "tags": ["machine-E2_HIGHCPU_32"]},
@@ -289,3 +290,32 @@ class SpendTest(unittest.TestCase):
             result = estimate(first)
             self.assertIsNone(result["estimated_usd"])
             self.assertEqual(result["uncertainty"], "page_limit")
+
+    def test_private_pool_machine_unknown_tag_prices_conservatively_without_blocking(self):
+        # Older branches emit machine-unknown when the live private pool runs a newer SKU.
+        unknown_row = dict(BUILD, id="legacy-unknown", tags=["machine-unknown"])
+        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=200)
+        api = Mock()
+        api._build_page.return_value = {"builds": [BUILD, unknown_row]}
+        # Pool resized AFTER unknown_row started: cannot apply current SKU, so bill at ceiling.
+        api.pool_config.return_value = ("e2-standard-16", "2026-12-25T11:59:30Z")
+        report = spend.snapshot(api, policy, now=NOW)
+        # 1m e2-standard-4 (0.012) + 1m conservative max rate (0.064) = 0.076
+        self.assertAlmostEqual(report["estimated_usd"], 0.076, places=6)
+        self.assertEqual(report["legacy_builds"], 1)
+        self.assertEqual(report["pool_priced_builds"], 0)
+        self.assertEqual(report["max_rate_builds"], 1)
+        self.assertEqual(report["uncertainty"], "legacy_max_rate")
+        self.assertIsNone(spend_fallback(report, policy))
+        # When pool updateTime precedes unknown_row startTime, pool SKU prices it accurately.
+        api.pool_config.return_value = ("e2-standard-16", BUILD["startTime"])
+        priced = spend.snapshot(api, policy, now=NOW)
+        # 1m e2-standard-4 (0.012) + 1m e2-standard-16 (0.048) = 0.060
+        self.assertAlmostEqual(priced["estimated_usd"], 0.060, places=6)
+        self.assertEqual(priced["pool_priced_builds"], 1)
+        self.assertEqual(priced["max_rate_builds"], 0)
+        self.assertIsNone(priced["uncertainty"])
+        self.assertIsNone(spend_fallback(priced, policy))
+        # Conservative ceiling still enforces the daily spend cap (never under-counts).
+        tight = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=0.05)
+        self.assertEqual(spend_fallback(report, tight), "daily_spend_cap_exceeded")
