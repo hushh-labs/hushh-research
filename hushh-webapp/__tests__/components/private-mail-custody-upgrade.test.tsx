@@ -82,6 +82,7 @@ describe("PrivateMailState custody upgrade", () => {
     const onRetry = vi.fn();
     const { rerender } = render(
       <PrivateMailState
+        onShowAll={() => {}}
         cause="upgrade"
         email="owner@example.test"
         onReconnect={onReconnect}
@@ -101,6 +102,7 @@ describe("PrivateMailState custody upgrade", () => {
 
     rerender(
       <PrivateMailState
+        onShowAll={() => {}}
         cause="upgrade"
         email={null}
         onReconnect={onReconnect}
@@ -235,4 +237,11 @@ describe("hub-bridged Google connector upgrade path", () => {
       expect.objectContaining({ upgradeCustody: true }),
     );
   });
+});
+
+it("offers every mailbox when the chosen one is gone", () => {
+  const all = vi.fn();
+  render(<PrivateMailState cause="choose" onReconnect={() => {}} onAdd={() => {}} onRetry={() => {}} onShowAll={all} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show all mailboxes" }));
+  expect(all).toHaveBeenCalledOnce();
 });
