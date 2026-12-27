@@ -26,7 +26,7 @@ runtime mode before the runner/session exists; it never becomes model context:
                      {"type": "client_capabilities", "interim_transcripts": true}
                      {"type": "voice_activity_start"}               (local loudness, a hint)
                      {"type": "perf", "metric": ..., "duration_ms": ...}
-  server -> browser: {"setupComplete": {}}
+  server -> browser: {"setupComplete": {"voiceActivityHint": true}}  (the hint above is safe here)
                      {"serverContent": {"modelTurn": {"parts": [...]}}}
                      {"serverContent": {"interrupted": true}}
                      {"serverContent": {"turnComplete": true}}
@@ -833,7 +833,9 @@ async def run_one_live_session(
         )
     )
 
-    await websocket.send_text(_safe_json_dumps({"setupComplete": {}}))
+    # Earlier relays cancelled an open card on ``voice_activity_start``. The app
+    # sends it only to a relay that says it treats the message as a hint.
+    await websocket.send_text(_safe_json_dumps({"setupComplete": {"voiceActivityHint": True}}))
 
     # A signed-in uid means a known/returning person; no uid is a fresh,
     # not-yet-authenticated visitor who is (or is about to be) in onboarding.

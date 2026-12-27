@@ -143,7 +143,7 @@ export function SectionTocMobileFab({
         <MorphyButton
           variant="blue-gradient"
           effect="fill"
-          size="sm"
+          size="prominent"
           className="rounded-full px-4 shadow-[0_8px_30px_rgb(0,0,0,0.12)]"
           onClick={() => onOpenChange(true)}
         >
