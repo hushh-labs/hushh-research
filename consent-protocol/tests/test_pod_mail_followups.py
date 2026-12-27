@@ -691,7 +691,7 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
         )
 
 
-async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None):
+async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None, files=None):
     """Run the scheduled send with a step that fails before, or at, the Gmail send."""
     from contextlib import nullcontext
     from unittest.mock import Mock
@@ -700,13 +700,21 @@ async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None)
     from hushh_mcp.services.gmail_delivery_service import GmailReplyContext
 
     request = {**REQUEST, "due": 1800000000, "address": "c@example.test", "draft": DRAFT}
+    kept = {"files": "kept"} if files else {}
+    if files:
+        request["attachments"] = files
     row = {
         "repeat": "once",
         "first_run_at": request["due"],
         "next_run_at": request["due"],
         "revision": 2,
         "last_run": {},
-        "terms": {"request": request, "fingerprint": "source-proof", "model": {"id": "bound"}},
+        "terms": {
+            "request": request,
+            "fingerprint": "source-proof",
+            "model": {"id": "bound"},
+            **kept,
+        },
     }
 
     async def change(edit, **_kwargs):
@@ -734,7 +742,12 @@ async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None)
     )
     monkeypatch.setattr(scheduled, "resolve_request_secret", lambda _: "synthetic")
     monkeypatch.setattr(scheduled, "run_mail", AsyncMock(return_value={"source": None}))
-    held = SimpleNamespace(account_subject="subject-c", credential_id="slot-c", status="connected")
+    held = SimpleNamespace(
+        account_subject="subject-c",
+        credential_id="slot-c",
+        gmail_mailbox_id="mailbox-lineage-c",
+        status="connected",
+    )
     monkeypatch.setattr(
         mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
     )
@@ -1788,3 +1801,28 @@ async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
     assert [item["thread_ref"] for item in result["items"]] == ["thread:1", "thread:2", "thread:1"]
     assert all(item["received_at"].startswith("2026-12-18") for item in result["items"])
     assert "cafe01" not in str(result) and "beef02" not in str(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("readable", [True, False])
+async def test_a_tracked_follow_up_goes_out_with_its_files_or_not_at_all(monkeypatch, readable):
+    from hushh_mcp.services import mail_scheduled_files
+    from hushh_mcp.services.mail_attachment_staging import AttachmentRefused
+
+    refs = [{"id": "att_" + "a" * 24, "size": 3, "sha256": "0" * 64}]
+    contents = [("Terms.pdf", "application/pdf", b"pdf")]
+    take = AsyncMock(return_value=contents)
+    if not readable:
+        take.side_effect = AttachmentRefused("GMAIL_ATTACHMENT_EXPIRED", 409)
+    drop = AsyncMock()
+    monkeypatch.setattr(mail_scheduled_files, "take", take)
+    monkeypatch.setattr(mail_scheduled_files, "drop", drop)
+    runtime, lease, delivery = await _scheduled_send(monkeypatch, files=refs)
+    if readable:
+        assert await runtime.run_claimed(lease) == "completed"
+        assert delivery.await_args.kwargs["files"] == contents
+    else:
+        assert await runtime.run_claimed(lease) == "needs_review"
+        delivery.assert_not_awaited()
+    assert take.await_args.kwargs == {"owner": "owner", "key": "kept", "refs": refs}
+    drop.assert_awaited_once_with(runtime.log, "kept")

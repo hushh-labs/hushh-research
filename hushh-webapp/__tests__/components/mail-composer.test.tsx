@@ -21,7 +21,7 @@ const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), readSavedDraft: vi.fn() }));
 const inbox = vi.hoisted(() => ({ page: vi.fn(async (..._: unknown[]) => ({ items: [] as unknown[] })) }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn(), getToasts: vi.fn(() => [{}] as object[]) }));
-const pod = vi.hoisted(() => ({ later: false }));
+const pod = vi.hoisted(() => ({ later: false, files: false }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
 }));
@@ -36,7 +36,7 @@ vi.mock("@/hooks/use-auth", () => {
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "k", vaultOwnerToken: "t" }) }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   areScheduledTasksAvailable: () => true,
-  PodScheduledTasksClient: class { status = async () => ({ available: pod.later, mail_send_later: pod.later, tasks: [], templates: [] }); },
+  PodScheduledTasksClient: class { status = async () => ({ available: pod.later, mail_send_later: pod.later, mail_send_later_files: pod.files, tasks: [], templates: [] }); },
 }));
 
 const work = { account: "account-work", connection: "grant-work", address: "work@example.test" };
@@ -78,6 +78,7 @@ beforeEach(() => {
   mail.sendReply.mockResolvedValue({ proposalId: "gmod_1", source: null });
   mail.discardAttachments.mockResolvedValue(undefined);
   pod.later = false;
+  pod.files = false;
   drafts.saveMailDraft.mockResolvedValue(savedAs);
   drafts.readSavedDraft.mockImplementation(async (_box: unknown, draft: MailDraft, names: DraftNames, answering?: string) => ({
     ...kept, ...names, to: draft.to, cc: (draft.cc ?? []).join(", "), bcc: (draft.bcc ?? []).join(", "), subject: draft.subject, body: draft.body,
@@ -934,6 +935,44 @@ describe("a new email", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Scheduled for /)));
     expect(mail.scheduleReply.mock.calls[0]![1]).toMatchObject({ sendAt: new Date("2099-01-05T09:30"), draft: { delegate: true } });
     expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  const forward: MailComposerRequest = { kind: "new", box: work, prefill: { to: "ada@example.test", subject: "Plan", body: "The plan is attached.", title: "Forward",
+    attachments: [{ id: `att_${"f".repeat(24)}`, name: "plan.pdf", mime: "application/pdf", size: 4, sha256: "d".repeat(64) }] } };
+
+  it("can go later with its files where the agent can keep them", async () => {
+    pod.later = pod.files = true;
+    mail.scheduleReply.mockResolvedValue({});
+    show(forward);
+    await sendLater();
+    expect(screen.queryByText(/needs an update/)).toBeNull();
+    expect(button("Attach files")).toBeEnabled();
+    fireEvent.click(button("Schedule send"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Scheduled for /)));
+    expect(mail.scheduleReply.mock.calls[0]![1].draft.attachments).toEqual(forward.prefill!.attachments);
+    expect(mail.discardAttachments).toHaveBeenCalledWith([`att_${"f".repeat(24)}`]);
+  });
+
+  it("keeps the files in the window when it could not be scheduled", async () => {
+    pod.later = pod.files = true;
+    mail.scheduleReply.mockRejectedValue(new Error("Your files could not be stored until that time, so nothing was scheduled."));
+    show(forward);
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your files could not be stored until that time");
+    expect(screen.getByText("plan.pdf")).toBeVisible();
+    expect(mail.discardAttachments).not.toHaveBeenCalled();
+  });
+
+  it("does not offer to send files later on an agent that cannot keep them", async () => {
+    pod.later = true;
+    show(forward);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove plan.pdf" }));
+    expect(await screen.findByRole("button", { name: "Send later" })).toBeVisible();
+    cleanup();
+    show(forward);
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "Send later" })).toBeNull();
   });
 });
 
