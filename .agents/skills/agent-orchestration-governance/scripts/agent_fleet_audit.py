@@ -147,6 +147,7 @@ def _load_agent_runtime_budget(root: Path) -> dict[str, Any]:
         "recovery_slot": DEFAULT_RECOVERY_SLOT,
         "default_max_new_lanes": DEFAULT_MAX_NEW_LANES,
         "static_effective_budget": None,
+        "elastic_with_verified_host_slots": True,
     }
     if not path.exists():
         return payload
@@ -215,7 +216,7 @@ def audit(root: Path) -> OrderedDict[str, Any]:
         )
     if runtime_budget["max_threads"] != EXPECTED_MAX_THREADS:
         hard_findings.append(
-            f"{runtime_budget['path']}: agents.max_threads must stay {EXPECTED_MAX_THREADS}"
+            f"{runtime_budget['path']}: agents.max_threads constrained-host fallback default must stay {EXPECTED_MAX_THREADS}"
         )
     if runtime_budget["max_depth"] != EXPECTED_MAX_DEPTH:
         hard_findings.append(
@@ -391,12 +392,12 @@ def _text(payload: dict[str, Any]) -> str:
     lines = [
         "Agent Fleet Audit",
         f"Agent count: {payload['agent_count']} (curated range {payload['curated_min']}-{payload['curated_max']})",
-        "Runtime budget: "
-        f"max_threads={payload['runtime_budget']['max_threads']}, "
+        "Runtime budget (hardware-elastic with verified host slots): "
+        f"fallback_max_threads={payload['runtime_budget']['max_threads']}, "
         f"max_depth={payload['runtime_budget']['max_depth']}, "
         f"recovery_slot={payload['runtime_budget']['recovery_slot']}, "
         f"default_new_lanes={payload['runtime_budget']['default_max_new_lanes']}, "
-        f"static_effective_budget={payload['runtime_budget']['static_effective_budget']}",
+        f"fallback_effective_budget={payload['runtime_budget']['static_effective_budget']}",
         f"Update required: {payload['update_required']}",
         f"Review recommended: {payload['review_recommended']}",
         "Hard findings:",
