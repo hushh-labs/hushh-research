@@ -5,6 +5,10 @@
 .fields { display: grid; min-width: 0; gap: .7rem; }
 .fields label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; font-size: var(--type-form-label-size); font-weight: var(--type-form-label-weight); color: var(--app-label); line-height: var(--type-form-label-line); }
 .fields input { font-weight: 400; }
+.fields :is([data-slot="input"], textarea, [data-slot="morphy-combobox-trigger"]):focus-visible:not([aria-invalid="true"]) {
+  border-color: var(--app-secondary-label);
+  box-shadow: none;
+}
 .timeGrid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .85fr); gap: .5rem; }
 /* iOS/WebKit date and time controls keep an intrinsic width; clamp them to their cell and left-align the value like a text field. */
 .timeGrid input[type="date"], .timeGrid input[type="time"] { display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; -webkit-appearance: none; appearance: none; text-align: left; }
@@ -19,7 +23,6 @@
 .description summary svg { flex: none; width: 16px; height: 16px; opacity: .6; transition: rotate var(--morphy-spring-default-duration) var(--morphy-spring-default-ease); }
 .description[open] summary svg { rotate: 180deg; }
 .descriptionInput { min-height: 44px; max-height: 10rem; field-sizing: content; resize: vertical; font-weight: 400; }
-.dateReadable { font-size: 12px; line-height: 16px; color: var(--app-secondary-label); font-weight: 500; }
 .fields input.fixed { height: 44px; cursor: default; text-overflow: ellipsis; }
 .description textarea { margin-top: .2rem; field-sizing: fixed; min-height: 6rem; max-height: 10rem; resize: vertical; }
 .conflicts { font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); font-weight: var(--type-row-description-weight); padding-left: 1.2rem; color: var(--app-destructive); overflow-wrap: anywhere; }

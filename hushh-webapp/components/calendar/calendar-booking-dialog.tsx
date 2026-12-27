@@ -399,9 +399,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
           </>}
         {account && account.access_level !== "manage" ? <Button variant="outline" disabled={busy} onClick={() => onRequireWrite(account.account_id)}>Allow scheduling</Button> : null}
         {!cancelling ? <div className={styles.timeGrid}>
-          <label>Date<Input type="date" value={draft.date} onChange={event => edit({ date: event.target.value })} disabled={busy} />
-            {/^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? <span className={styles.dateReadable}>{new Intl.DateTimeFormat(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${draft.date}T12:00:00Z`))}</span> : null}
-          </label>
+          <label>Date<Input type="date" value={draft.date} onChange={event => edit({ date: event.target.value })} disabled={busy} /></label>
           <label>Start<Input type="time" value={draft.time} onClick={openTimeList} onChange={event => chooseStart(event.target.value)} disabled={busy} /></label>
           {!change || original ? <label>End<Input type="time" value={draft.end} onClick={openTimeList} onChange={event => edit({ end: event.target.value })} disabled={busy} /></label> : null}
         </div> : null}
