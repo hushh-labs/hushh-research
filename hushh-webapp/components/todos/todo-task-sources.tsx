@@ -5,7 +5,7 @@ import { FocusScope } from "@radix-ui/react-focus-scope";
 import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { Switch } from "@/components/ui/switch";
-import { X, Compass, ClipboardList } from "@/components/icons";
+import { X, ClipboardList } from "@/components/icons";
 import styles from "./todo-workspace.module.css";
 import { Button } from "@hushh/morphy/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
@@ -40,7 +40,7 @@ export function TodoTaskSources({ open: controlledOpen, persistence, selected, c
     finally { pending.current = false; if (isCurrent()) setSaving(false); }
   };
   if (presentation === "pane") return <>
-    <button type="button" className={styles.sourcesTrigger} disabled={disabled} aria-expanded={open} onClick={() => setVisible(!open)}><Compass aria-hidden />Task sources</button>
+    <button type="button" className={styles.sourcesTrigger} disabled={disabled} aria-expanded={open} onClick={() => setVisible(!open)}>Task sources</button>
     {open ? <FocusScope loop trapped asChild><section role="dialog" aria-label="Task sources" data-state="open" data-one-type-scale="16-14-12" className={styles.picker} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); back(); } }}>
       <header className={styles.pickerHeader}><div><h3>Task sources</h3><p>Choose what contributes to your tasks.</p></div><button type="button" className={styles.close} aria-label="Close task sources" disabled={saving} onClick={() => setVisible(false)}><X aria-hidden /></button></header>
       <div className={styles.pickerBody}>
