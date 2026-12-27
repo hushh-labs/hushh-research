@@ -24,6 +24,8 @@ DEFAULT_POOL_RATES = {
 }
 DEFAULT_POOL_UNKNOWN = object()
 MAX_DEFAULT_RATE = max(*DEFAULT_POOL_RATES.values(), *RATES.values())
+# Private-pool placeholder tags emitted when submission could not resolve the live SKU.
+UNRESOLVED_MACHINE_TAGS = frozenset({"unresolved", "unknown"})
 
 
 def _timestamp(value):
@@ -111,7 +113,7 @@ def _machine(build, policy):
         return override if override in DEFAULT_POOL_RATES else DEFAULT_POOL_UNKNOWN
     if pool != policy.worker_pool:
         raise ValueError
-    if not machines or machines == ["unresolved"]:
+    if not machines or (len(machines) == 1 and machines[0] in UNRESOLVED_MACHINE_TAGS):
         return override
     if len(machines) != 1 or machines[0] not in RATES:
         raise ValueError
