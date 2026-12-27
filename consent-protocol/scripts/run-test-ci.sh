@@ -168,9 +168,9 @@ fi
 
 if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHARD_INDEX:-}" ]; then
   case "${PROTOCOL_TEST_PARTITION}:${PROTOCOL_DATABASE_SHARD_COUNT:-}" in
-    database:2|database:4) ;;
+    database:2|database:4|database:8) ;;
     *)
-      echo "Database sharding requires the database partition and reviewed 2 or 4 shards" >&2
+      echo "Database sharding requires the database partition and reviewed 2, 4 or 8 shards" >&2
       exit 2
       ;;
   esac
@@ -183,13 +183,17 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
   position=0
   # Nine files take over half of the measured time (25 December 2026), so each has
   # a fixed shard. Test counts do not predict time. All other files, new ones
-  # included, rotate. The modulo also keeps these valid for two shards.
+  # included, rotate. The modulo also keeps these valid for two and four shards.
   for test_file in "${POSTGRES_TESTS[@]}"; do
     case "$test_file" in
       tests/test_private_agent_adoption_postgres.py) slot=0 ;;
-      tests/test_account_erasure_lock_timeout_postgres.py|tests/services/test_drive_pay_stream_acceptance_postgres.py) slot=1 ;;
-      tests/services/test_drive_autoshare_pay_then_stream_postgres.py|tests/services/test_drive_request_bulk_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=2 ;;
-      tests/test_hosted_pod_preparation_postgres.py|tests/test_hosted_pilot_admission_postgres.py|tests/test_legacy_cloud_removal_postgres.py) slot=3 ;;
+      tests/test_account_erasure_lock_timeout_postgres.py) slot=1 ;;
+      tests/services/test_drive_autoshare_pay_then_stream_postgres.py) slot=2 ;;
+      tests/test_hosted_pod_preparation_postgres.py) slot=3 ;;
+      tests/services/test_drive_pay_stream_acceptance_postgres.py) slot=4 ;;
+      tests/test_hosted_pilot_admission_postgres.py) slot=5 ;;
+      tests/services/test_drive_request_bulk_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=6 ;;
+      tests/test_legacy_cloud_removal_postgres.py) slot=7 ;;
       *) slot=$position; position=$((position + 1)) ;;
     esac
     if [ "$((slot % PROTOCOL_DATABASE_SHARD_COUNT + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then

@@ -37,14 +37,14 @@ steps:
         # next one. Three tries fit inside bootstrap_slack_minutes.
         download() {
           set -euo pipefail
-          git clone --quiet --no-single-branch https://github.com/hushh-labs/hushh-research.git "$$1"
+          git clone --quiet --filter=blob:none --no-checkout --no-single-branch https://github.com/hushh-labs/hushh-research.git "$$1"
           cd "$$1"
           if [ -n "${_PR}" ]; then
-            git fetch --quiet origin "+refs/pull/${_PR}/merge:refs/remotes/pull/${_PR}/merge" \
+            git fetch --quiet --filter=blob:none origin "+refs/pull/${_PR}/merge:refs/remotes/pull/${_PR}/merge" \
               "+refs/pull/${_PR}/head:refs/remotes/pull/${_PR}/head"
           fi
-          git cat-file -e "${_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_SHA}"
-          git cat-file -e "${_BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet origin "${_BASE_SHA}"
+          git cat-file -e "${_SHA}^{commit}" 2>/dev/null || git fetch --quiet --filter=blob:none origin "${_SHA}"
+          git cat-file -e "${_BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet --filter=blob:none origin "${_BASE_SHA}"
         }
         export -f download
         for attempt in 1 2 3; do
@@ -82,21 +82,39 @@ steps:
         sudo -u runner -H python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py run \
           --facts-file /workspace/lane-facts.b64 --result /workspace/lane-result.json
 
-  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+  # Reuse the already-pulled lane image (0s pull vs ~24s for cloud-sdk:slim)
+  # and upload results/artifacts directly via curl + GCE metadata token.
+  - name: "${_LANE_IMAGE}"
     id: "verdict"
     entrypoint: "bash"
     args:
       - "-c"
       - |
         set -euo pipefail
-        if [ -d /workspace/artifacts ] && [ -n "$$(ls -A /workspace/artifacts)" ]; then
-          gcloud storage cp --quiet --recursive /workspace/artifacts "gs://${_RESULTS_BUCKET}/artifacts/$BUILD_ID/" || true
+        gcs_upload() {
+          local src="$$1" obj="$$2" ctype="$$3" encoded
+          encoded="$$(printf '%s' "$$obj" | jq -sRr @uri)"
+          curl -fsS --retry 3 --retry-delay 2 -X POST \
+            -H "Authorization: Bearer $$token" \
+            -H "Content-Type: $$ctype" \
+            --data-binary "@$$src" \
+            "https://storage.googleapis.com/upload/storage/v1/b/${_RESULTS_BUCKET}/o?uploadType=media&name=$$encoded" >/dev/null
+        }
+        token="$$(curl -fsS -H 'Metadata-Flavor: Google' \
+          'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
+          | jq -r '.access_token // empty' || true)"
+        if [ -n "$$token" ] && [ -d /workspace/artifacts ] && [ -n "$$(ls -A /workspace/artifacts)" ]; then
+          while IFS= read -r -d '' artifact_file; do
+            rel="$${artifact_file#/workspace/artifacts/}"
+            gcs_upload "$$artifact_file" "artifacts/$BUILD_ID/$$rel" "application/octet-stream" || true
+          done < <(find /workspace/artifacts -type f -print0)
         fi
-        # Shell only (this image has no interpreter for JSON); the lane wrote one word.
+        # Shell only; the lane wrote one word.
         conclusion="$$(cat /workspace/lane-result.json.conclusion 2>/dev/null || echo missing)"
         if [ -f /workspace/lane-result.json ]; then
-          gcloud storage cp --quiet /workspace/lane-result.json "gs://${_RESULTS_BUCKET}/results/$BUILD_ID.json" \
-            || echo "Result upload failed; the build status still carries the verdict."
+          if [ -z "$$token" ] || ! gcs_upload /workspace/lane-result.json "results/$BUILD_ID.json" "application/json"; then
+            echo "Result upload failed; the build status still carries the verdict."
+          fi
         fi
         echo "Lane verdict: $$conclusion"
         test "$$conclusion" = success

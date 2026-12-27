@@ -117,6 +117,10 @@ LANES = {
         "protocol-database-check-two",
         "protocol-database-check-three",
         "protocol-database-check-four",
+        "protocol-database-check-five",
+        "protocol-database-check-six",
+        "protocol-database-check-seven",
+        "protocol-database-check-eight",
         "mcp-package-check",
         "integration-check",
     ),
@@ -201,6 +205,10 @@ DATABASE_SHARDS = (
     "protocol-database-check-two",
     "protocol-database-check-three",
     "protocol-database-check-four",
+    "protocol-database-check-five",
+    "protocol-database-check-six",
+    "protocol-database-check-seven",
+    "protocol-database-check-eight",
 )
 
 
@@ -598,6 +606,10 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
         ("protocol-database-check-two", "2"),
         ("protocol-database-check-three", "3"),
         ("protocol-database-check-four", "4"),
+        ("protocol-database-check-five", "5"),
+        ("protocol-database-check-six", "6"),
+        ("protocol-database-check-seven", "7"),
+        ("protocol-database-check-eight", "8"),
     ):
         assert jobs[name]["env"]["CI_DATABASE_SHARD"] == index
         assert jobs[name]["services"] == jobs["protocol-check"]["services"]
@@ -606,7 +618,7 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
     database = jobs["protocol-database-check"]["steps"][-1]
     assert database["working-directory"] == "consent-protocol"
     assert database["run"] == "bash scripts/run-test-ci.sh"
-    assert database["env"]["PROTOCOL_DATABASE_SHARD_COUNT"] == "4"
+    assert database["env"]["PROTOCOL_DATABASE_SHARD_COUNT"] == "8"
     assert database["env"]["PROTOCOL_DATABASE_SHARD_INDEX"] == "${{ env.CI_DATABASE_SHARD }}"
 
 
@@ -655,6 +667,10 @@ def test_recovery_gate_uses_its_own_input_and_requires_the_historical_partition(
         "protocol-database-check-two",
         "protocol-database-check-three",
         "protocol-database-check-four",
+        "protocol-database-check-five",
+        "protocol-database-check-six",
+        "protocol-database-check-seven",
+        "protocol-database-check-eight",
     ):
         recovery = recovery.with_result(extra_shard, "skipped")
     passed, output = _verdict(recovery, tmp_path)

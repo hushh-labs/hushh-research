@@ -88,6 +88,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - &prepare_isolated
         name: Prepare isolated UAT source
@@ -204,8 +205,10 @@ jobs:
         with:
           fetch-depth: 0
           # Signoff checks require complete commit history, not historical
-          # file contents. Keep all commits without downloading every old blob.
-          filter: ${{ inputs.uat_candidate_sha == '' && 'blob:none' || '' }}
+          # file contents or the full working tree on ordinary PR runs.
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && '/scripts/ci/' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
@@ -292,7 +295,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
           package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
 
       - name: Install UI contract parser for governance
         working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
@@ -982,6 +985,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          # UI contract checks diff against the checked-out merge base; skip
+          # downloading historical blobs from unrelated commits.
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
@@ -1857,6 +1863,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: ${{ inputs.production_recovery_sha == '' && 'gradle' || '' }}
 
       # ubuntu-latest no longer guarantees command-line tools on PATH. Install
       # them explicitly before the compile-only lane invokes sdkmanager.
@@ -2033,7 +2040,7 @@ jobs:
       CI_PROTOCOL_SHARD: "3"
 
   protocol-database-check:
-    name: "Protocol Database (1/4)"
+    name: "Protocol Database (1/8)"
     env:
       CI_DATABASE_SHARD: "1"
     needs: [preflight-gate]
@@ -2101,7 +2108,7 @@ jobs:
           PROTOCOL_TEST_SCOPE: ${{ needs['preflight-gate'].outputs.backend_tests }}
           PROTOCOL_SELECTED_TESTS: ${{ needs['preflight-gate'].outputs.backend_test_files }}
           # The pinned recovery runner predates sharding and runs this entire partition.
-          PROTOCOL_DATABASE_SHARD_COUNT: "4"
+          PROTOCOL_DATABASE_SHARD_COUNT: "8"
           PROTOCOL_DATABASE_SHARD_INDEX: "${{ env.CI_DATABASE_SHARD }}"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
           ONE_COMMAND_TEST_DATABASE_URL: "postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test"
@@ -2124,7 +2131,7 @@ jobs:
       contents: read
     services: *database_services
     steps: *database_steps
-    name: "Protocol Database (2/4)"
+    name: "Protocol Database (2/8)"
     env:
       CI_DATABASE_SHARD: "2"
 
@@ -2142,7 +2149,7 @@ jobs:
       contents: read
     services: *database_services
     steps: *database_steps
-    name: "Protocol Database (3/4)"
+    name: "Protocol Database (3/8)"
     env:
       CI_DATABASE_SHARD: "3"
 
@@ -2160,9 +2167,81 @@ jobs:
       contents: read
     services: *database_services
     steps: *database_steps
-    name: "Protocol Database (4/4)"
+    name: "Protocol Database (4/8)"
     env:
       CI_DATABASE_SHARD: "4"
+
+  protocol-database-check-five:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services: *database_services
+    steps: *database_steps
+    name: "Protocol Database (5/8)"
+    env:
+      CI_DATABASE_SHARD: "5"
+
+  protocol-database-check-six:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services: *database_services
+    steps: *database_steps
+    name: "Protocol Database (6/8)"
+    env:
+      CI_DATABASE_SHARD: "6"
+
+  protocol-database-check-seven:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services: *database_services
+    steps: *database_steps
+    name: "Protocol Database (7/8)"
+    env:
+      CI_DATABASE_SHARD: "7"
+
+  protocol-database-check-eight:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services: *database_services
+    steps: *database_steps
+    name: "Protocol Database (8/8)"
+    env:
+      CI_DATABASE_SHARD: "8"
 
   mcp-package-check:
     name: "MCP Package"
@@ -2302,6 +2381,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /config/ci-governance.json
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Summarize destination drift without rejecting branch age
         env:
@@ -2434,6 +2516,10 @@ jobs:
       protocol-database-check-two: ${{ steps.lanes.outputs['protocol-database-check-two'] }}
       protocol-database-check-three: ${{ steps.lanes.outputs['protocol-database-check-three'] }}
       protocol-database-check-four: ${{ steps.lanes.outputs['protocol-database-check-four'] }}
+      protocol-database-check-five: ${{ steps.lanes.outputs['protocol-database-check-five'] }}
+      protocol-database-check-six: ${{ steps.lanes.outputs['protocol-database-check-six'] }}
+      protocol-database-check-seven: ${{ steps.lanes.outputs['protocol-database-check-seven'] }}
+      protocol-database-check-eight: ${{ steps.lanes.outputs['protocol-database-check-eight'] }}
       mcp-package-check: ${{ steps.lanes.outputs['mcp-package-check'] }}
       integration-check: ${{ steps.lanes.outputs['integration-check'] }}
       shadow_results: ${{ steps.lanes.outputs.shadow_results }}
@@ -2504,6 +2590,10 @@ jobs:
       - protocol-database-check-two
       - protocol-database-check-three
       - protocol-database-check-four
+      - protocol-database-check-five
+      - protocol-database-check-six
+      - protocol-database-check-seven
+      - protocol-database-check-eight
       - mcp-package-check
       - integration-check
       - cloudbuild-lanes
@@ -2540,6 +2630,10 @@ jobs:
           PROTOCOL_DATABASE_TWO="${{ needs['protocol-database-check-two'].result }}"
           PROTOCOL_DATABASE_THREE="${{ needs['protocol-database-check-three'].result }}"
           PROTOCOL_DATABASE_FOUR="${{ needs['protocol-database-check-four'].result }}"
+          PROTOCOL_DATABASE_FIVE="${{ needs['protocol-database-check-five'].result }}"
+          PROTOCOL_DATABASE_SIX="${{ needs['protocol-database-check-six'].result }}"
+          PROTOCOL_DATABASE_SEVEN="${{ needs['protocol-database-check-seven'].result }}"
+          PROTOCOL_DATABASE_EIGHT="${{ needs['protocol-database-check-eight'].result }}"
           MCP_PACKAGE="${{ needs['mcp-package-check'].result }}"
           INTEGRATION="${{ needs['integration-check'].result }}"
           DOCUMENT_SELECTED="${{ needs['preflight-gate'].outputs.document }}"
@@ -2565,6 +2659,10 @@ jobs:
             PROTOCOL_DATABASE_TWO="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-two'] || needs['protocol-database-check-two'].result }}"
             PROTOCOL_DATABASE_THREE="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-three'] || needs['protocol-database-check-three'].result }}"
             PROTOCOL_DATABASE_FOUR="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-four'] || needs['protocol-database-check-four'].result }}"
+            PROTOCOL_DATABASE_FIVE="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-five'] || needs['protocol-database-check-five'].result }}"
+            PROTOCOL_DATABASE_SIX="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-six'] || needs['protocol-database-check-six'].result }}"
+            PROTOCOL_DATABASE_SEVEN="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-seven'] || needs['protocol-database-check-seven'].result }}"
+            PROTOCOL_DATABASE_EIGHT="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-eight'] || needs['protocol-database-check-eight'].result }}"
             MCP_PACKAGE="${{ needs['cloudbuild-lanes'].outputs['mcp-package-check'] || needs['mcp-package-check'].result }}"
             INTEGRATION="${{ needs['cloudbuild-lanes'].outputs['integration-check'] || needs['integration-check'].result }}"
           fi
@@ -2619,6 +2717,10 @@ jobs:
           printf 'protocol-database-check-two=%s\n' "$PROTOCOL_DATABASE_TWO"
           printf 'protocol-database-check-three=%s\n' "$PROTOCOL_DATABASE_THREE"
           printf 'protocol-database-check-four=%s\n' "$PROTOCOL_DATABASE_FOUR"
+          printf 'protocol-database-check-five=%s\n' "$PROTOCOL_DATABASE_FIVE"
+          printf 'protocol-database-check-six=%s\n' "$PROTOCOL_DATABASE_SIX"
+          printf 'protocol-database-check-seven=%s\n' "$PROTOCOL_DATABASE_SEVEN"
+          printf 'protocol-database-check-eight=%s\n' "$PROTOCOL_DATABASE_EIGHT"
           printf 'mcp-package-check=%s\n' "$MCP_PACKAGE"
           printf 'integration-check=%s\n' "$INTEGRATION"
 
@@ -2740,11 +2842,15 @@ jobs:
             if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
             if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
             if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
-          elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_TWO:$PROTOCOL_THREE:$PROTOCOL_DATABASE_TWO:$PROTOCOL_DATABASE_THREE:$PROTOCOL_DATABASE_FOUR" != all:true:true:true:skipped:skipped:skipped:skipped:skipped ]]; then
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_FIVE" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_SIX" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_SEVEN" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_EIGHT" != success ]; then fail=1; fi
+          elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_TWO:$PROTOCOL_THREE:$PROTOCOL_DATABASE_TWO:$PROTOCOL_DATABASE_THREE:$PROTOCOL_DATABASE_FOUR:$PROTOCOL_DATABASE_FIVE:$PROTOCOL_DATABASE_SIX:$PROTOCOL_DATABASE_SEVEN:$PROTOCOL_DATABASE_EIGHT" != all:true:true:true:skipped:skipped:skipped:skipped:skipped:skipped:skipped:skipped:skipped ]]; then
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
           fi
-          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_WEB_EXPORT" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$MCP_PACKAGE" "$INTEGRATION"; do
+          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_WEB_EXPORT" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$PROTOCOL_DATABASE_FIVE" "$PROTOCOL_DATABASE_SIX" "$PROTOCOL_DATABASE_SEVEN" "$PROTOCOL_DATABASE_EIGHT" "$MCP_PACKAGE" "$INTEGRATION"; do
             case "$result" in
               failure|cancelled|timed_out|abandoned|"") fail=1 ;;
             esac
@@ -2799,9 +2905,13 @@ jobs:
           fi
           record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$DATABASE_REQUIRED"
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$DATABASE_SHARDS_REQUIRED"
-            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_SHARDS_REQUIRED"
-            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (2/8)" "$PROTOCOL_DATABASE_TWO" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (3/8)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (4/8)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (5/8)" "$PROTOCOL_DATABASE_FIVE" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (6/8)" "$PROTOCOL_DATABASE_SIX" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (7/8)" "$PROTOCOL_DATABASE_SEVEN" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (8/8)" "$PROTOCOL_DATABASE_EIGHT" "$DATABASE_SHARDS_REQUIRED"
           fi
           record_failure "MCP Package" "$MCP_PACKAGE" "$MCP_REQUIRED"
           record_failure "Integration" "$INTEGRATION" "$INTEGRATION_REQUIRED"
@@ -2937,6 +3047,12 @@ jobs:
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /config/ci-governance.json
+          persist-credentials: false
       - name: Record tested merge inputs
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json

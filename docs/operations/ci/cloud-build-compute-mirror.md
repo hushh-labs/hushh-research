@@ -22,7 +22,7 @@ names and pass or fail rules.
 4. **Same lane selection and shards.** Lanes are chosen by evaluating the same
    `if:` conditions over the same Preflight Gate outputs. Web unit runs 1/3 to
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
-   database runs four shards with a pgvector service.
+   database runs eight shards with a pgvector service.
 5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
    uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
@@ -74,7 +74,7 @@ jobs alone cannot trigger a burst. Explicit shadow and cloudbuild modes
 retain their queue overrides.
 
 Before paid admission, all three modes check rolling regional execution
-over the preceding 24 hours. At or above the configured USD 750 estimate,
+over the preceding 24 hours. At or above the configured USD 200 estimate,
 GitHub retains the lanes. Incomplete inventory also keeps the lanes on
 GitHub. The step summary and admission artifact explain spend fallbacks.
 A manual developer submission refuses further work in either case.
@@ -83,8 +83,10 @@ A failed lookup records `machine-unresolved`. For untagged or unresolved builds,
 use an explicit machine override first. Otherwise read the exact configured
 pool once per inventory and use its rate only for builds started at or after
 its last update. Older or unverifiable history uses the highest supported
-rate. The artifact counts pool-priced builds separately. Invalid explicit
-tags, contradictory machine evidence and foreign pools deny admission.
+rate. The artifact counts pool-priced builds separately. Default-pool builds count toward the cap at their known `machineType` rate or
+the highest supported rate when untyped. Unrecognized private pools,
+invalid explicit tags, contradictory machine
+evidence, and malformed build records still deny admission.
 This check cannot reserve budget across concurrent preflights or stop
 already admitted work. The estimate excludes disk and network costs.
 
@@ -166,6 +168,68 @@ with your own Google sign-in to watch builds and read logs.
   removing the private pool.
 - API quota: 90 build creations and 900 build reads per minute for the project.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
+- Optional immutable dependency snapshots live in `gs://hussh-ci-dependency-cache`
+  (regional `us-central1`, uniform bucket-level access, 30-day lifecycle delete).
+
+## Regional dependency cache (`gs://hussh-ci-dependency-cache`)
+
+`config/ci-governance.json` activates `dependency_cache_bucket: "hussh-ci-dependency-cache"`
+with strict zero-trust pull request isolation:
+
+- **Worker SA (`hussh-ci-cloudbuild-worker@hussh-ci-compute.iam.gserviceaccount.com`):**
+  read-only `roles/storage.objectViewer` on `gs://hussh-ci-dependency-cache`.
+  Pull request code cannot create, overwrite, or delete cached objects.
+- **Trusted seeder SA (`hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com`):**
+  create-only `roles/storage.objectCreator` on `gs://hussh-ci-dependency-cache`
+  (paired with `ifGenerationMatch=0` immutable writes in `scripts/ci/cloudbuild_cache.py`).
+- **Clean miss fallback:** while the bucket is empty, unreachable, or stale,
+  `cloudbuild_cache.py` logs the miss and falls back to normal installs without
+  failing any lane.
+- **Byte-identical runtime keys:** `deploy/ci-dependency-cache-seed.cloudbuild.yaml`
+  runs inside the exact pinned `ci_compute_backend.lane_image` digest so glibc,
+  Node, npm, Python, uv, and Java versions match worker lanes byte-for-byte.
+
+One-time bucket, lifecycle, IAM, and dedicated Workload Identity Federation setup
+(run with local Application Default Credentials; keep seeder OIDC separate from
+`hushh-research-ci` so `pull_request` and `merge_group` runs can never impersonate
+the seeder):
+
+```bash
+P=hussh-ci-compute; R=us-central1
+CACHE_BUCKET=gs://hussh-ci-dependency-cache
+WORKER=hussh-ci-cloudbuild-worker@$P.iam.gserviceaccount.com
+SEEDER=hussh-ci-cache-seeder@$P.iam.gserviceaccount.com
+
+gcloud storage buckets create "$CACHE_BUCKET" --project="$P" --location="$R" \
+  --uniform-bucket-level-access --public-access-prevention
+printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}' > cache-lifecycle.json
+gcloud storage buckets update "$CACHE_BUCKET" --lifecycle-file=cache-lifecycle.json
+
+gcloud iam service-accounts create hussh-ci-cache-seeder --project="$P"
+gcloud storage buckets add-iam-policy-binding "$CACHE_BUCKET" \
+  --member="serviceAccount:$WORKER" --role=roles/storage.objectViewer --condition=None
+gcloud storage buckets add-iam-policy-binding "$CACHE_BUCKET" \
+  --member="serviceAccount:$SEEDER" --role=roles/storage.objectCreator --condition=None
+gcloud projects add-iam-policy-binding "$P" --condition=None \
+  --member="serviceAccount:$SEEDER" --role=roles/logging.logWriter
+gcloud projects add-iam-policy-binding "$P" --condition=None \
+  --member="serviceAccount:$SEEDER" --role=roles/artifactregistry.reader
+```
+
+Seed `web`, `mcp`, and `uv` snapshots from a trusted `dev` or `main` commit
+(pass `_KINDS="web mcp uv gradle next"` to include Gradle and Next.js caches;
+`deploy/ci-dependency-cache-seed.cloudbuild.yaml` runs on the `hussh-ci-mirror`
+private pool tagged `machine-e2-standard-4` so rolling 24h spend admission prices
+every seed run accurately):
+
+```bash
+TRUSTED_SHA=$(git rev-parse origin/dev)
+LANE_IMAGE=$(python3 -c 'import json; print(json.load(open("config/ci-governance.json"))["ci_compute_backend"]["lane_image"])')
+gcloud builds submit --no-source --project=hussh-ci-compute --region=us-central1 \
+  --service-account="projects/hussh-ci-compute/serviceAccounts/hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com" \
+  --config=deploy/ci-dependency-cache-seed.cloudbuild.yaml \
+  --substitutions="_TRUSTED_SHA=${TRUSTED_SHA},_LANE_IMAGE=${LANE_IMAGE},_KINDS=web mcp uv"
+```
 
 ## One-time setup (provisioned)
 
@@ -210,6 +274,8 @@ gcloud storage buckets add-iam-policy-binding "$BUCKET" \
 gcloud iam service-accounts create hussh-ci-cloudbuild-submitter --project="$P"
 gcloud projects add-iam-policy-binding "$P" --condition=None \
   --member="serviceAccount:$SUBMITTER" --role=roles/cloudbuild.builds.editor
+gcloud projects add-iam-policy-binding "$P" --condition=None \
+  --member="serviceAccount:$SUBMITTER" --role=roles/cloudbuild.workerPoolViewer
 gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="serviceAccount:$SUBMITTER" --role=roles/iam.serviceAccountUser
 gcloud storage buckets add-iam-policy-binding "$BUCKET" \
@@ -344,8 +410,10 @@ Its cost and speed have not been measured, and it cannot run most lanes yet.
 - In `cloudbuild` mode the queue cannot reuse a large pull request's receipt,
   because `queue_combined_result.py` expects the lane jobs to have run on
   GitHub. It reruns combined checks instead (safe, slower).
-- GitHub Actions caches still miss on Cloud Build. The optional image only
-  preloads tools. Explicit workflow setup steps still run.
+- GitHub Actions caches still miss on Cloud Build. `dependency_cache_bucket`
+  is configured (`hussh-ci-dependency-cache`) and fails open to clean installs
+  until seeded by `deploy/ci-dependency-cache-seed.cloudbuild.yaml` using the
+  isolated seeder identity. Explicit workflow setup steps still run.
 - Artifacts go to the log bucket, not the GitHub run.
 - Pull request code can make its own lane pass on either engine; code review
   and the base-branch tooling are the guard, as today.
@@ -356,6 +424,7 @@ Its cost and speed have not been measured, and it cannot run most lanes yet.
 - Policy: `config/ci-governance.json` key `ci_compute_backend`. Code reads names from it; never hardcode identities.
 - Coordinator: `scripts/ci/ci_compute_backend.py` (`plan`, `run`, `cancel`, `submit`, `identity`, `lanes`).
 - Build: `deploy/ci.cloudbuild.yaml`, one build per lane or shard, no publish step, no secrets.
+- Cache seeder: `deploy/ci-dependency-cache-seed.cloudbuild.yaml`, trusted `dev`/`main` commits only, isolated create-only seeder SA.
 - Lane runner: `scripts/ci/cloudbuild_lane_runner.py` with `scripts/ci/gha_workflow.py` (GitHub expression rules) and `scripts/ci/cloudbuild-lane-bootstrap.sh`.
 - Contracts: `python3 scripts/ci/test_ci_compute_backend.py` proves selection parity, the unchanged default graph, gate wiring, the decision tables and adoption trust.
 - Adding an action to a Linux lane needs an equivalent in the lane runner, or the parity test fails.

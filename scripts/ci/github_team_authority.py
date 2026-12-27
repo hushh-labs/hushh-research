@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.request
 import urllib.error
 
@@ -37,6 +38,7 @@ LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 # A normal download finishes well inside one attempt. Both together fit the five minute job.
 FETCH_ATTEMPTS = 2
 FETCH_TIMEOUT_SECONDS = 90
+HEAD_SHA_EMPTY_RETRY_DELAYS = (1, 2, 4)
 AUTHORITY_WAIT_SECONDS = 420
 AUTHORITY_QUEUE_WAIT_SECONDS = 1800
 _QUEUED_RUN_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
@@ -531,7 +533,7 @@ SOURCE_WORKFLOW_EVENTS = {
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
-def source_identity(read, expected):
+def source_identity(read, expected, *, sleep=time.sleep):
     """Resolve the current attempt; event fields alone never grant authority."""
     require(
         isinstance(expected, dict)
@@ -556,22 +558,32 @@ def source_identity(read, expected):
         workflow.get("path") == path and workflow.get("id") == run.get("workflow_id"),
         "Source is not the canonical validation workflow",
     )
-    inventory = read(
-        f"repos/{REPOSITORY}/actions/workflows/{path.rsplit('/', 1)[1]}/runs?head_sha={run['head_sha']}&per_page=100"
+    inventory_path = (
+        f"repos/{REPOSITORY}/actions/workflows/{path.rsplit('/', 1)[1]}"
+        f"/runs?head_sha={run['head_sha']}&per_page=100"
     )
-    rows = inventory.get("workflow_runs", [])
-    require(
-        type(inventory.get("total_count")) is int
-        and inventory["total_count"] == len(rows) <= 100,
-        "Validation attempt inventory is incomplete",
-    )
-    candidates = [
-        row
-        for row in rows
-        if row.get("event") == run["event"]
-        and row.get("head_sha") == run["head_sha"]
-        and row.get("path", "").split("@", 1)[0] == path
-    ]
+    candidates = []
+    for attempt in range(len(HEAD_SHA_EMPTY_RETRY_DELAYS) + 1):
+        inventory = read(inventory_path)
+        rows = inventory.get("workflow_runs", [])
+        require(
+            type(inventory.get("total_count")) is int
+            and inventory["total_count"] == len(rows) <= 100,
+            "Validation attempt inventory is incomplete",
+        )
+        candidates = [
+            row
+            for row in rows
+            if row.get("event") == run["event"]
+            and row.get("head_sha") == run["head_sha"]
+            and row.get("path", "").split("@", 1)[0] == path
+        ]
+        # Direct ID lookup above already proved run["id"] exists; an empty list
+        # or one omitting run["id"] is a transient head_sha index lag.
+        if candidates and any(row.get("id") == run["id"] for row in candidates):
+            break
+        if attempt < len(HEAD_SHA_EMPTY_RETRY_DELAYS):
+            sleep(HEAD_SHA_EMPTY_RETRY_DELAYS[attempt])
     require(
         candidates
         and all(isinstance(row.get("run_started_at"), str) for row in candidates),
