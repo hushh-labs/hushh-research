@@ -25,17 +25,17 @@ export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
     onSave({ ...initial, title: title.trim(), outcome: initial.outcome.trim() && initial.outcome !== initial.title ? initial.outcome : title.trim(),
       category: initial.category ?? null, targetDate: date || null });
   }
-  return <form noValidate onSubmit={submit} className="space-y-5" aria-label={initial.title ? "Edit goal" : "New goal"}>
+  return <form noValidate onSubmit={submit} data-one-type-scale="16-14-12" className="space-y-5" aria-label={initial.title ? "Edit goal" : "New goal"}>
     <fieldset disabled={saving} className="space-y-4">
       <div className="space-y-2">
-        <Label htmlFor={`${id}-name`}>Goal name <span aria-hidden="true">*</span></Label>
+        <Label htmlFor={`${id}-name`} data-one-type-role="label">Goal name <span aria-hidden="true">*</span></Label>
         <Input className="h-11" id={`${id}-name`} aria-label="Goal name" autoFocus required maxLength={240} value={title}
           aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
           onChange={event => { setTitle(event.target.value); setInvalid(false); }} />
         {invalid ? <HelperText id={`${id}-error`} role="alert">Write a goal name to save.</HelperText> : null}
       </div>
       <div className="space-y-2">
-        <Label htmlFor={`${id}-date`}>Target date (optional)</Label>
+        <Label htmlFor={`${id}-date`} data-one-type-role="label">Target date (optional)</Label>
         <Input className="h-11" id={`${id}-date`} type="date" value={date} onChange={event => setDate(event.target.value)} />
       </div>
     </fieldset>

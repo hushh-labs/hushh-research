@@ -261,7 +261,7 @@ function ColdPodGoalsWorkspace({
                 <Link
                   href={tasksHref}
                   data-one-type-role="action"
-                  className="inline-flex min-h-11 items-center rounded-md px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
+                  className="inline-flex min-h-11 items-center rounded-[8px] px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
                 >
                   Open Tasks
                 </Link>
@@ -307,7 +307,7 @@ function ColdPodGoalsWorkspace({
               <button
                 type="button"
                 onClick={() => setSelectedId(goal.id)}
-                className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2"
+                className="w-full rounded-[var(--app-card-radius-standard)] text-left outline-offset-2 focus-visible:outline-2"
               >
                 <SurfaceCard className="space-y-1 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -780,7 +780,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             >
               <span
                 aria-hidden="true"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-[8px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
               >
                 <ClipboardList className="size-5" aria-hidden="true" />
               </span>
@@ -796,7 +796,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                       : `${selectedRemainingCount} remaining steps in Tasks`}
                 </span>
               </span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <ChevronRight className="size-4 shrink-0 text-[color:var(--app-secondary-label)]" aria-hidden="true" />
             </Link>
           </SurfaceCard>
           {goalRuns.tasks.length ? (
@@ -893,12 +893,12 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               goal => goal.status === status && matchesGoalFilter(goal, query, activeZoneFilter),
             );
             return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
-              <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
+              <h2 data-one-type-role="label" className="text-one-label font-medium text-[color:var(--app-secondary-label)]">{STATUS_LABEL[status]}</h2>
               <ul className="space-y-2">{matches.map(goal => <li key={goal.id}>
-                <button type="button" onClick={() => selectGoal(goal)} className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
+                <button type="button" onClick={() => selectGoal(goal)} className="w-full rounded-[var(--app-card-radius-standard)] text-left outline-offset-2 focus-visible:outline-2">
                   <SurfaceCard className="space-y-1 p-4">
-                    <span data-one-type-role="label" className="block break-words font-medium">{goal.title}</span>
-                    {goal.targetDate ? <time data-one-type-role="caption" className="block text-one-caption text-muted-foreground" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
+                    <span data-one-type-role="label" className="block break-words text-one-label font-medium text-foreground">{goal.title}</span>
+                    {goal.targetDate ? <time data-one-type-role="caption" className="block text-one-caption text-[color:var(--app-secondary-label)]" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
                     <HelperText>{goalProgress(goal, tasksById)}</HelperText>
                   </SurfaceCard>
                 </button>

@@ -19,7 +19,7 @@ export function GoalUnlockAction({
   const [open, setOpen] = useState(false);
   return <div className="space-y-3">
     <HelperText as="p" data-profile-role="description">{message}</HelperText>
-    <Button disabled={!user} onClick={() => setOpen(true)}>Unlock vault</Button>
+    <Button className="min-h-11 rounded-full px-4" disabled={!user} onClick={() => setOpen(true)}>Unlock vault</Button>
     {user && open ? <VaultUnlockDialog user={user} open onOpenChange={setOpen}
       title="Unlock vault" description={description}
       onSuccess={() => setOpen(false)} /> : null}
