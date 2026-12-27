@@ -155,6 +155,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : held ? { cc: list(held.kept.cc), bcc: list(held.kept.bcc), attachments: held.draft.attachments } : {});
   /** The email can ask the owner to take over, or to pass it on: the reply is then for that person. */
   const [goes, setGoes] = useState<Pick<Draft, "handOver" | "delegate">>({ handOver: card?.draft?.handOver, delegate: card?.draft?.delegate });
+  /** The owner turned this reply into an email of its own, so nothing ties it to the conversation. */
+  const [own, setOwn] = useState(false);
   const [replyAllCc, setReplyAllCc] = useState<string[]>([]);
   const [unfinished, setUnfinished] = useState(false);
   const [attaching, setAttaching] = useState(false);
@@ -267,7 +269,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const files = extra.attachments ?? [];
   const everyone = [...people.addresses, ...(extra.cc ?? []), ...(extra.bcc ?? [])].join();
   /** A reply is bound to its conversation. A message for someone else is an email of its own. */
-  const bound = Boolean(reply && !goes.delegate);
+  const bound = Boolean(reply && !goes.delegate && !own);
   const draft: Draft = {
     ...extra,
     to: bound ? to : people.addresses.join(", "),
@@ -403,7 +405,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     void deliver();
   }
   const deliver = (over = false) => {
-    const source = reply?.source ?? saved?.source ?? "new";
+    const source = (own ? undefined : reply?.source) ?? saved?.source ?? "new";
     const answered = bound ? reply?.source : held?.answering;
     return attempt("send", async (signal) => {
       if (isHeld(box, { answering: answered, draft: kept?.draft })) throw new Error("This email is already waiting to go out. Undo that one first.");
@@ -485,7 +487,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const over: Record<Doing, () => unknown> = { save: () => saveDraft(true), send: () => deliver(true), delete: () => deleteDraft(true) };
 
   /** The email a reply is written from. Without one, One asks what to write. */
-  const answering = reply?.source ?? kept?.answers;
+  const answering = own ? undefined : reply?.source ?? kept?.answers;
   /** Only when asked. The owner's own words stay on hand for Undo, and nothing is sent. */
   async function write(opening = false) {
     if (lock.current || writing) return;
@@ -569,10 +571,21 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       }
       if (!stopped) setError(failed);
       // Who it goes to would have come with the words, so it is read on its own.
-      if (reply && !to) { setReading(true); setReadAgain((count) => count + 1); }
+      if (reply && !own && !to) { setReading(true); setReadAgain((count) => count + 1); }
     } finally {
       if (alive.current && work.current === controller) { setWriting(null); setChecking(false); }
     }
+  }
+  /** A reply's recipient and subject belong to its conversation. An email of its own can have any. */
+  function makeOwn() {
+    setOwn(true);
+    setGoes({});
+    setReplyAllCc([]);
+    setExtra((now) => ({ ...now, replyAll: undefined }));
+    setRefused("");
+    setError("");
+    setAsked("");
+    requestAnimationFrame(() => firstField.current?.focus());
   }
   function undo() {
     if (!written) return;
@@ -785,6 +798,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
             onChange={(event) => change({ subject: event.target.value.replace(/\s*[\r\n]+\s*/g, " ") })} />
         </div>
       </div>
+      {bound ? (
+        <p className={styles.note}>
+          To and Subject stay the same, so your reply stays in this conversation.{" "}
+          <button type="button" className={styles.link} disabled={still || reading} onClick={makeOwn}>Write a new email instead</button>
+        </p>
+      ) : inThread && !readOnly ? <p className={styles.note}>The subject stays the same, so your reply stays in its conversation.</p> : null}
       {readOnly ? (
         <>
           {message}

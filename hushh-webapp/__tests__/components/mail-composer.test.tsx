@@ -110,6 +110,22 @@ describe("a reply", () => {
     expect(screen.queryByLabelText("From")).toBeNull();
   });
 
+  it("says why To and Subject are fixed, and can become a new email that is not tied to the conversation", async () => {
+    show();
+    await ready();
+    type("Message", "The small hall.");
+    fireEvent.click(button("Write a new email instead"));
+    expect(screen.getByRole("dialog", { name: "New email" })).toBeVisible();
+    expect(field("Message")).toHaveValue("The small hall.");
+    fireEvent.click(button("Remove ada@example.test from To"));
+    type("To", "lee@example.test");
+    type("Subject", "Another hall");
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalled());
+    expect(sentDraft()).toMatchObject({ to: "lee@example.test", subject: "Another hall", delegate: true });
+    expect(drafts.saveMailDraft.mock.calls[0]![1]).toMatchObject({ answering: undefined, draft: { to: "lee@example.test" } });
+  });
+
   it("gives focus back to the button that opened it", async () => {
     const page = (request: MailComposerRequest | null) => <><button type="button">Reply to Ada</button><MailComposer request={request} boxes={[work]} onClose={onClose} /></>;
     const view = render(page(null));
