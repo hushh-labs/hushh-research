@@ -312,7 +312,7 @@ steps:
           >/dev/null 2>&1 || docker buildx use hushh-builder
         docker buildx build \
           --cache-from=type=registry,ref=gcr.io/$PROJECT_ID/hushh-webapp:buildcache \
-          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/hushh-webapp:buildcache,mode=max \
+          --cache-to=type=registry,ref=gcr.io/$PROJECT_ID/hushh-webapp:buildcache,mode=max,compression=zstd,compression-level=3 \
           --push \
           -t gcr.io/$PROJECT_ID/hushh-webapp:manual \
           -t gcr.io/$PROJECT_ID/hushh-webapp:latest \
