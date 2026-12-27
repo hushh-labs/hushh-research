@@ -66,6 +66,7 @@ import { PhoneConflictRecovery } from "@/components/auth/phone-conflict-recovery
 import { startJourneyTrace } from "@/lib/observability/journey-trace";
 
 const tracePhone = startJourneyTrace("phone_transfer");
+const CONTINUATION_ERROR = "We couldn’t continue. Please try again.";
 
 const FLOW_CONTROL_SHELL_CLASS_NAME =
   "h-[54px] overflow-hidden rounded-[15px] border-black/10 bg-[#f5f5f7]/92 shadow-xs transition-[border-color,box-shadow] focus-within:border-[color:var(--app-accent)] focus-within:ring-4 focus-within:ring-[color:var(--app-accent-ring)] dark:border-white/10 dark:bg-white/[0.08]";
@@ -95,6 +96,8 @@ export type PhoneVerificationFlowProps = {
   deletePreviousAccount?: (phoneNumber: string) => Promise<void> | void;
   revokePreviousAccountDevices?: (phoneNumber: string) => Promise<void> | void;
   onCompleted: (user?: User | null) => Promise<void> | void;
+  /** The route retains its handoff if an auth guard remounts the form. */
+  verifiedHandoff?: "continuing" | "retry";
   onContinueExisting?: () => Promise<void> | void;
   onCancel?: () => void;
   sendCodeLabel?: string;
@@ -138,6 +141,7 @@ export function usePhoneVerificationFlow({
   recoverPreviousAccount,
   deletePreviousAccount, revokePreviousAccountDevices,
   onCompleted,
+  verifiedHandoff,
   onContinueExisting,
   codePresentation = "default",
   phonePresentation = "default",
@@ -150,7 +154,7 @@ export function usePhoneVerificationFlow({
 }: PhoneVerificationFlowProps) {
   const pathname = usePathname();
   const [formOwner, setFormOwner] = useState(ownerKey);
-  const visit = useMemo(() => ({ active: false, ownerKey, verified: false, verifiedUser: undefined as User | null | undefined, entryRevision: 0, smsTransport: false }), [ownerKey]);
+  const visit = useMemo(() => ({ active: false, ownerKey, completion: null as { kind: "verified" | "existing"; user?: User | null } | null, entryRevision: 0, smsTransport: false }), [ownerKey]);
   const entryRevision = visit.entryRevision;
   const [, publishEntryRevision] = useState(0);
   const advanceEntryRevision = useCallback(() => {
@@ -181,7 +185,7 @@ export function usePhoneVerificationFlow({
   const [transferUnavailable, setTransferUnavailable] = useState(false);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [step, setStep] = useState<VerificationStep>(
-    mode === "link" && currentPhoneNumber ? "linked" : "phone",
+    verifiedHandoff || (mode === "link" && currentPhoneNumber) ? "linked" : "phone",
   );
   const [busy, setBusy] = useState(false);
   // State updates do not land until after the current event. `busy` alone
@@ -201,11 +205,30 @@ export function usePhoneVerificationFlow({
   // `step` read from an effect that must not re-run when it changes.
   const stepRef = useRef(step);
   const changeStep = useCallback((next: VerificationStep) => { stepRef.current = next; setStep(next); }, []);
+  // Verification has committed. Route/Account failures can only retry the
+  // handoff, never the OTP, transfer, or deletion that authorized it.
+  const finishVerification = useCallback(async (verified?: User | null) => {
+    visit.completion = { kind: "verified", user: verified };
+    setVerificationCode("");
+    setConflict(null);
+    changeStep("linked");
+    try {
+      await onCompleted(verified);
+      return true;
+    } catch {
+      if (current()) {
+        setOperationError(codePresentation === "onboarding"
+          ? CONTINUATION_ERROR
+          : "Phone verified. Couldn’t refresh Account. You can return to Account.");
+      }
+      return false;
+    }
+  }, [changeStep, codePresentation, current, onCompleted, visit]);
   const deletion = usePhoneLinkedDeletion({ phone: submittedPhoneNumber, conflict, busy, guard: deletionGuard, current,
     inFlight: phoneFlowInFlightRef, setBusy, setConflict, setError: setOperationError,
     prepare: prepareLinkedDeletion, cancel: cancelLinkedDeletion, confirm: confirmLinkedDeletion,
     fallback: () => performPhoneRecovery(deletePreviousAccount, submittedPhoneNumber, current, phoneFlowInFlightRef, setBusy, setOperationError),
-    onDeleted: async verified => { visit.verified = true; visit.verifiedUser = verified; setConflict(null); changeStep("linked"); await onCompleted(verified); } });
+    onDeleted: async verified => { await finishVerification(verified); } });
   const seededOwner = useRef(ownerKey);
   useEffect(() => {
     stepRef.current = step;
@@ -221,8 +244,9 @@ export function usePhoneVerificationFlow({
     // moves `step` off "code" -- taking away the only screen that can consume
     // the code the person is holding, with no way back except sending another.
     //
-    // While a code is outstanding this screen owns its own state.
-    if (seededOwner.current === ownerKey && (stepRef.current === "code" || visit.verified)) {
+    // Auto-verification can also publish the phone before start resolves.
+    if (seededOwner.current === ownerKey &&
+        (stepRef.current === "code" || phoneFlowInFlightRef.current || visit.completion)) {
       return;
     }
     seededOwner.current = ownerKey;
@@ -237,8 +261,8 @@ export function usePhoneVerificationFlow({
     setVerificationCode("");
     setCodeError(null); setOperationError(null); setBusy(false);
     setConflict(null); setTransferPending(false); transferGuard.pending = false; deletionGuard.pending = false;
-    changeStep(mode === "link" && currentPhoneNumber ? "linked" : "phone");
-  }, [currentPhoneNumber, mode, ownerKey, changeStep, visit, transferGuard, deletionGuard]);
+    changeStep(verifiedHandoff || (mode === "link" && currentPhoneNumber) ? "linked" : "phone");
+  }, [currentPhoneNumber, mode, ownerKey, changeStep, visit, transferGuard, deletionGuard, phoneFlowInFlightRef, verifiedHandoff]);
 
   // Start on the person's own country, not on ours.
   //
@@ -597,7 +621,6 @@ export function usePhoneVerificationFlow({
       phoneFlowInFlightRef.current = true;
       setBusy(true);
       setOperationError(null);
-      let committed = false;
       try {
         if (!resendCode) visit.smsTransport = freshSms;
         const result = await startVerification(normalizedPhone, { resendCode, ...(visit.smsTransport ? { transport: "sms" as const } : {}) });
@@ -608,9 +631,7 @@ export function usePhoneVerificationFlow({
           result: "success",
         });
         if (result.autoVerified) {
-          committed = true;
-          visit.verified = true; visit.verifiedUser = result.user;
-          setSubmittedPhoneNumber(normalizedPhone); changeStep("linked");
+          setSubmittedPhoneNumber(normalizedPhone);
           trackEvent("phone_verification_completed", {
             action: mode,
             result: "success",
@@ -620,7 +641,7 @@ export function usePhoneVerificationFlow({
               ? "Phone number updated."
               : "Phone number verified.",
           );
-          await onCompleted(result.user ?? undefined);
+          await finishVerification(result.user ?? undefined);
           return "auto_verified";
         }
 
@@ -641,14 +662,12 @@ export function usePhoneVerificationFlow({
         return "code_sent";
       } catch (error) {
         if (!current()) return "busy";
-        const message = committed ? "Phone verified. Couldn’t refresh Account. You can return to Account." :
-          phoneFailureMessage(error, "Couldn't send the verification code. Please try again.");
+        const message = phoneFailureMessage(error, "Couldn't send the verification code. Please try again.");
         setOperationError(message);
         // Backend refusals and provider ownership errors open the same choices.
         if (isPhoneOwnershipConflict(error, apiErrorCode(error))) {
           advanceEntryRevision(); setSubmittedPhoneNumber(normalizedPhone); setTransferEligible((error as { phoneProofAvailable?: boolean })?.phoneProofAvailable === true); setConflict("choices"); changeStep("code");
         }
-        if (committed) { morphyToast.error(message); return "auto_verified"; }
         trackEvent("phone_verification_started", {
           action: mode,
           result: "error",
@@ -665,6 +684,7 @@ export function usePhoneVerificationFlow({
       mode,
       normalizedPhoneInput,
       onCompleted,
+      finishVerification,
       phoneNumberError,
       phonePresentation,
       localPhoneNumber,
@@ -688,17 +708,20 @@ export function usePhoneVerificationFlow({
     setBusy(true);
     setOperationError(null);
     try {
-      if (visit.verified) { await onCompleted(visit.verifiedUser); return; }
-      if (!Capacitor.isNativePlatform()) {
-        if (onContinueExisting) await onContinueExisting(); else await onCompleted();
+      if (visit.completion?.kind === "verified" || verifiedHandoff) {
+        await finishVerification(visit.completion?.user);
         return;
       }
-      if (!currentPhoneNumber) return;
-      const result = await startVerification(currentPhoneNumber);
-      if (!current()) return;
-      if (!result.autoVerified) throw new Error("Phone verification could not be synchronized. Please retry.");
-      visit.verified = true; visit.verifiedUser = result.user;
-      if (onContinueExisting) await onContinueExisting(); else await onCompleted(result.user);
+      if (Capacitor.isNativePlatform() && !visit.completion) {
+        if (!currentPhoneNumber) return;
+        const result = await startVerification(currentPhoneNumber);
+        if (!current()) return;
+        if (!result.autoVerified) throw new Error("Phone verification could not be synchronized. Please retry.");
+        visit.completion = { kind: "existing", user: result.user };
+      }
+      if (onContinueExisting) await onContinueExisting();
+      else if (visit.completion) await onCompleted(visit.completion.user);
+      else await onCompleted();
     } catch (error) {
       if (!current()) return;
       const message = phoneFailureMessage(error, "Phone verification could not be synchronized. Please retry.");
@@ -707,7 +730,7 @@ export function usePhoneVerificationFlow({
       phoneFlowInFlightRef.current = false;
       if (current()) setBusy(false);
     }
-  }, [busy, current, currentPhoneNumber, onContinueExisting, onCompleted, startVerification, phoneFlowInFlightRef, visit]);
+  }, [busy, current, currentPhoneNumber, onContinueExisting, onCompleted, startVerification, phoneFlowInFlightRef, visit, verifiedHandoff, finishVerification]);
 
   // Voice parity: "my phone number is +1 555 010 1234" fills the same fields
   // a typed entry would, then runs the exact same start-verification flow as
@@ -789,21 +812,17 @@ export function usePhoneVerificationFlow({
 
       phoneFlowInFlightRef.current = true;
       setBusy(true);
-      let committed = false;
       try {
         setCodeError(null);
         setOperationError(null);
         const verifiedUser = await confirmVerification(normalizedCode);
         if (!current()) return "busy";
-        committed = true;
-        visit.verified = true; visit.verifiedUser = verifiedUser;
-        setVerificationCode(""); changeStep("linked");
         trackEvent("phone_verification_completed", {
           action: mode,
           result: "success",
         });
-        await onCompleted(verifiedUser);
-        if (current() && options.notify) {
+        const continued = await finishVerification(verifiedUser);
+        if (continued && current() && options.notify) {
           morphyToast.success(
             mode === "replace" ? "Phone number updated." : "Phone number verified.",
           );
@@ -811,10 +830,8 @@ export function usePhoneVerificationFlow({
         return "verified";
       } catch (error) {
         if (!current()) return "busy";
-        const message = committed ? "Phone verified. Couldn’t refresh Account. You can return to Account." :
-          phoneFailureMessage(error, "Couldn't verify the phone number. Please try again.");
+        const message = phoneFailureMessage(error, "Couldn't verify the phone number. Please try again.");
         setOperationError(message);
-        if (committed) { if (options.notify) morphyToast.error(message); return "verified"; }
         if (isPhoneOwnershipConflict(error, apiErrorCode(error))) {
           // AuthProvider marks whether this attempt's real-SMS proof is retained; only then
           // can the number move here. Test codes and provider errors carry no proof.
@@ -850,7 +867,7 @@ export function usePhoneVerificationFlow({
         if (current()) setBusy(false);
       }
     },
-    [busy, current, codePresentation, confirmVerification, mode, onCompleted, changeStep, phoneFlowInFlightRef, visit, entryRevision, conflict, advanceEntryRevision],
+    [busy, current, codePresentation, confirmVerification, mode, finishVerification, phoneFlowInFlightRef, visit, entryRevision, conflict, advanceEntryRevision],
   );
 
   const handleConfirmVerification = useCallback(async () => {
@@ -860,15 +877,13 @@ export function usePhoneVerificationFlow({
   const handleTransfer = useCallback(async () => {
     if (!current() || allowedOperation.current?.() === false || busy || phoneFlowInFlightRef.current || conflict !== "review" || visit.entryRevision !== entryRevision || !transferEligible || !confirmTransfer) return;
     phoneFlowInFlightRef.current = true; setBusy(true); setOperationError(null);
-    let committed = false;
     try {
       const verified = await confirmTransfer();
       if (!current()) return;
-      committed = true; visit.verified = true; visit.verifiedUser = verified;
-      setConflict(null); setTransferPending(false); transferGuard.pending = false; changeStep("linked");
-      await onCompleted(verified);
+      setTransferPending(false); transferGuard.pending = false;
+      await finishVerification(verified);
     } catch (error) {
-      if (current() && !committed) {
+      if (current()) {
         const actionRequired = apiErrorCode(error) === "PHONE_TRANSFER_ACTION_REQUIRED";
         const pending = actionRequired || apiErrorCode(error) === "PHONE_TRANSFER_IN_PROGRESS";
         transferGuard.pending = pending; setTransferPending(pending);
@@ -878,7 +893,7 @@ export function usePhoneVerificationFlow({
           phoneFailureMessage(error, error instanceof Error ? error.message : "Phone transfer could not be confirmed. Please retry."));
       }
     } finally { phoneFlowInFlightRef.current = false; if (current()) setBusy(false); }
-  }, [busy, conflict, confirmTransfer, current, changeStep, onCompleted, visit, entryRevision, transferEligible, phoneFlowInFlightRef, transferGuard, advanceEntryRevision]);
+  }, [busy, conflict, confirmTransfer, current, finishVerification, visit, entryRevision, transferEligible, phoneFlowInFlightRef, transferGuard, advanceEntryRevision]);
 
   const recoverPrevious = useCallback(async (deleting: boolean | "revoke") => {
     if (!current() || conflict !== "choices" || visit.entryRevision !== entryRevision || busy || phoneFlowInFlightRef.current || transferPending) return;
@@ -952,7 +967,7 @@ export function usePhoneVerificationFlow({
     ],
   );
 
-  return { ready: formOwner === ownerKey, step, busy, maskedPhone, submittedPhoneNumber, verificationCode, codeError, phoneNumberError, operationError,
+  return { ready: formOwner === ownerKey, justVerified: visit.completion?.kind === "verified", step, busy, maskedPhone, submittedPhoneNumber, verificationCode, codeError, phoneNumberError, operationError,
     conflict, transferPending, transferEligible, transferUnavailable, handleTransfer, recoverPrevious,
     deletionReview: deletion.prepared, deletionNeedsFreshProof: deletion.freshProof, deletionUnconfirmed: deletion.unconfirmed,
     deletePrevious: deletion.review, confirmDeletion: deletion.submit,
@@ -981,7 +996,7 @@ export function PhoneVerificationFlow(props: PhoneVerificationFlowProps) {
   return <PhoneVerificationForm {...props} model={model} />;
 }
 
-export function PhoneVerificationForm({ model, className, style, onCancel, codePresentation = "default", phonePresentation = "default",
+export function PhoneVerificationForm({ model, verifiedHandoff, className, style, onCancel, codePresentation = "default", phonePresentation = "default",
   helperText, primaryActionClassName, sendCodeLabel, confirmLabel, submissionBlocked = false }: PhoneVerificationFlowProps & {
     model: PhoneVerificationModel; submissionBlocked?: boolean;
   }) {
@@ -992,38 +1007,53 @@ export function PhoneVerificationForm({ model, className, style, onCancel, codeP
     handleStartVerification, handleContinueExisting, returnToPhoneNumber, handleSubmit, changeCode } = model;
   if (model.conflict) return <PhoneConflictRecovery {...model} conflict={model.conflict}
     className={className} style={style} submissionBlocked={submissionBlocked} />;
-  if (step === "linked") {
+  const justVerified = model.justVerified || Boolean(verifiedHandoff);
+  if (step === "linked" || justVerified) {
+    const retry = verifiedHandoff ? verifiedHandoff === "retry" : Boolean(operationError);
     return (
       <div className={className} style={style}>
-        <div
-          className={`${FLOW_SURFACE_RADIUS_CLASS_NAME} border border-[rgba(18,161,80,0.35)] bg-[rgba(18,161,80,0.08)] p-5 dark:bg-[rgba(18,161,80,0.16)]`}
-        >
-          <ShieldCheck className="h-10 w-10 text-[#12A150] dark:text-[#3FBF77]" />
-          <h2 className={cn(kaiAppCardTitleClassName, "mt-4 text-foreground")}>
-            Phone already linked
-          </h2>
-          <p
-            className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}
+        {justVerified ? (
+          <>
+            {!verifiedHandoff && <h2 className={kaiAppCardTitleClassName}>Phone verified</h2>}
+            <p role={retry ? "alert" : "status"} className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}>
+              {retry
+                ? operationError ?? CONTINUATION_ERROR
+                : codePresentation === "onboarding" ? "Continuing to One..." : "Continuing..."}
+            </p>
+          </>
+        ) : (
+          <div
+            className={`${FLOW_SURFACE_RADIUS_CLASS_NAME} border border-[rgba(18,161,80,0.35)] bg-[rgba(18,161,80,0.08)] p-5 dark:bg-[rgba(18,161,80,0.16)]`}
           >
-            This account already has a verified phone number:{" "}
-            {maskedPhone || "already on this account"}.
-          </p>
-        </div>
-        <Button
-          onClick={() => void handleContinueExisting()}
-          disabled={busy || submissionBlocked}
-          variant="none"
-          effect="fill"
-          size="default"
-          fullWidth
-          className={cn(
-            "type-headline mt-6",
-            FLOW_CTA_CLASS_NAME,
-            primaryActionClassName,
-          )}
-        >
-          Continue
-        </Button>
+            <ShieldCheck className="h-10 w-10 text-[#12A150] dark:text-[#3FBF77]" />
+            <h2 className={cn(kaiAppCardTitleClassName, "mt-4 text-foreground")}>
+              Phone already linked
+            </h2>
+            <p
+              className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}
+            >
+              This account already has a verified phone number:{" "}
+              {maskedPhone || "already on this account"}.
+            </p>
+          </div>
+        )}
+        {(!justVerified || retry) && (
+          <Button
+            onClick={() => void handleContinueExisting()}
+            disabled={busy || submissionBlocked}
+            variant="none"
+            effect="fill"
+            size="default"
+            fullWidth
+            className={cn(
+              "type-headline mt-6",
+              FLOW_CTA_CLASS_NAME,
+              primaryActionClassName,
+            )}
+          >
+            Continue
+          </Button>
+        )}
       </div>
     );
   }

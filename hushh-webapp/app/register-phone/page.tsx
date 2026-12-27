@@ -217,6 +217,11 @@ export function PhoneMandatePageContent() {
             phoneVerified: AccountIdentityService.hasVerifiedPhone(identity),
           })
         : buildOneChatEntry(redirectPath);
+      // A stale identity read can send us back to this same screen. No
+      // navigation would take place, so let the person retry the handoff.
+      if (normalizeStaticExportPathname(new URL(nextPath, window.location.origin).pathname) === ROUTES.PHONE_MANDATE) {
+        throw new Error("Phone verification could not be synchronized. Please retry.");
+      }
       await PreVaultUserStateService.syncOnboardingJourney({
         userId: owner,
         // A destination is never proof that root onboarding resolved. Only the
@@ -235,9 +240,31 @@ export function PhoneMandatePageContent() {
     [ownerId, redirectPath, refreshUser, router, user, phoneNumber],
   );
 
-  const [verificationStep, setVerificationStep] = useState<
+  // The page owns the route handoff. Keep it across same-owner auth
+  // revalidation, even if a guard temporarily removes the form.
+  const [handoff, setHandoff] = useState<{
+    uid: string;
+    ownerId: string;
+    status: "continuing" | "retry";
+  } | null>(null);
+  const verifiedHandoff = handoff && handoff.uid === user?.uid && handoff.ownerId === ownerId
+    ? handoff.status : undefined;
+  const completeVerification = useCallback(async (verifiedUser?: typeof user) => {
+    if (!user || !ownerId) return;
+    const attempt = { uid: user.uid, ownerId, status: "continuing" } as const;
+    setHandoff(attempt);
+    try {
+      await continueToNextRoute(verifiedUser);
+    } catch (error) {
+      setHandoff(current => current === attempt ? { ...attempt, status: "retry" } : current);
+      throw error;
+    }
+  }, [continueToNextRoute, ownerId, user]);
+
+  const [formStep, setVerificationStep] = useState<
     "phone" | "code" | "linked"
   >("phone");
+  const verificationStep = verifiedHandoff ? "linked" : formStep;
   const codeBackRef = useRef<(() => boolean) | null>(null);
   const setCodeBackHandler = useCallback((handler: (() => boolean) | null) => {
     codeBackRef.current = handler;
@@ -457,7 +484,10 @@ export function PhoneMandatePageContent() {
         <PhoneVerificationScene step={verificationStep === "code" ? "code" : "phone"} />
         <div className={styles.content}>
           <h1>
-            {verificationStep === "code" ? "Enter your code" : verificationStep === "phone" ? "Enter your phone number" : "Verify your phone number"}
+            {verifiedHandoff ? "Phone verified"
+              : verificationStep === "code" ? "Enter your code"
+              : verificationStep === "phone" ? "Enter your phone number"
+              : "Verify your phone number"}
           </h1>
           <div data-phone-mandate-input-region="true" className={styles.inputRegion}>
             <PhoneVerificationFlow
@@ -469,7 +499,8 @@ export function PhoneMandatePageContent() {
               confirmTransfer={confirmPhoneTransfer}
               confirmLinkedDeletion={confirmPhoneLinkedDeletion}
               {...recoveryHandoff}
-              onCompleted={continueToNextRoute}
+              verifiedHandoff={verifiedHandoff}
+              onCompleted={completeVerification}
               onContinueExisting={continueToNextRoute}
               onStepChange={setVerificationStep}
               onBackStepChange={setCodeBackHandler}
