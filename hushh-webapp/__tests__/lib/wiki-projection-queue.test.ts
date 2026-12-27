@@ -3,7 +3,12 @@ import { createWikiProjectionQueue } from "@/lib/pkm/wiki-projection-queue";
 
 const mock = vi.hoisted(() => ({
   project: vi.fn(), read: vi.fn(), peek: vi.fn(), unsubscribe: vi.fn(), status: vi.fn(),
+  track: vi.fn(),
   notify: () => {},
+}));
+vi.mock("@/lib/observability/client", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/observability/client")>(),
+  trackEvent: mock.track,
 }));
 vi.mock("@/lib/pkm/wiki-page-projection", () => ({ syncWikiPageProjections: mock.project }));
 vi.mock("@/lib/pkm/wiki-projection-status", () => ({ publishProjectionStatus: mock.status }));
@@ -105,5 +110,71 @@ describe("unlocked Wiki projection queue", () => {
     await vi.waitFor(() => expect(mock.status).toHaveBeenCalledWith("owner", "error"));
     mock.notify();
     await vi.waitFor(() => expect(mock.status).toHaveBeenLastCalledWith("owner", "idle", true));
+  });
+
+  it("emits content-free Wiki projection counts and closed error buckets, suppressing lock aborts", async () => {
+    mock.project.mockResolvedValueOnce({
+      materializedCount: 2,
+      candidateCount: 1,
+      conflictedCount: 0,
+      retractedCount: 1,
+    });
+    queue.saved({ markdown: page(1) });
+    await vi.waitFor(() =>
+      expect(mock.track).toHaveBeenCalledWith(
+        "one_wiki_projection_sync",
+        expect.objectContaining({
+          trigger: "saved",
+          outcome: "synced",
+          materialized_bucket: "2_5",
+          candidate_bucket: "1",
+          conflicted_bucket: "0",
+          retracted_bucket: "1",
+          error_code: "none",
+        }),
+      ),
+    );
+
+    mock.track.mockClear();
+    mock.project.mockRejectedValueOnce(new Error("WIKI_PKM_INVENTORY_INCOMPLETE"));
+    queue.saved({ markdown: page(2) });
+    await vi.waitFor(() =>
+      expect(mock.track).toHaveBeenCalledWith(
+        "one_wiki_projection_sync",
+        expect.objectContaining({
+          trigger: "saved",
+          outcome: "error",
+          error_code: "WIKI_PKM_INVENTORY_INCOMPLETE",
+        }),
+      ),
+    );
+
+    mock.track.mockClear();
+    mock.read.mockResolvedValueOnce(null);
+    await queue.backfill();
+    expect(mock.track).toHaveBeenCalledWith(
+      "one_wiki_projection_sync",
+      expect.objectContaining({
+        trigger: "backfill",
+        outcome: "error",
+        error_code: "WIKI_PKM_LOAD_FAILED",
+      }),
+    );
+
+    mock.track.mockClear();
+    let finish!: () => void;
+    mock.project.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          finish = () => reject(new DOMException("Locked", "AbortError"));
+        }),
+    );
+    queue.saved({ markdown: page(3) });
+    await vi.waitFor(() => expect(mock.project).toHaveBeenCalledTimes(3));
+    current = false;
+    queue.dispose();
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(mock.track).not.toHaveBeenCalled();
   });
 });
