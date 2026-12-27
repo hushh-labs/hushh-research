@@ -102,5 +102,7 @@ it("brings the email back early when a new message arrives, and cancels its remi
   expect(await screen.findByText("lunch subject")).toBeVisible();
   await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: mailOf("lunch").source }), null));
   openMailMenu();
-  expect(screen.queryByRole("menuitem", { name: /^Snoozed/ })).toBeNull();
+  // Always there, and it says so when nothing is snoozed.
+  fireEvent.click(screen.getByRole("menuitem", { name: "Snoozed" }));
+  expect(await screen.findByText("Nothing is snoozed.")).toBeVisible();
 });

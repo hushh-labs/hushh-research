@@ -2,7 +2,7 @@
 
 import { memo, useId, type KeyboardEvent } from "react";
 
-import { Archive, ArrowBendUpLeft, Clock3, Mail, MailOpen, Paperclip, Star, Trash2 } from "@/components/icons";
+import { Archive, ArchiveRestore, ArrowBendUpLeft, Clock3, Mail, MailOpen, Paperclip, Star, Trash2 } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { senderOf } from "@/lib/mail/mail-inbox-copy";
 import type { MailInboxAction } from "@/lib/mail/mail-inbox-model";
@@ -15,8 +15,8 @@ import { MailSwipeRow } from "./mail-swipe-row";
 import styles from "./mail-inbox.module.css";
 
 export type MailListView = "expanded" | "compact";
-/** Mail the owner sent cannot leave the Inbox, and a draft can only be starred or deleted here. */
-export type MailRowKind = "mail" | "sent" | "draft";
+/** Mail the owner sent cannot leave the Inbox, a draft can only be starred or deleted here, and mail in Trash can be restored but not deleted again. */
+export type MailRowKind = "mail" | "sent" | "draft" | "spam" | "trash";
 export type MailRowHandlers = {
   onOpen: (item: InboxItem) => void;
   onReply: (item: InboxItem) => void;
@@ -70,15 +70,15 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
       {...openIntent(selected === null && kind !== "draft" ? () => MailFollowupsService.conversationAhead(item.box, item.source) : undefined)}
     >
       <span aria-hidden="true" className={styles.lead}>
-        {selected === null ? (item.unread ? <i className={styles.unreadDot} /> : null) : locked ? null : <i className={styles.check} data-on={selected || undefined} />}
+        {selected === null ? (item.unread ? <i className={styles.unreadDot} title="Unread" /> : null) : locked ? null : <i className={styles.check} data-on={selected || undefined} />}
       </span>
       <span className={styles.sender}>
         {kind === "draft" ? <span className={styles.draft}>Draft</span> : null}
         <span className={cn(styles.clip, !item.sender.trim() && styles.missing)}>{sender}</span>
-        {item.message_count > 1 ? <span className={styles.count}>{item.message_count}</span> : null}
+        {item.message_count > 1 ? <span className={styles.count} title={`${item.message_count} messages`}>{item.message_count}</span> : null}
+        {item.has_attachment ? <span className={styles.file} title="Has attachment"><Paperclip aria-hidden="true" /></span> : null}
       </span>
       <span className={styles.marks}>
-        {item.has_attachment ? <Paperclip aria-hidden="true" /> : null}
         {time ? <time dateTime={item.received_at!} title={formatMailMoment(item.received_at) ?? undefined}>{time}</time> : null}
       </span>
       <span className={styles.words}>
@@ -97,21 +97,23 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
   return (
     <li className={styles.row} data-source={item.source} data-view={view} data-unread={item.unread || undefined} data-selected={selected || undefined} data-choosing={selected !== null || undefined}>
       <MailSwipeRow
-        disabled={selected !== null || kind === "sent"}
-        right={kind === "draft" ? undefined : { label: "Archive", icon: <Archive />, tone: "accent", run: archive }}
-        left={on.onSnooze && kind !== "draft" ? { label: "Snooze", icon: <Clock3 />, tone: "accent", run: () => on.onSnooze?.(item) } : { label: "Delete", icon: <Trash2 />, tone: "danger", run: remove }}
+        disabled={selected !== null || kind === "sent" || kind === "trash"}
+        right={kind !== "mail" ? undefined : { label: "Archive", icon: <Archive />, tone: "accent", run: archive }}
+        left={on.onSnooze && kind === "mail" ? { label: "Snooze", icon: <Clock3 />, tone: "accent", run: () => on.onSnooze?.(item) } : { label: "Delete", icon: <Trash2 />, tone: "danger", run: remove }}
       >
         {open}
         {selected === null ? (
             <div className={styles.actions} role="group" aria-label={`Actions for ${subject}`}>
-              {kind === "draft" ? null : <button type="button" aria-label="Reply" title="Reply" onClick={() => on.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /></button>}
+              {kind === "mail" || kind === "sent" ? <button type="button" aria-label="Reply" title="Reply" onClick={() => on.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /></button> : null}
               {kind === "mail" ? <button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive aria-hidden="true" /></button> : null}
               {kind === "mail" && on.onSnooze ? <button type="button" aria-label="Snooze" title="Snooze" onClick={() => on.onSnooze?.(item)}><Clock3 aria-hidden="true" /></button> : null}
-              {kind === "mail" ? <button type="button" aria-label={item.unread ? "Mark read" : "Mark unread"} title={item.unread ? "Mark read" : "Mark unread"}
+              {kind === "mail" || kind === "spam" ? <button type="button" aria-label={item.unread ? "Mark read" : "Mark unread"} title={item.unread ? "Mark read" : "Mark unread"}
                 onClick={() => on.onChange(item.unread ? "mark_read" : "mark_unread", [item])}>
                 {item.unread ? <MailOpen aria-hidden="true" /> : <Mail aria-hidden="true" />}
               </button> : null}
-              <button type="button" aria-label="Delete" title="Delete" onClick={remove}><Trash2 aria-hidden="true" /></button>
+              {kind === "trash"
+                ? <button type="button" aria-label="Restore" title="Restore" onClick={() => on.onChange("untrash", [item])}><ArchiveRestore aria-hidden="true" /></button>
+                : <button type="button" aria-label="Delete" title="Delete" onClick={remove}><Trash2 aria-hidden="true" /></button>}
             </div>
         ) : null}
         {star}
