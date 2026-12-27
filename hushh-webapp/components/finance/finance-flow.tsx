@@ -108,6 +108,7 @@ import { preferPassphraseUnlockForAutomation } from "@/lib/testing/native-test";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
 import { FinanceImportReviewDraftService } from "@/lib/services/finance-import-review-draft-service";
+import { firebaseUidForOwner } from "@/lib/auth/session-owner";
 import {
   isVaultUnlockGenerationCurrent,
   snapshotVaultUnlockGeneration,
@@ -606,7 +607,7 @@ export function KaiFlow({
 }: KaiFlowProps) {
   const nativePortfolioActive = useNativeFinancePaneActive("portfolio");
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, userId: activeAuthUserId } = useAuth();
   const {
     vaultKey,
     isVaultUnlocked,
@@ -615,7 +616,9 @@ export function KaiFlow({
     unlockVault,
   } = useVault();
   const vaultSessionUnlocked = Boolean(vaultKey) && isVaultUnlocked !== false;
-  const ownerMatchesActiveAuth = !user?.uid || user.uid === userId;
+  const ownerMatchesActiveAuth = activeAuthUserId
+    ? activeAuthUserId === userId
+    : !user?.uid || user.uid === firebaseUidForOwner(userId);
   const activeVaultSessionRef = useRef({
     userId,
     vaultKey: vaultSessionUnlocked ? vaultKey : null,

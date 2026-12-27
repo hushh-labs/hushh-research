@@ -679,7 +679,7 @@ export function EditHoldingModal({
             onChange={(value) => handleChange("acquisition_date", value)}
           />
         </div>
- 
+
         <DrawerFooter className="shrink-0 space-y-2.5 border-t bg-background/95 pb-[max(1rem,var(--app-safe-area-bottom-effective))]">
           {/* Keep Gain/Loss summary pinned above the fold right next to Save */}
           {!cashLike && (gainPreview.gainLossValue !== null || gainPreview.gainLossPct !== null) && (

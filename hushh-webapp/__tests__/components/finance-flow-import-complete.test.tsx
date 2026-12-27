@@ -169,7 +169,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 
 vi.mock("@/hooks/use-auth", () => ({
-  useAuth: () => ({ user: { uid: session.userId } }),
+  useAuth: () => ({ user: { uid: session.userId }, userId: session.userId }),
 }));
 
 vi.mock("@/lib/cache/cache-context", () => ({
