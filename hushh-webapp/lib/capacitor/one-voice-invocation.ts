@@ -41,6 +41,46 @@ export type OneVoiceInvocationOutcome =
 export type OneVoiceInvocationProgressState =
   "claimed" | "app_owned" | "detached";
 
+export type NativeLiveAudioRoute =
+  | "speaker"
+  | "receiver"
+  | "bluetooth_hfp"
+  | "headphones"
+  | "other"
+  | "default";
+
+export type NativeLiveAudioSessionResult = {
+  active: boolean;
+  supported: boolean;
+  hardwareAec: boolean;
+  sessionId?: string;
+  mode: "voice_chat" | "unsupported";
+  route: NativeLiveAudioRoute;
+  reason?: string;
+};
+
+export type NativeLiveAudioSessionEvent = {
+  active: boolean;
+  hardwareAec: boolean;
+  sessionId?: string;
+  reason:
+    | "started"
+    | "stopped"
+    | "interrupted"
+    | "app_resigned_active"
+    | "media_services_reset"
+    | "activation_failed";
+  route: NativeLiveAudioRoute;
+};
+
+const UNSUPPORTED_LIVE_AUDIO_SESSION: NativeLiveAudioSessionResult = {
+  active: false,
+  supported: false,
+  hardwareAec: false,
+  mode: "unsupported",
+  route: "default",
+};
+
 export interface NativeOneVoiceInvocationPlugin {
   commandCaptureHaptic(options: {
     kind: "ready" | "cancel";
@@ -60,6 +100,13 @@ export interface NativeOneVoiceInvocationPlugin {
   cancelCommandCapture(options: {
     sessionId: string;
   }): Promise<{ cancelled: boolean }>;
+  startLiveAudioSession(options: {
+    sessionId: string;
+    preferSpeaker?: boolean;
+  }): Promise<NativeLiveAudioSessionResult>;
+  stopLiveAudioSession(options?: {
+    sessionId?: string;
+  }): Promise<{ released: boolean }>;
   getPendingInvocation(): Promise<Partial<PendingOneVoiceInvocation>>;
   claimInvocation(options: { id: string }): Promise<{ claimed: boolean }>;
   reportInvocationProgress(options: {
@@ -106,6 +153,10 @@ export interface NativeOneVoiceInvocationPlugin {
     listener: (event: CommandCaptureLevel) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: "liveAudioSessionChanged",
+    listener: (event: NativeLiveAudioSessionEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: "voiceInvocationAvailable",
     listener: (invocation: PendingOneVoiceInvocation) => void,
   ): Promise<PluginListenerHandle>;
@@ -149,6 +200,14 @@ class OneVoiceInvocationWeb extends WebPlugin {
 
   async cancelCommandCapture(): Promise<{ cancelled: boolean }> {
     return { cancelled: false };
+  }
+
+  async startLiveAudioSession(): Promise<NativeLiveAudioSessionResult> {
+    return UNSUPPORTED_LIVE_AUDIO_SESSION;
+  }
+
+  async stopLiveAudioSession(): Promise<{ released: boolean }> {
+    return { released: false };
   }
 
   async getPendingInvocation(): Promise<Record<string, never>> {
@@ -269,5 +328,57 @@ export const OneVoiceInvocationBridge = {
       "voiceInvocationAvailable",
       listener,
     );
+  },
+};
+
+export const OneVoiceLiveAudioSessionBridge = {
+  isSupported(): boolean {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
+  },
+
+  async start(options: {
+    sessionId: string;
+    preferSpeaker?: boolean;
+  }): Promise<NativeLiveAudioSessionResult> {
+    if (!this.isSupported()) return UNSUPPORTED_LIVE_AUDIO_SESSION;
+    try {
+      const result = await NativeOneVoiceInvocation.startLiveAudioSession(options);
+      return {
+        active: result?.active === true,
+        supported: result?.supported !== false,
+        hardwareAec: result?.active === true && result?.hardwareAec === true,
+        ...(typeof result?.sessionId === "string" ? { sessionId: result.sessionId } : {}),
+        mode: result?.mode === "voice_chat" ? "voice_chat" : "unsupported",
+        route: result?.route ?? "default",
+        ...(typeof result?.reason === "string" ? { reason: result.reason } : {}),
+      };
+    } catch {
+      return {
+        active: false,
+        supported: true,
+        hardwareAec: false,
+        sessionId: options.sessionId,
+        mode: "unsupported",
+        route: "default",
+        reason: "lease_failed",
+      };
+    }
+  },
+
+  async stop(options?: { sessionId?: string }): Promise<{ released: boolean }> {
+    if (!this.isSupported()) return { released: false };
+    try {
+      const result = await NativeOneVoiceInvocation.stopLiveAudioSession(options ?? {});
+      return { released: result?.released === true };
+    } catch {
+      return { released: false };
+    }
+  },
+
+  async addStateListener(
+    listener: (event: NativeLiveAudioSessionEvent) => void,
+  ): Promise<PluginListenerHandle> {
+    if (!this.isSupported()) return noListener();
+    return NativeOneVoiceInvocation.addListener("liveAudioSessionChanged", listener);
   },
 };

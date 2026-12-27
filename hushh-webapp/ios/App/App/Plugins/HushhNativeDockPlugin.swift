@@ -265,7 +265,7 @@ struct NativeDockEditor: UIViewRepresentable {
         editor.backgroundColor = .clear
         editor.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16))
         editor.adjustsFontForContentSizeCategory = true
-        editor.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 8)
+        editor.textContainerInset = UIEdgeInsets(top: 12, left: model.micEnabled ? 8 : 16, bottom: 12, right: 8)
         editor.textContainer.lineFragmentPadding = 0
         editor.accessibilityLabel = model.editorLabel
         editor.accessibilityIdentifier = "native-dock-editor"
@@ -284,6 +284,10 @@ struct NativeDockEditor: UIViewRepresentable {
         editor.textColor = .label
         editor.tintColor = model.accent
         editor.accessibilityLabel = model.editorLabel
+        let leadingInset: CGFloat = model.micEnabled ? 8 : 16
+        if editor.textContainerInset.left != leadingInset {
+            editor.textContainerInset = UIEdgeInsets(top: 12, left: leadingInset, bottom: 12, right: 8)
+        }
         editor.updatePlaceholder(model.placeholder, visible: model.mode == "text")
         // Never destroy marked text, selection or undo on a theme/geometry echo.
         if editor.markedTextRange == nil && editor.text != model.text {
@@ -337,6 +341,31 @@ struct NativeAgentDockView: View {
     @State private var pressWasActive = false
     @ScaledMetric(relativeTo: .body) private var glyphSize = 16
     @ScaledMetric(relativeTo: .body) private var actionSize = 32
+    private var targetSize: CGFloat { max(44, actionSize) }
+    // Concentric 36pt inner orb inside the 44pt target matches the 52pt outer
+    // capsule (R_outer = 26pt, total inset = 8pt -> R_inner = 18pt) and Web's
+    // AGENT_DOCK_ORB_BASE_CLASSNAME (36px orb in 44px target).
+    private var orbSize: CGFloat { min(targetSize, max(36, actionSize)) }
+    private var hasTextDraft: Bool { !model.text.isEmpty || !model.attachments.isEmpty }
+    private var micLeads: Bool {
+        model.mode == "text" && !model.expanded && !hasTextDraft && !model.cancelEnabled
+    }
+    private var showsIdleVoiceOrb: Bool {
+        model.mode == "voice" && !model.micEnabled && !model.cancelEnabled && !model.recording
+    }
+    private var hasLeadingControl: Bool {
+        (model.mode == "text" && model.micEnabled) ||
+        (model.mode == "voice" && (model.micEnabled || showsIdleVoiceOrb))
+    }
+    private var showsCompactTextSend: Bool {
+        hasTextDraft || model.sendEnabled || !model.micEnabled
+    }
+    private var hasTrailingControl: Bool {
+        if model.mode == "text" {
+            return model.attachEnabled || model.canSendNow || model.expanded || model.cancelEnabled || showsCompactTextSend
+        }
+        return model.sendEnabled || model.recording || model.cancelEnabled
+    }
     var body: some View {
         GlassEffectContainer(spacing: 8) {
             VStack(spacing: 8) {
@@ -377,8 +406,25 @@ struct NativeAgentDockView: View {
                     .scrollIndicators(.hidden)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
-                    if model.mode == "text" && model.attachEnabled {
-                        attachMenuButton
+                    // Leading seat: microphone/voice control stays anchored on
+                    // the left across Chat and Voice modes, matching Web's
+                    // single-line composer bar (mic left, editor center, + / Send right).
+                    if model.mode == "text" && model.micEnabled {
+                        dockButton(
+                            "waveform",
+                            "Start voice mode",
+                            prominent: micLeads,
+                            foreground: micLeads ? nil : Color.primary,
+                            identifier: "native-dock-mic"
+                        ) { model.action("mic") }
+                    } else if model.mode == "voice" && model.micEnabled {
+                        dockButton(
+                            model.muted ? "mic.slash" : "mic",
+                            "Microphone",
+                            foreground: model.muted ? Color.secondary : nil,
+                            identifier: "native-dock-mic"
+                        ) { model.action("mute") }
+                        .accessibilityValue(model.muted ? "Muted" : "On")
                     }
                     // The editor always keeps its SwiftUI identity and UIView.
                     NativeDockEditor(model: model)
@@ -391,62 +437,113 @@ struct NativeAgentDockView: View {
                         .frame(maxWidth: model.mode == "text" ? .infinity : 0)
                         .frame(height: model.mode == "text" ? nil : 0)
                     if model.mode == "voice" {
-                        Text(model.placeholder)
-                            .font(Font(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16))))
-                            .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .padding(.horizontal, 16).contentShape(Rectangle())
-                            .accessibilityAddTraits(.isButton).accessibilityLabel(model.placeholder)
-                            .accessibilityAction { model.action("voice-tap") }
-                            .gesture(DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    guard model.visible, model.interactionEnabled else { return }
-                                    if pressStarted == nil {
-                                        pressStarted = Date(); cancelled = false; pressWasActive = model.cancelEnabled
-                                        if model.supportsHold && !model.cancelEnabled { model.action("capture-start") }
-                                    }
-                                    if value.translation.width < -64 { cancelled = true }
+                        HStack(spacing: 0) {
+                            if showsIdleVoiceOrb {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: glyphSize, weight: .semibold))
+                                    .foregroundStyle(Color(uiColor: model.accentForeground))
+                                    .frame(width: orbSize, height: orbSize)
+                                    .background(Color(uiColor: model.accent), in: Circle())
+                                    .frame(width: targetSize, height: targetSize)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(model.placeholder)
+                                .font(Font(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16))))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .padding(.leading, showsIdleVoiceOrb || model.micEnabled ? 8 : 16)
+                                .padding(.trailing, 12)
+                        }
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(model.placeholder)
+                        .accessibilityAction { model.action("voice-tap") }
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                guard model.visible, model.interactionEnabled else { return }
+                                if pressStarted == nil {
+                                    pressStarted = Date(); cancelled = false; pressWasActive = model.cancelEnabled
+                                    if model.supportsHold && !model.cancelEnabled { model.action("capture-start") }
                                 }
-                                .onEnded { _ in
-                                    defer { pressStarted = nil; cancelled = false }
-                                    guard let began = pressStarted, model.visible, model.interactionEnabled else { return }
-                                    if cancelled { model.action("capture-cancel") }
-                                    else if pressWasActive || !model.supportsHold { model.action("voice-tap") }
-                                    else if Date().timeIntervalSince(began) >= 0.25 { model.action("capture-finish") }
-                                })
+                                if value.translation.width < -64 { cancelled = true }
+                            }
+                            .onEnded { _ in
+                                defer { pressStarted = nil; cancelled = false }
+                                guard let began = pressStarted, model.visible, model.interactionEnabled else { return }
+                                if cancelled { model.action("capture-cancel") }
+                                else if pressWasActive || !model.supportsHold { model.action("voice-tap") }
+                                else if Date().timeIntervalSince(began) >= 0.25 { model.action("capture-finish") }
+                            })
+                    }
+                    // Trailing seat: + attach and Send / Stop actions on the right.
+                    if model.mode == "text" && model.attachEnabled {
+                        attachMenuButton
                     }
                     if model.canSendNow {
-                        dockButton("bolt.fill", "Send immediately", foreground: .primary) { model.action("send-now") }
+                        dockButton(
+                            "bolt.fill",
+                            "Send immediately",
+                            foreground: .primary,
+                            identifier: "native-dock-send-now"
+                        ) { model.action("send-now") }
                             .disabled(model.awaitingConsumption || model.awaitingTransition)
                     }
                     if model.mode == "text" && !model.expanded {
                         if model.cancelEnabled {
-                            dockButton("stop.fill", "Stop One", prominent: true) { model.action("cancel") }
-                        } else if !model.text.isEmpty || !model.attachments.isEmpty || !model.micEnabled {
-                            dockButton("arrow.up", "Send message", prominent: true) { model.action("send") }
+                            dockButton(
+                                "stop.fill",
+                                "Stop One",
+                                prominent: true,
+                                identifier: "native-dock-stop"
+                            ) { model.action("cancel") }
+                        } else if showsCompactTextSend {
+                            dockButton(
+                                "arrow.up",
+                                "Send message",
+                                prominent: model.sendEnabled,
+                                mutedCircle: !model.sendEnabled,
+                                identifier: "native-dock-send"
+                            ) { model.action("send") }
                                 .disabled(!model.sendEnabled)
-                        } else {
-                            dockButton("waveform", "Start voice mode", prominent: true) { model.action("mic") }
                         }
+                    } else if model.mode == "text" && model.expanded {
+                        dockButton(
+                            "arrow.up",
+                            "Send message",
+                            prominent: model.sendEnabled,
+                            mutedCircle: !model.sendEnabled,
+                            identifier: "native-dock-send"
+                        ) { model.action("send") }
+                            .disabled(!model.sendEnabled)
+                        if model.cancelEnabled {
+                            dockButton("xmark", "Cancel", identifier: "native-dock-cancel") { model.action("cancel") }
+                        }
+                        dockButton(
+                            "arrow.down.right.and.arrow.up.left",
+                            "Finish editing",
+                            identifier: "native-dock-collapse"
+                        ) { model.action("collapse") }
                     } else {
-                    if model.micEnabled {
-                        dockButton(model.muted ? "mic.slash" : "mic", "Microphone") { model.action(model.mode == "text" ? "mic" : "mute") }
-                    }
-                    if model.sendEnabled || model.mode == "text" || model.recording {
-                        dockButton("arrow.up", model.mode == "text" ? "Send message" : "Send recording") {
-                            model.action(model.mode == "text" ? "send" : "capture-finish")
-                        }.disabled(model.mode == "text" ? !model.sendEnabled : !model.recordingReady)
-                    }
-                    if model.cancelEnabled {
-                        dockButton("xmark", "Cancel") { model.action("cancel") }
-                    }
-                    }
-                    if model.mode == "text" && model.expanded {
-                        dockButton("arrow.down.right.and.arrow.up.left", "Finish editing") { model.action("collapse") }
+                        if model.sendEnabled || model.recording {
+                            dockButton(
+                                "arrow.up",
+                                "Send recording",
+                                prominent: model.recordingReady,
+                                mutedCircle: !model.recordingReady,
+                                identifier: "native-dock-send"
+                            ) {
+                                model.action("capture-finish")
+                            }.disabled(!model.recordingReady)
+                        }
+                        if model.cancelEnabled {
+                            dockButton("xmark", "Cancel", identifier: "native-dock-cancel") { model.action("cancel") }
+                        }
                     }
                 }
                 .padding(.vertical, 4)
-                .padding(.leading, model.mode == "text" && model.attachEnabled ? 4 : 8)
-                .padding(.trailing, model.expanded ? 6 : 4)
+                .padding(.leading, hasLeadingControl ? 4 : 8)
+                .padding(.trailing, model.expanded ? 6 : (hasTrailingControl ? 4 : 8))
                 .glassEffect(.regular, in: .rect(cornerRadius: 26))
                 .glassEffectID("agent-dock", in: glass)
             }
@@ -486,27 +583,51 @@ struct NativeAgentDockView: View {
             Image(systemName: "plus")
                 .font(.system(size: glyphSize, weight: .semibold))
                 .foregroundStyle(Color.primary)
-                .frame(width: max(44, actionSize), height: max(44, actionSize))
+                .frame(width: orbSize, height: orbSize)
                 .background(Color.primary.opacity(0.08), in: Circle())
+                .frame(width: targetSize, height: targetSize)
                 .contentShape(Circle())
         }
         .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
         .buttonStyle(.plain)
         .accessibilityLabel("Attach files or media")
+        .accessibilityIdentifier("native-dock-attach")
     }
-    private func dockButton(_ symbol: String, _ label: String, prominent: Bool = false, foreground: Color? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func dockButton(
+        _ symbol: String,
+        _ label: String,
+        prominent: Bool = false,
+        mutedCircle: Bool = false,
+        foreground: Color? = nil,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let iconColor: Color = foreground ?? (
+            prominent
+                ? Color(uiColor: model.accentForeground)
+                : mutedCircle
+                    ? Color.secondary
+                    : Color(uiColor: model.accent)
+        )
+        let circleFill: Color = prominent
+            ? Color(uiColor: model.accent)
+            : mutedCircle
+                ? Color.primary.opacity(0.08)
+                : Color.clear
+        return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: glyphSize, weight: .semibold))
-                .foregroundStyle(foreground ?? Color(uiColor: prominent ? model.accentForeground : model.accent))
-                .frame(width: actionSize, height: actionSize)
-                // Filled actions and plain glyphs share a 44-point target.
+                .foregroundStyle(iconColor)
+                .frame(width: orbSize, height: orbSize)
+                .background(circleFill, in: Circle())
+                // Filled actions and plain glyphs share a >= 44-point touch target.
                 // The outer dock alone owns the glass material.
-                .frame(width: max(44, actionSize), height: max(44, actionSize))
-                .background(prominent ? Color(uiColor: model.accent) : Color.clear, in: Circle())
+                .frame(width: targetSize, height: targetSize)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel(label)
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 }
 
