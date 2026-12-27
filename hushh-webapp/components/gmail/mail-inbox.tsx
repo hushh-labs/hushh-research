@@ -22,6 +22,7 @@ import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { MAIL_PAGE_SIZE, undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
+import { dueSoon, recurringChecks, recurringHint } from "@/lib/mail/mail-receipt-checks";
 import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -182,6 +183,14 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [showRecurring, setShowRecurring] = useState<{ first: string | null } | null>(null);
   // After the month itself, so the total never waits for the year behind it.
   const recurring = useReceiptRecurring(boxes, section === "receipts" && (showRecurring !== null || !receipts.current || (receipts.state?.status === "ready" && !receipts.state.month.pending)), receipts.answers, notes.hidden, notes.bills);
+  const { current } = receipts;
+  const hint = useMemo(() => {
+    const state = recurring.state;
+    // Not while there are receipts to read, or choices of the owner's to learn: it would say too little or ask again.
+    if (!current || !notes.ready || state.status !== "ready" || state.reading) return null;
+    const now = new Date();
+    return recurringHint(dueSoon(state.found, state.rows, now).length, recurringChecks(state.found, state.rows, now).filter(({ id }) => !notes.hidden.includes(id)).length);
+  }, [recurring.state, current, notes.ready, notes.hidden]);
   const reminders = useMemo(() => onRemind && {
     of: (payment: RecurringPayment, box: FollowupMailbox) => {
       const id = mailItemTaskId({ account: box.account, connection: box.connection, subject: "reminder", item: reminderItem(payment.key) });
@@ -555,7 +564,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} backDepth={opened ? 0 : inner + 2} onChange={narrow} />
           </div>
         ) : null}
-        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
+        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} hint={hint} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
         <div className={styles.browse}>
         {allow}
         {state.unread.length ? (

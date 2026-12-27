@@ -107,6 +107,11 @@ export function useReceiptNotes(boxes: readonly FollowupMailbox[], open: boolean
     await Promise.all(boxes.flatMap((box) => savedNames(payment).filter((name) => held.get(box.connection)?.hidden.includes(name))
       .map((name) => change(box, { kind: "hidden", key: name, on: false }))));
   }, [boxes, held, change]);
+  /** The owner looked at something worth checking, and it is fine. It can be about several mailboxes, so taking it back looks in all of them. */
+  const settle = useCallback(async (id: string, box: FollowupMailbox, fine: boolean) => {
+    const from = fine ? [box] : boxes.filter((each) => held.get(each.connection)?.hidden.includes(id));
+    await Promise.all(from.map((each) => change(each, { kind: "hidden", key: id, on: fine })));
+  }, [boxes, held, change]);
   const hidden = useMemo(() => boxes.flatMap((box) => held.get(box.connection)?.hidden ?? []), [boxes, held]);
   const bills = useMemo<AddedCost[]>(() => boxes.flatMap((box) => (held.get(box.connection)?.bills ?? []).map((bill) => ({ bill, box }))), [boxes, held]);
   /** Nothing can be changed until what was saved is known. */
@@ -115,6 +120,6 @@ export function useReceiptNotes(boxes: readonly FollowupMailbox[], open: boolean
     const notes = of(row.box) ?? EMPTY_NOTES;
     return { category: categoryOf(notes, row), filed: isFiled(notes, row), own: notes.categories?.custom_categories ?? [] };
   }, [of]);
-  return { ready, failed, hidden, bills, about, change, setRecurring };
+  return { ready, failed, hidden, bills, about, change, setRecurring, settle };
 }
 export type ReceiptNotesState = ReturnType<typeof useReceiptNotes>;

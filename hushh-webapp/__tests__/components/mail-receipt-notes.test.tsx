@@ -5,14 +5,14 @@ import { MailReceiptRecurring } from "@/components/gmail/mail-receipt-recurring"
 import { useReceiptNotes, useReceiptRecurring } from "@/components/gmail/use-receipt-recurring";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { EMPTY_NOTES, withNote, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
-import type { RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
+import { findRecurring, type RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
 import { datedBill } from "@/lib/mail/mail-receipt-added";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 
 const work: FollowupMailbox = { account: "work", connection: "work", address: "work@example.com" };
 const home: FollowupMailbox = { account: "home", connection: "home", address: "home@example.com" };
 const boxes = [work, home];
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 const paidIn = (box: FollowupMailbox) => ({ key: "pattern:streambox|USD", payments: [{ box, money: { currency: "USD", minor: 999 } }] }) as unknown as RecurringPayment;
 
 async function notes() {
@@ -103,4 +103,28 @@ it("asks about two payments a month apart, and keeps either answer", async () =>
   expect(screen.getByRole("list", { name: "Recurring payments" })).toHaveTextContent("Monthly");
   // It is kept as the owner's choice, and never as a cost of its own that would be counted beside the receipts.
   expect(kept.get("work")!.bills).toMatchObject([{ source: "detected", nextOnSource: "estimated", status: "tracking" }]);
+});
+
+it("shows what is due and worth a look, and keeps that the owner said it is fine", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 12) });
+  const { result: noted, kept } = await notes();
+  const now = new Date();
+  const rows = [3, 2, 1, 0].flatMap((back) => ["Spotify", "Tidal"].map((shop) => {
+    // A little under a month ago, so the next one is due in the coming days.
+    const on = new Date(now.getFullYear(), now.getMonth() - back, now.getDate() - 24, 12);
+    return { source: `${shop}-${back}`, thread_ref: `${shop}-${back}`, shop, sender: shop, subject: "Receipt", received_at: on.toISOString(), refund: false, emails: 1, not_counted: null, money: { currency: "USD", minor: 1000 }, box: home };
+  }));
+  const found = findRecurring({ rows } as never, now);
+  const page = () => <MailReceiptRecurring state={{ status: "ready", found, maybe: [], removed: [], reading: false, rows } as never} notes={noted.current} box={work} currency="USD" onRetry={() => {}} onClose={() => {}} />;
+  const view = render(page());
+  const press = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); view.rerender(page()); };
+  expect(screen.getByRole("list", { name: "Due soon" }).children).toHaveLength(2);
+  expect(screen.getByText("2 due in the next 14 days, about").nextSibling).toHaveTextContent("$20");
+  expect(screen.getByRole("list", { name: "Worth a look" })).toHaveTextContent("You pay for 2 music services");
+  await press("It’s fine");
+  expect(screen.queryByRole("list", { name: "Worth a look" })).toBeNull();
+  expect(kept.get("home")!.hidden).toHaveLength(1);
+  await press("Undo, You pay for 2 music services");
+  expect(screen.getByRole("list", { name: "Worth a look" })).toBeVisible();
+  expect(kept.get("home")!.hidden).toEqual([]);
 });
