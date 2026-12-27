@@ -84,6 +84,13 @@ class AccountSelection(Selection):
     folder_counts: bool = False
 
 
+class RecentSelection(Selection):
+    # Conversations One named as not checked yet. Without them: what can be tracked.
+    conversations: list[Annotated[str, Field(pattern=SOURCE_ID_PATTERN)]] | None = Field(
+        default=None, min_length=1, max_length=25
+    )
+
+
 class BriefSelection(Selection):
     history_days: Literal[1, 3, 7, 30, 90, 180, 365] | None = None
     # Goes with one day, which is "Today": since midnight in this time zone.
@@ -1508,6 +1515,32 @@ async def assess_mail(
             "updates": verified["updates"],
         }
 
+    if operation == "recent" and getattr(selection, "conversations", None):
+        # Who wrote and about what, for the mail One has not checked, or just did.
+        try:
+            opened = [
+                open_source_id(source, key=key, owner_user_id=owner)
+                for source in selection.conversations
+            ]
+        except ValueError:
+            raise _refuse(422, "MAIL_SOURCE_INVALID") from None
+        if any(source.account != mailbox_id for source in opened):
+            raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
+        asked = dict(
+            zip((source.message_id for source in opened), selection.conversations, strict=True)
+        )
+        return {
+            "items": [
+                {
+                    "source": source_ref(row["message_id"]),
+                    "conversation": asked[row["thread_id"]],
+                    "subject": row["subject"],
+                    "sender": row["sender"],
+                    "received_at": row["received_at"],
+                }
+                for row in await reader.conversation_rows(list(asked))
+            ]
+        }
     if operation == "recent":
         # What can be tracked: mail from people, as "needs a reply" reads it, without what a machine
         # sent from an ordinary address. A search finds the rest.

@@ -1735,6 +1735,51 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mailbox", ["mailbox-c", "mailbox-other"])
+async def test_unchecked_conversations_are_named_only_for_their_own_mailbox(monkeypatch, mailbox):
+    held = SimpleNamespace(
+        credential_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        gmail_mailbox_id="mailbox-c",
+        status="connected",
+    )
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda _slot: held)
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    row = {
+        "message_id": "aa02",
+        "thread_id": "cafe01",
+        "subject": "Lunch",
+        "sender": "Maya",
+        "received_at": "2026-12-18T00:00:00+00:00",
+    }
+    rows = AsyncMock(return_value=[row])
+    monkeypatch.setattr(mail.GmailMetadataReader, "conversation_rows", rows)
+    asked = mail.seal_source_id(
+        key=KEY, owner_user_id="owner", account=mailbox, message_id="cafe01"
+    )
+    run = mail.run_mail(
+        "recent",
+        mail.RecentSelection.model_validate(
+            {"account": "mail-c", "connection": "slot-c", "conversations": [asked]}
+        ),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=None,
+    )
+    if mailbox != held.gmail_mailbox_id:
+        with pytest.raises(HTTPException) as error:
+            await run
+        assert error.value.detail["code"] == "MAIL_ACCOUNT_CHANGED"
+        return rows.assert_not_awaited()
+    (item,) = (await run)["items"]
+    rows.assert_awaited_once_with(["cafe01"])
+    assert item["conversation"] == asked and item["sender"] == "Maya"
+    assert "cafe01" not in str(item) and "aa02" not in str(item)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation,query,asked",
     # Recent is the Inbox without bulk and no-reply mail; a search covers all mail.

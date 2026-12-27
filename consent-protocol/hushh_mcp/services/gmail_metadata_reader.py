@@ -1164,6 +1164,48 @@ class GmailMetadataReader:
         resolved: dict[str, dict[str, Any]] = await self._session(body, reads_bodies=False)
         return resolved
 
+    async def conversation_rows(self, thread_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """One row, as in the Inbox, for each of these conversations. One that is gone is left out."""
+        wanted = list(dict.fromkeys(thread_ids))
+        if not 1 <= len(wanted) <= CONVERSATION_PAGE_SIZE or any(
+            not isinstance(value, str) or not _ID.fullmatch(value) for value in wanted
+        ):
+            raise GmailMetadataError("invalid_argument")
+
+        async def body(client: httpx.AsyncClient, token: str) -> list[dict[str, Any]]:
+            async def fetch(identity: str) -> dict[str, Any]:
+                try:
+                    thread = await self._get(
+                        client,
+                        token,
+                        f"/threads/{identity}",
+                        {
+                            "format": "metadata",
+                            "metadataHeaders": _HEADERS,
+                            "fields": f"id,messages({_FIELDS})",
+                        },
+                        recheck=False,
+                    )
+                    return self._conversation(identity, thread, everywhere=False, told_by=None)
+                except GmailMetadataError as exc:
+                    if exc.code in _CONNECTION_ERROR_CODES:
+                        raise
+                except httpx.HTTPError:
+                    pass
+                return {}
+
+            await self.require_current()
+            found = await in_listing_order(
+                wanted, fetch, concurrency=_CONVERSATION_FETCH_CONCURRENCY
+            )
+            await self.require_current()
+            return [row for row in found if row]
+
+        rows: list[dict[str, Any]] = await self._session(
+            body, reads_bodies=False, budget=_CONVERSATION_BUDGET
+        )
+        return rows
+
     async def recent_from_people(
         self, query: str, *, automated: Callable[[dict[str, str], str | None, str | None], object]
     ) -> dict[str, Any]:

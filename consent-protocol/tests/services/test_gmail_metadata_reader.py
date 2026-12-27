@@ -2083,3 +2083,18 @@ async def test_recent_mail_from_people_leaves_out_machines_and_still_fills_the_p
     assert reader.offered_message_ids() == tuple(f"m-{n}" for n in range(7, 19))
     assert len(page["untrusted_external_content"]) == 12
     assert len(read) == 24  # Bounded, and it stops once the page is full.
+
+
+async def test_conversation_rows_leave_out_one_that_is_gone():
+    def respond(request):
+        identity = request.url.path.rsplit("/", 1)[-1]
+        if identity == "t-gone":
+            return httpx.Response(404, json={"error": {"code": 404}})
+        messages = [
+            {**_message("m-1"), "internalDate": "1000"},
+            {**_message("m-2"), "internalDate": "2000"},
+        ]
+        return _response({"id": identity, "messages": messages})
+
+    (row,) = await _reader(_Gmail(), respond).conversation_rows(["t-gone", "t-1"])
+    assert (row["thread_id"], row["message_id"], row["sender"]) == ("t-1", "m-2", "Alice")

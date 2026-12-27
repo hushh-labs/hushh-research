@@ -51,6 +51,7 @@ from hushh_mcp.services.mail_ai_policy import (
     mail_one_request_enabled,
     mail_section_requests_enabled,
 )
+from hushh_mcp.services.mail_group_policy import reading_order
 from hushh_mcp.services.mail_overview import (
     BRIEF_SCAN_QUERY,
     BRIEF_TEXT_BYTES_NEWEST,
@@ -157,6 +158,8 @@ SECTION_MESSAGES = 400
 _READ_PAUSE_SECONDS = 1800
 _FAILED_PAUSE_SECONDS = 3600
 # While the answer is awaited the stream says it is alive this often, so no proxy drops it.
+# How many of the waiting conversations are named, so the owner can open them.
+PENDING_LISTED = 100
 _HEARTBEAT_SECONDS = 10.0
 
 _MAX_LOCKS = 64
@@ -271,12 +274,12 @@ class _Run:
         notification_slot,
         read_now=False,
         background=False,
+        history_zone=None,
     ):
+        self.history_zone = history_zone
         self.background = background
         self.new_reader, self.check = new_reader, check
-        history_zone=None,
         self.owner, self.account = owner, account
-        self.history_zone = history_zone
         self.credential, self.subject = credential, subject
         self.legacy_window_choice = window_days
         self.extend_since = extend_since
@@ -396,6 +399,18 @@ class _Run:
                     if after > now
                     else None,
                     "failed": self.ledger.first_read and after > now,
+                    # Which ones, so the owner can open them. Those read first come first.
+                    "conversations": [
+                        {
+                            "source": self.seal(
+                                owner_user_id=self.owner,
+                                account=self.credential,
+                                message_id=thread,
+                            ),
+                            "emails": self.ledger.waiting[thread][2],
+                        }
+                        for thread in reading_order(self.ledger.waiting)[:PENDING_LISTED]
+                    ],
                 }
             }
         return {
@@ -1767,6 +1782,7 @@ async def brief_batches(
     extend_since=None,
     history_days=None,
     history_since=None,
+    history_zone=None,
     notification_slot=None,
     read_now=False,
     background=False,
@@ -1782,7 +1798,6 @@ async def brief_batches(
         new_reader,
         check,
         owner,
-    history_zone=None,
         account,
         credential,
         subject or credential,
@@ -1800,6 +1815,7 @@ async def brief_batches(
         notification_slot,
         read_now and mail_one_request_enabled(),
         background=background,
+        history_zone=history_zone,
     )
     # Closed with this stream, so a screen that goes away stops the batches still being decided.
     async with aclosing(run.frames()) as frames:
@@ -1814,4 +1830,3 @@ def forget_assessments() -> None:
     """Drop everything this runtime remembers without a durable store. For tests and sign-out."""
     _volatile._ledgers.clear()
     _page_memo.clear()
-        history_zone=history_zone,
