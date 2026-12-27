@@ -992,4 +992,82 @@ describe("SosPanel — readiness predicate", () => {
       screen.getByText("Includes your exact live location until you stop."),
     ).toBeVisible();
   });
+
+  it("keeps the confirmed emergency number row in native sections with contacts and during an active alert", () => {
+    const emergency = {
+      countryCode: "IN",
+      countryName: "India",
+      number: "112",
+      source: "detected" as const,
+    };
+
+    const { rerender } = render(
+      <SosPanel
+        {...baseProps}
+        recipients={[keyed]}
+        contactCount={1}
+        emergency={emergency}
+        emergencyStatus="ready"
+      />,
+    );
+
+    expect(nativeSections).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: "activation",
+          rows: expect.arrayContaining([
+            expect.objectContaining({
+              key: "call",
+              label: "Dial 112",
+              detail: "India",
+            }),
+          ]),
+        }),
+      ]),
+    );
+
+    rerender(
+      <SosPanel
+        {...baseProps}
+        recipients={[keyed]}
+        contactCount={1}
+        active
+        dispatchStatus="sent"
+        emergency={emergency}
+        emergencyStatus="ready"
+      />,
+    );
+
+    expect(nativeSections).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: "close",
+          rows: expect.arrayContaining([
+            expect.objectContaining({
+              key: "call",
+              label: "Dial 112",
+              detail: "India",
+            }),
+          ]),
+        }),
+      ]),
+    );
+
+    // Negative control: unconfirmed / absent emergency number must not invent a native dial row.
+    rerender(
+      <SosPanel
+        {...baseProps}
+        recipients={[keyed]}
+        contactCount={1}
+        active
+        dispatchStatus="sent"
+        emergency={null}
+        emergencyStatus="idle"
+      />,
+    );
+    const activeCloseSection = (
+      nativeSections.mock.lastCall?.[0] as Array<{ key: string; rows: Array<{ key: string }> }>
+    ).find((section) => section.key === "close");
+    expect(activeCloseSection?.rows.some((row) => row.key === "call")).toBe(false);
+  });
 });

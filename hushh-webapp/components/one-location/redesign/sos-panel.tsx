@@ -462,20 +462,27 @@ export function SosPanel({
   };
   const emergencyNumber = emergency?.number;
   const canCancel = pending || isHolding || dispatchStatus === "failed" || dispatchStatus === "unconfirmed";
+  const emergencyDialRows = emergencyNumber
+    ? [{ key: "call", label: `Dial ${emergencyNumber}`, detail: emergency?.countryName, run: () => window.location.assign(`tel:${emergencyNumber}`) }]
+    : [];
   const nativeSections = active ? [
     { key: "active", rows: [{ key: "active", label: activeStatus, detail: alertedSummary }, ...(sentMessage !== null ? [{ key: "sent", label: "Message", detail: sentMessage || "No message" }] : []),
       { key: "stop", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => setStopConfirmOpen(true) }] },
-    { key: "close", rows: [{ key: "close", label: pending ? "Cancel" : "Back", run: closePanel }] },
+    { key: "close", rows: [
+      ...emergencyDialRows,
+      { key: "close", label: pending ? "Cancel" : "Back", run: closePanel },
+    ] },
   ] : [
     { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? PREVIEW_COPY : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
     ...(noContacts ? [{ key: "setup", rows: [
-      ...(emergencyNumber ? [{ key: "call", label: `Dial ${emergencyNumber}`, detail: emergency?.countryName, run: () => window.location.assign(`tel:${emergencyNumber}`) }] : []),
+      ...emergencyDialRows,
       { key: "close", label: "Cancel", run: closePanel },
     ] }] : !nativeMessageEditing ? [{ key: "message", rows: [...QUICK_MESSAGES.map(message => ({ key: message, label: message, selected: customMessage === message, enabled: !hardDisabled, run: () => { cancelHold(); setNativeSafetyRevision(value => value + 1); setCustomMessage(message); } })),
       { key: "edit-message", label: customMessage ? "Edit message" : "Add a message", detail: customMessage || "Optional", enabled: !busy, run: () => setNativeMessageEditing(true) },
     ] }, { key: "activation", rows: [{ key: `sos-trigger:${nativeSafetyRevision}`, label: "SMS", sosActivation: "hold" as const, enabled: !disabled, run: fireTrigger },
       ...(locationBlocked && onSendWithoutLocation ? [{ key: "send-without-location", label: "Send without location", enabled: !disabled && !sendingWithoutLocation, pending: sendingWithoutLocation, run: () => void handleSendWithoutLocation() }] : []),
       ...(customMessageInvalid ? [{ key: "message-error", label: "Message is too long", detail: `${customMessageLength} / ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}` }] : []),
+      ...emergencyDialRows,
       { key: "close", label: "Cancel", run: closePanel },
     ] }] : []),
   ];

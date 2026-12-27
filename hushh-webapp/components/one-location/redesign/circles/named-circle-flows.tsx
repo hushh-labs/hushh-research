@@ -3485,7 +3485,7 @@ export function CircleDetailFlow({
             ) : null}
             {(() => {
               const smsEmergencyContacts =
-                isSmsCircle && !memberSearch.trim()
+                isSmsCircle && Boolean(isOwner) && !memberSearch.trim()
                   ? filteredMembers.filter(
                       (member) =>
                         member.role !== "owner" &&
@@ -3494,6 +3494,7 @@ export function CircleDetailFlow({
                   : filteredMembers;
               const separateSmsOwner =
                 isSmsCircle &&
+                Boolean(isOwner) &&
                 !memberSearch.trim() &&
                 smsEmergencyContacts.length > 0;
               const displayedMembers = separateSmsOwner

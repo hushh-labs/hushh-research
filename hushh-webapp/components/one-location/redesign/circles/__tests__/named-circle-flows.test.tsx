@@ -4056,4 +4056,67 @@ describe("optional Circle description metadata", () => {
     expect(within(list).getByText("Kushal Trivedi")).toBeInTheDocument();
     expect(within(list).getByText("Neelesh Meena")).toBeInTheDocument();
   });
+
+  it("keeps the full Members roster and hides owner-only copy when a non-owner opens a three-person SMS Circle directly", async () => {
+    nativeLocation.enabled = false;
+    const smsCircle: OneLocationCircleDetail = {
+      ...circle("sms-foreign-3", "SMS Circle"),
+      role: "member",
+      isSystem: true,
+      systemKind: "sms",
+      memberCount: 3,
+      viewerCapabilities: {
+        canDeleteCircle: false,
+        canLeaveCircle: true,
+        canInviteMembers: false,
+        canViewInviteCode: false,
+        canRotateInviteCode: false,
+      },
+      members: [
+        {
+          userId: "owner-user",
+          displayName: "Ankit Kumar",
+          role: "owner",
+          canReceiveLocation: true,
+          phoneVerified: true,
+          relationship: "connected",
+        },
+        {
+          userId: "member-viewer",
+          displayName: "Kushal Trivedi",
+          role: "member",
+          canReceiveLocation: true,
+          phoneVerified: true,
+          relationship: "self",
+        },
+        {
+          userId: "other-contact",
+          displayName: "Neelesh Meena",
+          role: "member",
+          canReceiveLocation: true,
+          phoneVerified: true,
+          relationship: "connected",
+        },
+      ],
+    };
+    render(
+      <CircleDetailFlow
+        circleId="sms-foreign-3"
+        {...detailProps(vi.fn(async () => smsCircle))}
+        currentUserId="member-viewer"
+      />,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Members" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Emergency contacts" })).toBeNull();
+    expect(screen.queryByTestId("one-location-sms-circle-owner-note")).toBeNull();
+    expect(screen.queryByText(/Managed by you/)).toBeNull();
+
+    const list = screen.getByTestId("one-location-circle-members");
+    expect(within(list).getByText("Ankit Kumar")).toBeInTheDocument();
+    expect(within(list).getByText("Kushal Trivedi")).toBeInTheDocument();
+    expect(within(list).getByText("Neelesh Meena")).toBeInTheDocument();
+  });
 });
