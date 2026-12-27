@@ -38,6 +38,8 @@ export type NativeFeedbackTextNoticeOptions = {
   duration?: number;
   dismissible?: boolean;
   closeButton?: boolean;
+  /** Where the web notice shows. The native one has its own place. */
+  position?: ExternalToast["position"];
   icon?: ExternalToast["icon"];
   className?: ExternalToast["className"];
   classNames?: ExternalToast["classNames"];
@@ -194,7 +196,7 @@ function nativeSinkNoticeOptions(notice: OptedNotice) {
 }
 function validNotice(notice: OptedNotice): boolean {
   const { id, description, duration, dismissible, closeButton, testId, onDismiss, onAutoClose, action } = notice.options;
-  const optionKeys = ["id", "description", "duration", "dismissible", "closeButton", "icon", "className", "classNames", "testId", "onDismiss", "onAutoClose", "action"];
+  const optionKeys = ["id", "description", "duration", "dismissible", "closeButton", "position", "icon", "className", "classNames", "testId", "onDismiss", "onAutoClose", "action"];
   const actionKeys = ["token", "label", "onClick"];
   const closed = (value: object, allowed: readonly string[]) => Object.keys(value).every(key => allowed.includes(key));
   return /^[A-Za-z0-9_-]{1,128}$/.test(id) && typeof notice.message === "string" && !!notice.message.trim() &&

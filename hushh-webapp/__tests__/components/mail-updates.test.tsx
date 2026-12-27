@@ -10,7 +10,7 @@ import type { MailBrief, UpdateItem } from "@/lib/mail/mail-brief-client";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 
 type ToastOptions = { action?: { label: string; onClick: () => void } };
-const toast = vi.hoisted(() => Object.assign(vi.fn((..._args: unknown[]) => undefined), { error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn((..._args: unknown[]) => undefined), { error: vi.fn(), dismiss: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
 const NOW = new Date(2026, 11, 22, 15, 0);

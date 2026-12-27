@@ -498,7 +498,7 @@ export const Navbar = ({
       !hideNavbar && !shellNavigationHidden && !chromeSuppressed,
     interactionEnabled: !surface?.interactionLayer?.blocksUnderlyingActions,
     selected: NATIVE_NAVIGATION_TABS.includes(activeNav as NativeNavigationTab)
-      ? activeNav as NativeNavigationTab : "dashboard",
+      ? activeNav as NativeNavigationTab : "none",
     feedAttention: (pendingConsents ?? 0) > 0 || (feedUnreadCount ?? 0) > 0,
     appearance: nativeAppearance?.appearance ?? "light",
     accentHex: nativeAppearance?.accentHex ?? "",

@@ -649,6 +649,14 @@ describe("finding a person by name", () => {
     expect(screen.queryByRole("list", { name: "To recipients" })).toBeNull();
   });
 
+  it("leaves out addresses no one reads", async () => {
+    inbox.page.mockResolvedValue({ items: [mailFrom("Alex Example", "no-reply@example.com"), ...alexes] });
+    show(fresh);
+    type("To", "alex");
+    const list = within(await screen.findByRole("listbox", { name: "People" }));
+    expect(list.getAllByRole("option").map((option) => option.getAttribute("aria-label"))).toEqual(["Alex Example, alex.example@example.com", "Alex Example, alex@other.example"]);
+  });
+
   it.each(["Add Cc", "Add Bcc"])("works the same in %s", async (box) => {
     const options = await twins(box);
     fireEvent.click(options[0]!);

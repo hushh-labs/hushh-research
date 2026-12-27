@@ -122,6 +122,13 @@ describe("Navbar bottom utilities", () => {
     unmount();
   });
 
+  it("marks no tab in Mail, which has none", () => {
+    navigationMock.pathname = ROUTES.GMAIL;
+    const { container } = render(<Navbar />);
+    for (const tab of screen.getAllByRole("radio")) expect(tab).toHaveAttribute("aria-checked", "false");
+    expect(container.querySelector("[data-segment-indicator]")).not.toBeVisible();
+  });
+
   it("keeps Dashboard selected inside Profile and routes the primary utilities", () => {
     navigationMock.pathname = ROUTES.PROFILE;
     render(<Navbar />);

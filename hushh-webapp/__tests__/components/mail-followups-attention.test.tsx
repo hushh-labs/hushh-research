@@ -23,7 +23,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ isVaultUnlocked: true, vaultKey: "key", vaultOwnerToken: "token" }),
 }));
 const toasts = vi.hoisted(() => ({ show: vi.fn() }));
-vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: vi.fn(), success: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }) }));
 const setStatus = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 const restoreMail = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 const decide = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));

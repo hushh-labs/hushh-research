@@ -5126,7 +5126,8 @@ final class NativeSupportTests: XCTestCase {
         state.suspendPresentation()
         XCTAssertFalse(state.acceptsTap("dashboard", appIsActive: true, shielded: false, keyboardVisible: false))
         XCTAssertFalse(state.apply(document: "live", revision: 3, visible: true, selected: "feed"))
-        XCTAssertTrue(state.apply(document: "live", revision: 5, visible: true, selected: "dashboard"))
+        XCTAssertTrue(state.apply(document: "live", revision: 5, visible: true, selected: HushhNativeNavigationState.noSelection))
+        XCTAssertTrue(state.acceptsTap("dashboard", appIsActive: true, shielded: false, keyboardVisible: false))
         state.retireDocument()
         XCTAssertFalse(state.apply(document: "live", revision: 6, visible: true, selected: "feed"))
     }
@@ -5148,6 +5149,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertFalse(state.isPresented(appIsActive: false, shielded: false, keyboardVisible: false))
         XCTAssertFalse(state.isPresented(appIsActive: true, shielded: false, keyboardVisible: true))
         XCTAssertTrue(state.apply(document: "first", revision: 3, visible: false, selected: "feed"))
+        XCTAssertFalse(state.acceptsTap(HushhNativeNavigationState.noSelection, appIsActive: true, shielded: false, keyboardVisible: false))
         XCTAssertFalse(state.apply(document: "first", revision: 2, visible: true, selected: "chat"))
         XCTAssertFalse(state.apply(document: "first", revision: 4, visible: true, selected: "arbitrary-route"))
         XCTAssertFalse(state.acceptsTap("chat", appIsActive: true, shielded: false, keyboardVisible: false))

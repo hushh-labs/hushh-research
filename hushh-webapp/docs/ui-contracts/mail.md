@@ -10,18 +10,20 @@ account or physical device.
 
 This section supersedes earlier descriptions of the connected Mail tabs and their
 controls. The shared top bar holds the tabs and the account on screen. Each panel immediately
-mounts its illustrated banner using the current unlocked mailbox. Headings use
+mounts its title using the current unlocked mailbox. Headings use
 16px, secondary titles 14px and metadata 12px. Touch controls reserve at least
 44px of height. Larger onboarding and standalone KYC page titles keep their own
 scale.
-The banner is 96px tall with one art size in every place at a given width. Follow-ups
-says how many wait on someone else. It has
+Only the Overview has the illustrated banner. It is 96px tall with one art size at a given width and has
 three slots: a title, one action and an optional chip. A title wraps to two lines
-and then shortens. Places do not restyle it; `mail-hero.layout.spec.ts` measures it.
-An X in its corner hides the banner on every tab, remembered on the device. The Overview then keeps
-**Review emails** and the history control on one line, the Inbox menu gains **Check for new mail**, and
-**Show banner** at the end of the page brings it back.
-The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox.layout.spec.ts` checks that. When the notifications notice
+and then shortens; `mail-hero.layout.spec.ts` measures it.
+An X in its corner hides it, remembered on the device. The Overview then keeps
+**Review emails** and the history control on one line, and
+**Show banner** at the end of the Overview brings it back.
+The other tabs say the same things on one plain 44px line: the title, when it was checked, and
+**Check for new mail**. Follow-ups says how many wait on someone else.
+No tab in the bottom bar is marked in Mail, because Mail has none there.
+The page starts 12px below the tabs, so its first line is never cut off; `mail-inbox.layout.spec.ts` checks that. When the notifications notice
 shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts` checks that.
 
 - Overview starts at seven days for new connections. The history control sits on
@@ -31,13 +33,13 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   preserves existing findings.
 - Three tabs in the top bar hold Mail: **Overview**, **Inbox** and **Follow-ups**. There
   is no sidebar. Mail opens on the Overview.
-- The banner comes first in every tab. Only the Inbox has a row of controls, 12px under
-  its banner: the list menu, search, **Select** and **Compose**.
+- The title comes first in every tab. Only the Inbox has a row of controls, 12px under
+  its title: the list menu, search, **Select** and **Compose**.
   The menu and Select are icons with a name for a screen reader and a tooltip.
-  All are 44px tall. On a phone Compose floats above the bottom bar.
+  All are 44px tall. On a phone Compose floats 12px above the bottom bars, measured, and a list ends clear of it.
 - The list menu shows the open list's icon and offers **Main**, **Receipts**,
   **Sent** and **Drafts**, each with an icon and its name. **Main** is
-  everything in the Inbox, and the Inbox tab opens it. The banner names any other list.
+  everything in the Inbox, and the Inbox tab opens it. The title names any other list.
 - The menu counts unread mail and saved drafts. The open list
   has a check, so color is not the only sign, and a screen reader says each count in full.
   Under the lists it has a switch for each mailbox, with several, and **Compact view**. Switches leave it open.
@@ -78,7 +80,7 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   Overview, and then Mail.
   Older links (`overview`, `receipts`, `followups`, `sent`,
   `drafts`) still work. `receipts` opens the Overview.
-- The Inbox banner shows Gmail's own unread count and when it was read. It shows no
+- The Inbox title shows Gmail's own unread count and when it was read. It shows no
   number when Gmail has not given one. An older agent without Receipts says it needs
   an update in that section only.
 - The star is always at the left of a row. In choosing mode the check box takes the

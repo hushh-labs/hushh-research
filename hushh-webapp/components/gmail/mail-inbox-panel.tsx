@@ -54,13 +54,13 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
   const [draftsChanged, setDraftsChanged] = useState(0);
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
-  const snooze = useMemo(() => (userId && vaultKey && vaultOwnerToken ? async (item: InboxItem, until: Date | null) => {
+  const snooze = useMemo(() => (userId && vaultKey && vaultOwnerToken ? async (item: InboxItem, until: Date | null, isCurrent: () => boolean) => {
     const saved = await TodoListPkmService.decideMailItem({ userId, vaultKey, vaultOwnerToken }, {
       meta: snoozeMeta(item, until ? "snoozed" : "dismissed"),
       title: item.subject.trim() || "No subject",
       notes: item.sender || null,
       ...(until ? { remindAt: reminderInstant(until), status: "pending" as const } : { status: "deleted" as const }),
-    });
+    }, isCurrent);
     if (!saved.success) throw new Error("That did not save. Try again.");
   } : undefined), [userId, vaultKey, vaultOwnerToken]);
   const remind = useMemo(() => (userId && vaultKey && vaultOwnerToken ? async (payment: RecurringPayment, box: FollowupMailbox, on: string, at: Date | null) => {

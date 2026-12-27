@@ -3,14 +3,14 @@ import { expect, test } from "@playwright/test";
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
 
-// The banner under the Mail tabs never changes size: not between tabs, and not for longer words.
+// The Overview banner never changes size, also for longer words. The other tabs have one plain line.
 let fixture: Awaited<ReturnType<typeof buildMailWorkspaceFixture>>;
 test.beforeAll(async () => { fixture = await buildMailWorkspaceFixture(false, { entry: "e2e/fixtures/mail-hero.tsx", module: true }); });
 test.afterAll(() => fixture?.dispose());
 
 for (const width of [320, 360, 390, 768, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`every Mail banner is one size at ${width}px (${theme})`, async ({ page }, info) => {
+    test(`the Mail banner is one size at ${width}px (${theme})`, async ({ page }, info) => {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.setViewportSize({ width, height: 1400 });
@@ -22,7 +22,7 @@ for (const width of [320, 360, 390, 768, 1280]) {
       await page.goto("http://localhost/hero");
       await awaitProductFont(page);
       const heroes = page.locator("[data-mail-hero]");
-      await expect(heroes).toHaveCount(7);
+      await expect(heroes).toHaveCount(4);
       const measured = await heroes.evaluateAll((elements) => elements.map((element) => {
         const hero = element.getBoundingClientRect();
         const art = element.querySelector(":scope > svg")!.getBoundingClientRect();
@@ -35,8 +35,11 @@ for (const width of [320, 360, 390, 768, 1280]) {
             || (part.left >= other.left - 0.5 && part.right <= other.right + 0.5) || (other.left >= part.left - 0.5 && other.right <= part.right + 0.5 && other.top >= part.top - 0.5 && other.bottom <= part.bottom + 0.5))),
         };
       }));
+      const lines = await page.locator("[data-mail-line]").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+      expect(lines, "one line each").toHaveLength(3);
+      if (width >= 390) expect(lines).toEqual([44, 44, 44]);
       await page.screenshot({ path: info.outputPath(`mail-hero-${width}-${theme}.png`), fullPage: true });
-      expect([...new Set(measured.map((hero) => hero.size))], "one size for every tab").toHaveLength(1);
+      expect([...new Set(measured.map((hero) => hero.size))], "one size for all words").toHaveLength(1);
       expect(measured.filter((hero) => !hero.inside), "nothing leaves the banner").toEqual([]);
       expect(measured.filter((hero) => !hero.apart), "nothing overlaps").toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
