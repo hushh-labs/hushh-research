@@ -986,6 +986,17 @@ describe("Reading and the view", () => {
     expect(mail.toast).not.toHaveBeenCalled();
   });
 
+  it("keeps the email open when it is marked unread, and offers to mark it read", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /work subject 2,/ }));
+    const actions = within(await screen.findByRole("group", { name: "Email actions" }));
+    fireEvent.click(actions.getByRole("button", { name: "Mark unread" }));
+    expect(screen.getByRole("article", { name: "Opened email" })).toBeVisible();
+    fireEvent.click(actions.getByRole("button", { name: "Mark read" }));
+    expect(actions.getByRole("button", { name: "Mark unread" })).toBeVisible();
+    await act(async () => undefined);
+  });
+
   it("goes back to the list when the open email is archived", async () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: /work subject 2,/ }));

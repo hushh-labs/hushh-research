@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { Archive, ChevronLeft, Clock3, Mail, Star, Trash2 } from "@/components/icons";
+import { Archive, ChevronLeft, Clock3, Mail, MailOpen, Star, Trash2 } from "@/components/icons";
 import type { MailForward } from "@/lib/mail/mail-forward";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import type { MailRowKind } from "./mail-message-list";
 import { MailThread } from "./mail-thread";
 import styles from "./mail-inbox.module.css";
+import own from "./mail-inbox-reader.module.css";
 
 /** An opened conversation, in the list's place. Everything a swipe or a hover does is a button here. */
 export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, onReply, onForward, onChange, onSnooze, tools }: {
@@ -46,10 +47,12 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
             <>
               <button type="button" aria-label="Archive" title="Archive" onClick={() => onChange("archive")}><Archive aria-hidden="true" /></button>
               {onSnooze ? <button type="button" aria-label="Snooze" title="Snooze" onClick={onSnooze}><Clock3 aria-hidden="true" /></button> : null}
-              <button type="button" aria-label="Mark unread" title="Mark unread" onClick={() => onChange("mark_unread")}><Mail aria-hidden="true" /></button>
+              {item.unread
+                ? <button key="read" type="button" aria-label="Mark read" title="Mark read" onClick={() => onChange("mark_read")}><MailOpen aria-hidden="true" /></button>
+                : <button key="read" type="button" aria-label="Mark unread" title="Mark unread" onClick={() => onChange("mark_unread")}><Mail aria-hidden="true" /></button>}
             </>
           ) : null}
-          <button type="button" aria-label="Delete" title="Delete" onClick={() => onChange("trash")}><Trash2 aria-hidden="true" /></button>
+          <button type="button" className={own.delete} onClick={() => onChange("trash")}><Trash2 aria-hidden="true" />Delete</button>
         </div>
       </div>
       <div className={`${styles.card} ${styles.readerCard}`}>

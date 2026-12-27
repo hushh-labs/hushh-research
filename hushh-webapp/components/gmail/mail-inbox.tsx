@@ -495,7 +495,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
             onChange={(action) => {
               change(action, [openedNow]);
-              if (action !== "star" && action !== "unstar") close();
+              if (action === "archive" || action === "trash" || action === "untrash") close();
             }} onForward={onForward && ((prefill) => onForward(openedNow, prefill))} />
         </>
       ) : null}
