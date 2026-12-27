@@ -13,11 +13,15 @@ import { formatBlogDate } from "@/lib/research/format-blog-date";
 
 export function BlogPostView({ post }: { post: BlogPost }) {
   return (
-    <AppPageShell width="reading" className="pb-6 pt-0 sm:pb-10">
+    <AppPageShell
+      width="reading"
+      data-profile-type-scale="page"
+      className="pb-6 pt-0 sm:pb-10"
+    >
       <AppPageHeaderRegion>
         <Link
           href={ROUTES.BLOG}
-          className="mb-6 inline-flex min-h-11 items-center gap-1.5 text-one-label text-muted-foreground transition-colors hover:text-sky-700 dark:hover:text-sky-300"
+          className="mb-6 inline-flex min-h-11 items-center gap-1.5 text-one-label text-muted-foreground transition-colors hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
           All posts
@@ -33,7 +37,7 @@ export function BlogPostView({ post }: { post: BlogPost }) {
           {post.title}
         </h1>
         <p className="mt-3 text-one-body text-muted-foreground">{post.subtitle}</p>
-        <p className="mt-4 border-b border-border/60 pb-6 text-one-caption text-muted-foreground">
+        <p className="mt-4 border-b border-[color:var(--app-separator)] pb-6 text-one-caption text-muted-foreground">
           By{" "}
           {post.author.startsWith("Manish Sainani") ? (
             <>
@@ -59,14 +63,14 @@ export function BlogPostView({ post }: { post: BlogPost }) {
             PCHP is an open standard, donated to the commons.{" "}
             <Link
               href={ROUTES.RESEARCH_PROTOCOL}
-              className="font-medium text-sky-700 underline decoration-sky-400/40 underline-offset-2 dark:text-sky-300"
+              className="font-medium text-[color:var(--app-accent-deep)] underline decoration-current/35 underline-offset-2 dark:text-[color:var(--app-accent-bright)]"
             >
               Read the specification
             </Link>{" "}
             or{" "}
             <Link
               href={ROUTES.BLOG}
-              className="font-medium text-sky-700 underline decoration-sky-400/40 underline-offset-2 dark:text-sky-300"
+              className="font-medium text-[color:var(--app-accent-deep)] underline decoration-current/35 underline-offset-2 dark:text-[color:var(--app-accent-bright)]"
             >
               browse more writing
             </Link>

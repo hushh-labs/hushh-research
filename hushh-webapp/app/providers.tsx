@@ -1211,8 +1211,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               fallback={
                 <>
                   {/* Flex container for proper scroll behavior */}
+                  {/* infinity-scroll-edge stamps active/edge attributes imperatively
+                      from AmbientChromeController before suspended routes finish hydrating. */}
                   <div
                     className="flex flex-col flex-1 min-h-0"
+                    suppressHydrationWarning
                     data-infinity-scroll-stage={
                       !isCanonicalChatRoute &&
                       !hideGlobalChrome &&
@@ -1276,8 +1279,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   />
                   {activeRetainedSlot === null ? (
                     /* Flex container for proper scroll behavior */
+                    /* infinity-scroll-edge stamps active/edge attributes imperatively
+                       from AmbientChromeController before suspended routes finish hydrating. */
                     <div
                       className="flex flex-col flex-1 min-h-0"
+                      suppressHydrationWarning
                       data-infinity-scroll-stage={
                         !isCanonicalChatRoute &&
                         !hideGlobalChrome &&

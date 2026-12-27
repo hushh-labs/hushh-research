@@ -42,7 +42,11 @@ export function PchpSpecView() {
   if (!active) return null;
 
   return (
-    <AppPageShell width="standard" className="pb-8 pt-0 sm:pb-10">
+    <AppPageShell
+      width="standard"
+      data-profile-type-scale="page"
+      className="pb-8 pt-0 sm:pb-10"
+    >
       <AppPageHeaderRegion>
         <PageHeader
           eyebrow={`PCHP · ${PCHP_SPEC_META.version}`}
@@ -69,7 +73,7 @@ export function PchpSpecView() {
 
           {/* Section body */}
           <article className="min-w-0">
-            <div className="mb-5 border-b border-border/60 pb-4">
+            <div className="mb-5 border-b border-[color:var(--app-separator)] pb-4">
               <p className="text-one-caption font-semibold uppercase tracking-[0.16em] text-accent-strong">
                 {active.eyebrow}
               </p>
@@ -82,7 +86,7 @@ export function PchpSpecView() {
             </div>
             <ProseMarkdown>{active.body}</ProseMarkdown>
 
-            <div className="mt-10 flex items-center justify-between border-t border-border/60 pt-5">
+            <div className="mt-10 flex items-center justify-between border-t border-[color:var(--app-separator)] pt-5">
               <PagerButton
                 sections={PCHP_SPEC_SECTIONS}
                 activeId={activeId}

@@ -319,6 +319,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
         hidden={!active}
         inert={!active}
         aria-hidden={!active || undefined}
+        suppressHydrationWarning
         data-retained-tab-pane={paneId}
         data-infinity-scroll-stage={
           active && scrollMode === "standard" ? "route" : undefined
