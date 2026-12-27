@@ -1274,8 +1274,8 @@ capabilities:
     # Promote to gemini-4-live once Vertex publishes the publisher model
     # and org policy admits it (or override via ONE_LIVE_MODEL_OVERRIDE).
     live: gemini-3.8-live
-  # One Live Voice. The model id is never written here: it is read once from
-  # VERTEX_LIVE_MODEL_ID (an exact pin, no aliases). The instruction is the
+  # One Live Voice. The default Live model is `heads.live` above.
+  # VERTEX_LIVE_MODEL_ID (`model_env`) only overrides it. The instruction is the
   # authored voice of One; hushh_mcp/one_voice/instruction.py appends the
   # tool list, the screen allowlist, and the narration contract at runtime.
   voice_head:

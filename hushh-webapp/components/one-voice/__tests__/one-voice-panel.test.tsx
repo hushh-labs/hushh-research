@@ -539,7 +539,7 @@ describe("OneVoicePanel", () => {
     expect(screen.getByTestId("one-voice-pending-action")).toHaveFocus();
     expect(
       screen.getByTestId("one-voice-pending-instruction"),
-    ).toHaveTextContent("Say yes, or tap Confirm");
+    ).toHaveTextContent(/^Tap Confirm to continue$/);
     expect(container.textContent).not.toMatch(
       /usr_SECRET|pa_SECRET|rt_SECRET|sess_SECRET/,
     );

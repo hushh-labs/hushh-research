@@ -2,7 +2,7 @@
  * AudioWorklet capture processor for One Live Voice.
  *
  * Runs on the audio rendering thread. Collects mono Float32 mic samples into
- * fixed 2048-sample frames and posts each full frame to the main thread
+ * 20 ms frames, whatever the device rate, and posts each to the main thread
  * together with its RMS level, where lib/one-voice/audio/capture.ts
  * downsamples it to 16 kHz, encodes PCM16, and hands it to the live client.
  *
@@ -10,10 +10,12 @@
  * speakers through this node. It keeps running (returns true) until the node
  * is disconnected or the context closes.
  *
- * FRAME_SIZE is mirrored by CAPTURE_FRAME_SIZE in lib/one-voice/audio/pcm.ts.
+ * FRAME_SIZE is mirrored by captureFrameSize() in lib/one-voice/audio/pcm.ts.
+ * `sampleRate` is the AudioWorkletGlobalScope's own rate. The floor is one
+ * render quantum, the least the browser ever delivers.
  */
 
-const FRAME_SIZE = 2048;
+const FRAME_SIZE = Math.max(128, Math.round(sampleRate * 0.02));
 
 class OneLiveCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
