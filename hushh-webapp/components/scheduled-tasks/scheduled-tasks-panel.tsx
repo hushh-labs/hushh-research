@@ -245,7 +245,7 @@ export function useScheduledTasksModel(
               tasks: previous.status.tasks.map((item) =>
                 // Flags the answer no longer carries are settled, not unknown.
                 item.id === updated.id
-                  ? { ...item, approval_needed: undefined, review_available: undefined, ...updated }
+                  ? { ...item, approval_needed: undefined, approval_model: undefined, review_available: undefined, ...updated }
                   : item,
               ),
             },
@@ -302,6 +302,7 @@ export function ScheduledRunInformation({ task, renderResult }: {
             : "Approve it to keep the same work and times."}
         </p>
       )}
+      {task.approval_needed && task.approval_model && <p>Runs with {task.approval_model}</p>}
       <p>{repeat}</p>
       {task.approval_needed && (
         <p>Ends {formatLocalScheduleDateTime(task.authorization_expires_at, task.timezone)}</p>

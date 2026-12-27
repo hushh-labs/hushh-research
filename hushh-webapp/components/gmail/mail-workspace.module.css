@@ -259,7 +259,6 @@
   --type-agent-tab-label-weight: 600;
   --one-type-heading-size: 14px;
 }
-.navigation [role="tab"] { min-height: 44px; }
 .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #205bb8; }
 :global(.dark) .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #8cbaff; }
 

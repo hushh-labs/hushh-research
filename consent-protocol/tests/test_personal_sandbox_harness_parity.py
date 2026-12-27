@@ -628,7 +628,9 @@ def test_every_root_tool_is_core_or_reachable_through_load_tools(
     )
     from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
 
-    roster = _one_roster_tools(allow_receipt_tools=True)
+    monkeypatch.setattr("hushh_mcp.runtime_settings.pod_mode", lambda: False)
+    monkeypatch.setattr("hushh_mcp.one_adk.agent_tree.pod_mode", lambda: False)
+    roster = _one_roster_tools(allow_receipt_tools=True, allow_planning_review=True)
     # Toolsets without static names (device AG-UI, private MCP) report a class name.
     roster_names = sorted(
         name for name in expand_declared_tool_names(roster) if not name.endswith("Toolset")
@@ -672,7 +674,13 @@ def test_every_root_tool_is_core_or_reachable_through_load_tools(
     covered = set(fresh_names)
     for family_id in TOOL_FAMILIES:
         ctx = SimpleNamespace(state={})
-        assert load_tools([family_id], tool_context=ctx)["loaded"] == [family_id]
+        result = load_tools([family_id], tool_context=ctx)
+        if family_id == "identity":
+            assert "read_identity_verification" not in roster_names
+            assert result["unavailable_here"] == ["identity"]
+            assert not result["tools"] and not result["loaded"]
+            continue
+        assert result["loaded"] == [family_id]
         req = _build_req("adjust verbosity posture")
         scope_tools_on_use_before_model(ctx, req)
         present = {d.name for d in req.config.tools[0].function_declarations}

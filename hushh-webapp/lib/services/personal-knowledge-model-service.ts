@@ -31,6 +31,7 @@ import { Capacitor } from "@capacitor/core";
 import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { HushhPersonalKnowledgeModel } from "@/lib/capacitor";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { currentConsentInvalidationEpoch } from "@/lib/cache/consent-read-after-write";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { logRequestAudit } from "@/lib/cache/request-audit-log";
@@ -2513,17 +2514,15 @@ export class PersonalKnowledgeModelService {
    */
   private static availableScopesInflight = new Map<string, Promise<ScopeDiscovery>>();
 
-  private static availableScopesCacheKey(userId: string): string {
-    return `pkm_domain_resource_${userId}_available_scopes`;
-  }
-
   static peekAvailableScopes(userId: string): ScopeDiscovery | null {
     if (!userId) return null;
     const snap = CacheService.getInstance().peek<{
       vaultEpoch: number;
+      consentEpoch: number;
       discovery: ScopeDiscovery;
-    }>(this.availableScopesCacheKey(userId));
-    if (!snap || !isVaultSessionEpochCurrent(snap.data.vaultEpoch)) {
+    }>(CacheSyncService.availableScopesCacheKey(userId));
+    if (!snap?.isFresh || !isVaultSessionEpochCurrent(snap.data.vaultEpoch) ||
+        snap.data.consentEpoch !== currentConsentInvalidationEpoch(userId)) {
       return null;
     }
     return snap.data.discovery;
@@ -2535,18 +2534,23 @@ export class PersonalKnowledgeModelService {
     options?: { force?: boolean },
   ): Promise<ScopeDiscovery> {
     const vaultEpoch = snapshotVaultSessionEpoch();
-    const cache = CacheService.getInstance();
-    const cacheKey = this.availableScopesCacheKey(userId);
-    if (!options?.force) {
-      const cached = cache.peek<{ vaultEpoch: number; discovery: ScopeDiscovery }>(cacheKey);
-      if (cached?.isFresh && cached.data.vaultEpoch === vaultEpoch) {
-        return cached.data.discovery;
+    const consentEpoch = currentConsentInvalidationEpoch(userId);
+    const assertCurrent = () => {
+      if (!isVaultSessionEpochCurrent(vaultEpoch) ||
+          currentConsentInvalidationEpoch(userId) !== consentEpoch) {
+        throw new DOMException("Scope discovery changed.", "AbortError");
       }
-    }
-    const inflightKey = `${userId}:${vaultEpoch}`;
+    };
+    const inflightKey = `${userId}:${vaultEpoch}:${consentEpoch}`;
     if (!options?.force) {
+      const cached = this.peekAvailableScopes(userId);
+      if (cached) return cached;
       const existing = this.availableScopesInflight.get(inflightKey);
-      if (existing) return existing;
+      if (existing) {
+        const result = await existing;
+        assertCurrent();
+        return result;
+      }
     }
     const job = (async (): Promise<ScopeDiscovery> => {
       let discovery: ScopeDiscovery;
@@ -2615,9 +2619,12 @@ export class PersonalKnowledgeModelService {
           scopeEntries: Array.isArray(data.scope_entries) ? data.scope_entries : undefined,
         };
       }
-      if (isVaultSessionEpochCurrent(vaultEpoch)) {
-        cache.set(cacheKey, { vaultEpoch, discovery }, CACHE_TTL.MEDIUM);
-      }
+      assertCurrent();
+      CacheService.getInstance().set(
+        CacheSyncService.availableScopesCacheKey(userId),
+        { vaultEpoch, consentEpoch, discovery },
+        CACHE_TTL.MEDIUM,
+      );
       return discovery;
     })().finally(() => {
       if (this.availableScopesInflight.get(inflightKey) === job) {
@@ -2625,7 +2632,9 @@ export class PersonalKnowledgeModelService {
       }
     });
     this.availableScopesInflight.set(inflightKey, job);
-    return job;
+    const result = await job;
+    assertCurrent();
+    return result;
   }
 
   /**
@@ -2949,11 +2958,16 @@ export class PersonalKnowledgeModelService {
       payload.manifest && typeof payload.manifest === "object"
         ? (payload.manifest as DomainManifest)
         : null;
-    if (params.mayPublish?.() !== false) {
-      const cache = CacheService.getInstance();
-      cache.set(CACHE_KEYS.DOMAIN_MANIFEST(params.userId, params.domain), manifest, CACHE_TTL.MEDIUM);
-      cache.invalidate(CACHE_KEYS.PKM_METADATA(params.userId));
-      CacheSyncService.onConsentMutated(params.userId);
+    if (params.mayPublish?.() === false) {
+      // The server committed, but the initiating view no longer owns this session.
+      CacheSyncService.invalidateScopeDiscovery(params.userId);
+    } else {
+      CacheSyncService.onConsentMutated(params.userId, () => {
+        if (params.mayPublish?.() === false) return;
+        const cache = CacheService.getInstance();
+        cache.set(CACHE_KEYS.DOMAIN_MANIFEST(params.userId, params.domain), manifest, CACHE_TTL.MEDIUM);
+        cache.invalidate(CACHE_KEYS.PKM_METADATA(params.userId));
+      });
     }
     return {
       success: payload.success === true,

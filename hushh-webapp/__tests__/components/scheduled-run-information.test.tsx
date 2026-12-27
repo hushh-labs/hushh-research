@@ -31,8 +31,13 @@ it("sends the owner from a goal to the schedule that needs their approval", () =
   expect(screen.getByRole("status")).toHaveTextContent("Needs your approval again");
   // A one-time run whose time has passed starts soon after the tap, so say so first.
   expect(screen.getByText(/It runs about a minute after you approve/)).toBeVisible();
+  // An older agent does not name the model, so nothing is claimed about it.
+  expect(screen.queryByText(/Runs with/)).not.toBeInTheDocument();
+  rerender(<GoalScheduledRuns client={client} tasks={[{ ...task, approval_model: "Gemini Helium" }]} />);
+  expect(screen.getByText("Runs with Gemini Helium")).toBeVisible();
   expect(screen.getByRole("link", { name: "Review in Tasks" }))
     .toHaveAttribute("href", `/one/tasks?scheduled=${id}`);
-  rerender(<GoalScheduledRuns client={client} tasks={[{ ...task, approval_needed: undefined }]} />);
+  rerender(<GoalScheduledRuns client={client} tasks={[{ ...task, approval_needed: undefined, approval_model: "Gemini Helium" }]} />);
+  expect(screen.queryByText(/Runs with/)).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Review in Tasks" })).not.toBeInTheDocument();
 });

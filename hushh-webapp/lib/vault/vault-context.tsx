@@ -34,6 +34,7 @@ import React, {
   useState,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   ReactNode,
@@ -198,6 +199,17 @@ export function VaultProvider({ children }: VaultProviderProps) {
   );
   const [vaultUserId, setVaultUserId] = useState<string | null>(null);
   const currentUserId = applicationOwnerId;
+  // A queued handoff may exist before unlock. Clear it on owner departure
+  // even when there are no vault credentials for auto-lock.
+  const conversationOwnerRef = useRef(currentUserId);
+  useLayoutEffect(() => {
+    const previousOwner = conversationOwnerRef.current;
+    conversationOwnerRef.current = currentUserId;
+    if (previousOwner && previousOwner !== currentUserId) {
+      useOneConversationSession.getState().clearPrivatePayloads();
+    }
+  }, [currentUserId]);
+
   const vaultIdentityMatches = Boolean(
     currentUserId && vaultUserId === currentUserId,
   );
@@ -274,9 +286,9 @@ export function VaultProvider({ children }: VaultProviderProps) {
     lockKeptEmailDrafts();
     const lockedOwnerToken = storedVaultOwnerTokenRef.current;
     sessionEpochRef.current += 1;
+    // Retire private chat state before epoch subscribers observe the lock.
+    useOneConversationSession.getState().clearPrivatePayloads();
     advanceVaultSessionEpoch();
-    // Erase the unsent private draft even when the Chat route is unmounted.
-    useOneConversationSession.getState().clearComposerDraft();
     renewalRef.current = null;
     storedVaultKeyRef.current = null;
     storedVaultOwnerTokenRef.current = null;
