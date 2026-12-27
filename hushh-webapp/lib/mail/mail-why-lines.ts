@@ -50,7 +50,7 @@ export function whyLines(
   // The row is already called "Due", so "Due 15 December" keeps only its date.
   const due = item.due ? `${item.due.label.replace(/^Due /, "")}.` : "The email states no date.";
   return [
-    { label: "Owed", text: item.title.replace(/[.!?]+$/, "") },
+    { label: "What to do", text: item.title.replace(/[.!?]+$/, "") },
     { label: "Due", text: days === null ? due : `${due} ${relativeDay(days)}` },
   ];
 }

@@ -131,7 +131,7 @@ export function MailWhySheet({
       }}
       eyebrow={target ? eyebrow : undefined}
       headerTextOverflow="wrap"
-      title={target ? (viewing && thread ? "Conversation" : viewing && message?.subject ? message.subject : target.title) : "Why this?"}
+      title={target ? (viewing && thread ? "Conversation" : viewing && message?.subject ? message.subject : target.title) : "Why am I seeing this?"}
       surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       mobilePresentation="sheet"
       desktopMaxWidthClassName="sm:!max-w-[560px]"
