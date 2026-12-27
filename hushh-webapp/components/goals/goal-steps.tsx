@@ -127,7 +127,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                           data-one-type-role="label"
                           className={cn(
                             "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-one-label font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
-                            done ? "text-muted-foreground line-through" : "text-foreground",
+                            done ? "text-[color:var(--app-secondary-label)] line-through" : "text-foreground",
                           )}
                           disabled={saving || goal.status !== "active"}
                           aria-label={`Rename ${task.title}`}
