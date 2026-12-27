@@ -5,8 +5,8 @@ import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration, subscrib
 import { chosenFiles, replyReviewHash } from "./mail-attachments";
 import type { FollowupMailbox, MailAttachment, MailFollowup } from "./mail-followup-model";
 import { sendFailure } from "./mail-followup-send-error";
-import { findSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "./mail-saved-drafts";
-import { recallAttempt } from "./mail-send-attempts";
+import { readOnlyReason, readSavedDraft, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "./mail-saved-drafts";
+import { recallAttempt, SENDING, WAITING } from "./mail-send-attempts";
 import { sendReviewedMail } from "./mail-send-now";
 
 type Draft = NonNullable<MailFollowup["draft"]>;
@@ -45,21 +45,19 @@ export type HeldSend = {
  * A send whose outcome is not settled, by the words that were reviewed: writing the same reply again must
  * find that email and never make a second one. It holds the draft's sealed names, never mail text.
  */
-const SENDING = "mail_held_send:";
-type Names = { draft: string; source: string };
 const sending = {
-  note(reviewed: string, names: Names) {
+  note(reviewed: string, names: DraftNames) {
     try { sessionStorage.setItem(SENDING + reviewed, JSON.stringify(names)); } catch { /* Then only this window knows. */ }
   },
-  find(reviewed: string): Names | null {
-    try { return JSON.parse(sessionStorage.getItem(SENDING + reviewed) ?? "null") as Names | null; } catch { return null; }
+  find(reviewed: string): DraftNames | null {
+    try { return JSON.parse(sessionStorage.getItem(SENDING + reviewed) ?? "null") as DraftNames | null; } catch { return null; }
   },
   forget(reviewed: string) {
     try { sessionStorage.removeItem(SENDING + reviewed); } catch { /* Nothing to clear. */ }
   },
 };
 /** The email as its Gmail draft: that draft keeps the conversation, so everyone it goes to is named in it. */
-const asDraft = ({ handOver: _handOver, replyAll: _replyAll, ...words }: Draft, names: Names, attachments: Draft["attachments"]): Draft =>
+const asDraft = ({ handOver: _handOver, replyAll: _replyAll, ...words }: Draft, names: DraftNames, attachments: Draft["attachments"]): Draft =>
   ({ ...words, ...(attachments?.length ? { attachments } : {}), delegate: true, saved: { draft: names.draft, source: names.source, tried: [] } });
 const unsettled = async (owner: string, box: FollowupMailbox, draft: Draft) => {
   const source = draft.saved?.source ?? "";
@@ -67,18 +65,22 @@ const unsettled = async (owner: string, box: FollowupMailbox, draft: Draft) => {
 };
 
 /**
- * Saves the reviewed email as a Gmail draft and finds that draft. A failure sends nothing. When the
- * draft was made but not found, `SaveUnconfirmed` carries what finds it again, so a retry makes no second.
+ * Saves the reviewed email as a Gmail draft and reads that same draft back. A failure sends nothing. When the
+ * draft was made but not read, `SaveUnconfirmed` carries what names it, so a retry makes no second.
  * An email that may already be out is not saved again: sending it settles that first.
+ * Null when the draft was saved by an older agent, which does not say which one it is. It then stays in Drafts.
  */
 export async function keepForSending(
-  { owner, box, draft, saved, answering, tried, allowed }: {
-    owner: string; box: FollowupMailbox; draft: Draft; saved: SavedDraft | null; answering?: string; tried: readonly string[]; allowed: () => boolean;
+  { owner, box, draft, saved, made, answering, tried, allowed }: {
+    owner: string; box: FollowupMailbox; draft: Draft; saved: SavedDraft | null;
+    /** The draft an earlier try of this window made, when it could not be read. */
+    made?: DraftNames | null;
+    answering?: string; tried: readonly string[]; allowed: () => boolean;
   },
   signal: AbortSignal,
-): Promise<Pick<HeldSend, "draft" | "kept" | "reviewed">> {
+): Promise<Pick<HeldSend, "draft" | "kept" | "reviewed"> | null> {
   const reviewed = await replyReviewHash(owner, box, answering ?? "new", draft);
-  const names = saved ?? sending.find(reviewed);
+  const names = saved ?? made ?? sending.find(reviewed);
   if (names) {
     const again = asDraft(draft, names, draft.attachments);
     if (await unsettled(owner, box, again)) return {
@@ -90,13 +92,14 @@ export async function keepForSending(
     };
     sending.forget(reviewed);
   }
-  const content = await saveMailDraft(box, { owner, draft, saved, answering: saved ? undefined : answering, tried, allowed }, signal);
-  const kept = await findSavedDraft(box, draft, { answering, saved }, signal).catch(() => null);
-  if (!kept) throw new SaveUnconfirmed(content, NOT_FOUND);
+  const { content, names: named } = await saveMailDraft(box, { owner, draft, saved: saved ?? made, answering, tried, allowed }, signal);
+  if (!named) return null;
+  const kept = await readSavedDraft(box, draft, named, answering, signal).catch(() => null);
+  if (!kept) throw new SaveUnconfirmed(content, NOT_FOUND, named);
   if (kept.read_only) throw new Error(`${readOnlyReason(kept)} Nothing was sent.`);
   // The draft's own copies of the files go out. What the owner chose stays at hand, in case the agent restarts.
   const before = draft.attachments ?? [];
-  if (kept.attachments.some((file, index) => file.sha256 !== before[index]?.sha256)) throw new SaveUnconfirmed(content, NOT_FOUND);
+  if (kept.attachments.some((file, index) => file.sha256 !== before[index]?.sha256)) throw new SaveUnconfirmed(content, NOT_FOUND, named);
   kept.attachments.forEach((file, index) => {
     const original = chosenFiles.find(before[index]!.id);
     if (original) chosenFiles.keep(file.id, original);
@@ -108,7 +111,6 @@ export async function keepForSending(
  * That an email waits, for when the app is closed first: only this browser sends it, so it then stays in
  * Drafts and the owner is told so. It holds whose it is and until when, and nothing about the email.
  */
-const WAITING = "mail_waiting_send:";
 const waits = {
   note(id: string, owner: string, due: number) {
     try { localStorage.setItem(WAITING + id, JSON.stringify({ owner, due })); } catch { /* Then a closed app cannot say it. */ }
@@ -133,15 +135,17 @@ const waits = {
     return { lost, again };
   },
 };
+/** Says that an email stays in Gmail Drafts, until the owner has read it. */
+export const stayedInDrafts = (message: string, id: string) => afterUndo(() => toast.noticeText(message, {
+  id, duration: Infinity,
+  action: { token: "open-conversation", label: "Open Drafts", onClick: () => requestInternalAppNavigation({ href: buildGmailWorkspaceRoute("drafts"), source: "tap" }) },
+}, "error"));
 /** Says once which emails were still waiting when the app was closed. Returns what stops looking. */
 export function tellUnsent(owner: string): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const look = () => {
     const { lost, again } = waits.left(owner);
-    if (lost) toast.noticeText(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, {
-      id: "mail-unsent", duration: Infinity,
-      action: { token: "open-conversation", label: "Open Drafts", onClick: () => requestInternalAppNavigation({ href: buildGmailWorkspaceRoute("drafts"), source: "tap" }) },
-    }, "error");
+    if (lost) stayedInDrafts(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent");
     if (again !== null) timer = setTimeout(look, again + 1000);
   };
   look();
@@ -149,6 +153,31 @@ export function tellUnsent(owner: string): () => void {
 }
 
 const held = new Map<string, HeldSend>();
+/** The emails that can still be taken back, first one first. */
+const waiting = new Map<string, { due: number; takeBack: () => void }>();
+const NOTICE = "mail-send-waiting";
+let showing: ReturnType<typeof setInterval> | undefined;
+let unsaid: (() => void)[] = [];
+/** Another notice that stays would cover the Undo of an email that still waits, so it is said after that. */
+const afterUndo = (say: () => void) => { if (waiting.size) unsaid.push(say); else say(); };
+/** One notice for every email that waits: only one is seen at a time, and none may go out with its Undo covered. */
+function showWaiting() {
+  clearInterval(showing);
+  const rows = [...waiting.values()];
+  if (!rows.length) {
+    toast.dismiss(NOTICE);
+    for (const say of unsaid.splice(0)) say();
+    return;
+  }
+  const seconds = Math.max(1, Math.round((rows[0]!.due - Date.now()) / 1000));
+  toast.noticeText(rows.length === 1 ? `Sending in ${seconds} seconds. Keep the app open.` : `Sending ${rows.length} emails. Keep the app open.`, {
+    id: NOTICE, duration: Infinity, dismissible: false, closeButton: false,
+    // The one Undo the native notice knows. It only names the kind of button. The email sent last opens first.
+    action: { token: "undo-feed-removal", label: rows.length === 1 ? "Undo" : "Undo all", onClick: () => { for (const row of [...rows].reverse()) row.takeBack(); } },
+  });
+  // Any other notice takes this one away. Undo comes back when that one ends.
+  showing = setInterval(() => { if (!toast.getToasts().length) showWaiting(); }, 1000);
+}
 let count = 0;
 let stillWaiting = 0;
 /** The browser asks before it closes a page with an email that still waits. */
@@ -170,28 +199,25 @@ export function holdSend(email: HeldSend): void {
   waits.note(mark, email.owner, due);
   stillWaiting += 1;
   window.addEventListener("beforeunload", leaving);
-  let waiting = true;
   const left = () => {
     stillWaiting -= 1;
     if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
   };
   /** Ends the wait. Only the first caller gets true, so an email is either sent or taken back. */
   const end = () => {
-    if (!waiting) return false;
-    waiting = false;
+    if (!waiting.delete(id)) return false;
     clearTimeout(timer);
-    clearInterval(showing);
     unwatch();
     waits.forget(mark);
-    toast.dismiss(id);
+    showWaiting();
     return true;
   };
-  const notSent = (now: HeldSend, message: string) => {
+  const notSent = (now: HeldSend, message: string) => afterUndo(() => {
     toast.noticeText(message, {
       id: `${id}-not-sent`, duration: Infinity,
       action: { token: "open-conversation", label: "Open", onClick: () => reopen({ ...now, error: message }, allowed) },
     }, "error");
-  };
+  });
   const unwatch = subscribeVaultSessionEpoch(() => {
     if (allowed() || !end()) return;
     left();
@@ -219,16 +245,8 @@ export function holdSend(email: HeldSend): void {
       email.onDrafts?.();
     }
   }, HOLD_MS);
-  const show = () => {
-    toast.noticeText(`Sending in ${Math.max(1, Math.round((due - Date.now()) / 1000))} seconds. Keep the app open.`, {
-      id, duration: Infinity, dismissible: false, closeButton: false,
-      // The one Undo the native notice knows. It only names the kind of button.
-      action: { token: "undo-feed-removal", label: "Undo", onClick: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } },
-    });
-  };
-  show();
-  // The iPhone shows one notice at a time, so a later one takes this one away. Undo comes back when that one ends.
-  const showing = setInterval(() => { if (!toast.getToasts().length) show(); }, 1000);
+  waiting.set(id, { due, takeBack: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } });
+  showWaiting();
 }
 
 /** Emails to open again, first one first, and the mail windows on screen that can show one. */

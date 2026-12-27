@@ -47,8 +47,8 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "key"
 const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }));
 vi.mock("@/lib/mail/mail-saved-drafts", async (original) => ({
   ...await original<object>(),
-  saveMailDraft: async () => "c".repeat(64),
-  findSavedDraft: async (_box: unknown, draft: { to: string; subject: string; body: string }) => ({ draft: sid("draft"), source: sid("saved"), to: draft.to, cc: "", bcc: "",
+  saveMailDraft: async () => ({ content: "c".repeat(64), names: { draft: sid("draft"), source: sid("saved") } }),
+  readSavedDraft: async (_box: unknown, draft: { to: string; subject: string; body: string }) => ({ draft: sid("draft"), source: sid("saved"), to: draft.to, cc: "", bcc: "",
     subject: draft.subject, body: draft.body, attachments: [], formatted: false, read_only: null, reply: true, answers: null }),
 }));
 vi.mock("@/lib/capacitor/native-feedback", async (original) => ({ ...await original<object>(), nativeFeedbackToast: said }));
