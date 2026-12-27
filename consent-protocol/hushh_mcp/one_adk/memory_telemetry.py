@@ -336,12 +336,17 @@ def _grounding_outcome(operation: Grounding, result: object) -> tuple[str, str]:
         payload = result.get("result")
         if not isinstance(payload, dict):
             return source, "unknown"
-        keys = {
-            ("drive", "search_files"): ("files",),
-            ("drive", "list_recent_files"): ("files",),
-            ("gmail", "search_threads"): ("threads",),
-            ("calendar", "list_events"): ("events", "items"),
-        }.get((source, result.get("operation")))
+        workspace_op = result.get("operation")
+        keys = (
+            {
+                ("drive", "search_files"): ("files",),
+                ("drive", "list_recent_files"): ("files",),
+                ("gmail", "search_threads"): ("threads",),
+                ("calendar", "list_events"): ("events", "items"),
+            }.get((source, workspace_op))
+            if type(workspace_op) is str
+            else None
+        )
         if not keys:
             return source, "ok"
         for key in keys:
