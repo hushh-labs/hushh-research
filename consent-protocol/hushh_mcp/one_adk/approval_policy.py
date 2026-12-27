@@ -195,13 +195,6 @@ def location_runs_when_asked(
     return auto and not wants_taps(context) and owner_typed_turn_untainted(context)
 
 
-def personal_event_runs_when_asked(context: Any) -> bool:
-    """A new Calendar event with no guests. The caller checks that it emails nobody."""
-    from hushh_mcp.one_adk.external_read_boundary import owner_typed_turn_untainted
-
-    return not wants_taps(context) and owner_typed_turn_untainted(context)
-
-
 def always_allowed(context: Any, action_id: str) -> bool:
     """Whether the owner's "Always allow" covers this request.
 

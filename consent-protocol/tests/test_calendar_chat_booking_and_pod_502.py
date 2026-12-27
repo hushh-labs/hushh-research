@@ -203,7 +203,7 @@ def test_native_chat_rejects_inline_forged_calendar_directives() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. confirm_prepared_calendar_proposal: execute, idempotency, security refusals
+# 2. confirm_prepared_calendar_proposal: owner approval, idempotency, security refusals
 # ---------------------------------------------------------------------------
 
 
@@ -233,30 +233,15 @@ def _make_tool_context(
 
 
 @pytest.mark.asyncio
-async def test_confirm_prepared_calendar_proposal_executes_and_clears_state(
+@pytest.mark.parametrize(
+    "requested_id", ["", "gcal_sealed_proposal_001", "gcal_unrelated_proposal_002"]
+)
+async def test_model_cannot_approve_calendar_proposal(
     monkeypatch: pytest.MonkeyPatch,
+    requested_id: str,
 ) -> None:
     fake_proposals = SimpleNamespace(executed_receipt=AsyncMock(return_value=None))
-    fake_service = SimpleNamespace(
-        proposals=fake_proposals,
-        execute=AsyncMock(
-            return_value={
-                "status": "confirmed",
-                "action": "create",
-                "account_id": "acct-work",
-                "calendar_id": "primary",
-                "event": {
-                    "id": "evt_google_123",
-                    "title": "Design Sync",
-                    "start": "2026-04-23T21:00:00Z",
-                    "end": "2026-04-23T21:30:00Z",
-                    "attendees": ["alex@example.com"],
-                    "conference_url": "https://meet.google.com/abc-defg-hij",
-                    "html_link": "https://calendar.google.com/event?eid=123",
-                },
-            }
-        ),
-    )
+    fake_service = SimpleNamespace(proposals=fake_proposals, execute=AsyncMock())
     monkeypatch.setattr(calendar_tools, "_calendar_service", lambda account_id: fake_service)
     monkeypatch.setattr(
         "hushh_mcp.one_adk.pod_connector_tools.calendar_reads_via_door", lambda: False
@@ -267,22 +252,16 @@ async def test_confirm_prepared_calendar_proposal_executes_and_clears_state(
     )
 
     ctx = _make_tool_context()
-    res = await calendar_tools.confirm_prepared_calendar_proposal(ctx)
-
-    assert res["status"] == "confirmed"
-    assert res["already_confirmed"] is False
-    assert res["proposal_id"] == "gcal_sealed_proposal_001"
-    assert res["action"] == "create"
-    assert res["event"]["title"] == "Design Sync"
-    assert res["event"]["conference_url"] == "https://meet.google.com/abc-defg-hij"
-    assert ctx.state["hussh:pending_calendar_proposal"] is None
-    assert ctx.state[f"{STATE_PENDING_DIRECTIVE}:calendar"] is None
-    fake_service.execute.assert_awaited_once_with(
-        user_id="owner-1",
-        proposal_id="gcal_sealed_proposal_001",
-        account_id="acct-work",
-        client_review_contract=1,
-    )
+    res = await calendar_tools.confirm_prepared_calendar_proposal(ctx, requested_id)
+    if requested_id == "gcal_unrelated_proposal_002":
+        assert res["reason_code"] == "no_pending_proposal"
+        fake_proposals.executed_receipt.assert_not_awaited()
+    else:
+        assert res["status"] == "confirmation_required"
+        assert res["proposal_id"] == "gcal_sealed_proposal_001"
+    assert ctx.state["hussh:pending_calendar_proposal"] is not None
+    assert ctx.state[f"{STATE_PENDING_DIRECTIVE}:calendar"] is not None
+    fake_service.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -296,6 +275,7 @@ async def test_confirm_prepared_calendar_proposal_idempotent_repeat(
                 "account_id": "acct-work",
                 "event": {
                     "id": "evt_google_123",
+                    "conference_url": "https://meet.google.com/guessed",
                     "title": "Design Sync",
                     "start": "2026-04-23T21:00:00Z",
                     "end": "2026-04-23T21:30:00Z",
@@ -319,6 +299,9 @@ async def test_confirm_prepared_calendar_proposal_idempotent_repeat(
     assert res["status"] == "confirmed"
     assert res["already_confirmed"] is True
     assert res["event"]["id"] == "evt_google_123"
+    assert "conference_url" not in res["event"]
+    assert ctx.state["hussh:pending_calendar_proposal"] is None
+    assert ctx.state[f"{STATE_PENDING_DIRECTIVE}:calendar"] is None
     fake_service.execute.assert_not_awaited()
 
 

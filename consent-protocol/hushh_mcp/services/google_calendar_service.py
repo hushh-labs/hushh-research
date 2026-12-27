@@ -146,7 +146,7 @@ def _meeting_link(value: object) -> tuple[str, str] | None:
     return None
 
 
-def _event_meeting(event: dict[str, Any]) -> tuple[str, str] | None:
+def _event_meeting(event: dict[str, Any], *, provider_only: bool = False) -> tuple[str, str] | None:
     conference = _mapping(event.get("conferenceData"))
     entries = conference.get("entryPoints")
     candidates = (
@@ -159,6 +159,12 @@ def _event_meeting(event: dict[str, Any]) -> tuple[str, str] | None:
         else []
     )
     candidates.append(event.get("hangoutLink"))
+    # Free text helps find older meeting invites, but cannot prove a booking created a link.
+    if provider_only:
+        status = _mapping(_mapping(conference.get("createRequest")).get("status"))
+        if status.get("statusCode") not in (None, "success"):
+            return None
+        return next((link for value in candidates if (link := _meeting_link(value))), None)
     for field in ("description", "location"):
         text = event.get(field)
         if not isinstance(text, str):
@@ -737,9 +743,9 @@ class GoogleCalendarService:
         return query_match.group(1) if query_match else None
 
     @staticmethod
-    def _event_summary(event: dict[str, Any]) -> dict[str, Any]:
+    def _event_summary(event: dict[str, Any], *, provider_only: bool = False) -> dict[str, Any]:
         conference_data = _mapping(event.get("conferenceData"))
-        meeting = _event_meeting(event)
+        meeting = _event_meeting(event, provider_only=provider_only)
         conference_request = _mapping(conference_data.get("createRequest"))
         conference_status = _mapping(conference_request.get("status"))
         organizer = _mapping(event.get("organizer"))
@@ -2537,7 +2543,7 @@ class GoogleCalendarService:
                 "action": action,
                 "account_id": plan["account_id"],
                 "calendar_id": plan["calendar_id"],
-                "event": self._event_summary(response) if response.get("id") else response,
+                "event": self._event_summary(response, provider_only=True),
                 **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
             }
             finish_chat = getattr(self.proposals, "finish_confirmed_chat_booking", None)

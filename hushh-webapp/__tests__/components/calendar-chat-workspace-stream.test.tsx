@@ -1284,8 +1284,11 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     return { stream, execute, send };
   }
 
-  it("adds an event with no guests by itself, once", async () => {
+  it("requires explicit approval even for an old auto-execute event with no guests", async () => {
     const { execute } = await open(event({ autoExecute: true }));
+    const approve = await screen.findByRole("button", { name: "Add to Calendar" });
+    expect(execute).not.toHaveBeenCalled();
+    fireEvent.click(approve);
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
   });

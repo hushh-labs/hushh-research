@@ -83,11 +83,11 @@ describe("typed yes policy", () => {
     expect(calendarProposalNeedsTap({ type: "calendar.connect" })).toBe(true);
   });
 
-  it("creates an event by itself only when nobody else is told or affected", () => {
+  it("requires owner approval even for legacy personal events and reminders", () => {
     const event = { type: "calendar.execute_proposal", action: "create", autoExecute: true, sendUpdates: false, attendees: [], conflicts: [] };
-    expect(calendarRunsWhenAsked(event, "owner")).toBe(true);
+    expect(calendarRunsWhenAsked(event, "owner")).toBe(false);
     for (const change of [
-      { autoExecute: undefined }, { action: "cancel" }, { sendUpdates: true }, { sendUpdates: undefined },
+      { reminderMinutes: [10] }, { autoExecute: undefined }, { action: "cancel" }, { sendUpdates: true }, { sendUpdates: undefined },
       { attendees: ["a@example.com"] }, { gmailReply: { to: ["a@example.com"] } }, { conflicts: [{}] },
     ]) expect(calendarRunsWhenAsked({ ...event, ...change }, "owner"), JSON.stringify(change)).toBe(false);
     expect(calendarRunsWhenAsked(event, null)).toBe(false);

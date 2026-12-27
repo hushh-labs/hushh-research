@@ -53,16 +53,9 @@ export function calendarProposalNeedsTap(payload: Record<string, unknown>): bool
     payload.sendUpdates === true;
 }
 
-/**
- * A new event with no guests, which the server cleared as the owner's own request. Everything
- * that would tell or affect someone else is checked again here.
- */
-export function calendarRunsWhenAsked(payload: Record<string, unknown>, ownerId: string | null | undefined): boolean {
-  return payload.autoExecute === true && payload.action === "create" && !calendarProposalNeedsTap(payload) &&
-    payload.sendUpdates === false &&
-    (payload.attendees === undefined || (Array.isArray(payload.attendees) && !payload.attendees.length)) &&
-    !(Array.isArray(payload.conflicts) && payload.conflicts.length) &&
-    Boolean(ownerId) && !readVoicePreferences(ownerId).requireTapConfirmation;
+/** Even cached personal Calendar cards with an old autoExecute flag need owner approval. */
+export function calendarRunsWhenAsked(_payload: Record<string, unknown>, _ownerId: string | null | undefined): boolean {
+  return false;
 }
 
 /** How long a card can be approved in words after it appeared, when it names no time itself. */

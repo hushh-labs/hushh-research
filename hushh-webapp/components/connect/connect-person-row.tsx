@@ -152,11 +152,15 @@ export function ConnectDirectoryPersonRow({
   supplement,
   ...props
 }: Omit<ComponentProps<typeof ConnectPersonRow>, "title" | "description"> & {
-  person: ConnectPersonIdentity & Partial<Pick<DirectoryPerson, "relationship" | "isRia">>;
+  person: ConnectPersonIdentity & Partial<Pick<DirectoryPerson, "relationship" | "isRia" | "profileHint">>;
 }) {
+  const status = person.relationship === "pending_outgoing" ? "Request sent"
+    : person.relationship === "pending_incoming" ? "Wants to connect" : undefined;
+  const hint = person.profileHint;
   return (
     <ConnectPersonRow
       {...props}
+      openLabel={hint ? `${props.openLabel ?? connectPersonName(person)}, ${hint}` : props.openLabel}
       leading={person.isRia === true ? (
         <span className="relative inline-flex shrink-0">
           {leading}
@@ -173,9 +177,7 @@ export function ConnectDirectoryPersonRow({
         </span>
       ) : leading}
       title={connectPersonName(person)}
-      description={person.relationship === "pending_outgoing"
-        ? "Request sent"
-        : person.relationship === "pending_incoming" ? "Wants to connect" : undefined}
+      description={[status, hint].filter(Boolean).join(" · ")}
       supplement={supplement}
     />
   );
