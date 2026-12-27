@@ -66,6 +66,7 @@ const close = () => fireEvent.click(button("Close detail panel"));
 /** The 30 seconds before an email goes out are over at once, unless a test is about them. */
 const hold: { waits: boolean; over?: () => void } = { waits: false };
 const realTimeout = globalThis.setTimeout;
+const realNow = Date.now;
 type MailDraft = Parameters<MailReplyCard["keep"]>[0];
 const notice = (says: string | RegExp) => waitFor(() => {
   const found = toast.noticeText.mock.calls.findLast(([text]) => (typeof says === "string" ? text === says : says.test(text)));
@@ -549,7 +550,67 @@ describe("what is asked before an email goes out", () => {
 
   it("asks when the message mentions a file and there is none", () => {
     written("Please see attached.");
-    expect(screen.getByRole("alert")).toHaveTextContent("Your message mentions an attachment, but no file is attached. Send it anyway?");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your message mentions an attachment, but no file is attached.");
+    expect(screen.queryByRole("button", { name: "Confirm and send" })).toBeNull();
+    expect(button("Attach file")).toBeEnabled();
+    expect(button("Send without file")).toBeEnabled();
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+  });
+
+  it("sends without the file, or goes back to Send once there is one", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    written("Please see attached.");
+    fireEvent.click(button("Send without file"));
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+    clock.mockReturnValue(1_002_000);
+    const open = vi.spyOn(screen.getByTestId("attach-input"), "click");
+    fireEvent.click(button("Attach file"));
+    expect(open).toHaveBeenCalledTimes(1);
+    mail.attach.mockResolvedValue({ id: "a1", name: "plan.pdf", mime: "application/pdf", size: 3, sha256: "f".repeat(64) });
+    fireEvent.change(screen.getByTestId("attach-input"), { target: { files: [new File(["abc"], "plan.pdf", { type: "application/pdf" })] } });
+    await ready();
+    expect(screen.queryByRole("button", { name: "Send without file" })).toBeNull();
+    clock.mockRestore();
+  });
+
+  it("asks the same for Send later, and keeps the time until a file is really added", async () => {
+    pod.later = true;
+    mail.scheduleReply.mockResolvedValue({});
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "Please see attached.");
+    await sendLater();
+    const clock = vi.spyOn(Date, "now");
+    fireEvent.click(button("Schedule send"));
+    clock.mockReturnValue(realNow() + 2_000);
+    fireEvent.click(button("Attach file"));
+    expect(field("Send at").value).not.toBe("");
+    mail.attach.mockResolvedValue({ id: "a1", name: "plan.pdf", mime: "application/pdf", size: 3, sha256: "f".repeat(64) });
+    fireEvent.change(screen.getByTestId("attach-input"), { target: { files: [new File(["abc"], "plan.pdf", { type: "application/pdf" })] } });
+    await ready();
+    expect(screen.queryByLabelText("Send at")).toBeNull();
+    expect(screen.getByText(/^Not scheduled any more/)).toBeVisible();
+    fireEvent.click(button("Remove plan.pdf"));
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    clock.mockReturnValue(realNow() + 4_000);
+    fireEvent.click(button("Send without file"));
+    clock.mockRestore();
+    await waitFor(() => expect(mail.scheduleReply).toHaveBeenCalledTimes(1));
+    expect(mail.sendReply).not.toHaveBeenCalled();
+  });
+
+  it("asks once when the file is another kind of document than the subject names", async () => {
+    mail.attach.mockResolvedValue({ id: "a1", name: "Jane_Resume.pdf", mime: "application/pdf", size: 3, sha256: "f".repeat(64) });
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Invoice for December");
+    type("Message", "Here it is.");
+    fireEvent.change(screen.getByTestId("attach-input"), { target: { files: [new File(["abc"], "Jane_Resume.pdf", { type: "application/pdf" })] } });
+    await screen.findByTestId("attachment-row");
+    fireEvent.click(button("Confirm and send"));
+    expect(screen.getByRole("alert")).toHaveTextContent("The subject is about an invoice, but the file looks like a resume. Send it anyway?");
     expect(drafts.saveMailDraft).not.toHaveBeenCalled();
   });
 

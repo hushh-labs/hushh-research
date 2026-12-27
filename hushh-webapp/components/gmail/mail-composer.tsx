@@ -204,6 +204,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [keepOpen, setKeepOpen] = useState(false);
   const [busy, setBusy] = useState<Doing | null>(null);
   const [asked, setAsked] = useState("");
+  /** The owner chose a file over the time to send at. The time stands until a file is really added. */
+  const [fileOverTime, setFileOverTime] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const [error, setError] = useState(held?.error ?? "");
   // The hint about it goes once the address is finished or cleared, not only at the next try to send.
@@ -225,6 +227,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const wishField = useRef<HTMLTextAreaElement>(null);
   const atField = useRef<HTMLInputElement>(null);
   const laterButton = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
   const askedAt = useRef(0);
   const work = useRef<AbortController | null>(null);
@@ -450,6 +453,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       !inThread && !draft.subject ? "There is no subject." : "",
       greetingDoubt(draft),
       attachmentDoubt(draft),
+      documentDoubt(draft),
       plainer && (!warned || asked.includes(PLAINER)) ? PLAINER : "",
     ].filter(Boolean).join(" ");
     if (doubt && asked !== doubt) {
@@ -460,6 +464,16 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     }
     if (doubt && Date.now() - askedAt.current < SAME_PRESS_MS) return;
     void deliver();
+  }
+  function attachInstead() {
+    if (Date.now() - askedAt.current < SAME_PRESS_MS) return;
+    if (sendAt) setFileOverTime(true);
+    picker.current?.click();
+  }
+  function addFile(file: MailAttachment) {
+    setExtra((now) => ({ ...now, attachments: [...(now.attachments ?? []), file] }));
+    setAsked("");
+    if (fileOverTime) setSendAt("");
   }
   const deliver = (over = false) => {
     const source = (own ? undefined : reply?.source) ?? saved?.source ?? "new";
@@ -683,6 +697,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const when = sendAt ? Date.parse(sendAt) : null;
   // A scheduled email carries no files, and a follow-up for someone else is an email of its own: neither can wait.
   const cannotWait = when !== null && (files.length > 0 || Boolean(card && !bound));
+  const noFile = Boolean(asked && attachmentDoubt(draft));
   const past = when !== null && !(when > Date.now());
   const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || cannotWait || past;
   const about = card?.blocked ?? [card?.note, card?.draft && !written ? draftAge(card.draft) : ""].filter(Boolean).join(" ");
@@ -694,7 +709,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   );
   const tools = asking || readOnly ? null : writing ? progress : (
     <>
-      <button type="button" className={styles.tool} disabled={still || Boolean(refused)} onClick={() => (answering ? void write() : setAsking(true))}>
+      <button type="button" className={styles.tool} disabled={still || Boolean(refused)} onClick={() => (answering ? void write() : setAsking("write"))}>
         Write it for me
       </button>
       {ownWords(words.body).trim() ? (
@@ -822,7 +837,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
             </div>
           ) : (
             <>
-              {asked ? <p role="alert" className={styles.note}>{asked} Send it anyway?</p> : null}
+              {asked ? <p role="alert" className={styles.note}>{asked}{noFile ? "" : " Send it anyway?"}</p> : null}
               {about ? <p className={styles.note}>{about}</p> : null}
               {onCard?.canWait && !sendAt ? (
                 <label className={styles.wait}>
@@ -839,7 +854,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 </div>
               ) : null}
               {past ? <p role="status" className={styles.note}>That time has passed. Choose a later time.</p> : null}
-              <div className={styles.actions}>
+              {noFile ? (
+                <div role="group" aria-label="No file is attached" className={styles.actions}>
+                  <button type="button" className={styles.send} disabled={still || attaching} autoFocus onClick={attachInstead}>Attach file</button>
+                  <button type="button" className={styles.link} disabled={blocked} aria-busy={busy === "send"} onClick={send}>Send without file</button>
+                </div>
+              ) : <div className={styles.actions}>
                 <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
                   {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
                 </button>
@@ -854,7 +874,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
-              </div>
+              </div>}
             </>
           )}
         </div>
@@ -914,11 +934,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         <MailDraftAttachments
           attachments={files}
           disabled={still}
-          addDisabled={Boolean(sendAt)}
-          notice={sendAt ? "A scheduled email cannot carry files." : undefined}
+          addDisabled={Boolean(sendAt) && !fileOverTime}
+          notice={sendAt ? "A scheduled email cannot carry files." : fileOverTime && files.length ? "Not scheduled any more: a scheduled email cannot carry files." : undefined}
+          picker={picker}
           upload={MailFollowupsService.attach}
           discard={(ids) => { void MailFollowupsService.discardAttachments(ids); }}
-          onAdd={(file) => setExtra((now) => ({ ...now, attachments: [...(now.attachments ?? []), file] }))}
+          onAdd={addFile}
           onRemove={(gone) => setExtra((now) => ({ ...now, attachments: now.attachments?.filter((file) => file.id !== gone) }))}
           onBusyChange={setAttaching}
           tools={tools}
@@ -955,7 +976,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     <BriefDialog open={open && timing !== null} onOpenChange={(next) => { if (!next) setTiming(null); }} title="Send later"
       description={`Times are in ${zoneName(timing ?? new Date())}.`}
       onCloseAutoFocus={(event) => { event.preventDefault(); (atField.current ?? laterButton.current)?.focus(); }}>
-      {timing ? <WhenChoices options={snoozeOptions(timing)} now={timing} onPick={(when) => { setSendAt(localInput(when)); setError(""); setTiming(null); }} /> : null}
+      {timing ? <WhenChoices options={snoozeOptions(timing)} now={timing} onPick={(when) => { setSendAt(localInput(when)); setFileOverTime(false); setError(""); setTiming(null); }} /> : null}
     </BriefDialog>
     </>
   );
