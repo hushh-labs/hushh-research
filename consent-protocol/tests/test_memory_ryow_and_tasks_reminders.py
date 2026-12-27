@@ -100,6 +100,10 @@ def test_memory_and_tasks_skills_enforce_plain_human_craft_and_reminder_distinct
     assert "Hinglish" in memory
     assert "Noted" in memory
     assert "your notes say" in memory
+    assert "What do you remember about X?" in memory
+    assert "fall back to searching Gmail right after a forget" in memory
+    assert "Who is X?" in memory
+    assert "separate opt-in step" in memory
     assert "create_task" in memory
 
     assert "\u2014" not in prompt_kernel.SINGLE_MEMORY_GROUNDING_RULE

@@ -76,6 +76,7 @@ KERNEL_LINE_AFTER = (
 LOADING_TOOLS = frozenset({"load_tools", "list_skills", "load_skill", "load_skill_resource"})
 CALL_GAP_SECONDS = 1.0
 NO_TOOL = "no_tool"
+SCHEDULE_GUIDE = "references/schedule-review.md"
 RUN_APP_ACTION = "run_app_action"
 CORE = "core"
 
@@ -259,6 +260,7 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
     from google.adk.skills.prompt import format_skills_as_xml
     from google.genai import types
 
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
     from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
     from hushh_mcp.one_adk.tool_scoping import (
         LOAD_TOOLS_TOOL_NAME,
@@ -325,6 +327,10 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
             }
         if call.name == "load_skill":
             return {"error": "Skill not found.", "error_code": "SKILL_NOT_FOUND"}
+        path = str(args.get("file_path") or "")
+        text = skill.resources.get_reference(path.removeprefix("references/")) if skill else None
+        if isinstance(text, str):
+            return {"skill_name": skill.name, "file_path": path, "content": text}
         return {"error": "Resource not found.", "error_code": "RESOURCE_NOT_FOUND"}
 
     def follow(
@@ -340,6 +346,9 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
 
         ``reply_to`` gives a canned result for a tool the case follows past.
         """
+        if SCHEDULE_GUIDE in instruction + tail:
+            # As in typed Chat: loading the schedule tools also returns their guide.
+            state[STATE_EXECUTION_SURFACE] = "typed_chat"
         context = SimpleNamespace(state=state)
         contents = [user_turn(tail, prompt)]
         observation = Observation(label=None, steps=0)

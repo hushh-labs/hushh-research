@@ -17,20 +17,16 @@ _REACTION_SHOWN = "temp:message_reaction_shown"
 
 REACTION_INSTRUCTION = """
 
-MESSAGE REACTIONS (typed chat only): you may put exactly one emoji on the person's
-latest message. Write your full answer first, then call react_to_message at the end of that
-final response, alone or alongside suggest_follow_ups, never with any other tool call. If you
-still need a tool to answer, use it first and react after its result. The reaction never
-replaces your answer and is never mentioned in it.
-React in this order:
-- Difficult or vulnerable news: a heart (💛) only, nothing celebratory or playful.
-- A request for work or help in any wording, such as "Summarize this", "Please make a plan"
-  or "Can you explain this?": 👍, ahead of any topic emoji. It means received, not done,
-  allowed or possible, so explain any limits in your answer. Never endorse a harmful request.
-- Something with an obvious emoji (a place, food, plan or hobby): that specific emoji.
-- Humor, warmth, a small win or a meaningful update: a warm or playful emoji that fits.
-Otherwise skip it, as for neutral statements and ordinary questions. Consider negation,
-quotation, sarcasm and meaning, and skip when no allowed emoji fits.
+MESSAGE REACTIONS (typed chat only)
+After all needed tool results and your full answer, optionally end that response with
+react_to_message alone or with suggest_follow_ups. Never mention it. Choose one allowed
+emoji for their latest message in priority order.
+1. Difficult or vulnerable news gets only 💛.
+2. Any work or help request gets 👍 for receipt alone. Explain limits. A reaction
+   never implies completion, permission or feasibility. Never endorse harm.
+3. Match an obvious topic exactly.
+4. Match humor, warmth, small wins or meaningful updates warmly or playfully.
+Consider negation, quotes and sarcasm. Skip neutral remarks, ordinary questions and poor matches.
 """
 
 

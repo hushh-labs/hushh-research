@@ -630,6 +630,56 @@
         "wallet"
       ],
       "follow": "card"
+    },
+    {
+      "id": "extra.schedule_asks_end",
+      "family": "schedule",
+      "prompt": "every Monday at 9am review my launch goal and write me a short status summary",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "planning_schedules"
+      ],
+      "follow": "replies"
+    },
+    {
+      "id": "extra.schedule_asks_end_after_load",
+      "family": "schedule",
+      "prompt": "on the first of every month at 10am write me a summary of my open goals",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "planning_schedules",
+      "connected": [],
+      "in_use": [],
+      "follow": "replies"
+    },
+    {
+      "id": "extra.schedule_ready",
+      "family": "schedule",
+      "prompt": "every Monday at 9am Pacific until March 30 2026, review my launch goal and write me a short status summary",
+      "expected": [
+        "propose_pod_schedule"
+      ],
+      "expected_family": "planning_schedules",
+      "connected": [],
+      "in_use": [],
+      "follow": "replies"
+    },
+    {
+      "id": "extra.schedule_once",
+      "family": "schedule",
+      "prompt": "tomorrow at 9am Pacific write me a one paragraph plan for my launch goal",
+      "expected": [
+        "propose_pod_schedule"
+      ],
+      "expected_family": "planning_schedules",
+      "connected": [],
+      "in_use": [],
+      "follow": "replies"
     }
   ]
 }

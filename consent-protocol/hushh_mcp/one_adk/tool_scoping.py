@@ -646,18 +646,26 @@ def _blocked_connector_families() -> frozenset[str]:
     return frozenset() if not pod_mode() or owner_cloud_agent() else frozenset({"contacts"})
 
 
-def _planning_guide(state: Any, loaded: list[str]) -> dict[str, str]:
-    """Goal tools arrive with their guide, so planning never starts without its rules."""
-    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_enabled
-    from hushh_mcp.one_adk.skill_toolset import load_goal_planning_playbook
+def _planning_guides(state: Any, loaded: list[str]) -> dict[str, str]:
+    """Attach only the requested planning guides, and only for typed Chat."""
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
     if (
-        "planning_goals" not in loaded
-        or not callable(getattr(state, "get", None))
-        or not goal_conversation_enabled(state.get)
+        not callable(getattr(state, "get", None))
+        or state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
     ):
         return {}
-    return {"planning_guide": load_goal_planning_playbook()}
+    from hushh_mcp.one_adk.skill_toolset import (
+        load_goal_planning_playbook,
+        load_schedule_review_playbook,
+    )
+
+    guides = {}
+    if "planning_goals" in loaded:
+        guides["planning_guide"] = load_goal_planning_playbook()
+    if "planning_schedules" in loaded:
+        guides["schedule_guide"] = load_schedule_review_playbook()
+    return guides
 
 
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
@@ -679,7 +687,7 @@ def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
         "loaded": loaded,
         "unknown": unknown,
         **({"unavailable_here": unavailable} if unavailable else {}),
-        **_planning_guide(state, loaded),
+        **_planning_guides(state, loaded),
         "available": sorted(set(TOOL_FAMILIES) - blocked),
         "tools": tools,
         "note": (
