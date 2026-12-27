@@ -168,3 +168,32 @@ describe("Brief selection rejected before a scan", () => {
     expect(requests()).toEqual([{ ...selected, background: true }]);
   });
 });
+
+it("asks for Today with the owner's time zone", async () => {
+  pod.mockResolvedValueOnce(stream({ ...wire(1), coverage: { ...wire(1).coverage, history_zone: "Asia/Kolkata", history_choices: [1, 3, 7] } }));
+  const brief = await MailFollowupsService.brief(mailbox, signal(), undefined, { days: 1 });
+  expect(brief.coverage).toMatchObject({ windowDays: 1, historyZone: "Asia/Kolkata", historyChoices: [1, 3, 7] });
+  expect(requests()).toEqual([{ ...selected, history_days: 1, history_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }]);
+});
+
+it("ends a check whose connection went silent instead of waiting for ever", async () => {
+  vi.useFakeTimers();
+  try {
+    const found = `event: brief\ndata: ${JSON.stringify(wire(7, false))}\n\n`;
+    let feed!: ReadableStreamDefaultController<Uint8Array>;
+    pod.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start: controller => { feed = controller; } }), { headers: { "content-type": "text/event-stream" } }));
+    const ended = vi.fn();
+    const check = MailFollowupsService.brief(mailbox, signal()).catch(ended);
+    // As long as something arrives it goes on, however long it takes.
+    for (let n = 0; n < 4; n += 1) {
+      feed.enqueue(new TextEncoder().encode(found));
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+    }
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await check;
+    expect(ended).toHaveBeenCalledWith(expect.objectContaining({ reason: "retryable" }));
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -110,7 +110,7 @@ export function mergeBriefs(
   const briefs = lanes.map((lane) => lane.brief);
   const complete = !unavailable && briefs.length > 0 && briefs.every(mailSyncComplete);
   const ranges = new Set(briefs.map(({ coverage }) => coverage.historySince
-    ? "date:" + coverage.historySince : "days:" + coverage.windowDays));
+    ? "date:" + coverage.historySince : "days:" + coverage.windowDays + (coverage.historyZone ?? "")));
   const starts = briefs.flatMap(b => b.coverage.coveredSince ? [b.coverage.coveredSince] : []);
   const backfills = briefs.flatMap(b => b.coverage.extendingSince ? [b.coverage.extendingSince] : []);
   const oldest = briefs.map((brief) => brief.generatedAt).sort()[0] ?? new Date(0).toISOString();
@@ -136,6 +136,9 @@ export function mergeBriefs(
       windowDays: briefs.length ? Math.min(...briefs.map(b => b.coverage.windowDays)) : 0,
       mixedWindows: ranges.size > 1,
       historySince: ranges.size === 1 ? briefs[0]?.coverage.historySince : null,
+      historyZone: ranges.size === 1 ? briefs[0]?.coverage.historyZone : null,
+      // Only what every mailbox shown can keep.
+      historyChoices: briefs[0]?.coverage.historyChoices?.filter(days => briefs.every(b => b.coverage.historyChoices?.includes(days))),
       initialBootstrapCompleted: briefs.every(b => b.coverage.initialBootstrapCompleted !== false),
       coveredSince: !unavailable && starts.length && starts.length === briefs.length ? Math.max(...starts) : null,
       extendingSince: backfills.length ? Math.min(...backfills) : null,

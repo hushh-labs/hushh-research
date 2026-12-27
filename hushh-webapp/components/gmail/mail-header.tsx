@@ -11,9 +11,11 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
@@ -55,6 +57,14 @@ export function MailAddress({ email }: { email: string }) {
   return <span className={styles.address} title={email}><span data-long={at > 8 ? "" : undefined}>{email.slice(0, at)}</span><span>{email.slice(at)}</span></span>;
 }
 
+/** A mailbox in a menu: its name and what is to be said about it, then its address. */
+const MailboxRow = ({ name, email, about }: { name: string; email: string; about: string | null }) => (
+  <span className={styles.mailboxName}>
+    <span className={styles.mailboxLine}><span>{name}</span>{about ? <small>{about}</small> : null}</span>
+    {name === email ? null : <MailAddress email={email} />}
+  </span>
+);
+
 /** The knob of a menu row that is on or off. The row itself is what is pressed and announced. */
 export const MenuSwitch = ({ on, locked }: { on: boolean; locked?: boolean }) => (
   <Switch checked={on} disabled={locked} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
@@ -65,8 +75,10 @@ export const MenuSwitch = ({ on, locked }: { on: boolean; locked?: boolean }) =>
  * Mail follows each switch at once, and the menu stays open for the next one.
  */
 export function useMailboxMenu(unread?: MailboxUnread): {
-  /** Whose mail is on screen. */
+  /** Whose mail is on screen, by name. */
   label: string;
+  /** The same with the addresses. */
+  title: string;
   /** Whether a mailbox is left out. */
   narrowed: boolean;
   /** Whether there is more than one to switch between. */
@@ -75,6 +87,7 @@ export function useMailboxMenu(unread?: MailboxUnread): {
   items: ReactNode;
 } | null {
   const props = useContext(MailboxContext);
+  const { nameOf } = useMailboxNames();
   if (!props?.accounts.length) return null;
   const { busy = false, accounts, shown, unavailable = [], onShow, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
   const usable = accounts.filter((account) => !account.needsReconnect);
@@ -82,8 +95,11 @@ export function useMailboxMenu(unread?: MailboxUnread): {
   const narrowed = usable.some(({ id }) => !shown.includes(id));
   // With nothing readable on, the menu still names the mailbox the owner chose.
   const named = shown.length ? shown : unavailable;
-  const label = accounts.length === 1 ? accounts[0]!.email : !named.length ? "Choose a mailbox" : !narrowed && shown.length > 1 && !unavailable.length ? "All mailboxes"
-    : named.length > 1 ? `${named.length} mailboxes` : accounts.find(({ id }) => id === named[0])?.email ?? "Choose a mailbox";
+  const all = !narrowed && shown.length > 1 && !unavailable.length;
+  const on = accounts.length === 1 ? [accounts[0]!.email] : all ? [] : accounts.filter(({ id }) => named.includes(id)).map(({ email }) => email);
+  // One or two are named. More would not fit beside the profile picture.
+  const label = all ? "All mailboxes" : !on.length ? "Choose a mailbox" : on.length > 2 ? `${on.length} mailboxes` : on.map(nameOf).join(", ");
+  const title = on.length ? on.map((email) => (nameOf(email) === email ? email : `${nameOf(email)} (${email})`)).join(", ") : label;
   const note = (id: string) => {
     const count = unread ? unread[id] : counts?.[id];
     return !count ? null : unread ? `${count.toLocaleString()} unread` : count === 1 ? "1 needs you" : `${count.toLocaleString()} need you`;
@@ -91,17 +107,19 @@ export function useMailboxMenu(unread?: MailboxUnread): {
   const items = (
     <>
       <DropdownMenuGroup aria-label="Mailboxes">
+        {accounts.length > 1 ? <DropdownMenuLabel className={styles.menuLabel}>Show mail from</DropdownMenuLabel> : null}
         {usable.map(({ id, email }) => {
           const checked = shown.includes(id);
           const last = checked && shown.length === 1;
           const about = note(id);
+          const name = nameOf(email);
           return (
-            <DropdownMenuCheckboxItem key={id} checked={checked} disabled={busy} aria-disabled={last || undefined} data-testid="mail-account-option" aria-label={about ? `${email}, ${about}` : email}
+            <DropdownMenuCheckboxItem key={id} checked={checked} disabled={busy} aria-disabled={last || undefined} data-testid="mail-account-option" aria-label={[...new Set([name, email, about])].filter(Boolean).join(", ")}
               className={`${styles.accountRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 pl-3 text-sm [&>span:first-child]:hidden`}
               // The menu stays, so several can be switched in one go.
               onSelect={(event) => event.preventDefault()}
               onCheckedChange={(next) => { if (!last || next) onShow?.(usable.map((row) => row.id).filter((row) => (row === id ? next : shown.includes(row)))); }}>
-              <span className={styles.mailboxName}><MailAddress email={email} />{about ? <small>{about}</small> : null}</span>
+              <MailboxRow name={name} email={email} about={about} />
               {accounts.length > 1 ? <MenuSwitch on={checked} locked={last} /> : null}
             </DropdownMenuCheckboxItem>
           );
@@ -116,7 +134,7 @@ export function useMailboxMenu(unread?: MailboxUnread): {
         onSelect={() => onReconnectAccount?.(account.id)}
         data-testid="mail-account-lapsed"
       >
-        <span className={styles.mailboxName}><MailAddress email={account.email} /><small>Needs sign-in</small></span>
+        <MailboxRow name={nameOf(account.email)} email={account.email} about="Needs sign-in" />
         <span className={styles.accountMeta}>
           <span className={styles.lapsedDot} aria-hidden="true" />
         </span>
@@ -137,7 +155,7 @@ export function useMailboxMenu(unread?: MailboxUnread): {
     ) : null}
     </>
   );
-  return { label, narrowed, several: accounts.length > 1, busy, items };
+  return { label, title, narrowed, several: accounts.length > 1, busy, items };
 }
 
 /**
@@ -154,7 +172,7 @@ export function MailboxSwitch() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${mailStyles.typography} ${styles.mailbox}`} disabled={mailboxes.busy}
-            aria-label={`Mailbox ${mailboxes.label}. Change`} data-testid="mail-account-chip">
+            title={mailboxes.title} aria-label={`Mailbox ${mailboxes.title}. Change`} data-testid="mail-account-chip">
             <MailAddress email={mailboxes.label} />
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
           </button>

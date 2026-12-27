@@ -8,12 +8,12 @@ import {
   type InvitationDayOpenings, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 import {
-  accountProblem, availabilityLine, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts, wholeDayProblem,
-  type InvitationDayView, type Proposal,
+  accountProblem, availabilityLine, dayBlocks, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts, wholeDayProblem,
+  type InvitationDayView, type NamedMeeting, type Proposal,
 } from "@/lib/calendar/calendar-invitation-day";
 import { availabilityFor } from "@/lib/calendar/calendar-invitation-availability";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { dayBounds, shiftDate, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { CalendarGuestAvatar } from "./calendar-guest-avatar";
 import { CopyMessage } from "./calendar-copy-message";
 import { Sheet } from "./calendar-invitation-sheets";
 import { ProposalTimeline, type TimelineColumn } from "./calendar-proposal-timeline";
@@ -49,7 +49,11 @@ function useDayRead<T>(date: string, attempt: number, revision: number, load: (d
   return [read, (forgotten: string) => { cache.current.delete(forgotten); }];
 }
 
-function busySummary(busy: ScheduleInterval[], zone: string): string {
+function busySummary(busy: ScheduleInterval[], zone: string, events: NamedMeeting[] = []): string {
+  if (events.length) {
+    const blocks = dayBlocks(busy, events);
+    return `${blocks.slice(0, 6).map(block => `${block.title} ${compactRange(block, zone)}`).join(", ")}${blocks.length > 6 ? " and more" : ""}`;
+  }
   return busy.length ? `busy ${busy.slice(0, 6).map(block => compactRange(block, zone)).join(", ")}${busy.length > 6 ? " and more" : ""}` : "free all day";
 }
 
@@ -68,7 +72,8 @@ type Status = { tone: "ok" | "warn" | "error" | "info"; text: string; retry?: bo
  * Offer another time: one screen. The times that suit everyone who could be read, who is free at the
  * chosen one, a date with its start and end, and the day itself with a column for the owner (every
  * connected account) and one for each other person whose calendar could be read. A calendar that could
- * not be read is named in the list, never drawn as a column and never shown as free. Free/busy only: nobody's meeting titles are read.
+ * not be read is named in the list, never drawn as a column and never shown as free. A meeting is named
+ * where one of the owner's own accounts may see it, and reads "Busy" where it may not.
  *
  * Sending stays two steps (review the email, then decline, hold and email): the email is the owner's,
  * so they see it before it goes.
@@ -160,10 +165,10 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
 
   // The day is drawn for the owner and for the people who could be read. Everyone else is the pill above it.
   const columns: TimelineColumn[] = ready ? [
-    { key: "you", label: "You", state: ready.you.complete ? "known" : "unknown", hint: ready.you.complete ? undefined : "Not fully read", busy: ready.you.busy, summary: busySummary(ready.you.busy, zone) },
+    { key: "you", label: "You", state: ready.you.complete ? "known" : "unknown", hint: ready.you.complete ? undefined : "Not fully read", busy: ready.you.busy, events: ready.you.events, summary: busySummary(ready.you.busy, zone, ready.you.events) },
     ...known.map(person => ({
-      key: person.key, label: person.label, state: "known" as const, busy: person.busy,
-      hint: person.organizer ? "Organizer" : undefined, summary: busySummary(person.busy, zone),
+      key: person.key, label: person.label, state: "known" as const, busy: person.busy, events: person.events,
+      hint: person.organizer ? "Organizer" : undefined, summary: busySummary(person.busy, zone, person.events),
     })),
   ] : [{ key: "you", label: "You", state: "unknown", hint: reading ? "Checking…" : "Couldn’t be checked", busy: [], summary: reading ? "still being read" : "could not be read" }];
 
@@ -253,7 +258,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
           </p>
           {who.length > 1 ? <ul className={styles.who} aria-label="Who is free">
             {who.map(row => <li key={row.key}>
-              <PersonAvatar fallback="initials" className={styles.whoAvatar} name={row.label} photoUrl={photoFor?.(row.key, row.label)} />
+              <CalendarGuestAvatar className={styles.whoAvatar} name={row.label} photoUrl={photoFor?.(row.key, row.label)} />
               <span className={styles.whoName}>{row.label}</span>
               <span className={styles.whoState} data-state={row.text ? row.state : undefined}>{row.text}</span>
             </li>)}

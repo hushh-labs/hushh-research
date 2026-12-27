@@ -51,6 +51,7 @@ from hushh_mcp.services.mail_ai_policy import (
     mail_one_request_enabled,
     mail_section_requests_enabled,
 )
+from hushh_mcp.services.mail_group_policy import reading_order
 from hushh_mcp.services.mail_overview import (
     BRIEF_SCAN_QUERY,
     BRIEF_TEXT_BYTES_NEWEST,
@@ -157,6 +158,8 @@ SECTION_MESSAGES = 400
 _READ_PAUSE_SECONDS = 1800
 _FAILED_PAUSE_SECONDS = 3600
 # While the answer is awaited the stream says it is alive this often, so no proxy drops it.
+# How many of the waiting conversations are named, so the owner can open them.
+PENDING_LISTED = 100
 _HEARTBEAT_SECONDS = 10.0
 
 _MAX_LOCKS = 64
@@ -271,7 +274,9 @@ class _Run:
         notification_slot,
         read_now=False,
         background=False,
+        history_zone=None,
     ):
+        self.history_zone = history_zone
         self.background = background
         self.new_reader, self.check = new_reader, check
         self.owner, self.account = owner, account
@@ -394,6 +399,18 @@ class _Run:
                     if after > now
                     else None,
                     "failed": self.ledger.first_read and after > now,
+                    # Which ones, so the owner can open them. Those read first come first.
+                    "conversations": [
+                        {
+                            "source": self.seal(
+                                owner_user_id=self.owner,
+                                account=self.credential,
+                                message_id=thread,
+                            ),
+                            "emails": self.ledger.waiting[thread][2],
+                        }
+                        for thread in reading_order(self.ledger.waiting)[:PENDING_LISTED]
+                    ],
                 }
             }
         return {
@@ -1232,7 +1249,9 @@ class _Run:
                 raise failure
 
     async def _keep_group(self, batch, rows, packet, others, raw) -> None:
-        """Save what one answer proved. A conversation it did not prove stays not read."""
+        """Save what one answer proved. A conversation it did not prove stays not read, and is asked
+        about once more. After that it is shown as not verified, so it does not cost a request for
+        every check and still never get an answer."""
         everything = ("attention", "updates")
         verified = brief.verify_items(
             raw,
@@ -1289,6 +1308,10 @@ class _Run:
                 kept.append(entry)
             elif thread in reviewed and thread not in flagged:
                 kept.append(entry)
+            elif self.ledger.unproven.get(thread) == entry[2]:
+                unverified[thread] = everything
+                self._why[thread] = ("unproven",)
+                kept.append(entry)
             else:
                 unread.append(entry)
                 if any(found[thread]):
@@ -1298,6 +1321,7 @@ class _Run:
         self._remember_relations(rows, found)
         await self._keep(kept, (found, unverified))
         self._hold([(thread, members, signature) for thread, _, signature, _, members in unread])
+        self.ledger.unproven.update({entry[0]: entry[2] for entry in unread})
 
     async def _read_waiting(self, requests: int = MAX_FIRST_REQUESTS) -> AsyncIterator[None]:
         """Read what waits, with the whole window listed, and show it only once it is all answered."""
@@ -1667,7 +1691,10 @@ class _Run:
             if self.history_days is not None or self.history_since is not None:
                 try:
                     self.ledger.choose_history(
-                        now, days=self.history_days, since=self.history_since
+                        now,
+                        days=self.history_days,
+                        since=self.history_since,
+                        zone=self.history_zone,
                     )
                 except ValueError:
                     raise MailOverviewError(
@@ -1762,6 +1789,7 @@ async def brief_batches(
     extend_since=None,
     history_days=None,
     history_since=None,
+    history_zone=None,
     notification_slot=None,
     read_now=False,
     background=False,
@@ -1794,6 +1822,7 @@ async def brief_batches(
         notification_slot,
         read_now and mail_one_request_enabled(),
         background=background,
+        history_zone=history_zone,
     )
     # Closed with this stream, so a screen that goes away stops the batches still being decided.
     async with aclosing(run.frames()) as frames:

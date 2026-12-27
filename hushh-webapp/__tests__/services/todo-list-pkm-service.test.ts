@@ -418,6 +418,22 @@ describe("TodoListPkmService", () => {
     expect(readTodoListState(plan.domainData as Record<string, unknown>)).toMatchObject({ selectedCapabilities: [], tasks: [task] });
     expect(readTodoListState({ selectedCapabilities: ["gmail"], _private: { tasks: [task] } })).not.toHaveProperty("selectedCapabilities");
   });
+  it("saves a mailbox name only in encrypted private memory, and later task writes keep it", async () => {
+    const save = mockSuccessfulWrite();
+    await TodoListPkmService.saveMailboxName(persistence, "Alex@example.com", "Studio");
+    const request = save.mock.calls[0]![0];
+    const plan = await request.build({ ...coordinatorContext, currentDomainData: { _private: { tasks: [task], unrelated: "preserved" } } });
+    const { _private: sealed, ...open } = plan.domainData as Record<string, unknown>;
+    expect(sealed).toMatchObject({ mailboxNames: [{ address: "alex@example.com", name: "Studio" }], tasks: [task], unrelated: "preserved" });
+    // What travels beside the sealed part says nothing about it.
+    expect(JSON.stringify([open, plan.summary, request.idempotencyScope, request.confirmation])).not.toMatch(/studio|alex/i);
+    await TodoListPkmService.setStatus({ ...persistence, task, status: "done" });
+    const later = await save.mock.calls[1]![0].build({ ...coordinatorContext, currentDomainData: plan.domainData });
+    expect(readTodoListState(later.domainData)).toMatchObject({ mailboxNames: [{ address: "alex@example.com", name: "Studio" }] });
+    await TodoListPkmService.saveMailboxName(persistence, "alex@example.com", "");
+    const emptied = await save.mock.calls[2]![0].build({ ...coordinatorContext, currentDomainData: later.domainData });
+    expect(readTodoListState(emptied.domainData).mailboxNames).toEqual([]);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -755,6 +771,12 @@ it("tracking an email that is already tracked writes nothing, so the second save
   const again = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: created.domainData });
   expect(again.unchanged).toBe(true);
   expect(again.domainData).toBe(created.domainData);
+
+  // One the owner took off and tracks again is open again.
+  const [kept] = readTodoListState(created.domainData).tasks;
+  const removed = { _private: { tasks: [{ ...kept!, status: "deleted", deletedAt: new Date().toISOString() }] } };
+  const reopened = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: removed });
+  expect(readTodoListState(reopened.domainData).tasks).toEqual([expect.objectContaining({ id: kept!.id, status: "pending", deletedAt: null, revision: kept!.revision! + 1 })]);
 });
 
 describe("personal Task reminders", () => {

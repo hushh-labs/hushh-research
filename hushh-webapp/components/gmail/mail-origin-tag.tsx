@@ -1,4 +1,5 @@
 import type { MailOrigin } from "@/lib/mail/mail-brief-client";
+import { MailboxFullName } from "./mailbox-name";
 import styles from "./mail-origin-tag.module.css";
 
 /**
@@ -14,7 +15,7 @@ export function MailOriginTag({ origin, wrap = false, showLabel = false }: {
   return (
     <p className={wrap ? `${styles.tag} ${styles.wrap}` : styles.tag} data-testid="mail-origin">
       <span className={showLabel ? styles.label : "sr-only"}>{showLabel ? "Mailbox" : "Mailbox: "}</span>
-      {origin.address}
+      <MailboxFullName address={origin.address} />
     </p>
   );
 }

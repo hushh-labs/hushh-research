@@ -519,6 +519,9 @@ test("invitation titles retain source spacing and wrap within the card", async (
   expect(await title.evaluate(element => element.textContent)).toBe(privateLongTitle);
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
+    // The tab strip follows a resize a frame later; measure once the page is back in view.
+    await expect.poll(async () => Math.round((await account.getByRole("article", { name: privateLongTitle }).boundingBox())!.x)).toBeGreaterThanOrEqual(0);
+    await expect.poll(async () => Math.round((await account.getByRole("article", { name: privateLongTitle }).boundingBox())!.x)).toBeLessThan(width / 4);
     const card = (await account.getByRole("article", { name: privateLongTitle }).boundingBox())!;
     const heading = (await title.boundingBox())!;
     expect(heading.x + heading.width).toBeLessThanOrEqual(card.x + card.width + 1);
@@ -777,26 +780,32 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     expect(handoff.origin + handoff.pathname).toBe("https://accounts.google.com/AccountChooser");
     expect(handoff.searchParams.get("Email")).toBe("qa-work@example.com");
     await expect(join).toHaveAttribute("target", "_blank");
-    // The invitation reply keeps equal Decline and Accept targets, with the longer offer under them.
-    const decline = panel.getByRole("button", { name: "Decline", exact: true });
-    const accept = panel.getByRole("button", { name: "Accept", exact: true });
-    const declineBounds = (await decline.boundingBox())!;
-    const acceptBounds = (await accept.boundingBox())!;
-    expect(declineBounds.x + declineBounds.width).toBeLessThan(acceptBounds.x);
-    expect(declineBounds.width).toBeCloseTo(acceptBounds.width, 0);
-    expect(declineBounds.height).toBeGreaterThanOrEqual(44);
-    const offer = (await panel.getByRole("button", { name: "Decline & offer another time", exact: true }).boundingBox())!;
-    expect(offer.width).toBeLessThan(acceptBounds.x + acceptBounds.width - declineBounds.x);
+    // The reply is one row of three full-size answers, all inside the window.
+    const going = panel.getByRole("radiogroup", { name: "Going?" });
+    await expect(going.getByRole("radio")).toHaveText(["Yes", "No", "Maybe"]);
+    const answers = await going.getByRole("radio").evaluateAll(nodes => nodes.map(node => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; }));
+    for (const [index, answer] of answers.entries()) {
+      expect(answer.height).toBeGreaterThanOrEqual(44);
+      expect(answer.width).toBeGreaterThanOrEqual(44);
+      expect(answer.y).toBeCloseTo(answers[0]!.y, 0);
+      expect(answer.x).toBeGreaterThanOrEqual(index ? answers[index - 1]!.x + answers[index - 1]!.width : panelBounds.x);
+    }
+    expect(answers[2]!.x + answers[2]!.width).toBeLessThanOrEqual(panelBounds.x + panelBounds.width + 1);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-meeting-inspector-${testInfo.project.name}-${width}.png`) });
-    await decline.click();
-    await panel.getByLabel("Reason for declining").fill("A different commitment.");
-    const back = panel.getByRole("button", { name: "Back", exact: true });
-    await expect(decline).toBeEnabled();
+    // Nothing is answered until a choice is made, and a choice is saved once.
+    const confirmed = () => calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm")).length;
+    expect(confirmed()).toBe(0);
+    const no = going.getByRole("radio", { name: "No", exact: true });
+    await no.click();
+    await expect(no).toHaveAttribute("aria-checked", "true");
+    await expect(no).toBeEnabled();
+    expect(confirmed()).toBe(1);
+    // The note to the organiser is offered under it and can be put away without sending.
+    await expect(panel.getByLabel("Note to the organiser")).toBeVisible();
     expect((await join.boundingBox())!.x).toBe(joinBounds.x);
-    await back.click();
-    await expect(decline).toBeVisible();
-    await expect(accept).toBeVisible();
-    expect(calls.some(call => call.path.endsWith("/attendance/rsvp/confirm"))).toBe(false);
+    await panel.getByRole("button", { name: "Not now", exact: true }).click();
+    await expect(panel.getByLabel("Note to the organiser")).toHaveCount(0);
+    expect(calls.some(call => call.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
     expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);

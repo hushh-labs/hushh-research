@@ -13,6 +13,7 @@ import {
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarDate, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
+import { CalendarGuestAvatar } from "./calendar-guest-avatar";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
@@ -20,7 +21,6 @@ import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insight
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import {
   eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
@@ -536,7 +536,7 @@ export function CalendarMeetingInspector({
                     const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
                     return (
                       <li key={guest.key} className={styles.guestRow}>
-                        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
+                        <CalendarGuestAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
                         <span className={styles.guestCopy}>
                           <span className={styles.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}

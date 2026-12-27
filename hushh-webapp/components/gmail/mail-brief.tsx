@@ -22,7 +22,7 @@ import type {
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import { cardBadge, cardNotes } from "@/lib/mail/mail-card-badge";
-import { askedLine, daysUntil, whyLines } from "@/lib/mail/mail-why-lines";
+import { askedLine, daysUntil, orderLine, whyLines } from "@/lib/mail/mail-why-lines";
 import { openIntent } from "@/lib/mail/open-intent";
 import { cardStamp, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import { mailStamp, withLocalDues } from "@/lib/mail/mail-time";
@@ -54,6 +54,7 @@ import { draftIntent } from "./mail-draft-intent";
 import { dismissWithUndo } from "./mail-undo";
 import { MailUpdates, type UpdateActions } from "./mail-updates";
 import { threadTarget, type WhyTarget } from "./mail-brief-why";
+import { MailboxName } from "./mailbox-name";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
 export type DraftRequest = {
@@ -231,7 +232,7 @@ export function AttentionCard({
         <MailRowFace identity={senderIdentity} />
         <p className={styles.cardSender} data-testid="attention-sender">
           <span>{label}</span>
-          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span>{mailbox}</span></> : null}
+          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span><MailboxName address={mailbox} /></span></> : null}
         </p>
         <h3 id={titleId} className={styles.cardTitle} data-testid="attention-title">
           <button type="button" title="View conversation" aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} {...openIntent(onOpenIntent && (() => onOpenIntent(item.action.sourceId)))} data-testid="attention-thread"><span>{item.title}</span></button>
@@ -465,7 +466,7 @@ const countsUp = ({ scanProgress, coverage }: MailBrief) =>
   Boolean(scanProgress?.checked && (coverage.initialBootstrapCompleted !== true || coverage.extendingSince));
 
 /** One row of a list of conversations: an email One found, or a follow-up it tracks. */
-type ConversationRow = { id: string; pressing: boolean; node: ReactNode };
+type ConversationRow = { id: string; pressing: boolean; node: ReactNode; card?: AttentionItem };
 
 /** Rows that keep their place while mail is still being checked, then "Show all N". */
 function useConversationRows(rows: readonly ConversationRow[], limit: number, heading: RefObject<HTMLElement | null>, filling: { reserve: boolean; loading: boolean; away: boolean; grows?: boolean }) {
@@ -530,6 +531,10 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
   const { shown, reserved, waiting, tools } = useConversationRows(rows, OVERVIEW_ATTENTION_LIMIT, heading, { reserve, loading, away });
   const briefLoading = brief.status === "loading" && !brief.data;
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
+  // Every row in the order it is listed, then the ones behind "Show all".
+  const order = [...shown, ...rows.filter((row) => !shown.includes(row))];
+  const cards = order.flatMap(({ card }) => card ?? []);
+  const why = order[0]?.card ? orderLine(cards, cards.length < order.length, props.now ?? new Date()) : null;
   return (
     <section className={`${styles.section} ${styles.needs}`} aria-labelledby="brief-attention-title">
       <div className={styles.head}>
@@ -538,6 +543,8 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
         </h2>
         {tools}
       </div>
+      {/* Its line is kept while it has nothing true to say, so the cards do not move. */}
+      {!briefLoading && shown.length > 1 ? <p className={styles.order} data-testid="attention-order">{why}</p> : null}
       {briefLoading || (brief.data?.scanInProgress && !briefFailure && !rows.length) ? (
         <div className={styles.state} data-reserved={reserved || undefined} role="status" aria-label="Checking recent mail" data-testid="brief-checking">
           <p>{briefLoading && props.stage ? briefStageLine(props.stage) : `${props.agentName ?? "One"} is looking over your mail`}</p>
@@ -570,9 +577,9 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
   // What the owner moves or tracks here shows at once, so this list always has room for a full one.
   const { shown, reserved, tools } = useConversationRows(rows, OVERVIEW_FOLLOWUPS_LIMIT, heading, { reserve, loading, away, grows: true });
   const ready = !followups || followups.ready;
-  const { windowDays = 0, historySince, mixedWindows } = brief.data?.coverage ?? {};
+  const { windowDays = 0, historySince, historyZone, mixedWindows } = brief.data?.coverage ?? {};
   // One number of days is only true when every mailbox was read that far back.
-  const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{` One checked the last ${windowDays} days of mail.`}</span> : null}</>;
+  const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{historyZone ? " One checked today’s mail." : ` One checked the last ${windowDays === 1 ? "day" : `${windowDays} days`} of mail.`}</span> : null}</>;
   return (
     <section className={`${styles.section} ${styles.needs} ${styles.waits}`} aria-labelledby="brief-followups-title" data-testid="mail-followups">
       <div className={`${styles.head} ${board.board} ${board.head}`}>
@@ -659,6 +666,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const soon = (date: string | null | undefined) => (daysUntil(date ?? "", now) ?? Infinity) <= SOON_DAYS;
   const cardRow = (item: AttentionItem): ConversationRow => ({
     id: cardKey(item),
+    card: item,
     pressing: item.priority?.level === "urgent" || soon(item.due?.date),
     node: (
       <AttentionCard
