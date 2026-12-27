@@ -3,12 +3,12 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { z } from "zod";
 
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { mailAvatarIdentity } from "@/lib/mail/mail-avatar-identity";
 import { typedPerson } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { MailPeople, type MailPerson } from "@/lib/mail/mail-search-model";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
+import { MailSmallFace } from "./mail-card-avatars";
 import styles from "./mail-draft-recipients.module.css";
 import search from "./mail-search.module.css";
 
@@ -157,7 +157,7 @@ export function MailAddressField({ label, inputLabel, addresses, text, people, l
         const identity = mailAvatarIdentity(name, address);
         return (
           <li key={address} className={styles.chip}>
-            <PersonAvatar className={styles.face} name={identity.label} seed={identity.seed} initials={identity.initials} decorative />
+            <MailSmallFace identity={identity} />
             <span>{name && name.toLowerCase() !== address ? <><b>{name}</b> {address}</> : address}</span>
             {locked ? null : <button type="button" aria-label={`Remove ${address} from ${label}`} disabled={disabled} onClick={() => onRemove?.(address)}>×</button>}
           </li>
@@ -217,7 +217,7 @@ export function MailAddressField({ label, inputLabel, addresses, text, people, l
             {matched.map((person, index) => (
               <div key={person.address} id={`${id}-${index}`} role="option" aria-selected={person === chosen} aria-label={`${person.name}, ${person.address}`} className={search.option}
                 onMouseDown={(event) => event.preventDefault()} onClick={() => add([person.address])}>
-                <PersonAvatar className={styles.face} name={person.name} seed={mailAvatarIdentity(person.name, person.address).seed} decorative />
+                <MailSmallFace identity={mailAvatarIdentity(person.name, person.address)} />
                 <span className={search.main}><b>{person.name}</b><small>{person.address}</small></span>
               </div>
             ))}

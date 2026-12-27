@@ -70,7 +70,6 @@
 [data-locked] .chip { padding-inline-end: 12px; }
 .chip span:not([data-slot]) { min-width: 0; overflow-wrap: anywhere; }
 .chip b { font-weight: 600; }
-.face { width: 22px; height: 22px; flex: none; border: 0; }
 .chip button {
   width: 24px;
   height: 24px;

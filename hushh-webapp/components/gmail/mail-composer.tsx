@@ -3,7 +3,6 @@
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { ChevronDown, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/use-auth";
@@ -25,6 +24,7 @@ import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@
 import { useVault } from "@/lib/vault/vault-context";
 import { MailAddressField, parseAddresses, useKnownPeople } from "./mail-address-field";
 import { BriefDialog, localInput, snoozeOptions, WhenChoices, whenLabel } from "./mail-brief-menu";
+import { MailSmallFace } from "./mail-card-avatars";
 import styles from "./mail-composer.module.css";
 import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailDraftRecipients } from "./mail-draft-recipients";
@@ -900,10 +900,9 @@ const zoneName = (when: Date) => new Intl.DateTimeFormat(undefined, { timeZoneNa
 const withQuote = (body: string, quote?: string) => (quote ? `${body}\n\n${quote}` : body);
 
 function Mailbox({ address }: { address: string }) {
-  const { label, seed, initials } = mailAvatarIdentity(null, address);
   return (
     <span className={styles.mailbox}>
-      <PersonAvatar className={styles.face} name={label} seed={seed} initials={initials} decorative />
+      <MailSmallFace identity={mailAvatarIdentity(null, address)} />
       <span>{address}</span>
     </span>
   );

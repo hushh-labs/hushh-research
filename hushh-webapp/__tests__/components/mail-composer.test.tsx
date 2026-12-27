@@ -52,7 +52,7 @@ const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const ready = () => waitFor(() => expect(button("Confirm and send")).toBeEnabled());
 /** The people in To, as chips. */
-const goesTo = () => within(screen.getByRole("list", { name: "To recipients" })).getAllByRole("listitem").map((chip) => chip.querySelector("span:not([data-slot])")!.textContent);
+const goesTo = () => within(screen.getByRole("list", { name: "To recipients" })).getAllByRole("listitem").map((chip) => chip.querySelector(":scope > span:not([data-slot])")!.textContent);
 /** Opens the times and takes a ready one. */
 const sendLater = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
