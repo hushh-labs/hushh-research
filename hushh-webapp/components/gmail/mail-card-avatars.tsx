@@ -27,6 +27,10 @@ function Face({ identity, testId, className = "" }: { identity: Identity; testId
 export function MailRowFace({ identity }: { identity: Identity }) {
   return <Face identity={identity} testId="attention-sender-avatar" className={styles.rowFace} />;
 }
+/** The same picture, small enough to stand beside an address. */
+export function MailSmallFace({ identity }: { identity: Identity }) {
+  return <Face identity={identity} className={styles.smallFace} />;
+}
 
 function PersonAvatar({ identity, testId }: {
   identity: Identity;

@@ -135,8 +135,10 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   Trash for drafts, so it asks once: "Delete this draft? You can't get it back." When
   the answer is lost, One looks for the draft and says what it found. Deleting a draft
   kept on a card leaves the card without a draft to review.
-- To and Subject of a reply stay on one line, so nothing moves when they arrive. The
-  whole text is still there to read.
+- To, Cc and Bcc look and work the same: one chip for each person. A typed name offers
+  people from mail, each with their address, read only once a name is typed and kept in
+  memory only. The owner always chooses the person, also when only one fits, and the
+  list says when two share a name. A long subject takes more lines and is never cut off.
 - **Reply** on an email opens the same window, empty, wherever its conversation is
   shown: the Inbox, **Why am I seeing this?**, Follow-ups and **Track a conversation**. The
   conversation stays open under it.
@@ -155,7 +157,8 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   keeps the words. Closing with typed text asks first: save in Gmail Drafts, discard
   or keep writing. A reply is saved in its thread.
 - **Send later** sits beside **Send** in the mail window. It sends that exact
-  text once at the chosen time through the private agent. It is absent where the
+  text once at the chosen time through the private agent. It offers the same ready
+  times as Snooze or any date and time, and names the time zone. It is absent where the
   agent cannot schedule. A scheduled send cannot carry files and says so. A
   tracked follow-up is scheduled with its card, and stops if the reply arrives.
 - **Compose** opens the mail window. It opens Gmail only for an owner without a mailbox

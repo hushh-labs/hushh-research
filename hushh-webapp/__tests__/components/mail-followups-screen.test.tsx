@@ -159,7 +159,7 @@ it("answers any email of an open conversation empty, over it, with no draft aske
   fireEvent.click(screen.getByRole("menuitem", { name: "View conversation" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reply to Morgan" }));
   expect(await screen.findByLabelText("Message")).toHaveValue("");
-  await waitFor(() => expect(screen.getByLabelText("To")).toHaveValue("morgan@example.test"));
+  await waitFor(() => expect(screen.getByLabelText("To")).toHaveTextContent("morgan@example.test"));
   expect(mail.blankReply).toHaveBeenCalledWith(box, finding.source, expect.anything());
   expect(mail.draft).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole("dialog", { name: "Reply" })).getByRole("button", { name: "Close detail panel" }));
