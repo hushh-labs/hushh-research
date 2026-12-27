@@ -3928,7 +3928,7 @@ function scopeMemberCountLabel(
     return circleSharePickerCountLabel(circle as OneLocationCircleSummary);
   }
   if (circle.memberCount <= 1) return "Only you · Add members first";
-  return `${circle.memberCount} people`;
+  return circleMemberCountLabel(circle.memberCount);
 }
 
 function sanitizeAutoApproveScopeForSelectableCircles(
