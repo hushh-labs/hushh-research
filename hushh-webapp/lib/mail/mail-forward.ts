@@ -16,6 +16,7 @@ type Original = {
 
 /** The compose window holds 12,000 characters. The rest is for the owner's own words. */
 const QUOTE_CHARS = 10_000;
+const TO_CHARS = 1_000;
 
 export const bytesOf = (content: string) => Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
 
@@ -59,9 +60,21 @@ export async function forwardOf(
   }
   const words = readableEmailText(email.body).trim();
   const subject = email.subject.trim();
+  const head = [
+    // The compose window knows the forwarded part by this line, so its checks read only the owner's words.
+    "---------- Forwarded message ---------",
+    `From: ${email.sender}`,
+    ...(email.received_at ? [`Date: ${formatMailMoment(email.received_at)}`] : []),
+    `Subject: ${subject}`,
+    // A long list of people would leave no room for the words.
+    ...(email.to ? [`To: ${email.to.length > TO_CHARS ? `${email.to.slice(0, TO_CHARS)}…` : email.to}`] : []),
+    "",
+    "",
+  ].join("\n");
+  const room = QUOTE_CHARS - head.length;
   const about = [
     ...left,
-    email.body_truncated || words.length > QUOTE_CHARS ? "This email is too long to forward whole, so its end is missing." : "",
+    email.body_truncated || words.length > room ? "This email is too long to forward whole, so its end is missing." : "",
     email.html ? "It is forwarded as plain text." : "",
   ].filter(Boolean).join(" ");
   return {
@@ -69,16 +82,7 @@ export async function forwardOf(
     to: "",
     subject: /^\s*fwd?\s*:/i.test(subject) ? subject : `Fwd: ${subject}`.trim(),
     body: "",
-    quote: [
-      // The compose window knows the forwarded part by this line, so its checks read only the owner's words.
-      "---------- Forwarded message ---------",
-      `From: ${email.sender}`,
-      ...(email.received_at ? [`Date: ${formatMailMoment(email.received_at)}`] : []),
-      `Subject: ${subject}`,
-      ...(email.to ? [`To: ${email.to}`] : []),
-      "",
-      words.slice(0, QUOTE_CHARS),
-    ].join("\n"),
+    quote: head + words.slice(0, room),
     ...(about ? { about } : {}),
     attachments,
   };
