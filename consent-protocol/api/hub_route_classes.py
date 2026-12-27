@@ -91,6 +91,7 @@ POST /api/one/calendar/attendance/review
 POST /api/one/calendar/attendance/confirm
 POST /api/one/calendar/attendance/rsvp/review
 POST /api/one/calendar/attendance/rsvp/confirm
+POST /api/one/calendar/attendance/rsvp/batch
 POST /api/one/calendar/attendance/workspace/review
 POST /api/one/calendar/attendance/workspace/confirm
 POST /api/one/calendar/holds

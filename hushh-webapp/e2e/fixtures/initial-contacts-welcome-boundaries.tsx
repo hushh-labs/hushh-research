@@ -17,7 +17,6 @@ export const useNativeNavigationOverlayRef = () => () => {};
 export const useBackLayer = (_route: string, depth: number, callback: () => boolean) => { React.useEffect(() => { const handler = (event: Event) => { if ((event as CustomEvent).detail === depth) callback(); }; window.addEventListener("fixture:back", handler); return () => window.removeEventListener("fixture:back", handler); }, [depth, callback]); };
 export const isValidatedAuthSessionOwnerCurrent = () => true;
 export const snapshotValidatedAuthSessionOwner = () => ({ userId: "owner", generation: 1 });
-export const useOneConversationSession = (select: (state: any) => unknown) => select({ queueEntryWelcome: () => { document.body.dataset.queued = "yes"; } });
 const circle = { id: "circle", name: "Contacts", memberCount: 100, memberLimit: 100, viewerCapabilities: { canManageCircle: true, canInviteMembers: true } };
 const actions = { loadCircleOverview: async () => emptyWelcome() ? { ...circle, memberCount: 1 } : circle, loadCircleMembersPage: async () => emptyWelcome()
   ? { items: [{ userId: "owner", displayName: "hushh" }], hasMore: false }

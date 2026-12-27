@@ -1640,7 +1640,16 @@ def test_reviewable_draft_admits_only_exact_tool_after_connector_read(monkeypatc
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     assert before_external_read_tool(exact, {}, context) is None
     monkeypatch.setenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", "0")
-    assert before_external_read_tool(exact, {}, context)["status"] == "blocked"
+    for env in ("uat", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+        result = before_external_read_tool(exact, {}, context)
+        if draft == "propose_pod_schedule":
+            assert result["status"] == "blocked"
+        else:
+            assert result is None
+        assert (
+            before_external_read_tool(FunctionTool(same_name), {}, context)["status"] == "blocked"
+        )
 
 
 def test_a_step_finished_according_to_mail_is_offered_and_never_marked_done(monkeypatch):

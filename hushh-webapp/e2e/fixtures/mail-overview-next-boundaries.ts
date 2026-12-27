@@ -4,6 +4,7 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { currentItems, setItems } from "./mail-overview-next-session";
 
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
+export const readTodoListState = () => ({ tasks: [] });
 
 type Decision = { meta: MailReminder; title: string; date?: string | null; time?: string | null; notes?: string | null; remindAt?: string | null; status: "pending" | "deleted" };
 
@@ -39,6 +40,7 @@ export const TodoListPkmService = {
   },
 };
 
+export class ReplyRefused extends Error {}
 export class SendRefused extends Error {}
 export class SendUnconfirmed extends Error {}
 export const MailFollowupsService = {

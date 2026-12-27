@@ -2,7 +2,7 @@ import type { DraftWriting } from "@/lib/services/mail-followups-service";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 
 import { MailFollowupsService as boundary } from "./mail-followups-boundaries";
-export { SendRefused, SendUnconfirmed } from "./mail-followups-boundaries";
+export { ReplyRefused, SendRefused, SendUnconfirmed } from "./mail-followups-boundaries";
 
 export const MAIL_FOLLOWUP_TEMPLATE = "agent_email.send_followup.v1";
 export const areScheduledTasksAvailable = () => true;

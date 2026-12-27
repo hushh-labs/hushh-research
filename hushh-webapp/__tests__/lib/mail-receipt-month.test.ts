@@ -63,6 +63,24 @@ describe("a purchase told of in two mailboxes", () => {
   });
 });
 
+describe("a cost the owner removes", () => {
+  const removed = { paid: false, money: null, at: "2026-12-20T12:00:00Z" };
+
+  it("leaves the sum, keeps its amount on screen, and comes back when that is undone", () => {
+    const total = add([row({ subject: "Books", numbers: ["B1"] }), row({ source: "another-sealed-source", subject: "Lamp", numbers: ["L1"], amount: "10.00" })], []);
+    const lamp = total.rows.find((each) => each.subject === "Lamp")!;
+    const without = applyAnswers(total, { [lamp.source]: removed });
+    expect(without).toMatchObject({ counted: 1, not_counted: 0, net: [{ currency: "USD", minor: 2823 }] });
+    expect(without.rows.find((each) => each.subject === "Lamp")).toMatchObject({ answer: "left_out", not_counted: "removed", money: { minor: 1000 } });
+    expect(applyAnswers(total, {})).toEqual(total);
+  });
+
+  it("does not change a counted cost for an old answer that said it was paid", () => {
+    const total = add([row({})], []);
+    expect(applyAnswers(total, { [total.rows[0]!.source]: { paid: true, money: { currency: "USD", minor: 1 }, at: removed.at } })).toEqual(total);
+  });
+});
+
 describe("two purchases stay two", () => {
   it.each([
     ["other numbers", { numbers: ["FE1"] }, { numbers: ["FE2"] }],

@@ -1,7 +1,7 @@
 /* Message geometry has one owner. The composer also owns these variables
    because AgentDockPortal moves it outside the page in both lanes. */
 .conversationMetrics, .page, .composer, .newChatDialog, .messageMenu,
-.attachmentMenu, .editDialog, .photoDialog {
+.attachmentMenu, .editDialog {
   --messages-control-size: 44px;
   --messages-action-size: var(--messages-control-size);
   --messages-action-gap: 2px;
@@ -2216,8 +2216,6 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 .messageBubble[data-photo-message="true"] .messageText { padding-inline: 4px; }
 .messageBubble[data-photo-message="true"] .messageBubbleMeta { padding-inline: 4px; margin-right: 0; margin-bottom: 0; }
 .photoMessage:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: 2px; }
-.photoDialog { width: fit-content; max-width: calc(100vw - 32px); padding: 32px 12px 12px; background: var(--background); }
-.photoDialog img { display: block; max-width: 100%; max-height: calc(100dvh - 100px); object-fit: contain; }
 /* Keep the peer avatar attached to the bubble, independently of reaction rows.
    Preserve the original article-relative width caps after the 38px avatar gutter. */
 .messageFeedItem article[data-message-role="peer"] { display: grid; grid-template-columns: var(--messages-transcript-avatar-size) minmax(0, 1fr); align-items: end; row-gap: 0; }

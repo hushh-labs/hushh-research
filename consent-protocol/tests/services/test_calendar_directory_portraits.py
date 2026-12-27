@@ -28,6 +28,9 @@ class _DirectoryProbe(OneLocationAgentService):
         return {}
 
 
+PHOTO = "https://example.test/person.jpg"
+
+
 def test_event_lookup_uses_only_exact_provider_attendees_and_organizer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -90,7 +93,7 @@ def test_event_lookup_uses_only_exact_provider_attendees_and_organizer(
         "manish@example.test": {
             "userId": "manish",
             "displayName": "Manish Sainani",
-            "photoUrl": "data:image/png;base64,aGVsbG8=",
+            "photoUrl": None,
         }
     }
 
@@ -99,8 +102,8 @@ def test_ambiguous_or_partial_directory_lookup_keeps_initials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rows = [
-        {"email": "manish@example.test", "userId": "one", "photoUrl": "photo-one"},
-        {"email": "MANISH@example.test", "userId": "two", "photoUrl": "photo-two"},
+        {"email": "manish@example.test", "userId": "one", "photoUrl": PHOTO},
+        {"email": "MANISH@example.test", "userId": "two", "photoUrl": PHOTO + "2"},
     ]
 
     class Directory:
@@ -113,7 +116,7 @@ def test_ambiguous_or_partial_directory_lookup_keeps_initials(
     assert portraits._visible_portraits("owner", ["manish@example.test"]) == {}
     rows.pop()
     assert portraits._visible_portraits("owner", ["manish@example.test"]) == {
-        "manish@example.test": {"userId": "one", "displayName": None, "photoUrl": "photo-one"}
+        "manish@example.test": {"userId": "one", "displayName": None, "photoUrl": PHOTO}
     }
     current["one"] = "changed@example.test"
     assert portraits._visible_portraits("owner", ["manish@example.test"]) == {}
@@ -222,9 +225,7 @@ def test_verified_accounts_reuse_visible_profiles_even_without_events(monkeypatc
         def search_directory_candidates(self, **kwargs):
             calls.append(kwargs)
             return {
-                "items": [
-                    {"email": "work@example.test", "userId": "work-user", "photoUrl": "work-photo"}
-                ],
+                "items": [{"email": "work@example.test", "userId": "work-user", "photoUrl": PHOTO}],
                 "hasMore": False,
             }
 
@@ -240,7 +241,7 @@ def test_verified_accounts_reuse_visible_profiles_even_without_events(monkeypatc
         )
     )
     assert result == {
-        "work@example.test": {"userId": "work-user", "displayName": None, "photoUrl": "work-photo"}
+        "work@example.test": {"userId": "work-user", "displayName": None, "photoUrl": PHOTO}
     }
     assert len(calls) == 1
     assert calls[0]["owner_user_id"] == "owner"
@@ -350,3 +351,51 @@ def test_calendar_directory_lookup_rejects_broad_search() -> None:
             owner_user_id="owner",
             verified_email_lookup=[f"person{i}@example.test" for i in range(101)],
         )
+
+
+def test_shared_review_projects_names_and_no_directory_address_keys(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    event = {
+        "title": "Standup guest@example.test",
+        "description": "Discuss launch guest@example.test",
+        "organizer": {"email": "host.name@example.test"},
+        "attendees": [
+            {"email": "guest@example.test", "display_name": "Nia", "response_status": "accepted"}
+        ],
+        "conflicts": [{"title": "Growth Sync guest@example.test"}],
+    }
+    lookup = AsyncMock(return_value={"guest@example.test": {"userId": "guest"}})
+    monkeypatch.setattr(portraits, "calendar_directory_portraits", lookup)
+    schedule = SimpleNamespace(invitations=AsyncMock(return_value={"events": [event]}))
+    window = CalendarInvitationsWindow(review_card="1893456000." + "a" * 24, review_chat="chat")
+    result = asyncio.run(portraits.invitation_response_with_portraits("owner", schedule, window))
+    schedule.invitations.assert_awaited_once_with(user_id="owner", time_zone="UTC")
+    lookup.assert_not_called()
+    assert "@" not in str(result)
+    row = result["events"][0]
+    assert row["organizer"]["displayName"] == "Host Name"
+    assert row["attendees"][1]["display_name"] == "Nia"
+    assert row["conflicts"][0]["title"] == "Growth Sync"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "data:image/png;base64,aGVsbG8=",
+        "http://example.test/photo",
+        "https://",
+        "https://[",
+        "https://user@example.test/photo",
+        "javascript:void(0)",
+        "//example.test",
+    ],
+)
+def test_portraits_keep_initials_for_non_https_or_invalid_urls(value):
+    profile = {"userId": "me", "photoUrl": value}
+    assert portraits._profile(profile) is None
+    assert portraits._profile({**profile, "displayName": "Sam"}) == {
+        "userId": "me",
+        "displayName": "Sam",
+        "photoUrl": None,
+    }

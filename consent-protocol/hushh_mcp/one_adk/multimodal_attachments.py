@@ -403,11 +403,14 @@ async def resolve_hussh_reference_attachment(
         from hushh_mcp.one_adk.core_files_tools import (
             _CORE_FILES_OVERRIDES,
             _EDITABLE_CORE_FILES,
+            STARTER_CORE_FILE_NOTE,
             _default_core_file_markdown,
             _extract_pkm_section,
             active_core_files_port,
+            core_page_is_unwritten,
             is_single_memory,
             single_memory_page,
+            starter_core_file,
         )
         from hushh_mcp.one_adk.owner_style import resolve_owner_style
 
@@ -417,18 +420,22 @@ async def resolve_hussh_reference_attachment(
         content: str | None = None
         source = "default_template"
         if is_single_memory(state_get):
-            # One memory.md: the page itself, never an older copy or a template.
+            # One memory.md: the page itself, never an older copy.
             raw = state_get("hussh:pkm_context") if callable(state_get) else None
             packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
+            page = single_memory_page(packet, ref_target)
+            unwritten = core_page_is_unwritten(state_get, packet, page)
+            if unwritten:
+                page = f"{STARTER_CORE_FILE_NOTE}\n\n{starter_core_file(state_get, ref_target)}"
             return (
                 {
                     "id": uri,
                     "name": ref_target,
                     "mimeType": "text/markdown",
                     "referenceKind": "core",
-                    "source": "consented_turn",
+                    "source": "default_template" if unwritten else "consented_turn",
                 },
-                (single_memory_page(packet, ref_target) or "This page is empty.").encode("utf-8"),
+                (page or "This page is empty.").encode("utf-8"),
             )
         port = active_core_files_port()
         if port is not None and resolved_owner and ref_target in _EDITABLE_CORE_FILES:

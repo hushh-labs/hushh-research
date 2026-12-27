@@ -24,6 +24,7 @@ from typing import Any
 
 from google.genai import types
 
+from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RESULT_SECONDS
 from hushh_mcp.one_adk.request_secrets import (
     consume_request_secret,
     resolve_request_secret,
@@ -467,7 +468,7 @@ def admit_plaid_result(
         )
     return store_request_secret(
         json.dumps({"owner": owner_id, "conversation": conversation_id, "results": admitted}),
-        ttl_seconds=60,
+        ttl_seconds=PRIVATE_RESULT_SECONDS,
     )
 
 

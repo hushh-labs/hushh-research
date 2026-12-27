@@ -34,16 +34,17 @@ export const VaultContext = createContext(null);
 export function usePersonaState() {
   return { activePersona: "investor", primaryNavPersona: "investor", personaTransitionTarget: null, riaSetupAvailable: false, riaSwitchAvailable: false, riaOnboardingStatus: null, switchPersona: async () => {} };
 }
-const onboarding = { turns: [], shownTurns: new Map(), shownTurnTimes: new Map(), onCustomName: () => undefined, answerNameFromText: () => "ignored" as const, dailyTip: null };
-export const useChatOnboarding = () => onboarding;
 export const useGmailConnectorStatus = () => ({ status: null, loadingStatus: false, presentation: {} });
 export const useRootChatDeferredReady = () => true;
-export const useOneVoiceLiveEnabled = () => false;
+const voiceReady = location.search.includes("bar=1");
+export const useOneVoiceLiveEnabled = () => voiceReady;
 export const useOneVoiceCommandsEnabled = () => false;
-export const useOneVoiceReadiness = () => ({ status: "unknown", liveEnabled: false, model: null, location: null, wsPath: null, microphoneOwner: "none" } as const);
+const readiness = voiceReady
+  ? { status: "resolved", serverStatus: "ready", liveEnabled: true, model: "test", location: null, wsPath: "", microphoneOwner: "none" } as const
+  : { status: "unknown", liveEnabled: false, model: null, location: null, wsPath: null, microphoneOwner: "none" } as const;
+export const useOneVoiceReadiness = () => readiness;
 export const useEffectiveAvatarUrl = () => null;
 export const useOneDisplayName = () => "One";
-export const useEntryWelcome = () => null;
 export const ModelPreferenceService = { get: async () => ({ choices: [], effective_model: "test" }) };
 const syntheticModelPreference = { choices: [], source: "owner_pod", effective_provider: "azure_openai", effective_model: "a-long-private-deployment-name", verification: "unverified" };
 const ignoreModelChange = () => {};

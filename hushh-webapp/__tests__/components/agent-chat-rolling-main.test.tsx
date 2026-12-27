@@ -189,9 +189,14 @@ function setLocked(locked: boolean) {
   advanceVaultSessionEpoch();
 }
 
+/** The chat's first draft waits for the test. Its places for more drafts are empty. */
+const holdReads = (finish: ((kept: keptDraft.KeptEmailDraft | null) => void)[]) =>
+  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(({ conversationId }) =>
+    conversationId === "main" ? new Promise((resolve) => { finish.push(resolve); }) : Promise.resolve(null));
+
 it.each(["lock", "lock and unlock at once"])("never shows a draft whose read ends after a %s", async (change) => {
   const finish: ((kept: keptDraft.KeptEmailDraft | null) => void)[] = [];
-  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+  holdReads(finish);
   const view = render(workspace());
   await screen.findByText("Saved answer from main");
   await waitFor(() => expect(finish.length).toBeGreaterThan(0));
@@ -213,7 +218,7 @@ it.each(["lock", "lock and unlock at once"])("never shows a draft whose read end
 
 it("reads a kept draft again when a token renewal cut the first read off", async () => {
   const finish: ((kept: keptDraft.KeptEmailDraft | null) => void)[] = [];
-  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+  holdReads(finish);
   render(workspace());
   await screen.findByText("Saved answer from main");
   await waitFor(() => expect(finish.length).toBeGreaterThan(0));

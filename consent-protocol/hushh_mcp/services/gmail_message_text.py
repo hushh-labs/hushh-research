@@ -12,7 +12,7 @@ import base64
 import binascii
 import codecs
 import re
-from collections.abc import Iterator
+from collections.abc import Container, Iterator
 from email.message import Message
 from html import escape
 from html.parser import HTMLParser
@@ -343,3 +343,42 @@ def cap_utf8(text: str, maximum: int) -> tuple[str, bool]:
     if len(encoded) <= maximum:
         return text, False
     return encoded[:maximum].decode("utf-8", errors="ignore").rstrip(), True
+
+
+# Shorter lines repeat by chance ("Thanks", a name), so they never decide a cut on their own.
+_REPEATED_LINE_CHARS = 20
+REPEATED_TEXT_MARK = "[repeats earlier messages]"
+
+
+def bare_text(text: str) -> str:
+    """Without quote marks and spacing, which every mail app adds differently."""
+    return re.sub(r"[\s>]+", "", text)
+
+
+def without_repeated_tail(body: str, earlier: str, earlier_lines: Container[str]) -> str:
+    """Drop the end of a reply that only repeats earlier messages of the same thread.
+
+    Compares words, not reply markers, so it works in any language. ``earlier`` is the `bare_text`
+    of those messages and ``earlier_lines`` that of each line. A quoted line may have been wrapped
+    again, so it matches anywhere. A line without a quote mark must be a whole earlier line, and
+    one alone is kept: "I approve the request" is an answer, even when it was asked for in those words.
+    """
+    lines = body.split("\n")
+    cut = len(lines)
+    own_place = False
+    unquoted = 0
+    for index in range(len(lines) - 1, -1, -1):
+        line = bare_text(lines[index])
+        quoted = lines[index].lstrip().startswith(">")
+        if quoted and own_place:
+            return body  # Words under a quote are the answer, even when they repeat.
+        if line and line not in (earlier if quoted else earlier_lines):
+            break
+        own_place = own_place or bool(line and not quoted)
+        if len(line) >= _REPEATED_LINE_CHARS:
+            unquoted += not quoted
+            if quoted or unquoted > 1:
+                cut = index
+    if cut == len(lines) or not "".join(lines[:cut]).strip():
+        return body  # A reply that only repeats is still what the person wrote.
+    return "\n".join(lines[:cut]).rstrip() + f"\n{REPEATED_TEXT_MARK}"

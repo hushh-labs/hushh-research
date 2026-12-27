@@ -882,7 +882,7 @@ export function DirectMessageLocationShareDialog({
                 <SegmentedControl
                   ariaLabel="Location share duration"
                   mobileColumns={2}
-                  className="w-full !grid !grid-cols-2"
+                  className="w-full max-sm:rounded-[25px] max-sm:[&_[role=radio]]:rounded-[22px]"
                   value={duration}
                   options={LOCATION_DURATION_OPTIONS}
                   onValueChange={(value) => {

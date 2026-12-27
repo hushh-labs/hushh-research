@@ -25,7 +25,7 @@ export type WaitingCard = {
   answer: (approve: number[], decline: number[], more: boolean) => void;
 };
 
-export type CardAnswer = { cardId: string; approve: number[]; decline: number[]; more: boolean };
+export type CardAnswer = { activity?: string; cardId: string; approve: number[]; decline: number[]; more: boolean };
 
 /** What the server is told about the card: no account id, reference or message text. */
 export function waitingCardContext(card: WaitingCard) {
@@ -54,7 +54,8 @@ export function parseCardAnswer(payload: unknown): CardAnswer | null {
   const approve = numbers(slots.approve);
   const decline = numbers(slots.decline);
   if (typeof slots.cardId !== "string" || !approve || !decline || typeof slots.more !== "boolean") return null;
-  return { cardId: slots.cardId, approve, decline, more: slots.more };
+  if (slots.activity !== undefined && typeof slots.activity !== "string") return null;
+  return { activity: slots.activity, cardId: slots.cardId, approve, decline, more: slots.more };
 }
 
 /**
@@ -62,7 +63,7 @@ export function parseCardAnswer(payload: unknown): CardAnswer | null {
  * when nothing was done.
  */
 export function applyCardAnswer(card: WaitingCard | null, answer: CardAnswer): boolean {
-  if (!card || answer.cardId !== card.cardId) return false;
+  if (!card?.fresh || answer.cardId !== card.cardId || (answer.activity !== undefined && answer.activity !== card.actionId)) return false;
   const picked = [...answer.approve, ...answer.decline];
   if (!picked.length || new Set(picked).size !== picked.length || picked.some((number) => number > card.options.length)) return false;
   if (!card.canPickSome && picked.length !== card.options.length) return false;

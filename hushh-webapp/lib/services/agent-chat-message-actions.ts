@@ -63,6 +63,31 @@ export function pairedExchange<T extends ExchangeMessage>(messages: readonly T[]
 }
 
 /**
+ * The reply a saved question may belong to when nothing here says so. Its cards wait with the
+ * question until the agent's receipt settles it.
+ */
+export function possibleReply<T extends ExchangeMessage>(messages: readonly T[], removed: readonly T[]): T[] {
+  const [question] = removed;
+  if (removed.length !== 1 || question?.role !== "user") return [];
+  let at = messages.findIndex((item) => item.id === question.id) + 1;
+  while (messages[at]?.ephemeral) at += 1;
+  const reply = messages[at];
+  return reply?.role === "assistant" ? [reply] : [];
+}
+
+/** What a reply is called: on screen, once saved, and by the request that wrote it. */
+export const replyIds = ({ id, serverMessageId, turnRunIds }: ExchangeMessage): string[] =>
+  [id, serverMessageId, turnRunIds?.at(-1)].filter((value): value is string => Boolean(value));
+
+/** Whether one of these ids was named. A row without a saved id is called "<turn>:<position>". */
+export const isNamedIn = (named: ReadonlySet<string>, ids: readonly (string | null | undefined)[]): boolean =>
+  ids.some((id) => {
+    if (!id) return false;
+    const turn = id.lastIndexOf(":");
+    return named.has(id) || (turn > 0 && named.has(id.slice(0, turn)));
+  });
+
+/**
  * Every id the agent may know this exchange by. A message just sent has no saved id on screen, and
  * a retried one has a run for each attempt, so its request ids go too.
  */
@@ -87,12 +112,13 @@ export function restoreMessages<T extends { id: string }>(
   return next;
 }
 
-/** Delete one whole exchange. Returns the ids the agent removed. */
+/** Delete one whole exchange. Returns the messages and turns the agent removed. No turn means it only
+ * noted the delete, and removes the rest before the next reply. */
 export async function deleteAgentChatMessage(
   conversationId: string,
   messageId: string,
   options: { vaultKey?: string | null; mayBeUnsaved?: boolean } = {},
-): Promise<{ deleted: boolean; messageIds: string[] }> {
+): Promise<{ deleted: boolean; messageIds: string[]; invocationIds: string[] }> {
   const cleanConversationId = conversationId.trim();
   const cleanMessageId = messageId.trim();
   if (!cleanConversationId || !cleanMessageId) {
@@ -105,7 +131,7 @@ export async function deleteAgentChatMessage(
   );
 
   // A reply that failed before the agent saved anything has nothing to remove there.
-  if (response.status === 404 && options.mayBeUnsaved) return { deleted: true, messageIds: [] };
+  if (response.status === 404 && options.mayBeUnsaved) return { deleted: true, messageIds: [], invocationIds: [] };
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as
       | { detail?: string | { message?: string }; message?: string }
@@ -122,13 +148,14 @@ export async function deleteAgentChatMessage(
   }
 
   const body = (await response.json().catch(() => null)) as
-    | { deleted?: unknown; deleted_message_ids?: unknown }
+    | { deleted?: unknown; deleted_message_ids?: unknown; deleted_invocation_ids?: unknown }
     | null;
   if (!body || body.deleted !== true) {
     throw new Error("Message deletion could not be verified.");
   }
-  const ids = Array.isArray(body.deleted_message_ids) ? body.deleted_message_ids : [];
-  return { deleted: true, messageIds: ids.filter((id): id is string => typeof id === "string") };
+  const ids = (value: unknown) =>
+    (Array.isArray(value) ? value : []).filter((id): id is string => typeof id === "string");
+  return { deleted: true, messageIds: ids(body.deleted_message_ids), invocationIds: ids(body.deleted_invocation_ids) };
 }
 
 const CARD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;

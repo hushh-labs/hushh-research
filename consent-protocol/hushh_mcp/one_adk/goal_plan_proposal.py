@@ -161,21 +161,9 @@ class SavedGoalEdits(TypedDict, total=False):
     steps: list[str]
 
 
-def goal_planning_available() -> bool:
-    """Planning in Chat goes live with scheduled task delivery and stops with it.
-
-    Dev and UAT are on. Production, which also names the dark stage, stays off until
-    ``HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`` is set. "0" turns it off anywhere.
-    """
-    from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
-        sandbox_scheduled_delivery_enabled,
-    )
-
-    return bool(sandbox_scheduled_delivery_enabled())
-
-
 def goal_conversation_enabled(state_get: Callable[..., object]) -> bool:
-    return state_get(STATE_EXECUTION_SURFACE) == "typed_chat" and goal_planning_available()
+    """Interactive planning belongs to typed Chat, independent of background delivery."""
+    return state_get(STATE_EXECUTION_SURFACE) == "typed_chat"
 
 
 # The full playbook is a skill reference, so an ordinary turn pays only for this line.
@@ -680,7 +668,7 @@ def goal_plan_proposal_from_result(result: object, *, workspace: bool = False) -
         zone_id=payload.get("zone_id"),
         mode=payload.get("mode"),
         goal_kind=payload.get("goal_kind"),
-        max_approaches=(MAX_CONVERSATIONAL_APPROACHES if goal_planning_available() else 2),
+        max_approaches=MAX_CONVERSATIONAL_APPROACHES,
     )
     if proposal["status"] != "proposal_ready":
         return None

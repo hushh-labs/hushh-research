@@ -41,6 +41,7 @@ import {
   type PrivateGoogleAccount,
   type PrivateGoogleConnectorChangedDetail,
 } from "@/lib/services/private-google-connections";
+import { GMAIL_ACCESS_EXPLANATION } from "@/lib/profile/mail-flow";
 import { cn } from "@/lib/utils";
 
 const GOOGLE_CONNECTORS = new Set<GoogleConnector>([
@@ -536,6 +537,7 @@ export function A2uiConnectorSurfaceCard({
                   : effectiveStatus === "unverified" ? "One could not verify access for this request."
                   : effectiveStatus === "restricted" ? "Review your deployment settings to use this connection."
                   : firstConnect && provider === "stripe_paying" ? meta.purpose
+                  : firstConnect && provider === "gmail" ? GMAIL_ACCESS_EXPLANATION
                   : firstConnect ? `Connect ${meta.displayName} to continue.`
                   : meta.purpose}
               </SurfaceCardDescription>

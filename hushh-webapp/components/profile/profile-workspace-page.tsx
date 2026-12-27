@@ -101,7 +101,8 @@ import {
   type ProfileStackEntry,
 } from "@/components/profile/profile-stack-navigator";
 import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-finance-preferences-panel";
-import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
+import { SuggestedWritingStyleSection } from "@/components/profile/communication-preferences-section";
+import { MEMORY_PAGES_HREF } from "@/lib/agent/memory-removal-receipt";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
 import { GeminiRuntimeSettingsView, useGeminiRuntimeSettingsModel } from "@/components/connections/gemini-runtime-settings-card";
@@ -1353,6 +1354,7 @@ function ProfilePageContent({
     userId: applicationOwnerId ?? null, vaultKey, vaultOwnerToken,
     onGemini: () => updateProfileView({ panel: "preferences", detail: "gemini" }, "push"),
     onVoice: () => updateProfileView({ panel: "preferences", detail: "voice" }, "push"),
+    onCoreFiles: () => router.push(MEMORY_PAGES_HREF),
   });
   const [nativeVoiceAvailable, setNativeVoiceAvailable] = useState(false);
   const voiceParent = profilePanelParentForPresentation("preferences", panePresentation?.history);
@@ -3867,6 +3869,13 @@ function ProfilePageContent({
   const appearanceControls = <ProfileAppearanceControls value={appAccent} nativeContext={preferenceChrome} />;
   const preferencesContent = (
     <div className="profile-preferences-content space-y-4">
+      <SuggestedWritingStyleSection
+        nativeScene={presentation === "native-page"}
+        userId={applicationOwnerId ?? null}
+        vaultKey={vaultKey}
+        vaultOwnerToken={vaultOwnerToken}
+        onRequestUnlock={() => requestVaultUnlock("profile_data")}
+      />
       {isPanePresentation && (!isNative() || !nativeControlsEligible) ? (
         <ProfileAppearancePreferences
           accent={appAccent}
@@ -3880,6 +3889,7 @@ function ProfilePageContent({
           onVoiceClick={() =>
             updateProfileView({ panel: "preferences", detail: "voice" }, "push")
           }
+          onCoreFilesClick={() => router.push(MEMORY_PAGES_HREF)}
         />
       ) : (
       <>
@@ -3908,6 +3918,14 @@ function ProfilePageContent({
             updateProfileView({ panel: "preferences", detail: "voice" }, "push")
           }
         />
+        <SettingsRow
+          icon={PROFILE_ICONS.guide}
+          iconTone="capability"
+          title="Style and core files"
+          description="Purpose, writing and memory."
+          chevron
+          onClick={() => router.push(MEMORY_PAGES_HREF)}
+        />
       </SettingsGroup>
       </>
       )}
@@ -3915,19 +3933,12 @@ function ProfilePageContent({
       <ProfileDisclosureGroup
         icon={PROFILE_ICONS.preferences}
         title="More preferences"
-        description="Send key, interface options, and response style."
+        description="Send key and interface options."
         testId="preferences-more-toggle"
       >
         <div className="space-y-4 p-3">
           <ChatSendPreference />
           <ExperimentalNativeInterface />
-          <CommunicationPreferencesSection
-            nativeScene={presentation === "native-page"}
-            userId={applicationOwnerId ?? null}
-            vaultKey={vaultKey}
-            vaultOwnerToken={vaultOwnerToken}
-            onRequestUnlock={() => requestVaultUnlock("profile_data")}
-          />
         </div>
       </ProfileDisclosureGroup>
     </div>

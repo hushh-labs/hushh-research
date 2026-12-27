@@ -80,6 +80,11 @@ describe("the reply window", () => {
     expect(pod).toHaveBeenCalledTimes(1);
   });
 
+  it("passes on why an email cannot be answered", async () => {
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "REPLY_TARGET_IS_OWNER" } }, { status: 422 }));
+    await expect(MailFollowupsService.blankReply(fresh(), sid("w"), signal())).rejects.toThrow("This email is from you. Write a new email instead.");
+  });
+
   it("asks for a draft that stays with the person being answered", async () => {
     pod.mockResolvedValueOnce(written());
     await MailFollowupsService.draft(fresh(), sid("w"), "Reply", signal(), { direct: true, fresh: true });

@@ -74,6 +74,10 @@ LABEL ai.hussh.push-serving-gate="v1"
 # Circle chat loads this catalogue while FastAPI imports its routes. Fail the
 # build if the Cloud Build upload filter omitted it, before deploying a revision.
 RUN test -s hushh_mcp/data/emoji-reactions.v1.json
+# Inline MIME CID email assets must survive upload so every One email renders at 0ms.
+RUN test -s hushh_mcp/data/email-assets/hushh-mark.png \
+    && test -s hushh_mcp/data/email-assets/icon-x-slate.png \
+    && test -s hushh_mcp/data/email-assets/icon-x-light.png
 
 # Validate the filtered image contents with the runtime loader. compileall alone
 # cannot detect a missing YAML prompt_reference. No model or network calls.

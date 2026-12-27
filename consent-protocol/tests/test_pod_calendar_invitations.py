@@ -238,9 +238,41 @@ def test_the_list_names_invitations_by_digest_and_carries_only_allowlisted_field
         {"id": "holidays", "name": "Holidays", "reason": "free_busy_only"}
     ]
     text = response.text
-    # No guest list, no guest address, no provider id of an event or a conflict.
+    # Names and states only. No guest address or provider event IDs.
     assert "guest-one@example.com" not in text and "provider-secret" not in text
-    assert '"invite-1"' not in text and "attendees" not in first
+    assert '"invite-1"' not in text and first["attendee_count"] == 3
+    assert first["attendees"][1]["display_name"] == "Guest One"
+    assert first["attendees"][1]["response_status"] == "accepted"
+    assert all("email" not in guest for guest in first["attendees"])
+
+
+def test_private_invitation_preserves_agenda_links_and_at_signs(served, monkeypatch):
+    original = served.schedule.invitations
+    maps = "https://www.google.com/maps/place/Square/@37.776,-122.427,15z"
+
+    async def invitations(**kwargs):
+        result = await original(**kwargs)
+        result["events"][0].update(
+            title="Dinner@8 with Sam",
+            location=maps,
+            description=(
+                'Ask <a href="mailto:sam@example.test">Sam</a> first. '
+                "Please bring the signed contract and the deck today<br>"
+                "Monday &amp; Tuesday\nNext steps: sam+notes&#64;example.test"
+            ),
+        )
+        return result
+
+    monkeypatch.setattr(served.schedule, "invitations", invitations)
+    response = _post(served, LIST, WINDOW)
+    assert response.status_code == 200
+    first = response.json()["events"][0]
+    assert first["title"] == "Dinner@8 with Sam"
+    assert first["location"] == maps
+    assert first["description"] == (
+        "Ask Sam first. Please bring the signed contract and the deck today\n"
+        "Monday & Tuesday\nNext steps:"
+    )
 
 
 def test_every_door_needs_the_owners_own_session(served):
@@ -596,5 +628,415 @@ def test_every_owner_action_door_is_rate_limited():
     from api.middlewares.rate_limit import limiter
 
     limited = set(limiter._route_limits)
-    for name in ("meeting_response", "invitation_response", "invitation_offer"):
+    for name in ("meeting_response", "invitation_response", "invitation_offer", "invitation_batch"):
         assert f"api.routes.one.pod_calendar_invitations.pod_actions_calendar_{name}" in limited
+
+
+@pytest.mark.asyncio
+async def test_batch_only_retries_confirmed_failures_and_rechecks_series_and_owner():
+    import asyncio
+    import copy
+    import time
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import calendar_rsvp_batch as batch
+    from hushh_mcp.services.calendar_invitation_review import digest, sign_review
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+    owner = "person"
+    email = "owner@example.test"
+    binding = (owner, "calendar", "grant", "subject", "1", "read")
+    card = f"{int(time.time())}." + "a" * 24
+    events = []
+    items = []
+    for n in range(4):
+        ref = digest(n)
+        rev = digest("revision", n)
+        events.append(
+            dict(
+                id=f"i{n}",
+                can_respond=True,
+                calendar_id="primary",
+                etag="v1",
+                response_status="needsAction",
+                recurring_event_id=f"s{n}",
+                series_available=True,
+                master_revision=digest("v1"),
+                review_ref=ref,
+                review_revision=rev,
+                conflicts=[{}],
+            )
+        )
+        items.append(
+            dict(
+                ref=ref,
+                revision=rev,
+                proof=sign_review(
+                    owner,
+                    "chat",
+                    card,
+                    "default",
+                    email,
+                    WINDOW["start_at"],
+                    WINDOW["end_at"],
+                    "UTC",
+                    ref,
+                    rev,
+                    binding,
+                ),
+                response="accepted" if n < 2 else "declined",
+                scope="instance" if n == 1 else "series",
+                note="Thanks",
+                acknowledge_conflicts=True,
+            )
+        )
+
+    def request(rows):
+        return doors.InvitationBatch(**WINDOW, card=card, chat="chat", items=rows)
+
+    class Log:
+        def __init__(self):
+            self.rows = []
+
+        async def replay(self):
+            return self.rows.copy()
+
+        async def append(self, kind, payload, expected_seq=None):
+            if expected_seq is not None and expected_seq != len(self.rows):
+                raise batch.PodLogConflict()
+            self.rows.append(
+                dict(seq=len(self.rows) + 1, kind=kind, payload=copy.deepcopy(payload))
+            )
+
+    writes = []
+
+    async def provider(**kw):
+        target = kw["path"].split("/")[-1]
+        assert kw["expected_binding"] == binding
+        person = {"email": email, "responseStatus": "needsAction"}
+        if kw["method"] == "GET":
+            return {
+                "id": target,
+                "attendees": [person],
+                "etag": "v1",
+                **(
+                    {"recurrence": ["RRULE:FREQ=DAILY"]}
+                    if target.startswith("s")
+                    else {"recurringEventId": "s" + target[1]}
+                ),
+            }
+        assert kw["headers"] == {"If-Match": "v1"}
+        assert kw["payload"]["attendeesOmitted"] is True
+        assert kw["payload"]["attendees"][0]["comment"] == "Thanks"
+        await kw["before_write"]()
+        writes.append(target)
+        if target == "s3" and writes.count(target) == 1:
+            raise GoogleConnectionError("Busy", status_code=429)
+        return {"id": target, "attendees": kw["payload"]["attendees"]}
+
+    log = Log()
+    current = AsyncMock()
+    schedule = SimpleNamespace(
+        _read_binding=AsyncMock(return_value=binding),
+        invitations=AsyncMock(
+            return_value={"events": events, "complete": True, "account_email": email}
+        ),
+        attendance_patch=CalendarScheduleService.attendance_patch,
+        calendar=SimpleNamespace(
+            _request=provider,
+            connections=SimpleNamespace(status=AsyncMock(return_value={"google_email": email})),
+        ),
+    )
+
+    async def run(rows, store=log):
+        return (await batch.execute(store, owner, request(rows), schedule, current))["results"]
+
+    with pytest.raises(ValidationError):
+        request([items[0], items[0]])
+    with pytest.raises(batch.ReviewRefused):
+        await run([{**items[0], "proof": "0" * 64}])
+    with pytest.raises(batch.ReviewRefused):
+        await run(items, None)
+    assert not writes
+
+    class Contended(Log):
+        async def append(self, kind, payload, expected_seq=None):
+            assert expected_seq is not None
+            raise batch.PodLogConflict("another worker reserved first")
+
+    with pytest.raises(batch.ReviewRefused) as unavailable:
+        await run(items, Contended())
+    assert unavailable.value.status == 503
+    assert not writes
+    first, duplicate = await asyncio.gather(run(items), run(items))
+    assert sorted(writes) == ["i1", "s0", "s2", "s3"]
+    assert sorted(row["status"] for row in first) == ["accepted", "accepted", "declined", "failed"]
+    assert len(duplicate) == 4
+    assert await run(items) == first
+    assert len(writes) == 4
+    retry = await run([{**items[3], "attempt": 1}])
+    assert retry[0]["status"] == "declined" and writes.count("s3") == 2
+    assert len(writes) == 5
+    assert (await run([{**items[0], "acknowledge_conflicts": False}], Log()))[0][
+        "status"
+    ] == "changed"
+    events[0]["recurring_event_id"] = "changed"
+    assert (await run(items[:1], Log()))[0]["status"] == "changed"
+    events[0]["recurring_event_id"] = "s0"
+    events[0]["master_revision"] = digest("changed")
+    assert (await run(items[:1], Log()))[0]["status"] == "changed"
+    assert len(writes) == 5
+    events[0]["master_revision"] = digest("v1")
+    for field, changed in [
+        ("can_respond", False),
+        ("review_revision", "different"),
+        ("etag", "stale"),
+        ("series_available", False),
+        ("response_status", "accepted"),
+    ]:
+        old = events[0][field]
+        events[0][field] = changed
+        assert (await run(items[:1], Log()))[0]["status"] == "changed", field
+        events[0][field] = old
+    assert (await run([{**items[0], "scope": "instance", "response": "declined"}]))[0] == first[0]
+    with pytest.raises(batch.ReviewRefused):
+        await run([{**items[0], "attempt": 1}], Log())
+    old_request = request(items[:1])
+    with pytest.raises(batch.ReviewRefused):
+        batch.verify(old_request, "different", binding, email)
+    with pytest.raises(batch.ReviewRefused):
+        batch.verify(old_request, owner, (*binding, "replaced"), email)
+    with pytest.raises(batch.ReviewRefused):
+        batch.verify(old_request, owner, binding, None)
+    old_request.card = f"{int(time.time()) - 1801}." + "b" * 24
+    with pytest.raises(batch.ReviewRefused):
+        await batch.claim(Log(), owner, old_request)
+    schedule.invitations.return_value["complete"] = False
+    assert (await run(items[:1], Log()))[0]["status"] == "changed"
+    schedule.invitations.return_value["complete"] = True
+    assert len(writes) == 5
+    view = doors.InvitationList(**WINDOW, review_card=card, review_chat="chat")
+    assert len(await batch.restore_receipts(log, owner, view, [])) == 4
+    assert not await batch.restore_receipts(log, "another", view, [])
+    view.review_chat = "elsewhere"
+    assert not await batch.restore_receipts(log, owner, view, [])
+
+    async def refused(**kw):
+        if kw["method"] == "GET":
+            return await provider(**kw)
+        await kw["before_write"]()
+        raise GoogleConnectionError("Denied", status_code=403)
+
+    schedule.calendar._request = refused
+    assert (await run(items[:1], Log()))[0]["status"] == "failed"
+
+    async def changed(**kw):
+        raw = await provider(**kw)
+        if kw["method"] == "GET":
+            raw["attendees"][0]["responseStatus"] = "declined"
+        return raw
+
+    schedule.calendar._request = changed
+    assert (await run(items[:1], Log()))[0]["status"] == "changed"
+    assert len(writes) == 5
+
+    async def no_confirmation(**kw):
+        if kw["method"] == "GET":
+            return await provider(**kw)
+        await kw["before_write"]()
+        return {"id": "i1", "attendees": [{"email": email, "responseStatus": "accepted"}]}
+
+    schedule.calendar._request = no_confirmation
+    assert (await run(items[1:2], Log()))[0]["status"] == "unknown"
+
+    async def timeout(**kw):
+        if kw["method"] == "GET":
+            if "timeout" in writes:
+                raise TimeoutError()
+            return await provider(**kw)
+        await kw["before_write"]()
+        writes.append("timeout")
+        raise TimeoutError()
+
+    schedule.calendar._request = timeout
+    uncertain = Log()
+    assert (await run(items[1:2], uncertain))[0]["status"] == "unknown"
+    calls = len(uncertain.rows)
+    blocked = await run([{**items[1], "attempt": 1}], uncertain)
+    assert blocked[0]["status"] == "unknown" and blocked[0]["attempt"] == 0
+    assert len(uncertain.rows) == calls and writes.count("timeout") == 1
+
+    for landed, expected in [
+        ("accepted", "accepted"),
+        ("needsAction", "failed"),
+        ("changed", "unknown"),
+        ("wrong_target", "unknown"),
+        ("different_response", "unknown"),
+    ]:
+        sent = []
+
+        async def uncertain_patch(sent=sent, landed=landed, **kw):
+            if kw["method"] == "GET":
+                result = await provider(**kw)
+                if sent and landed != "needsAction":
+                    if landed == "wrong_target":
+                        result["id"] = "another"
+                    elif landed == "different_response":
+                        result["attendees"][0]["responseStatus"] = "declined"
+                    else:
+                        result["etag"] = "v2"
+                        if landed == "accepted":
+                            result["attendees"] = sent[0]["attendees"]
+                return result
+            await kw["before_write"]()
+            sent.append(kw["payload"])
+            raise GoogleConnectionError("Timeout", status_code=504)
+
+        schedule.calendar._request = uncertain_patch
+        store = Log()
+        assert (await run(items[:1], store))[0]["status"] == expected
+        assert (await run(items[:1], store))[0]["status"] == expected
+        assert len(sent) == 1
+        if expected == "failed":
+            schedule.calendar._request = provider
+            assert (await run([{**items[0], "attempt": 1}], store))[0]["status"] == "accepted"
+    for chat, limit in [(digest(owner, "chat"), 50), ("other", 80)]:
+        limited = Log()
+        await limited.append(
+            batch.KIND, {"time": int(time.time()), "chat": chat, "claimed": limit, "rows": {}}
+        )
+        with pytest.raises(batch.ReviewRefused) as refused:
+            await run(items, limited)
+        assert refused.value.status == 429
+
+
+def test_batch_is_not_admitted_on_a_read_only_pod_session(served, monkeypatch):
+    import time
+
+    from api.routes.one import pod_session
+
+    def read_only(authorization, *, role, scope):
+        assert role == "app" and scope == "pod.act"
+        raise HTTPException(status_code=403, detail="scope_not_granted")
+
+    monkeypatch.setattr(pod_session, "verified_session", read_only)
+
+    payload = {
+        **WINDOW,
+        "chat": "one",
+        "card": str(int(time.time())) + "." + "a" * 24,
+        "items": [
+            dict(
+                ref="a" * 64,
+                revision="b" * 64,
+                proof="c" * 64,
+                response="declined",
+                scope="instance",
+            )
+        ],
+    }
+    url = "/api/one/pod/actions/calendar/invitation-batch"
+    assert served.client.post(url, json=payload).status_code in {401, 403}
+    assert _post(served, url, payload).status_code in {401, 403}
+    assert served.schedule.reads == [] and served.schedule.replies == []
+
+
+def test_tool_to_pod_series_reply_and_sealed_receipt_across_new_requests(monkeypatch, tmp_path):
+    import asyncio
+    from dataclasses import replace
+
+    from api.routes.one import pod_session
+    from hushh_mcp.agents.calendar import tools
+    from hushh_mcp.one_adk.native_chat_output import client_directives
+
+    app = _serve(monkeypatch, tmp_path, (*h.SCOPES["calendar"], LIST_SCOPE))
+    app.client.app.include_router(doors.router)
+    login = replace(
+        h.credential("calendar", (*h.SCOPES["calendar"], LIST_SCOPE)), account_email=h.EMAIL
+    )
+    h.store.set_active_connector_credentials({"calendar": login})
+    read = pod_session.verified_session
+
+    def session(authorization, *, role, scope):
+        auth, claims = read(authorization, role=role, scope="pkm.read")
+        assert scope in {"pkm.read", "pod.act"}
+        return auth, {**claims, "scopes": [scope]}
+
+    monkeypatch.setattr(pod_session, "verified_session", session)
+    url = h.CALENDAR + "/calendars/primary/events"
+    common = dict(
+        summary="Standup",
+        etag='"v1"',
+        status="confirmed",
+        start={"dateTime": START},
+        end={"dateTime": END},
+        attendees=[
+            {"email": h.EMAIL, "self": True, "responseStatus": "needsAction"},
+            {"email": "host@example.test", "organizer": True, "responseStatus": "accepted"},
+        ],
+        organizer={"email": "host@example.test"},
+    )
+    item = dict(common, id="instance", recurringEventId="series", originalStartTime=common["start"])
+    master = dict(common, id="series", recurrence=["RRULE:FREQ=DAILY"])
+    app.google.on("GET", url, {"items": [item], "timeZone": "UTC"})
+    app.google.on("GET", url + "/instance", item)
+    app.google.on("GET", url + "/series", master)
+    app.google.on(
+        "PATCH", url + "/series", lambda req: {**master, "attendees": h.body(req)["attendees"]}
+    )
+    try:
+        with app.client:
+
+            async def review_turn():
+                context = h.tool_context()
+                service = tools.get_google_calendar_service()
+                assert await service.connections.read_grant_binding(
+                    user_id=OWNER, service="calendar"
+                ), type(service)
+                assert (await service.connections.status(user_id=OWNER, service="calendar"))[
+                    "google_email"
+                ] == h.EMAIL
+                return context, await tools.calendar_invitations(context, **WINDOW)
+
+            ctx, answer = asyncio.run(review_turn())
+            assert answer.get("pending_count") == 1, answer.get("reason_code")
+            key = "hussh:pending_directive:calendar_invitations"
+            directive = client_directives(
+                SimpleNamespace(
+                    partial=False, actions=SimpleNamespace(state_delta={key: ctx.state[key]})
+                )
+            )[0]
+            payload = directive["payload"]
+            review = payload["review"]
+            window = {
+                "start_at": payload["startAt"],
+                "end_at": payload["endAt"],
+                "time_zone": payload["timeZone"],
+            }
+            query = {**window, "review_chat": review["chat"], "review_card": review["card"]}
+            initial = _post(app, LIST, query)
+            assert initial.status_code == 200, initial.text[:200]
+            card = initial.json()["events"][0]
+            assert card["series_available"] and len(card["attendees"]) == 2
+            row = review["rows"][0]
+            assert card["review_revision"] == row["revision"]
+            request = {
+                **window,
+                "chat": review["chat"],
+                "card": review["card"],
+                "items": [{**row, "response": "accepted", "scope": "series"}],
+            }
+            endpoint = "/api/one/pod/actions/calendar/invitation-batch"
+            assert not app.google.calls("PATCH", url + "/series")
+            response = _post(app, endpoint, request)
+            assert response.status_code == 200, response.text[:220]
+            assert response.json()["results"][0]["status"] == "accepted"
+            assert _post(app, endpoint, request).json() == response.json()
+            assert _post(app, LIST, query).json()["receipts"] == response.json()["results"]
+            assert len(app.google.calls("PATCH", url + "/series")) == 1
+            assert not app.google.calls("PATCH", url + "/instance")
+            app.state["held"] = False
+            assert _post(app, endpoint, request).status_code == 409
+    finally:
+        h.uninstall()

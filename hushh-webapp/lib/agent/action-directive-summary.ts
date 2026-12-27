@@ -507,6 +507,9 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
       details: connectNavigation.details,
     };
   }
+  if (actionId === "people.profile.connect") {
+    return { summary: "Send a request to this profile?", details: [] };
+  }
   if (actionId === "connect.send_request") {
     if (Array.isArray(slots.people)) {
       const card = connectPersonCard(actionId, slots);

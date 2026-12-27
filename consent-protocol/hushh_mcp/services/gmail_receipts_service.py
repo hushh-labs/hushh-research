@@ -2874,6 +2874,8 @@ class GmailReceiptsService:
         for raw in raw_messages:
             if not isinstance(raw, dict):
                 continue
+            if "DRAFT" in (raw.get("labelIds") or []):
+                continue  # Not sent, so the other person is still waiting.
             headers = self._extract_headers(raw)
             from_name, from_email = self._parse_from_header(headers.get("from", ""))
             messages.append(
@@ -2885,7 +2887,7 @@ class GmailReceiptsService:
                     received_at=self._message_received_at(raw, headers),
                 )
             )
-        if not messages:
+        if not raw_messages:
             return None
         messages.sort(key=lambda m: m.received_at or datetime.min.replace(tzinfo=timezone.utc))
         return NudgeThread(thread_id=thread_id, messages=tuple(messages))

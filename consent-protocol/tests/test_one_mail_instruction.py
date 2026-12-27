@@ -47,7 +47,8 @@ def test_mail_routing_has_one_owner_per_request_kind():
     assert "searching across all connected mailboxes by default" in composed
     assert "unless the person explicitly asks for saved receipts" not in composed
     assert "purchase history or recorded invoice status" in composed
-    assert "Ask before widening to Mail" in composed
+    assert "When it says to search Gmail, do it at once; never ask first." in composed
+    assert "Ask before widening" not in composed
     assert "list_recent_receipts on device when offered" in composed
     assert "receipt_spending for totals" in composed
     assert "Never infer payment." in composed

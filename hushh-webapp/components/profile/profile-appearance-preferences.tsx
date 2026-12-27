@@ -6,6 +6,7 @@ import {
   ProfilePreferenceAccentIcon,
   ProfilePreferenceAiConnectionIcon,
   ProfilePreferenceAppearanceIcon,
+  ProfilePreferenceGuideBookIcon,
   ProfilePreferenceReasoningIcon,
   ProfilePreferenceVoiceIcon,
 } from "./profile-pane-icons";
@@ -33,6 +34,7 @@ type AppearancePreferencesProps = {
   onAccentChange: (accent: AppAccent) => void;
   onGeminiClick: () => void;
   onVoiceClick: () => void;
+  onCoreFilesClick: () => void;
 };
 
 function RowCopy({ title, description }: { title: string; description?: string }) {
@@ -52,6 +54,7 @@ export function ProfileAppearancePreferences({
   onAccentChange,
   onGeminiClick,
   onVoiceClick,
+  onCoreFilesClick,
 }: AppearancePreferencesProps) {
   const [settings, updateSettings] = useSettings();
   const appearanceMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
@@ -59,6 +62,7 @@ export function ProfileAppearancePreferences({
   const reasoningMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
   const aiMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const voiceMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
+  const coreFilesMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const toggleAgentTrace = async (showAgentTrace: boolean) => {
     try {
       await updateSettings({ showAgentTrace });
@@ -193,6 +197,21 @@ export function ProfileAppearancePreferences({
             <ProfilePreferenceVoiceIcon />
           </span>
           <RowCopy title="Voice" description="Abilities and safety controls." />
+          <span className={`${styles.trailing} ${styles.chevron}`}>
+            <CaretRight aria-hidden="true" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.row} ${styles.action}`}
+          onClick={onCoreFilesClick}
+          {...coreFilesMotion}
+        >
+          <span className={styles.icon}>
+            <ProfilePreferenceGuideBookIcon />
+          </span>
+          <RowCopy title="Style and core files" description="Purpose, writing and memory." />
           <span className={`${styles.trailing} ${styles.chevron}`}>
             <CaretRight aria-hidden="true" />
           </span>

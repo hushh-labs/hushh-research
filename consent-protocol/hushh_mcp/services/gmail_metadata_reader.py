@@ -38,10 +38,12 @@ from hushh_mcp.services.gmail_message_text import (
     MessageTextError,
     _safe_mail_link,
     attachment_filenames,
+    bare_text,
     cap_utf8,
     message_html,
     message_text,
     message_text_with_links,
+    without_repeated_tail,
 )
 from hushh_mcp.services.gmail_nudges import derive_needs_reply_nudges
 from hushh_mcp.services.gmail_receipt_scanner import (
@@ -136,7 +138,16 @@ _CONNECTION_ERROR_CODES = frozenset(
         "domain_policy",
     }
 )
-_NUDGE_QUERY = "in:inbox category:primary newer_than:30d -in:spam -in:trash"
+# Only 25 messages are looked at, so automated senders are left out here: a busy morning of
+# notifications could fill every place before anybody who wrote.
+# Gmail's search can return Updates mail for Primary, so the other tabs are named too.
+_ORDINARY_MAIL = "-category:promotions -category:social"
+_NOT_IN_OTHER_TABS = f"{_ORDINARY_MAIL} -category:updates -category:forums"
+_NUDGE_QUERY = (
+    f"in:inbox category:primary {_NOT_IN_OTHER_TABS} newer_than:30d -in:spam -in:trash "
+    "-{from:noreply from:no-reply from:donotreply from:do-not-reply from:mailer-daemon "
+    "from:notification from:notifications}"
+)
 # Per-message reads for one listing page run concurrently, bounded so a page
 # never opens more than this many provider requests at once.
 _FETCH_CONCURRENCY = 8
@@ -172,7 +183,6 @@ def _shared_http_client() -> httpx.AsyncClient:
 _PLAIN_WORDS = re.compile(r"[\w'()\s]+")
 # "from:target.com" or "after:123", and the OR between them: what is left are words to look for.
 _OPERATOR = re.compile(r"""-?\b(?!subject:)\w+:(?:"[^"]*"|\([^)]*\)|\S+)|\b(?:OR|AND)\b""")
-_ORDINARY_MAIL = "-category:promotions -category:social"
 _BODY_OPERATIONS = frozenset({"read_message", "read_thread", "read_message_by_id", "analyze_mail"})
 MAX_BODY_MESSAGES = 5
 MAX_ALSO_FIND = 3
@@ -180,6 +190,8 @@ MAX_ALSO_FIND = 3
 MAX_ANALYSIS_MESSAGES = 45
 # A thread answer reads its newest messages; older ones are reported as omitted.
 _MAX_THREAD_MESSAGES = 10
+# When the owner asks in chat for a whole thread, One reads this many.
+_MAX_FULL_THREAD_MESSAGES = 40
 # Readable text shared by every message in one answer, inside the 24-KB result.
 _BODY_TEXT_BUDGET = 16000
 # Dedicated budget for analyze_mail so 40-45 recent messages are never silently
@@ -187,6 +199,8 @@ _BODY_TEXT_BUDGET = 16000
 _ANALYSIS_BODY_TEXT_BUDGET = 60000
 _ANALYSIS_RESULT_JSON_BUDGET = 96000
 _RESULT_JSON_BUDGET = 24000
+# Coverage is added after the trim, and the private agent refuses a larger result.
+_COVERAGE_JSON_BYTES = 500
 _FULL_FIELDS = "id,threadId,internalDate,labelIds,payload"
 MailOperation = Literal[
     "list_needs_reply",
@@ -406,13 +420,30 @@ def _also_find(arguments: dict[str, Any]) -> tuple[str, ...]:
     return tuple(query.strip() for query in queries)
 
 
-def _recipient_label(value: str) -> str:
-    """First recipient's display name or address, plus how many others."""
-    recipients = [name or address for name, address in getaddresses([value]) if name or address]
+def _recipient_label(value: str, shown: int = 1, owner: str | None = None) -> str:
+    """The first recipients' display names or addresses, plus how many others.
+
+    ``owner`` is the mailbox's own address, named as such so nobody else's task looks like theirs.
+    """
+    recipients = [
+        "the mailbox owner" if owner and address.lower() == owner.lower() else name or address
+        for name, address in getaddresses([value])
+        if name or address
+    ]
     if not recipients:
         return "Unknown recipient"
-    extra = len(recipients) - 1
-    return recipients[0] + (f" (+{extra} more)" if extra else "")
+    extra = len(recipients) - shown
+    if "the mailbox owner" in recipients[shown:]:
+        recipients[shown - 1] = "the mailbox owner"  # Never hidden behind "+N more".
+    return ", ".join(recipients[:shown]) + (f" (+{extra} more)" if extra > 0 else "")
+
+
+def _standing(item: dict[str, Any]) -> dict[str, Any]:
+    """Whether a message was ever sent, and who it is addressed to."""
+    return {
+        **({"draft": True} if item.get("draft") else {}),
+        **{key: _label(item[key], 320)[0] for key in ("to", "cc") if item.get(key)},
+    }
 
 
 def _validate_message(message: Any, *, max_headers: int = 16) -> None:
@@ -527,6 +558,17 @@ async def _forbidden_code(response: httpx.Response) -> str:
     return "permission_denied"
 
 
+def _drop_repeats(items: list[dict[str, Any]], messages: list[dict[str, Any]]) -> None:
+    """Keep each message's own words; the text it quotes is already in an earlier item."""
+    earlier: dict[str, tuple[str, set[str]]] = {}
+    pairs = zip(items, messages, strict=True)
+    for item, message in sorted(pairs, key=lambda pair: int(pair[1].get("internalDate") or 0)):
+        thread, body = str(message.get("threadId") or ""), item["body"]
+        text, lines = earlier.get(thread, ("", set()))
+        item["body"] = without_repeated_tail(body, text, lines)
+        earlier[thread] = text + bare_text(body), lines | set(map(bare_text, body.split("\n")))
+
+
 def _share_body_budget(items: list[dict[str, Any]], budget: int) -> bool:
     """Share remaining bytes equally after satisfying shorter messages first."""
     shortened = False
@@ -536,6 +578,29 @@ def _share_body_budget(items: list[dict[str, Any]], budget: int) -> bool:
         item.update(body=body, body_truncated=cut)
         shortened |= cut
         budget -= len(body.encode())
+    return shortened
+
+
+def _newest_first_budget(items: list[dict[str, Any]], budget: int) -> bool:
+    """Shorten the oldest messages of a thread first: the newest say where it stands."""
+    newest = sorted(items, key=lambda row: str(row["received_at"] or ""))[::-1]
+    sizes = [len(row["body"].encode()) for row in newest]
+    # Half is for the newest and half is shared by all, so the oldest are never emptied.
+    half = budget // 2
+    given = [min(size, half // len(sizes) if index else half) for index, size in enumerate(sizes)]
+    budget -= sum(given)
+    for index, size in enumerate(sizes[1:], 1):
+        # Half at most, so one long message leaves something for the others.
+        more = min(size - given[index], max(budget // 2, budget // (len(sizes) - index)))
+        given[index] += more
+        budget -= more
+    shortened = False
+    for item, size, share in zip(newest, sizes, given, strict=True):
+        extra = min(size - share, budget)
+        budget -= extra
+        body, cut = cap_utf8(item["body"], share + extra)
+        item.update(body=body, body_truncated=cut)
+        shortened |= cut
     return shortened
 
 
@@ -1151,12 +1216,15 @@ class GmailMetadataReader:
         whole_thread: bool = True,
         include_headers: bool = False,
         every_message: bool = False,
+        long_thread: bool = False,
     ) -> dict[str, Any]:
         """Read full chronological threads or specific messages by server-minted IDs.
 
         ``every_message`` is for the owner reading their own conversation: a message whose text
         cannot be decoded keeps its place, marked ``unreadable``, instead of failing the read, and
         `left_out_messages` names the older ones that did not fit.
+
+        ``long_thread`` is for chat: up to 40 messages, each without the earlier mail it quotes.
         """
         if mailbox not in _MAILBOX_LABELS:
             raise GmailMetadataError("invalid_argument")
@@ -1180,6 +1248,7 @@ class GmailMetadataReader:
                 whole_thread=whole_thread,
                 include_headers=include_headers,
                 every_message=every_message,
+                long_thread=long_thread,
             )
 
         return await self._session(body, reads_bodies=True)
@@ -1210,7 +1279,7 @@ class GmailMetadataReader:
             raise GmailMetadataError("invalid_argument")
         bounded_pages = max(1, min(int(max_pages), 8))
         bounded_messages = max(1, min(int(max_messages), 300))
-        bounded_hydrations = max(0, min(int(max_body_hydrations), 50))
+        bounded_hydrations = max(0, min(int(max_body_hydrations), 120))
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
             label = _MAILBOX_LABELS[mailbox]
@@ -2100,6 +2169,14 @@ class GmailMetadataReader:
         elif operation != "list_recent" and query:
             params["q"] = query
         listing = await self._get(client, token, "/messages", params, recheck=recheck)
+        if (
+            operation == "list_needs_reply"
+            and not listing.get("messages")
+            and not listing.get("nextPageToken")
+        ):
+            # Gmail may not sort a mailbox into tabs, so an empty Primary is not an empty inbox.
+            params["q"] = params["q"].replace("category:primary ", "")
+            listing = await self._get(client, token, "/messages", params, recheck=recheck)
         entries = listing.get("messages", [])
         if not isinstance(entries, list) or len(entries) > maximum:
             raise GmailMetadataError("invalid_response")
@@ -2210,9 +2287,11 @@ class GmailMetadataReader:
             request = {
                 "format": "metadata",
                 # Recipients are requested only for sent mail, where they
-                # replace the owner as the meaningful counterparty.
+                # replace the owner as the meaningful counterparty, and for
+                # possible replies, where they say who was asked.
                 "metadataHeaders": _HEADERS
                 + (["To"] if mailbox == "sent" else [])
+                + (["To", "Cc"] if operation == "list_needs_reply" else [])
                 + (_CHRONOLOGY_HEADERS if self._expose_message_links else []),
                 "fields": f"id,messages({_FIELDS})" if is_threads else _FIELDS,
             }
@@ -2276,10 +2355,15 @@ class GmailMetadataReader:
                 [m for payload in payloads for m in payload["messages"]] if is_threads else payloads
             )
             assessed = len(messages)
-            if operation == "read_thread" and len(messages) > _MAX_THREAD_MESSAGES:
-                messages = messages[-_MAX_THREAD_MESSAGES:]
+            if operation == "read_thread" and len(messages) > _MAX_FULL_THREAD_MESSAGES:
+                messages = messages[-_MAX_FULL_THREAD_MESSAGES:]
                 items_omitted = True
-            raw_items = [self._message_item(m, mailbox, with_body=True) for m in messages]
+            raw_items = [
+                self._readable_item(m, mailbox, skip_unreadable=operation == "read_thread")
+                for m in messages
+            ]
+            if raw_items and all(item.get("unreadable") for item in raw_items):
+                raise GmailMetadataError("invalid_response")
             ordered_ids = [str(message.get("id") or "") for message in messages]
             if operation == "analyze_mail" or self._expose_message_links:
                 # Local grouping only. Provider thread IDs never leave the reader;
@@ -2297,14 +2381,18 @@ class GmailMetadataReader:
             text_budget = (
                 _ANALYSIS_BODY_TEXT_BUDGET if operation == "analyze_mail" else _BODY_TEXT_BUDGET
             )
-            if operation == "analyze_mail":
-                content_shortened |= _share_body_budget(raw_items, text_budget)
+            if operation != "analyze_mail":
+                _drop_repeats(raw_items, messages)
+            shares_budget = operation in {"analyze_mail", "read_thread"}
+            if shares_budget:
+                share = _share_body_budget if operation == "analyze_mail" else _newest_first_budget
+                content_shortened |= share(raw_items, text_budget)
             min_allowance = 800
             max_allowance = 12000
             allowance = max(
                 min_allowance, min(max_allowance, text_budget // max(1, len(raw_items)))
             )
-            for item in raw_items if operation != "analyze_mail" else ():
+            for item in raw_items if not shares_budget else ():
                 item["body"], cut_body = cap_utf8(item["body"], allowance)
                 item["body_truncated"] = cut_body
                 content_shortened = content_shortened or cut_body
@@ -2328,6 +2416,7 @@ class GmailMetadataReader:
                 "subject": subject,
                 "sender": sender,
                 "received_at": item["received_at"],
+                **_standing(item),
             }
             if "unread" in item:
                 projected["unread"] = item["unread"]
@@ -2338,6 +2427,8 @@ class GmailMetadataReader:
             if "body" in item:
                 projected["body"] = item["body"]
                 projected["body_truncated"] = item["body_truncated"]
+            if item.get("unreadable"):
+                projected["unreadable"] = True
             if "thread_ref" in item:
                 projected["thread_ref"] = item["thread_ref"]
             if self._expose_message_links:
@@ -2369,15 +2460,26 @@ class GmailMetadataReader:
         result_json_budget = (
             _ANALYSIS_RESULT_JSON_BUDGET if operation == "analyze_mail" else _RESULT_JSON_BUDGET
         )
+        result_json_budget -= _COVERAGE_JSON_BYTES
+        # A thread runs oldest to newest, so there the front goes and the rest is renumbered: its
+        # numbers were not offered yet.
+        dropped_front = 0
         while len(json.dumps(result).encode("utf-8")) > result_json_budget and items:
-            items.pop()
+            if operation == "read_thread" and len(items) > 1:
+                items.pop(0)
+                dropped_front += 1
+            else:
+                items.pop()
             items_omitted = True
             result["truncated"] = True
         # Bound after the trim, so the map covers exactly the surviving rows. A
         # length mismatch or an unusable id yields no map at all: a later
         # positional request then refuses honestly, where a misaligned map would
         # quietly read a different message.
-        row_ids = ordered_ids[: len(items)]
+        if dropped_front:
+            for ordinal, item in enumerate(items, 1):
+                item["source_ref"] = f"mail:{ordinal}"
+        row_ids = ordered_ids[dropped_front : dropped_front + len(items)]
         self._offered_message_ids = (
             tuple(row_ids)
             if len(row_ids) == len(items) and all(_ID.fullmatch(value) for value in row_ids)
@@ -2415,7 +2517,10 @@ class GmailMetadataReader:
         if not account_email:
             raise GmailMetadataError("reconnect_required")
         threads = []
+        headers_of: dict[str, dict[str, str]] = {}
         for payload in payloads:
+            for message in payload["messages"]:
+                headers_of[str(message.get("id") or "")] = self._gmail._extract_headers(message)
             thread = self._gmail._nudge_thread_from_payload(payload)
             if thread is None:
                 raise GmailMetadataError("invalid_response")
@@ -2428,6 +2533,11 @@ class GmailMetadataReader:
                 "subject": n.title,
                 "sender": n.sender,
                 "received_at": n.received_at.isoformat() if n.received_at else None,
+                **{
+                    key: _recipient_label(value, 8, account_email)
+                    for key in ("to", "cc")
+                    if (value := headers_of.get(n.message_id, {}).get(key))
+                },
             }
             sender_email = getattr(n, "sender_email", None)
             if isinstance(sender_email, str) and sender_email.strip():
@@ -2636,6 +2746,7 @@ class GmailMetadataReader:
                 body_text, cut_body = cap_utf8(full_item["body"], body_allowance)
                 base["body"] = body_text
                 base["body_truncated"] = cut_body
+                base.update({key: full_item[key] for key in ("to", "cc") if key in full_item})
                 content_shortened = content_shortened or cut_body
                 if full_item.get("attachments"):
                     base["attachments"] = full_item["attachments"]
@@ -2655,6 +2766,7 @@ class GmailMetadataReader:
                 "sender": sender,
                 "received_at": base["received_at"],
                 "unread": base["unread"],
+                **_standing(base),
             }
             if base.get("received_at_local"):
                 projected["received_at_local"] = base["received_at_local"]
@@ -2751,6 +2863,7 @@ class GmailMetadataReader:
         whole_thread: bool,
         include_headers: bool = False,
         every_message: bool = False,
+        long_thread: bool = False,
     ) -> dict[str, Any]:
         """Fetch full chronological threads or individual messages by verified provider ID."""
         resolved_thread_ids: list[str] = []
@@ -2824,37 +2937,42 @@ class GmailMetadataReader:
         assessed = len(messages)
         conversation = messages
         items_omitted = False
-        if is_threads and len(messages) > _MAX_THREAD_MESSAGES:
-            messages = messages[-_MAX_THREAD_MESSAGES:]
+        max_messages = _MAX_FULL_THREAD_MESSAGES if long_thread else _MAX_THREAD_MESSAGES
+        if is_threads and len(messages) > max_messages:
+            messages = messages[-max_messages:]
             items_omitted = True
 
         self._written = {str(m.get("id") or ""): m.get("payload") for m in messages}
 
-        def readable(m: dict[str, Any]) -> dict[str, Any]:
-            try:
-                return self._message_item(
-                    m,
-                    mailbox,
-                    with_body=True,
-                    include_attachments=True,
-                    include_headers=include_headers,
-                )
-            except GmailMetadataError:
-                if not every_message:
-                    raise
-                kept = self._message_item(m, mailbox, include_headers=include_headers)
-                return {**kept, "body": "", "unreadable": True}
-
-        raw_items = [readable(m) for m in messages]
+        raw_items = [
+            self._readable_item(
+                m,
+                mailbox,
+                skip_unreadable=every_message or (long_thread and is_threads),
+                include_attachments=True,
+                include_headers=include_headers,
+            )
+            for m in messages
+        ]
+        if long_thread and all(item.get("unreadable") for item in raw_items):
+            raise GmailMetadataError("invalid_response")
         ordered_msg_ids = [str(m.get("id") or "") for m in messages]
         ordered_thread_ids = [str(m.get("threadId") or "") for m in messages]
+        json_budget = _ANALYSIS_RESULT_JSON_BUDGET if long_thread else _RESULT_JSON_BUDGET
+        if long_thread:
+            _drop_repeats(raw_items, messages)
+            _newest_first_budget(raw_items, _ANALYSIS_BODY_TEXT_BUDGET)
         allowance = max(800, min(12000, _BODY_TEXT_BUDGET // max(1, len(raw_items))))
         content_shortened = False
         items: list[dict[str, Any]] = []
         thread_refs: dict[str, str] = {}
 
         for ordinal, (raw_item, msg) in enumerate(zip(raw_items, messages, strict=True), 1):
-            body_text, cut_body = cap_utf8(raw_item["body"], allowance)
+            body_text, cut_body = (
+                (raw_item["body"], raw_item["body_truncated"])
+                if long_thread
+                else cap_utf8(raw_item["body"], allowance)
+            )
             subject, cut_subject = _label(raw_item["subject"], 320)
             sender, cut_sender = _label(raw_item["sender"], 160)
             content_shortened = content_shortened or cut_body or cut_subject or cut_sender
@@ -2864,6 +2982,7 @@ class GmailMetadataReader:
                 "sender": sender,
                 "received_at": raw_item["received_at"],
                 "unread": raw_item["unread"],
+                **_standing(raw_item),
                 "body": body_text,
                 "body_truncated": cut_body,
             }
@@ -2911,14 +3030,15 @@ class GmailMetadataReader:
         }
         popped_front = 0
         while (
-            len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and len(items) > 1
+            len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > json_budget
+            and len(items) > 1
         ):
             # Prefer dropping the oldest thread message first so latest updates stay visible.
             items.pop(0)
             popped_front += 1
             items_omitted = True
             result["truncated"] = True
-        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and items:
+        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > json_budget and items:
             items.pop()
             items_omitted = True
             result["truncated"] = True
@@ -2985,6 +3105,18 @@ class GmailMetadataReader:
             return None
         return f"https://mail.google.com/mail/?authuser={quote(account, safe='')}#all/{thread_id}"
 
+    def _readable_item(
+        self, message: dict[str, Any], mailbox: str, *, skip_unreadable: bool, **parts: bool
+    ) -> dict[str, Any]:
+        """One message with its text. In a thread, one that cannot be decoded keeps its place."""
+        try:
+            return self._message_item(message, mailbox, with_body=True, **parts)
+        except GmailMetadataError:
+            if not skip_unreadable:
+                raise
+            parts.pop("include_attachments", None)
+            return {**self._message_item(message, mailbox, **parts), "body": "", "unreadable": True}
+
     def _message_item(
         self,
         payload: dict[str, Any],
@@ -3010,6 +3142,13 @@ class GmailMetadataReader:
             "received_at": iso_local,
             "unread": "UNREAD" in payload.get("labelIds", []),
         }
+        if "DRAFT" in payload.get("labelIds", []):
+            item["draft"] = True
+        if with_body:
+            # Only a full read carries every header, so only it can say who was asked.
+            for key in ("to", "cc"):
+                if headers.get(key):
+                    item[key] = _recipient_label(headers[key], 8, self._account_email)
         if self._expose_message_links:
             link = self._gmail_web_link(payload.get("threadId"))
             if link:

@@ -18,8 +18,8 @@ import { useExperimentalNativeInterface } from "./experimental-native-interface"
 
 /** A complete settings page projection. Existing theme, Settings and encrypted
  * writing-style writers remain the only operation owners. No native persistence. */
-export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, onVoice, ...credentials }: {
-  enabled: boolean; retainDraft: boolean; onGemini: () => void; onVoice: () => void;
+export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, onVoice, onCoreFiles, ...credentials }: {
+  enabled: boolean; retainDraft: boolean; onGemini: () => void; onVoice: () => void; onCoreFiles: () => void;
 } & Omit<CommunicationPreferencesProps, "onRequestUnlock" | "nativeScene">) {
   const { activeTheme, selectTheme } = useStableThemeSelection();
   const accent = useAccent();
@@ -88,11 +88,10 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
     { id: "preferences-agent", rows: [
       { id: "preferences-gemini", label: "AI connection", detail: "Cloud connection or your own key.", enabled: true, artworkId: "ai-connection", chevron: true },
       { id: "preferences-voice", label: "Voice", detail: "Voice and safety controls.", enabled: true, artworkId: "voice", chevron: true },
-    ] },
-    { id: "preferences-writing", title: "How One writes to you", rows: [
-      { id: "preferences-style", label: "Writing style", enabled: style.ready && !style.unavailable,
-        artworkId: "style-tone", chevron: true, ...(style.loading ? { pending: true } : {}),
-        ...(style.unavailable ? { detail: "Couldn’t load. Reopen to try again." } : style.suggested ? { trailing: "Suggested in Chat" } : style.dirty ? { trailing: "Unsaved" } : {}) },
+      { id: "preferences-core-files", label: "Style and core files", detail: "Purpose, writing and memory.", enabled: true, artworkId: "style-tone", chevron: true },
+      // The writing form opens only to review a change One suggested in chat.
+      ...(style.suggested || style.dirty ? [{ id: "preferences-style", label: "Suggested writing style", enabled: style.ready && !style.unavailable,
+        artworkId: "style-tone", chevron: true, trailing: style.suggested ? "Suggested in Chat" : "Unsaved" }] : []),
     ] },
   ] };
   const rows: NativeDrawerActions["rows"] = new Map<string, () => void | Promise<void>>([
@@ -125,7 +124,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
       }
       return openNotificationSettings();
     }],
-    ["preferences-gemini", onGemini], ["preferences-voice", onVoice], ["preferences-style", () => setStyleOpen(true)],
+    ["preferences-gemini", onGemini], ["preferences-voice", onVoice], ["preferences-core-files", onCoreFiles], ["preferences-style", () => setStyleOpen(true)],
   ]);
   return { page, rows, formScene: enabled && styleOpen ? "writing-style" as const : null,
     editor: (destinationId?: string) => enabled && styleOpen && destinationId ?

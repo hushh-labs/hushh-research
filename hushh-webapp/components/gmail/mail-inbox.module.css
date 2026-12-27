@@ -196,8 +196,8 @@
   }
   .actions button { width: 34px; height: 29px; border-radius: var(--mail-radius-button); }
   .actions svg { width: 17px; height: 17px; }
-  .row:is(:hover, :focus-within) .actions { opacity: 1; pointer-events: auto; }
-  .row:has(.actions):is(:hover, :focus-within) .marks { visibility: hidden; }
+  .row:is(:hover, :has(:focus-visible)) .actions { opacity: 1; pointer-events: auto; }
+  .row:has(.actions):is(:hover, :has(:focus-visible)) .marks { visibility: hidden; }
   .actions button:hover, .star:hover { background: var(--app-neutral-fill); color: var(--app-label); }
   .star { top: calc(var(--line) - 14.5px); left: 31px; place-items: center; width: 34px; height: 29px; padding: 0; border-radius: var(--mail-radius-button); }
 }
@@ -222,7 +222,7 @@
 }
 @media (hover: hover) {
   @container (min-width: 560px) {
-    .row:has(.actions):is(:hover, :focus-within) .mailbox { visibility: hidden; }
+    .row:has(.actions):is(:hover, :has(:focus-visible)) .mailbox { visibility: hidden; }
     .row[data-view="compact"] .actions { top: calc(50% - 14.5px); padding-inline-start: 8px; }
   }
 }

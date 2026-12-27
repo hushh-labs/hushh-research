@@ -1,4 +1,3 @@
-import { avatarSeed } from "@/lib/avatar/cartoon-avatar";
 import type { MailOrigin } from "./mail-brief-client";
 
 export type MailboxPortrait = {
@@ -16,24 +15,22 @@ function words(value: string) {
 
 export function mailAvatarIdentity(name?: string | null, email?: string | null) {
   const raw = name?.trim() ?? "";
-  const address = email?.trim() || raw.match(/[^\s<>"()',;\[\]]+@[^\s<>"()',;\[\]]+/u)?.[0] || "";
+  const addressInName = raw.match(/[^\s<>"()',;\[\]]+@[^\s<>"()',;\[\]]+/u)?.[0] ?? "";
+  const address = email?.trim() || addressInName;
+  const duplicateAddress = normalizeAddress(addressInName) === normalizeAddress(address) ? addressInName : address;
   const withoutAddress = raw.replace(/<[^>]*>/gu, "");
-  const displayName = (address ? withoutAddress.replace(address, "") : withoutAddress)
+  const displayName = withoutAddress.replace(duplicateAddress, "")
     .replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "");
   const localPart = address.split("@")[0] ?? "";
   const labelName = words(displayName).length ? displayName : words(localPart).join(" ");
-  const parts = words(labelName);
-  const first = Array.from(parts[0] ?? "");
-  const last = Array.from(parts.at(-1) ?? "");
-  const letters = parts.length > 1 ? [first[0], last[0]] : first.slice(0, 2);
+  const [firstWord = ""] = words(labelName);
+  const initial = firstWord.toUpperCase().match(/^[\p{L}\p{N}]\p{M}*/u)?.[0] ?? "?";
   const key = normalizeAddress(address) || labelName.toLowerCase();
   let hash = 0;
   for (const character of key) hash = (Math.imul(hash, 31) + (character.codePointAt(0) ?? 0)) >>> 0;
   return {
-    // The same seed Calendar uses for this person, so one face follows them across both.
-    seed: avatarSeed(address, labelName),
     label: [labelName, address].filter(Boolean).join(" · ") || "Unknown",
-    initials: Array.from(letters.join("").toUpperCase()).slice(0, 2).join("") || "?",
+    initials: initial,
     hue: (hash % 12) * 30,
   };
 }

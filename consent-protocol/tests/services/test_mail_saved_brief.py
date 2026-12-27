@@ -100,6 +100,18 @@ def test_numbers_name_the_emails_shown():
     assert answer.message_ids == ["m1", "m2"] and answer.complete
 
 
+def test_two_requests_in_one_email_share_one_item_with_no_bullet():
+    """UAT 26 Dec: the second request showed as a stray sub-bullet."""
+    second = {**card("m1", "Send the file"), "id": "card-m1-again"}
+    text = brief([box([card("m1", "Pick a date"), second, card("m2", "Sign it")])]).text
+    listed = text.split("**Needs your attention**\n")[1].splitlines()
+    assert text.startswith("3 things need you.")
+    assert [line[:3] for line in listed[:3]] == ["1. ", "   ", "2. "]
+    assert listed[0].endswith("  ")  # A Markdown line break, not a new list.
+    assert listed[1].startswith("   [Send the file](#one-mail-read-1)")
+    assert text.count("Dana Reyes") == 2
+
+
 @pytest.mark.parametrize(
     "choices",
     [
@@ -239,3 +251,12 @@ async def test_only_the_mailbox_asked_about_is_checked_and_only_if_it_reaches_ba
     assert [found.mailbox_id for found in await read(address="BOX-2@example.test")] == ["box-2"]
     assert opened.await_count == refreshed.await_count == 1
     assert await read(since=0.0) is None and refreshed.await_count == 1
+
+
+def test_a_request_the_owner_may_not_own_is_not_shown_as_their_task():
+    from hushh_mcp.services.email_mail_brief import _finding_line
+
+    finding = {"source_ref": "mail:1", "category": "action_items", "detail": "Approve the plan."}
+    row = {"sender": "Alice", "subject": "Plan"}
+    assert "[may need you]: Approve" in _finding_line({**finding, "state": "unclear"}, row)
+    assert "may need you" not in _finding_line({**finding, "state": "active"}, row)

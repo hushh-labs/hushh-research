@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 
 from api.routes.one.pod_todo_sources import _admit, _door, _refuse, private_workspace_model
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.mail_email_images import EmailImages, email_images
 from hushh_mcp.services.mail_overview import MailOverviewError
@@ -167,6 +168,9 @@ async def mail_followups(
             )
             raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
         raise _refuse(409, "MAIL_" + exc.code.upper()) from None
+    except GmailDeliveryError as exc:
+        # The email cannot be answered from here, such as one the owner sent to themselves. Asking again changes nothing.
+        raise _refuse(exc.status_code, exc.code) from None
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "private_mail_read operation=%s code=unexpected %s", operation, _failure_of(exc)

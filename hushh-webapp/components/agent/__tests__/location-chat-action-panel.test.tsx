@@ -2097,6 +2097,6 @@ test.each([true, false])("a Circle request uses its own members and reads a shar
     ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
   await screen.findByRole("button", { name: "Share & request" });
   expect(vi.mocked(expandMainLocationTarget).mock.calls.filter(([, , target]) => target.circleId === circle.circleId)).toHaveLength(1);
-  expect(text.mock.lastCall?.[1]).toContain("Alex’s location");
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Alex’s location"));
   expect(executeMainLocationPlan).not.toHaveBeenCalled();
 });

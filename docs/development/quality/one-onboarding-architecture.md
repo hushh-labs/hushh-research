@@ -1,34 +1,61 @@
-# One Setup Architecture — One first, sub‑setups downstream
+# One account entry and first chat
 
 [Quality](README.md)
 
-Status: canonical reference. Source of truth for how setup is structured,
-gated, reset, resumed, and skipped across the app.
+## Current entry contract
 
-The optional [initial Contacts welcome](../../product/connections/initial-signup-contacts.md)
-is a post-root terminal at `/one/welcome`. It preserves Finance and invitation
-continuations, delays the chat entry welcome until Continue, and leaves existing
-capability setup and Connect/Location contact acquisition unchanged.
+`/` serves both the signed-out introduction and signed-in One chat.
+`PostAuthRouteService` and `OnboardingJourneyGuard` carry a validated internal
+destination through phone verification. The web proxy redirects the exact
+`/one/setup` bookmark to `/`. The static page does the same for Capacitor.
+Child workspaces and OAuth callbacks retain their own routes and authority.
+The persisted journey resume literal stays compatible with old clients.
 
-> Naming: the account‑level flow and its surfaces are now called **setup**
-> (formerly "onboarding"). The canonical routes are `/one/setup` (hub),
-> `/one/setup/finance` (Finance introduction and portfolio source), and static
-> `/one/setup/<capability>` workspaces. Persisted state uses `setup_*` / `nav_setup_*`
-> columns and the `hushh_setup_*` cookies. Some internal symbol names still
-> read `onboarding` for back‑compat; the user‑facing surface and routes are
-> "setup".
+```mermaid
+flowchart TD
+  Login[Sign in] --> Phone{Verified phone required?}
+  Phone -->|Yes| Verify[Register phone]
+  Verify --> Entry[Protected entry at /]
+  Phone -->|No| Entry
+  Bookmark[Legacy setup bookmark] --> Entry
+  Entry --> Vault[Create or unlock the owner vault]
+  Vault --> Pending{Root completion pending?}
+  Pending -->|Yes| Runtime[Verify hosting and runtime, finalize encrypted drafts]
+  Runtime --> Commit[Record root completion]
+  Commit --> Destination[Finance handoff, safe return or chat]
+  Pending -->|No| Destination
+  Destination --> Chat[One chat]
+  Chat --> Eligible{Server issued a pending first chat?}
+  Eligible -->|Yes| Choice[Optional name or ordinary task]
+  Choice --> Settled[Settle first chat]
+```
 
-> This is **not** Kai‑specific. The app has **one** account‑level setup
-> (the "One" gate) that runs once per account, plus several **sub‑setups**
-> that live downstream under One (Kai investor profile, RIA advisor
-> verification, KYC). The model mirrors the agent / sub‑agent hierarchy: One is
-> the orchestrator above every surface, and each surface owns its own
-> setup the way each sub‑agent owns its own job.
+`ProtectedChatEntry` runs inside the existing vault and phone guards. It
+reuses the bootstrap read. Only an unresolved owner needs the hosting and
+runtime checks. A pending BYOK choice requires the stored key. Sensitive
+drafts, Finance and the onboarding buffer must finish before root completion.
+A stale owner, missing key or incomplete migration stops entry and keeps
+recovery available. A pending callback keeps its own journey authority.
 
-## Visual Context
+## First chat preferences
 
-Canonical visual owner: [Quality and Design System Index](README.md). The setup
-journey's detailed visual map follows the guest invitation contract below.
+Only a new vault row receives `one_chat_onboarding.firstChat`. Existing rows,
+including null and earlier in-progress records, remain ineligible. The server
+strips client attempts to mint this marker. The first settled answer wins a
+conditional update. The progress record stores question IDs and dates only.
+Migration 506 adds nullable per-owner minute and count fields. Name and
+progress writes share a limit of 30 per database minute. Apply the migration
+before serving the new API. Revert the API before rolling back the columns.
+
+The greeting offers One, Jack, Sam and Custom. Confirming One settles the
+default without changing identity. Other choices use the encrypted identity
+writer with a 16-character limit. A normal task immediately enters the same
+chat stream and settles the prompt. The first message carries the visible
+question in screen context. Shared and pod entry admit only the fixed
+question as a turn-scoped flag. The model interprets bare names and tasks. Reply style follows the owner's language and requested
+depth, subject to explicit Settings and Memory. Connector cards appear on
+demand. An explicit [Contacts request](../../product/connections/initial-signup-contacts.md)
+can still open the optional welcome and its saved return path.
 
 ## Guest introduction and invitation continuity
 
@@ -115,6 +142,15 @@ and Android signing association, plus cold/warm taps from another app, on each
 release domain. Same-domain Safari navigation may remain in Safari by OS policy.
 Installing the app later is not deferred-link recovery: reopen the original
 message link; no cross-install tracking or token persistence is added.
+
+## Earlier setup contract
+
+The following sections document older installed clients and their stored
+journey fields. The current entry contract above supersedes the hub, wizard,
+first-run routing, completion and voice controls described below.
+
+<details>
+<summary>Historical setup and capability behavior</summary>
 
 ## Visual Map
 
@@ -221,8 +257,8 @@ therefore resumes the existing feature body without replaying the introduction.
 Do not add a second wizard, route-local intro, or durable completion marker for
 presentation alone.
 
-Calendar enters its feature body directly, without a cinematic introduction.
-Its connection illustration appears only during unfinished root onboarding,
+Calendar and Mail enter their feature bodies directly, without a cinematic
+introduction. Calendar's connection illustration appears only during unfinished root onboarding,
 while Calendar is absent from the existing durable `setupCapabilityIds` and
 its verified connection status is `disconnected`. Completed setup, normal
 workspace visits, and reauthorization use the compact Calendar body. A deliberate
@@ -348,27 +384,12 @@ See the note in
 
 ### Complete / Skip the One gate
 
-The master account gate is resolved on the **hub**
-[`components/onboarding/setup/one-setup-hub.tsx`](../../../hushh-webapp/components/onboarding/setup/one-setup-hub.tsx)
-via **Continue**, which opens an optional memory-import step after verified phone,
-placement, and AI access. The step offers a copyable prompt for another
-agent and a paste field. **Finish setup** with empty input and top-right **Skip**
-continue without submitting a draft. Back returns to the checklist and clears
-the unsubmitted draft. The existing required vault flow remains in place.
-
-A submitted import is handed to the same owner-scoped `ownerChatMemory` runtime
-as Chat after required setup saves succeed. Navigation does not await encrypted
-source registration, the LLM rewrite, or its commit. The runtime combines the
-latest `memory.md` with the new information in the background.
-It does not use proposal-card ingestion, append a separate document, or create
-a chat transcript entry. Raw drafts stay in process memory. Once submitted, the
-existing runtime retains encrypted pending work and idle retries after a failed
-rewrite or save; the last saved document remains active. Recreating the owner
-runtime resumes encrypted pending work. Until registration succeeds, the handoff
-is RAM-only and cannot survive reload or session end. Skip queues no import,
-including after a required setup save fails.
-Vault success and required setup saves acknowledge the root gate,
-prime the local completion latch, mirror it account-wide, and redirect. The shared top-bar Back action
+The master account gate is resolved at the protected chat entry
+[`components/onboarding/protected-chat-entry.tsx`](../../../hushh-webapp/components/onboarding/protected-chat-entry.tsx).
+Once the phone is verified and the vault is open, it checks hosting and AI
+access, saves the sensitive drafts, Finance and the onboarding buffer, then
+records root completion and primes the local completion latch. A missing AI key
+or a failed save keeps the gate open and offers a retry. Back navigation
 never acknowledges root setup. Static setup adapters at
 `app/one/setup/{gmail,location,email,finance,ria,connected-systems}` record
 only their own capability signal; none can write the master account gate.
@@ -583,16 +604,4 @@ When adding a new setup screen or control:
 4. Regenerate and verify: `npm run build:voice-gateway && npm run
 verify:voice-gateway`.
 
-## First chat preferences
-
-One's scripted first conversation offers a name, a first capability, and a
-reply tone. “Something else” exits these optional questions immediately and
-focuses ordinary chat. The choice is persisted so no name prompt or preference
-recommendations return on another visit. It does not capture the next message
-as a name or save preferences to memory.
-
-First-capability choices appear in this order: Location, Mail, Calendar,
-Finance, Advisor, Wallet, Consent, Memory, Messages. They reuse existing
-connector and workspace actions without granting access. Phones show three
-rows of three; “Skip for now” sits on a separate row. Names and reply tone
-still require confirmation before encrypted memory storage.
+</details>

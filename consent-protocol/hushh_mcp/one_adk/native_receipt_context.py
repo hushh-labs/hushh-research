@@ -25,10 +25,13 @@ from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_PARAMETERS,
     ACCOUNT_CONTEXT_TOOL,
 )
+from hushh_mcp.one_adk.external_read_boundary import allow_receipt_search
 from hushh_mcp.one_adk.inbox_receipt_result import SCHEMA, validate_inbox_receipt_result
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import (
+    PRIVATE_RESULT_SECONDS,
     RECEIPT_TOOL_NAMES,
+    STATE_RECEIPT_PENDING,
     STATE_RECEIPT_RESULT,
     validate_request,
     validate_result,
@@ -50,6 +53,23 @@ _RECURRING_RULE = (
 )
 _MAX_READS = 4
 _UNAVAILABLE = {"status": "unavailable", "content_redacted": True}
+# Not marked content_redacted: One drops those as old replies, and never saw this one.
+_SEARCH_MAIL = {
+    "status": "search_mail_next",
+    "message": (
+        "The saved receipts may not cover this yet. Without asking the owner, call "
+        "gmail_scan_receipts now with after_date set to this from_date, before_date to this "
+        "to_date, and the same timezone, then answer from what it finds. Only if that cannot "
+        "read Gmail, call this function again for the saved receipts. Never mix the two totals. "
+        "Answer in a sentence or two, then a short list of shop, date and amount, without a table, "
+        "headings or a coverage section. When a shop and a card or payment service both wrote "
+        "about one payment, list and count it once, and leave out payments to a card, statements, "
+        "coupons and anything that is not a purchase. An order_update titled as a receipt or order "
+        "confirmation is a purchase. Quote a total only from the scan result, and never add "
+        "amounts yourself. If a shop and a card service both wrote about one payment, say the "
+        "total may count it twice. If the search did not reach every date, say once which dates it covers."
+    ),
+}
 
 
 @dataclass
@@ -67,9 +87,21 @@ class _Batch:
 
     reads: list[_Read] = field(default_factory=list)
     handoff: str = ""
+    search_mail: bool = False
 
 
 _pending: dict[str, tuple[NativeReceiptContext, _Read]] = {}
+
+
+def _incomplete(read: _Read) -> bool:
+    """An Inbox answer with no payment in it, or one whose older receipts are still being read."""
+    result = read.result.result()
+    return (
+        result.get("schema") == SCHEMA
+        and result["status"] == "ok"
+        and "counted" in result
+        and (result["still_reading"] or not result["counted"])
+    )
 
 
 def _not_read(read: _Read) -> dict:
@@ -100,6 +132,8 @@ class NativeReceiptContext:
         self._request_ids: list[str] = []
         self._expiries: list[asyncio.TimerHandle] = []
         self._handoffs: list[str] = []
+        self._sent_to_mail = False
+        self._max_reads = _MAX_READS
         self._finished = False
 
     def tools(self) -> list[BaseTool]:
@@ -113,7 +147,7 @@ class NativeReceiptContext:
         for call in event.get_function_calls():
             if call.name not in self._tools or not call.id or call.id in self._batches:
                 continue
-            if len(self._request_ids) >= _MAX_READS:
+            if len(self._request_ids) >= self._max_reads:
                 break
             try:
                 request = validate_request(call.name, dict(call.args or {}))
@@ -169,6 +203,23 @@ class NativeReceiptContext:
         await asyncio.gather(*(asyncio.shield(item.result) for item in batch.reads))
         if self._finished or registry.stop_requested(self.owner, self.thread, self.run):
             return dict(_UNAVAILABLE)
+        if not batch.handoff and not self._sent_to_mail:
+            # Values turn every tool off for the answer, so a search has to come before them.
+            # Once in a turn: the next read hands over whatever the device has. Account facts
+            # are not in Gmail, so a read beside them is answered from what the device has.
+            self._sent_to_mail = batch.search_mail = any(map(_incomplete, batch.reads)) and all(
+                item.name != ACCOUNT_CONTEXT_TOOL for item in batch.reads
+            )
+            if batch.search_mail:
+                self._max_reads += len(batch.reads)  # They gave no values, so they may be repeated.
+        if batch.search_mail:
+            ids = {item.call_id for item in batch.reads}
+            pending = dict(tool_context.state.get(STATE_RECEIPT_PENDING) or {})
+            tool_context.state[STATE_RECEIPT_PENDING] = {
+                key: value for key, value in pending.items() if key not in ids
+            }
+            allow_receipt_search(tool_context, len(batch.reads))
+            return dict(_SEARCH_MAIL)
         if not batch.handoff:
             batch.handoff = store_request_secret(
                 json.dumps(
@@ -186,7 +237,7 @@ class NativeReceiptContext:
                         ],
                     }
                 ),
-                ttl_seconds=60,
+                ttl_seconds=PRIVATE_RESULT_SECONDS,
             )
             self._handoffs.append(batch.handoff)
         tool_context.state[STATE_RECEIPT_RESULT] = batch.handoff

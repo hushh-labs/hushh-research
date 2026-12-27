@@ -51,6 +51,10 @@ export interface GmailStatusSummary {
 export const GMAIL_INBOX_SIGNAL_EXPLANATION =
   "Shows what needs you, what is coming up and what you are waiting on.";
 
+/** What the owner allows by connecting Gmail, in chat and in setup. */
+export const GMAIL_ACCESS_EXPLANATION =
+  "Lets One read, organize and send mail from the account you pick.";
+
 export function describeGmailReceiptScanProgress(params: {
   scanned: number;
   matched: number;
@@ -384,7 +388,7 @@ export function resolveGmailStatusSummary(options: {
     // No "Connect Gmail to start." prefix: the title above already says Gmail
     // is not connected, and the button below says Connect Gmail.
     detail: GMAIL_INBOX_SIGNAL_EXPLANATION,
-    helper: null,
+    helper: GMAIL_ACCESS_EXPLANATION,
   };
 }
 

@@ -256,6 +256,9 @@ class AccountService:
             "email_auth_enrollments": text(
                 "DELETE FROM email_auth_enrollments WHERE user_id=:user_id"
             ),
+            "connection_request_budgets": text(
+                "DELETE FROM connection_request_budgets WHERE user_id = :user_id"
+            ),
             "contact_sync_lookup_budgets": text(
                 "DELETE FROM contact_sync_lookup_budgets WHERE user_id = :user_id"
             ),
@@ -320,6 +323,14 @@ class AccountService:
                 "DELETE FROM consent_export_refresh_jobs WHERE user_id = :user_id"
             ),
             "consent_exports": text("DELETE FROM consent_exports WHERE user_id = :user_id"),
+            # Both sides: subscriptions the account granted as owner and those
+            # it held as subscriber. Owner audit rows follow the owner cleanup path.
+            "information_subscriptions": text(
+                """
+                DELETE FROM information_subscriptions
+                WHERE owner_user_id = :user_id OR subscriber_id = :user_id
+                """
+            ),
             "connected_system_audit_events": text(
                 "DELETE FROM connected_system_audit_events WHERE user_id = :user_id"
             ),
@@ -1667,6 +1678,7 @@ class AccountService:
                 "kai_run_state",
                 "consent_export_refresh_jobs",
                 "consent_exports",
+                "information_subscriptions",
                 "connected_system_audit_events",
                 "connected_system_record_bindings",
                 "connected_system_intents",
@@ -2330,6 +2342,7 @@ class AccountService:
             "kai_receipt_memory_artifacts": False,
             "pwm_documents": False,
             "consent_exports": False,
+            "information_subscriptions": False,
             "consent_export_refresh_jobs": False,
             "connected_system_audit_events": False,
             "connected_system_intents": False,
@@ -2569,6 +2582,7 @@ class AccountService:
                         "kai_run_state",
                         "consent_export_refresh_jobs",
                         "consent_exports",
+                        "information_subscriptions",
                         "connected_system_audit_events",
                         "connected_system_record_bindings",
                         "connected_system_intent_approval_challenges",
@@ -2742,11 +2756,10 @@ class AccountService:
                     results=results,
                 )
                 for table_name in (
-                    # This budget is deliberately preserved by persona reset so
-                    # reset cannot become a rate-limit bypass. A full account
-                    # deletion removes the identity, so its FK-free budget row
-                    # must be purged here as well.
+                    # Keep limits across persona resets. Full deletion removes
+                    # all of the owner's counters, including conversation buckets.
                     "contact_sync_lookup_budgets",
+                    "connection_request_budgets",
                     # Terms/Privacy acceptance history: FK-free (it precedes the
                     # actor profile) and kept across reset, so only here.
                     "account_legal_acceptances",

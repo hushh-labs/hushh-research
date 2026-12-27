@@ -60,6 +60,7 @@ vi.mock("@/components/agent/agent-dock", () => ({
 vi.mock("@/components/agent/native-dock-port", () => ({
   useNativeDockPort: () => undefined,
   useNativeDockPorts: () => null,
+  useNativeDockFrame: () => null,
 }));
 
 vi.mock("@/components/one-voice/one-voice-control", () => ({

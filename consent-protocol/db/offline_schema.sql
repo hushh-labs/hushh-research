@@ -56,6 +56,26 @@ CREATE TABLE IF NOT EXISTS "consent_export_refresh_jobs" (
   "updated_at" TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS "information_subscriptions" (
+  "subscription_id" TEXT PRIMARY KEY,
+  "owner_user_id" TEXT NOT NULL,
+  "subscriber_id" TEXT NOT NULL,
+  "piece_ref" TEXT NOT NULL,
+  "scope" TEXT NOT NULL,
+  "cadence" TEXT NOT NULL,
+  "term_starts_at" TEXT NOT NULL,
+  "term_ends_at" TEXT NOT NULL,
+  "price_amount_cents" INTEGER NOT NULL,
+  "price_currency" TEXT NOT NULL,
+  "consent_request_id" TEXT NOT NULL,
+  "consent_token" TEXT NOT NULL,
+  "status" TEXT NOT NULL,
+  "created_at" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL,
+  "revoked_at" TEXT,
+  "expired_at" TEXT
+);
+
 CREATE TABLE IF NOT EXISTS "internal_access_events" (
   "id" INTEGER PRIMARY KEY,
   "token_id" TEXT NOT NULL,
@@ -357,6 +377,8 @@ CREATE TABLE IF NOT EXISTS "vault_keys" (
   "setup_capability_ids" TEXT,
   "setup_capability_declined_ids" TEXT,
   "one_chat_onboarding" TEXT,
+  "one_write_minute" INTEGER,
+  "one_write_count" INTEGER,
   "one_business_profile_saved" INTEGER NOT NULL DEFAULT 0,
   "one_magic_intelligence_saved" INTEGER NOT NULL DEFAULT 0,
   "setup_capabilities_updated_at" INTEGER,

@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import type { AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import type { InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
+import { CalendarReplyHistory } from "@/components/calendar/calendar-reply-history";
 import type { DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import type { NegativeNetAcknowledgement } from "@/lib/services/scope-commerce-service";
 import {
@@ -1310,6 +1311,7 @@ export const AgentBubble = memo(function AgentBubble({
             canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
             <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
+          {!isUser && message.calendarReplyLookup && conversationId ? <CalendarReplyHistory locator={message.calendarReplyLookup} chat={conversationId}/> : null}
           {!isUser && isError && message.errorNotice ? (
             <div className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px_18px_18px_18px] border border-[color:color-mix(in_oklab,var(--destructive)_20%,var(--border))] bg-[color:color-mix(in_oklab,var(--destructive)_5%,var(--background))] px-[clamp(0.875rem,2.2vw,1rem)] py-2.5">
               <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2 text-one-body leading-[1.5] text-foreground">

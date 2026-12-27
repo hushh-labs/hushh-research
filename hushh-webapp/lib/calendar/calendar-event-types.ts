@@ -34,7 +34,7 @@ export type CalendarEventSummary = {
   end: CalendarEventTime;
   status?: string | null;
   event_type?: string | null;
-  attendees?: { email?: string | null; response_status?: string | null; display_name?: string | null; self?: boolean; comment?: string | null }[];
+  attendees?: { organizer?: boolean; email?: string | null; response_status?: string | null; display_name?: string | null; self?: boolean; comment?: string | null }[];
   html_link?: string | null;
   conference_url?: string | null;
   conference_status?: string | null;

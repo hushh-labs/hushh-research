@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { type AgentMessage, withTurnRunId } from "@/components/agent/workspace/agent-message-transforms";
-import { exchangeIds, pairedExchange, restoreMessages } from "@/lib/services/agent-chat-message-actions";
+import { exchangeIds, isNamedIn, pairedExchange, restoreMessages } from "@/lib/services/agent-chat-message-actions";
 
 // Run the shipped callback at its service ports. The workspace cannot be mounted here.
 const program = (() => {
@@ -25,7 +25,9 @@ const message = (id: string, role: "user" | "assistant", extra: Partial<AgentMes
 
 function screen(start: AgentMessage[], isStreaming = false) {
   const messagesRef = { current: start };
+  const cards = { putBack: vi.fn(), forget: vi.fn(), abandon: vi.fn() };
   const deps = {
+    isNamedIn, takeExchangeCardsRef: { current: vi.fn((): typeof cards | null => cards) },
     useCallback: <T,>(callback: T) => callback,
     messagesRef, isStreaming, pairedExchange, exchangeIds, restoreMessages,
     setMessages: (next: (current: AgentMessage[]) => AgentMessage[]) => { messagesRef.current = next(messagesRef.current); },
@@ -33,13 +35,13 @@ function screen(start: AgentMessage[], isStreaming = false) {
     conversationIdRef: { current: "chat" as string | null },
     workspaceOwnerIdRef: { current: "owner" }, applicationOwnerId: "owner",
     vaultKeyRef: { current: "key" },
-    deleteAgentChatMessage: vi.fn(async (_chat: string, _id: string, _options?: object) => ({ deleted: true, messageIds: [] as string[] })),
+    deleteAgentChatMessage: vi.fn(async (_chat: string, _id: string, _options?: object) => ({ deleted: true, messageIds: [] as string[], invocationIds: [] as string[] })),
     chatMemory: { withdrawMessages: vi.fn(async () => undefined) },
     clearAgentChatHistoryCache: vi.fn(),
     toast: { error: vi.fn(), info: vi.fn() },
   };
   const remove = new Function(...Object.keys(deps), program)(...Object.values(deps)) as (id: string) => void;
-  return { ...deps, remove, shown: () => messagesRef.current.map((item) => item.id) };
+  return { ...deps, cards, remove, shown: () => messagesRef.current.map((item) => item.id) };
 }
 
 const chat = () => [
@@ -60,15 +62,26 @@ describe("deleting a message in One chat", () => {
 
   it("also removes what the agent says belonged to the exchange", async () => {
     const view = screen([...chat(), message("card", "assistant", { serverMessageId: "saved-card" })]);
-    view.deleteAgentChatMessage.mockResolvedValue({ deleted: true, messageIds: ["saved-u2", "saved-a2", "saved-card"] });
+    view.deleteAgentChatMessage.mockResolvedValue({ deleted: true, messageIds: ["saved-u2", "saved-a2", "saved-card"], invocationIds: ["turn"] });
     view.remove("u2");
     await vi.waitFor(() => expect(view.shown()).toEqual(["u1", "a1"]));
+    // It named a turn, so it removed everything there is. Its cards go with it.
+    expect(view.cards.forget).toHaveBeenCalledExactlyOnceWith(expect.any(Set), true);
+    expect([...view.cards.forget.mock.calls[0]![0]]).toEqual(expect.arrayContaining(["a2", "saved-card", "turn"]));
+  });
+
+  it("deletes nothing while one of its emails may already be scheduled", () => {
+    const view = screen(chat());
+    view.takeExchangeCardsRef.current.mockReturnValue(null);
+    view.remove("u2");
+    expect(view.shown()).toHaveLength(4);
+    expect(view.deleteAgentChatMessage).not.toHaveBeenCalled();
   });
 
   it("never sends a second saved id based on adjacency across legacy deletions", async () => {
     const view = screen([message("u", "user", { serverMessageId: "old-u" }),
       message("a", "assistant", { serverMessageId: "other-a" })]);
-    view.deleteAgentChatMessage.mockResolvedValue({ deleted: true, messageIds: ["old-u"] });
+    view.deleteAgentChatMessage.mockResolvedValue({ deleted: true, messageIds: ["old-u"], invocationIds: ["old"] });
     view.remove("u");
     await vi.waitFor(() => expect(view.clearAgentChatHistoryCache).toHaveBeenCalled());
     expect(view.deleteAgentChatMessage).toHaveBeenCalledOnce();
@@ -78,7 +91,7 @@ describe("deleting a message in One chat", () => {
   it("uses the restored question id even if the next reply has a server id", async () => {
     const view = screen([message("u", "user", { restoredFromHistory: true }),
       message("a", "assistant", { restoredFromHistory: true, serverMessageId: "a" })]);
-    view.deleteAgentChatMessage.mockResolvedValue({ deleted: true, messageIds: ["u", "a"] });
+    view.deleteAgentChatMessage.mockResolvedValue({ deleted: true, messageIds: ["u", "a"], invocationIds: ["turn"] });
     view.remove("u");
     await vi.waitFor(() => expect(view.shown()).toEqual([]));
     expect(view.deleteAgentChatMessage.mock.calls.map(call => call[1])).toEqual(["u"]);
@@ -88,13 +101,15 @@ describe("deleting a message in One chat", () => {
     const view = screen([message("u", "user", { turnRunIds: ["one", "two"] }),
       message("a", "assistant", { turnRunIds: ["one", "two"] }),
       message("extra", "assistant", { serverMessageId: "saved-card" })]);
-    view.deleteAgentChatMessage.mockResolvedValueOnce({ deleted: true, messageIds: ["saved-card"] })
+    view.deleteAgentChatMessage.mockResolvedValueOnce({ deleted: true, messageIds: ["saved-card"], invocationIds: ["turn"] })
       .mockRejectedValueOnce(new Error("offline"));
     view.remove("a");
     await vi.waitFor(() => expect(view.toast.error).toHaveBeenCalledOnce());
     expect(view.clearAgentChatHistoryCache).toHaveBeenCalledOnce();
     expect(view.chatMemory.withdrawMessages).toHaveBeenCalledWith("chat", ["u", "a", "extra"], expect.any(Array));
     expect(view.shown()).toEqual([]);
+    // Only what the agent named is deleted for good. The rest waits for the next read.
+    expect(view.cards.forget).toHaveBeenCalledExactlyOnceWith(new Set(["one", "saved-card", "turn"]), false);
   });
 
   it("does not send another attempt under a different owner", async () => {
@@ -104,6 +119,8 @@ describe("deleting a message in One chat", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(view.deleteAgentChatMessage).toHaveBeenCalledOnce();
     expect(view.chatMemory.withdrawMessages).not.toHaveBeenCalled();
+    expect(view.cards.abandon).toHaveBeenCalledOnce();
+    expect(view.cards.forget).not.toHaveBeenCalled();
   });
 
   it("puts both sides back when the agent cannot delete", async () => {
@@ -113,6 +130,8 @@ describe("deleting a message in One chat", () => {
     expect(view.shown()).toEqual(["u2", "a2"]);
     await vi.waitFor(() => expect(view.toast.error).toHaveBeenCalledOnce());
     expect(view.shown()).toEqual(["u1", "a1", "u2", "a2"]);
+    expect(view.cards.putBack).toHaveBeenCalledOnce();
+    expect(view.cards.forget).not.toHaveBeenCalled();
     expect(view.chatMemory.withdrawMessages).not.toHaveBeenCalled();
     expect(view.clearAgentChatHistoryCache).not.toHaveBeenCalled();
   });

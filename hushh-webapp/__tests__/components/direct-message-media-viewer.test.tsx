@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { DirectMessageMediaGalleryDialog } from "@/components/direct-messages/direct-message-media-gallery-dialog";
 import { DirectMessageMediaViewer } from "@/components/direct-messages/direct-message-media-viewer";
 import type { DirectMessage } from "@/lib/services/direct-messages-service";
 import { downloadFileBlob } from "@/lib/utils/native-download";
@@ -7,6 +8,7 @@ import { shareFile } from "@/lib/share/share-file";
 vi.mock("@/lib/utils/native-download", () => ({ downloadFileBlob: vi.fn(async () => true) }));
 vi.mock("@/lib/share/share-file", () => ({ shareFile: vi.fn(async () => "download") }));
 vi.mock("@/components/direct-messages/direct-message-shared-content", () => ({ directMessagePlainText: (content: string) => content }));
+vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: vi.fn() }));
 const message = { id: "photo-1", conversationId: "conversation-1", senderIsViewer: false, content: "Caption", createdAt: "2026-12-22T10:00:00Z", attachment: { name: "photo.png", kind: "photo", mimeType: "image/png", size: 24 } } as DirectMessage;
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -47,4 +49,54 @@ it("retires a delayed read on close and never allocates or presents its readable
   expect(admitted()).toBe(false);
   expect(create).not.toHaveBeenCalled();
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});
+
+it("renders initialPhotoUrl on frame 1 while the full download is still pending", () => {
+  const pending = new Promise<Blob>(() => undefined);
+  const load = vi.fn(() => pending);
+  render(
+    <DirectMessageMediaViewer
+      message={message}
+      peerLabel="Synthetic peer"
+      loadAttachment={load}
+      isCurrentVisit={() => true}
+      initialPhotoUrl="blob:preloaded-preview"
+      imageAlt="Shared photo"
+      onJump={vi.fn()}
+      onBack={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("img", { name: "Shared photo" })).toHaveAttribute("src", "blob:preloaded-preview");
+  expect(screen.queryByText("Loading attachment")).not.toBeInTheDocument();
+});
+
+it("returns to the shared-items list on Escape after Back to shared items", async () => {
+  const create = vi.fn(() => "blob:gallery-photo"), revoke = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
+  const load = vi.fn(async () => new Blob(["synthetic-photo"], { type: "image/png" }));
+  const onOpenChange = vi.fn();
+  render(
+    <DirectMessageMediaGalleryDialog
+      open
+      initialTab="media"
+      initialViewingMessageId={message.id}
+      initialPhotoUrl="blob:preloaded-preview"
+      directViewerMode
+      onOpenChange={onOpenChange}
+      peerLabel="Synthetic peer"
+      messages={[message]}
+      starredMessageIds={[]}
+      onJumpToMessage={vi.fn()}
+      loadAttachment={load}
+      isCurrentVisit={() => true}
+    />,
+  );
+  expect(screen.getByRole("img", { name: "Shared photo" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Back to shared items", exact: true }));
+  expect(await screen.findByRole("tablist", { name: "Shared items" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /View/i }));
+  expect(await screen.findByRole("region", { name: "Attachment viewer" })).toBeVisible();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(await screen.findByRole("tablist", { name: "Shared items" })).toBeVisible();
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
 });

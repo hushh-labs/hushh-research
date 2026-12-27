@@ -148,7 +148,7 @@ private struct NativeSupportEditor: UIViewRepresentable {
     }
 }
 
-/// Everyday answers about chat, in the same words as chat-help-guide.tsx. A web test compares them.
+/// Everyday answers about chat and Mail, in the same words as chat-help-guide.tsx. A web test compares them.
 enum NativeChatHelp {
     struct Topic: Identifiable { let id: String, title: String, body: [String] }
     static let topics = [
@@ -176,6 +176,25 @@ enum NativeChatHelp {
         Topic(id: "files", title: "Saving a reply as a file", body: [
             "Ask for a PDF or a spreadsheet when you want one.",
             "One also offers a file under a large table. Other replies stay in the chat.",
+        ]),
+        Topic(id: "mail", title: "Finding your way in Mail", body: [
+            "Overview shows what needs you, what is coming up and what changed.",
+            "Inbox holds your email. The button beside the search box switches between Main, Receipts, Sent and Drafts.",
+            "Follow-ups shows who you are waiting on.",
+            "If your Inbox shows links to Gmail instead of a list, your email opens there.",
+        ]),
+        Topic(id: "inbox", title: "Clearing your inbox", body: [
+            "Open an email to reply, archive, snooze, delete it or mark it unread. On a computer, point at a row for the same buttons.",
+            "Tap Select to change several emails at once.",
+            "A deleted email goes to Trash in Gmail. Tap “Undo” right away to bring it back.",
+        ]),
+        Topic(id: "sending", title: "Writing and sending email", body: [
+            "Tap Compose or Reply in your Inbox, or ask One in chat to write a draft.",
+            "Read the draft and change what you like. An email goes out only after you confirm it.",
+        ]),
+        Topic(id: "mailboxes", title: "Switching email accounts", body: [
+            "If you see an address at the top right of Mail, tap it to switch accounts or add one. You can connect up to three.",
+            "To disconnect an account, tap “Manage mailboxes” at the end of the page.",
         ]),
     ]
 }
@@ -221,7 +240,7 @@ private struct NativeSupportContent: View {
                     } footer: {
                         Text("Your message goes to One support, with an internal copy to our support lead. No automatic receipt is sent.")
                     }
-                    Section("Using chat") {
+                    Section("Using chat and Mail") {
                         ForEach(NativeChatHelp.topics) { topic in
                             DisclosureGroup(topic.title) {
                                 ForEach(topic.body, id: \.self) { Text($0).foregroundStyle(.secondary) }

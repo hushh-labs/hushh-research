@@ -308,6 +308,13 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
     if (chatKeyHeader) headers.set(ONE_CHAT_KEY_HEADER, chatKeyHeader);
     if (acceptHeader) headers.set("Accept", acceptHeader);
     if (voiceTurnIdHeader) headers.set("X-Voice-Turn-Id", voiceTurnIdHeader);
+    const isPendingCard = request.method === "GET" && path === "connections/requests/pending-card";
+    if (isPendingCard) {
+      for (const name of ["X-Connection-Person-Ref", "X-Agent-Conversation-Id"]) {
+        const value = request.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+    }
     if (path.startsWith("files/")) {
       for (const name of ["X-Files-Library-Id", "X-Files-Mutation-Lease"]) {
         const value = request.headers.get(name);
@@ -362,7 +369,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
     const send = request.method === "GET" && REPEATABLE_READS.has(path) ? fetchRepeatableRead : fetch;
     const response = await send(url, {
       method: request.method,
-      ...(/^people\/[^/]+\/financial-packets$/.test(path) ? { cache: "no-store" as const } : {}),
+      ...(isPendingCard || /^people\/[^/]+\/financial-packets$/.test(path) ? { cache: "no-store" as const } : {}),
       headers,
       body,
       signal: resolveUpstreamSignal(

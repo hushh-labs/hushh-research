@@ -368,17 +368,31 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("on the narrowest phone the mailbox is readable and clear of the screen's name", async ({ page }) => {
+  await open(page, 360, "light", 'data-boxes="2"');
+  const chip = page.getByRole("button", { name: "Mailbox All mailboxes. Change" });
+  const words = await chip.locator("span").first().evaluate((span) => [span.scrollWidth, span.clientWidth] as const);
+  expect(words[0]).toBeLessThanOrEqual(words[1]);
+  await chip.click();
+  await page.getByRole("menuitemcheckbox", { name: /neha@northwind\.example/ }).click();
+  await page.keyboard.press("Escape");
+  const one = page.getByRole("button", { name: "Mailbox neha.home@example.com. Change" });
+  await expect(one).toBeFocused();
+  const title = (await page.getByTestId("top-app-bar-breadcrumb-trail").locator("span").last().boundingBox())!;
+  expect((await one.boundingBox())!.x).toBeGreaterThan(title.x + title.width);
+});
+
 test("a mailbox chosen on one tab is followed by every place", async ({ page }) => {
   await open(page, 1280, "light", 'data-boxes="2"');
   await expect(page.getByText("1 to 50 of 174")).toBeAttached();
-  const switcher = page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true");
-  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it in its menu of lists.
+  const switcher = page.getByRole("button", { name: "Mailbox All mailboxes. Change" });
+  // Every tab names it at the same place, in the top bar. The Inbox also has it in its menu of lists.
   await goToMail(page, "Overview");
   const at = await switcher.boundingBox();
   await goToMail(page, "Follow-ups");
   expect(await switcher.boundingBox()).toEqual(at);
   await goToMail(page, "Inbox");
-  await expect(switcher).toHaveCount(0);
+  expect(await switcher.boundingBox()).toEqual(at);
   await mailMenu(page).click();
   await page.getByRole("menuitemcheckbox", { name: /neha@northwind\.example/ }).click();
   await page.keyboard.press("Escape");

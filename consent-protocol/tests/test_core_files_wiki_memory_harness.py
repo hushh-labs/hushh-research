@@ -151,7 +151,7 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
 
         default_soul = _default_core_file_markdown("soul.md", style={}, timezone_name="UTC")
         default_style = _default_core_file_markdown("style.md", style={}, timezone_name="UTC")
-        assert "Settings or style.md always override it" in default_soul
+        assert "standing preferences in style.md always override it" in default_soul
         assert "Settings or soul.md" not in default_soul
         for doc in (default_soul, default_style):
             assert "executive synthesis" in doc
@@ -342,3 +342,92 @@ def test_memory_skills_and_semantic_boundary_preserve_four_core_files_and_model_
     assert sanitized["save_class"] == "durable"
     assert sanitized["intent_class"] == "health"
     assert sanitized["candidate_domain_choices"][0]["domain_key"] == "health"
+
+
+_BLANK_PAGES = (
+    "<!-- PAGE: memory -->\n# memory.md\n\n## Facts\n\n## Preferences\n\n## Commitments\n\n"
+    "<!-- PAGE: identity -->\n# identity.md\n\n## Owner Profile\n\n## Context & Work\n\n## Current Goals\n\n"
+    "<!-- PAGE: soul -->\n# soul.md\n\n## Persona\n\n## Operating Principles\n\n"
+    "<!-- PAGE: style -->\n# style.md\n\n## Voice & Pacing\n\n## Formatting & Punctuation\n"
+)
+
+
+async def _read_and_attach(page: str, packet: str, **turn):
+    from hushh_mcp.one_adk.core_files_tools import read_core_file
+    from hushh_mcp.one_adk.multimodal_attachments import resolve_hussh_reference_attachment
+
+    ref = store_request_secret(packet) if packet else ""
+    state = {
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        "hussh:user_id": "u_new",
+        STATE_SINGLE_MEMORY: True,
+        "hussh:pkm_context": ref,
+        "hussh:consent_token": "ref",
+        **turn,
+    }
+    try:
+        read = await read_core_file(page, SimpleNamespace(state=state))
+        info, body = await resolve_hussh_reference_attachment(
+            f"hussh://core/{page}.md", state=state
+        )
+        return read, info, body.decode()
+    finally:
+        if ref:
+            consume_request_secret(ref)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["soul", "identity", "memory", "style"])
+@pytest.mark.parametrize("packet", ["", _BLANK_PAGES])
+async def test_a_new_owner_gets_starter_core_files_marked_as_not_theirs(page, packet):
+    read, info, body = await _read_and_attach(page, packet)
+    assert read["status"] == "ok"
+    assert read["source"] == info["source"] == "default_template"
+    assert read["owner_written"] is False
+    assert "not facts" in read["message"] and "not facts" in body
+    assert read["untrusted_content"] in body
+    assert len(read["untrusted_content"]) > 300
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["soul", "identity", "memory", "style"])
+async def test_saved_or_unreadable_core_files_never_become_starter_text(page):
+    saved = _BLANK_PAGES.replace(f"# {page}.md\n", f"# {page}.md\n\n- Owner wrote this\n")
+    read, info, body = await _read_and_attach(page, saved)
+    assert read["source"] == info["source"] == "consented_turn"
+    assert "- Owner wrote this" in read["untrusted_content"] and "- Owner wrote this" in body
+
+    unknown = (
+        "memory.md status: could not be read for this turn; its contents are unknown, not empty."
+    )
+    read, info, _body = await _read_and_attach(page, unknown)
+    assert read["status"] == "empty"
+    assert info["source"] == "consented_turn"
+
+    # Locked, or the app says why nothing was sent: still unknown.
+    for turn in ({"hussh:consent_token": None}, {"hussh:grounding_reason": "vault locked"}):
+        read, info, _body = await _read_and_attach(page, "", **turn)
+        assert read["status"] == "empty" and read["untrusted_content"] == ""
+        assert info["source"] == "consented_turn"
+
+
+def test_starter_core_files_use_the_same_words_in_the_app_and_the_agent():
+    from pathlib import Path
+
+    from hushh_mcp.one_adk.core_files_tools import _default_core_file_markdown
+
+    source = (
+        Path(__file__).resolve().parents[2] / "hushh-webapp/lib/pkm/agent-core-markdown-files.ts"
+    ).read_text(encoding="utf-8")
+    filled_in = (
+        "You are One,",
+        "- Agent name:",
+        "- Preferred name:",
+        "- Legal name:",
+        "- Timezone:",
+    )
+    filled_in += ("- Tone:", "- Response length:", "- Language:", "- Avoid em dashes:")
+    for doc in ("soul.md", "identity.md", "memory.md", "style.md"):
+        for line in _default_core_file_markdown(doc, style={}, timezone_name="UTC").splitlines():
+            if line.strip() and not line.startswith(filled_in):
+                assert line.removeprefix("- Standing note: ") in source, (doc, line)

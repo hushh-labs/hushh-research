@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { BOTTOM_CHROME_COLUMN_CLASSNAME } from "@/components/app-ui/bottom-chrome-column";
 import { cn } from "@/lib/utils";
 import { useAgentDockSurface } from "./agent-dock";
-import { useNativeDockPorts } from "./native-dock-port";
+import { useNativeDockFrame } from "./native-dock-port";
 
 /**
  * Shared 3-slot Agent Dock geometry used by Chat composer, OneVoiceControl,
@@ -89,7 +89,7 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
   const composerVisible = dock?.composerVisible ?? false;
   const suppressed = dock?.suppressed ?? false;
   const attachHost = dock?.setHost;
-  const native = useNativeDockPorts();
+  const native = useNativeDockFrame();
   const nativeOwned = native?.owned === true;
   useLayoutEffect(() => {
     if (!voiceSeat || embedded || retained) return;

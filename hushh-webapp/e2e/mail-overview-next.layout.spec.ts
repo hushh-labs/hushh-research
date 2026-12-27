@@ -395,6 +395,7 @@ for (const width of [360, 390, 768, 1280]) {
       }));
       const rows = await read();
       await show(page, "followups");
+      await expect(page.getByTestId("mail-followups")).toBeVisible();
       rows.push(...await read());
       expect(rows).toHaveLength(count);
       const one = (pick: (row: (typeof rows)[number]) => number, name: string) => expect(new Set(rows.map(pick)).size, name).toBe(1);
@@ -478,7 +479,7 @@ for (const width of [360, 393, 768, 1440]) {
       expect(count).toBeGreaterThanOrEqual(2);
       await expect(cards.getByTestId("mail-origin")).toHaveCount(0);
       const firstTwo: string[] = [];
-      const faces = new Map<string, string>();
+      const mailboxColors = new Set<string>();
       await show(page, "followups");
       for (const card of await page.getByTestId("followups-list").getByTestId("attention-card").all()) {
         const sender = card.getByTestId("attention-sender");
@@ -488,15 +489,16 @@ for (const width of [360, 393, 768, 1440]) {
         expect(cut.box, shown).toBeLessThanOrEqual(1);
         expect(cut.name).toBeGreaterThanOrEqual(Math.min(cut.whole, cut.line * 0.35));
         const senderAvatar = card.getByTestId("attention-sender-avatar");
-        await expect(senderAvatar.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
+        await expect(senderAvatar.locator('[data-person-avatar="initials"]')).toHaveText(/^[\p{L}\p{N}]\p{M}*$/u);
         await expect(card.getByTestId("attention-mailbox-avatar")).toHaveCount(0);
         await openRow(card);
-        const mailboxFace = await page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar").innerHTML();
+        const mailboxAvatar = page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar");
         const origin = page.getByTestId("attention-detail").getByTestId("mail-origin");
         await expect(origin.getByText("Mailbox", { exact: true })).toBeVisible();
         const mailbox = (await origin.innerText()).replace(/^Mailbox\s*/, "").trim();
-        expect(mailboxFace).toContain("<svg");
-        faces.set(mailbox, mailboxFace);
+        await expect(mailboxAvatar.locator('[data-person-avatar="initials"]')).toHaveText("N");
+        await expect(mailboxAvatar.locator("img")).toHaveCount(0);
+        mailboxColors.add(await mailboxAvatar.evaluate(node => getComputedStyle(node).backgroundColor));
         await expect(page.getByTestId("attention-detail").getByRole("button", { name: new RegExp(mailbox.replaceAll(".", "\\.")) })).toBeVisible();
         expect(shown).toContain(mailbox);
         firstTwo.push(mailbox);
@@ -507,8 +509,7 @@ for (const width of [360, 393, 768, 1440]) {
         }
       }
       expect(new Set(firstTwo)).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
-      // Two different mailboxes are told apart by their faces.
-      expect(new Set(faces.values()).size).toBe(2);
+      expect(mailboxColors.size).toBe(2);
       const legacy = cards.filter({ hasText: "Confirm the venue booking" });
       await expect(legacy.getByTestId("attention-sender-avatar").locator("img")).toHaveCount(0);
       await show(page, "overview");
@@ -686,6 +687,9 @@ for (const width of [360, 390, 768, 1280]) {
       const cards = page.getByTestId("followups-list").getByTestId("attention-card");
 
       const title = (await cards.first().getByTestId("attention-title").textContent())!;
+      const avatar = cards.first().getByTestId("attention-sender-avatar");
+      await expect(avatar.locator('[data-person-avatar="initials"]')).toHaveText("P");
+      await expect(avatar.locator('[data-person-avatar="initials"]')).toHaveCSS("font-size", "16px");
       await page.screenshot({ path: testInfo.outputPath(`needs-you-${width}-${theme}.png`) });
       await openWhy(page, cards.first());
       const why = page.getByTestId("brief-why");

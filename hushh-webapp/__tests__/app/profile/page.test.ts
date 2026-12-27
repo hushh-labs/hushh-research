@@ -238,6 +238,12 @@ describe("resolveGmailStatusSummary", () => {
     );
   });
 
+  it("says what connecting allows", () => {
+    expect(resolveGmailStatusSummary({ status: null }).helper).toBe(
+      "Lets One read, organize and send mail from the account you pick.",
+    );
+  });
+
   it("does not repeat the call to action already carried by the title and button", () => {
     // The card states "Gmail not connected" above this line and offers a
     // "Connect Gmail" button below it, so a third "Connect Gmail to start."

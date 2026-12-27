@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from functools import partial, wraps
+from time import monotonic
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+import anyio.to_thread
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool, model_validator, validator
 
@@ -30,6 +34,35 @@ router = APIRouter(prefix="/api/one", tags=["Connections"])
 
 def _service() -> ConnectionsService:
     return ConnectionsService()
+
+
+def _bounded(function):
+    """Include admission, reads, lock waits and downstream work in one response deadline."""
+
+    @wraps(function)
+    async def run(*args, **kwargs):
+        from hushh_mcp.services.connection_budget import deadline
+
+        token = deadline.set(monotonic() + 7)
+        try:
+            return await asyncio.wait_for(
+                anyio.to_thread.run_sync(
+                    partial(function, *args, **kwargs), abandon_on_cancel=True
+                ),
+                8,
+            )
+        except TimeoutError:
+            raise HTTPException(504, "Check the request and try again.") from None
+        finally:
+            deadline.reset(token)
+
+    return run
+
+
+def _admitted(owner: str, chat: str = "", *, write: bool = False) -> ConnectionsService:
+    service = _service()
+    service.admit_request(owner, chat=chat, write=write)
+    return service
 
 
 def _handle(exc: Exception) -> HTTPException:
@@ -137,12 +170,39 @@ def _directory_daily_limit(key: str) -> str:
     return RateLimits.ONE_CONNECT_DIRECTORY_READ_DAILY
 
 
+def _fresh_review(
+    owner: str, chat: str, query: str, result: dict[str, Any]
+) -> dict[str, str] | None:
+    """Only a new unambiguous directory read may create another review."""
+    from hushh_mcp.services.connect_person_ref import seal_connect_person
+
+    items = result.get("items")
+    if not isinstance(items, list) or len(items) != 1 or result.get("hasMore") is not False:
+        return None
+    person = items[0]
+    name = person.get("displayName")
+    target = person.get("userId")
+    if (
+        not name
+        or name != query
+        or not target
+        or target == owner
+        or person.get("relationship") != "none"
+    ):
+        return None
+    ref = seal_connect_person(
+        owner=owner, chat=chat, target=target, query=query, relationship="none"
+    )
+    return {"name": name, "relationship": "none", "personRef": ref}
+
+
 @router.get("/connections/directory")
 @limiter.limit(
     _directory_daily_limit,
     key_func=_directory_daily_budget_key,
 )
 @limiter.limit(RateLimits.ONE_CONNECT_DIRECTORY_READ)
+@_bounded
 def connections_directory(
     request: Request,
     # Bounded like the information-scope search below it. A name is short; an
@@ -158,11 +218,25 @@ def connections_directory(
     typed_search: bool = Query(default=False),
     exclude_connected: bool = Query(default=False),
     firebase_uid: str = Depends(require_firebase_auth),
+    chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
-    del request
+    review = request is not None and request.query_params.get("review") == "1"
+    if review and not (
+        chat
+        and query.strip()
+        and name_only
+        and page == 1
+        and limit == 2
+        and audience == "all"
+        and not exclude_connected
+        and not typed_search
+    ):
+        raise HTTPException(status_code=400, detail="Start a new review.")
     try:
         kwargs: dict[str, Any] = {"exclude_connected": True} if exclude_connected else {}
-        return _service().search_directory(
+        if review:
+            kwargs["require_unique_identity"] = True
+        result = _admitted(firebase_uid, chat, write=False).search_directory(
             firebase_uid,
             query=query,
             page=page,
@@ -172,6 +246,14 @@ def connections_directory(
             typed_search=typed_search,
             **kwargs,
         )
+        if review:
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(
+                {"review": _fresh_review(firebase_uid, chat, query, result)},
+                headers={"Cache-Control": "private, no-store"},
+            )
+        return result
     except Exception as exc:  # noqa: BLE001
         raise _handle(exc) from exc
 
@@ -480,32 +562,62 @@ def connection_information_scope_catalog(
 
 
 @router.get("/connections/requests")
+@_bounded
 def list_connection_requests(
+    offset: int = Query(default=0, ge=0, le=10000),
     direction: str = Query(default="incoming", pattern="^(incoming|outgoing)$"),
     firebase_uid: str = Depends(require_firebase_auth),
+    chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
     try:
-        return {"items": _service().list_requests(firebase_uid, direction=direction)}
+        rows = _admitted(firebase_uid, chat, write=False).list_requests(
+            firebase_uid, direction=direction, limit=101, offset=offset
+        )
+        return {"items": rows[:100], "hasMore": len(rows) > 100}
     except Exception as exc:  # noqa: BLE001
         raise _handle(exc) from exc
 
 
+@router.get("/connections/requests/pending-card")
+@_bounded
+def resolve_pending_card(
+    response: Response,
+    person_ref: str = Header(alias="X-Connection-Person-Ref", min_length=1, max_length=1024),
+    conversation_id: str = Header(alias="X-Agent-Conversation-Id", min_length=1, max_length=256),
+    firebase_uid: str = Depends(require_firebase_auth),
+):
+    from hushh_mcp.services.connect_person_ref import chat_digest
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return _admitted(firebase_uid, chat_digest(conversation_id)).pending_from_ref(
+            firebase_uid, person_ref, conversation_id
+        )
+    except Exception as exc:
+        raise _handle(exc) from exc
+
+
 @router.post("/connections/requests")
+@_bounded
 def create_connection_request(
     body: CreateRequestBody,
     firebase_uid: str = Depends(require_firebase_auth),
 ):
+    from hushh_mcp.services.connect_person_ref import chat_digest
+
     try:
+        chat = chat_digest(body.conversation_id) if body.conversation_id else ""
+        service = _admitted(firebase_uid, chat, write=True)
         if body.person_ref is not None:
             return {
-                "request": _service().request_from_ref(
+                "request": service.request_from_ref(
                     firebase_uid,
                     person_ref=body.person_ref,
                     conversation_id=body.conversation_id or "",
                 )
             }
         return {
-            "request": _service().create_request(
+            "request": service.create_request(
                 firebase_uid,
                 addressee_user_id=body.addressee_user_id,
                 query=body.query,
@@ -543,14 +655,16 @@ def link_circle_invite(
 
 
 @router.post("/connections/requests/{request_id}/accept")
+@_bounded
 def accept_connection_request(
     request_id: str = Path(...),
     body: AcceptConnectionRequestBody | None = None,
     firebase_uid: str = Depends(require_firebase_auth),
+    chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
     try:
         return {
-            "result": _service().accept_request(
+            "result": _admitted(firebase_uid, chat, write=True).accept_request(
                 firebase_uid,
                 request_id,
                 selected_requested_scope_handles=(
@@ -579,14 +693,16 @@ class RejectConnectionRequestBody(BaseModel):
 
 
 @router.post("/connections/requests/{request_id}/reject")
+@_bounded
 def reject_connection_request(
     request_id: str = Path(...),
     payload: RejectConnectionRequestBody | None = None,
     firebase_uid: str = Depends(require_firebase_auth),
+    chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
     try:
         return {
-            "result": _service().reject_request(
+            "result": _admitted(firebase_uid, chat, write=True).reject_request(
                 firebase_uid,
                 request_id,
                 block=bool(payload and payload.block),
@@ -598,12 +714,18 @@ def reject_connection_request(
 
 
 @router.post("/connections/requests/{request_id}/cancel")
+@_bounded
 def cancel_connection_request(
     request_id: str = Path(...),
     firebase_uid: str = Depends(require_firebase_auth),
+    chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
     try:
-        return {"result": _service().cancel_request(firebase_uid, request_id)}
+        return {
+            "result": _admitted(firebase_uid, chat, write=True).cancel_request(
+                firebase_uid, request_id
+            )
+        }
     except Exception as exc:  # noqa: BLE001
         raise _handle(exc) from exc
 

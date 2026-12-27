@@ -32,20 +32,20 @@ describe("Gmail Email Agent handoff contract", () => {
     // any older reference to the newest one, so the text typed is never lost.
     expect(handoff).toContain("sourceId");
     expect(workspace).toContain("mailReplyBindings.register(card.binding)");
-    expect(workspace).toContain("useMailReplyRenewal({");
+    expect(workspace).toContain("useMailReplyRenewal(renewal)");
     expect(workspace).toContain("mailReplyBindings.resolve(heldRef)");
     expect(workspace).toContain("renewal: replyRenewal");
     // The renewal is handed to the adapter; the card's own draft is never replaced.
-    expect(workspace).toContain("initialDraft={emailDraftInitialValue}");
+    expect(workspace).toContain("initialDraft={open.initialValue}");
     expect(workspace).not.toContain("initialDraft={replyEnvelope}");
   });
 
   it("asks before Back to Mail discards words the person has written", () => {
-    expect(workspace).toContain("hasUnsentMailText(\n              emailDraftCardValueRef.current,");
+    expect(workspace).toContain("hasUnsentMailText(\n              mailReturnDraft.live.value,");
     expect(workspace).toContain("Leave this reply?");
     expect(workspace).toContain("Keep writing");
     // Leaving without text is one tap; with text, only the explicit Leave goes.
-    expect(workspace).toContain("<AlertDialogAction onClick={() => { closeEmailDraft(); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>");
+    expect(workspace).toContain("<AlertDialogAction onClick={() => { closeEmailDraft(mailReturnDraft); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>");
   });
 
   it("no longer promises a sample email before opening chat", () => {

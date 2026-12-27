@@ -800,7 +800,13 @@ class CalendarScheduleService:
         return {**result, "time_zone": time_zone, "calendars": calendars}
 
     @staticmethod
-    def attendance_patch(event: dict[str, Any], response_status="declined", owner_email=None):
+    def attendance_patch(
+        event: dict[str, Any],
+        response_status="declined",
+        owner_email=None,
+        *,
+        verified_series=False,
+    ):
         if response_status not in {"accepted", "declined", "tentative"}:
             raise _error("Choose a valid invitation response.")
         organizer = event.get("organizer") or {}
@@ -821,7 +827,7 @@ class CalendarScheduleService:
         )
         if (
             (organizer.get("self") and not owner_email)
-            or event.get("recurrence")
+            or (event.get("recurrence") and not verified_series)
             or event.get("status") == "cancelled"
             or event.get("attendeesOmitted")
             or len(own) != 1
@@ -873,9 +879,14 @@ class CalendarScheduleService:
             ) from exc
 
     async def invitations(self, *, user_id, **kwargs):
+        from hushh_mcp.services.calendar_invitation_review import review_invitations
         from hushh_mcp.services.calendar_invitations import invitation_snapshot
 
-        return await invitation_snapshot(self, user_id=user_id, **kwargs)
+        if kwargs.get("binding") or kwargs.get("include_window_events"):
+            return await invitation_snapshot(self, user_id=user_id, **kwargs)
+        binding = await self._read_binding(user_id)
+        data = await invitation_snapshot(self, user_id=user_id, binding=binding, **kwargs)
+        return await review_invitations(self, data, user_id, binding)
 
     async def _event(
         self,

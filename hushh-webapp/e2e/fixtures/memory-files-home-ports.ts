@@ -28,7 +28,7 @@ const page = (slug: string, folder: MemoryV2Page["folder"], body: string, update
 let pages: MemoryV2Page[] = [
   page("memory", null, "# memory\n\n" + "- Synthetic fact that keeps the file realistic.\n".repeat(120), "2026-12-23"),
   page("identity", null, "# identity\n\n- Name: Synthetic Owner\n", "2026-12-22"),
-  page("soul", null, "# soul\n\n- Be brief.\n", "2026-12-19"),
+  page("soul", null, "# soul.md\n\n## Persona\n\n## Operating Principles\n", "2026-12-19"),
   page("style", null, "# style\n\n- Tone: Direct\n", "2026-12-24"),
   page("career", "career", "# Career\n\n- Synthetic role.\n", "2026-12-22"),
   page("a-very-long-synthetic-page-name-that-should-truncate-cleanly-on-a-phone", "preferences", "# Long\n\n- x\n", "2026-12-20"),

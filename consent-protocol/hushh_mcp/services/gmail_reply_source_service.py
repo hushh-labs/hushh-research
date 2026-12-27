@@ -46,6 +46,7 @@ from hushh_mcp.services.gmail_delivery_service import (
 )
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+from hushh_mcp.services.mail_source_identity import seal_source_id
 
 _PURPOSE = b"one-gmail-reply-source-v1"
 _REF_PREFIX = "rs1."
@@ -568,6 +569,21 @@ def seal_reply_source_ref(
     nonce = secrets.token_bytes(12)
     sealed = AESGCM(_aead_key()).encrypt(nonce, payload, _PURPOSE + b":" + owner_user_id.encode())
     return _REF_PREFIX + base64.urlsafe_b64encode(nonce + sealed).decode("ascii").rstrip("=")
+
+
+def reply_source_id(source: GmailReplySource, *, owner_user_id: str) -> str:
+    """The id Mail gives the email this reply answers. Every reference to one email has the same.
+
+    A reference is sealed anew each time, so two of them never look alike. This is how the app
+    knows whether a newly written reply rewrites the open one or answers another email.
+    """
+    source_id: str = seal_source_id(
+        key=_signing_key(),
+        owner_user_id=owner_user_id,
+        account=source.account,
+        message_id=source.message_id,
+    )
+    return source_id
 
 
 def open_reply_source_ref(

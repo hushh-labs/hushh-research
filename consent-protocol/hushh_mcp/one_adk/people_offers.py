@@ -302,7 +302,20 @@ def offer_cards(
         for view in views
         if view.get("directory_matches")
     )
-    sends_now = asked and not resume and not other_question and always_allowed(context, ACTION_ID)
+    sends_now = (
+        asked
+        and not resume
+        and not other_question
+        and not missing
+        and any(card["relationship"] == "none" for card in cards)
+        # A model can repeat an earlier lookup after a bare reply.
+        and all(
+            f" {normalize_spoken_name(view['name'])} " in f" {normalize_spoken_name(text)} "
+            for view in views
+            if view["status"] == "discoverable_unconnected"
+        )
+        and always_allowed(context, ACTION_ID)
+    )
     context.state[CONNECT_DIRECTIVE] = {
         "kind": "action",
         "payload": {
@@ -322,14 +335,9 @@ def offer_cards(
         **result,
         "profile_card": {
             "shown_for": [card["name"] for card in cards],
-            "note": "The owner always allows connection requests, so the app sends this when your "
-            "reply finishes. Say in one line that you are sending it, by name. Do not say it was "
-            "sent."
-            if sends_now
-            else "Their card is under your reply. If no request is waiting, it has Send "
-            "request and No thanks. The owner can tap Send request or say so in their own words. Say in one line "
-            "that they are on Hussh and not connected yet, by name, never he or she. Do not "
-            "claim a request was sent."
+            "note": "For a new match your entire connection reply must be exactly "
+            "'NAME is on Hussh.' Never mention a card, tap, sending or success. "
+            "For pending requests state direction only. Answer other questions separately."
             + (
                 " The owner can also type an email address or leave this person out, and the "
                 "rest of the plan stays as it is."

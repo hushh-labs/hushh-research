@@ -70,6 +70,7 @@ _CONFIRM = {"review_id": "a-valid-review-identifier", "review_token": "a" * 40}
         ("/schedule/availability", _FULL_DAY),
         ("/attendance/review", _REVIEW),
         ("/attendance/confirm", _CONFIRM),
+        ("/attendance/rsvp/batch", {}),
     ],
 )
 def test_protected_schedule_actions_require_authentication(path: str, payload: dict) -> None:
@@ -418,3 +419,39 @@ def test_meeting_context_rejects_different_vault_owner(monkeypatch):
     )
     assert response.status_code == 403
     artifacts.detail.assert_not_called()
+
+
+def test_rsvp_batch_binds_the_verified_owner_and_never_accepts_mail_or_client_ids(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    app = _app()
+    app.dependency_overrides[require_firebase_auth] = lambda: "owner"
+    schedule = SimpleNamespace(_sql=AsyncMock())
+    monkeypatch.setattr(calendar_workspace, "_schedule", lambda: schedule)
+    execute = AsyncMock(return_value={"results": []})
+    monkeypatch.setattr(calendar_workspace, "execute_batch", execute)
+    request = {
+        "start_at": "2030-10-14T00:00:00Z",
+        "end_at": "2030-10-15T00:00:00Z",
+        "time_zone": "UTC",
+        "chat": "chat",
+        "card": "1893456000." + "a" * 24,
+        "items": [
+            dict(
+                ref="d" * 64,
+                revision="b" * 64,
+                proof="c" * 64,
+                response="declined",
+                scope="instance",
+            )
+        ],
+    }
+    client = TestClient(app)
+    path = "/api/one/calendar/attendance/rsvp/batch"
+    for field in ("user_id", "send_mail", "calendar_id", "event_id"):
+        assert client.post(path, json={**request, field: "other"}).status_code == 422
+    execute.assert_not_called()
+    response = client.post(path, json=request)
+    assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
+    assert execute.await_args.args[1] == "owner"

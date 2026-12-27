@@ -797,10 +797,19 @@ def project_conversation_history(
                         "locationChatProposal": combined_props[0],
                         "locationChatProposals": combined_props,
                     }
-            action_cards = turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            action_cards = turn_action_cards(
+                turn_events.get(turn, []), latest=turn == newest_turn, include_records=True
+            )
             if action_cards:
                 metadata = {**(metadata or {}), "actionCards": action_cards}
             if is_model_text and answer_index == index:
+                for source in reversed(turn_events.get(turn, [])):
+                    locator = (getattr(source, "custom_metadata", None) or {}).get(
+                        "calendarReplyLookup"
+                    )
+                    if isinstance(locator, dict):
+                        metadata = {**(metadata or {}), "calendarReplyLookup": locator}
+                        break
                 results = [
                     part.function_response
                     for turn_event in turn_events.get(turn, [])
