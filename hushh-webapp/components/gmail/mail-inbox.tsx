@@ -536,7 +536,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             </button>
             <button type="button" className={styles.link} onClick={() => setChosen(null)}>Done</button>
           </> : null}>
-          <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
+          {/* Words typed and not searched stay with the list they were typed over. */}
+          <MailSearchBox key={section} boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
             onSearch={find} onClear={() => find(null)} onOpenMail={open} onTyped={setTyped} />
         </MailControls>
         {search || filterable ? (
