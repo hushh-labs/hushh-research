@@ -15194,3 +15194,10 @@ html:has([data-app-top-bar]) .toaster {
 [data-profile-motion="reset"] {
   --account-accent: currentColor;
 }
+
+/* The vault password field reports a password manager's fill through these two names. A browser can
+   show the dots without telling the page, and an animation start is the one signal every engine gives. */
+@keyframes vault-password-autofilled { from { outline-color: transparent; } }
+@keyframes vault-password-autofill-cleared { from { outline-color: transparent; } }
+input[data-vault-password] { animation: vault-password-autofill-cleared 1ms; }
+input[data-vault-password]:autofill { animation-name: vault-password-autofilled; }

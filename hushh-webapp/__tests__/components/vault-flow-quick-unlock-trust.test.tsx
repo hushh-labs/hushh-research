@@ -260,6 +260,7 @@ describe("VaultFlow quick-unlock trust (native: automatic only after a success o
     render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
 
     const field = await screen.findByLabelText("Vault password");
+    fireEvent.click(screen.getByRole("button", { name: "Lost every way in?" }));
     expect(screen.getByTestId("vault-delete-and-start-fresh")).toBeEnabled();
     fireEvent.change(field, { target: { value: "a-passphrase" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
@@ -270,17 +271,68 @@ describe("VaultFlow quick-unlock trust (native: automatic only after a success o
     expect(link.closest("[data-vault-destructive-escape]")).toHaveClass("invisible");
   });
 
-  it("shows Delete account and start fresh on the settled unlock form", async () => {
+  it("keeps Delete account and start fresh behind its own question on the settled unlock form", async () => {
     nativePasskeyPrimary();
     trustLoadMock.mockResolvedValue(null);
 
     render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
 
     expect(await screen.findByLabelText("Vault password")).toBeTruthy();
+    expect(screen.queryByTestId("vault-delete-and-start-fresh")).toBeNull();
+    const question = screen.getByRole("button", { name: "Lost every way in?" });
+    expect(question).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(question);
+    expect(question).toHaveAttribute("aria-expanded", "true");
     const link = screen.getByTestId("vault-delete-and-start-fresh");
     expect(link).toBeEnabled();
     expect(link.closest("[data-vault-destructive-escape]")).not.toHaveAttribute("aria-hidden");
     expect(link.closest("[data-vault-destructive-escape]")).not.toHaveClass("invisible");
+  });
+
+  /** jsdom has no autofill: this is the animation start the browser sends when it fills the field. */
+  const autofill = (field: HTMLElement, name = "vault-password-autofilled") => {
+    const started = new Event("animationstart", { bubbles: true });
+    Object.defineProperty(started, "animationName", { value: name });
+    fireEvent(field, started);
+  };
+
+  it("lets a filled password unlock with a tap, even while the browser withholds its text", async () => {
+    nativePasskeyPrimary();
+    trustLoadMock.mockResolvedValue(null);
+    const stored = vi.spyOn(Storage.prototype, "setItem");
+    unlockWithMethodMock.mockImplementation(() => new Promise(() => {}));
+    render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+    const field = await screen.findByLabelText<HTMLInputElement>("Vault password");
+    const unlock = screen.getByRole("button", { name: "Unlock" });
+    expect(unlock).toBeDisabled();
+
+    autofill(field);
+    expect(unlock).toBeEnabled();
+    // Still withheld: the tap sends nothing and puts the person in the field.
+    field.blur();
+    fireEvent.click(unlock);
+    expect(unlockWithMethodMock).not.toHaveBeenCalled();
+    expect(field).toHaveFocus();
+
+    // The tap released the text without an input event, so React was never told.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "a-passphrase");
+    fireEvent.click(unlock);
+    await waitFor(() => expect(unlockWithMethodMock).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(unlockWithMethodMock.mock.calls[0])).toContain("a-passphrase");
+    // Memory only: nothing about the password reaches browser storage.
+    expect(JSON.stringify(stored.mock.calls)).not.toContain("a-passphrase");
+    stored.mockRestore();
+  });
+
+  it("turns Unlock off again when the filled password is cleared", async () => {
+    nativePasskeyPrimary();
+    trustLoadMock.mockResolvedValue(null);
+    render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+    const field = await screen.findByLabelText("Vault password");
+    autofill(field);
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeEnabled();
+    autofill(field, "vault-password-autofill-cleared");
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeDisabled();
   });
 
   it("treats a record for another method as no record", async () => {

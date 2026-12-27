@@ -145,6 +145,7 @@ import type {
 } from "@/lib/one-location/types";
 import { NativeLocationRoute, NativeLocationLayer, NativeLocationReactOnly, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
+import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
@@ -2014,7 +2015,24 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     >
       <div className="contents" data-testid="one-location-status-row">
         <h1 className="sr-only">Location</h1>
-        <LocationHeaderActions vm={vm} />
+        {vm.latestActivePublicInvite ? (
+          <TopBarRouteAccessory>
+            <button
+              type="button"
+              data-testid="one-location-header-status"
+              disabled={vm.busy === "publicRevoke"}
+              onClick={() => {
+                if (vm.latestActivePublicInvite) vm.onRevokePublicInvite(vm.latestActivePublicInvite);
+              }}
+              className="flex min-h-11 flex-col items-center justify-center rounded-xl px-2 text-xs font-semibold"
+            >
+              <span>{vm.locationPaused || vm.locationPausedUntil ? "Link paused" : "Sharing"}</span>
+              <span className="text-[color:var(--app-destructive)]">
+                {vm.busy === "publicRevoke" ? "Stopping…" : "Stop public link"}
+              </span>
+            </button>
+          </TopBarRouteAccessory>
+        ) : <LocationHeaderActions vm={vm} />}
       </div>
 
       {tab === "now" && vm.savedPlacesBanner?.visible ? (
@@ -2346,7 +2364,12 @@ function NowHub({
       { key: "share-more", label: "Share with more", tone: "primary", run: onStartShare },
       ...(singleGrant && !share.singleGrantIsSms ? [{ key: "duration", label: endsAt === null ? "Set an end time" : "Change end time", tone: "ghost" as const,
         run: () => vm.onEditLiveShareDurationStart(undefined) }] : []),
-    ] }] : [{ key: "share-intro", label: "You're not sharing", artworkId: "location-share-pulse",
+    ] }] : vm.latestActivePublicInvite ? [{
+      key: "public-link", label: isLocationPaused ? "Public link paused" : "Public link active",
+      inlineActions: [{ key: "stop-link", label: "Stop link", tone: "danger",
+        pending: vm.busy === "publicRevoke", enabled: vm.busy !== "publicRevoke",
+        run: () => { if (vm.latestActivePublicInvite) vm.onRevokePublicInvite(vm.latestActivePublicInvite); } }],
+    }] : [{ key: "share-intro", label: "You're not sharing", artworkId: "location-share-pulse",
       inlineActions: [{ key: "share", label: "Share location", tone: "primary", run: onStartShare }] }] },
     { key: "actions", layout: "tiles", rows: [
       { key: "ask", label: "Ask for location", symbol: "person.crop.circle.badge.questionmark", run: onRequestLocation },
@@ -3165,7 +3188,7 @@ function LocationDetailFlow({
     ...(canStopAll ? [{ key: "stop-all", label: "Stop all", destructive: true, enabled: !vm.busy && !vm.revokingGrantId && !stoppingAll, run: () => setStopAllConfirmOpen(true) }] : []),
   ] },
     ...(kind === "active-shares" ? activeSections : kind === "shared-with-me" ? receivedSections : reviewSections),
-    ...(!(kind === "active-shares" ? activeSections : kind === "shared-with-me" ? receivedSections : reviewSections).length ? [{ key: "empty", rows: [{ key: "empty", label: kind === "needs-review" ? "No requests to review" : kind === "active-shares" ? "Not sharing your location" : "No one is sharing with you" }] }] : []),
+    ...(!(kind === "active-shares" ? activeSections : kind === "shared-with-me" ? receivedSections : reviewSections).length ? [{ key: "empty", rows: [{ key: "empty", label: kind === "needs-review" ? "No requests to review" : kind === "active-shares" ? (vm.latestActivePublicInvite ? "Public link active. No direct shares." : "Not sharing your location") : "No one is sharing with you" }] }] : []),
     ...(kind === "active-shares" && onStartShare ? [{ key: "share", rows: [{ key: "share", label: "Share location", run: onStartShare }] }] : []),
     ...(kind === "shared-with-me" && onRequestLocation ? [{ key: "ask", rows: [{ key: "ask", label: "Ask for location", run: onRequestLocation }] }] : []),
   ];
@@ -3251,8 +3274,8 @@ function LocationDetailFlow({
           </div>
         ) : (
           <EmptyState
-            title="No active shares"
-            description="No one can see your location."
+            title={vm.latestActivePublicInvite ? "No direct shares" : "No active shares"}
+            description={vm.latestActivePublicInvite ? "Your public link is still active. Manage it in Links." : "No one can see your location."}
             action={
               <Button
                 type="button"

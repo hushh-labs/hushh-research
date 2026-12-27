@@ -28,5 +28,6 @@ createRoot(root).render(
     title="Create your vault"
     description="This password keeps your private information locked. Only you can open it."
     onSuccess={() => undefined}
+    onSignOut={root.dataset.signOut === undefined ? undefined : () => undefined}
   />,
 );

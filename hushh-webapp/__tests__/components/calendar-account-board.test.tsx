@@ -114,7 +114,11 @@ const showFreeTime = async () => {
   if (!existing) {
     fireEvent.click(await screen.findByRole("button", { name: /Find free time/ }));
   }
-  return within(await screen.findByRole("region", { name: "Free time" }));
+  const free = within(await screen.findByRole("region", { name: "Free time" }));
+  // Fixture openings are fixed instants, so on some machines they fall outside local working hours.
+  const all = free.queryByRole("button", { name: "Show all hours" });
+  if (all) fireEvent.click(all);
+  return free;
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
 const chooseDate = async (day: string) => {
@@ -464,10 +468,10 @@ describe("three-account Calendar board", () => {
 
   it("uses shared openings even when the Schedule is filtered to a single account", async () => {
     const at = (time: string) => bookingInstant(date, time, calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
-    const shared = { start_at: at("18:00"), end_at: at("18:15") };
+    const shared = { start_at: at("16:00"), end_at: at("16:15") };
     mocks.boardDay.mockImplementation(async ({ timeZone }) => ({
       ...board, time_zone: timeZone, shared_free_windows: [shared],
-      accounts: board.accounts.map(account => ({ ...account, free_windows: [{ start_at: at("17:00"), end_at: at("18:15") }] })),
+      accounts: board.accounts.map(account => ({ ...account, free_windows: [{ start_at: at("15:00"), end_at: at("16:15") }] })),
     }));
     render(page());
     await screen.findByRole("button", { name: /^Planning review/ });
@@ -476,6 +480,24 @@ describe("three-account Calendar board", () => {
     const free = await showFreeTime();
     fireEvent.click(free.getByRole("button", { name: "15 min" }));
     expect(firstSlot(free)).toHaveAttribute("data-opening", String(Date.parse(shared.start_at)));
+  });
+
+  it("offers weekday hours first, and the rest of the day only when asked", async () => {
+    const at = (time: string) => bookingInstant(date, time, calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+    mocks.boardDay.mockImplementation(async ({ timeZone }) => ({
+      ...board, time_zone: timeZone, shared_free_windows: [{ start_at: at("16:29"), end_at: at("19:00") }],
+    }));
+    render(page());
+    await screen.findByRole("button", { name: /^Planning review/ });
+    fireEvent.click(screen.getByRole("button", { name: /Find free time/ }));
+    const free = within(screen.getByRole("region", { name: "Free time" }));
+    const offered = () => free.getAllByRole("button").filter(button => button.hasAttribute("data-opening")).map(button => Number(button.dataset.opening));
+    const starts = (...times: string[]) => times.map(time => Date.parse(at(time)));
+    expect(offered()).toEqual(starts("16:30", "17:00", "17:30"));
+    fireEvent.click(free.getByRole("button", { name: "Show all hours" }));
+    expect(offered()).toEqual(starts("16:30", "17:00", "17:30", "18:00", "18:30"));
+    fireEvent.click(free.getByRole("button", { name: "Show weekday hours" }));
+    expect(offered()).toHaveLength(3);
   });
 
   it("follows local midnight and collapses free time even after returning to a previous day", async () => {

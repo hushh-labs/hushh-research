@@ -212,12 +212,19 @@ describe("overlaps", () => {
     expect(overlapClusters([first, second, third, fourth]).map(group => group.map(item => item.id))).toEqual([["a", "b"], ["c", "d"]]);
   });
 
-  it("keeps a meeting with one tap when the other is only declined", async () => {
+  it("asks before declining someone else's meeting, naming it, and Go back declines nothing", async () => {
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard events={[first, second]} zone="UTC" disabled={false} onKeep={onKeep} />);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
-    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [second]);
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    expect(screen.getByRole("alertdialog", { name: "Keep Planning?" })).toHaveTextContent("Client call will be declined.");
+    expect(onKeep).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onKeep).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep this one" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [second]);
   });
 
   it("asks before cancelling the owner's own meeting, and Go back changes nothing", async () => {
@@ -235,11 +242,13 @@ describe("overlaps", () => {
     expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [hosted]);
   });
 
-  it("keeps the owner's own meeting with one tap, as nothing of theirs is cancelled", async () => {
+  it("asks before declining a guest meeting in favour of the owner's own", async () => {
     const hosted = { ...first, can_manage: true };
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard events={[hosted, second]} zone="UTC" disabled={false} onKeep={onKeep} />);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep this one" })); });
     expect(onKeep).toHaveBeenCalledExactlyOnceWith(hosted, [second]);
   });
 
@@ -264,7 +273,10 @@ describe("overlaps", () => {
     const late = event("c", "Hiring", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard events={[early, middle, late]} zone="UTC" disabled={false} onKeep={onKeep} canRemove={item => item.id !== "c"} />);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined.");
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent("Hiring");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep this one" })); });
     expect(onKeep).toHaveBeenCalledExactlyOnceWith(early, [middle]);
   });
 

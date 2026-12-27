@@ -156,6 +156,8 @@ it("shows the guest plain times in their own zone: no Time zone box, no GMT suff
   const time = await screen.findByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM)$/ });
   expect(time.textContent).not.toMatch(/GMT|UTC/);
   expect(screen.queryByText(/Time zone/i)).toBeNull();
+  // The zone those times are in is said once, in words.
+  expect(screen.getByText(/^Times shown in \S/)).toHaveAttribute("data-booking-zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
   expect(screen.queryByRole("button", { name: /▾/ })).toBeNull();
   expect(document.querySelector("datalist")).toBeNull();
   // The zone still travels with the read, detected from the browser.
@@ -826,6 +828,31 @@ it("offers Revoke link, never Pause link, and revokes only after the owner confi
     return item;
   });
   expect(within(row).queryByRole("button")).toBeNull();
+});
+it("takes a revoked link out of the ready dialog, so its dead address cannot be copied", async () => {
+  const made = { id: "once", public_token: "once", event: { ...event, title: "Intro call" }, uses: 0 };
+  const off = { ...made, event: { ...made.event, is_active: false } };
+  fetchMock
+    .mockResolvedValueOnce(response(empty))
+    .mockResolvedValueOnce(response({ id: "review", accounts, event: made.event }))
+    .mockResolvedValueOnce(response(made))
+    .mockResolvedValueOnce(response({ id: "review-off", accounts, event: off.event }))
+    .mockResolvedValueOnce(response(off))
+    .mockResolvedValue(response({ ...empty, links: [off] }));
+  render(<BookingWorkspace variant="pill" getIdToken={async () => "firebase"} status={connected} preferredAccountId="default" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Booking" }));
+  const dialog = await screen.findByRole("dialog", { name: "New booking link" });
+  fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Intro call" } });
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Create link" })).toBeEnabled());
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
+  const ready = await screen.findByRole("dialog", { name: "Booking link ready" });
+  expect(within(ready).getByRole("textbox", { name: "Booking link" })).toBeTruthy();
+  fireEvent.click(within(ready).getByText(/^Manage links/));
+  fireEvent.keyDown(within(ready).getByRole("button", { name: "More actions for Intro call" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Revoke link" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Revoke link" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Booking link ready" })).toBeNull());
+  expect(screen.queryByRole("textbox", { name: "Booking link" })).toBeNull();
 });
 it("sends nothing when the owner keeps the link", async () => {
   fetchMock.mockResolvedValue(listed());
