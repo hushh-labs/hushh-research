@@ -32,6 +32,7 @@ type LifecycleEmailModel = ReturnType<typeof useLifecycleEmailPreference>;
 
 export const EMAIL_MASTER_TITLE = "Email updates";
 export const EMAIL_OFF_SUMMARY = "Off. Security and sign-in emails always deliver.";
+export const EMAIL_UNAVAILABLE_SUMMARY = "Email preferences are temporarily unavailable.";
 
 const FREQUENCY_SHORT_LABELS: Record<EmailFrequency, string> = {
   weekly: "Weekly",
@@ -40,16 +41,46 @@ const FREQUENCY_SHORT_LABELS: Record<EmailFrequency, string> = {
 };
 
 export function formatEmailPreferencesSummary(
-  marketing: Pick<MarketingEmailModel, "enabledDraft" | "frequencyDraft">,
-  lifecycle: Pick<LifecycleEmailModel, "actionRemindersDraft" | "nudgesAndGuidesDraft">,
+  marketing: Pick<MarketingEmailModel, "value" | "loading" | "enabledDraft" | "frequencyDraft">,
+  lifecycle: Pick<
+    LifecycleEmailModel,
+    "value" | "loading" | "actionRemindersDraft" | "nudgesAndGuidesDraft"
+  >,
 ): string {
+  const marketingLoaded = Boolean(marketing.value);
+  const lifecycleLoaded = Boolean(lifecycle.value);
+
+  if (!marketingLoaded && !lifecycleLoaded) {
+    return marketing.loading || lifecycle.loading
+      ? "Loading email preferences..."
+      : EMAIL_UNAVAILABLE_SUMMARY;
+  }
+
   const active: string[] = [];
-  if (lifecycle.actionRemindersDraft) active.push("Action reminders");
-  if (lifecycle.nudgesAndGuidesDraft) active.push("Follow-ups");
-  if (marketing.enabledDraft) {
+  if (lifecycleLoaded && lifecycle.actionRemindersDraft) active.push("Action reminders");
+  if (lifecycleLoaded && lifecycle.nudgesAndGuidesDraft) active.push("Follow-ups");
+  if (marketingLoaded && marketing.enabledDraft) {
     active.push(`Product news (${FREQUENCY_SHORT_LABELS[marketing.frequencyDraft]})`);
   }
-  return active.length > 0 ? active.join(" · ") : EMAIL_OFF_SUMMARY;
+
+  if (marketingLoaded && lifecycleLoaded) {
+    return active.length > 0 ? active.join(" · ") : EMAIL_OFF_SUMMARY;
+  }
+
+  const unavailableLabel = !lifecycleLoaded
+    ? lifecycle.loading
+      ? "Loading reminders..."
+      : "Reminders unavailable"
+    : marketing.loading
+      ? "Loading product news..."
+      : "Product news unavailable";
+
+  if (active.length > 0) {
+    return `${active.join(" · ")} · ${unavailableLabel}`;
+  }
+
+  const loadedOffLabel = lifecycleLoaded ? "Reminders off" : "Product news off";
+  return `${loadedOffLabel} · ${unavailableLabel}`;
 }
 
 function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
@@ -90,18 +121,18 @@ function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
         <SelectTrigger
           aria-label="Email frequency"
           data-voice-control-id="one_email_updates_frequency"
-          className="h-8 min-h-8 w-auto min-w-[144px] rounded-full border border-[color:var(--app-separator)] bg-background px-3 text-xs font-medium text-foreground shadow-none"
+          className="h-11 min-h-11 w-auto min-w-[152px] rounded-full border border-[color:var(--app-separator)] bg-background px-3.5 text-xs font-medium text-foreground shadow-none"
         >
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="end" position="popper">
-          <SelectItem value="weekly" className="min-h-9 py-1.5">
+          <SelectItem value="weekly" className="min-h-11 py-2">
             Weekly digest
           </SelectItem>
-          <SelectItem value="daily" className="min-h-9 py-1.5">
+          <SelectItem value="daily" className="min-h-11 py-2">
             Daily tips
           </SelectItem>
-          <SelectItem value="updates" className="min-h-9 py-1.5">
+          <SelectItem value="updates" className="min-h-11 py-2">
             Product updates only
           </SelectItem>
         </SelectContent>
@@ -153,13 +184,13 @@ function InlineQuietHoursTimeZonePicker({ model }: { model: LifecycleEmailModel 
       >
         <SelectTrigger
           aria-label="Quiet hours time zone"
-          className="h-8 min-h-8 w-auto max-w-full rounded-full border border-[color:var(--app-separator)] bg-background px-3 text-xs font-medium text-foreground shadow-none"
+          className="h-11 min-h-11 w-auto max-w-full rounded-full border border-[color:var(--app-separator)] bg-background px-3.5 text-xs font-medium text-foreground shadow-none"
         >
           <SelectValue placeholder="Choose your local time zone" />
         </SelectTrigger>
         <SelectContent align="end" position="popper">
           {options.map((item) => (
-            <SelectItem key={item.value} value={item.value} className="min-h-9 py-1.5">
+            <SelectItem key={item.value} value={item.value} className="min-h-11 py-2">
               {item.label}
             </SelectItem>
           ))}
@@ -192,7 +223,7 @@ function CategoryChip({
       disabled={disabled}
       onClick={onToggle}
       className={cn(
-        "inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50",
+        "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50",
         selected
           ? "border-primary/35 bg-primary/12 text-primary"
           : "border-[color:var(--app-separator)] bg-background text-muted-foreground hover:border-foreground/25 hover:text-foreground",
@@ -207,12 +238,14 @@ function CategoryChip({
 /**
  * Streamlined Profile Email Preferences panel (#10554).
  *
- * Enforces a strict maximum of 2 switches at any time:
+ * Enforces a strict maximum of 2 switches at any time and degrades per endpoint:
  * - Default (OFF): 1 master switch ("Email updates").
  * - Enabled (ON): master switch + 3 lightweight selectable category chips
  *   (Action reminders, Follow-ups & guides, Product news) + inline cadence picker
  *   (only when Product news is selected) + optional 2nd switch ("Quiet hours",
  *   only when reminders are active) + 1 single unified Save bar.
+ * - Partial outage: whichever endpoint loaded stays fully interactive while the
+ *   unavailable endpoint exposes an inline Retry control without falsely reporting "Off".
  */
 export function UnifiedEmailPreferencesPanel({
   marketing,
@@ -224,12 +257,17 @@ export function UnifiedEmailPreferencesPanel({
   const masterDescId = useId();
   const quietDescId = useId();
 
-  const ready = Boolean(marketing.value && lifecycle.value);
+  const marketingLoaded = Boolean(marketing.value);
+  const lifecycleLoaded = Boolean(lifecycle.value);
+  const anyLoaded = marketingLoaded || lifecycleLoaded;
   const anyLoading = marketing.loading || lifecycle.loading;
   const anyBusy = marketing.busy || lifecycle.busy;
-  const errorMessage = marketing.error ?? lifecycle.error;
+  const marketingFailed = !marketingLoaded && !marketing.loading;
+  const lifecycleFailed = !lifecycleLoaded && !lifecycle.loading;
+  const summaryText = formatEmailPreferencesSummary(marketing, lifecycle);
 
-  if (!ready) {
+  if (!anyLoaded) {
+    const errorMessage = marketing.error ?? lifecycle.error;
     return (
       <SettingsRow
         icon={PROFILE_ICONS.mail}
@@ -237,14 +275,14 @@ export function UnifiedEmailPreferencesPanel({
         title={EMAIL_MASTER_TITLE}
         description={
           <>
-            <span>{EMAIL_OFF_SUMMARY}</span>
+            <span>{summaryText}</span>
             {anyLoading ? (
               <span role="status" className="block">
                 Loading email preferences...
               </span>
             ) : null}
-            {errorMessage ? (
-              <span role="alert" className="block">
+            {errorMessage && !anyLoading ? (
+              <span role="alert" className="block text-destructive">
                 {errorMessage}
               </span>
             ) : null}
@@ -256,11 +294,11 @@ export function UnifiedEmailPreferencesPanel({
               data-voice-control-id="one_email_updates_retry"
               type="button"
               variant="link"
-              className="min-h-11 px-2"
+              className="min-h-11 px-3"
               aria-label="Retry email preferences"
               onClick={() => {
-                if (!marketing.value) void marketing.refresh();
-                if (!lifecycle.value) void lifecycle.refresh();
+                if (!marketingLoaded) void marketing.refresh();
+                if (!lifecycleLoaded) void lifecycle.refresh();
               }}
             >
               Retry
@@ -272,30 +310,37 @@ export function UnifiedEmailPreferencesPanel({
   }
 
   const anyEmailDraft = Boolean(
-    marketing.enabledDraft ||
-      lifecycle.actionRemindersDraft ||
-      lifecycle.nudgesAndGuidesDraft,
+    (marketingLoaded && marketing.enabledDraft) ||
+      (lifecycleLoaded &&
+        (lifecycle.actionRemindersDraft || lifecycle.nudgesAndGuidesDraft)),
   );
   const hasReminderDraft = Boolean(
-    lifecycle.actionRemindersDraft || lifecycle.nudgesAndGuidesDraft,
+    lifecycleLoaded && (lifecycle.actionRemindersDraft || lifecycle.nudgesAndGuidesDraft),
   );
-  const hasAnyChanges = marketing.hasChanges || lifecycle.hasChanges;
-  const summaryText = formatEmailPreferencesSummary(marketing, lifecycle);
+  const hasAnyChanges =
+    (marketingLoaded && marketing.hasChanges) || (lifecycleLoaded && lifecycle.hasChanges);
+  const activeSaveError =
+    (marketingLoaded ? marketing.error : null) ?? (lifecycleLoaded ? lifecycle.error : null);
 
   const handleMasterToggle = (checked: boolean) => {
     if (checked) {
-      // Strict #10554 opt-in: turning the master switch on pre-selects Action reminders
-      // only; Follow-ups and Product news stay OFF until explicitly chosen.
-      lifecycle.edit({ actionRemindersEnabled: true });
+      // Strict #10554 opt-in: prefer Action reminders when lifecycle loaded;
+      // fall back to Product news only if lifecycle endpoint is unavailable.
+      if (lifecycleLoaded) {
+        lifecycle.edit({ actionRemindersEnabled: true });
+      } else if (marketingLoaded) {
+        marketing.edit(true, marketing.frequencyDraft);
+      }
       return;
     }
-    if (marketing.enabledDraft) {
+    if (marketingLoaded && marketing.enabledDraft) {
       marketing.edit(false, marketing.frequencyDraft);
     }
     if (
-      lifecycle.actionRemindersDraft ||
-      lifecycle.nudgesAndGuidesDraft ||
-      lifecycle.quietHoursDraft
+      lifecycleLoaded &&
+      (lifecycle.actionRemindersDraft ||
+        lifecycle.nudgesAndGuidesDraft ||
+        lifecycle.quietHoursDraft)
     ) {
       lifecycle.edit({
         actionRemindersEnabled: false,
@@ -306,6 +351,7 @@ export function UnifiedEmailPreferencesPanel({
   };
 
   const handleToggleActionReminders = () => {
+    if (!lifecycleLoaded) return;
     const nextAction = !lifecycle.actionRemindersDraft;
     const stillHasReminders = nextAction || lifecycle.nudgesAndGuidesDraft;
     lifecycle.edit({
@@ -315,6 +361,7 @@ export function UnifiedEmailPreferencesPanel({
   };
 
   const handleToggleNudges = () => {
+    if (!lifecycleLoaded) return;
     const nextNudges = !lifecycle.nudgesAndGuidesDraft;
     const stillHasReminders = lifecycle.actionRemindersDraft || nextNudges;
     lifecycle.edit({
@@ -324,16 +371,17 @@ export function UnifiedEmailPreferencesPanel({
   };
 
   const handleToggleProductNews = () => {
+    if (!marketingLoaded) return;
     marketing.edit(!marketing.enabledDraft, marketing.frequencyDraft);
   };
 
   const handleSave = async () => {
     if (!hasAnyChanges || anyBusy) return;
     const ops: Array<Promise<boolean>> = [];
-    if (marketing.hasChanges) {
+    if (marketingLoaded && marketing.hasChanges) {
       ops.push(marketing.save(marketing.enabledDraft, marketing.frequencyToSave));
     }
-    if (lifecycle.hasChanges) {
+    if (lifecycleLoaded && lifecycle.hasChanges) {
       ops.push(lifecycle.save());
     }
     await Promise.all(ops);
@@ -358,9 +406,9 @@ export function UnifiedEmailPreferencesPanel({
         description={
           <>
             <span id={masterDescId}>{summaryText}</span>
-            {errorMessage ? (
+            {activeSaveError ? (
               <span role="alert" className="block text-destructive">
-                {errorMessage}
+                {activeSaveError}
               </span>
             ) : null}
           </>
@@ -385,37 +433,45 @@ export function UnifiedEmailPreferencesPanel({
           className="mx-4 mb-2 rounded-xl border border-[color:var(--app-separator)] bg-muted/25 px-3.5 py-3"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               Choose what to receive
             </span>
           </div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Email categories">
-            <CategoryChip
-              label="Action reminders"
-              ariaLabel={ACTION_REMINDERS_TITLE}
-              selected={lifecycle.actionRemindersDraft}
-              disabled={anyBusy}
-              onToggle={handleToggleActionReminders}
-            />
-            <CategoryChip
-              label="Follow-ups & guides"
-              ariaLabel={NUDGES_AND_GUIDES_TITLE}
-              selected={lifecycle.nudgesAndGuidesDraft}
-              disabled={anyBusy}
-              onToggle={handleToggleNudges}
-            />
-            <CategoryChip
-              label="Product news"
-              ariaLabel={PRODUCT_UPDATES_TITLE}
-              selected={marketing.enabledDraft}
-              disabled={anyBusy}
-              onToggle={handleToggleProductNews}
-            />
+            {lifecycleLoaded ? (
+              <>
+                <CategoryChip
+                  label="Action reminders"
+                  ariaLabel={ACTION_REMINDERS_TITLE}
+                  selected={lifecycle.actionRemindersDraft}
+                  disabled={anyBusy}
+                  onToggle={handleToggleActionReminders}
+                />
+                <CategoryChip
+                  label="Follow-ups & guides"
+                  ariaLabel={NUDGES_AND_GUIDES_TITLE}
+                  selected={lifecycle.nudgesAndGuidesDraft}
+                  disabled={anyBusy}
+                  onToggle={handleToggleNudges}
+                />
+              </>
+            ) : null}
+            {marketingLoaded ? (
+              <CategoryChip
+                label="Product news"
+                ariaLabel={PRODUCT_UPDATES_TITLE}
+                selected={marketing.enabledDraft}
+                disabled={anyBusy}
+                onToggle={handleToggleProductNews}
+              />
+            ) : null}
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
             Pending requests, optional check-in follow-ups, or release news. Unsubscribe anytime.
           </p>
-          {marketing.enabledDraft ? <InlineFrequencyPicker model={marketing} /> : null}
+          {marketingLoaded && marketing.enabledDraft ? (
+            <InlineFrequencyPicker model={marketing} />
+          ) : null}
         </div>
       ) : null}
 
@@ -444,6 +500,48 @@ export function UnifiedEmailPreferencesPanel({
         </>
       ) : null}
 
+      {marketingFailed ? (
+        <div
+          role="alert"
+          data-testid="email-marketing-partial-error"
+          className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2"
+        >
+          <span className="text-xs text-destructive">
+            {marketing.error ?? "Product news preferences are temporarily unavailable."}
+          </span>
+          <Button
+            type="button"
+            variant="link"
+            className="min-h-11 px-3 text-xs"
+            aria-label="Retry product news preferences"
+            onClick={() => void marketing.refresh()}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
+      {lifecycleFailed ? (
+        <div
+          role="alert"
+          data-testid="email-lifecycle-partial-error"
+          className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2"
+        >
+          <span className="text-xs text-destructive">
+            {lifecycle.error ?? "Reminder email preferences are temporarily unavailable."}
+          </span>
+          <Button
+            type="button"
+            variant="link"
+            className="min-h-11 px-3 text-xs"
+            aria-label="Retry reminder preferences"
+            onClick={() => void lifecycle.refresh()}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
       {hasAnyChanges || anyBusy ? (
         <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
           <span className="text-xs font-medium text-foreground">
@@ -457,7 +555,7 @@ export function UnifiedEmailPreferencesPanel({
             data-voice-control-id="one_email_updates_save"
             type="submit"
             size="sm"
-            className="min-h-9 px-4"
+            className="min-h-11 px-4 text-xs"
             disabled={anyBusy}
             aria-label="Save email preferences"
           >

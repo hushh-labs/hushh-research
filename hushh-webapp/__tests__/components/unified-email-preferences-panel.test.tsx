@@ -10,6 +10,7 @@ import { PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference
 import {
   EMAIL_MASTER_TITLE,
   EMAIL_OFF_SUMMARY,
+  EMAIL_UNAVAILABLE_SUMMARY,
   UnifiedEmailPreferencesPanel,
 } from "@/components/account/unified-email-preferences-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
@@ -222,5 +223,104 @@ describe("UnifiedEmailPreferencesPanel (max 2 switches, strict #10554 opt-in)", 
       expect(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE })).not.toBeChecked();
     });
     expect(screen.getAllByRole("switch")).toHaveLength(1);
+  });
+
+  it("degrades per endpoint when marketing fails while lifecycle is enabled (never locks out or falsely shows Off)", async () => {
+    mocks.fetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        if (options?.method === "PATCH") {
+          return jsonResponse({
+            ...defaultLifecycle,
+            enabled: false,
+            actionRemindersEnabled: false,
+            nudgesAndGuidesEnabled: false,
+            quietHoursEnabled: false,
+            revision: 2,
+          });
+        }
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          revision: 1,
+        });
+      }
+      return jsonResponse({ detail: "Marketing unavailable" }, 503);
+    });
+
+    render(<Harness />);
+
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    expect(masterSwitch).toBeChecked();
+    expect(screen.queryByText(EMAIL_OFF_SUMMARY)).toBeNull();
+    expect(screen.getByTestId("email-marketing-partial-error")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Retry product news preferences" }),
+    ).toBeInTheDocument();
+
+    // User can still turn off & save the healthy reminder endpoint despite marketing outage
+    fireEvent.click(masterSwitch);
+    expect(masterSwitch).not.toBeChecked();
+    expect(screen.queryByText(EMAIL_OFF_SUMMARY)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+
+    const writeUrls = mocks.fetch.mock.calls
+      .filter(([, options]) => options.method !== "GET")
+      .map(([url, options]) => `${options.method}:${url}`);
+    expect(writeUrls).toEqual(["PATCH:/api/one/lifecycle-email-preferences"]);
+  });
+
+  it("degrades per endpoint when lifecycle fails while marketing is enabled", async () => {
+    mocks.fetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return jsonResponse({ detail: "Lifecycle unavailable" }, 503);
+      }
+      if (options?.method === "PUT") {
+        return jsonResponse({
+          ...defaultMarketing,
+          enabled: false,
+          frequency: "weekly",
+          revision: 2,
+        });
+      }
+      return jsonResponse({
+        ...defaultMarketing,
+        enabled: true,
+        frequency: "weekly",
+        revision: 1,
+      });
+    });
+
+    render(<Harness />);
+
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    expect(masterSwitch).toBeChecked();
+    expect(screen.queryByText(EMAIL_OFF_SUMMARY)).toBeNull();
+    expect(screen.getByTestId("email-lifecycle-partial-error")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry reminder preferences" })).toBeInTheDocument();
+
+    // Turning master OFF disables the healthy marketing endpoint and saves cleanly
+    fireEvent.click(masterSwitch);
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+
+    const writeMethods = mocks.fetch.mock.calls
+      .filter(([, options]) => options.method !== "GET")
+      .map(([, options]) => options.method);
+    expect(writeMethods).toEqual(["PUT"]);
+  });
+
+  it("does not display Off summary when both endpoints fail to load", async () => {
+    mocks.fetch.mockImplementation(async () => jsonResponse({ detail: "Unavailable" }, 503));
+
+    render(<Harness />);
+
+    expect(await screen.findByText(EMAIL_UNAVAILABLE_SUMMARY)).toBeInTheDocument();
+    expect(screen.queryByText(EMAIL_OFF_SUMMARY)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry email preferences" }).className).toContain(
+      "min-h-11",
+    );
   });
 });
