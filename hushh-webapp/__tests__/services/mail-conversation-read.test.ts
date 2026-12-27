@@ -121,3 +121,20 @@ it("leaves the shared read to others when one reader closes", async () => {
   await expect(read()).resolves.toMatchObject({ items: [{ source }] });
   expect(threads()).toBe(1);
 });
+
+it("says an older agent needs an update when it cannot summarize, and never shows it as a summary", async () => {
+  const ask = () => MailFollowupsService.summary(box, source, new AbortController().signal);
+  pod.mockResolvedValueOnce(Response.json({ detail: { code: "INVALID_MAIL_REQUEST" } }, { status: 422 })).mockResolvedValueOnce(Response.json(email));
+  await expect(ask()).rejects.toThrow("Check for an update.");
+  await expect(ask()).rejects.toThrow("Check for an update.");
+  pod.mockResolvedValueOnce(Response.json({ ...email, body: "", summary: "Sign it." }));
+  await expect(ask()).resolves.toEqual({ text: "Sign it.", partial: false });
+});
+
+it("asks for a file by its place only when the agent gave one, so an older agent still answers", async () => {
+  pod.mockImplementation(async () => Response.json({ content: "aGk=" }));
+  const get = (index?: number) => MailFollowupsService.document(box, source, "Plan.pdf", new AbortController().signal, index);
+  await get();
+  await get(2);
+  expect(pod.mock.calls.map(([, init]) => JSON.parse(String(init!.body)).index)).toEqual([undefined, 2]);
+});

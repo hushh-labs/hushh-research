@@ -1097,6 +1097,21 @@ async def test_reading_a_long_conversation_names_the_older_messages_that_did_not
     assert "m-1" not in json.dumps(page) and "Line 1" not in json.dumps(page)
 
 
+@pytest.mark.parametrize(("opened", "shown"), [("m-1", [1, 4]), ("m-3", [1, 3, 4])])
+async def test_an_open_conversation_shows_the_messages_its_list_counts(opened, shown):
+    def respond(request):
+        if "/messages/" in request.url.path:
+            return _response({"id": opened, "threadId": "thread-1"})
+        messages = [
+            {**_full_message(f"m-{n}", [_part("text/plain", f"Body {n}")]), "labelIds": labels}
+            for n, labels in enumerate((["INBOX"], ["DRAFT"], ["TRASH"], ["SENT"]), 1)
+        ]
+        return _response({"id": "thread-1", "messages": messages})
+
+    page = await _reader(_Gmail(), respond).read_threads(message_ids=[opened], every_message=True)
+    assert [i["body"] for i in page["untrusted_external_content"]] == [f"Body {n}" for n in shown]
+
+
 async def test_the_formatted_body_is_for_the_owners_screen_and_never_in_the_result():
     page = "<table><tr><td>Total <b>15.00</b></td></tr></table><p style='display:none'>secret</p>"
     message = _full_message(

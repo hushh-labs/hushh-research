@@ -177,7 +177,7 @@ for (const theme of ["light", "dark"]) for (const width of [360, 390, 1280]) {
 
     await page.getByRole("button", { name: "View sent email" }).click();
     const conversation = page.getByRole("dialog", { name: "Conversation" });
-    const attachment = conversation.getByRole("button", { name: "Pricing-sheet.txt" });
+    const attachment = conversation.getByRole("button", { name: "Download Pricing-sheet.txt" });
     await expect(attachment).toBeVisible();
     await expect(conversation.getByRole("heading", { name: "Pricing for the launch" })).toBeVisible();
     await checkFit(conversation);

@@ -1148,12 +1148,23 @@ describe("Reading and the view", () => {
     expect(await screen.findByText("The whole letter.")).toBeVisible();
     expect(mail.act.mock.calls[0]!.slice(1, 3)).toEqual(["mark_read", [rowsOf("work", 1)[0]!.source]]);
     const actions = within(screen.getByRole("group", { name: "Email actions" }));
-    expect(actions.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Star", "Archive", "Mark unread", "Delete", "Reply"]);
-    fireEvent.click(actions.getByRole("button", { name: "Reply" }));
+    expect(actions.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Star", "Archive", "Mark unread", "Delete"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Reply/ }));
     expect(onReply).toHaveBeenCalledWith(expect.objectContaining({ source: rowsOf("work", 1)[0]!.source, box: work }));
     act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
     expect(row(/^Sender 1, work subject 1,/)).toHaveFocus();
     expect(mail.toast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the email open when it is marked unread, and offers to mark it read", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /work subject 2,/ }));
+    const actions = within(await screen.findByRole("group", { name: "Email actions" }));
+    fireEvent.click(actions.getByRole("button", { name: "Mark unread" }));
+    expect(screen.getByRole("article", { name: "Opened email" })).toBeVisible();
+    fireEvent.click(actions.getByRole("button", { name: "Mark read" }));
+    expect(actions.getByRole("button", { name: "Mark unread" })).toBeVisible();
+    await act(async () => undefined);
   });
 
   it("goes back to the list when the open email is archived", async () => {

@@ -1,5 +1,6 @@
 """Source-bound tracking and delivery contracts, using synthetic messages only."""
 
+import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -1016,9 +1017,80 @@ async def test_an_opened_email_lists_its_attachments_by_name_and_size():
     )
     assert result["files"] == ["Timesheet.pdf", "Invoice.xlsx"]
     assert result["file_details"] == [
-        {"name": "Timesheet.pdf", "size": 100},
-        {"name": "Invoice.xlsx", "size": None},
+        {"name": "Timesheet.pdf", "size": 100, "type": None, "index": None},
+        {"name": "Invoice.xlsx", "size": None, "type": None, "index": None},
     ]
+
+
+@pytest.mark.parametrize(
+    ("second", "listed"),
+    [(b"same bytes", [1, 3]), (b"other byte", [1, 2, 3]), (None, [1, 2, 3])],
+)
+async def test_a_file_attached_twice_is_listed_once_and_a_second_file_never_hides(second, listed):
+    files = [
+        {"index": n, "filename": name, "mime_type": "application/pdf", "size_bytes": size}
+        for n, name, size in ((1, "Plan.pdf", 10), (2, "Plan.pdf", 10), (3, "Plan.pdf", 11))
+    ]
+    stored = {1: b"same bytes", 2: second}
+
+    async def content(*, message_id, attachment_index):
+        assert message_id == "abcd"
+        if stored[attachment_index] is None:
+            raise mail.GmailMetadataError("retryable")
+        return {"status": "ok", "content": stored[attachment_index]}
+
+    found = await mail.files_once(
+        [{"attachment_details": files}],
+        ("abcd",),
+        lambda: SimpleNamespace(get_attachment_bytes=content),
+    )
+    assert [file["index"] for file in found["abcd"]] == listed
+
+
+@pytest.mark.parametrize(
+    ("headers", "others"),
+    [
+        ({"from": "Alex <alex@example.test>", "to": "Me@example.test"}, False),
+        ({"from": "Alex <alex@example.test>", "to": "me@example.test, Jo <jo@example.test>"}, True),
+        ({"from": "alex@example.test", "to": "me@example.test", "cc": "jo@example.test"}, True),
+        ({"from": "me@example.test", "to": "alex@example.test"}, False),
+        ({}, False),
+    ],
+)
+def test_reply_all_is_offered_only_when_it_reaches_someone_else(headers, others):
+    assert mail._has_others({"headers_metadata": headers}, "me@example.test") is others
+
+
+async def test_files_with_one_name_open_by_their_place():
+    asked = AsyncMock(
+        return_value={
+            "status": "ok",
+            "filename": "Plan.pdf",
+            "content": b"second",
+            "attachments": [{"filename": "Plan.pdf"}, {"filename": "Plan.pdf"}],
+        }
+    )
+    reader = SimpleNamespace(get_attachment_bytes=asked, require_current=AsyncMock())
+
+    def document(**place):
+        return mail.assess_mail(
+            "document",
+            mail.Document(
+                account="c", connection="slot-c", source=SOURCE, filename="Plan.pdf", **place
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "",
+            consent_token=None,
+            model_factory=lambda: None,
+        )
+
+    assert base64.b64decode((await document(index=2))["content"]) == b"second"
+    asked.assert_awaited_once_with(message_id="abcd", attachment_index=2)
+    with pytest.raises(HTTPException):
+        await document()
 
 
 @pytest.mark.asyncio
@@ -1096,7 +1168,7 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
         new_reader=lambda: next(readers),
         credential_id=selection.connection,
         key_resolver=lambda: KEY,
-        owner_address=None,
+        owner_address=lambda: "",
         consent_token=None,
         model_factory=None,
     )

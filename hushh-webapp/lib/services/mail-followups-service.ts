@@ -229,6 +229,8 @@ const conversationSchema = z.object({
       source: sealedSource,
       /** Its text could not be decoded. The rest of the conversation could. */
       unreadable: z.boolean().optional(),
+      /** Reply all would reach someone a reply does not. Absent when it would not, and from older pods. */
+      reply_all: z.boolean().optional(),
       to: z.string().nullish(),
       received_at: z.string().nullish(),
       files: z.array(z.string()).optional(),
@@ -245,6 +247,8 @@ const REPLY_REFUSALS: Record<string, string> = {
   REPLY_TARGET_IS_OWNER: "This email is from you. Write a new email instead.",
   REPLY_TARGET_AMBIGUOUS: "One can’t tell who this should go to. Reply in Gmail.",
 };
+const SUMMARY_NEEDS_UPDATE = "Your agent can’t summarize emails yet. Check for an update.";
+const SUMMARY_FAILED = "Couldn’t summarize this email. Try again.";
 const QUIET_RETRY_MS = 400;
 const conversationKey = (box: FollowupMailbox, source: string) => JSON.stringify([box.account, box.connection, source]);
 
@@ -291,6 +295,10 @@ function mailFollowupsClient() {
       }
       if (["draft", "track", "check"].includes(path) && response.status === 422 && code === "INVALID_MAIL_REQUEST")
         throw new OlderPodRefusedRequest("older pod");
+      if (path === "open" && Object.hasOwn(body, "summarize")) {
+        if (response.status === 422) throw new OlderPodRefusedRequest(SUMMARY_NEEDS_UPDATE);
+        throw new Error(SUMMARY_FAILED);
+      }
       if (path === "thread" && [404, 405, 422].includes(response.status))
         throw new OlderPodRefusedRequest("older pod");
       if (path === "track" && code === "MAIL_ATTACHMENT_MISSING")
@@ -827,6 +835,12 @@ function mailFollowupsClient() {
     },
     open: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
       read("open", { ...selection(box), source }, evidenceSchema, signal),
+    /** Written with AI, so only when the owner asks for it. `partial` when the email was too long to read whole. */
+    summary: async (box: FollowupMailbox, source: string, signal: AbortSignal) => {
+      const { summary, body_truncated } = await read("open", { ...selection(box), source, summarize: true }, z.object({ summary: z.string().optional(), body_truncated: z.boolean() }), signal);
+      if (!summary) throw new OlderPodRefusedRequest(SUMMARY_NEEDS_UPDATE);
+      return { text: summary, partial: body_truncated };
+    },
     check: (box: FollowupMailbox, item: MailFollowup, signal: AbortSignal, askedNow = false) => {
       const ask = (now: boolean) => read(
         "check",
@@ -879,10 +893,12 @@ function mailFollowupsClient() {
       source: string,
       filename: string,
       signal: AbortSignal,
+      /** Its place on the email, where the agent gave one: names can repeat. */
+      index?: number | null,
     ) =>
       read(
         "document",
-        { ...selection(box), source, filename },
+        { ...selection(box), source, filename, ...(index ? { index } : {}) },
         z.object({ content: z.string().min(1) }),
         signal,
       ),

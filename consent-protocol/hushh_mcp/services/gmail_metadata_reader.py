@@ -313,6 +313,15 @@ def _carries_a_file(payload: dict[str, Any]) -> bool:
     return False
 
 
+def _in_view(messages: list[dict[str, Any]], opened: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The messages a conversation shows and is counted by, in its list and once it is open.
+
+    Unsent drafts and mail in Trash or Spam stay out, unless that is what the owner is looking at.
+    """
+    hidden = {"DRAFT", "TRASH", "SPAM"} - set((opened or {}).get("labelIds", []))
+    return [m for m in messages if not hidden & set(m.get("labelIds", []))] or messages
+
+
 def attached_files(row: dict[str, Any]) -> list[dict[str, Any]]:
     """The files on an email that was read, without the pictures placed inside its text."""
     return [file for file in row.get("attachment_details") or [] if not file.get("in_text")]
@@ -1083,7 +1092,7 @@ class GmailMetadataReader:
             "unread": "UNREAD" in labels,
             "starred": "STARRED" in labels,
             "has_attachment": any(_carries_a_file(message["payload"]) for message in shown),
-            "message_count": len(shown),
+            "message_count": len(_in_view(messages, newest)),
             # The message this row shows is the owner's own unsent draft.
             "draft": "DRAFT" in newest.get("labelIds", []),
         }
@@ -1283,7 +1292,8 @@ class GmailMetadataReader:
 
         ``every_message`` is for the owner reading their own conversation: a message whose text
         cannot be decoded keeps its place, marked ``unreadable``, instead of failing the read, and
-        `left_out_messages` names the older ones that did not fit.
+        `left_out_messages` names the older ones that did not fit. Drafts and mail in Trash or Spam
+        are left out as in the list.
 
         ``long_thread`` is for chat: up to 40 messages, each without the earlier mail it quotes.
         """
@@ -3009,6 +3019,10 @@ class GmailMetadataReader:
         messages = (
             [m for payload in payloads for m in payload["messages"]] if is_threads else payloads
         )
+        if every_message:
+            messages = _in_view(
+                messages, next((m for m in messages if m.get("id") in raw_ids), None)
+            )
         assessed = len(messages)
         conversation = messages
         items_omitted = False

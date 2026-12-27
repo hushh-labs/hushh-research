@@ -206,6 +206,8 @@ class Reconcile(Source):
 
 class Document(Source):
     filename: str = Field(min_length=1, max_length=255)
+    # Its place on the email, sent when another file there has the same name.
+    index: int | None = Field(default=None, ge=1, le=25)
 
 
 class DraftObligation(BaseModel):
@@ -439,6 +441,82 @@ def verify_promise(promise: Promise | None, body: str) -> Promise:
 
 class DocumentProof(BaseModel):
     evidence: str | None = Field(max_length=500)
+
+
+# Opening an email never waits longer than this to learn whether two files are one.
+FILE_COMPARE_SECONDS = 4.0
+
+
+def _file_copies(row):
+    """Groups of files on one email with the same name, type and size: perhaps one file twice."""
+    groups = {}
+    for file in row.get("attachment_details", []):
+        alike = (file["filename"], file.get("mime_type"), file.get("size_bytes"))
+        groups.setdefault(alike, []).append(file)
+    return [group for (*_, size), group in groups.items() if size and len(group) > 1]
+
+
+async def files_once(rows, ids, new_reader):
+    """The files of each email by message id, with a file that was attached twice listed once.
+
+    Two files can share a name and a size, so only equal bytes make one a copy. Anything that was
+    not compared stays listed. The newest emails are compared first, a few at most.
+    """
+    files = {
+        identity: list(row.get("attachment_details", []))
+        for row, identity in zip(rows, ids, strict=True)
+    }
+    pairs = [
+        (identity, group)
+        for row, identity in zip(rows, ids, strict=True)
+        for group in _file_copies(row)
+        if len(group) <= 4
+    ][-3:]
+
+    async def compare(identity, group):
+        seen = set()
+        for file in group:
+            blob = await new_reader().get_attachment_bytes(
+                message_id=identity, attachment_index=file["index"]
+            )
+            if blob.get("status") != "ok":
+                return
+            digest = hashlib.sha256(blob["content"]).digest()
+            if digest in seen:
+                files[identity].remove(file)
+            seen.add(digest)
+
+    async def attempt(identity, group):
+        try:
+            await asyncio.wait_for(compare(identity, group), FILE_COMPARE_SECONDS)
+        except (GmailMetadataError, TimeoutError):
+            _logger.info("mail_file_copies_not_compared")
+
+    await asyncio.gather(*(attempt(*pair) for pair in pairs))
+    return files
+
+
+def _has_others(row, owner):
+    """Whether Reply all would reach anyone a plain reply does not."""
+    headers = row.get("headers_metadata") or {}
+    people = getaddresses([headers.get(field) or "" for field in ("from", "to", "cc")])
+    return len({address.lower() for _, address in people if "@" in address} - {owner.lower()}) > 1
+
+
+def listed_files(files):
+    """What the screen lists: the names, and for each its size, type and place on the email."""
+    return {
+        "files": [file["filename"] for file in files],
+        "file_details": [
+            {
+                "name": file["filename"],
+                "size": file.get("size_bytes"),
+                "type": file.get("mime_type"),
+                "index": file.get("index"),
+            }
+            for file in files
+        ],
+    }
 
 
 async def verify_document(reader, identity, filename, request, owner, consent_token, model_factory):
@@ -1446,12 +1524,20 @@ async def assess_mail(
             raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
         if operation == "document":
             result = await reader.get_attachment_bytes(
-                message_id=source.message_id, filename=selection.filename
+                message_id=source.message_id,
+                **(
+                    {"attachment_index": selection.index}
+                    if selection.index
+                    else {"filename": selection.filename}
+                ),
             )
             if (
                 result.get("status") != "ok"
                 or result["filename"] != selection.filename
-                or sum(f["filename"] == selection.filename for f in result["attachments"]) != 1
+                or (
+                    not selection.index
+                    and sum(f["filename"] == selection.filename for f in result["attachments"]) != 1
+                )
             ):
                 raise _refuse(409, "MAIL_DOCUMENT_CHANGED")
             await reader.require_current()
@@ -1498,6 +1584,7 @@ async def assess_mail(
             # Older than everything that fitted, so it leads.
             rows, ids = [*exact, *rows], (source.message_id, *ids)
             written[source.message_id] = reader.message_html(source.message_id)
+        files = await files_once(rows, ids, new_reader)
         await reader.require_current()
         return {
             "truncated": truncated,
@@ -1508,7 +1595,8 @@ async def assess_mail(
                 {
                     "source": source_ref(identity),
                     "to": (row.get("headers_metadata") or {}).get("to") or None,
-                    "files": [file["filename"] for file in row.get("attachment_details", [])],
+                    **listed_files(files[identity]),
+                    **({"reply_all": True} if _has_others(row, owner_address()) else {}),
                     **({"unreadable": True} if row.get("unreadable") else {}),
                     **({"html": written[identity]} if written[identity] else {}),
                     **{
@@ -1813,6 +1901,7 @@ async def assess_mail(
                 raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
             summary = {"summary": say_once(answer.answer) or answer.answer.strip(), "body": ""}
         html = "" if summary else reader.message_html(source.message_id)
+        files = (await files_once(rows, ids, new_reader))[source.message_id]
         await reader.require_current()
         if summary and ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
@@ -1820,12 +1909,7 @@ async def assess_mail(
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
             **summary,
             **({"html": html} if html else {}),
-            "files": [f["filename"] for f in row.get("attachment_details", [])],
-            # Name and size (bytes, or None when Gmail did not say), so the screen can list them.
-            "file_details": [
-                {"name": f["filename"], "size": f.get("size_bytes")}
-                for f in row.get("attachment_details", [])
-            ],
+            **listed_files(files),
         }
     if operation == "envelope":
         envelope, _ = await _source_envelope(
