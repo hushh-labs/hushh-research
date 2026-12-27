@@ -55,7 +55,7 @@ const webOnlyPlugins = new Set();
 // (HushhPlaidLink is implemented on both platforms: LinkKit on iOS, Plaid's
 // Link SDK on Android, so it is held to full parity like every other plugin.)
 // Card scanning uses Apple Vision on iOS and the existing web worker elsewhere.
-const androidOnlyPlugins = new Set(["HushhCardCapture"]);
+const androidOnlyPlugins = new Set(["HushhCardCapture", "HushhLiveAudio"]);
 const iosOnlyPlugins = new Set(["HushhNativeNavigation", "HushhNativeChrome", "HushhNativeDock", "HushhNativeDrawers", "HushhNativeVaultGate", "HushhCardScanner", "HushhCalling"]);
 const appleInvocationMethods = new Set([
   "getPendingInvocation", "claimInvocation", "reportInvocationProgress", "completeInvocation",
@@ -381,8 +381,23 @@ for (const pluginName of sorted(iosContracts.keys())) {
   }
 }
 
+// The Android PCM bridge is staged ahead of its web adapter. Pin the native
+// surface and registration until the normal TypeScript comparison takes over.
+const stagedAudio = "HushhLiveAudio";
+if (!tsContracts.has(stagedAudio)) {
+  console.log("HushhLiveAudio is staged on Android. Verifying native registration and methods only.");
+  const audio = androidContracts.get(stagedAudio);
+  if (!audio || !androidRegistrations.has(audio.className)) {
+    fail("Android HushhLiveAudio must be implemented and registered in MainActivity.kt.");
+  } else {
+    compareMethods(stagedAudio, new Set([
+      "startLiveAudioSession", "stopLiveAudioSession", "setMuted", "enqueuePlayback", "flushPlayback",
+    ]), audio.methods, "Android");
+  }
+}
+
 for (const pluginName of sorted(androidContracts.keys())) {
-  if (!tsContracts.has(pluginName)) {
+  if (pluginName !== stagedAudio && !tsContracts.has(pluginName)) {
     fail(`Android ${pluginName}: native plugin has no TypeScript registerPlugin contract.`);
   }
 }
