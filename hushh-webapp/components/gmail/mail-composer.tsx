@@ -105,6 +105,7 @@ const OVER_GMAIL: Record<Doing, string> = { save: "Save mine", send: "Confirm an
 const SAME_PRESS_MS = 600;
 const PLAINER = "Your changes remove this draft’s formatting.";
 const ARRIVED = Symbol("arrived");
+const UNFINISHED = "Finish the Cc or Bcc address, or clear it.";
 const WRITE_FAILED = "One could not write this. Your own words are unchanged. Try again.";
 const codeOf = (cause: unknown) => (cause as { code?: unknown } | null)?.code;
 const messageOf = (cause: unknown, fallback: string) => sendFailure(cause, undefined, fallback);
@@ -196,6 +197,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [asked, setAsked] = useState("");
   const [question, setQuestion] = useState<Question | null>(null);
   const [error, setError] = useState(held?.error ?? "");
+  // The hint about it goes once the address is finished or cleared, not only at the next try to send.
+  const [hinted, setHinted] = useState(unfinished);
+  if (hinted !== unfinished) { setHinted(unfinished); if (error === UNFINISHED) setError(""); }
   const [gone, setGone] = useState(false);
 
   const [asking, setAsking] = useState(false);
@@ -406,7 +410,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
   function send() {
     if (lock.current || !userId) return;
-    if (unfinished) return setError("Finish the Cc or Bcc address, or clear it.");
+    if (unfinished) return setError(UNFINISHED);
     if (!words.body.trim()) {
       setAsked("");
       setError("Write a message first. An empty email cannot be sent.");
