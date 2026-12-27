@@ -128,9 +128,9 @@
   color: var(--app-secondary-label);
 }
 .actions :global([data-action-priority="primary"]) > :is(button, a):disabled {
-  background: var(--app-neutral-fill);
-  color: var(--app-secondary-label);
-  border-color: var(--app-card-border-standard);
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: color-mix(in oklab, var(--foreground) 62%, transparent);
+  border: 1px solid color-mix(in oklab, var(--foreground) 18%, transparent);
   opacity: 1;
   filter: none;
 }
