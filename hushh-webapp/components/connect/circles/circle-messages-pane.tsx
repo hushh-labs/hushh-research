@@ -154,13 +154,6 @@ const CircleInboxRow = memo(function CircleInboxRow({
         align="end"
         data-one-type-scale="16-14-12"
         data-messages-type-scale
-        onOpenAutoFocus={(event) => {
-          const firstItem = event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])');
-          if (firstItem) {
-            event.preventDefault();
-            firstItem.focus();
-          }
-        }}
       >
         {!archived ? (
           <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onTogglePin}>

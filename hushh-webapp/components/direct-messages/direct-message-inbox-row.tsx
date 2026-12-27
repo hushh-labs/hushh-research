@@ -73,13 +73,6 @@ export function DirectMessageInboxRow({
       align="end"
       data-one-type-scale="16-14-12"
       data-messages-type-scale
-      onOpenAutoFocus={(event) => {
-        const firstItem = event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])');
-        if (firstItem) {
-          event.preventDefault();
-          firstItem.focus();
-        }
-      }}
     >
       {typeof actions === "function" ? actions(() => setMenuOpen(false)) : actions}
       {onTogglePin && !archived ? (
