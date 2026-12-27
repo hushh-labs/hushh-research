@@ -772,6 +772,9 @@ async def run_mail(
             expose_message_links=True,
         )
 
+    if operation == "people":
+        return {"people": await new_reader().recent_people()}
+
     if operation in {"inbox", "conversations"}:
         from hushh_mcp.services.pod_custody_port import existing_log_key
 
@@ -1209,7 +1212,10 @@ async def _write_draft_reply(
             name=voice["sender"].get("name"),
             delegation=delegation,
             greet=sender_first,
-            perspective=lambda body: mail_roles.check_reply(
+            # The owner's note to themselves is answered to them, so there are no roles to mix up.
+            perspective=None
+            if envelope.recipient_email == owner_email.strip().casefold()
+            else lambda body: mail_roles.check_reply(
                 body,
                 to=f"{getattr(envelope, 'recipient_display', '')} <{envelope.recipient_email}>",
                 owner_email=owner_email,

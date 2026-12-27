@@ -2,18 +2,22 @@
 # SPDX-FileCopyrightText: 2026 Hushh
 """Offline tests for the Cloud Build read path and isolated publisher."""
 
+import io
+import json
 import os
 import stat
 import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cloudbuild_cache as cache  # noqa: E402
 import cloudbuild_lane_runner as runner  # noqa: E402
+import gha_workflow as gha  # noqa: E402
 
 POLICY = {
     "project": "hussh-ci-compute",
@@ -203,6 +207,72 @@ class DependencyCacheTest(unittest.TestCase):
         self.assertIn("ifGenerationMatch=0", url)
         self.assertNotIn("test", url)
 
+    def test_execute_restores_next_cache_without_evaluating_hashfiles(self):
+        facts = {
+            "event": "pull_request",
+            "pr": "1",
+            "repository": "hushh-labs/hushh-research",
+            "job": "web-core-check",
+            "sha": "a" * 40,
+            "base_sha": "b" * 40,
+            "pr_head_sha": "c" * 40,
+            "base_ref": "dev",
+            "needs": {},
+        }
+        with patch.object(runner, "HOME", self.home):
+            job = runner.JobRunner(facts, {}, {}, POLICY)
+            job.cache.restore = Mock(return_value=True)
+            restore_step = {
+                "id": "next-restore",
+                "uses": "actions/cache/restore@v5",
+                "with": {
+                    "path": "hushh-webapp/.next/cache",
+                    "key": "${{ runner.os }}-nextjs-${{ hashFiles('hushh-webapp/package-lock.json') }}",
+                    "restore-keys": "${{ runner.os }}-nextjs-${{ hashFiles('hushh-webapp/next.config.ts') }}-",
+                },
+            }
+            self.assertTrue(job._execute(restore_step, {}, {}, 0))
+            job.cache.restore.assert_called_once()
+            self.assertEqual(job.cache.restore.call_args.args[0], "next")
+            self.assertEqual(job.steps_ctx["next-restore"]["outputs"]["cache-hit"], "true")
+
+            # Negative controls: save and unrelated paths never restore "next".
+            job.cache.restore.reset_mock()
+            save_step = dict(restore_step, id="next-save", uses="actions/cache/save@v5")
+            other_step = {
+                "id": "mypy-restore",
+                "uses": "actions/cache/restore@v5",
+                "with": {
+                    "path": "consent-protocol/.mypy_cache",
+                    "key": "${{ hashFiles('consent-protocol/uv.lock') }}",
+                },
+            }
+            with patch.object(cache, "transfer") as transfer:
+                self.assertTrue(job._execute(save_step, {}, {}, 0))
+                self.assertTrue(job._execute(other_step, {}, {}, 0))
+                transfer.assert_not_called()
+            job.cache.restore.assert_not_called()
+            self.assertEqual(job.steps_ctx["mypy-restore"]["outputs"]["cache-hit"], "false")
+
+    def test_shipped_policy_enables_cache_and_fails_open_on_miss(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        shipped = json.loads((repo_root / "config/ci-governance.json").read_text())[
+            "ci_compute_backend"
+        ]
+        self.assertEqual(cache.bucket_for(shipped), "hussh-ci-dependency-cache")
+        self.assertNotEqual(shipped["dependency_cache_bucket"], shipped["logs_bucket"])
+        with (
+            patch.object(cache, "runtime", return_value=["node"]),
+            patch.object(cache, "transfer", return_value=False) as transfer,
+        ):
+            reader = cache.Cache(shipped, self.repo, self.home)
+            self.assertTrue(reader.stats["enabled"])
+            self.assertFalse(reader.restore("web", {}))
+            self.assertEqual(reader.stats["hits"], 0)
+            self.assertEqual(reader.stats["misses"], 1)
+            transfer.assert_called_once()
+            self.assertEqual(transfer.call_args.args[0], "hussh-ci-dependency-cache")
+
     @patch.object(cache, "transfer")
     def test_untrusted_events_cannot_seed(self, transfer):
         with (
@@ -210,9 +280,101 @@ class DependencyCacheTest(unittest.TestCase):
             patch.object(cache, "bucket_for", return_value="test-deps"),
         ):
             for event in ("pull_request", "merge_group", "pull_request_target"):
-                with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
+                stderr = io.StringIO()
+                with patch.dict(os.environ, GITHUB_EVENT_NAME=event), redirect_stderr(stderr):
                     self.assertEqual(cache.main(), 1)
+                self.assertIn("untrusted GitHub event", stderr.getvalue())
         transfer.assert_not_called()
+
+    @patch.object(cache, "transfer", return_value=True)
+    @patch.object(cache, "pack")
+    @patch.object(cache, "object_name", return_value="v1/web/abc.zip")
+    @patch.object(cache, "runtime", return_value=["node"])
+    def test_seed_empty_bucket_message_and_validated_bucket_override(
+        self, _runtime, _obj, _pack, transfer
+    ):
+        empty_stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["seed.py", "seed", "--trusted-base", "a" * 40, "web"]),
+            patch.object(cache, "bucket_for", return_value=""),
+            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}, clear=False),
+            redirect_stderr(empty_stderr),
+        ):
+            self.assertEqual(cache.main(), 1)
+        self.assertIn("dependency_cache_bucket", empty_stderr.getvalue())
+        transfer.assert_not_called()
+
+        logs_stderr = io.StringIO()
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "seed.py",
+                    "seed",
+                    "--trusted-base",
+                    "a" * 40,
+                    "--bucket",
+                    "hussh-ci-cloudbuild-logs-ci",
+                    "web",
+                ],
+            ),
+            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}, clear=False),
+            redirect_stderr(logs_stderr),
+        ):
+            self.assertEqual(cache.main(), 1)
+        self.assertIn("dependency_cache_bucket", logs_stderr.getvalue())
+        transfer.assert_not_called()
+
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "seed.py",
+                    "seed",
+                    "--trusted-base",
+                    "a" * 40,
+                    "--bucket",
+                    "hussh-ci-dependency-cache",
+                    "web",
+                ],
+            ),
+            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}, clear=False),
+            patch.object(cache.subprocess, "check_output", return_value="a" * 40 + "\n"),
+            patch.object(cache.subprocess, "run", return_value=Mock(returncode=0)),
+        ):
+            self.assertEqual(cache.main(), 0)
+        transfer.assert_called_once()
+        self.assertEqual(transfer.call_args.args[0], "hussh-ci-dependency-cache")
+        self.assertEqual(transfer.call_args.kwargs, {"create": True})
+
+    def test_cache_seed_cloudbuild_config_uses_mirror_worker_pool_and_machine_tag(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        shipped = json.loads((repo_root / "config/ci-governance.json").read_text())[
+            "ci_compute_backend"
+        ]
+        seed_cfg = gha.load_yaml(repo_root / "deploy/ci-dependency-cache-seed.cloudbuild.yaml")
+        self.assertEqual(seed_cfg["options"]["pool"]["name"], shipped["worker_pool"])
+        self.assertIn("machine-e2-standard-4", seed_cfg["tags"])
+        self.assertIn("_CACHE_BUCKET", seed_cfg["substitutions"])
+        self.assertEqual(
+            seed_cfg["substitutions"]["_KINDS"], "web mcp uv next gradle"
+        )
+
+    def test_next_cache_packs_and_restores_tsbuildinfo(self):
+        seed = self.repo / "next-seed"
+        (seed / "webpack").mkdir(parents=True)
+        (seed / "webpack/chunk.pack").write_bytes(b"pack")
+        (seed / ".tsbuildinfo").write_text('{"version":"5.9.3"}')
+        (seed / "fetch-cache").mkdir()
+        (seed / "fetch-cache/skip").write_text("excluded")
+        cache.pack("next", seed, self.archive)
+        dest = self.repo / "next-out"
+        cache.unpack("next", self.archive, dest)
+        self.assertEqual((dest / "webpack/chunk.pack").read_bytes(), b"pack")
+        self.assertEqual((dest / ".tsbuildinfo").read_text(), '{"version":"5.9.3"}')
+        self.assertFalse((dest / "fetch-cache").exists())
 
 
 if __name__ == "__main__":

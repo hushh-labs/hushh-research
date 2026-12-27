@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol
 
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.memory_telemetry import measure_grounding
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.pod_files import analysis_policy
 from hushh_mcp.services.pod_files.contracts import CHUNK_BYTES, display_name, identifier
@@ -757,6 +758,7 @@ async def owner_search(library: Any, query: str, *, limit: int = 30) -> list[dic
     return results[: max(1, min(int(limit), 50))]
 
 
+@measure_grounding("file_search")
 async def search_files(
     query: str,
     limit: int = 20,
@@ -928,6 +930,7 @@ async def create_folder(name: str, parent: str, request_id: str) -> dict[str, An
         return _storage_unavailable_response()
 
 
+@measure_grounding("file_read")
 async def read_file(file_id: str) -> dict[str, Any]:
     """Read a file from the private library by file ID or normalized filename/path.
 

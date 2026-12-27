@@ -341,7 +341,7 @@ async def test_case_one_the_draft_comes_from_the_owner_to_frieda_whatever_the_wr
     assert body.startswith("Hi Frieda,")
     assert "I'm Jhumma." in body and "I'll get our call rescheduled" in body
     assert not roles._ASKS_FOR_NEWS.search(body)
-    assert body.endswith("Best regards,\nJhumma Kumari")
+    assert body.endswith("Thanks,\nJhumma Kumari")
     # The writer was told who is who, and was sent back once with what was wrong.
     assert len(asked) == 2
     assert asked[0]["roles"]["owner_is"] == "the colleague who takes this over"

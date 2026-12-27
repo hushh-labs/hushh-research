@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -247,6 +248,170 @@ def measure_memory_operation(
             finally:
                 elapsed = round((time.perf_counter() - start) * 1000)
                 record_memory_event(event, outcome, int(outcome in ("accepted", "ok")), elapsed)
+
+        return measured
+
+    return decorate
+
+
+def record_email_acknowledgment(outcome: str, elapsed_ms: int) -> None:
+    """One ledger check attempt. The browser owns the count of saved facts."""
+    allowed = ("verified", "unchanged", "pending", "unavailable", "failed", "refused")
+    with suppress(Exception):
+        logger.info(
+            "one.email_memory_ack outcome=%s elapsed_ms=%d",
+            outcome if type(outcome) is str and outcome in allowed else "unknown",
+            max(0, int(elapsed_ms)),
+        )
+
+
+_SCHEDULE_EVENTS = frozenset(
+    {
+        "triggered",
+        "approval_resumed",
+        "approval_refused",
+        "delivery_retry",
+        "delivery_failed",
+        "model_retry",
+        "terminal_correction",
+        "completed",
+        "failed",
+        "needs_review",
+        "cancelled",
+        "outcome_uncertain",
+        "settlement_failed",
+        "cleanup_failed",
+        "paused",
+        "missed",
+    }
+)
+
+
+def record_schedule_event(event: str, *, goal_linked: bool = False) -> None:
+    """Never include schedule, occurrence, goal, approval or delivery identifiers."""
+    with suppress(Exception):
+        logger.info(
+            "one.schedule_lifecycle event=%s goal_linked=%s",
+            event if type(event) is str and event in _SCHEDULE_EVENTS else "unknown",
+            "true" if goal_linked is True else "false",
+        )
+
+
+Grounding = Literal["file_search", "file_read", "workspace_read", "core_files_refresh"]
+_CORE_NAMES = frozenset({"soul.md", "identity.md", "memory.md", "style.md"})
+_READ_STATUS = {
+    "not_found": "miss",
+    "empty": "miss",
+    "blocked": "blocked",
+    "permission_required": "blocked",
+    "invalid_argument": "invalid",
+    "ambiguous": "ambiguous",
+    "unavailable": "unavailable",
+    "api_available": "redirected",
+    "not_accessible": "not_accessible",
+}
+
+
+def _grounding_outcome(operation: Grounding, result: object) -> tuple[str, str]:
+    """Measure returned evidence, never interpreting connector prose as a match."""
+    if not isinstance(result, dict):
+        return "unknown", "unknown"
+    status = result.get("status")
+    outcome = _READ_STATUS.get(status, "unknown") if type(status) is str else "unknown"
+    if operation == "core_files_refresh":
+        name = result.get("file_name")
+        source = name if type(name) is str and name in _CORE_NAMES else "unknown"
+        if status == "ok":
+            outcome = "template" if result.get("source") == "default_template" else "ok"
+        return source, outcome
+    if operation == "workspace_read":
+        provider = result.get("provider")
+        source = (
+            provider
+            if type(provider) is str and provider in ("gmail", "drive", "calendar")
+            else "unknown"
+        )
+        if status != "ok":
+            return source, outcome
+        payload = result.get("result")
+        if not isinstance(payload, dict):
+            return source, "unknown"
+        workspace_op = result.get("operation")
+        keys = (
+            {
+                ("drive", "search_files"): ("files",),
+                ("drive", "list_recent_files"): ("files",),
+                ("gmail", "search_threads"): ("threads",),
+                ("calendar", "list_events"): ("events", "items"),
+            }.get((source, workspace_op))
+            if type(workspace_op) is str
+            else None
+        )
+        if not keys:
+            return source, "ok"
+        for key in keys:
+            items = payload.get(key)
+            if isinstance(items, list):
+                if items:
+                    return source, "hit"
+                if (
+                    result.get("truncated")
+                    or payload.get("more_available")
+                    or payload.get("nextPageToken")
+                ):
+                    return source, "partial"
+                return source, "miss"
+        return source, "unknown"
+    if status != "ok":
+        return "one_files", outcome
+    if operation == "file_read":
+        if result.get("extracted") is False:
+            return "one_files", "metadata_only"
+        return "one_files", "hit" if result.get("untrusted_content") else "miss"
+    matches = result.get("matches")
+    if not isinstance(matches, list):
+        return "one_files", "unknown"
+    # Only the final bounded page counts. A Drive-only match is not a private Files hit.
+    if not matches:
+        return "one_files", "miss"
+    sources = {item.get("source") for item in matches if isinstance(item, dict)}
+    if sources == {"one_files", "google_drive"}:
+        return "combined", "hit"
+    if sources == {"google_drive"}:
+        return "drive", "hit"
+    return "one_files", "hit" if sources == {"one_files"} else "unknown"
+
+
+def measure_grounding(
+    operation: Grounding,
+) -> Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]:
+    """Keep telemetry outside ADK declarations, returned payloads, and tool failure semantics."""
+
+    def decorate(fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+        @wraps(fn)
+        async def measured(*args: P.args, **kwargs: P.kwargs) -> T:
+            start = time.perf_counter()
+            source, outcome = "unknown", "failed"
+            try:
+                result = await fn(*args, **kwargs)
+                source, outcome = "unknown", "unknown"
+                with suppress(Exception):
+                    source, outcome = _grounding_outcome(operation, result)
+                return result
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
+            finally:
+                with suppress(Exception):
+                    logger.info(
+                        "one.grounding operation=%s source=%s outcome=%s elapsed_ms=%d",
+                        operation
+                        if type(operation) is str and operation in get_args(Grounding)
+                        else "unknown",
+                        source,
+                        outcome,
+                        max(0, round((time.perf_counter() - start) * 1000)),
+                    )
 
         return measured
 

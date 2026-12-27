@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { AgentRunResult } from "@/components/scheduled-tasks/agent-run-result";
 import { ScheduledRunInformation } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { areScheduledTasksAvailable, PodScheduledTasksClient, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
+import { areScheduledTasksAvailable, PodScheduledTasksClient, scheduledTaskHref, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 
 export function useGoalScheduledRuns(ownerId: string, goalId: string | null) {
   const client = useMemo(() => new PodScheduledTasksClient(ownerId), [ownerId]);
@@ -32,6 +34,9 @@ export function GoalScheduledRuns({ client, tasks }: ReturnType<typeof useGoalSc
         <ScheduledRunInformation task={task} renderResult={run => run.id &&
           (run.state === "completed" || run.state === "failed") &&
           <AgentRunResult key={run.id} client={client} task={task} occurrenceId={run.id} />} />
+        {task.approval_needed && (
+          <Button size="compact" asChild><Link href={scheduledTaskHref(task.id)}>Review in Tasks</Link></Button>
+        )}
       </li>)}
     </ul>
   </section>;

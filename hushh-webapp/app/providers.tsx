@@ -1274,6 +1274,12 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     key={`${userId ?? "anon"}:${interfaceRevision}`}
                     enabled={retainedDeckEnabled}
                     activeSlot={activeRetainedSlot}
+                    ownerId={userId ?? null}
+                    chatReturnTo={
+                      activeRetainedSlot === "chat"
+                        ? (searchParams?.get("return_to") ?? null)
+                        : null
+                    }
                     showFeedNotificationBanner={showShellNotificationBanner}
                     showNotificationPermissionDialog={showNotificationPermissionDialog}
                   />

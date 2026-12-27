@@ -1610,3 +1610,232 @@ async def test_approved_work_does_not_belong_to_the_device_that_woke_it(monkeypa
     while len(ran_for) < 2:
         await asyncio.sleep(0)
     assert ran_for == {"schedule": "", "files": ""}
+
+
+OWNER_GRANT = {"subject_id": "browser", "version": 1}
+
+
+async def _updated_agent(world, **changes):
+    """A recurring schedule approved on one agent version, seen by the next version."""
+    from unittest.mock import AsyncMock
+
+    world.capability.renew = AsyncMock(return_value={"file_revision": 1, "agent_version": "next"})
+    request = {"repeat": "daily", "authorization_expires_at": 500_000, **changes}
+    created = await world.runtime.create(schedule_request(**request), grant=OWNER_GRANT)
+    wake = world.delivery.offer.await_args.args[:3]
+    world.delivery.offer.reset_mock()
+    return created, wake, world.build("next-version")
+
+
+async def test_an_agent_update_asks_for_approval_and_one_tap_restores_the_same_schedule(
+    scheduled_tasks,
+):
+    world = scheduled_tasks
+    created, wake, updated = await _updated_agent(world)
+    world.clock[0] = 1101
+    # The update itself never runs the work.
+    assert (await updated.run(*wake))["state"] == "needs_review"
+    world.capability.run.assert_not_awaited()
+    [shown] = await updated.list()
+    assert shown["approval_needed"] is True
+    before = (await world.log.replay())[-1]["payload"]
+
+    phone = {"subject_id": "phone", "version": 4}
+    approved = await updated.control(
+        created["id"], shown["revision"], "approve_again", confirmed=True, caller_grant=phone
+    )
+    assert approved["state"] == "scheduled"
+    assert "approval_needed" not in approved
+    after = (await world.log.replay())[-1]["payload"]
+    for kept in (
+        "title",
+        "capability",
+        "repeat",
+        "timezone",
+        "first_run_at",
+        "authorization_expires_at",
+        "request_fingerprint",
+    ):
+        assert after[kept] == before[kept]
+    assert after["incarnation"] == "next-version"
+    assert after["terms"] == {"file_revision": 1, "agent_version": "next"}
+    # The person who tapped is the approver, with the access the work already had.
+    assert after["grant"] == {**phone, "scopes": before["grant"]["scopes"]}
+    # The missed time is not made up; the next regular time is.
+    assert after["next_run_at"] == 1100 + 86400
+    world.capability.run.assert_not_awaited()
+
+    # The wake from before the approval is spent. The new one runs once.
+    await updated.run(*wake)
+    world.capability.run.assert_not_awaited()
+    world.clock[0] = 1101 + 86400
+    await updated.run(*world.delivery.offer.await_args.args[:3])
+    world.capability.run.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("changed", "code"),
+    [
+        ({"confirmed": False}, "SCHEDULE_APPROVAL_REQUIRED"),
+        ({"caller_grant": None}, "SCHEDULE_GRANT_REFUSED"),
+        ({"revision": 99}, "SCHEDULE_REVISION_CONFLICT"),
+    ],
+)
+async def test_approving_again_needs_the_owners_own_current_tap(scheduled_tasks, changed, code):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    world = scheduled_tasks
+    created, _, updated = await _updated_agent(world)
+    call = {
+        "revision": created["revision"],
+        "confirmed": True,
+        "caller_grant": OWNER_GRANT,
+        **changed,
+    }
+    count = len(await world.log.replay())
+    with pytest.raises(ScheduleRefused, match=code):
+        await updated.control(created["id"], operation="approve_again", **call)
+    assert len(await world.log.replay()) == count
+    world.delivery.offer.assert_not_awaited()
+
+
+async def test_approving_again_never_extends_widens_or_repeats_an_approval(scheduled_tasks):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    world = scheduled_tasks
+    created, _, updated = await _updated_agent(world)
+
+    async def approve(runtime):
+        return await runtime.control(
+            created["id"],
+            created["revision"],
+            "approve_again",
+            confirmed=True,
+            caller_grant=OWNER_GRANT,
+        )
+
+    # Nothing to approve while the agent is unchanged.
+    assert "approval_needed" not in await world.runtime.get(created["id"])
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_APPROVAL_CURRENT"):
+        await approve(world.runtime)
+    # Work that now needs more access than was approved is a new schedule.
+    world.capability.required_scopes = ("pod.act", "files.manage", "pkm.read")
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_NEW_APPROVAL_REQUIRED"):
+        await approve(updated)
+    world.capability.required_scopes = ("pod.act", "files.manage")
+    # An approver whose own access ends first cannot cover the rest of the schedule.
+    world.check_grant.return_value = 400_000
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_AUTHORIZATION_HORIZON_REFUSED"):
+        await approve(updated)
+    world.check_grant.return_value = 10_000_000
+    # Past its end date the approval is over.
+    world.clock[0] = 500_000
+    assert "approval_needed" not in await updated.get(created["id"])
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_APPROVAL_CURRENT"):
+        await approve(updated)
+    world.delivery.offer.assert_not_awaited()
+
+
+async def test_a_run_with_an_unknown_outcome_is_never_approved_past(scheduled_tasks):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    world = scheduled_tasks
+    created, wake, updated = await _updated_agent(world)
+    world.clock[0] = 1101
+    world.capability.run.return_value = "outcome_uncertain"
+    await world.runtime.run(*wake)
+    shown = await updated.get(created["id"])
+    assert shown["state"] == "needs_review"
+    assert "approval_needed" not in shown
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_APPROVAL_CURRENT"):
+        await updated.control(
+            created["id"],
+            shown["revision"],
+            "approve_again",
+            confirmed=True,
+            caller_grant=OWNER_GRANT,
+        )
+
+
+async def test_a_paused_schedule_stays_paused_when_approved_again(scheduled_tasks):
+    world = scheduled_tasks
+    created, _, _ = await _updated_agent(world)
+    paused = await world.runtime.control(created["id"], created["revision"], "pause")
+    updated = world.build("next-version")
+    approved = await updated.control(
+        created["id"],
+        paused["revision"],
+        "approve_again",
+        confirmed=True,
+        caller_grant=OWNER_GRANT,
+    )
+    assert approved["state"] == "paused"
+    world.delivery.offer.assert_not_awaited()
+    resumed = await updated.control(created["id"], approved["revision"], "resume", confirmed=True)
+    assert resumed["state"] == "scheduled"
+
+
+async def test_the_owner_is_told_once_that_an_update_ended_an_approval(
+    scheduled_tasks, monkeypatch
+):
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+    from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+    from hushh_mcp.services.scheduled_run_notice import ScheduledRunNotice
+
+    world = scheduled_tasks
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "true")
+    sent = []
+
+    def publish(self, path, **kwargs):
+        sent.append(kwargs["json"])
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(PodHubClient, "post", publish)
+    created, wake, updated = await _updated_agent(world)
+    updated.notices = ScheduledRunNotices(updated.journal, world.delivery)
+    world.clock[0] = 1101
+    await updated.run(*wake)
+    world.clock[0] = 1200
+    await updated.run(*wake)
+    first, retry = sent
+    assert ScheduledRunNotice.model_validate(first).transition == "review"
+    assert (first["schedule_id"], first["occurrence_id"]) == (created["id"], wake[2])
+    # The hub keeps one alert per run and reason, so a retried wake is not a second alert.
+    assert first["transition_id"] == retry["transition_id"]
+    assert set(first) == {
+        "schedule_id",
+        "occurrence_id",
+        "transition_id",
+        "transition",
+        "settled_at",
+    }
+    await updated.control(
+        created["id"],
+        created["revision"],
+        "approve_again",
+        confirmed=True,
+        caller_grant=OWNER_GRANT,
+    )
+    await updated.run(*wake)
+    assert len(sent) == 2
+
+
+def test_a_waiting_email_is_announced_but_never_approved_in_one_tap():
+    from hushh_mcp.services.pod_scheduled_recurrence import (
+        needs_approval_again,
+        update_ended_approval,
+    )
+
+    row = {
+        "incarnation": "before",
+        "authorization_expires_at": 2000,
+        "capability": "agent_email.send_followup.v1",
+        "state": "scheduled",
+        "last_run": None,
+    }
+    assert update_ended_approval(row, "after", 1000)
+    assert not needs_approval_again(row, "after", 1000)
+    assert not update_ended_approval(row, "before", 1000)
+    parked = {**row, "checkpoint": {"phase": "needs_review"}}
+    assert not update_ended_approval(parked, "after", 1000)

@@ -473,6 +473,7 @@ describe("PodAdkLiveClient full duplex", () => {
       voiceName?: string;
       expiresAt?: number;
       mint?: () => Promise<never>;
+      setup?: Record<string, unknown>;
     } = {},
   ) {
     const frames: ServerFrame[] = [];
@@ -515,7 +516,7 @@ describe("PodAdkLiveClient full duplex", () => {
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(count + 1));
     const ws = FakeSocket.instances.at(-1)!;
     ws.emitOpen();
-    ws.emitMessage({ setupComplete: {} });
+    ws.emitMessage({ setupComplete: over.setup ?? { voiceActivityHint: true } });
     await connecting;
     return { ...made, ws };
   }
@@ -546,6 +547,27 @@ describe("PodAdkLiveClient full duplex", () => {
     expect(ws.sent.slice(0, at).filter((m) => "realtimeInput" in m)).toHaveLength(12);
   });
 
+  it("tells an agent about speech only when that agent treats it as a hint", async () => {
+    // Older agents cancel an open card on this message, so a cough would undo it.
+    const { client, ws } = await open({ setup: {} });
+    speak(client, loud, 60);
+    expect(onsets(ws)).toBe(0);
+    expect(audio(ws)).toBe(60);
+  });
+
+  it("gives every turn its own id, starting with the one after the greeting", async () => {
+    const { frames, ws } = await open();
+    for (const text of ["Hello", "Fifty six", "Here it is"]) {
+      ws.emitMessage({ outputTranscription: { text, final: true } });
+      ws.emitMessage({ serverContent: { turnComplete: true } });
+    }
+    const started = frames.flatMap((frame) =>
+      frame.type === "turn" && frame.state === "model_start" ? [frame.turn_id] : [],
+    );
+    expect(started).toHaveLength(3);
+    expect(new Set(started).size).toBe(3);
+  });
+
   it("reports again after a new turn and after a long pause, never on a breath", async () => {
     const { client, ws } = await open();
     speak(client, loud, 60);
@@ -570,7 +592,7 @@ describe("PodAdkLiveClient full duplex", () => {
       await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
       const socket = FakeSocket.instances[0]!;
       socket.emitOpen();
-      socket.emitMessage({ setupComplete: {} });
+      socket.emitMessage({ setupComplete: { voiceActivityHint: true } });
       await connecting;
       return { ...made, ws: socket };
     })();

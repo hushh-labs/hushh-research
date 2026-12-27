@@ -175,6 +175,7 @@ const OWNER_POD_ROUTES = new Set([
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
+  "gmail/followups/people",
   "gmail/followups/inbox",
   "gmail/followups/overview-search",
   "gmail/followups/thread",
