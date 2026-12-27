@@ -108,6 +108,10 @@ import { preferPassphraseUnlockForAutomation } from "@/lib/testing/native-test";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
 import { FinanceImportReviewDraftService } from "@/lib/services/finance-import-review-draft-service";
+import {
+  isVaultUnlockGenerationCurrent,
+  snapshotVaultUnlockGeneration,
+} from "@/lib/vault/session-epoch";
 
 // =============================================================================
 // TYPES
@@ -362,6 +366,11 @@ function clearImportBackgroundSnapshot(userId: string): void {
   removeSessionItem(KAI_IMPORT_BACKGROUND_KEY);
 }
 
+function clearImportArtifacts(userId: string): Promise<void> {
+  clearImportBackgroundSnapshot(userId);
+  return FinanceImportReviewDraftService.clear(userId);
+}
+
 // =============================================================================
 // NORMALIZATION HELPERS
 // =============================================================================
@@ -600,10 +609,26 @@ export function KaiFlow({
   const { user } = useAuth();
   const {
     vaultKey,
+    isVaultUnlocked,
     vaultOwnerToken: contextVaultOwnerToken,
     tokenExpiresAt,
     unlockVault,
   } = useVault();
+  const vaultSessionUnlocked = Boolean(vaultKey) && isVaultUnlocked !== false;
+  const ownerMatchesActiveAuth = !user?.uid || user.uid === userId;
+  const activeVaultSessionRef = useRef({
+    userId,
+    vaultKey: vaultSessionUnlocked ? vaultKey : null,
+    unlocked: vaultSessionUnlocked,
+    ownerMatchesActiveAuth,
+  });
+  activeVaultSessionRef.current = {
+    userId,
+    vaultKey: vaultSessionUnlocked ? vaultKey : null,
+    unlocked: vaultSessionUnlocked,
+    ownerMatchesActiveAuth,
+  };
+  const reviewDraftRestoreSeqRef = useRef(0);
   const initialVaultOwnerToken =
     vaultOwnerToken.trim().length > 0 ? vaultOwnerToken : null;
   const effectiveVaultOwnerToken =
@@ -1102,17 +1127,42 @@ export function KaiFlow({
       activeImportCursorRef.current = 0;
 
       // Restore an encrypted in-progress review (sample or completed statement)
-      // after a page reload / vault re-unlock.
+      // after a page reload / vault re-unlock, strictly bound to the active
+      // owner and unlocked vault session.
       const wantsReviewRestore =
         requestedStage === "reviewing" ||
         requestedStage === "import_complete" ||
         stateRef.current === "reviewing";
-      if (wantsReviewRestore && !hasParsedPortfolioRef.current && userId) {
+      if (
+        wantsReviewRestore &&
+        !saveCompletedNavRef.current &&
+        !hasParsedPortfolioRef.current &&
+        userId &&
+        vaultSessionUnlocked &&
+        ownerMatchesActiveAuth
+      ) {
+        const restoreSeq = ++reviewDraftRestoreSeqRef.current;
+        const restoreOwnerId = userId;
+        const restoreVaultKey = vaultKey;
+        const restoreUnlockGeneration = snapshotVaultUnlockGeneration();
         reviewDraftRestoreInFlightRef.current = true;
         setReviewDraftRestoring(true);
-        void FinanceImportReviewDraftService.load(userId)
+        void FinanceImportReviewDraftService.load(restoreOwnerId)
           .then((draft) => {
-            if (disposed || !draft?.portfolio) return;
+            const currentSession = activeVaultSessionRef.current;
+            if (
+              disposed ||
+              reviewDraftRestoreSeqRef.current !== restoreSeq ||
+              saveCompletedNavRef.current ||
+              !draft?.portfolio ||
+              !isVaultUnlockGenerationCurrent(restoreUnlockGeneration) ||
+              !currentSession.unlocked ||
+              !currentSession.ownerMatchesActiveAuth ||
+              currentSession.userId !== restoreOwnerId ||
+              currentSession.vaultKey !== restoreVaultKey
+            ) {
+              return;
+            }
             if (draft.fileName || draft.fileSize) {
               setResumedImportFileMeta({
                 fileName: draft.fileName,
@@ -1129,12 +1179,19 @@ export function KaiFlow({
             }
           })
           .finally(() => {
-            reviewDraftRestoreInFlightRef.current = false;
-            if (!disposed) setReviewDraftRestoring(false);
+            if (reviewDraftRestoreSeqRef.current === restoreSeq) {
+              reviewDraftRestoreInFlightRef.current = false;
+              if (!disposed) setReviewDraftRestoring(false);
+            }
           });
       }
       return () => {
         disposed = true;
+        reviewDraftRestoreSeqRef.current += 1;
+        if (reviewDraftRestoreInFlightRef.current) {
+          reviewDraftRestoreInFlightRef.current = false;
+          setReviewDraftRestoring(false);
+        }
       };
     }
 
@@ -1191,7 +1248,15 @@ export function KaiFlow({
       }
     }
     return undefined;
-  }, [importRecoveryActive, requestedStage, setState, userId]);
+  }, [
+    importRecoveryActive,
+    ownerMatchesActiveAuth,
+    requestedStage,
+    setState,
+    userId,
+    vaultKey,
+    vaultSessionUnlocked,
+  ]);
 
   useEffect(() => {
     if (!importRecoveryActive) return;
@@ -1378,7 +1443,7 @@ export function KaiFlow({
           controller.signal.throwIfAborted();
         if (!response.ok) {
           if (response.status === 404 || response.status === 410) {
-            clearImportBackgroundSnapshot(userId);
+            void clearImportArtifacts(userId);
             importResumeAppliedRef.current = false;
             importSnapshotUpdatedAtRef.current = null;
             activeImportTaskIdRef.current = null;
@@ -1761,6 +1826,7 @@ export function KaiFlow({
         holdings: normalizedCachedHoldings,
       };
       setPortfolioData(userId, normalizedCachedPortfolio);
+      void clearImportArtifacts(userId);
       setFlowData({
         hasFinancialData: true,
         holdingsCount: normalizedCachedPortfolio.holdings?.length || 0,
@@ -2141,7 +2207,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2158,7 +2224,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2189,7 +2255,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2200,7 +2266,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2217,7 +2283,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -3187,7 +3253,7 @@ export function KaiFlow({
           }
 
           persistBackgroundSnapshot("canceled");
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           if (importTaskId) {
@@ -3329,7 +3395,16 @@ export function KaiFlow({
   // Seal active review portfolio in encrypted device storage so refresh/re-unlock
   // restores the review screen instead of dropping back to empty Add portfolio.
   useEffect(() => {
-    if (state !== "reviewing" || !flowData.parsedPortfolio || !userId) return;
+    if (
+      state !== "reviewing" ||
+      !flowData.parsedPortfolio ||
+      !userId ||
+      !vaultSessionUnlocked ||
+      !ownerMatchesActiveAuth ||
+      saveCompletedNavRef.current
+    ) {
+      return;
+    }
     void FinanceImportReviewDraftService.save({
       userId,
       portfolio: flowData.parsedPortfolio,
@@ -3338,10 +3413,12 @@ export function KaiFlow({
     });
   }, [
     flowData.parsedPortfolio,
+    ownerMatchesActiveAuth,
     resumedImportFileMeta.fileName,
     resumedImportFileMeta.fileSize,
     state,
     userId,
+    vaultSessionUnlocked,
   ]);
 
   // Drop a finished (or abandoned) extraction: the stored snapshot, its
@@ -3352,8 +3429,7 @@ export function KaiFlow({
     if (snapshot?.taskId) {
       AppBackgroundTaskService.dismissTask(snapshot.taskId);
     }
-    clearImportBackgroundSnapshot(userId);
-    void FinanceImportReviewDraftService.clear(userId);
+    void clearImportArtifacts(userId);
     importResumeAppliedRef.current = false;
     importSnapshotUpdatedAtRef.current = null;
     activeImportTaskIdRef.current = null;
@@ -3397,7 +3473,7 @@ export function KaiFlow({
     activeImportCursorRef.current = 0;
     importResumeAppliedRef.current = false;
     importSnapshotUpdatedAtRef.current = null;
-    clearImportBackgroundSnapshot(userId);
+    void clearImportArtifacts(userId);
     setBusyOperation("portfolio_import_stream", false);
     setState(flowData.portfolioData ? "dashboard" : "import_required");
     setStreaming(createInitialStreamingState());
@@ -3432,7 +3508,7 @@ export function KaiFlow({
     }
     activeImportRunIdRef.current = null;
     activeImportCursorRef.current = 0;
-    clearImportBackgroundSnapshot(userId);
+    void clearImportArtifacts(userId);
     setError(null);
     const retryFile = lastImportFileRef.current;
     setStreaming(createInitialStreamingState());
@@ -3460,6 +3536,7 @@ export function KaiFlow({
       CacheSyncService.onPortfolioUpserted(userId, portfolioData);
 
       saveCompletedNavRef.current = true;
+      const clearArtifactsPromise = clearImportArtifacts(userId);
       setFlowData({
         hasFinancialData: true,
         holdingsCount: savedData.holdings?.length || 0,
@@ -3467,7 +3544,6 @@ export function KaiFlow({
         portfolioData,
         parsedPortfolio: undefined, // Clear parsed data
       });
-      clearImportBackgroundSnapshot(userId);
       setResumedImportFileMeta({});
       importResumeAppliedRef.current = false;
       importSnapshotUpdatedAtRef.current = null;
@@ -3477,6 +3553,7 @@ export function KaiFlow({
         AppBackgroundTaskService.dismissTask(activeImportTaskIdRef.current);
         activeImportTaskIdRef.current = null;
       }
+      await clearArtifactsPromise;
       trackEvent("import_save_completed", {
         result: "success",
       });
@@ -3513,6 +3590,7 @@ export function KaiFlow({
       skipSourceInFlight.current = true;
       setIsSkippingSource(true);
       PreVaultSensitiveDraftService.clearFinanceIntent(userId);
+      void clearImportArtifacts(userId);
       try {
         if (await finishFinanceSetupIfActive("later")) return;
         setOnboardingFlowActiveCookie(false);
@@ -3526,6 +3604,7 @@ export function KaiFlow({
       return;
     }
 
+    void clearImportArtifacts(userId);
     setState("dashboard");
     // Only reset flowData if there's no existing portfolio data
     // This preserves data when user clicks "Upload New Statement" then skips
@@ -3671,6 +3750,7 @@ export function KaiFlow({
               })
                 .then(({ status }) => {
                   clearPlaidOAuthResumeSession();
+                  void clearImportArtifacts(userId);
                   setPlaidStatus(status);
                   const plaidPortfolio =
                     status?.aggregate?.portfolio_data || null;
@@ -3889,6 +3969,7 @@ export function KaiFlow({
     // clobber yet -- because this hasn't set state to "reviewing" yet --
     // would otherwise still win the race).
     discardImportResult();
+    saveCompletedNavRef.current = false;
     PreVaultSensitiveDraftService.clearFinanceIntent(userId);
     setIsPreloadingSchema(true);
     setError(null);
@@ -4103,6 +4184,8 @@ export function KaiFlow({
           onStageComplete={
             deferSensitiveActionsUntilSetupFinalized && mode === "import"
               ? async () => {
+                  saveCompletedNavRef.current = true;
+                  await clearImportArtifacts(userId);
                   if (await finishFinanceSetupIfActive("statement")) return;
                   router.push(setupRecoveryRoute);
                 }

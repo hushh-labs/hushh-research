@@ -12,6 +12,35 @@ import type { EncryptedPayload } from "@/lib/vault/encrypt";
 const RESOURCE_KEY = "finance_import_review_draft:v1";
 const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 const ephemeralDeviceKeys = new Map<string, Promise<CryptoKey>>();
+const clearGenerations = new Map<string, number>();
+const writeGenerations = new Map<string, number>();
+const lastClearWriteGenerations = new Map<string, number>();
+
+function getClearGeneration(userId: string): number {
+  return clearGenerations.get(userId) ?? 0;
+}
+
+function getWriteGeneration(userId: string): number {
+  return writeGenerations.get(userId) ?? 0;
+}
+
+function bumpWriteGeneration(userId: string): number {
+  const next = getWriteGeneration(userId) + 1;
+  writeGenerations.set(userId, next);
+  return next;
+}
+
+function bumpClearGeneration(userId: string): number {
+  const nextClear = getClearGeneration(userId) + 1;
+  clearGenerations.set(userId, nextClear);
+  const nextWrite = bumpWriteGeneration(userId);
+  lastClearWriteGenerations.set(userId, nextWrite);
+  return nextClear;
+}
+
+function isStaleWrite(userId: string, writeGen: number, clearGen: number): boolean {
+  return getWriteGeneration(userId) !== writeGen || getClearGeneration(userId) !== clearGen;
+}
 
 export type FinanceImportReviewDraft = {
   version: 1;
@@ -95,6 +124,9 @@ export class FinanceImportReviewDraftService {
     fileSize?: number;
   }): Promise<void> {
     if (!params.userId) return;
+    const { userId } = params;
+    const writeGen = bumpWriteGeneration(userId);
+    const clearGen = getClearGeneration(userId);
     try {
       const portfolio = JSON.parse(JSON.stringify(params.portfolio)) as ReviewPortfolioData;
       const draft: FinanceImportReviewDraft = {
@@ -104,10 +136,12 @@ export class FinanceImportReviewDraftService {
         fileSize: params.fileSize,
         updatedAt: new Date().toISOString(),
       };
-      const key = await resolveDraftSealingKey(params.userId);
+      const key = await resolveDraftSealingKey(userId);
+      if (isStaleWrite(userId, writeGen, clearGen)) return;
       const payload = await encryptWithLocalDeviceKey(JSON.stringify(draft), key);
+      if (isStaleWrite(userId, writeGen, clearGen)) return;
       await DeviceResourceCacheService.write<SealedFinanceImportReviewDraft>({
-        userId: params.userId,
+        userId,
         resourceKey: RESOURCE_KEY,
         ttlMs: DRAFT_TTL_MS,
         value: {
@@ -115,6 +149,12 @@ export class FinanceImportReviewDraftService {
           payload,
         },
       });
+      if (
+        getClearGeneration(userId) !== clearGen &&
+        getWriteGeneration(userId) === lastClearWriteGenerations.get(userId)
+      ) {
+        await DeviceResourceCacheService.invalidateResource(userId, RESOURCE_KEY).catch(() => undefined);
+      }
     } catch {
       /* Sealed draft persistence is best-effort; in-memory review state remains authoritative. */
     }
@@ -122,15 +162,18 @@ export class FinanceImportReviewDraftService {
 
   static async load(userId: string): Promise<FinanceImportReviewDraft | null> {
     if (!userId) return null;
+    const clearGen = getClearGeneration(userId);
     try {
       const stored = await DeviceResourceCacheService.read<unknown>({
         userId,
         resourceKey: RESOURCE_KEY,
       });
-      if (!stored) return null;
+      if (!stored || getClearGeneration(userId) !== clearGen) return null;
       if (isSealedDraft(stored)) {
         const key = await resolveDraftSealingKey(userId);
+        if (getClearGeneration(userId) !== clearGen) return null;
         const plaintext = await decryptWithLocalDeviceKey(stored.payload, key);
+        if (getClearGeneration(userId) !== clearGen) return null;
         return normalizeDraft(JSON.parse(plaintext));
       }
       return null;
@@ -141,6 +184,7 @@ export class FinanceImportReviewDraftService {
 
   static async clear(userId: string): Promise<void> {
     if (!userId) return;
+    bumpClearGeneration(userId);
     ephemeralDeviceKeys.delete(userId);
     await DeviceResourceCacheService.invalidateResource(userId, RESOURCE_KEY).catch(() => undefined);
   }
