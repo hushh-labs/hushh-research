@@ -532,10 +532,10 @@ describe("a change to a follow-up", () => {
     if (names[1]) fireEvent.click(screen.getByRole("button", { name: names[1] }));
   }
   const cases = [
-    { names: ["Mark done"], write: todos.setStatus, says: "Marked done." },
-    { names: ["Dismiss"], write: todos.remove, says: "Dismissed. One stopped tracking this." },
-    { names: ["Move to in progress"], write: todos.moveMail, says: "Moved to in progress." },
-    { names: ["Snooze", /^Tomorrow/], write: todos.setPersonalReminder, says: /^Snoozed until / },
+    { names: ["Mark done"], write: todos.setStatus, says: `Marked done: ${finding.title}` },
+    { names: ["Dismiss"], write: todos.remove, says: `Dismissed: ${finding.title}` },
+    { names: ["Move to in progress"], write: todos.moveMail, says: `Moved to in progress: ${finding.title}` },
+    { names: ["Snooze", /^Tomorrow/], write: todos.setPersonalReminder, says: new RegExp(`^Snoozed until .+: ${finding.title}$`) },
   ];
   beforeEach(() => {
     toast.dismiss();
