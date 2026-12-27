@@ -7,7 +7,7 @@ import { useReceiptTracking } from "./receipt-tracking-context";
 
 function when(iso: string): string {
   const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(at);
+  return Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(at);
 }
 
 /** What you decided and what One recorded. "History" lists only choices about recurring bills. */

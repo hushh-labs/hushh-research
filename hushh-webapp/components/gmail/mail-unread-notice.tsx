@@ -82,6 +82,8 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], unsure 
     : stopped ? `One stopped going through older mail. What it has done is saved.${count ? ` ${emails(count)} found so far.` : ""}`
     : !count ? null
     : listing ? `One is still going through older mail. ${emails(count)} found so far.`
+    // The check left some: a mailbox it did not reach, or emails One read and has to look at once more.
+    : done && !done.settled && done.count > 0 && !failed ? `One has not finished with ${emails(count)}. Check again to finish.`
     : `${failed ? "One couldn't check your mail. " : ""}${emails(count)} not checked by One yet.`;
   const waiting = onOpen && count && !ask ? named(pending) : null;
   const checked = onOpen && done && done.count > 0 && !ask ? done.read : [];
