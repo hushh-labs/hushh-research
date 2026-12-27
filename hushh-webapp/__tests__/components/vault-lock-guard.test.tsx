@@ -498,4 +498,51 @@ describe("VaultLockGuard", () => {
       expect(mocks.signOut).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("unlocks direct /one/pkm visits in place without redirecting away and preserves /one/pkm on signed-out login redirect", async () => {
+    const originalPath = window.location.pathname + window.location.search;
+    window.history.replaceState({}, "", "/one/pkm");
+    try {
+      mocks.vaultUnlocked = false;
+      mocks.authState.user = { uid: "user_1" };
+      mocks.authState.ownerId = "user_1";
+      mocks.authState.loading = false;
+      mocks.authState.sessionVerificationRequired = false;
+      mocks.peekVaultPresence.mockReturnValue(true);
+
+      const view = render(
+        <VaultLockGuard>
+          <div>Memory workspace</div>
+        </VaultLockGuard>,
+      );
+      expect(screen.getByTestId("vault-unlock-dialog")).toBeInTheDocument();
+      expect(screen.queryByText("Memory workspace")).toBeNull();
+      expect(mocks.replace).not.toHaveBeenCalled();
+
+      mocks.vaultUnlocked = true;
+      view.rerender(
+        <VaultLockGuard>
+          <div>Memory workspace</div>
+        </VaultLockGuard>,
+      );
+      expect(screen.getByText("Memory workspace")).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/one/pkm");
+      expect(mocks.replace).not.toHaveBeenCalled();
+      view.unmount();
+
+      mocks.vaultUnlocked = false;
+      mocks.authState.user = null;
+      mocks.authState.ownerId = null;
+      render(
+        <VaultLockGuard>
+          <div>Memory workspace</div>
+        </VaultLockGuard>,
+      );
+      await waitFor(() => {
+        expect(mocks.replace).toHaveBeenCalledWith("/login?redirect=%2Fone%2Fpkm");
+      });
+    } finally {
+      window.history.replaceState({}, "", originalPath || "/");
+    }
+  });
 });

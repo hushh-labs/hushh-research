@@ -1125,7 +1125,7 @@ it("resets category expansion on owner switch, keeps summary aligned with Needs 
   expect(within(screen.getByTestId("feed-attention-row")).getByText("Accepted update")).toBeInTheDocument();
 
   // Switch back to For you, expand Connect, then switch owner -> category state resets to collapsed.
-  fireEvent.click(screen.getByRole("button", { name: "For you", hidden: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Priority", hidden: true }));
   const connectForOwnerA = await screen.findByTestId("feed-attention-category-group-connections");
   fireEvent.click(within(connectForOwnerA).getByRole("button", { name: /Connect/i, hidden: true }));
   expect(connectForOwnerA).toHaveAttribute("data-open", "true");

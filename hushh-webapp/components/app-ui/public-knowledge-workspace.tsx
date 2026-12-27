@@ -54,6 +54,7 @@ export function PublicKnowledgeWorkspace() {
         dataState="loaded"
       />
       <SwipeViews heightMode="active" viewportMinHeight="0px"
+        className="[--muted-foreground:color-mix(in_srgb,var(--foreground)_76%,transparent)] [--ios-account-secondary-label:var(--muted-foreground)] [&_[data-slot=developer-code-editor]]:rounded-[max(6px,calc(var(--app-card-radius-compact)-var(--surface-inset-p)))]"
         tabSetId={definition.id}
         activeValue={activeTab}
         options={definition.tabs}

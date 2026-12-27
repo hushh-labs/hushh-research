@@ -19,8 +19,8 @@ export function BlogIndex() {
     >
       <AppPageHeaderRegion>
         <KnowledgeSectionHeader
-          title="Notes on consent and control"
-          description="Product and protocol thinking, written from the person’s point of view."
+          title="Who can use your data?"
+          description="How to choose what you share and who can see it."
           icon={BookOpen}
           tone="purple"
         />

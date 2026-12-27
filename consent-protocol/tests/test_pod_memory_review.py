@@ -375,7 +375,7 @@ async def test_review_call_limit_discards_queued_facts_and_only_checkpoints_catc
         async def generate_content_async(self, llm_request, stream=False):
             nonlocal calls
             calls += 1
-            assert calls <= 8
+            assert calls <= 16
             call = types.FunctionCall(name="remember", args={"fact": "never lands"})
             yield LlmResponse(
                 content=types.Content(role="model", parts=[types.Part(function_call=call)])
@@ -383,13 +383,89 @@ async def test_review_call_limit_discards_queued_facts_and_only_checkpoints_catc
 
     service, _ = await _seed(tmp_path)
     result = await _run(service, reason=reason, model=LoopingModel(model="gemini-test"))
-    assert calls == 8
+    # A catch-up tries the older half once, never more, and gives up only on that half.
+    assert calls == (16 if reason == "catch_up" else 8)
     assert result.outcome == "timeout"
     assert (result.checkpoint_seq is not None) == (reason == "catch_up")
     restored = _service(tmp_path)
     pending = await restored.unreviewed(limit=12)
-    assert len(pending) == (0 if reason == "catch_up" else 3)
+    assert len(pending) == (2 if reason == "catch_up" else 3)
     assert [f["text"] for f in await restored.fact_index()] == ["the dachshund is named Pushkin"]
+
+
+async def test_a_catch_up_over_the_call_limit_saves_its_older_half_and_keeps_the_rest(
+    tmp_path, monkeypatch
+):
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    budgets: list[float] = []
+    prompts: list[str] = []
+    real_timeout = asyncio.timeout
+
+    class TooMuchAtOnce(_ScriptedRunner):
+        script = [("remember", {"fact": "saved from the smaller pass"})]
+
+        async def run_async(self, **kwargs):
+            prompts.append(kwargs["new_message"].parts[0].text)
+            if len(prompts) == 1:
+                raise LlmCallsLimitExceededError("limit")
+            async for event in super().run_async(**kwargs):
+                yield event
+
+    service, _ = await _seed(tmp_path)
+    before = await service.unreviewed(limit=12)
+    monkeypatch.setattr("google.adk.runners.Runner", TooMuchAtOnce)
+    monkeypatch.setattr(
+        review_mod.asyncio, "timeout", lambda s: budgets.append(s) or real_timeout(s)
+    )
+    result = await _run(service, reason="catch_up")
+
+    assert (result.outcome, result.records, len(prompts)) == ("applied", 1, 2)
+    assert result.through_seq == before[0]["seq"]
+    # Both passes share one time budget.
+    assert budgets[1] <= budgets[0]
+    assert "saved from the smaller pass" in [f["text"] for f in await service.fact_index()]
+    restored = _service(tmp_path)
+    assert [r["seq"] for r in await restored.unreviewed(limit=12)] == [r["seq"] for r in before[1:]]
+
+
+@pytest.mark.parametrize("may_retire", [True, False])
+async def test_the_smaller_catch_up_runs_once_with_the_same_authority(
+    tmp_path, monkeypatch, may_retire
+):
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    policies: list[Any] = []
+    sizes: list[int] = []
+    real = review_mod.run_memory_review
+
+    async def recorded(**kwargs):
+        policies.append(kwargs["policy"])
+        sizes.append(kwargs["max_records"])
+        return await real(**kwargs)
+
+    class AlwaysTooMuch(_ScriptedRunner):
+        boom = LlmCallsLimitExceededError("limit")
+
+    service = _service(tmp_path)
+    await service.add_session_to_memory(
+        _Session(*(("user", f"synthetic note number {n} about the garden") for n in range(8)))
+    )
+    monkeypatch.setattr("google.adk.runners.Runner", AlwaysTooMuch)
+    monkeypatch.setattr(review_mod, "run_memory_review", recorded)
+    result = await _run(service, reason="catch_up", retire=may_retire)
+    assert (result.outcome, sizes, service.unreviewed_count()) == ("timeout", [4], 4)
+    assert policies == [MemoryReviewPolicy(may_retire=may_retire, authority="test")]
+
+
+async def test_one_record_over_the_call_limit_is_settled_instead_of_retried(tmp_path, scripted):
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    service, _ = await _seed(tmp_path)
+    scripted(boom=LlmCallsLimitExceededError("limit"))
+    for left in (2, 1, 0):
+        result = await _run(service, reason="catch_up", max_records=1)
+        assert (result.outcome, service.unreviewed_count()) == ("timeout", left)
 
 
 async def test_a_model_failure_writes_nothing_and_is_reported(tmp_path, scripted):

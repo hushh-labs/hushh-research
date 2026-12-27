@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AgentHistorySidebar } from "@/components/agent/agent-history-sidebar";
+import { AgentHistorySidebar, displayConversationLabel, stripSearchExcerptMarkdown } from "@/components/agent/agent-history-sidebar";
 import { nativeHistoryProjection } from "@/components/agent/native-history-presentation";
 import { nativeDrawerChoiceAllowed, validNativeDrawerProjection } from "@/lib/capacitor/native-drawers";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
@@ -916,5 +916,118 @@ describe("Puppy chats sidebar visual parity", () => {
     );
 
     expect(screen.getByTestId("agent-history-chat-count")).toHaveTextContent("20");
+    expect(screen.getByText("Other chats")).toBeInTheDocument();
+  });
+
+  it("strips raw markdown from chat search excerpts across web and native projections and dedups to one best hit per chat", async () => {
+    const rawExcerpt = "Saved **ZQXTEST27** for [Jaipur](https://example.com) and `aisle seat`";
+    const hit = { conversation: conversations[0], messageId: "m-1", excerpt: rawExcerpt, createdAt: null };
+    const search = {
+      query: "ZQXTEST27",
+      results: [hit],
+      pending: false,
+      error: false,
+      incomplete: false,
+      hasMore: false,
+      limited: false,
+      setQuery: vi.fn(),
+      more: vi.fn(),
+      retry: vi.fn(),
+    };
+    renderSidebar({ search, onSelectSearchResult: vi.fn() });
+    expect(stripSearchExcerptMarkdown(rawExcerpt)).toBe("Saved ZQXTEST27 for Jaipur and aisle seat");
+    expect(screen.getByText("ZQXTEST27").tagName).toBe("MARK");
+    expect(screen.queryByText(/\*\*ZQXTEST27\*\*/)).toBeNull();
+
+    const projection = nativeHistoryProjection({
+      owner: "owner",
+      vaultEpoch: 1,
+      ready: true,
+      open: true,
+      surface: "one",
+      conversations,
+      selected: null,
+      pending: null,
+      loading: false,
+      search,
+      selectSearchResult: vi.fn(),
+      create: vi.fn(),
+      select: vi.fn(),
+      rename: vi.fn(),
+      remove: vi.fn(),
+      setOpen: vi.fn(),
+    });
+    expect(projection.sections.find((section) => section.id === "search-results")?.rows[0]?.label).toBe(
+      "Saved ZQXTEST27 for Jaipur and aisle seat",
+    );
+
+    vi.useFakeTimers();
+    try {
+      publishValidatedAuthSessionOwner("dedup-owner");
+      const firstChat = conversations[0];
+      const secondChat = { ...conversations[0], id: "conv_2", title: "Jaipur trip" };
+      vi.mocked(searchAgentChatHistory)
+        .mockReset()
+        .mockResolvedValueOnce({
+          results: [
+            { conversation: firstChat, messageId: "m-1", excerpt: "First **ZQXTEST27** match", createdAt: null },
+            { conversation: firstChat, messageId: "m-2", excerpt: "Second ZQXTEST27 match in same chat", createdAt: null },
+          ],
+          nextCursor: "page-2",
+          incomplete: false,
+        })
+        .mockResolvedValueOnce({
+          results: [
+            { conversation: firstChat, messageId: "m-3", excerpt: "Duplicate chat on page 2", createdAt: null },
+          ],
+          nextCursor: "page-3",
+          incomplete: false,
+        })
+        .mockResolvedValueOnce({
+          results: [
+            { conversation: secondChat, messageId: "m-4", excerpt: "Match in second chat", createdAt: null },
+          ],
+          nextCursor: null,
+          incomplete: false,
+        });
+      const hook = renderHook(() =>
+        useChatHistorySearch({
+          owner: "dedup-owner",
+          epoch: snapshotVaultSessionEpoch(),
+          enabled: true,
+          open: true,
+          token: () => "synthetic-owner-token",
+          vaultKey: "0f".repeat(32),
+        }),
+      );
+      act(() => hook.result.current.setQuery("ZQXTEST27"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(180);
+      });
+      expect(hook.result.current.results).toHaveLength(1);
+      expect(hook.result.current.results[0]?.messageId).toBe("m-1");
+
+      act(() => hook.result.current.more());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(hook.result.current.results.map((row) => row.conversation.id)).toEqual(["conv_1", "conv_2"]);
+      hook.unmount();
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+      vi.useRealTimers();
+    }
+  });
+
+  it("clips overly long prompt titles cleanly at word boundaries without cutting mid-word", () => {
+    const label = displayConversationLabel({
+      ...conversations[0],
+      title: "**Remember** that my cousin AaravZqx lives in Jaipur near Hawa Mahal Palace",
+    });
+    expect(label).not.toContain("**");
+    expect(label.endsWith("…")).toBe(true);
+    expect(label.length).toBeLessThanOrEqual(52);
+    expect(label).not.toMatch(/Jaip…$/);
+    expect(label).toBe("Remember that my cousin AaravZqx lives in Jaipur…");
   });
 });

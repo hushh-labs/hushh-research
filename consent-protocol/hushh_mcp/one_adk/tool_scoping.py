@@ -255,6 +255,10 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
+    "identity": (
+        "KYC status and retry guidance",
+        frozenset({"read_identity_verification"}),
+    ),
     "sharing": (
         "ask someone for information or a document, counter, revoke, pricing, earnings, connection requests",
         frozenset(
@@ -513,6 +517,7 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
     "how-to-help": ("my_day",),
+    "identity-verification": ("identity",),
     "location-and-safety": ("location",),
     "vault-memory-and-secrets": ("memory", "settings"),
 }
@@ -615,7 +620,21 @@ def join_tool_families(state: Any, families: Iterable[str]) -> None:
     _record_families(state, list(dict.fromkeys([*active_tool_families(state), *added])))
 
 
-def blocked_tool_families() -> frozenset[str]:
+def identity_read_available(*, typed_chat: bool) -> bool:
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_owner_cloud import private_pod_runtime
+
+    return typed_chat and pod_mode() and private_pod_runtime()
+
+
+def blocked_tool_families(*, typed_chat: bool = False) -> frozenset[str]:
+    blocked = _blocked_connector_families()
+    if not identity_read_available(typed_chat=typed_chat):
+        blocked = blocked | {"identity"}
+    return blocked
+
+
+def _blocked_connector_families() -> frozenset[str]:
     """Families this deployment's policy refuses, so One is never told it has them.
 
     Google Contacts runs only in the owner's own cloud. A connector that is merely
@@ -643,9 +662,13 @@ def _planning_guide(state: Any, loaded: list[str]) -> dict[str, str]:
 
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
     state = getattr(tool_context, "state", None)
     requested = [str(item or "").strip().lower() for item in families or []]
-    blocked = blocked_tool_families()
+    blocked = blocked_tool_families(
+        typed_chat=state is not None and state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    )
     unavailable = [item for item in _clean_families(requested) if item in blocked]
     loaded = [item for item in _clean_families(requested) if item not in blocked]
     unknown = [item for item in dict.fromkeys(requested) if item and item not in TOOL_FAMILIES]
@@ -685,9 +708,9 @@ def _load_tools_doc(blocked: frozenset[str] = frozenset()) -> str:
 load_tools.__doc__ = _load_tools_doc()
 
 
-def build_load_tools() -> Any:
+def build_load_tools(*, typed_chat: bool = False) -> Any:
     """``load_tools`` whose catalog lists only what this deployment allows."""
-    blocked = blocked_tool_families()
+    blocked = blocked_tool_families(typed_chat=typed_chat)
     if not blocked:
         return load_tools
 

@@ -312,11 +312,36 @@ export class OneLiveClient {
     }
 
     let ticket: { ticket: string; wsPath: string };
+    const timeoutMs =
+      this.options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    const ticketDeadlineMs =
+      timeoutMs > 0 ? Math.max(4_000, Math.min(timeoutMs, 15_000)) : 15_000;
+    let ticketTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      ticket = await this.options.ticket();
+      const ticketPromise = this.options.ticket();
+      // Suppress unhandled late rejection if ticket() settles after timeout.
+      void ticketPromise.catch(() => undefined);
+      ticket = await Promise.race([
+        ticketPromise,
+        new Promise<never>((_, reject) => {
+          ticketTimer = setTimeout(() => {
+            reject(
+              new VoiceUnavailableError("timeout", {
+                message:
+                  "Voice assistant took too long to connect. Retry or type instead.",
+              }),
+            );
+          }, ticketDeadlineMs);
+        }),
+      ]);
     } catch (error) {
       this.phase = "closed";
       throw error;
+    } finally {
+      if (ticketTimer !== null) {
+        clearTimeout(ticketTimer);
+        ticketTimer = null;
+      }
     }
     if (this.phase !== "connecting") {
       // close() ran while the ticket was minting.
@@ -348,8 +373,6 @@ export class OneLiveClient {
       }
       this.ws = ws;
 
-      const timeoutMs =
-        this.options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
       if (timeoutMs > 0) {
         this.connectTimer = setTimeout(() => {
           this.connectTimer = null;
