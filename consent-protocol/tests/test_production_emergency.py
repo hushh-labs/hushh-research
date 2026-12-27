@@ -721,3 +721,62 @@ def test_emergency_admission_and_published_tag_shas_preserve_closed_boundaries(
     )
     with pytest.raises(ValueError, match="emergency_receipt_baseline_not_preserved"):
         admission.validate_emergency_receipt(receipt_path, root=worktree)
+
+
+def test_emergency_admission_blocks_promisor_network_fetches_on_partial_clones(
+    monkeypatch, tmp_path
+):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    admission = importlib.import_module("emergency_admission")
+    env = admission._local_git_env()
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ALLOW_PROTOCOL"] == ""
+
+    bare = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    partial = tmp_path / "partial"
+    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(bare), "config", "uploadpack.allowFilter", "true"], check=True
+    )
+    subprocess.run(["git", "init", "-q", str(seed)], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(seed), "config", "user.email", "ci@example.com"], check=True
+    )
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "CI"], check=True)  # noqa: S603
+    (seed / "a.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "a.txt"], check=True)  # noqa: S603
+    subprocess.run(["git", "-C", str(seed), "commit", "-qm", "init"], check=True)  # noqa: S603
+    tip = subprocess.check_output(  # noqa: S603
+        ["git", "-C", str(seed), "rev-parse", "HEAD"], text=True
+    ).strip()
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(bare), "fetch", "-q", str(seed), "HEAD:refs/heads/hotfix/test"],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        [
+            "git",
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            f"file://{bare}",
+            str(partial),
+        ],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(partial), "remote", "set-url", "origin", "https://10.255.255.1/x.git"],
+        check=True,
+    )
+    # Emulate Git 2.43 (Ubuntu 24.04) where GIT_NO_LAZY_FETCH is ignored:
+    # GIT_ALLOW_PROTOCOL="" alone must still fail closed immediately without network I/O.
+    original_env = admission._local_git_env
+    monkeypatch.setattr(
+        admission,
+        "_local_git_env",
+        lambda: {k: v for k, v in original_env().items() if k != "GIT_NO_LAZY_FETCH"},
+    )
+    assert admission.is_published_production_or_emergency_source(partial, tip) is True
+    assert admission.is_published_production_or_emergency_source(partial, "e" * 40) is False

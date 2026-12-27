@@ -141,11 +141,17 @@ def published_emergency_branch_shas(root: Path) -> frozenset[str]:
 
 
 def _local_git_env() -> dict[str, str]:
-    """Never trigger promisor lazy fetches or credential prompts on local probes."""
+    """Never trigger promisor lazy fetches or credential prompts on local probes.
+
+    Set both GIT_NO_LAZY_FETCH (Git >= 2.45) and GIT_ALLOW_PROTOCOL="" (Git >= 2.6)
+    so partial (--filter=blob:none) clones on older Git builds (such as Ubuntu 24.04
+    Git 2.43) fail closed immediately without contacting a promisor remote.
+    """
     return {
         **os.environ,
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ALLOW_PROTOCOL": "",
     }
 
 
