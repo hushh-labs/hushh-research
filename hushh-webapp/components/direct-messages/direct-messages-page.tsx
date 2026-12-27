@@ -539,7 +539,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ownerId: string;
     items: InboxConversation[];
     nextCursor: string | null;
-  } | null>(null);
+  } | null>(() => {
+    if (!userId) return null;
+    const cached = DirectMessagesResourceService.readInbox(userId);
+    return cached
+      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor }
+      : null;
+  });
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
   const [loadingInboxPage, setLoadingInboxPage] = useState(false);
   const [inboxRefreshOwner, setInboxRefreshOwner] = useState<string | null>(null);
@@ -686,7 +692,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageDialogFocus = useRef<{ opening: MessageMenuOpening; scope: object } | null>(null);
   const forwardFocus = useRef<{ opening: MessageMenuOpening; message: DirectMessage; ownerId: string; selection: string; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const inboxLoadGeneration = useRef(0);
-  const successfulInboxOwner = useRef<string | null>(null);
+  const inboxCacheSession = useRef<object | null>(null);
+  const successfulInboxOwner = useRef<string | null>(
+    userId && storedInbox?.ownerId === userId ? userId : null,
+  );
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const invalidateThreadRead = useCallback(() => { ++loadGeneration.current; }, []);
   const invalidateInboxRead = useCallback(() => {
@@ -881,10 +890,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   useLayoutEffect(() => {
     invalidateInboxRead();
-    successfulInboxOwner.current = null;
+    const cached = userId ? DirectMessagesResourceService.readInbox(userId) : null;
+    inboxCacheSession.current = userId ? DirectMessagesResourceService.beginRequest(userId) : null;
     setInboxSearch("");
     setInboxError(null);
-    setLoadingInbox(Boolean(userId));
+    if (cached && userId) {
+      successfulInboxOwner.current = userId;
+      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor });
+      setLoadingInbox(false);
+    } else {
+      successfulInboxOwner.current = null;
+      setLoadingInbox(Boolean(userId));
+    }
     return invalidateInboxRead;
   }, [invalidateInboxRead, userId]);
   useEffect(() => {
@@ -1206,12 +1223,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         // Focus and metadata refresh the head without restarting an already
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
-        setInbox(current => ({ ownerId: userId,
-          items: preserveSnapshot && current?.ownerId === userId
-            ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
-            : inbox.items,
-          nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
-        }));
+        setInbox(current => {
+          const next = {
+            ownerId: userId,
+            items: preserveSnapshot && current?.ownerId === userId && current.nextCursor !== null
+              ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
+              : inbox.items,
+            nextCursor: preserveSnapshot && current?.ownerId === userId && current.nextCursor !== null ? current.nextCursor : inbox.nextCursor ?? null,
+          };
+          if (inboxCacheSession.current) {
+            DirectMessagesResourceService.writeInbox(userId, inboxCacheSession.current, {
+              items: next.items,
+              nextCursor: next.nextCursor,
+            });
+          }
+          return next;
+        });
         if (!preserveSnapshot) setInboxPageError(null);
         setInboxError(null);
         const durationMs = Math.max(0, performance.now() - startedAt);
@@ -1479,8 +1506,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   useEffect(() => {
     if (!user) return;
-    void loadInbox();
-  }, [loadInbox, user]);
+    void loadInbox({ preserveItems: Boolean(userId && successfulInboxOwner.current === userId) });
+  }, [loadInbox, user, userId]);
 
   useEffect(() => {
     if (!user) return;
