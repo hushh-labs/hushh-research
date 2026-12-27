@@ -1,12 +1,11 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
+import { ChevronDown, ChevronUp, Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
@@ -19,6 +18,7 @@ import { seriesSummary } from "@/lib/calendar/invitation-series";
 import type { Scope } from "@/lib/calendar/invitation-review";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
+import { CalendarGuestAvatar } from "./calendar-guest-avatar";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { MeetingHeaderIllustration } from "./calendar-meeting-inspector";
 import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
@@ -118,7 +118,7 @@ export function InvitationDetailDialog({
   clashes: InvitationClash[];
   suggestedOpening?: InvitationOpening;
   busy: boolean;
-  /** A profile photo this screen already has; anyone without one gets their generated cartoon. */
+  /** A profile photo this screen already has; anyone without one gets their initials on a colour of their own. */
   photoFor?: (email: string) => string | null;
   onAccept: () => void;
   onDeclineNo: () => void;
@@ -127,6 +127,7 @@ export function InvitationDetailDialog({
   onClose: () => void;
 }) {
   const [briefOpen, setBriefOpen] = useState(false);
+  const [guestsOpen, setGuestsOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
   const when = event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "All day");
@@ -284,22 +285,26 @@ export function InvitationDetailDialog({
               </div>
             ) : null}
 
+            {/* Guests stay folded until asked for, as in the Schedule's meeting window. */}
             {guests.length ? (
               <div className={meeting.row}>
                 <span className={meeting.rowIcon} aria-hidden="true"><Users size={17} strokeWidth={1.75} /></span>
                 <div>
-                  <p className={meeting.guestsHeader}>{guests.length} {guests.length === 1 ? "guest" : "guests"}</p>
-                  <ul className={meeting.guestList}>
+                  <button type="button" className={meeting.guestsToggle} aria-expanded={guestsOpen} onClick={() => setGuestsOpen(open => !open)}>
+                    <span>{guests.length} {guests.length === 1 ? "guest" : "guests"}</span>
+                    {guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />}
+                  </button>
+                  {guestsOpen ? <ul className={meeting.guestList}>
                     {guests.map(guest => (
                       <li key={guest.key} className={meeting.guestRow}>
-                        <PersonAvatar fallback="initials" className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
+                        <CalendarGuestAvatar className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
                         <span className={meeting.guestCopy}>
                           <span className={meeting.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={meeting.guestRole}>Organizer</span> : null}
                         </span>
                       </li>
                     ))}
-                  </ul>
+                  </ul> : null}
                 </div>
               </div>
             ) : null}

@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { formatOwnerModelDisplayLabel, OneModelProviderIcon } from "@/components/agent/one-model-connection";
 import { focusModelSearch, matchesModel, MODEL_SEARCH_MIN, ModelSearchField, noModelMatch } from "@/components/agent/model-search-field";
-import { usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
+import { puppyConnectionLabel, usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
 import { watchPuppyPairing, type PuppyLinkState } from "@/lib/services/puppy-link-store";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,7 @@ type Props = {
   disabled?: boolean;
   puppyLive: boolean;
   puppyState: PuppyLinkState | null;
+  puppyDeviceId?: string | null;
   onSurfaceChange: (surface: Surface) => void;
   onModelChange: (model: string) => void;
   onPuppyHost?: (host: HTMLDivElement | null) => void;
@@ -32,17 +33,12 @@ type Props = {
   onOpenChange?: (open: boolean) => void;
 };
 
-const linkLabels = {
-  live: "Live", quiet: "Offline", unlinked: "Not paired",
-  revoked: "Not paired", unavailable: "Unavailable",
-} satisfies Record<PuppyLinkState, string>;
-
 const row = "w-full min-h-11 whitespace-normal gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary";
 const heading = "px-3 py-2 text-xs font-medium text-muted-foreground";
 const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-medium text-muted-foreground";
 
 export function ModelRuntimeCombobox({
-  surface, preference, saving, disabled, puppyLive, puppyState,
+  surface, preference, saving, disabled, puppyLive, puppyState, puppyDeviceId,
   onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenChange,
 }: Props) {
   const popupId = useId();
@@ -58,17 +54,19 @@ export function ModelRuntimeCombobox({
     ? formatOwnerModelDisplayLabel(preference?.effective_provider, effective)
     : "One");
   const label = puppy ? "Puppy One" : cloudLabel;
-  const status = !puppyLive ? "Coming soon" : puppyState ? linkLabels[puppyState] : "Checking…";
+  const status = puppyConnectionLabel(puppyLive, puppyState);
 
   const unpaired = puppyLive && (puppyState === "unlinked" || puppyState === "revoked");
   const offered = usePuppyModelMenu(puppyLive ? puppyModels : undefined).offer;
-  const offer = unpaired ? null : offered;
-  // A retained catalog can outlive the heartbeat. Offline, offer the saved chats only.
+  // A retained catalog may outlive a heartbeat or belong to the previous Mac.
+  const live = puppyLive && puppyState === "live";
   const offline = puppyLive && puppyState === "quiet";
-  const local = offline ? [] : offer?.models ?? [];
-  const puppyDetail = offline
-    ? (offer?.note ? null : "Open Puppy on your computer to reconnect.")
-    : offer?.selected;
+  const sameDevice = puppyDeviceId === undefined || offered?.deviceId === puppyDeviceId;
+  const offer = sameDevice && (live || offline) ? offered : null;
+  const local = live ? offer?.models ?? [] : [];
+  const puppyDetail = offline && !offer?.note
+    ? "Open Puppy on your computer to reconnect."
+    : live ? offer?.selected : null;
   const puppyName = unpaired ? "Connect your Puppy" : "Puppy One";
   const searchable = choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
   const shown = choices.filter(choice => matchesModel(query, choice.label, choice.model_id));
@@ -84,7 +82,7 @@ export function ModelRuntimeCombobox({
 
   function select(next: Surface, model?: string) {
     changeOpen(false);
-    if (next === "one" || offline) puppyModels?.pick(null);
+    if (next === "one" || !live) puppyModels?.pick(null);
     if (surface !== next) onSurfaceChange(next);
     if (model && model !== effective && !saving) onModelChange(model);
   }
@@ -115,10 +113,10 @@ export function ModelRuntimeCombobox({
   useEffect(() => (pairingOpen ? watchPuppyPairing() : undefined), [pairingOpen]);
 
   useEffect(() => {
-    if (!open || offline || !puppyModels) return;
+    if (!open || !live || !puppyModels) return;
     puppyModels.setOpen(true);
     return () => puppyModels.setOpen(false);
-  }, [open, offline, puppyModels]);
+  }, [open, live, puppyModels]);
 
   // Models can arrive after the menu opened and replace the row that held the
   // focus. Put it back, unless the person has moved on in the menu.

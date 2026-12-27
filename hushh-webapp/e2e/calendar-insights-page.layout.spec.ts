@@ -90,14 +90,12 @@ for (const scheme of ["light", "dark"] as const) {
       await recordingsSheet.getByRole("button", { name: "Close", exact: true }).click();
 
       // This week.
-      await page.getByRole("button", { name: /min saved$/ }).click();
+      await page.getByRole("button", { name: /^This week ?\d/ }).click();
       const week = page.getByRole("dialog", { name: "This week" });
       await expect(week).toBeVisible();
-      await expect(week.getByText(/Recovery never removes a miss\./)).toBeVisible();
-      await expect(week.getByRole("button", { name: "Attendance" })).toBeVisible();
+      await expect(week.getByRole("heading", { name: "By day" })).toBeVisible();
+      await expect(week.getByText("In meetings")).toBeVisible();
       await shot("week");
-      await week.getByRole("button", { name: "Attendance" }).click();
-      await shot("week-attendance");
       await week.getByRole("button", { name: "Close", exact: true }).click();
 
       // A meeting.

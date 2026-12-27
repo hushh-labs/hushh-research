@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
 import type { AttentionItem, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
+import { zoneName } from "@/components/gmail/mail-brief-menu";
 import { reminderRows, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 
@@ -233,6 +234,7 @@ describe("the cards", () => {
     fireEvent.click(await screen.findByTestId("card-snooze"));
     fireEvent.click(await screen.findByTestId("when-custom"));
     const field = await screen.findByLabelText("Date and time");
+    expect(field).toHaveAccessibleDescription(`Times are in ${zoneName(new Date(2026, 11, 4))}.`);
     fireEvent.change(field, { target: { value: "2026-12-04T09:00" } });
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Choose a time that has not passed.");
@@ -455,6 +457,7 @@ describe("Reminders", () => {
     const bell = () => fireEvent.click(screen.getByRole("button", { name: /^Reminder set for Dec 8, 3:30.PM\. Change or remove it: Offer reply due$/ }));
     bell();
     const custom = await screen.findByTestId("when-custom");
+    expect(screen.getByText(`Times are in ${zoneName(at)}.`)).toBeVisible();
     expect(custom).toHaveAttribute("aria-current", "true");
     expect(custom).toHaveTextContent(/Dec 8, 3:30/);
     fireEvent.click(custom);

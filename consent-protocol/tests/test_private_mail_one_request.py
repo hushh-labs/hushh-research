@@ -14,6 +14,7 @@ from hushh_mcp.services import mail_overview_brief as brief
 from hushh_mcp.services import pod_mail_sync_state as state
 from hushh_mcp.services import private_mail_brief_batches as batches
 from hushh_mcp.services.mail_overview import MailOverviewError
+from hushh_mcp.services.mail_source_identity import open_source_id
 from hushh_mcp.services.pod_mail_sync_state import LEDGER_KEY
 from tests.test_private_mail_sync import DAY, KEY, NOW, Mailbox, Model, pod, questions, sync
 
@@ -173,6 +174,12 @@ async def test_an_answer_that_decides_nothing_is_not_asked_again_or_dropped(monk
     last = (await read(box, store))[-1]
     assert len(group.requests) == 1
     assert last["pending"]["count"] == 7 and not last["attention"]
+    # The owner can see which ones wait: a sealed name for each, never Gmail's own.
+    named = last["pending"]["conversations"]
+    opened = [open_source_id(row["source"], key=KEY, owner_user_id="owner") for row in named]
+    assert {source.message_id for source in opened} == {f"t{n:05d}" for n in range(7)}
+    assert {source.account for source in opened} == {"grant"}
+    assert [row["emails"] for row in named] == [1] * 7 and "t0000" not in json.dumps(last)
 
 
 @pytest.mark.asyncio

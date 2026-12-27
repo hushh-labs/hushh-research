@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  PACING_MAX_LEAD_MS,
   PodAdkLiveClient,
+  SpeechOnsetDetector,
   clearPodLiveResumptionHandles,
   getPodLiveResumptionHandle,
 } from "@/lib/one-voice/adk-live-client";
@@ -9,6 +11,7 @@ import {
   LOCAL_FLOCI_POD_STORAGE_KEY,
   resolveLocalFlociPodBaseUrl,
 } from "@/lib/one-voice/local-floci-pod";
+import { floatToPcm16 } from "@/lib/one-voice/audio/pcm";
 import type { LiveSocket } from "@/lib/one-voice/live-client";
 import type { ServerFrame } from "@/lib/one-voice/protocol";
 import { VoiceUnavailableError } from "@/lib/one-voice/ticket";
@@ -103,9 +106,13 @@ describe("PodAdkLiveClient", () => {
     expect(ws.sent[0]).toMatchObject({
       type: "runtime_bootstrap",
       runtime_credential_mode: "hushh_managed_vertex",
-      voice_name: "Kore",
+      voice_name: "Leda",
     });
-    expect(ws.sent[1]).toMatchObject({ type: "app_context" });
+    expect(ws.sent[1]).toEqual({
+      type: "client_capabilities",
+      interim_transcripts: true,
+    });
+    expect(ws.sent[2]).toMatchObject({ type: "app_context" });
 
     ws.emitMessage({ setupComplete: {} });
     await connectPromise;
@@ -442,5 +449,305 @@ describe("resolveLocalFlociPodBaseUrl guardrails", () => {
 
     window.sessionStorage.setItem(LOCAL_FLOCI_POD_STORAGE_KEY, "off");
     expect(resolveLocalFlociPodBaseUrl("ha1_test")).toBeNull();
+  });
+});
+
+describe("PodAdkLiveClient full duplex", () => {
+  const POD = "http://127.0.0.1:8090/u/ha1_owner_1";
+  const loud = floatToPcm16(new Float32Array(320).fill(0.2));
+  const quiet = floatToPcm16(new Float32Array(320).fill(0.001));
+  let clock = 0;
+  let mints = 0;
+
+  beforeEach(() => {
+    FakeSocket.instances = [];
+    clearPodLiveResumptionHandles();
+    clock = 10_000;
+    mints = 0;
+  });
+  afterEach(() => clearPodLiveResumptionHandles());
+
+  function make(
+    over: {
+      resume?: boolean;
+      voiceName?: string;
+      expiresAt?: number;
+      mint?: () => Promise<never>;
+      setup?: Record<string, unknown>;
+    } = {},
+  ) {
+    const frames: ServerFrame[] = [];
+    const onClose = vi.fn();
+    const client = new PodAdkLiveClient({
+      podBaseUrl: POD,
+      localFlociPod: true,
+      userId: "uid-1",
+      voiceName: over.voiceName,
+      mintPodSession:
+        over.mint ??
+        (async () => ({
+          ticket: `ticket-${++mints}`,
+          session_id: "voice_abc123",
+          expires_at: over.expiresAt ?? 9_999_999_999,
+          model: "gemini-3.8-live",
+          ws_path: "/api/one/pod/live/ws",
+        })),
+      options: {
+        ticket: async () => ({ ticket: "unused", wsPath: "/unused" }),
+        auth: () => ({
+          vaultOwnerToken: "vault-tok",
+          conversationId: "conv-1",
+          client: "web",
+        }),
+        onFrame: (frame) => frames.push(frame),
+        onClose,
+        resume: over.resume,
+        now: () => clock,
+        WebSocketImpl: FakeSocket as unknown as new (url: string) => LiveSocket,
+      },
+    });
+    return { client, frames, onClose };
+  }
+
+  async function open(over: Parameters<typeof make>[0] = {}) {
+    const made = make(over);
+    const count = FakeSocket.instances.length;
+    const connecting = made.client.connect();
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(count + 1));
+    const ws = FakeSocket.instances.at(-1)!;
+    ws.emitOpen();
+    ws.emitMessage({ setupComplete: over.setup ?? { voiceActivityHint: true } });
+    await connecting;
+    return { ...made, ws };
+  }
+
+  const speak = (client: PodAdkLiveClient, frame: Uint8Array, count: number) => {
+    for (let i = 0; i < count; i += 1) {
+      client.sendAudio(frame);
+      clock += 20;
+    }
+  };
+  /** Lets a minted ticket reach the place a reconnect looks for it. */
+  const stored = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const onsets = (ws: FakeSocket) =>
+    ws.sent.filter((m) => m.type === "voice_activity_start").length;
+  const audio = (ws: FakeSocket) =>
+    ws.sent.filter((m) => "realtimeInput" in m).length;
+
+  it("reports speech once, ahead of the frame that proved it", async () => {
+    const { client, ws } = await open();
+    speak(client, quiet, 10);
+    expect(onsets(ws)).toBe(0);
+    speak(client, loud, 2);
+    expect(onsets(ws)).toBe(0);
+    speak(client, loud, 20);
+    expect(onsets(ws)).toBe(1);
+    const at = ws.sent.findIndex((m) => m.type === "voice_activity_start");
+    // Every frame before the third loud one is already on the wire.
+    expect(ws.sent.slice(0, at).filter((m) => "realtimeInput" in m)).toHaveLength(12);
+  });
+
+  it("tells an agent about speech only when that agent treats it as a hint", async () => {
+    // Older agents cancel an open card on this message, so a cough would undo it.
+    const { client, ws } = await open({ setup: {} });
+    speak(client, loud, 60);
+    expect(onsets(ws)).toBe(0);
+    expect(audio(ws)).toBe(60);
+  });
+
+  it("gives every turn its own id, starting with the one after the greeting", async () => {
+    const { frames, ws } = await open();
+    for (const text of ["Hello", "Fifty six", "Here it is"]) {
+      ws.emitMessage({ outputTranscription: { text, final: true } });
+      ws.emitMessage({ serverContent: { turnComplete: true } });
+    }
+    const started = frames.flatMap((frame) =>
+      frame.type === "turn" && frame.state === "model_start" ? [frame.turn_id] : [],
+    );
+    expect(started).toHaveLength(3);
+    expect(new Set(started).size).toBe(3);
+  });
+
+  it("reports again after a new turn and after a long pause, never on a breath", async () => {
+    const { client, ws } = await open();
+    speak(client, loud, 60);
+    speak(client, quiet, 5);
+    speak(client, loud, 60);
+    expect(onsets(ws)).toBe(1);
+    speak(client, quiet, 30);
+    speak(client, loud, 5);
+    expect(onsets(ws)).toBe(2);
+    // Talking straight over One: no pause, but the turn has changed.
+    speak(client, loud, 60);
+    ws.emitMessage({ serverContent: { interrupted: true } });
+    speak(client, loud, 5);
+    expect(onsets(ws)).toBe(3);
+  });
+
+  it("announces speech heard before the call was ready, then sends it whole", async () => {
+    const { client, ws } = await (async () => {
+      const made = make();
+      speak(made.client, loud, 30);
+      const connecting = made.client.connect();
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+      const socket = FakeSocket.instances[0]!;
+      socket.emitOpen();
+      socket.emitMessage({ setupComplete: { voiceActivityHint: true } });
+      await connecting;
+      return { ...made, ws: socket };
+    })();
+    expect(audio(ws)).toBe(30);
+    const first = ws.sent.findIndex((m) => "realtimeInput" in m);
+    expect(ws.sent[first - 1]).toEqual({ type: "voice_activity_start" });
+    // The saved words do not count against live pacing.
+    expect(client.sendAudio(loud)).toBe(true);
+  });
+
+  it("keeps a burst of speech but drops a stall's backlog", async () => {
+    const { client, ws } = await open();
+    // A busy main thread hands over 400 ms at once: all of it is speech.
+    for (let i = 0; i < 20; i += 1) expect(client.sendAudio(loud)).toBe(true);
+    for (let i = 0; i < 40; i += 1) client.sendAudio(loud);
+    expect(audio(ws) * 20).toBe(PACING_MAX_LEAD_MS);
+    clock += 200;
+    expect(client.sendAudio(loud)).toBe(true);
+  });
+
+  it("sends known timings and refuses nonsense", async () => {
+    const { client, ws } = await open();
+    expect(client.sendPerf("audio_receive_to_audible", 84, "pod_turn_3")).toBe(true);
+    expect(ws.sent.at(-1)).toEqual({
+      type: "perf",
+      metric: "audio_receive_to_audible",
+      duration_ms: 84,
+      turn_id: "pod_turn_3",
+    });
+    expect(client.sendPerf("endpointing_client", 120, "someone@example.com")).toBe(true);
+    expect(ws.sent.at(-1)).not.toHaveProperty("turn_id");
+    for (const bad of [-1, 1.5, Number.NaN, 120_001])
+      expect(client.sendPerf("endpointing_client", bad)).toBe(false);
+    client.close("done");
+    expect(client.sendPerf("endpointing_client", 5)).toBe(false);
+  });
+
+  it("keeps the call open on goAway and has the next ticket ready", async () => {
+    const { ws, frames, onClose } = await open();
+    ws.emitMessage({ goAway: { timeLeft: "10s" } });
+    await vi.waitFor(() => expect(mints).toBe(2));
+    await stored();
+    expect(ws.readyState).toBe(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(frames.some((f) => f.type === "session.reconnect_required")).toBe(false);
+
+    ws.onclose?.({ code: 1006, reason: "" } as CloseEvent);
+    expect(frames).toContainEqual({
+      type: "session.reconnect_required",
+      reason: "go_away",
+    });
+
+    const next = await open({ resume: true });
+    expect(mints).toBe(2);
+    expect(next.ws.url).toContain("ticket=ticket-2");
+  });
+
+  it("never spends an expired or unrequested prepared ticket", async () => {
+    const soon = Math.floor(Date.now() / 1000) + 2;
+    const first = await open({ expiresAt: soon });
+    first.ws.emitMessage({ goAway: {} });
+    await vi.waitFor(() => expect(mints).toBe(2));
+    await stored();
+    expect((await open({ resume: true })).ws.url).toContain("ticket=ticket-3");
+
+    const second = await open();
+    second.ws.emitMessage({ goAway: {} });
+    await vi.waitFor(() => expect(mints).toBe(5));
+    await stored();
+    // A call the person starts afresh is not a resumption.
+    expect((await open()).ws.url).toContain("ticket=ticket-6");
+  });
+
+  it("does not blame an old goAway for a later close", async () => {
+    const { ws, frames } = await open();
+    ws.emitMessage({ goAway: {} });
+    clock += 91_000;
+    ws.onclose?.({ code: 1006, reason: "" } as CloseEvent);
+    expect(frames.some((f) => f.type === "session.reconnect_required")).toBe(false);
+  });
+
+  it("revises one line while words arrive and settles it once", async () => {
+    const { ws, frames } = await open();
+    const lines = () =>
+      frames.filter((f) => f.type === "transcript.output") as Array<
+        Extract<ServerFrame, { type: "transcript.output" }>
+      >;
+    ws.emitMessage({ outputTranscription: { text: "Good ", final: false } });
+    ws.emitMessage({ outputTranscription: { text: "morning", final: false } });
+    ws.emitMessage({ outputTranscription: { text: "Good morning.", final: true } });
+    expect(lines().map((l) => [l.text, l.final, l.kind, l.seq])).toEqual([
+      ["Good ", false, "partial", 1],
+      ["morning", false, "partial", 2],
+      ["Good morning.", true, "final", 3],
+    ]);
+    expect(new Set(lines().map((l) => l.segment_id)).size).toBe(1);
+
+    ws.emitMessage({ serverContent: { turnComplete: true } });
+    ws.emitMessage({ outputTranscription: { text: "Next", final: false } });
+    expect(lines().at(-1)!.segment_id).not.toBe(lines()[0]!.segment_id);
+  });
+
+  it("treats a line with no final flag as finished, as older agents send it", async () => {
+    const { ws, frames } = await open();
+    ws.emitMessage({ inputTranscription: { text: "What is next?" } });
+    ws.emitMessage({ inputTranscription: { text: "And then?" } });
+    const lines = frames.filter((f) => f.type === "transcript.input");
+    expect(lines.map((l) => (l as { final?: boolean }).final)).toEqual([true, true]);
+    expect(new Set(lines.map((l) => (l as { segment_id?: string }).segment_id)).size).toBe(2);
+  });
+
+  it("closes an open line with its late final instead of repeating it", async () => {
+    const { ws, frames } = await open();
+    ws.emitMessage({ inputTranscription: { text: "Book it", final: false } });
+    ws.emitMessage({ serverContent: { interrupted: true } });
+    ws.emitMessage({ inputTranscription: { text: "Book it.", final: true } });
+    const ids = frames
+      .filter((f) => f.type === "transcript.input")
+      .map((f) => (f as { segment_id?: string }).segment_id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it("asks for the configured voice", async () => {
+    const { ws } = await open({ voiceName: "Puck" });
+    expect(ws.sent[0]).toMatchObject({ voice_name: "Puck" });
+  });
+});
+
+describe("SpeechOnsetDetector", () => {
+  const run = (detector: SpeechOnsetDetector, level: number, ms: number, from = 0) => {
+    let hits = 0;
+    for (let at = from; at < from + ms; at += 20)
+      if (detector.observe(level, 20, at)) hits += 1;
+    return hits;
+  };
+
+  it("learns a noisy room and still hears a person over it", () => {
+    const detector = new SpeechOnsetDetector();
+    expect(run(detector, 0.015, 4000)).toBe(0);
+    // 0.03 would be speech in a quiet room; here it is the room.
+    expect(run(detector, 0.03, 1000, 4000)).toBe(0);
+    expect(run(detector, 0.15, 200, 5000)).toBe(1);
+  });
+
+  it("ignores a click shorter than 60 ms", () => {
+    const detector = new SpeechOnsetDetector();
+    expect(run(detector, 0.4, 40)).toBe(0);
+    expect(run(detector, 0, 100, 40)).toBe(0);
+  });
+
+  it("treats a muted gap as the end of an utterance, within the cooldown", () => {
+    const detector = new SpeechOnsetDetector();
+    expect(run(detector, 0.2, 200)).toBe(1);
+    expect(run(detector, 0.2, 200, 500)).toBe(0);
+    expect(run(detector, 0.2, 200, 1500)).toBe(1);
   });
 });

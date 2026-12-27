@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import type { MailboxScope } from "@/lib/mail/use-mailbox-scope";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { MailActionButton } from "./mail-action-button";
@@ -27,11 +28,12 @@ export function MailboxSwitcher({
   onReconnect: (account: PrivateMailAccount) => void;
   onDisconnect: (account: PrivateMailAccount) => void;
 }) {
+  const { nameOf, fullOf } = useMailboxNames();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <MailActionButton type="button" variant="ghost" aria-label="Choose mailbox" className="min-h-11 max-w-[min(42vw,18rem)] gap-1.5 px-2 text-sm">
-          <span className="truncate">{scope.selectedId === "all" ? "All mailboxes" : scope.selected?.email || "Mailbox"}</span>
+          <span className="truncate" title={scope.selected?.email ?? undefined}>{scope.selectedId === "all" ? "All mailboxes" : nameOf(scope.selected?.email || "Mailbox")}</span>
           <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         </MailActionButton>
       </DropdownMenuTrigger>
@@ -40,13 +42,16 @@ export function MailboxSwitcher({
           <DropdownMenuRadioItem value="all" className="min-h-11">All mailboxes</DropdownMenuRadioItem>
           {scope.accounts.filter((account) => account.capabilities.read).map((account) => (
             <DropdownMenuRadioItem key={account.accountId} value={account.accountId} className="min-h-11">
-              <span className="truncate">{account.email || "Connected mailbox"}</span>
+              <span className="grid min-w-0">
+                <span className="truncate">{nameOf(account.email || "Connected mailbox")}</span>
+                {account.email && nameOf(account.email) !== account.email ? <small className="truncate text-[color:var(--app-secondary-label)]">{account.email}</small> : null}
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
         {scope.accounts.filter((account) => account.status === "needs_reauth").map((account) => (
           <DropdownMenuItem key={account.accountId} className="min-h-11" disabled={busy} onSelect={() => onReconnect(account)}>
-            <span className="truncate">Reconnect {account.email || "mailbox"}</span>
+            <span className="truncate">Reconnect {account.email ? fullOf(account.email) : "mailbox"}</span>
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />

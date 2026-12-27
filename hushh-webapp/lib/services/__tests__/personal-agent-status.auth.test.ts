@@ -41,6 +41,7 @@ vi.mock("@capacitor/core", async (importOriginal) => {
   };
 });
 
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 vi.mock("@/lib/capacitor", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/capacitor")>(),
@@ -149,10 +150,16 @@ describe("ApiService.getPersonalAgentStatus", () => {
 
     const unsettled = await ApiService.getPersonalAgentStatusForRouting();
     expect(unsettled.state).toBe("provisioning");
+    expect(ApiService.peekRoutingHostingMode("owner-1")).toBeUndefined();
     const activeFirst = await ApiService.getPersonalAgentStatusForRouting();
     const activeSecond = await ApiService.getPersonalAgentStatusForRouting();
+    expect(ApiService.peekRoutingHostingMode("owner-1")).toBe("byoc");
+    expect(ApiService.peekRoutingHostingMode("owner-2")).toBeUndefined();
     expect(activeFirst.hushhId).toBe("ha1_1");
     expect(activeSecond.hushhId).toBe("ha1_1");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_001);
+    expect(ApiService.peekRoutingHostingMode("owner-1")).toBeUndefined();
+    clock.mockRestore();
     expect(spy).toHaveBeenCalledTimes(2);
 
     authState.user = { uid: "fb-2" };
@@ -161,9 +168,28 @@ describe("ApiService.getPersonalAgentStatus", () => {
       ownerId: "owner-2",
       accountGeneration: 2,
     });
+    expect(ApiService.peekRoutingHostingMode("owner-1")).toBeUndefined();
+    expect(ApiService.peekRoutingHostingMode("owner-2")).toBeUndefined();
     const switched = await ApiService.getPersonalAgentStatusForRouting();
     expect(switched.hostingMode).toBe("hussh_pods");
+    expect(ApiService.peekRoutingHostingMode("owner-2")).toBe("hussh_pods");
+    advanceVaultSessionEpoch();
+    expect(ApiService.peekRoutingHostingMode("owner-2")).toBeUndefined();
     expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["pending", "unplaced", "hussh_pods"])("retires a BYOC hint on a fresh %s placement", async hostingMode => {
+    authState.user = { uid: "fb-1" };
+    publishValidatedAuthSessionPrincipal({ firebaseUid: "fb-1", ownerId: "owner-1", accountGeneration: 1 });
+    const spy = mockFetchOnce({ hostingMode, state: hostingMode === "hussh_pods" ? "active" : "provisioning" });
+    spy.mockResolvedValueOnce({
+      ok: true, status: 200, json: async () => ({ hostingMode: "byoc", state: "active" }),
+    } as unknown as Response);
+    await ApiService.getPersonalAgentStatusForRouting();
+    expect(ApiService.peekRoutingHostingMode("owner-1")).toBe("byoc");
+    await ApiService.getPersonalAgentStatusForRouting({ fresh: true });
+    expect(ApiService.peekRoutingHostingMode("owner-1")).not.toBe("byoc");
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   it("routes a native-only session and discards a status from a retired sign-in of the same account", async () => {

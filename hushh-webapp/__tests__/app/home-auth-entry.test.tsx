@@ -213,14 +213,25 @@ describe("authenticated root entry", () => {
     expect(mocks.push).toHaveBeenCalledWith("/login");
   });
 
-  it("holds the session boot loader for returning visitors with a prior session hint", () => {
+  it("holds the session boot loader with Opening One copy for returning visitors with a prior session hint", () => {
     window.localStorage.setItem(PRIOR_AUTH_SESSION_HINT_KEY, "1");
     mocks.user = null;
     mocks.loading = true;
     mocks.search = "";
     render(<Home />);
     expect(screen.queryByText("Welcome")).toBeNull();
-    expect(screen.getByText("Preparing welcome…")).toBeInTheDocument();
+    expect(screen.getByText("Opening One…")).toBeInTheDocument();
+    expect(screen.queryByText("Preparing welcome…")).toBeNull();
+  });
+
+  it("shows Opening One instead of Preparing welcome while a returning signed-in session loads", () => {
+    mocks.user = { uid: "returning_user" };
+    mocks.loading = true;
+    mocks.search = "";
+    render(<Home />);
+    expect(screen.queryByText("Welcome")).toBeNull();
+    expect(screen.getByText("Opening One…")).toBeInTheDocument();
+    expect(screen.queryByText("Preparing welcome…")).toBeNull();
   });
 
   it("bypasses the guest intro for an already signed-in One invitation", async () => {

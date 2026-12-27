@@ -13,9 +13,9 @@ export function KnowledgeSectionHeader({ title, description, icon: Icon, tone = 
     green: "bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
   };
   return (
-    <header className="flex items-center gap-3.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)] p-3.5 sm:p-4">
+    <header className="flex items-center gap-3.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)] [--knowledge-inset:14px] sm:[--knowledge-inset:16px] p-[var(--knowledge-inset)]">
       <span
-        className={`flex size-10 shrink-0 items-center justify-center rounded-[max(8px,calc(var(--app-card-radius-standard)-14px))] ${tones[tone]}`}
+        className={`flex size-10 shrink-0 items-center justify-center rounded-[max(6px,calc(var(--app-card-radius-standard)-var(--knowledge-inset)))] ${tones[tone]}`}
       >
         <Icon className="size-5" aria-hidden="true" />
       </span>
@@ -28,7 +28,7 @@ export function KnowledgeSectionHeader({ title, description, icon: Icon, tone = 
         </h2>
         <p
           data-profile-role="description"
-          className="mt-0.5 text-[14px] leading-5 text-muted-foreground"
+          className="mt-0.5 text-[14px] leading-5 text-foreground/75"
         >
           {description}
         </p>

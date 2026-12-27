@@ -20,6 +20,7 @@ from google.genai import types as genai_types
 from db.db_client import get_db
 from hushh_mcp.hushh_adk.manifest import AgentModelConfig, ManifestLoader
 from hushh_mcp.one_adk.text_runtime import (
+    OneTextCallLimitError,
     OneTextEmptyResponseError,
     OneTextStreamEvent,
     stream_one_text_turn,
@@ -1826,6 +1827,12 @@ class AgentChatService:
                 runtime_vertex_location=runtime_vertex_location,
             ):
                 yield event
+        except OneTextCallLimitError as error:
+            raise AgentRuntimeProviderError(
+                error_code=error.code,
+                message=str(error),
+                detail={"phase": "text_stream"},
+            ) from error
         except OneTextEmptyResponseError as error:
             raise AgentRuntimeProviderError(
                 error_code="AGENT_RUNTIME_EMPTY_RESPONSE",

@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { announceMailAccounts } from "../mail-accounts-read";
 import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
 
-const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
+const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn(), rename: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner", isAuthenticated: true }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: mocks.vault }));
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
@@ -12,7 +13,7 @@ vi.mock("@/lib/services/private-google-connections", () => ({
   privateMailAccounts: mocks.list,
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { brief: mocks.brief } }));
-vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: { load: mocks.tasks } }));
+vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: { load: mocks.tasks, saveMailboxName: mocks.rename } }));
 
 const box = (id: string) => ({ accountId: id, credentialId: `grant-${id}`, email: `${id}@example.test`, status: "connected", capabilities: { read: true } });
 const brief = (account: string, messages: number) => ({
@@ -194,4 +195,57 @@ it("reads its mailboxes again only when Connected accounts read something else",
   act(() => announceMailAccounts([box("A"), lapsed("B")] as unknown as Read));
   await screen.findByText("unavailable:B");
   expect(mocks.list).toHaveBeenCalledTimes(reads + 1);
+});
+
+it("keeps a mailbox's own name by its address, shows a new one at once, and takes it back when it was not saved", async () => {
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  // Connected again: another account id and grant, the same address.
+  mocks.list.mockResolvedValue([{ ...box("C"), email: "A@example.test" }, { ...box("B"), capabilities: { read: false }, status: "needs_reauth" }]);
+  mocks.tasks.mockResolvedValue({ tasks: [], mailboxNames: [{ address: "a@example.test", name: "Studio" }] });
+  const failed = vi.fn();
+  function Names() {
+    const { accounts, mailboxNames, renameMailbox } = usePrivateMailSession()!;
+    return (
+      <>
+        <p>{`names:${accounts.map((row) => mailboxNames.nameOf(row.email!)).join(",")}`}</p>
+        <button onClick={() => void renameMailbox("A@example.test", "Shop").catch((error: Error) => failed(error.message))}>rename</button>
+      </>
+    );
+  }
+  render(<PrivateMailSessionProvider><Names /></PrivateMailSessionProvider>);
+  await screen.findByText("names:Studio,Work");
+  let settle!: (result: { success: boolean }) => void;
+  mocks.rename.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
+  fireEvent.click(screen.getByText("rename"));
+  expect(screen.getByText("names:Shop,Work")).toBeDefined();
+  expect(mocks.rename).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), "A@example.test", "Shop", expect.any(Function));
+  await act(async () => settle({ success: false }));
+  expect(screen.getByText("names:Studio,Work")).toBeDefined();
+  expect(failed).toHaveBeenCalledWith("That didn’t save. Try again.");
+});
+
+it("knows the names when every mailbox needs sign-in", async () => {
+  mocks.list.mockResolvedValue([{ ...box("A"), capabilities: { read: false }, status: "needs_reauth" }]);
+  mocks.tasks.mockResolvedValue({ tasks: [], mailboxNames: [{ address: "a@example.test", name: "Studio" }] });
+  function Name() {
+    const session = usePrivateMailSession()!;
+    return <p>{`name:${session.mailboxNames.nameOf("a@example.test")} ready:${session.decisionsReady}`}</p>;
+  }
+  render(<PrivateMailSessionProvider><Name /></PrivateMailSessionProvider>);
+  await screen.findByText("name:Studio ready:false");
+});
+
+it("hears what Connected accounts read as soon as its own list is on screen", async () => {
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  mocks.list.mockReset().mockResolvedValueOnce([box("A"), box("B")]).mockResolvedValue([box("A"), lapsed("B")]);
+  // Announces right after the list is drawn, before anything React leaves for later.
+  function Announcer() {
+    const listed = usePrivateMailSession()!.accounts.length > 0;
+    useLayoutEffect(() => {
+      if (listed) queueMicrotask(() => announceMailAccounts([box("A"), lapsed("B")] as unknown as Parameters<typeof announceMailAccounts>[0]));
+    }, [listed]);
+    return null;
+  }
+  render(<PrivateMailSessionProvider><Probe /><Announcer /></PrivateMailSessionProvider>);
+  await screen.findByText("unavailable:B");
 });

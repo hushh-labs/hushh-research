@@ -62,6 +62,22 @@ describe("speakerphone-preferences native iOS full-duplex policy", () => {
     expect(readSpeakerphoneSafePreference("user-ios")).toBe(true);
   });
 
+  it.each([
+    ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari", 5, true],
+    ["MacIntel", "Mozilla/5.0 (Macintosh) Safari", 5, true],
+    ["MacIntel", "Mozilla/5.0 (Macintosh) Safari", 0, false],
+  ] as const)("uses the browser default for %s (%s) with %i touch points", (platform, userAgent, maxTouchPoints, safe) => {
+    vi.stubGlobal("navigator", { platform, userAgent, maxTouchPoints });
+    try {
+      expect(OneVoiceLiveAudioSessionBridge.isSupported()).toBe(false);
+      expect(readSpeakerphoneSafePreference("user-ios")).toBe(safe);
+      writeSpeakerphoneSafePreference("user-ios", !safe);
+      expect(readSpeakerphoneSafePreference("user-ios")).toBe(!safe);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("preserves explicit user speakerphone-safe override on native iOS", () => {
     capacitorHarness.native = true;
     capacitorHarness.platform = "ios";
@@ -141,6 +157,30 @@ describe("OneVoiceLiveAudioSessionBridge contract", () => {
     expect(capacitorHarness.plugin.startLiveAudioSession).not.toHaveBeenCalled();
     expect(capacitorHarness.plugin.stopLiveAudioSession).not.toHaveBeenCalled();
     expect(capacitorHarness.plugin.addListener).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { supported: undefined },
+    { supported: false },
+    { mode: undefined },
+    { mode: "voice_communication" },
+    { sessionId: "another-owner" },
+  ])("keeps ownership evidence but denies AEC for an inconsistent receipt %j", async (change) => {
+    capacitorHarness.native = true;
+    capacitorHarness.platform = "ios";
+    capacitorHarness.plugin.startLiveAudioSession.mockResolvedValueOnce({
+      active: true,
+      supported: true,
+      hardwareAec: true,
+      mode: "voice_chat",
+      sessionId: "requested",
+      ...change,
+    });
+    const result = await OneVoiceLiveAudioSessionBridge.start({ sessionId: "requested" });
+    expect(result.active).toBe(true);
+    expect(result.sessionId).toBe(change.sessionId ?? "requested");
+    expect(result.supported).toBe(!("supported" in change));
+    expect(result.hardwareAec).toBe(false);
   });
 
   it("starts and stops the native .voiceChat lease on native iOS and composes with decideHalfDuplex", async () => {

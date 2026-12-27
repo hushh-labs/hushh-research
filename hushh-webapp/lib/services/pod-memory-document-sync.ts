@@ -10,6 +10,8 @@
 
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import { snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { trackApiRequestCompleted } from "@/lib/observability/client";
+import { isObservabilityDebugEnabled } from "@/lib/observability/env";
 import type { MemoryProvenance } from "@/lib/pkm/memory-v3";
 import { ApiService } from "@/lib/services/api-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -17,6 +19,99 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 const TIMEOUT_MS = 10_000;
 const RETRY_DELAYS_MS = [200, 600, 1_400] as const;
 const DEFERRED_RETRY_MS = 15_000;
+const POD_MEMORY_DOCUMENT_TELEMETRY_PATH = "/api/one/pod/memory/document";
+
+export type PodMemoryDocumentSyncOutcome =
+  | "stored"
+  | "unconfirmed"
+  | "superseded"
+  | "secret_cleared"
+  | "deferred_retry"
+  | "client_refused"
+  | "aborted";
+
+export type PodMemoryDocumentSyncTelemetry = {
+  puts: number;
+  succeeded: number;
+  unconfirmed: number;
+  retries: number;
+  deferredRetries: number;
+  superseded: number;
+  provenanceDowngrades: number;
+  secretClears: number;
+  clientRefusals: number;
+  networkFailures: number;
+  lastStatus: number | null;
+  lastOutcome: PodMemoryDocumentSyncOutcome | null;
+};
+
+function createTelemetryCounters(): PodMemoryDocumentSyncTelemetry {
+  return {
+    puts: 0,
+    succeeded: 0,
+    unconfirmed: 0,
+    retries: 0,
+    deferredRetries: 0,
+    superseded: 0,
+    provenanceDowngrades: 0,
+    secretClears: 0,
+    clientRefusals: 0,
+    networkFailures: 0,
+    lastStatus: null,
+    lastOutcome: null,
+  };
+}
+
+let telemetry: PodMemoryDocumentSyncTelemetry = createTelemetryCounters();
+
+/** Read-only content-free sync counters (status codes, retry counts, outcomes only). */
+export function getPodMemoryDocumentSyncTelemetry(): Readonly<PodMemoryDocumentSyncTelemetry> {
+  return { ...telemetry };
+}
+
+export function resetPodMemoryDocumentSyncTelemetryForTests(): void {
+  telemetry = createTelemetryCounters();
+}
+
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function recordPodMemorySyncOutcome(params: {
+  outcome: PodMemoryDocumentSyncOutcome;
+  statusCode: number | null;
+  durationMs: number;
+  retryCount: number;
+  emitApiMetric: boolean;
+}): void {
+  telemetry.lastStatus = params.statusCode;
+  telemetry.lastOutcome = params.outcome;
+  if (params.emitApiMetric) {
+    try {
+      trackApiRequestCompleted({
+        path: POD_MEMORY_DOCUMENT_TELEMETRY_PATH,
+        httpMethod: "PUT",
+        statusCode: params.statusCode,
+        durationMs: Math.max(0, params.durationMs),
+        retryCount: Math.max(0, params.retryCount),
+      });
+    } catch {
+      // Observability failures must never affect Pod memory synchronization.
+    }
+  }
+  if (isObservabilityDebugEnabled()) {
+    console.info(
+      "[pod-memory-document-sync]",
+      JSON.stringify({
+        outcome: params.outcome,
+        status: params.statusCode,
+        retries: Math.max(0, params.retryCount),
+      }),
+    );
+  }
+}
 
 /** `provenance` is left out when unknown; the sandbox then keeps what it has. */
 type PendingExchange = false | ((facts: readonly string[]) => Promise<void>);
@@ -88,28 +183,34 @@ async function putWithRetry(
   state: Sync,
   body: Body,
   options: { stopOnSupersede?: boolean; exchange?: PendingExchange } = {},
-): Promise<{ response: Response | null; superseded: boolean }> {
+): Promise<{ response: Response | null; superseded: boolean; attempts: number; elapsedMs: number }> {
+  const startedAt = nowMs();
   let response: Response | null = null;
+  let attempts = 0;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-    if (!state.current()) return { response: null, superseded: false };
+    if (!state.current()) return { response: null, superseded: false, attempts, elapsedMs: nowMs() - startedAt };
     if (options.stopOnSupersede && state.wanted !== null) {
-      return { response: null, superseded: true };
+      return { response: null, superseded: true, attempts, elapsedMs: nowMs() - startedAt };
     }
+    attempts += 1;
+    telemetry.puts += 1;
+    if (attempt > 0) telemetry.retries += 1;
     response = await put(state, body, options.exchange).catch(() => null);
+    if (!response) telemetry.networkFailures += 1;
     if (response?.ok || !isRetryableFailure(response)) {
-      return { response, superseded: false };
+      return { response, superseded: false, attempts, elapsedMs: nowMs() - startedAt };
     }
     if (attempt < RETRY_DELAYS_MS.length && state.current()) {
       if (options.stopOnSupersede && state.wanted !== null) {
-        return { response: null, superseded: true };
+        return { response: null, superseded: true, attempts, elapsedMs: nowMs() - startedAt };
       }
       await interruptibleSleep(state, RETRY_DELAYS_MS[attempt]!);
       if (options.stopOnSupersede && state.wanted !== null) {
-        return { response: null, superseded: true };
+        return { response: null, superseded: true, attempts, elapsedMs: nowMs() - startedAt };
       }
     }
   }
-  return { response, superseded: false };
+  return { response, superseded: false, attempts, elapsedMs: nowMs() - startedAt };
 }
 
 function scheduleDeferredRetry(state: Sync, copy: Copy): void {
@@ -157,35 +258,110 @@ async function drain(state: Sync): Promise<void> {
     const text: Body = { markdown: copy.markdown, updatedAt: copy.updatedAt };
     const described = copy.provenance ? { ...text, provenance: copy.provenance } : null;
     const full = state.takesProvenance ? described : null;
-    let { response, superseded } = await putWithRetry(state, full ?? text, { stopOnSupersede: true, exchange: copy.exchange });
-    if (superseded) continue;
+    let { response, superseded, attempts, elapsedMs } = await putWithRetry(state, full ?? text, { stopOnSupersede: true, exchange: copy.exchange });
+    if (superseded) {
+      telemetry.superseded += 1;
+      recordPodMemorySyncOutcome({
+        outcome: "superseded",
+        statusCode: response?.status ?? null,
+        durationMs: elapsedMs,
+        retryCount: Math.max(0, attempts - 1),
+        emitApiMetric: false,
+      });
+      continue;
+    }
     if (full && response?.status === 422 && state.current()) {
       // The provenance may be what it refused, so the text gets its own chance before being cleared.
+      telemetry.provenanceDowngrades += 1;
       state.takesProvenance = false;
-      ({ response, superseded } = await putWithRetry(state, text, { stopOnSupersede: true, exchange: copy.exchange }));
-      if (superseded) continue;
+      ({ response, superseded, attempts, elapsedMs } = await putWithRetry(state, text, { stopOnSupersede: true, exchange: copy.exchange }));
+      if (superseded) {
+        telemetry.superseded += 1;
+        recordPodMemorySyncOutcome({
+          outcome: "superseded",
+          statusCode: response?.status ?? null,
+          durationMs: elapsedMs,
+          retryCount: Math.max(0, attempts - 1),
+          emitApiMetric: false,
+        });
+        continue;
+      }
     }
     if (response?.ok) {
       state.confirmed = await saysStored(state, response, copy.exchange);
-      if (state.confirmed) state.stored = { ...copy, exchange: undefined };
+      if (state.confirmed) {
+        state.stored = { ...copy, exchange: undefined };
+        telemetry.succeeded += 1;
+      } else {
+        telemetry.unconfirmed += 1;
+      }
+      recordPodMemorySyncOutcome({
+        outcome: state.confirmed ? "stored" : "unconfirmed",
+        statusCode: response.status,
+        durationMs: elapsedMs,
+        retryCount: Math.max(0, attempts - 1),
+        emitApiMetric: true,
+      });
       // First save since unlocking: it has just said it takes the rest. The text is already safe there.
       if (state.confirmed && described && !full && state.takesProvenance && !state.wanted && state.current())
         state.takesProvenance = (await put(state, described).catch(() => null))?.status !== 422;
     } else if (response?.status === 422 && state.current()) {
       // The sandbox refused this text (it looks like it holds a secret). An older
       // copy could still name something the owner has removed, so clear it with retries.
+      telemetry.secretClears += 1;
+      recordPodMemorySyncOutcome({
+        outcome: "secret_cleared",
+        statusCode: 422,
+        durationMs: elapsedMs,
+        retryCount: Math.max(0, attempts - 1),
+        emitApiMetric: true,
+      });
       const cleared = await putWithRetry(state, { markdown: null, updatedAt: copy.updatedAt });
       state.confirmed = cleared.response?.ok === true && await saysStored(state, cleared.response);
+      if (state.confirmed) telemetry.succeeded += 1;
+      else telemetry.unconfirmed += 1;
+      recordPodMemorySyncOutcome({
+        outcome: state.confirmed ? "secret_cleared" : "unconfirmed",
+        statusCode: cleared.response?.status ?? null,
+        durationMs: cleared.elapsedMs,
+        retryCount: Math.max(0, cleared.attempts - 1),
+        emitApiMetric: true,
+      });
     } else if (isRetryableFailure(response) && state.current()) {
       // Pod stayed unavailable across bounded retries (e.g. cold restart): re-enqueue
       // so the latest save or delete durably converges once the pod comes back.
+      telemetry.deferredRetries += 1;
+      recordPodMemorySyncOutcome({
+        outcome: "deferred_retry",
+        statusCode: response?.status ?? null,
+        durationMs: elapsedMs,
+        retryCount: Math.max(0, attempts - 1),
+        emitApiMetric: true,
+      });
       if (!state.wanted) {
         scheduleDeferredRetry(state, copy);
         return;
       }
+    } else if (response && state.current()) {
+      // Non-retryable client refusal (e.g. 404 on older agent): leave stored unset so
+      // a future save/chat can try again without spinning.
+      telemetry.clientRefusals += 1;
+      recordPodMemorySyncOutcome({
+        outcome: "client_refused",
+        statusCode: response.status,
+        durationMs: elapsedMs,
+        retryCount: Math.max(0, attempts - 1),
+        emitApiMetric: true,
+      });
+    } else if (!state.current()) {
+      recordPodMemorySyncOutcome({
+        outcome: "aborted",
+        statusCode: response?.status ?? null,
+        durationMs: elapsedMs,
+        retryCount: Math.max(0, attempts - 1),
+        emitApiMetric: false,
+      });
     }
-    // Non-retryable client refusal (e.g. 404 on older agent): leave stored unset so
-    // a future save/chat can try again without spinning.
   }
 }
 

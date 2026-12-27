@@ -457,6 +457,45 @@ class ConnectionsService:
         label = label_from_identity_row(row, allow_email_handle=True)
         return label or None
 
+    def _viewer_self_identity(self, user_id: str) -> tuple[str | None, str | None, str | None]:
+        """Best-effort verified viewer email/phone and display name for self-exclusion.
+
+        Only verified email (`email_verified = TRUE`) and verified phone
+        (`phone_verified = TRUE`) are returned so an unverified address on one
+        account can never suppress another user's real account. Degrades
+        cleanly to `(None, None, None)` when DB lookup is unavailable.
+        """
+        uid = (user_id or "").strip()
+        if not uid:
+            return None, None, None
+        try:
+            rows = self._execute_many(
+                """
+                SELECT email, email_verified, phone_number, phone_verified, display_name
+                FROM actor_identity_cache
+                WHERE BTRIM(user_id) = BTRIM(:user_id)
+                LIMIT 1
+                """,
+                {"user_id": uid},
+            )
+        except Exception:  # noqa: BLE001 - best-effort self-exclusion; never break DB-less callers
+            return None, None, None
+        row = rows[0] if rows else None
+        if not isinstance(row, dict):
+            return None, None, None
+        viewer_email = (
+            str(row.get("email") or "").strip() or None
+            if row.get("email_verified") is True
+            else None
+        )
+        viewer_phone = (
+            str(row.get("phone_number") or "").strip() or None
+            if row.get("phone_verified") is True
+            else None
+        )
+        viewer_display_name = str(row.get("display_name") or "").strip() or None
+        return viewer_email, viewer_phone, viewer_display_name
+
     def _record_connection_feed_transition(
         self,
         *,
@@ -3542,6 +3581,7 @@ class ConnectionsService:
         # still has to happen in Python below.
         audience_pending = audience != DIRECTORY_AUDIENCE_ALL
         exclude_pending = bool(excluded_connected_set)
+        viewer_email, viewer_phone, viewer_display_name = self._viewer_self_identity(user_id)
         pre_settled_metadata: dict[str, dict[str, Any]] | None = None
         pre_resolved_refs: dict[str, str] | None = None
         directory_search = getattr(self, "_directory_search", None)
@@ -3771,7 +3811,13 @@ class ConnectionsService:
             }
             for p in people
         ]
-        items = dedupe_person_entries(items, viewer_user_id=user_id)
+        items = dedupe_person_entries(
+            items,
+            viewer_user_id=user_id,
+            viewer_email=viewer_email,
+            viewer_phone=viewer_phone,
+            viewer_display_name=viewer_display_name,
+        )
         if exclude_connected:
             items = [
                 item

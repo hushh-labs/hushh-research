@@ -8,6 +8,11 @@ export type DirectoryPersonMatch = {
   query: string;
   userId: string;
   displayName: string;
+  photoUrl?: string | null;
+  maskedEmail?: string | null;
+  maskedPhone?: string | null;
+  mutualConnectionCount?: number | null;
+  roleLabel?: string | null;
   relationship: DirectoryPerson["relationship"];
   /** Only a different spelling matched, so ask before treating this as the person. */
   similar?: true;
@@ -205,11 +210,35 @@ function buildSearchProbes(rawQuery: string): string[] {
   return probes;
 }
 
-function detailOf(entry: DirectoryPerson): { detail?: string } {
+function detailOf(entry: DirectoryPerson): {
+  photoUrl?: string | null;
+  maskedEmail?: string | null;
+  maskedPhone?: string | null;
+  mutualConnectionCount?: number | null;
+  roleLabel?: string | null;
+  detail?: string;
+} {
+  const extended = entry as DirectoryPerson & {
+    roleLabel?: string | null;
+    profileHeadline?: string | null;
+  };
   const mutual = entry.mutualConnectionCount ?? 0;
-  const detail = entry.maskedEmail?.trim() || entry.maskedPhone?.trim() ||
-    (mutual > 0 ? `${mutual} mutual connection${mutual === 1 ? "" : "s"}` : "");
-  return detail ? { detail } : {};
+  const roleLabel = extended.roleLabel?.trim() || extended.profileHeadline?.trim() || null;
+  const parts = [
+    entry.maskedPhone?.trim() || null,
+    entry.maskedEmail?.trim() || null,
+    mutual > 0 ? `${mutual} mutual connection${mutual === 1 ? "" : "s"}` : null,
+    roleLabel,
+  ].filter(Boolean);
+  const detail = parts.join(" · ");
+  return {
+    ...(entry.photoUrl ? { photoUrl: entry.photoUrl } : {}),
+    ...(entry.maskedEmail ? { maskedEmail: entry.maskedEmail } : {}),
+    ...(entry.maskedPhone ? { maskedPhone: entry.maskedPhone } : {}),
+    ...(mutual > 0 ? { mutualConnectionCount: mutual } : {}),
+    ...(roleLabel ? { roleLabel } : {}),
+    ...(detail ? { detail } : {}),
+  };
 }
 
 /** Keep a detail only where a name repeats, and make sure it then tells the people apart. */

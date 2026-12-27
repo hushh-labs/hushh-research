@@ -25,7 +25,7 @@ describe("connect sticky header contract", () => {
   const source = read("app/connect/page-client.tsx");
 
   it("attaches the unified Connect switcher and active search directly into the layout-level TopBarRouteExtension slot", () => {
-    expect(source).toContain('<TopBarRouteExtension width="connect">');
+    expect(source).toContain('<TopBarRouteExtension width="connect" className="pb-0">');
     expect(source).toContain('data-testid="connect-sticky-header"');
     expect(source).toContain('data-testid="connect-search-row"');
     expect(classNameConstant(source, "CONNECT_STICKY_HEADER_CLASSNAME")).not.toContain(

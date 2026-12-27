@@ -94,6 +94,15 @@ export function whenLabel(when: Date, now: Date = new Date()): string {
   return `${day}, ${time}`;
 }
 
+/** "India Standard Time": the time zone this device is in on that day, or the one named. */
+export const zoneName = (when: Date, timeZone?: string) =>
+  new Intl.DateTimeFormat(undefined, { timeZoneName: "long", timeZone }).formatToParts(when).find(({ type }) => type === "timeZoneName")?.value ?? "your local time";
+
+/** Said wherever a time is chosen, so a reminder rings when the owner meant it to. */
+export function ZoneNote({ when, id }: { when: Date; id?: string }) {
+  return <p id={id} className={styles.itemNote}>{`Times are in ${zoneName(Number.isFinite(when.getTime()) ? when : new Date())}.`}</p>;
+}
+
 /** A time as a `datetime-local` field holds it. */
 export function localInput(when: Date): string {
   return new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -194,9 +203,10 @@ export function WhenChoices({
           {...(latest ? { max: localInput(latest) } : {})}
           value={value}
           aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? `${inputId}-problem` : undefined}
+          aria-describedby={problem ? `${inputId}-zone ${inputId}-problem` : `${inputId}-zone`}
           onChange={(event) => setValue(event.target.value)}
         />
+        <ZoneNote id={`${inputId}-zone`} when={chosen} />
         {problem ? <p id={`${inputId}-problem`} className={styles.problem} role="alert">{problem}</p> : null}
         <div className={styles.actions}>
           <button type="submit" className={styles.primary} disabled={busy || !valid}>
@@ -211,6 +221,7 @@ export function WhenChoices({
   }
   return (
     <>
+    <ZoneNote when={now} />
     <MenuList label="When">
       {options.map((option) => (
         <MenuItem key={option.key} label={option.label} note={option.note} current={option.when.getTime() === current?.getTime()} disabled={busy} onSelect={() => onPick(option.when)} testId={`when-${option.key}`} />

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { askedLine, daysUntil, relativeDay, whyLines } from "../mail-why-lines";
+import type { AttentionItem } from "../mail-brief-client";
+import { mergeAttention } from "../mail-all-mail";
+import { askedLine, daysUntil, orderLine, relativeDay, whyLines } from "../mail-why-lines";
 
 const noon = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12, 0, 0);
 
@@ -61,5 +63,34 @@ describe("the Why lines", () => {
     const item = { kind: "reply" as const, person: "Maya", title: "Confirm the demo", due: { date: "2026-12-09", role: "needed_by" as const, label: "Needed by 9 December" } };
     expect(whyLines(item, noon(2026, 12, 9))[1]?.text).toBe("Needed by 9 December. That is today.");
     expect(whyLines(item, noon(2026, 12, 11))[1]?.text).toBe("Needed by 9 December. That was 2 days ago.");
+  });
+});
+
+describe("why the first card is first", () => {
+  const now = noon(2026, 12, 10);
+  const card = (id: string, level: "urgent" | "important" | "routine", due: string | null, on = "2026-12-09") => ({
+    id, person: "Maya", priority: { level, why: null }, due: due && { date: due }, evidence: [{ on }],
+  }) as unknown as AttentionItem;
+  /** In the order the list really has. */
+  const line = (...cards: AttentionItem[]) =>
+    orderLine(mergeAttention([{ origin: { account: "a", connection: "c", address: "" }, items: cards }], now, () => new Map()), false, now);
+
+  it.each([
+    ["Urgent emails come first, the soonest due on top.", [card("a", "routine", "2026-12-10"), card("b", "urgent", "2026-12-20"), card("c", "urgent", "2026-12-12")]],
+    ["Urgent emails come first.", [card("a", "routine", "2026-12-10"), card("b", "urgent", null)]],
+    ["Important emails come first.", [card("a", "routine", null), card("b", "important", null)]],
+    ["The soonest due comes first.", [card("a", "routine", null), card("b", "routine", "2026-12-15")]],
+    ["The newest comes first.", [card("a", "routine", null, "2026-12-01"), card("b", "routine", null, "2026-12-08")]],
+    // Weeks overdue is listed last, so nothing is said to be due first.
+    ["The newest comes first.", [card("a", "routine", null), card("b", "routine", "2026-11-01")]],
+  ])("says %s", (said, cards) => expect(line(...cards)).toBe(said));
+
+  it("says nothing that is not true of the list as it stands", () => {
+    // Cards keep their place while mail is still checked, so an urgent one can come in below.
+    expect(orderLine([card("a", "routine", null, "2026-12-01"), card("b", "urgent", "2026-12-11")], false, now)).toBeNull();
+    expect(orderLine([card("a", "urgent", "2026-12-20"), card("b", "urgent", "2026-12-11")], false, now)).toBe("Urgent emails come first.");
+    // A follow-up below the cards can be due sooner.
+    expect(orderLine([card("a", "routine", "2026-12-20")], true, now)).toBeNull();
+    expect(orderLine([card("a", "urgent", null)], false, now)).toBeNull();
   });
 });

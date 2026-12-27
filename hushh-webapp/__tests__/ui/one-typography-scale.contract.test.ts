@@ -198,6 +198,11 @@ describe("One Agent single-source typography scale", () => {
     expect(goalDraft).toContain('data-one-type-role="title"');
     expect(goalDraft).toContain("text-one-title");
     expect(goalDraft).not.toContain("text-[11px]");
+    expect(goalDraft).not.toContain("rounded-xl");
+    expect(goalDraft).not.toContain("rounded-2xl");
+
+    const goalsWorkspace = read("components/goals/goals-workspace.tsx");
+    expect(goalsWorkspace).toContain('import { Progress } from "@/components/ui/progress"');
 
     const chatStyles = read("components/agent/chat-message-styles.tsx");
     expect(chatStyles).toMatch(

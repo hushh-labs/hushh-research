@@ -7,6 +7,10 @@ import {
   MarketingPreferencePanel,
   PRODUCT_UPDATES_TITLE,
 } from "@/components/account/marketing-preference-panel";
+import {
+  EMAIL_MASTER_TITLE,
+  UnifiedEmailPreferencesPanel,
+} from "@/components/account/unified-email-preferences-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 import { saveLiveShareEntries } from "@/lib/one-location/live-share-session";
@@ -323,6 +327,41 @@ describe("EmailOptInBanner (lightweight single-question opt-in prompt)", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save email preference" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
+  });
+
+  it("hides immediately when saved through the unified single-switch Account email panel", async () => {
+    function DashboardWithUnifiedAccountPanel() {
+      const marketing = useMarketingPreference("owner-banner-1", "account");
+      const lifecycle = useLifecycleEmailPreference("owner-banner-1");
+      return (
+        <>
+          <EmailOptInBanner />
+          <div data-testid="unified-account-sheet">
+            <UnifiedEmailPreferencesPanel marketing={marketing} lifecycle={lifecycle} />
+          </div>
+        </>
+      );
+    }
+
+    render(<DashboardWithUnifiedAccountPanel />);
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    fireEvent.click(masterSwitch);
+
+    mocks.fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...defaultLifecycle,
+        enabled: true,
+        actionRemindersEnabled: true,
+        revision: 1,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });

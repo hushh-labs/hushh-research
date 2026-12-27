@@ -338,6 +338,33 @@ def test_access_requests_survive_but_the_requester_phone_join_does_not() -> None
     assert "+1******77" not in repr(projected)
 
 
+def test_circle_invites_survive_without_secret_tokens_or_urls() -> None:
+    raw = _full_list_state()
+    raw["circleInvites"] = [
+        {
+            "id": "ci-1",
+            "status": "active",
+            "ownerUserId": "u-owner",
+            "ownerLabel": "Alex",
+            "expiresAt": "2026-12-27T18:00:00+00:00",
+            "maxUses": 1,
+            "useCount": 0,
+            "token": "SECRET-INVITE-TOKEN-999",
+            "inviteUrl": "https://one.hussh.ai/one/location/invite/SECRET-INVITE-TOKEN-999",
+        }
+    ]
+    projected = door.project_location_state(raw)
+    assert len(projected["circleInvites"]) == 1
+    invite = projected["circleInvites"][0]
+    assert invite["id"] == "ci-1"
+    assert invite["status"] == "active"
+    assert invite["ownerUserId"] == "u-owner"
+    assert invite["expiresAt"] == "2026-12-27T18:00:00+00:00"
+    assert "token" not in invite
+    assert "inviteUrl" not in invite
+    assert "SECRET-INVITE-TOKEN-999" not in repr(projected)
+
+
 def test_the_projection_shape_is_stable_for_a_non_dict_input() -> None:
     """A degraded read returns the full empty shape, so a consumer never sees a
     key present in one call and absent in another."""
@@ -349,6 +376,7 @@ def test_the_projection_shape_is_stable_for_a_non_dict_input() -> None:
         "ownerGrants",
         "receivedGrants",
         "publicInvites",
+        "circleInvites",
         "requests",
         "capabilityScopes",
     }

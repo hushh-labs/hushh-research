@@ -965,3 +965,33 @@ def test_read_only_mail_uses_only_selected_cached_grant(gmail, client, monkeypat
         ).status_code
         == 404
     )
+
+
+def test_recent_people_are_names_and_addresses_from_headers_only(gmail, client):
+    def mail(label: str, **headers: str) -> dict[str, Any]:
+        named = [{"name": name, "value": value} for name, value in headers.items()]
+        return {"labelIds": [label], "payload": {"headers": named}}
+
+    gmail.add("a", mail("SENT", From="b@example.test", To="lee@example.test, B <b@example.test>"))
+    gmail.add("b", mail("SENT", From="b@example.test", To="Ada Ray <Ada@example.test>", Cc="kim@x"))
+    gmail.add("c", mail("INBOX", From="Lee Fox <lee@example.test>", To="zoe@example.test"))
+    gmail.add("d", mail("INBOX", From="Sam <sam@example.test>"))
+    gmail.broken["GET", "/messages/dm1"] = 404
+
+    answer = client.post(
+        "/api/one/pod/gmail/followups/people",
+        headers=SESSION,
+        json={"account": ACCOUNT, "connection": GRANT},
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {
+        "people": [
+            {"name": "Lee Fox", "address": "lee@example.test"},
+            {"name": "Ada Ray", "address": "ada@example.test"},
+            {"name": "", "address": "kim@x"},
+        ]
+    }
+    asked = [h.query(r) for r in gmail.requests if "/messages" in r.url.path]
+    assert len(asked) == 6
+    assert all(row.get("format", ["metadata"]) == ["metadata"] for row in asked)
+    assert all(int(row.get("maxResults", ["50"])[0]) <= 50 for row in asked)

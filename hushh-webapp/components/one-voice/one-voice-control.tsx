@@ -107,6 +107,52 @@ export function OneVoiceControl({
   const [pendingTypedPrompt, setPendingTypedPrompt] = useState<string | null>(
     null,
   );
+  const [micConsentPending, setMicConsentPending] = useState<{
+    source: string;
+  } | null>(null);
+  const micPermissionStateRef = useRef<PermissionState | "unknown">("unknown");
+  const micConsentAllowRef = useRef<HTMLButtonElement | null>(null);
+
+  // Passively observe microphone permission outside tap handlers so Safari/WebKit
+  // keeps synchronous user-gesture activation when starting AudioContext/getUserMedia.
+  useEffect(() => {
+    if (isNative() || typeof navigator === "undefined" || !navigator.permissions?.query) {
+      return;
+    }
+    let cancelled = false;
+    let statusObj: PermissionStatus | null = null;
+    const onPermissionChange = () => {
+      if (!cancelled && statusObj) {
+        micPermissionStateRef.current = statusObj.state;
+      }
+    };
+    void navigator.permissions
+      .query({ name: "microphone" as PermissionName })
+      .then((status) => {
+        if (cancelled) return;
+        statusObj = status;
+        micPermissionStateRef.current = status.state;
+        status.addEventListener?.("change", onPermissionChange);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      statusObj?.removeEventListener?.("change", onPermissionChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!micConsentPending || typeof window === "undefined") return;
+    micConsentAllowRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMicConsentPending(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [micConsentPending]);
 
   const active = state.phase !== "idle";
   // A start that failed before the socket opened leaves the phase idle with
@@ -178,7 +224,7 @@ export function OneVoiceControl({
   }, [focusPendingCard]);
 
   const start = useCallback(
-    (source: string, pointerId?: number) => {
+    (source: string, pointerId?: number, skipConsentNotice = false) => {
       if (typeof pointerId === "number" && typeof window !== "undefined") {
         suppressLaunchClickRef.current = true;
         const clear = (ev: PointerEvent) => {
@@ -194,6 +240,26 @@ export function OneVoiceControl({
         window.addEventListener("pointerup", clear, true);
         window.addEventListener("pointercancel", clear, true);
       }
+      if (
+        !skipConsentNotice &&
+        !isNative() &&
+        typeof window !== "undefined" &&
+        source !== "typed" &&
+        micPermissionStateRef.current === "prompt"
+      ) {
+        let acknowledged = false;
+        try {
+          acknowledged = window.localStorage.getItem("one_voice_mic_notice_ack") === "1";
+        } catch {
+          acknowledged = false;
+        }
+        if (!acknowledged) {
+          setMicConsentPending({ source });
+          return;
+        }
+      }
+      // Keep session.start() synchronous inside the user tap so Safari/WebKit
+      // preserves user-gesture activation for AudioContext and getUserMedia.
       void session.start({ source }).catch(() => undefined);
     },
     [session],
@@ -310,6 +376,62 @@ export function OneVoiceControl({
           BOTTOM_CHROME_COLUMN_CLASSNAME,
         )}
       >
+        {micConsentPending && voiceExtrasVisible ? (
+          <div
+            role="dialog"
+            aria-label="Microphone permission"
+            data-testid="one-voice-mic-consent"
+            className="pointer-events-auto rounded-[var(--app-radius-xl,20px)] border border-border/80 bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-lg"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="ui-text-row-label-emphasized text-foreground">
+                  Allow microphone for Talk to One?
+                </p>
+                <p className="ui-text-row-description text-muted-foreground">
+                  Audio is only captured while Talk to One is active and stops immediately when you close or mute.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss microphone notice"
+                onClick={() => setMicConsentPending(null)}
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMicConsentPending(null);
+                  setTyping(true);
+                }}
+                className="min-h-11 rounded-full border border-border px-4 ui-text-compact-button-label text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+              >
+                Type instead
+              </button>
+              <button
+                ref={micConsentAllowRef}
+                type="button"
+                onClick={() => {
+                  const src = micConsentPending.source;
+                  try {
+                    window.localStorage.setItem("one_voice_mic_notice_ack", "1");
+                  } catch {
+                    // Ignore storage restrictions.
+                  }
+                  setMicConsentPending(null);
+                  start(src, undefined, true);
+                }}
+                className="min-h-11 rounded-full bg-[var(--app-accent)] px-4 ui-text-compact-button-label text-[var(--app-accent-fg)] hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+              >
+                Allow &amp; talk
+              </button>
+            </div>
+          </div>
+        ) : null}
         {panelOpen && voiceExtrasVisible ? (
           <OneVoicePanel
             state={state}

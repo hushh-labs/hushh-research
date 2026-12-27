@@ -186,7 +186,7 @@ test("the next page starts at its top and Previous is already there", async ({ p
 
 for (const [state, copy] of [
   ["empty", "Your inbox is empty."], ["failed", "Couldn’t load your inbox."], ["outdated", "Your agent needs an update to show your inbox."],
-  ["partial", "Couldn’t load neha.home@example.com."],
+  ["partial", "Couldn’t load Work · example.com (neha.home@example.com)."],
 ] as const) {
   test(`says so when the inbox is ${state}`, async ({ page }, testInfo) => {
     await open(page, 390, "light", `data-inbox="${state}" ${state === "partial" ? 'data-boxes="2"' : ""}`);
@@ -381,7 +381,7 @@ test("on the narrowest phone the mailbox is readable and clear of the screen's n
   await chip.click();
   await page.getByRole("menuitemcheckbox", { name: /neha@northwind\.example/ }).click();
   await page.keyboard.press("Escape");
-  const one = page.getByRole("button", { name: "Mailbox neha.home@example.com. Change" });
+  const one = page.getByRole("button", { name: "Mailbox Work · example.com (neha.home@example.com). Change" });
   await expect(one).toBeFocused();
   const title = (await page.getByTestId("top-app-bar-breadcrumb-trail").locator("span").last().boundingBox())!;
   expect((await one.boundingBox())!.x).toBeGreaterThan(title.x + title.width);
@@ -430,12 +430,12 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [768, "light"], [12
     await page.screenshot({ path: testInfo.outputPath(`mailboxes-${width}-${theme}.png`) });
     await page.mouse.click(width - 8, menu.y + menu.height / 2);
     await expect(page.getByRole("menu")).toHaveCount(0);
-    const button = page.getByRole("button", { name: "Main, neha.home@example.com. Choose a list" });
+    const button = page.getByRole("button", { name: "Main, Work · example.com (neha.home@example.com). Choose a list" });
     const at = (await button.boundingBox())!;
     expect([at.x, at.y, at.height]).toEqual([place!.x, place!.y, 44]);
     // A phone has no room for the name, so the button only turns blue and moves nothing.
     if (phone(page)) expect(at.width).toBe(place!.width);
-    else await expect(button.getByText("neha.home@example.com")).toBeVisible();
+    else await expect(button.getByText("Work · example.com")).toBeVisible();
     expect(await fits(page)).toBe(true);
   });
 }

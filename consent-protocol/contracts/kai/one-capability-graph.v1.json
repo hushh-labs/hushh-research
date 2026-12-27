@@ -4958,6 +4958,314 @@
     },
     {
       "aliases": [
+        "Show all wiki matches",
+        "expand personal wiki matches"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "vault_unlocked"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "vault_unlocked"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "files.expand_wiki_matches",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Shows all matching Personal wiki pages when Files has additional results for the current search.",
+      "execution": {
+        "binding_ref": "semantic_action:files.expand_wiki_matches",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "files.expand_wiki_matches"
+        }
+      },
+      "goal_id": "goal.files.expand_wiki_matches",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Show all wiki matches",
+      "navigation": {
+        "fallback": "files.expand_wiki_matches",
+        "routes": [
+          "/one/files"
+        ],
+        "screens": [
+          "one_files"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "vault_unlocked"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "files",
+        "wiki",
+        "expand",
+        "matches"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Show fewer wiki matches",
+        "collapse personal wiki matches"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "vault_unlocked"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "vault_unlocked"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "files.collapse_wiki_matches",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Returns the expanded Personal wiki results in Files to the first five matches.",
+      "execution": {
+        "binding_ref": "semantic_action:files.collapse_wiki_matches",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "files.collapse_wiki_matches"
+        }
+      },
+      "goal_id": "goal.files.collapse_wiki_matches",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Show fewer wiki matches",
+      "navigation": {
+        "fallback": "files.collapse_wiki_matches",
+        "routes": [
+          "/one/files"
+        ],
+        "screens": [
+          "one_files"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "vault_unlocked"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "files",
+        "wiki",
+        "collapse",
+        "matches"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Open Analysis Surface",
         "open analysis",
         "go to analysis",
@@ -59895,7 +60203,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "d4978942878297d9ffa871ffb588c7996f3097a327aa2a10edb60d292b5fcff6",
+      "projection_digest": "aafa1129c87b4d658210243c87b356a78ceef5e08d3f7db0815c4bd68b2f0985",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59914,7 +60222,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "df4e0a264c0b4d07",
+      "source_revision": "2ad2c8fb2fef6288",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61432,7 +61740,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "df4e0a264c0b4d07",
+    "source_revision": "2ad2c8fb2fef6288",
     "web": {
       "actions": [
         {
@@ -61475,7 +61783,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "4322a89af4312cd7871f32d8b1a089665c2faa1dba6f25b7470c91cd9de003cf",
+      "projection_digest": "6f872a2bd8fc8bad8eefd800330eca3fae493348940a99618776e29f9cc27663",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61494,7 +61802,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "df4e0a264c0b4d07",
+      "source_revision": "2ad2c8fb2fef6288",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63051,7 +63359,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "df4e0a264c0b4d07",
+  "revision": "2ad2c8fb2fef6288",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63557,6 +63865,8 @@
     },
     {
       "action_ids": [
+        "files.collapse_wiki_matches",
+        "files.expand_wiki_matches",
         "route.one_files"
       ],
       "capability_id": "screen:/one/files",
@@ -65285,12 +65595,17 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:files.collapse_wiki_matches",
+      "actions:files.expand_wiki_matches"
+    ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "screens:screen:/one/files"
+    ],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "16744f6314b0c587",
     "migrated": [],
     "removed": []
   },
@@ -67684,18 +67999,18 @@
     "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "6b89559bff06d1e3e7c96e0a9fbbbb419a3a5ffe236765bb13229d88c1f16e4d",
+    "kai_action_gateway": "bbbd8395a6f474a71172cc617fad5a2eb88ba7b75af724e6a927423c076fb378",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
     "product_agent_registry": "e5b417b91bc0e590445a1bff61bf6d99e21061a8438b1013d341ded0c23d06cc",
-    "route_orchestration_index": "0fc1c3f164791d745db8f4348e7c1e464ff425393ba266c19347ea123afe6f66",
+    "route_orchestration_index": "8ae4da7f8285eaffc2749b99380820d94555f655d2ca970a1f23193520c48997",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "df4e0a264c0b4d07",
+  "source_revision": "2ad2c8fb2fef6288",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "df4e0a264c0b4d07",
+    "current_graph_revision": "2ad2c8fb2fef6288",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {

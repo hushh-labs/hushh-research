@@ -261,10 +261,13 @@ describe("OneDashboardPage", () => {
     expect(nativeLauncherAgent({ ...mode, id: "messages" }, "messages-handle", "#123456").artworkId).toBe("roster-default");
   });
 
-  it("offers the email choices in the page, after the agents", () => {
+  it("offers the compact email strip at the top-center of the Dashboard, above the agents", () => {
     const { container } = render(<OneDashboardPage userId="user-1" />);
     const root = container.querySelector("[data-one-launcher-root]");
-    expect(root?.lastElementChild).toBe(screen.getByTestId("one-email-optin-banner"));
+    const banner = screen.getByTestId("one-email-optin-banner");
+    const firstAgent = screen.getByRole("link", { name: "Open Location" });
+    expect(root?.contains(banner)).toBe(true);
+    expect(banner.compareDocumentPosition(firstAgent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("leaves pod presence to the shared top bar", () => {

@@ -40,6 +40,7 @@ FROM one_location_share_grants g
 LEFT JOIN actor_identity_cache o ON o.user_id = g.owner_user_id
 LEFT JOIN ({latest_sms}) latest_sms ON latest_sms.sender_id = g.owner_user_id
 WHERE g.recipient_user_id = :user_id
+  AND g.owner_user_id <> :user_id
 ORDER BY g.created_at DESC, g.id DESC
 LIMIT :source_limit
 """

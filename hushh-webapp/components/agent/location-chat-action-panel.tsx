@@ -189,7 +189,9 @@ async function capturePoint(
   forPublicLink = false,
 ): Promise<PlainLocationPoint> {
   const [{ point: position, reducedAccuracy }, settings] = await Promise.all([
-    forPublicLink ? captureChatPublicLinkLocation() : captureChatLocation(),
+    forPublicLink
+      ? captureChatPublicLinkLocation()
+      : captureChatLocation({ allowCachedFallback: !forSharing }),
     getLocationAccountSettings(token),
   ]);
   const settingsOwnerId = settings.user_id;
@@ -2285,13 +2287,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (tier3NotOnHussh.length > 0) {
           tierNotes.push(
-            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link or create a temporary public link below.`,
+            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link, or create a temporary public link below (anyone with the link can see your live location until it ends).`,
           );
         }
         if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
         question = tierNotes.length
           ? `${namesList} aren’t in your connections yet, so ${actionClause}. ${tierNotes.join(" ")}`
-          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can send a temporary public link, pick from your connections below, or share an invite link.`;
+          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can pick from your connections below, share an invite link, or create a temporary public link (anyone with the link can see your live location until it ends).`;
       } else {
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
         const singleTier2 =
@@ -2314,7 +2316,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 : openTierNote
                   ? `${displayMissing} isn’t in your connections yet. ${openTierNote}`
                 : intent.action === "share_live" || intent.action === "share_pin"
-                  ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, create a temporary public link, or pick from your connections below.`
+                  ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, pick from your connections below, or create a temporary public link (anyone with the link can see your live location until it ends).`
                   : intent.action === "ask"
                     ? `${displayMissing} isn’t in your connections yet. Pick from your connections below, or copy an invite link to connect with them first.`
                     : `I couldn’t find an eligible match for ${displayMissing}. What name should I look for?`);
@@ -2352,8 +2354,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         const askClause = !requestsWithShare
           ? ""
           : companionAskHasExplicitAudience && !sameAudienceAsShare
-            ? ` We’ll also request ${companionAskTargets.map((item) => item.label).join(", ")}’s location for ${askDur} right away.`
-            : ` We’ll also request their location for ${askDur} right away.`;
+            ? ` We’ll also request ${companionAskTargets.map((item) => item.label).join(", ")}’s location for ${askDur} right away. The request expires in 24 hours if they don’t respond.`
+            : ` We’ll also request their location for ${askDur} right away. The request expires in 24 hours if they don’t respond.`;
         question = `${cleanBase}${pinNote}${askClause}${unrequestedNote}${nextStepNote} Tap ${
           requestsWithShare ? "Share & request to confirm both" : `${locationConfirmActionLabel(plans?.[0] ?? intent)} to confirm`}, or Cancel.`;
       } else if (reviewedText) {
@@ -3465,15 +3467,35 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       />
     );
   }
-  if (stage === "self-location" && allowReview) return <>
+  if (stage === "self-location" && allowReview) {
+    const busSnapshot = !preview ? LocationBus.getState().snapshot : null;
+    const effectivePreview: PlainLocationPoint | null =
+      preview ??
+      (busSnapshot &&
+      Number.isFinite(busSnapshot.latitude) &&
+      Number.isFinite(busSnapshot.longitude)
+        ? {
+            latitude: busSnapshot.latitude,
+            longitude: busSnapshot.longitude,
+            accuracyM: busSnapshot.accuracyM,
+            capturedAt: busSnapshot.capturedAt,
+            sourcePlatform: busSnapshot.sourcePlatform ?? "web",
+          }
+        : null);
+    const selfLocationError = error
+      ? permissionIssue === "denied" || permissionIssue === "services-off"
+        ? `${error} Turn on Location access for this device or browser, then try again.`
+        : error
+      : undefined;
+    return <>
     <LocationChatActionCard model={{
       phase: "result",
       title: "Your current location",
-      description: previewAddress ?? (!preview ? "Shows your current position privately in this chat. Nothing is shared with anyone." : undefined),
+      description: previewAddress ?? (!effectivePreview ? "Shows your current position privately in this chat. Nothing is shared with anyone." : undefined),
       mode: "current",
-      updatedAt: preview?.capturedAt,
-      error: error ? `${error} Make sure Location access is allowed for this device/browser, then try again.` : undefined,
-      actions: [{ id: "capture", label: preview ? "Refresh location" : "Show current location", variant: "primary" },
+      updatedAt: effectivePreview?.capturedAt,
+      error: selfLocationError,
+      actions: [{ id: "capture", label: effectivePreview ? "Refresh location" : "Show current location", variant: "primary" },
         { id: "cancel", label: "Close" }],
     }} busy={busy} onRecover={(action, event) => {
       if (action === "cancel") { dismiss(); return; }
@@ -3504,9 +3526,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             .catch(() => undefined);
         }
       });
-    }} map={preview ? <InlineLocationMap point={preview} ownerId={ownerId} token={token} label="You" /> : undefined} />
+    }} map={effectivePreview ? <InlineLocationMap point={effectivePreview} ownerId={ownerId} token={token} label="You" /> : undefined} />
     <LocationChatPermissionRecovery issue={permissionIssue} />
   </>;
+  }
 
   function renderRecord(plan: MainLocationPlan, display?: MainLocationTarget) {
     const snapshot = snapshotFor(state, plan);

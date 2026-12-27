@@ -81,6 +81,23 @@ describe("a cost the owner removes", () => {
   });
 });
 
+describe("an answer given while only one mailbox was shown", () => {
+  const at = "2026-12-20T12:00:00Z";
+  it("still speaks for the purchase when both are, and is the one that Undo takes back", () => {
+    const unclear = { subject: "Invoice", not_counted: "amount" } as const;
+    const total = add([row(unclear)], [row({ ...unclear, source: "ms1.receipt-seen-at-home" })]);
+    const answered = applyAnswers(total, { "ms1.receipt-seen-at-home": { paid: true, money: { currency: "USD", minor: 2823 }, at } });
+    expect(answered).toMatchObject({ counted: 1, not_counted: 0, net: [{ currency: "USD", minor: 2823 }], rows: [{ source: "ms1.receipt-seen-at-home", box: home, answer: "paid", emails: 2 }] });
+    expect(applyAnswers(total, {})).toEqual(total);
+  });
+
+  it("leaves a purchase out of both when the owner removed it in one", () => {
+    const paid = { numbers: ["FE1"] };
+    const total = add([row(paid)], [row({ ...paid, source: "ms1.receipt-seen-at-home" })]);
+    expect(applyAnswers(total, { "ms1.receipt-seen-at-home": { paid: false, money: null, at } })).toMatchObject({ counted: 0, net: [{ minor: 0 }], rows: [{ source: "ms1.receipt-seen-at-home", box: home, answer: "left_out" }] });
+  });
+});
+
 describe("two purchases stay two", () => {
   it.each([
     ["other numbers", { numbers: ["FE1"] }, { numbers: ["FE2"] }],

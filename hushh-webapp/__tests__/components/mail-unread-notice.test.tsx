@@ -64,6 +64,15 @@ describe("MailUnreadNotice", () => {
     expect(says()).toBe("That check did not get to them. Try again in a few minutes. 1 email not checked by One yet.");
   });
 
+  it("says when the check read an email and could not be sure about it", () => {
+    const at = (busy: boolean, count: number, unsure: number) => <MailUnreadNotice busy={busy} onReadNow={() => {}} unsure={unsure} pending={[waiting(count)]} />;
+    const { rerender } = render(at(false, 1, 2));
+    fireEvent.click(screen.getByRole("button", { name: "Check 1 email now" }));
+    rerender(at(true, 1, 2));
+    rerender(at(false, 0, 3));
+    expect(says()).toBe("One checked 1 email. It could not be sure about 1 conversation, so please look yourself.");
+  });
+
   it("says the number is not final while older mail is listed, and is absent when nothing waits", () => {
     const { container, rerender } = render(<MailUnreadNotice busy listing onReadNow={() => {}} pending={[waiting(340)]} />);
     expect(says()).toBe("One is still going through older mail. 340 emails found so far.");

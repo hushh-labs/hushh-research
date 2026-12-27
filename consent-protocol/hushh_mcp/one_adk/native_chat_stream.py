@@ -11,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from ag_ui.core import RunErrorEvent
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.events import Event
 
 from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
@@ -32,6 +33,7 @@ from hushh_mcp.one_adk.native_chat_output import (
 from hushh_mcp.one_adk.output_privacy import normalize_history_error, safe_exception_event
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
 from hushh_mcp.one_adk.run_errors import (
+    CALL_LIMIT_CODE,
     EMPTY_RESPONSE_CODE,
     NATIVE_CHAT_TRANSPORT,
     SERVER_RESTARTING_NATIVE_FRAME,
@@ -69,6 +71,9 @@ def _step_failure_code(event: Event) -> str | None:
     """Classify a failed ADK step with the rules AG-UI chat uses; unknown causes stay generic."""
     if stopped := provider_stop_code(event.error_code):
         return stopped
+    if event.error_code == LlmCallsLimitExceededError.__name__:
+        # ADK reports its step limit as an event before it raises, and the turn ends here.
+        return CALL_LIMIT_CODE
     mapped = normalize_history_error(
         RunErrorEvent(message=event.error_message or "", code=_STEP_FAILURE_CODE)
     )

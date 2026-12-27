@@ -21,6 +21,8 @@ export type RecurringPayment = {
   rise: PriceRise | null;
   /** The day the next one is expected, as YYYY-MM-DD. It is a guess from the days so far. */
   nextOn: string;
+  /** Too little to be sure, so the owner is asked. Never counted among, or told as, what repeats. */
+  maybe?: true;
   /** The owner's own cost, or the one its receipts stand for. */
   added?: { bill: TrackedBill; box: FollowupMailbox };
   /** The next date is the owner's, not a guess. */
@@ -100,11 +102,47 @@ function plansOf(shop: string, paid: readonly PaidReceipt[], now: Date): Recurri
   });
 }
 
-/** Every repeating payment in these receipts: what went up most over its usual first, then what is due soonest. */
+/** About a month apart: a payment made by hand each month moves by a few days. */
+const aboutAMonth = (a: PaidReceipt, b: PaidReceipt) => {
+  const days = (Date.parse(b.received_at) - Date.parse(a.received_at)) / DAY;
+  return days >= 24 && days <= 38;
+};
+
+/**
+ * What may be a monthly payment, though there is too little to say so: every payment of about this amount at
+ * the shop came a month after the last. A shop the owner mostly buys other things from is left out, and so is
+ * one that gave money back.
+ */
+function maybeMonthly(shop: string, free: readonly PaidReceipt[], refunds: readonly MonthReceipt[], now: Date): RecurringPayment[] {
+  const all = inOrder(free);
+  return [...new Set(all.map(({ money }) => money.minor))].flatMap((minor) => {
+    const alike = all.filter(({ money }) => Math.abs(money.minor - minor) * 20 <= minor);
+    const same = alike.every(({ money }) => money.minor === minor);
+    if (alike.length < 2 || alike.at(-1)!.money.minor !== minor) return [];
+    if (!alike.every((row, index) => !index || aboutAMonth(alike[index - 1]!, row))) return [];
+    if (alike.length !== all.length && (!same || alike.length * 2 < all.length)) return [];
+    if (refunds.some((row) => Date.parse(row.received_at) >= Date.parse(alike[0]!.received_at))) return [];
+    const one = describe(alike, "monthly", `pattern:${shop}|${minor}`, now);
+    return one ? [{ ...one, maybe: true as const }] : [];
+  });
+}
+
+/**
+ * The names the owner's choice about a payment may be saved under. A plan is known by its amount while it is new
+ * or its shop sells other things too, and by the shop alone after that.
+ */
+export function savedNames({ key, payments, maybe }: Pick<RecurringPayment, "key" | "payments" | "maybe">): string[] {
+  const shop = key.split("|").slice(0, 2).join("|");
+  return [...new Set([key, ...(maybe ? [shop] : []), ...payments.map(({ money }) => `${shop}|${money.minor}`)])];
+}
+
+/** Every repeating payment in these receipts, and the ones that only may repeat: what went up most over its usual first, then what is due soonest. */
 export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Date): RecurringPayment[] {
   const shops = new Map<string, PaidReceipt[]>();
+  const refunds = new Map<string, MonthReceipt[]>();
   for (const row of rows) {
     const name = shopName(row.shop || row.sender);
+    if (row.refund) refunds.set(name, [...(refunds.get(name) ?? []), row]);
     if (row.added || row.not_counted || row.refund || !row.money || row.money.minor <= 0 || !name) continue;
     const key = `${name}|${row.money.currency === "$" ? "USD" : row.money.currency}`;
     shops.set(key, [...(shops.get(key) ?? []), row as PaidReceipt]);
@@ -136,6 +174,10 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
       found.push(...together(left.flat()).filter(({ key }) => !found.some((plan) => plan.key === key)));
     }
   }
+  for (const [shop, paid] of shops) {
+    const free = paid.filter((row) => !found.some(({ payments }) => payments.includes(row)));
+    found.push(...maybeMonthly(shop, free, refunds.get(shop.split("|")[0]!) ?? [], now));
+  }
   return found.sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
 }
 
@@ -144,6 +186,7 @@ export const everyLabel: Record<Cadence, string> = { weekly: "Weekly", monthly: 
 /** "Jan 12" */
 export const shortDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-/** "Monthly · next Jan 12", or that it was expected when its day has passed. */
-export const whenCopy = ({ every, nextOn }: RecurringPayment, now: Date) =>
-  `${everyLabel[every]} · ${nextOn < isoDate(now) ? "expected" : "next"} ${shortDay(nextOn)}`;
+/** "Monthly · next Jan 12", or that it was expected when its day has passed. One that is not sure has no next day. */
+export const whenCopy = ({ every, nextOn, maybe, payments }: RecurringPayment, now: Date) => maybe
+  ? `Paid ${payments.slice(0, 2).map(({ received_at }) => shortDay(isoDate(new Date(received_at)))).reverse().join(" and ")}`
+  : `${everyLabel[every]} · ${nextOn < isoDate(now) ? "expected" : "next"} ${shortDay(nextOn)}`;

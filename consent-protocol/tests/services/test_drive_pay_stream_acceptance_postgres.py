@@ -49,6 +49,7 @@ import os
 import sys
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -62,7 +63,11 @@ from hushh_mcp.services import drive_bulk_share_worker as bulk_worker_module
 from hushh_mcp.services import drive_permission_executor as identity_module
 from hushh_mcp.services import drive_request_bulk_service as bulk_module
 from hushh_mcp.services import drive_request_owner_payout_worker as payout_worker_module
-from hushh_mcp.services import drive_work_wake
+from hushh_mcp.services import (
+    drive_work_wake,
+    google_drive_adapter,
+    google_drive_permission_adapter,
+)
 from hushh_mcp.services import external_connector_oauth_service as oauth_module
 from hushh_mcp.services import google_drive_rest_transport as rest
 from hushh_mcp.services.drive_bulk_share_service import DriveBulkShareService
@@ -502,6 +507,16 @@ def undelivered_refund(gross, *, confirmed, expected):
 # --- The pipeline -----------------------------------------------------------
 
 
+class _DriveHttpxProxy:
+    """Keep httpx.AsyncClient subclassable for SDKs imported lazily during search."""
+
+    def __init__(self, world):
+        self.AsyncClient = partial(httpx.AsyncClient, transport=httpx.MockTransport(world))
+
+    def __getattr__(self, name):
+        return getattr(httpx, name)
+
+
 class Flow:
     """B asks, A allows (or B is Trusted), the Drive worker searches, B pays."""
 
@@ -524,12 +539,9 @@ class Flow:
         monkeypatch.setattr(drive_work_wake, "_not_woken", self.wakes.unsent, raising=False)
         # Grants are paced for Google; this suite has no provider quota.
         monkeypatch.setattr(bulk_worker_module, "_START_INTERVAL", 0.0, raising=False)
-        real_client = httpx.AsyncClient
-        monkeypatch.setattr(
-            httpx,
-            "AsyncClient",
-            lambda **kwargs: real_client(**{**kwargs, "transport": httpx.MockTransport(world)}),
-        )
+        drive_http = _DriveHttpxProxy(world)
+        monkeypatch.setattr(google_drive_adapter, "httpx", drive_http)
+        monkeypatch.setattr(google_drive_permission_adapter, "httpx", drive_http)
         [row] = self.sql(
             """SELECT connection_generation FROM user_external_connector_connections
                WHERE user_id='owner' AND connector_id='google_drive'"""

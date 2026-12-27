@@ -104,7 +104,21 @@ export function formatLocationClockTime(iso: string | null | undefined, nowMs = 
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return "";
   const now = new Date(nowMs);
-  const timeStr = parsed.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  let timeStr: string;
+  try {
+    timeStr = parsed.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZoneName: "short",
+    });
+  } catch {
+    timeStr = parsed.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+  }
   const sameDay =
     parsed.getFullYear() === now.getFullYear() &&
     parsed.getMonth() === now.getMonth() &&

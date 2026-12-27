@@ -453,13 +453,35 @@ export function ChatSavedGoalsCard({
                   <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} nested />
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
+                {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
+                  <Button
+                    className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={saving}
+                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}
+                  >
+                    Choose another item
+                  </Button>
+                )}
+                {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
+                  <Button
+                    className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={controlsDisabled}
+                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}
+                  >
+                    Undo
+                  </Button>
+                )}
                 {isGoal(selected) && offer.intent !== "complete" && (
                   <Button
                     className={
                       offerSteps
-                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
-                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                        ? "h-auto min-h-11 rounded-full px-4 py-2"
+                        : "h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
                     }
                     type="button"
                     variant={offerSteps ? undefined : "plain"}
@@ -477,8 +499,8 @@ export function ChatSavedGoalsCard({
                   <Button
                     className={
                       offerSteps
-                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
-                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
+                        ? "h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
+                        : "h-auto min-h-11 rounded-full px-4 py-2"
                     }
                     type="button"
                     variant={offerSteps ? "plain" : undefined}
@@ -486,28 +508,6 @@ export function ChatSavedGoalsCard({
                     onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}
                   >
                     {saving ? "Saving…" : completeLabel}
-                  </Button>
-                )}
-                {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
-                  <Button
-                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
-                    type="button"
-                    variant="plain"
-                    disabled={controlsDisabled}
-                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}
-                  >
-                    Undo
-                  </Button>
-                )}
-                {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
-                  <Button
-                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
-                    type="button"
-                    variant="plain"
-                    disabled={saving}
-                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}
-                  >
-                    Choose another item
                   </Button>
                 )}
               </div>

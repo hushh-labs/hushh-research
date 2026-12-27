@@ -603,6 +603,30 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toContain("- Owner detail a");
   });
 
+  it.each([
+    ["is refused", { success: false }, 1],
+    ["keeps finding newer memory", { success: false, conflict: true }, 3],
+  ])("waits longer after each run whose save %s, and starts afresh once one lands", async (_name, refused, perRun) => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const save = mocks.replace.getMockImplementation()!;
+    mocks.replace.mockImplementation(async () => refused);
+    const rewrite: Rewrite = vi.fn(async input => ({ markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Owner detail a") }));
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    // Runs at 1, 2, 4, 8, 16 and 32 minutes, not one every minute.
+    expect(rewrite).toHaveBeenCalledTimes(6 * perRun);
+    mocks.replace.mockImplementation(save);
+    expect(await runtime.trigger("remember")).toBe(true);
+    expect(memory.markdown).toContain("- Owner detail a");
+    mocks.replace.mockImplementation(async () => refused);
+    const paid = rewrite.mock.calls.length;
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a"), source("b")] });
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(rewrite).toHaveBeenCalledTimes(paid + 2 * perRun);
+  });
+
   it("tells the owner when a chat could not be saved, and only then lets it go", async () => {
     memory.markdown = emptyMemoryV2();
     const onV2Dropped = vi.fn();
@@ -969,6 +993,21 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toContain("Prefers morning flights");
   });
 
+  it("keeps the mutation barrier closed when one registration fails before its sibling settles", async () => {
+    vi.useFakeTimers();
+    const { runtime } = create();
+    let finish!: () => void;
+    runtime.trackRegistration(Promise.reject(new Error("registration failed")));
+    runtime.trackRegistration(new Promise<void>(resolve => { finish = resolve; }));
+    const released = vi.fn();
+    const reader = runtime.awaitSettled(5000, "mutations").then(released);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(released).not.toHaveBeenCalled();
+    finish();
+    await reader;
+    expect(released).toHaveBeenCalledWith(true);
+  });
+
   it("joins source hashing and concurrent completed turns without blocking registration or rewriting twice", async () => {
     let releaseHash!: () => void;
     let releaseWrite!: () => void;
@@ -1149,5 +1188,65 @@ describe("paged memory (Confidential Sandbox)", () => {
     await vi.advanceTimersByTimeAsync(30_100);
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).toContain("Prefers aisle seats");
+  });
+
+  it("preserves the stricter whole-write refusal for mixed innocent and sensitive edits, imports, and proposals", async () => {
+    const token = ["gh", "p_", "fakefake0000fakefake0000fakefake4f2a"].join("");
+    const mixedToken = `I prefer jasmine tea. token: ${token}`;
+    const mixedCard = "I prefer jasmine tea. Card: 4111 1111 1111 1111";
+
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Prefers jasmine tea"),
+    }));
+    const { runtime } = paged(rewrite);
+
+    // 1. Direct owner edit and import reject the entire mixed payload before invoking rewrite.
+    await expect(runtime.applyOwnerInstruction({ mode: "edit", text: mixedToken }))
+      .resolves.toEqual({ ok: false, reason: "MEMORY_SECRET_REFUSED" });
+    await expect(runtime.applyOwnerInstruction({ mode: "import", text: mixedCard, fileName: "notes.txt" }))
+      .resolves.toEqual({ ok: false, reason: "MEMORY_SECRET_REFUSED" });
+    expect(rewrite).not.toHaveBeenCalled();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+    expect(mocks.check.mock.calls).toEqual([["edit", 1, "rejected"], ["import", 1, "rejected"]]);
+    expect(JSON.stringify(mocks.check.mock.calls)).not.toContain(token);
+    expect(JSON.stringify(mocks.check.mock.calls)).not.toContain("4111");
+
+    // 2. A model proposal containing mixed innocent + sensitive content refuses the entire write.
+    rewrite.mockResolvedValueOnce({
+      markdown: emptyMemoryV2().replace("## Facts", `## Facts\n\n- Prefers jasmine tea\n- Token: ${token}`),
+    });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("safe-1", "I prefer jasmine tea.")] });
+    await expect(runtime.trigger("remember")).rejects.toThrow("MEMORY_SECRET_REFUSED");
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+
+    // 3. Hydrated credential-bearing pending work is rejected whole at compileMemory before rewrite.
+    durable = {
+      version: 1,
+      editGeneration: 0,
+      messages: [source("hydrated-mixed", mixedCard)],
+      requests: [],
+      withdrawn: [],
+    };
+    const hydratedRewrite: Rewrite = vi.fn(async () => ({ markdown: emptyMemoryV2() }));
+    const { runtime: hydratedRuntime } = paged(hydratedRewrite);
+    await expect(hydratedRuntime.trigger("remember")).rejects.toThrow("MEMORY_SECRET_REFUSED");
+    expect(hydratedRewrite).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+
+    // 4. Contrast: registerSnapshot strips credential spans via wikiChatSource so the innocent chat fact survives.
+    const cleanRewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", `## Facts\n\n- ${input.messages[0]!.content}`),
+    }));
+    durable = null;
+    const { runtime: chatRuntime } = paged(cleanRewrite);
+    await chatRuntime.registerSnapshot({ conversationId: "chat", messages: [source("mixed-chat", mixedToken)] });
+    expect(await chatRuntime.trigger("remember")).toBe(true);
+    expect(cleanRewrite).toHaveBeenCalledOnce();
+    expect(JSON.stringify(cleanRewrite.mock.calls)).not.toContain(token);
+    expect(memory.markdown).toContain("I prefer jasmine tea.");
+    expect(memory.markdown).not.toContain(token);
   });
 });

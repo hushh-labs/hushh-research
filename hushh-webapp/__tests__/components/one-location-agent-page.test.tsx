@@ -2809,6 +2809,7 @@ describe("OneLocationAgentPage", () => {
         vaultOwnerToken: "vault-token",
         enabled: true,
         scope: { kind: "all_contacts" },
+        durationHours: 1,
       }),
     );
     await waitFor(() =>
@@ -2929,6 +2930,7 @@ describe("OneLocationAgentPage", () => {
           kind: "circles",
           circleIds: ["circle_family", "circle_friends"],
         },
+        durationHours: 1,
       }),
     );
 
@@ -3167,6 +3169,7 @@ describe("OneLocationAgentPage", () => {
           kind: "circles",
           circleIds: ["circle_sms"],
         },
+        durationHours: 1,
       }),
     );
   });
@@ -11057,6 +11060,9 @@ describe("OneLocationAgentPage", () => {
     expect(await screen.findByRole("button", { name: /Copy link/i })).toBeTruthy();
     mockGetState.mockRejectedValue(new Error("State refresh unavailable"));
     fireEvent.click(screen.getByRole("button", { name: /Revoke link/i }));
+    expect(mockRevokePublicInvite).not.toHaveBeenCalled();
+    const revokeDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(revokeDialog).getByRole("button", { name: /Revoke link/i }));
     await waitFor(() => expect(mockRevokePublicInvite).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Copy link$/i })).toBeNull());
     expect(screen.queryByRole("button", { name: /^Share$/i })).toBeNull();
@@ -11284,6 +11290,170 @@ describe("OneLocationAgentPage", () => {
         "/one/location?view=people",
         { scroll: false },
       ),
+    );
+  });
+
+  it("asks for confirmation before stopping a single active share in Manage and keeps sharing on cancel", async () => {
+    mockLocationSearchParams("action=active-shares");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [
+        {
+          id: "grant_single_confirm",
+          ownerUserId: "user_a",
+          recipientUserId: "user_b",
+          recipientDisplayName: "Ankit Kumar Singh",
+          status: "active",
+          precision: "exact",
+          durationMode: "timed",
+          expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    const stopBtn = await screen.findByRole("button", {
+      name: /Stop the location share with Ankit Kumar Singh/i,
+    });
+    fireEvent.click(stopBtn);
+
+    expect(mockRevokeGrant).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Stop sharing with Ankit Kumar Singh?");
+    expect(dialog.textContent).toContain("exact spot");
+
+    // Cancelling keeps sharing intact.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Keep sharing/i }));
+    expect(mockRevokeGrant).not.toHaveBeenCalled();
+
+    // Confirming revokes the grant.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Stop the location share with Ankit Kumar Singh/i,
+      }),
+    );
+    const confirmDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /Stop sharing/i }));
+
+    await waitFor(() =>
+      expect(mockRevokeGrant).toHaveBeenCalledWith({
+        vaultOwnerToken: "vault-token",
+        grantId: "grant_single_confirm",
+      }),
+    );
+  });
+
+  it("shows SMS Circle as contact count rather than owner-inclusive people count in Auto-approve", async () => {
+    mockLocationSearchParams("action=settings");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [
+        {
+          id: "circle_sms_contacts",
+          name: "SMS Circle",
+          kind: "other",
+          role: "owner",
+          memberCount: 4,
+          memberLimit: 10,
+          isSystem: true,
+          systemKind: "sms",
+        },
+      ],
+      autoApprovePreference: {
+        enabled: false,
+        scope: null,
+        enabledAt: null,
+        ruleVersion: 0,
+      },
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    expect(
+      await screen.findByRole("heading", { name: "Settings" }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Auto-approve requests" }),
+    );
+    const scopeDialog = await screen.findByRole("dialog");
+    expect(scopeDialog.textContent).toContain("3 contacts");
+    expect(scopeDialog.textContent).not.toContain("4 people");
+    // Default duration for a fresh rule is 1 hour, not No limit.
+    expect(
+      within(scopeDialog).getByRole("button", { name: "1 hour" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("filters circles in ShareFlow when searching for a person", async () => {
+    mockLocationSearchParams("action=share");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [
+        {
+          id: "circle_family_filter",
+          name: "Family",
+          kind: "family",
+          role: "owner",
+          memberCount: 3,
+          memberLimit: 20,
+        },
+        {
+          id: "circle_ankit_crew",
+          name: "Ankit Crew",
+          kind: "friends",
+          role: "owner",
+          memberCount: 2,
+          memberLimit: 20,
+        },
+      ],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    const searchInput = await screen.findByRole("searchbox");
+    expect(screen.getByText("Family")).toBeInTheDocument();
+    expect(screen.getByText("Ankit Crew")).toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "Ankit" } });
+    expect(screen.queryByText("Family")).not.toBeInTheDocument();
+    expect(screen.getByText("Ankit Crew")).toBeInTheDocument();
+  });
+
+  it("clears stale Ask selection when closing AskFlow so reopening starts empty", async () => {
+    window.sessionStorage.setItem(
+      "hushh:one-location:ask-draft",
+      JSON.stringify({
+        search: "",
+        selectedOwnerIds: ["user_b"],
+        requestMessage: "Where are you?",
+        reason: "Meeting up",
+      }),
+    );
+    mockLocationSearchParams("action=ask");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    // Continue from Step 1 to Step 2, then Cancel to close the flow and clear the draft.
+    const continueBtn = await screen.findByRole("button", { name: /^Continue$/i });
+    fireEvent.click(continueBtn);
+    const cancelBtn = await screen.findByRole("button", { name: /^Cancel$/i });
+    fireEvent.click(cancelBtn);
+    await waitFor(() =>
+      expect(
+        window.sessionStorage.getItem("hushh:one-location:ask-draft"),
+      ).toBeNull(),
     );
   });
 });

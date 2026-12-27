@@ -8,12 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname } from "next/navigation";
+import { ApiService } from "@/lib/services/api-service";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
 import { createAgentPkmCaptureGuard } from "@/lib/agent/agent-pkm-capture-runtime";
 import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import {
   WorldModelResearchService,
+  worldModelPlacementRefusal,
   type PwmPreferences,
   type PwmProgress,
   type PwmResult,
@@ -226,6 +228,19 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
       );
     };
     const cleanup = () => { controller.abort(); clearRetry(); };
+    // Expected placement boundary (e.g. BYOC owner hitting hub-only PWM routes):
+    // settle cleanly as unavailable-by-placement without triggering failure state.
+    const settlePlacementUnavailable = () => {
+      clearRetry();
+      latest = { status: "disabled", pkm_written: false };
+      failed = false;
+      retrying = false;
+      live = false;
+      progress = null;
+      validatedFacts = [];
+      retryAt = null;
+      publish();
+    };
     // Read after ensure, so a first-time owner sees the enrolled row; a failed
     // run still reads them, so the off switch stays reachable.
     const readPreferences = () => {
@@ -239,6 +254,15 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
         .catch(() => undefined);
     };
     void (async () => {
+      // Saved memory may warm routing during unlock. Check both sides of that
+      // read without requesting status or assuming an unsettled placement.
+      const skipHubResearch = () => {
+        if (!guard.isCurrent()) return true;
+        if (ApiService.peekRoutingHostingMode(owner) !== "byoc") return false;
+        settlePlacementUnavailable();
+        return true;
+      };
+      if (skipHubResearch()) return;
       // Explicit Update must use a fresh saved-context snapshot, never silently omit it.
       let ownerDecisions: PwmOwnerDecisions | undefined;
       try {
@@ -247,8 +271,9 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
         );
       } catch {
         if (controller.signal.aborted) return;
-        if (explicitRefresh) throw new Error("Saved research context is unavailable");
       }
+      if (skipHubResearch()) return;
+      if (explicitRefresh && !ownerDecisions) throw new Error("Saved research context is unavailable");
       await WorldModelResearchService.observe({
         ...authority,
         // One tab per owner drives research; the others only read status.
@@ -280,6 +305,7 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
           live = false;
           publish();
         },
+        onPlacementUnavailable: settlePlacementUnavailable,
         onResult: (result) => {
           const wasRunning = latest?.status === "pending" || latest?.status === "paused";
           const receivedAt = Date.now();
@@ -331,8 +357,12 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
         failed = true;
       if (failed) retrying = false;
       publish();
-    })().catch(() => {
+    })().catch((error: unknown) => {
       if (controller.signal.aborted) return;
+      if (worldModelPlacementRefusal(error) === "byoc") {
+        settlePlacementUnavailable();
+        return;
+      }
       latest = null;
       failed = true;
       retrying = false;

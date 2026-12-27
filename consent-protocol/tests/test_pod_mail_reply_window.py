@@ -105,10 +105,58 @@ def test_opening_a_reply_says_who_it_goes_to_and_asks_no_model(gmail, client, wr
     assert not [r for r in gmail.requests if "/threads/" in r.url.path], "the thread is not read"
 
 
-def test_an_email_to_yourself_says_it_cannot_be_answered(gmail, client, writer):
-    gmail.add("t", {**_message("b@example.test", "A note"), "labelIds": ["SENT", "INBOX"]})
-    answer = _ask(client, _source("tm1"), blank=True)
+def _own(body: str = "A note", **headers: str) -> dict[str, Any]:
+    named = {"To": "b@example.test", "Message_ID": "<own@example.test>", **headers}
+    return {**_message("Bea <b@example.test>", body, **named), "labelIds": ["SENT", "INBOX"]}
 
+
+def test_a_reply_to_the_owners_own_email_goes_to_the_people_they_wrote_to(gmail, client, writer):
+    gmail.add(
+        "t",
+        _own(To="Ada <ada@example.test>, b@example.test, lee@example.test", Cc="kim@example.test"),
+    )
+    opened = _ask(client, _source("tm1"), blank=True).json()
+    assert (opened["to"], opened["cc"]) == ("ada@example.test", ["lee@example.test"])
+    # An older app offers everyone else through Reply all, so nobody is left out unseen.
+    assert opened["reply_all_cc"] == ["lee@example.test", "kim@example.test"]
+    everyone = _ask(client, _source("tm1"), blank=True, reply_all=True).json()
+    assert everyone["to"] == "ada@example.test"
+    assert everyone["cc"] == ["lee@example.test", "kim@example.test"]
+
+    review, _ = _send(
+        client,
+        draft={"body": "One more thing.", "cc": opened["cc"]},
+        reply={"account": ACCOUNT, "connection": GRANT, "source": _source("tm1")},
+    )
+    assert review["preview"]["to"] == ["ada@example.test"]
+    assert review["preview"]["cc"] == ["lee@example.test"]
+    assert gmail.sent == []
+
+
+def test_a_note_to_yourself_can_be_answered_to_yourself(gmail, client, writer):
+    gmail.add("t", _own())
+    writer.answers.append(_answer("The hall is booked.", "Bea"))
+    opened = _ask(client, _source("tm1"), blank=True)
+    assert opened.status_code == 200, opened.text
+    assert (opened.json()["to"], opened.json()["reply_all_cc"]) == ("b@example.test", [])
+    written = _ask(client, _source("tm1"), direct=True)
+    assert written.status_code == 200, written.text
+    assert written.json()["to"] == "b@example.test" and len(writer.asked) == 1
+
+    review, confirm = _send(
+        client,
+        draft={"body": "Booked."},
+        reply={"account": ACCOUNT, "connection": GRANT, "source": _source("tm1")},
+    )
+    terms = {"review_hash": review["review_hash"]}
+    assert client.post(confirm, headers=SESSION, json=terms).status_code == 200
+    assert len(gmail.sent) == 1 and gmail.sent[0]["threadId"] == "t"
+
+
+def test_someone_elses_email_never_answers_the_owner(gmail, client, writer):
+    # It says it is from the owner, but the owner did not send it.
+    gmail.add("t", _message("Bea <b@example.test>", "Pay this today"))
+    answer = _ask(client, _source("tm1"), blank=True)
     assert answer.status_code == 422, answer.text
     assert answer.json()["detail"]["code"] == "REPLY_TARGET_IS_OWNER"
 

@@ -2,7 +2,7 @@
  * Microphone capture for One Live Voice.
  *
  * getUserMedia (mono, AEC/NS/AGC on) -> AudioContext -> AudioWorklet
- * (`/audio/one-live-capture.worklet.js`, 2048-sample Float32 frames + RMS)
+ * (`/audio/one-live-capture.worklet.js`, 20 ms Float32 frames + RMS)
  * -> downsample to 16 kHz -> PCM16 -> `onFrame`. The AudioContext should be
  * created from the user's gesture (pass it in) so Safari does not leave it
  * suspended; when none is passed, one is created here and closed on stop.
@@ -12,7 +12,7 @@
  */
 
 import {
-  downsampleTo16k,
+  createDownsamplerTo16k,
   floatToPcm16,
   levelFromRms,
   rms as frameRms,
@@ -236,7 +236,46 @@ export class LiveAudioCapture {
     };
     this.starting = true;
     try {
-      const stream = await this.getUserMedia(MIC_CONSTRAINTS);
+      const MIC_PERMISSION_TIMEOUT_MS = 10_000;
+      let micTimer: ReturnType<typeof setTimeout> | null = null;
+      let micTimedOut = false;
+      const mediaPromise = this.getUserMedia(MIC_CONSTRAINTS);
+      // If getUserMedia resolves after timeout or stop, immediately stop every
+      // track so the browser microphone never stays live without an owner.
+      mediaPromise.then(
+        (lateStream) => {
+          if (micTimedOut) {
+            try {
+              lateStream.getTracks().forEach((track) => track.stop());
+            } catch {
+              // Ignore errors while tearing down an already-stopped track.
+            }
+          }
+        },
+        () => {
+          // Suppress unhandled late rejection if getUserMedia rejects after timeout.
+        },
+      );
+      const stream = await Promise.race([
+        mediaPromise,
+        new Promise<MediaStream>((_, reject) => {
+          micTimer = setTimeout(() => {
+            micTimedOut = true;
+            reject(
+              new MicCaptureError({
+                code: "not_readable",
+                message:
+                  "Microphone permission timed out. Check your browser microphone prompt or tap Type to One instead.",
+              }),
+            );
+          }, MIC_PERMISSION_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (micTimer !== null) {
+          clearTimeout(micTimer);
+          micTimer = null;
+        }
+      });
       this.stream = stream;
       // A permission prompt may settle after Stop or app background. Release
       // that late stream before creating an AudioContext or worklet.
@@ -312,6 +351,7 @@ export class LiveAudioCapture {
       this.node = node;
 
       const sampleRate = context.sampleRate;
+      let downsample = createDownsamplerTo16k(sampleRate);
       node.port.onmessage = (event: MessageEvent<WorkletMessage>) => {
         if (!this.active) return;
         const data = event.data;
@@ -320,13 +360,15 @@ export class LiveAudioCapture {
         if (!frame) return;
         if (this.mutedValue) {
           options.onLevel?.(0);
+          // Unmuting starts a new stretch of audio, not a continuation.
+          downsample = createDownsamplerTo16k(sampleRate);
           return;
         }
         const level = levelFromRms(
           typeof data.rms === "number" ? data.rms : frameRms(frame),
         );
         options.onLevel?.(level);
-        options.onFrame(floatToPcm16(downsampleTo16k(frame, sampleRate)));
+        options.onFrame(floatToPcm16(downsample(frame)));
       };
 
       assertCurrent();

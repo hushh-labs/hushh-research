@@ -405,3 +405,43 @@ it("changes history for every readable mailbox in All Mail and only the selected
   await press("change");
   expect(changed()).toEqual([[second.accountId, second.credentialId]]);
 });
+
+function Choice() {
+  const session = usePrivateMailSession();
+  return <>
+    <Probe />
+    <button onClick={() => session?.extendHistory?.({ days: 3 })}>three</button>
+    <button onClick={() => session?.retryBrief()}>resume</button>
+  </>;
+}
+const asked = () => hoisted.brief.mock.calls.map(call => call[3]?.days);
+
+it("goes back to ordinary checks when the agent cannot keep the range the owner chose", async () => {
+  window.localStorage.clear();
+  hoisted.brief.mockImplementation(async (...call) => {
+    if (call[3]) throw Object.assign(new Error("older"), { name: "OlderPodRefusedRequest" });
+    return brief;
+  });
+  render(<PrivateMailSessionProvider><Choice /></PrivateMailSessionProvider>);
+  await settle(50);
+  await press("three");
+  await settle(1_000);
+  expect(asked()).toEqual([undefined, 3, undefined]);
+  expect(state()).toBe("brief");
+});
+
+it("says at once that a silent check stopped, and Resume asks for the same range again", async () => {
+  window.localStorage.clear();
+  hoisted.brief.mockResolvedValueOnce(brief).mockRejectedValueOnce(new MailOverviewError("retryable")).mockResolvedValue(brief);
+  function Failed() {
+    const session = usePrivateMailSession();
+    return <p data-testid="failed">{String(session?.briefError)}</p>;
+  }
+  render(<PrivateMailSessionProvider><Choice /><Failed /></PrivateMailSessionProvider>);
+  await settle(50);
+  await press("three");
+  expect(screen.getByTestId("failed").textContent).toBe("true");
+  await press("resume");
+  expect(asked()).toEqual([undefined, 3, 3]);
+  expect(screen.getByTestId("failed").textContent).toBe("false");
+});

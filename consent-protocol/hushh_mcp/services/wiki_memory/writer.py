@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from hushh_mcp.consent.secret_patterns import find_secret_spans
+from hushh_mcp.one_adk.memory_telemetry import record_wiki_projection_event
 from hushh_mcp.services.wiki_memory.contracts import (
     MAX_CLAIM_CHARS,
     WIKI_HOT_MAX_CHARS,
@@ -323,6 +324,7 @@ class WikiKnowledgeWriter:
             tombstone_ids.append(tb_id)
 
         # Retract matching claims on live wiki pages so projections & recall turn stale.
+        retracted_claims = 0
         for summary in await self.library.list_pages():
             page = await self.library.read_page(summary["page_id"], require_settled=True)
             changed = False
@@ -332,6 +334,7 @@ class WikiKnowledgeWriter:
                 matches_source = bool(target_source_ids.intersection(claim["source_ids"]))
                 if (matches_claim or matches_source) and claim["status"] != "retracted":
                     changed = True
+                    retracted_claims += 1
                     updated_claims.append({**claim, "status": "retracted"})
                     tb_id = await self._emit_tombstone(
                         target_kind="claim",
@@ -369,6 +372,10 @@ class WikiKnowledgeWriter:
         )
         await self.library.write_capture_checkpoint(updated_checkpoint)
         await self.refresh_hot_digest()
+        record_wiki_projection_event(
+            outcome="withdrawn",
+            retracted_count=retracted_claims,
+        )
         return {
             "status": "withdrawn",
             "tombstone_ids": tombstone_ids,
@@ -388,9 +395,14 @@ class WikiKnowledgeWriter:
         synthesizer: SynthesizerFn | None = None,
     ) -> dict[str, Any]:
         """Consolidate eligible conversation events into personal-wiki pages and claims."""
+        started = time.perf_counter()
         start_epoch = self._abort_epoch
         checkpoint = await self.library.read_capture_checkpoint()
         if not checkpoint.capture_opt_in:
+            record_wiki_projection_event(
+                outcome="disabled",
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {
                 "status": "disabled",
                 "saved_page_ids": [],
@@ -470,6 +482,10 @@ class WikiKnowledgeWriter:
 
         if not eligible:
             status = "withdrawn" if skipped.get("withdrawn") and len(skipped) == 1 else "saved"
+            record_wiki_projection_event(
+                outcome="withdrawn" if status == "withdrawn" else "unchanged",
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {
                 "status": status,
                 "saved_page_ids": [],
@@ -478,14 +494,26 @@ class WikiKnowledgeWriter:
             }
 
         if self._abort_epoch != start_epoch:
-            return self._aborted_outcome()
+            outcome_payload = self._aborted_outcome()
+            record_wiki_projection_event(
+                outcome=outcome_payload["status"],
+                candidate_count=len(eligible),
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
+            return outcome_payload
 
         try:
             today = _today_utc()
             registered_sources: list[dict[str, Any]] = []
             for ev, src_id, scrubbed in eligible:
                 if self._abort_epoch != start_epoch:
-                    return self._aborted_outcome()
+                    outcome_payload = self._aborted_outcome()
+                    record_wiki_projection_event(
+                        outcome=outcome_payload["status"],
+                        candidate_count=len(eligible),
+                        elapsed_ms=round((time.perf_counter() - started) * 1000),
+                    )
+                    return outcome_payload
                 obs_date = ev.observed_at or today
                 digest = hashlib.sha256(scrubbed.encode("utf-8")).hexdigest()
                 source = WikiSourceRef(
@@ -518,7 +546,13 @@ class WikiKnowledgeWriter:
                 )
 
             if self._abort_epoch != start_epoch:
-                return self._aborted_outcome()
+                outcome_payload = self._aborted_outcome()
+                record_wiki_projection_event(
+                    outcome=outcome_payload["status"],
+                    candidate_count=len(eligible),
+                    elapsed_ms=round((time.perf_counter() - started) * 1000),
+                )
+                return outcome_payload
 
             saved_page_ids: list[str] = []
             saved_claim_ids: list[str] = []
@@ -530,6 +564,12 @@ class WikiKnowledgeWriter:
                     idempotency_key=batch_idem,
                 )
                 if receipt.get("state") != "finalized":
+                    record_wiki_projection_event(
+                        outcome="pending",
+                        candidate_count=len(eligible),
+                        error_code="WIKI_BATCH_INCOMPLETE",
+                        elapsed_ms=round((time.perf_counter() - started) * 1000),
+                    )
                     return {
                         "status": "pending",
                         "batch_id": receipt.get("batch_id"),
@@ -549,6 +589,11 @@ class WikiKnowledgeWriter:
                 latest_cp.edit_generation != checkpoint.edit_generation
                 or not latest_cp.capture_opt_in
             ):
+                record_wiki_projection_event(
+                    outcome="withdrawn",
+                    candidate_count=len(eligible),
+                    elapsed_ms=round((time.perf_counter() - started) * 1000),
+                )
                 return {
                     "status": "withdrawn",
                     "saved_page_ids": [],
@@ -580,6 +625,11 @@ class WikiKnowledgeWriter:
                 )
             )
             await self.refresh_hot_digest()
+            record_wiki_projection_event(
+                outcome="saved" if saved_claim_ids else "unchanged",
+                materialized_count=len(saved_claim_ids),
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {
                 "status": "saved",
                 "saved_page_ids": saved_page_ids,
@@ -588,6 +638,12 @@ class WikiKnowledgeWriter:
             }
         except WikiRefused as exc:
             if exc.code == "WIKI_BATCH_INCOMPLETE":
+                record_wiki_projection_event(
+                    outcome="pending",
+                    candidate_count=len(eligible),
+                    error_code=exc.code,
+                    elapsed_ms=round((time.perf_counter() - started) * 1000),
+                )
                 return {
                     "status": "pending",
                     "code": exc.code,
@@ -595,6 +651,12 @@ class WikiKnowledgeWriter:
                     "saved_claim_ids": [],
                     "skipped_reasons": skipped,
                 }
+            record_wiki_projection_event(
+                outcome="failed",
+                conflicted_count=1 if exc.code == "WIKI_CONFLICT" else 0,
+                error_code=exc.code,
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {
                 "status": "failed",
                 "code": exc.code,
@@ -612,10 +674,19 @@ class WikiKnowledgeWriter:
         page_title: str = DEFAULT_WORKING_PAGE_TITLE,
     ) -> dict[str, Any]:
         """Apply pod schema-2 fact review operations (remember/supersede/retract) to the canonical wiki."""
+        started = time.perf_counter()
         checkpoint = await self.library.read_capture_checkpoint()
         if not checkpoint.capture_opt_in:
+            record_wiki_projection_event(
+                outcome="disabled",
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {"status": "disabled", "saved_page_ids": [], "saved_claim_ids": []}
         if through_seq <= checkpoint.pod_reviewed_through_seq:
+            record_wiki_projection_event(
+                outcome="unchanged",
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {"status": "saved", "saved_page_ids": [], "saved_claim_ids": [], "deduped": True}
 
         validated_page_id = validate_page_id(page_id)
@@ -629,6 +700,12 @@ class WikiKnowledgeWriter:
             source_ids = list(existing_page["source_ids"])
         except WikiRefused as exc:
             if exc.code != "WIKI_NOT_FOUND":
+                record_wiki_projection_event(
+                    outcome="failed",
+                    conflicted_count=1 if exc.code == "WIKI_CONFLICT" else 0,
+                    error_code=exc.code,
+                    elapsed_ms=round((time.perf_counter() - started) * 1000),
+                )
                 return {
                     "status": "failed",
                     "code": exc.code,
@@ -751,6 +828,12 @@ class WikiKnowledgeWriter:
             idempotency_key=f"pod_review_batch:{through_seq}",
         )
         if receipt.get("state") != "finalized":
+            record_wiki_projection_event(
+                outcome="pending",
+                candidate_count=len(operations),
+                error_code="WIKI_BATCH_INCOMPLETE",
+                elapsed_ms=round((time.perf_counter() - started) * 1000),
+            )
             return {"status": "pending", "saved_page_ids": [], "saved_claim_ids": []}
 
         next_gen = checkpoint.edit_generation + (1 if pending_tombstones else 0)
@@ -781,6 +864,12 @@ class WikiKnowledgeWriter:
             )
         )
         await self.refresh_hot_digest()
+        record_wiki_projection_event(
+            outcome="saved" if (saved_claim_ids or pending_tombstones) else "unchanged",
+            materialized_count=len(saved_claim_ids),
+            retracted_count=len(pending_tombstones),
+            elapsed_ms=round((time.perf_counter() - started) * 1000),
+        )
         return {
             "status": "saved",
             "saved_page_ids": [validated_page_id],

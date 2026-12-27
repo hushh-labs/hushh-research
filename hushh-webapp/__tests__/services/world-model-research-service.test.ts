@@ -23,6 +23,7 @@ vi.mock("@/lib/vault/one-chat-key", () => ({
 import { ApiError } from "@/lib/services/api-client";
 import {
   WorldModelResearchService,
+  worldModelPlacementRefusal,
   pwmReportSchema,
   pwmResultSchema,
 } from "@/lib/services/world-model-research-service";
@@ -966,6 +967,133 @@ describe("PWM live progress", () => {
     expect(onProgress.mock.calls.at(-1)?.[0].searches_used).toBe(at.length);
     controller.abort();
     await expect(run).rejects.toThrow();
+  });
+
+  it.each(["pending", "unplaced", undefined])("retries %s placement and recovers without disabling research", async (hostingMode) => {
+    const code = "AGENT_PRIVATE_RUNTIME_REQUIRED";
+    const saved = { status: "saved", pkm_written: false };
+    api.mockRejectedValueOnce(new ApiError(code, 409, { detail: { code, hostingMode } }))
+      .mockResolvedValueOnce(saved);
+    const onResult = vi.fn();
+    const onInterrupted = vi.fn();
+    const onPlacementUnavailable = vi.fn();
+    const run = WorldModelResearchService.observe({
+      ...session, signal: new AbortController().signal, onResult, onInterrupted, onPlacementUnavailable,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(onInterrupted).toHaveBeenCalledOnce();
+    await vi.runAllTimersAsync();
+    await run;
+    expect(api.mock.calls.map(call => call[0])).toEqual(["/api/one/world-model/ensure", "/api/one/world-model/jobs"]);
+    expect(onPlacementUnavailable).not.toHaveBeenCalled();
+    expect(onResult).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it("retains a refused ensure through the POST cooldown when no job exists yet", async () => {
+    api.mockRejectedValueOnce(new ApiError("Request failed: 409", 409, {
+      error: { detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED:pending" } },
+    })).mockImplementation(async path => path.endsWith("/jobs")
+      ? { status: "unavailable", pkm_written: false }
+      : { status: "saved", pkm_written: false });
+    const onResult = vi.fn();
+    const run = WorldModelResearchService.observe({
+      ...session, signal: new AbortController().signal, onResult,
+    });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(onResult).not.toHaveBeenCalled();
+    expect(api.mock.calls.filter(([path]) => path.endsWith("/ensure"))).toHaveLength(1);
+    await vi.runAllTimersAsync();
+    await run;
+    expect(api.mock.calls.filter(([path]) => path.endsWith("/ensure"))).toHaveLength(2);
+    expect(onResult).toHaveBeenCalledExactlyOnceWith({ status: "saved", pkm_written: false });
+  });
+
+  it("treats BYOC 409 AGENT_PRIVATE_RUNTIME_REQUIRED on ensure, jobs, and stream as a clean placement boundary without retrying or throwing", async () => {
+    const byocError = new ApiError("AGENT_PRIVATE_RUNTIME_REQUIRED", 409, {
+      detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED", hostingMode: "byoc" },
+    });
+    expect(worldModelPlacementRefusal(byocError)).toBe("byoc");
+    expect(
+      worldModelPlacementRefusal(
+        new ApiError("Wait for current research, then update your research details.", 409, {
+          detail: "Wait for current research, then update your research details.",
+        }),
+      ),
+    ).toBeNull();
+    expect(worldModelPlacementRefusal(new ApiError("AGENT_PRIVATE_RUNTIME_REQUIRED", 503))).toBeNull();
+
+    // 1. POST /ensure -> 409 AGENT_PRIVATE_RUNTIME_REQUIRED settles via onPlacementUnavailable without onInterrupted or retries.
+    api.mockRejectedValueOnce(byocError);
+    const onPlacementUnavailable = vi.fn();
+    const onInterrupted = vi.fn();
+    const onResult = vi.fn();
+    await WorldModelResearchService.observe({
+      ...session,
+      signal: new AbortController().signal,
+      onResult,
+      onInterrupted,
+      onPlacementUnavailable,
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(onPlacementUnavailable).toHaveBeenCalledTimes(1);
+    expect(onInterrupted).not.toHaveBeenCalled();
+    expect(onResult).not.toHaveBeenCalled();
+
+    // 2. GET /jobs (readOnly follower) -> 409 AGENT_PRIVATE_RUNTIME_REQUIRED falls back to disabled result when callback omitted.
+    api.mockReset();
+    api.mockRejectedValueOnce(new ApiError("Request failed: 409", 409, {
+      detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED:byoc" },
+    }));
+    const onFollowerResult = vi.fn();
+    await WorldModelResearchService.observe({
+      ...session,
+      readOnly: true,
+      signal: new AbortController().signal,
+      onResult: onFollowerResult,
+      onInterrupted,
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(api.mock.calls[0]?.[0]).toBe("/api/one/world-model/jobs");
+    expect(onFollowerResult).toHaveBeenCalledWith({ status: "disabled", pkm_written: false });
+    expect(onInterrupted).not.toHaveBeenCalled();
+
+    // 3. GET /jobs/stream -> 409 AGENT_PRIVATE_RUNTIME_REQUIRED stops streaming immediately without retrying GET /jobs.
+    api.mockReset();
+    streamFetch.mockReset();
+    api.mockResolvedValueOnce(pending);
+    streamFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED", hostingMode: "byoc" } }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const onStreamPlacement = vi.fn();
+    const streamRun = WorldModelResearchService.observe({
+      ...session,
+      signal: new AbortController().signal,
+      onResult: vi.fn(),
+      onInterrupted,
+      onPlacementUnavailable: onStreamPlacement,
+    });
+    await vi.runAllTimersAsync();
+    await streamRun;
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(streamFetch).toHaveBeenCalledTimes(1);
+    expect(onStreamPlacement).toHaveBeenCalledTimes(1);
+    expect(onInterrupted).not.toHaveBeenCalled();
+
+    // 4. Negative control: unrelated 409 (PublicProfilesChanged) and 403 still reject.
+    api.mockReset();
+    api.mockRejectedValueOnce(new ApiError("Wait for current research.", 409, { detail: "Wait for current research." }));
+    await expect(
+      WorldModelResearchService.observe({
+        ...session,
+        signal: new AbortController().signal,
+        onResult: vi.fn(),
+        onPlacementUnavailable: vi.fn(),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });
 
