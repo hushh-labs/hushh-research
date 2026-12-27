@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -396,3 +397,43 @@ def test_a_healthy_release_records_its_agent_image_only_when_it_has_one(repo, im
     )
     note = _git(repo, "for-each-ref", "--format=%(contents)", "refs/tags/deployed/uat/")
     assert (f"pod_image: {image}" in note.splitlines()) if image else ("pod_image" not in note)
+
+
+@pytest.mark.parametrize("environment", ["dev-implementation", "uat-implementation", "production"])
+def test_the_release_verifier_starts_from_the_tools_each_lane_preserves(environment, tmp_path):
+    """It loads its sibling at start, so a lane that copies only one loses its receipt."""
+    lane = (ROOT / f".github/workflows/deploy-{environment}.yml").read_text()
+    tools, checkout = tmp_path / "release-tools", tmp_path / "older" / "scripts/ci"
+    tools.mkdir()
+    checkout.mkdir(parents=True)
+    lines = lane.replace("\\\n", " ").splitlines()
+    for line in lines:
+        words = line.split()
+        if words[:1] == ["cp"] and words[-1].startswith('"${RUNNER_TEMP}/release-tools/'):
+            for source in words[1:-1]:
+                if re.fullmatch(r"scripts/ci/[\w-]+\.py", source):
+                    shutil.copy(ROOT / source, tools)
+    for names in re.findall(r'for tool in ([^;]+); do\s+cp "scripts/ci/\$tool"', "\n".join(lines)):
+        for name in names.split():
+            shutil.copy(CI / name, tools)
+    places = [tools]
+    if environment == "production":
+        # An older application gets current tools back in its own scripts folder.
+        restored = set(
+            re.findall(r'"\$\{RUNNER_TEMP\}/release-tools/([\w-]+\.py)"[^\n]* scripts/ci/', lane)
+        )
+        loops = re.findall(
+            r'for tool in ([^;]+); do\s+cp "\$\{RUNNER_TEMP\}/release-tools/\$tool" "scripts/ci/',
+            lane,
+        )
+        for name in restored | {word for loop in loops for word in loop.split()}:
+            if (tools / name).is_file():
+                shutil.copy(tools / name, checkout)
+        places.append(checkout)
+    for place in places:
+        started = subprocess.run(  # noqa: S603 - the lane's own preserved tool
+            [sys.executable, "-B", str(place / "verify-predecessor-acceptance.py"), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        assert started.returncode == 0, started.stderr[-400:]

@@ -643,7 +643,7 @@ jobs:
           mkdir -p deploy/phone deploy/sso
           cp "${RUNNER_TEMP}/release-tools/phone/"*.py deploy/phone/
           cp "${RUNNER_TEMP}/release-tools/sso/"* deploy/sso/
-          for tool in verify-predecessor-acceptance.py release_acceptance_provenance.py production_recovery_ci.py await-prebuilt-image.sh uat_backend_build_config.py; do
+          for tool in verify-predecessor-acceptance.py image_input_manifest.py release_acceptance_provenance.py production_recovery_ci.py await-prebuilt-image.sh uat_backend_build_config.py; do
             cp "${RUNNER_TEMP}/release-tools/$tool" "scripts/ci/$tool"
           done
           cp "${RUNNER_TEMP}/release-tools/verify-cloudrun-revision-provenance.py" scripts/ci/
@@ -699,7 +699,7 @@ jobs:
             scripts/ci/account-deletion-fence-decision.py
           mkdir -p deploy/account-deletion
           cp "${RUNNER_TEMP}/release-tools/account-deletion/"* deploy/account-deletion/
-          cp "${RUNNER_TEMP}/release-tools/verify-predecessor-acceptance.py" scripts/ci/
+          cp "${RUNNER_TEMP}/release-tools/verify-predecessor-acceptance.py" "${RUNNER_TEMP}/release-tools/image_input_manifest.py" scripts/ci/
           cp "${RUNNER_TEMP}/release-tools/release_acceptance_provenance.py" scripts/ci/
           cp "${RUNNER_TEMP}/release-tools/uat_exact_ci.py" "${RUNNER_TEMP}/release-tools/github_security_authority.py" "${RUNNER_TEMP}/release-tools/verify-protected-pipeline-edits.py" scripts/ci/
           cp "${RUNNER_TEMP}/release-tools/ci-governance.json" config/ci-governance.json
