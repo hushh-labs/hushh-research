@@ -63,7 +63,9 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - A tab never has a second row of tabs under it. The list menu offers **Snoozed**
   with its count while something is. Sent has
   **Any time**, **Has attachment** and **To**. Drafts has the first two. Results have
-  **Any time**, **Has attachment**, **From** and **Unread**. Overview has none.
+  **Any time**, **Has attachment**, **From**, **To** and **Unread**. Overview has none.
+  **To** and **From** open above the rows. A person has one row there, with all their
+  addresses, and **To** leaves out addresses no one reads.
 - A filter is a real search in Gmail, built and checked on the server from named
   values. Time and attachment stay in the address. A name typed into **To** or **From**
   does not. An empty list says which filters are on, and one press clears them.

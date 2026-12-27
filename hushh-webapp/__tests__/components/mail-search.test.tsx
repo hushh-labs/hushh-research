@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailInbox } from "@/components/gmail/mail-inbox";
+import { filtersForAgent } from "@/lib/mail/mail-filters";
 import type { MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -129,6 +130,31 @@ describe("Mail search", () => {
     await act(async () => undefined);
     expect(screen.getByText("No emails match.")).toBeVisible();
     expect(window.location.href).not.toContain("zebra");
+  });
+
+  it("offers a person once in To, with every address, and nobody who cannot be written to", async () => {
+    mail.page.mockResolvedValue(answer([
+      mailRow("one"), mailRow("two", { sender_address: "maya@home.test" }), mailRow("files", { sender: "Maya (via Files)", sender_address: "files-noreply@files.test" }),
+    ]));
+    type("budget");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    const to = screen.getByRole("button", { name: "To" });
+    fireEvent.click(to);
+    const name = screen.getByRole("textbox", { name: "Name or email address" });
+    expect(name).toHaveFocus();
+    fireEvent.change(name, { target: { value: "maya" } });
+    const choice = within(screen.getByRole("group", { name: "To" }));
+    expect(choice.getAllByRole("button").map((button) => button.textContent)).toEqual(["Maya Raomaya.rao@example.test, maya@home.test", "To “maya”"]);
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(to).toHaveFocus();
+    fireEvent.click(to);
+    fireEvent.change(screen.getByRole("textbox", { name: "Name or email address" }), { target: { value: "maya" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "To" })).getByRole("button", { name: /^Maya Rao/ }));
+    await act(async () => undefined);
+    const { filters } = mail.page.mock.lastCall![1];
+    expect(filtersForAgent(filters)).toEqual({ to: ["maya.rao@example.test", "maya@home.test"] });
+    expect(screen.getByRole("button", { name: "To Maya Rao. Change" })).toHaveFocus();
   });
 
   it("forgets the people and the search when the vault session changes", async () => {
