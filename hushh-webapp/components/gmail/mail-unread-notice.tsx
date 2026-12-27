@@ -11,6 +11,9 @@ const emails = (count: number) => (count === 1 ? "1 email" : `${count.toLocaleSt
 /** The owner's own ask. `begun` once the check it started is under way. */
 type Ask = { count: number; needs: ReadonlySet<string>; begun: boolean };
 
+/** What the owner's check came to. `found` only grows, and is `settled` once another check starts. */
+type Outcome = { count: number; needs: ReadonlySet<string>; found: readonly string[]; settled: boolean };
+
 /**
  * Mail One has listed and not checked yet, and the way to have it checked. One entry per mailbox shown.
  * After the owner asks it says that One is checking, and then what came of it.
@@ -27,16 +30,21 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
   listing?: boolean;
 }) {
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [done, setDone] = useState<Pick<Ask, "count" | "needs"> | null>(null);
+  const [done, setDone] = useState<Outcome | null>(null);
   const count = pending.reduce((sum, row) => sum + row.count, 0);
   const failed = checkFailed || pending.some(row => row.failed);
   if (ask && !ask.begun && busy) setAsk({ ...ask, begun: true });
   if (ask?.begun && !busy) {
     setAsk(null);
-    setDone(failed ? null : { count: ask.count - count, needs: ask.needs });
+    setDone(failed ? null : { count: ask.count - count, needs: ask.needs, found: [], settled: false });
   }
-  // Counted now and not when the check ended: follow-ups found by it arrive a moment later.
-  const found = done ? needs.filter(id => !done.needs.has(id)).length : 0;
+  // Follow-ups found by the check arrive a moment after it ends, so they are added until another check starts.
+  // A card the owner puts away was still found by it.
+  if (done && !done.settled) {
+    const late = busy ? [] : needs.filter(id => !done.needs.has(id) && !done.found.includes(id));
+    if (busy || late.length) setDone({ ...done, found: [...done.found, ...late], settled: busy });
+  }
+  const found = done?.found.length ?? 0;
   const outcome = !done ? null : done.count <= 0 ? "That check did not get to them. Try again in a few minutes." : `One checked ${emails(done.count)}. ${found
     ? `${found} new ${found === 1 ? "one needs" : "ones need"} you, under Needs your attention.`
     : "Nothing new needs you."}`;

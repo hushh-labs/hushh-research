@@ -633,7 +633,7 @@ export function PrivateMailOverview({
         />
       ) : sections()}
       <MailUnreadNotice
-        key={scope}
+        key={JSON.stringify([scope, lanes.map(({ box }) => placeOf(box))])}
         pending={pending}
         needs={(cards ?? []).filter(ownerActs).map(card => `${card.origin?.account ?? ""}/${card.id}`)}
         failed={lanes.some(lane => lane.error)}
