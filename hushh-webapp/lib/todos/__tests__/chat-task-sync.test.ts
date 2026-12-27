@@ -162,6 +162,21 @@ describe("chat-task-sync", () => {
     expect(await move("2026-12-27")).toEqual({ synced: false, reason: "pkm_write_failed" });
   });
 
+  it("renames a reminder and leaves its time alone", async () => {
+    mocks.load.mockResolvedValue({ tasks: [makeTodo()] });
+    mocks.update.mockClear().mockResolvedValue({ success: true });
+    const change = (over: Record<string, string | null>) =>
+      syncChatRescheduledTaskToTodoList({ ...session, taskId: "task_abc", ...over });
+    expect(await change({ newTitle: "Buy a card", notes: "Blue" })).toMatchObject({
+      synced: true, todo: { title: "Buy a card", notes: "Blue", date: "2026-12-26", time: "09:30" } });
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith({ ...session, taskId: "todo_1", update: { title: "Buy a card", notes: "Blue" } });
+    // A time that cannot be read changes nothing, not even the title.
+    expect(await change({ newTitle: "Buy a card", dueAt: "soon" })).toEqual({ synced: false, reason: "invalid_due" });
+    expect(await change({})).toEqual({ synced: false, reason: "invalid_due" });
+    expect(await change({ newTitle: "Buy birthday gift" })).toMatchObject({ synced: true });
+    expect(mocks.update).toHaveBeenCalledOnce();
+  });
+
   it("removes a matching task cleanly and refuses to claim removal when missing", async () => {
     const existing = makeTodo();
     mocks.load.mockResolvedValueOnce({ tasks: [existing] });

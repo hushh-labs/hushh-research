@@ -1212,6 +1212,36 @@ def test_replies_asked_for_together_survive_calls_that_finish_in_any_order(monke
     assert _asked_for(context) == {"1": ("accepted", None), "2": ("declined", None)}
 
 
+def test_the_app_receives_one_card_holding_both_replies(monkeypatch):
+    from google.genai import types
+
+    from hushh_mcp.one_adk.native_chat_output import client_directives
+
+    context = _signed_invitations(monkeypatch, "Standup", "Huddle")
+    context.invocation_id = "turn-1"
+    key = "hussh:pending_directive:calendar_invitations"
+    results = [
+        asyncio.run(tools.open_calendar_invitation(context, 1, "accepted")),
+        asyncio.run(tools.open_calendar_invitation(context, 2, "declined")),
+    ]
+    event = SimpleNamespace(
+        id="event-1",
+        partial=False,
+        actions=SimpleNamespace(state_delta={key: context.state[key]}),
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(name="open_calendar_invitation", response=result)
+                for result in results
+            ],
+        ),
+    )
+    [card] = client_directives(event)
+    review = card["payload"]["review"]
+    assert [ref[0] for ref in review["asked"]] == ["1", "2"]
+    assert [row["decision"] for row in review["rows"]] == ["accepted", "declined"]
+
+
 def test_long_invitation_list_says_how_many_were_left_out(monkeypatch):
     context, result, offer = _list_invitations(monkeypatch, 60)
     assert len(result["events"]) == len(offer["ids"]) == 50

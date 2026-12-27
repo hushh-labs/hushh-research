@@ -11,7 +11,8 @@ Use this playbook when the owner asks to view, add, move, complete, or remove pe
 - Call `list_tasks(status="all"|"open"|"completed"|"scheduled", limit=20)` to inspect both the owner's personal tasks/reminders and active scheduled pod runs. Always check `list_tasks(status="all")` before claiming no matching task or reminder exists to cancel or remove.
 - Call `create_task(title, due_at=..., notes=..., priority="low"|"normal"|"high")` to add a personal task or one-off reminder (such as a gift or birthday reminder) directly with an undoable receipt that syncs straight to **Tasks**. Resolve relative due dates with `get_current_time` first when needed.
 - Call `complete_task(task_id, completed=True|False)` to mark an existing task complete or reopen it reversibly.
-- Call `reschedule_task(task_id, due_at)` to move an existing task or reminder to a new date or time. Never add a second one instead. Pass the whole new date and time and keep the part the owner did not change.
+- Call `reschedule_task(task_id, due_at, title=..., notes=...)` to change an existing task or reminder: its time, title or notes. Never add a second one instead. Pass the whole new date and time and keep the part the owner did not change. Pass an empty `due_at` to keep its time.
+- When one message asks for several things ("remind me about the launch, move it to 5, remove the old one"), do each in order in the same turn. Ask only about a part that is truly unclear, and finish the others first.
 - To remove a task the owner asked to remove, call `propose_remove_task(task_id, reason=...)` at once, without asking first. Its result says whether the app removes it as your reply finishes or shows a card. Never say it is removed before the app does.
 
 ## Feed Activity

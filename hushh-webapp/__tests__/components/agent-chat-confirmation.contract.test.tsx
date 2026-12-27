@@ -195,7 +195,21 @@ describe("task directives in chat", { timeout: 15_000 }, () => {
     const failure = vi.spyOn(morphyToast, "error");
     // Nothing saved matches here, so there is nothing to move.
     await sendTask({ actionId: "tasks.reschedule", type: "tasks.rescheduled", taskId: "task_1", title: "Prepare notes", dueAt: "2030-01-02T09:00:00+00:00" });
-    await waitFor(() => expect(failure).toHaveBeenCalledWith("I couldn’t move this reminder. Try again from Tasks."));
+    await waitFor(() => expect(failure).toHaveBeenCalledWith("I couldn’t change this reminder. Try again from Tasks."));
+    expect(success).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ actionId: "tasks.create", type: "tasks.created", task: { title: "Prepare notes" } }, "I couldn’t save this to Tasks. Ask me again to retry."],
+    [{ actionId: "tasks.complete", type: "tasks.completed", taskId: "task_1", completed: true }, "I couldn’t update this in Tasks. Try again from Tasks."],
+  ] as const)("never calls it saved when Tasks did not take it: %j", async (payload, message) => {
+    const sync = await import("@/lib/todos/chat-task-sync");
+    const failed = { synced: false as const, reason: "pkm_write_failed" };
+    vi.spyOn(sync, "syncChatCreatedTaskToTodoList").mockResolvedValue(failed);
+    vi.spyOn(sync, "syncChatCompletedTaskToTodoList").mockResolvedValue(failed);
+    const success = vi.spyOn(morphyToast, "success"), failure = vi.spyOn(morphyToast, "error");
+    await sendTask(payload);
+    await waitFor(() => expect(failure).toHaveBeenCalledWith(message));
     expect(success).not.toHaveBeenCalled();
   });
 

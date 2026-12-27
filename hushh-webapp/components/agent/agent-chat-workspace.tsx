@@ -10966,18 +10966,22 @@ export function AgentChatWorkspace({
 
       if (toolEvent.actionId === "tasks.reschedule") {
         const title = String(toolEvent.slots?.title ?? "").trim();
+        const previousTitle = String(toolEvent.slots?.previousTitle ?? "").trim();
+        const notes = String(toolEvent.slots?.notes ?? "").trim();
         const moved = await syncChatRescheduledTaskToTodoList({
           taskId: String(toolEvent.slots?.taskId ?? "").trim() || null,
-          title: title || null,
+          title: previousTitle || title || null,
           dueAt: String(toolEvent.slots?.dueAt ?? "").trim() || null,
+          newTitle: previousTitle ? title : null,
+          notes: notes || null,
           userId,
           vaultKey,
           vaultOwnerToken: token,
         });
         const summary = !moved.synced
-          ? "I couldn’t move this reminder. Try again from Tasks."
+          ? "I couldn’t change this reminder. Try again from Tasks."
           : title
-            ? `Moved reminder: ${title}.`
+            ? `${previousTitle || notes ? "Updated" : "Moved"} reminder: ${title}.`
             : "Reminder moved.";
         if (moved.synced) toast.success(summary);
         else toast.error(summary);
@@ -10996,6 +11000,7 @@ export function AgentChatWorkspace({
             ? (toolEvent.slots.task as ChatPodTaskPayload)
             : null;
         const title = String(toolEvent.slots?.title ?? "").trim();
+        let saved = false;
         if (toolEvent.actionId === "tasks.create") {
           const podTask: ChatPodTaskPayload = rawTaskSlot ?? {
             id: typeof toolEvent.slots?.taskId === "string" ? toolEvent.slots.taskId : undefined,
@@ -11006,25 +11011,40 @@ export function AgentChatWorkspace({
             notes: typeof toolEvent.slots?.notes === "string" ? toolEvent.slots.notes : undefined,
             priority: typeof toolEvent.slots?.priority === "string" ? toolEvent.slots.priority : undefined,
           };
-          await syncChatCreatedTaskToTodoList({
+          saved = await syncChatCreatedTaskToTodoList({
             task: podTask,
             userId,
             vaultKey,
             vaultOwnerToken: token,
-          }).catch(() => undefined);
+          }).then(({ synced }) => synced, () => false);
         } else {
           const taskId = String(
             toolEvent.slots?.taskId ?? toolEvent.slots?.task_id ?? rawTaskSlot?.task_id ?? "",
           ).trim();
           const resolvedTitle = title || String(rawTaskSlot?.title ?? "").trim();
-          await syncChatCompletedTaskToTodoList({
+          saved = await syncChatCompletedTaskToTodoList({
             taskId: taskId || null,
             title: resolvedTitle || null,
             completed: toolEvent.slots?.completed !== false,
             userId,
             vaultKey,
             vaultOwnerToken: token,
-          }).catch(() => undefined);
+            // A task Tasks never had is changed in One's list alone, so nothing failed.
+          }).then((sync) => sync.synced || sync.reason === "not_found", () => false);
+        }
+        if (!saved) {
+          // One's list and Tasks are two places. Never call it saved when Tasks did not take it.
+          const summary = toolEvent.actionId === "tasks.create"
+            ? "I couldn’t save this to Tasks. Ask me again to retry."
+            : "I couldn’t update this in Tasks. Try again from Tasks.";
+          toast.error(summary);
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: summary,
+          };
         }
         const summary =
           toolEvent.actionId === "tasks.create"

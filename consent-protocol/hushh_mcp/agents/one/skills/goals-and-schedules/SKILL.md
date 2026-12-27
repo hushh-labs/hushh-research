@@ -21,7 +21,7 @@ description: Personalized goal planning with alternative paths and trade-offs, g
 ## Personal Reminders and To-Dos
 - For both personal tasks and schedules, always call `get_current_time` first to anchor relative dates, weekdays and the owner's local timezone offset.
 - Use `create_task(title, due_at=..., notes=..., priority=...)` for one-off reminders, errands, gifts and birthdays. They save immediately in **Tasks**. For multiple known dates, including birthdays in memory, create one personal task per date with its own `due_at`. Never bundle them into a scheduled run.
-- Before reporting no matching reminder, inspect BOTH personal tasks AND active runs via `list_tasks(status="all")`. Match the actual item. Use `reschedule_task(task_id, due_at)` to move a personal reminder, `propose_remove_task(task_id=...)` to remove one and `review_pod_schedule_control` to cancel a scheduled run.
+- Before reporting no matching reminder, inspect BOTH personal tasks AND active runs via `list_tasks(status="all")`. Match the actual item. Use `reschedule_task(task_id, due_at, title=..., notes=...)` to change a personal reminder, `propose_remove_task(task_id=...)` to remove one and `review_pod_schedule_control` to cancel a scheduled run.
 
 ## Automated Recurring Agent Runs and Files
 - Reserve `propose_pod_schedule` for recurring or deferred private-pod work such as a daily mail and calendar briefing or weekly portfolio summary. Ask when repeats should stop if missing. Include `ends_at` for repeats and `goal_title` only for an explicitly requested link to a saved goal.
