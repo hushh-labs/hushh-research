@@ -354,7 +354,15 @@ async def test_get_my_location_live_summary_excludes_self_and_includes_connectio
                     "recipientUserId": "owner-self-1",
                     "ownerDisplayName": "Myself",
                     "expiresAt": future,
-                }
+                },
+                {
+                    "id": "g-in-friend",
+                    "status": "active",
+                    "ownerUserId": "friend-3",
+                    "recipientUserId": "owner-self-1",
+                    "ownerDisplayName": "Ankit Kumar Singh",
+                    "expiresAt": future,
+                },
             ],
             "circleInvites": [
                 {
@@ -380,7 +388,7 @@ async def test_get_my_location_live_summary_excludes_self_and_includes_connectio
     result = await action_tools.get_my_location_live_summary(SimpleNamespace(state={}))
     assert [g["personName"] for g in result["activePrivateShares"]] == ["Kushal Trivedi"]
     assert result["activePrivateShares"][0]["precision"] == "Nearby area (~1 km)"
-    assert result["activeIncomingShares"] == []
+    assert [g["personName"] for g in result["activeIncomingShares"]] == ["Ankit Kumar Singh"]
     assert result["activeConnectionInvites"]["activeCount"] == 1
     assert "MUST-NOT-LEAK" not in str(result)
 

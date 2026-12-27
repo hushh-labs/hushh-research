@@ -2568,9 +2568,12 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
                 for g in (pod_loc.get("ownerGrants") or [])
                 if _grant_is_live(g, now) and not _is_self_grant(g, user_id, incoming=False)
             ]
+            raw_received_grants = (
+                pod_loc.get("receivedGrants") or pod_loc.get("recipientGrants") or []
+            )
             recipient_grants = [
                 g
-                for g in (pod_loc.get("recipientGrants") or [])
+                for g in raw_received_grants
                 if _grant_is_live(g, now) and not _is_self_grant(g, user_id, incoming=True)
             ]
             connection_invites_summary = _fresh_connection_invites_summary(
