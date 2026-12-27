@@ -505,7 +505,7 @@ describe("supported connector catalog", () => {
     expect(await detail.findByText("Primary · Reading only")).toBeVisible();
     expect(detail.getByRole("switch", { name: /Calendar background preparation/ })).toBeChecked();
     // Plain words, and no "On" beside a switch that already shows it (UAT-11).
-    expect(detail.getByText("Prepares drafts and saves useful information while you’re away.")).toBeVisible();
+    expect(detail.getByText("Lets One look when there is something new in Google Calendar while you’re away, up to 24 times a day, to prepare drafts and save useful details. It can’t send or delete anything.")).toBeVisible();
     expect(detail.queryByText(/durable takeaways|^On ·/)).toBeNull();
     expect(detail.queryByText("Allowed · review required")).toBeNull();
     expect(detail.getByRole("button", { name: "Allow changes" })).toBeEnabled();

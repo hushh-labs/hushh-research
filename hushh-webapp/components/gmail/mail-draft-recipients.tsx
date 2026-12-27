@@ -47,7 +47,8 @@ export function MailDraftRecipients({
   const firstField = useRef<HTMLInputElement>(null);
   const [cc, setCc] = useState("");
   const [bcc, setBcc] = useState("");
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<{ cc?: string; bcc?: string }>({});
+  const say = (kind: "cc" | "bcc", text?: string) => setProblem((now) => ({ ...now, [kind]: text }));
   const current = { cc: draft.cc ?? [], bcc: draft.bcc ?? [] };
   const total = current.cc.length + current.bcc.length;
   // Cc and Bcc stay out of the way until asked for; people already chosen are never hidden.
@@ -59,22 +60,20 @@ export function MailDraftRecipients({
   function commit(kind: "cc" | "bcc", text: string, clear: () => void) {
     if (!text.trim()) return;
     const parsed = parseAddresses(text);
-    if (parsed.problem) return setProblem(parsed.problem);
+    if (parsed.problem) return say(kind, parsed.problem);
     const other = kind === "cc" ? current.bcc : current.cc;
     const added = parsed.addresses.filter(
       (address) => !draft.to.toLowerCase().split(/,\s*/).includes(address) && !current[kind].includes(address) && !other.includes(address),
     );
-    if (total + added.length > MAX_EXTRA) return setProblem(`You can add at most ${MAX_EXTRA} more people.`);
-    setProblem("");
+    if (total + added.length > MAX_EXTRA) return say(kind, `You can add at most ${MAX_EXTRA} more people.`);
+    say(kind);
     clear();
     if (added.length) onChange({ ...draft, [kind]: [...current[kind], ...added] });
   }
   function remove(kind: "cc" | "bcc", address: string) {
-    setProblem("");
     onChange({ ...draft, [kind]: current[kind].filter((value) => value !== address) });
   }
   function toggleReplyAll(on: boolean) {
-    setProblem("");
     const withoutThem = current.cc.filter((address) => !replyAllCc.includes(address));
     const next = on ? [...withoutThem, ...replyAllCc.filter((a) => !current.bcc.includes(a))] : withoutThem;
     onChange({ ...draft, cc: next, replyAll: on });
@@ -122,8 +121,13 @@ export function MailDraftRecipients({
                 inputMode="email"
                 autoComplete="off"
                 aria-label={kind === "cc" ? "Add Cc" : "Add Bcc"}
+                aria-invalid={Boolean(problem[kind])}
+                aria-describedby={problem[kind] ? `${id}-${kind}-problem` : undefined}
                 value={kind === "cc" ? cc : bcc}
-                onChange={(event) => (kind === "cc" ? setCc : setBcc)(event.target.value)}
+                onChange={(event) => {
+                  (kind === "cc" ? setCc : setBcc)(event.target.value);
+                  say(kind);
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
                   event.preventDefault();
@@ -131,9 +135,9 @@ export function MailDraftRecipients({
                 }}
                 onBlur={() => commit(kind, kind === "cc" ? cc : bcc, () => (kind === "cc" ? setCc : setBcc)(""))}
               />
+              {problem[kind] ? <p id={`${id}-${kind}-problem`} className={styles.problem} role="alert">{problem[kind]}</p> : null}
             </div>
           ))}
-          {problem && <p className={styles.problem} role="alert">{problem}</p>}
         </div>
       )}
     </div>

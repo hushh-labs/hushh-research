@@ -678,7 +678,7 @@ account. The booking workspace supplies the accounts that can receive public boo
 agent may hold separate Calendar credentials for its owner-only work. The server requires Calendar
 list access for each selected conflict account before it makes the link. Guest availability checks
 use those reviewed accounts and the server applies its own defaults:
-every day, all 24 hours (stored as 00:00 to 23:59, read as the whole civil day), in the owner's time zone until the owner sets hours, 15 minutes notice, no
+weekdays 9 AM to 6 PM in the owner's time zone until the owner sets hours, 15 minutes notice, no
 buffers, 30 days ahead and instant booking. Hours stay editable through One in chat; the review One
 prepares there is [BookingReview](../../components/calendar/booking-review.tsx). It keeps its fields, never prints the weekly hours behind a link, and never asks which calendars to check: conflicts use every connected calendar the server reviewed. Its title and length come from the same link record the saved link, the guest page and One's reply use (a new link without a title of its own is named from its length, such as 45 Min Meeting). Location
 and Destination Account are labeled searchable combobox controls, never native selects: Location is fixed and

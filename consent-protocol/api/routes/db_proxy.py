@@ -199,6 +199,7 @@ class OneChatOnboardingState(BaseModel):
     """Bounded chat-onboarding progress. Deliberately has no free-form field."""
 
     version: Literal[1] = 1
+    firstChat: bool = False
     status: Literal["in_progress", "completed"]
     answered: list[Literal["name", "focus", "tone"]] = Field(default_factory=list, max_length=3)
     skipped: list[Literal["name", "focus", "tone"]] = Field(default_factory=list, max_length=3)
@@ -543,6 +544,11 @@ async def vault_pre_vault_state(
     """
     user_id = request.userId or firebase_uid
     verify_user_id_match(firebase_uid, user_id)
+
+    if request.setupCompleted is not None or request.oneChatOnboarding is not None:
+        from api.middlewares.one_preference_budget import require_one_write_budget
+
+        await require_one_write_budget(user_id)
 
     try:
         service = VaultKeysService()

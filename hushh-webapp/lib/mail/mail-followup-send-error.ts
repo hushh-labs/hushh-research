@@ -13,6 +13,10 @@ const REFUSALS: Readonly<Record<string, string>> = {
   SCHEDULE_OUTCOME_UNCERTAIN: "The last send could not be confirmed. Check your Sent mail first.",
   SCHEDULE_OWNER_POD_REQUIRED: "Sending is not available right now. Try again soon.",
   SCHEDULE_MODEL_UNAVAILABLE: "Sending is not available right now. Try again soon.",
+  // The app's own checks: nothing was handed to the pod.
+  SCHEDULE_OWNER_CHANGED: "Your sign-in was refreshed, so this was not scheduled. Try again.",
+  SCHEDULE_OWNER_POD_CHANGED: "Your private agent changed, so this was not scheduled. Try again.",
+  SCHEDULE_UNAVAILABLE: "Sending later is not available here. Send it now or save a draft.",
 };
 
 const FALLBACK = "This send could not be scheduled. Try again.";
@@ -23,9 +27,9 @@ export function sendRefusal(code: string): string {
 }
 
 /** The owner's words for any failure while approving a send. */
-export function sendFailure(cause: unknown, code?: string): string {
+export function sendFailure(cause: unknown, code?: string, fallback = FALLBACK): string {
   if (code) return sendRefusal(code);
   const message = cause instanceof Error ? cause.message : "";
   // A readable sentence from the app is shown as it is; anything shaped like a code is not.
-  return message && !/^[A-Z][A-Z0-9_]{3,}$/.test(message) ? message : FALLBACK;
+  return message && !/^[A-Z][A-Z0-9_]{3,}$/.test(message) ? message : REFUSALS[message] ?? fallback;
 }

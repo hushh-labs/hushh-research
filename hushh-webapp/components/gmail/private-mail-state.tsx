@@ -14,6 +14,7 @@ export function PrivateMailState({
   onReconnect,
   onAdd,
   onRetry,
+  onShowAll,
 }: {
   cause: "checking" | "failed" | "upgrade" | "expired" | "choose" | "none";
   email?: string | null;
@@ -21,13 +22,16 @@ export function PrivateMailState({
   onReconnect: () => void;
   onAdd: () => void;
   onRetry: () => void;
+  /** Missing when no mailbox can be read. */
+  onShowAll?: () => void;
 }) {
+  const showAll = onShowAll && { label: "Show all mailboxes", run: onShowAll };
   const copy = {
     checking: { text: "Checking your mailboxes…", action: null },
     failed: { text: "Couldn’t check your mailboxes. Check the connection to your private agent.", action: { label: "Try again", run: onRetry } },
     upgrade: { text: `${email ? `Reconnect ${email}` : "Reconnect Gmail"} to move your mailbox onto your private agent.`, action: { label: "Reconnect", run: onReconnect } },
     expired: { text: `${email ? `Mail access for ${email}` : "Mail access"} has expired. Reconnect to see its mail.`, action: { label: "Reconnect", run: onReconnect } },
-    choose: { text: "Choose a mailbox from the menu above to see its mail.", action: null },
+    choose: { text: "The mailbox you chose is not connected.", action: showAll },
     none: { text: "Connect a Google account to see your mail here.", action: { label: "Add account", run: onAdd } },
   }[cause];
   return (
@@ -38,6 +42,7 @@ export function PrivateMailState({
           {copy.action.label}
         </button>
       ) : null}
+      {cause === "expired" && showAll ? <button type="button" className={styles.link} disabled={busy} onClick={showAll.run}>{showAll.label}</button> : null}
     </div>
   );
 }

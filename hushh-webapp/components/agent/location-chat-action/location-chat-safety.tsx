@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { LocationChatSend } from "./location-chat-send";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
-import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
+import { EmergencyCallLink, SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
 import { Button } from "@/components/ui/button";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { LocationSafetyAction } from "@/lib/agent/main-chat-location-contract";
@@ -28,17 +29,19 @@ import { locationReviewDecision, locationTextPage, nextLocationTextPage, type Lo
 import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
+const REVIEW_TIMEOUT_MS = 15_000;
+
 function personName(person: OneLocationRecipient) {
   return person.displayName.trim() || "Emergency contact";
 }
 
 function deliveryStatus(result: ChatSosDelivery | null): SosDispatchStatus | undefined {
   if (!result) return undefined;
-  if (result.delivery.some((row) => row.alerted === true || (!row.failed && row.alerted === false))) {
+  if (result.delivery.some((row) => row.alerted === true)) {
     return "sent";
   }
   if (result.emailed) return "email-only";
-  return result.delivery.some((row) => row.alerted === null && !row.failed) ? "unconfirmed" : "failed";
+  return result.delivery.some((row) => !row.failed) ? "unconfirmed" : "failed";
 }
 
 function deliveryFacts(result: ChatSosDelivery) {
@@ -141,6 +144,16 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     };
   }, [allowReview, closed, loadReview, ownerId, refreshKey]);
 
+  // Bound only the read. A timeout must never replay a send or stop request.
+  useEffect(() => {
+    if (!allowReview || closed || review || error || action === "sms_contacts") return;
+    const timer = window.setTimeout(() => {
+      ++readRevision.current;
+      setError("Checking your alert took too long. Try again or cancel.");
+    }, REVIEW_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [action, allowReview, closed, error, refreshKey, review]);
+
   useEffect(() => {
     if (!editing || !allowReview || closed || directory) return;
     let current = true;
@@ -150,11 +163,12 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     return () => { current = false; };
   }, [allowReview, closed, directory, editing, isCurrent, ownerId, refreshKey, token]);
 
+  const roster = new Set(review?.contactUserIds);
+  const ready = review?.recipients.filter(person => roster.has(person.userId) && isSosShareReadyRecipient(person)) ?? [];
   useEffect(() => {
     if (!allowReview || closed || editing || action !== "sos_review" || !review) return;
     const isActive = Boolean(review.activeGrants.length || review.incident?.grantIds.length);
-    const hasReady = review.recipients.some(isSosShareReadyRecipient);
-    if (isActive || !hasReady || readOneLocationControlState(ownerId).paused) return;
+    if (isActive || !ready.length || readOneLocationControlState(ownerId).paused) return;
     let active = true;
     // Silently warm up a fresh GPS fix ONLY when browser/OS permission is
     // already granted — never prompts on mount, and eliminates cold GPS
@@ -182,15 +196,21 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     return () => {
       active = false;
     };
-  }, [action, allowReview, closed, editing, ownerId, review]);
+  }, [action, allowReview, closed, editing, ownerId, ready.length, review]);
 
   function close() {
-    if (busy.current) return;
+    if (busy.current && editing) return;
     if (editing && action !== "sms_contacts") {
       setEditing(false);
       setError(undefined);
       loadReview();
     } else {
+      ++readRevision.current;
+      ++sendRevision.current;
+      setError(undefined);
+      if (busy.current || checkingEmail) {
+        setStatus("Stopped waiting. Check the alert status in Location. Sharing may still be active.");
+      }
       setClosed(true);
     }
   }
@@ -287,10 +307,10 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   }
 
   async function send(note?: string | null, fromConversation = false) {
-    if (!review || editing || busy.current || !(deviceReady || fromConversation) || readOneLocationControlState(ownerId).paused) return;
+    if (!review || !ready.length || active || editing || busy.current || !(deviceReady || fromConversation) || readOneLocationControlState(ownerId).paused) return;
     const revision = ++sendRevision.current;
     const current = () => isCurrent() && revision === sendRevision.current;
-    const result = await run("send", (release) => sendChatSos({ ownerId, token, review, note, isCurrent: current,
+    const result = await run("send", (release) => sendChatSos({ ownerId, token, review: { ...review, recipients: ready }, note, isCurrent: current,
       onPublished: (published) => {
         if (!current()) return;
         setReview({ ...review, incident: published.incident });
@@ -325,20 +345,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       if (result.unresolved.length) setError(`Couldn’t stop sharing with ${result.unresolved.length} emergency contact(s). Try stopping the alert again.`);
       else {
         const stopClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-        const notifiedNames = Array.from(
-          new Set(
-            [
-              ...(review.activeGrants ?? []).map((grant) => grant.recipientDisplayName?.trim()),
-              ...(delivery?.delivery ?? []).map((row) => row.displayName?.trim()),
-              ...ready.map((person) => personName(person)),
-            ].filter((name): name is string => Boolean(name)),
-          ),
-        );
-        setStatus(
-          notifiedNames.length
-            ? `SMS alert stopped. ${notifiedNames.join(", ")} notified you are safe (${stopClock}).`
-            : `SMS alert stopped (${stopClock}).`,
-        );
+        setStatus(`SMS alert stopped (${stopClock}).`);
         setDelivery(null);
         setClosed(true);
       }
@@ -355,7 +362,6 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     if (allowReview) onFinished?.(finished);
   }, [allowReview, finished, onFinished]);
   const paused = readOneLocationControlState(ownerId).paused;
-  const ready = review?.recipients.filter(isSosShareReadyRecipient) ?? [];
   const recipients = ready.length > 5 ? `${ready.length} emergency contacts` : ready.map(personName).join(", ");
   const skipped = review ? review.contactUserIds.length - ready.length : 0;
   const contacts = [...new Map([...(directory?.recipients ?? []), ...(review?.recipients ?? [])]
@@ -448,7 +454,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   });
 
   useEffect(() => {
-    if (action !== "sos_review" || !allowReview || active || delivery || closed) return;
+    if (action !== "sos_review" || !ready.length || !allowReview || active || delivery || closed) return;
     let mounted = true;
     const resolvePinLabel = async (point: { latitude: number; longitude: number }) => {
       let label = `${point.latitude.toFixed(4)}, ${point.longitude.toFixed(4)}`;
@@ -491,7 +497,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     return () => {
       mounted = false;
     };
-  }, [action, active, allowReview, closed, delivery, ownerId, permissionGranted, token]);
+  }, [action, active, allowReview, closed, delivery, ownerId, permissionGranted, ready.length, token]);
 
   const text = status || (error
     ? permissionIssue === "denied" || permissionIssue === "services-off"
@@ -505,7 +511,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     : busyKey ? "Working on your Save My Soul (SMS) request…"
       : action === "sos_stop" ? active ? "Stop your active Save My Soul (SMS) alert and its location shares? Tap Stop Save My Soul alert to confirm, or Cancel." : "You have no active Save My Soul (SMS) alert."
         : active ? "Your Save My Soul (SMS) alert is already active."
-          : !ready.length ? "You have no emergency contacts ready to receive a Save My Soul (SMS) alert."
+          : !ready.length ? "Safe preview. No alert will be sent. Add an eligible emergency contact to your SMS Circle first."
             : paused ? "Location updates are paused. Resume them on this device? Your existing shares can start updating again. Tap Resume updates to confirm, or Cancel."
               : permissionIssue === "denied" || permissionIssue === "services-off"
                 ? formatChatLocationPermissionBlock(permissionIssue, { canAutoResume: false })
@@ -551,6 +557,17 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     if (error) return { tap: "Try again" };
     return { tap: action === "sos_stop" ? "Stop Save My Soul alert" : "Send Save My Soul alert" };
   }, action === "sms_contacts" && !closed && !status && !delivery ? contactWaiting : null);
+  if (onConversationText && !hidden && allowReview && !closed && action !== "sms_contacts" &&
+      (!review || busyKey || (!active && !ready.length && action === "sos_review" && !delivery))) {
+    const controls = (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {review && !busyKey ? <EmergencyCallLink /> : null}
+        {!review && error ? <Button type="button" onClick={retry}>Try again</Button> : null}
+        <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      </div>
+    );
+    return sendHost ? createPortal(controls, sendHost) : controls;
+  }
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && paused && ready.length > 0 &&
@@ -614,7 +631,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   }} /> : null;
   if (!review && !editing) return <LocationChatActionCard model={{
     phase: "recovery", title: "SMS", description: error ?? "Checking for an SMS alert…",
-    actions: error ? [{ id: "retry", label: "Try again", variant: "primary" }, { id: "cancel", label: "Cancel" }] : [],
+    actions: error ? [{ id: "retry", label: "Try again", variant: "primary" }, { id: "cancel", label: "Cancel" }] : [{ id: "cancel", label: "Cancel" }],
   }} onRecover={(id) => { if (id === "retry") retry(); else close(); }} />;
   if (action === "sos_stop" && !active) return <LocationChatActionCard model={{
     phase: "result", title: "SMS", status: "No active alert.",
@@ -651,6 +668,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       <LocationChatPermissionRecovery issue={permissionIssue} />
       <SosPanel
         recipients={ready} contactCount={review.contactUserIds.length}
+        sentRecipientNames={delivery?.delivery.filter(row => row.alerted === true).map(row => row.displayName)}
         active={active} dispatchStatus={checkingEmail && deliveryStatus(delivery) !== "sent" ? "sending" : deliveryStatus(delivery)}
         busy={busyKey === "send"} sendBlocked={editing || busyKey !== null || !ready.length || !deviceReady || paused}
         requireTrustedInput stopBusy={busyKey === "stop"}
@@ -680,7 +698,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
     <div className="flex flex-wrap justify-end gap-2">
       {error && editing ? <Button type="button" variant="outline" onClick={retry}>Refresh contacts</Button> : null}
-      <Button type="button" variant="outline" onClick={close} disabled={busyKey !== null}>{editing ? "Done" : "Close"}</Button>
+      <Button type="button" variant="outline" onClick={close} disabled={editing && busyKey !== null}>{editing ? "Done" : busyKey === "device" ? "Cancel" : "Close"}</Button>
     </div>
   </div>;
 }

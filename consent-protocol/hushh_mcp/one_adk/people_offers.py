@@ -308,6 +308,12 @@ def offer_cards(
         and not other_question
         and not missing
         and any(card["relationship"] == "none" for card in cards)
+        # A model can repeat an earlier lookup after a bare reply.
+        and all(
+            f" {normalize_spoken_name(view['name'])} " in f" {normalize_spoken_name(text)} "
+            for view in views
+            if view["status"] == "discoverable_unconnected"
+        )
         and always_allowed(context, ACTION_ID)
     )
     context.state[CONNECT_DIRECTIVE] = {
@@ -329,10 +335,9 @@ def offer_cards(
         **result,
         "profile_card": {
             "shown_for": [card["name"] for card in cards],
-            "note": "The app will send after your reply. Say only: Sending a request to NAME."
-            if sends_now
-            else "Use one short line, under 12 words. For a new match say: NAME is on Hussh. "
-            "Tap Send request to connect. For an existing request state its direction only."
+            "note": "For a new match your entire connection reply must be exactly "
+            "'NAME is on Hussh.' Never mention a card, tap, sending or success. "
+            "For pending requests state direction only. Answer other questions separately."
             + (
                 " The owner can also type an email address or leave this person out, and the "
                 "rest of the plan stays as it is."

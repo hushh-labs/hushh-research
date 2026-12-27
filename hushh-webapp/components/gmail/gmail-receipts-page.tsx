@@ -8,7 +8,7 @@ import { disconnectPrivateMailAccount } from "@/lib/services/private-google-conn
 import { MailHero } from "./mail-hero";
 import { PrivateMailOverview } from "./private-mail-overview";
 import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
-import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -51,6 +51,8 @@ import { openGmailInbox } from "@/components/gmail/mail-inbox-gmail";
 import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
 import { mailSections, placeLabel } from "@/lib/mail/mail-inbox-sections";
 import { MailboxProvider, MailboxSwitch, type MailHeaderProps } from "@/components/gmail/mail-header";
+import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
+import { MailboxesUnavailable } from "@/components/gmail/mail-mailbox-status";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { prepareMessageAhead } from "@/lib/mail/prepared-message";
@@ -404,12 +406,9 @@ function MailPageContent({
       if (callbackSettlement && callbackSettlement.outcome !== "succeeded") {
         settledGmailPopupAttemptRef.current = attempt.attemptId;
         clearOnboardingConnectorIntent();
-        toast.error(
-          callbackSettlement.message ||
-            (callbackSettlement.outcome === "cancelled"
-              ? "Gmail connection was cancelled."
-              : "Gmail connection could not be completed."),
-        );
+        if (callbackSettlement.outcome === "failed") {
+          toast.error(callbackSettlement.message || "Gmail connection could not be completed.");
+        }
         return;
       }
       const status = await refreshGmailStatus({
@@ -515,12 +514,9 @@ function MailPageContent({
         return;
       }
       clearOnboardingConnectorIntent();
-      toast.error(
-        settlement.message ||
-          (settlement.outcome === "cancelled"
-            ? "Gmail connection was cancelled."
-            : "Gmail connection could not be completed."),
-      );
+      if (settlement.outcome === "failed") {
+        toast.error(settlement.message || "Gmail connection could not be completed.");
+      }
     };
 
     const handlePopupSettlement = (event: MessageEvent<unknown>) => {
@@ -591,10 +587,10 @@ function MailPageContent({
       if (gmailOwnerIdRef.current !== operationOwner) return false;
       if (!outcome.ok && !(outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED' && outcome.accountId)) {
         if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('gmail');
-        else toast.error(connectRefusalMessage(outcome.code, 'Gmail'));
+        else if (!signInWasCancelled(outcome.code)) toast.error(connectRefusalMessage(outcome.code, 'Gmail'));
         return false;
       }
-      if (outcome.accountId) mailSession?.choose(outcome.accountId);
+      if (outcome.accountId) mailSession?.include(outcome.accountId);
       mailSession?.refresh();
       void refreshGmailStatus({ force: true }).catch(() => undefined);
       if (journeyVariant === "onboarding") {
@@ -1034,10 +1030,15 @@ function MailPageContent({
   // Disconnecting happens by name in Manage mailboxes, never from the menu that switches mailboxes.
   const manageableMailboxes = useMemo(
     () => privateMail
-      ? (mailSession?.accounts ?? []).map((row) => ({ id: row.accountId, email: row.email || "Connected mailbox" }))
-      : isConnected ? [{ id: "mailbox", email: gmail.status?.google_email || "Connected mailbox" }] : [],
-    [privateMail, mailSession?.accounts, isConnected, gmail.status?.google_email],
+      ? (mailSession?.accounts ?? []).map((row) => ({
+          id: row.accountId, email: row.email || "Connected mailbox", needsSignIn: !row.capabilities.read,
+          detail: row.capabilities.read ? `Connected · ${googleAccountAccessLabel(row)}` : `${row.isDefault ? "Primary · " : ""}Needs sign-in`,
+        }))
+      : isConnected ? [{ id: "mailbox", email: gmail.status?.google_email || "Connected mailbox",
+          detail: gmail.status?.modify_permission_granted ? "Connected · Reading & changes" : "Connected" }] : [],
+    [privateMail, mailSession?.accounts, isConnected, gmail.status?.google_email, gmail.status?.modify_permission_granted],
   );
+  const [managingMailboxes, setManagingMailboxes] = useState(false);
   const disconnectMailbox = useCallback(async (id: string) => {
     if (!privateMail) return handleDisconnectGmail();
     // Only the mailbox that was named: an unknown id never falls back to the selected one.
@@ -1314,14 +1315,17 @@ function MailPageContent({
     // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
     accounts: mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read })),
     shown: mailSession.shown,
+    unavailable: mailSession.unavailable.map(row => row.accountId),
     onShow: mailSession.choose,
     onAddAccount: addPrivateMailbox,
+    onManage: () => setManagingMailboxes(true),
     onReconnectAccount: (id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id)),
     maxAccounts: MAX_MAIL_ACCOUNTS,
     counts: mailSession.attentionCounts,
   } : null;
   const privateMailState = privateMail && mailSession ? (
     <PrivateMailState
+      onShowAll={mailSession.accounts.some(row => row.capabilities.read) ? () => mailSession.choose("all") : undefined}
       cause={mailSession.custodyUpgradeRequired ? "upgrade"
         : mailSession.inventoryFailed ? "failed"
         : mailSession.resolving ? "checking"
@@ -1547,13 +1551,18 @@ function MailPageContent({
           {standaloneKyc ? kycPanel : journeyVariant === "workspace" ? (
             <MailboxProvider value={mailboxChoice}>
             <MailboxSwitch />
+            {/* With no mailbox to read, the page itself says why. */}
+            {privateMailbox && mailSession ? (
+              <MailboxesUnavailable busy={gmailActionBusy !== null}
+                mailboxes={mailSession.unavailable.map(row => ({ id: row.accountId, address: row.email || "Connected mailbox" }))}
+                onSignIn={(id) => reconnectPrivateMailbox(mailSession.unavailable.find(row => row.accountId === id))} />
+            ) : null}
             <MailPlaces
               value={workspace}
               mail={mailSession?.resolving ? <MailInboxLoading place={mailPlace} onPlace={setWorkspace} />
                 : privateMail && privateMailbox ? (
                   <MailInboxPanel section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
-                    onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })
-                      .then(() => { if (mailSession?.viewAll) mailSession.choose(mailSession.shown); })} />
+                    onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })} />
                 ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
                 : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
             >
@@ -1566,7 +1575,9 @@ function MailPageContent({
             </MailboxProvider>
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && manageableMailboxes.length > 0 ? (
-            <MailManageMailboxes mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
+            <MailManageMailboxes open={managingMailboxes} onOpenChange={setManagingMailboxes} inMenu={mailboxChoice !== null}
+              mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
+              onSignIn={(id) => reconnectPrivateMailbox(mailSession?.accounts.find(row => row.accountId === id))}
               onAdd={privateMail && manageableMailboxes.length < MAX_MAIL_ACCOUNTS ? addPrivateMailbox : undefined} />
           ) : null}
         </SurfaceStack>

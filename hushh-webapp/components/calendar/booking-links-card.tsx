@@ -211,7 +211,11 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     if (await copyWhenReady(Promise.resolve(linkAddress(link)))) setCopied(link.id); else setNotice("Your browser blocked copying. Open the link instead.");
   });
   // Revoking is permanent: the link and the grant behind it stop working for guests, and it can never be reopened.
-  const revoke = (link: Link) => perform(async () => replaced(await saveLink({ id: link.id, event: { is_active: false } })));
+  // Its ready step goes too, so an address that no longer works can never be copied or shared from the dialog.
+  const revoke = (link: Link) => perform(async () => {
+    replaced(await saveLink({ id: link.id, event: { is_active: false } }));
+    setReadyLink(current => current?.id === link.id ? undefined : current);
+  });
   const singleUse = (link: Link) => perform(() => copySingleUse({ ...link.event, is_active: true, max_uses: 1 }));
   const answer = (id: string, action: "approve" | "decline") => perform(async () => {
     await ownerRequest(await getToken.current(), { action, id });

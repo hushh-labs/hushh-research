@@ -346,6 +346,8 @@ export type EmailDeliveryTimelineItem = EmailDeliveryHistoryItem & {
   slot?: number;
   /** The answer its words came from, so deleting that answer deletes them here too. */
   from?: readonly string[];
+  /** Opened from Mail, so a draft that comes back still offers the way back. */
+  fromMail?: boolean;
 };
 
 export type AgentDebugEvent = {

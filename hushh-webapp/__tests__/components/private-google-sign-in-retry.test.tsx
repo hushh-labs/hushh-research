@@ -10,7 +10,7 @@ vi.mock("@/lib/auth/session-owner", () => ({
   isValidatedAuthSessionOwnerCurrent: () => true,
 }));
 vi.mock("@/lib/cache/connector-status-cache", () => ({
-  fetchPrivateGoogleConnectorStatuses: vi.fn(async () => ({ statuses: { gmail: "connected" }, readable: {}, managed: {} })),
+  fetchPrivateGoogleConnectorStatuses: vi.fn(async () => ({ statuses: { gmail: "connected", calendar: "absent" }, readable: {}, managed: {} })),
   peekPrivateGoogleConnectorStatuses: () => undefined,
 }));
 vi.mock("@/lib/services/private-google-connections", async (original) => ({
@@ -43,6 +43,45 @@ test("a refused second account offers Try again that adds an account again", asy
   await waitFor(() => expect(result.current.retrySignIn).toBeNull());
 });
 
+test("reconnecting an account drops the Try again of an earlier add", async () => {
+  google.connect.mockResolvedValue({ ok: false, code: "SCOPE_NOT_GRANTED" });
+  const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
+  await act(async () => { await result.current.addConnectorAccount("gmail"); });
+  await act(async () => {
+    await result.current.reconnectConnectorAccount("gmail", {
+      connectorId: "gmail", custody: "pod", accountId: "a".repeat(32), credentialId: "slot", status: "reconnect_required",
+    } as unknown as Parameters<typeof result.current.reconnectConnectorAccount>[1]);
+  });
+  expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ mailAccount: { mode: "reconnect" } });
+  expect(result.current.message).toBe("Google did not grant access to Gmail. Try again and allow access.");
+  expect(result.current.retrySignIn).toBeNull();
+});
+
+test("connecting, adding and reconnecting Google Calendar all ask for the calendar list", async () => {
+  google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+  const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "calendar" }));
+  await waitFor(() => expect(result.current.entries.find((entry) => entry.connector === "calendar")?.canConnect).toBe(true));
+  await act(async () => { await result.current.run("calendar", false); });
+  await act(async () => { await result.current.addConnectorAccount("calendar"); });
+  await act(async () => {
+    await result.current.reconnectConnectorAccount("calendar", {
+      connectorId: "calendar", custody: "pod", accountId: "a".repeat(32), credentialId: "slot", status: "reconnect_required",
+    } as unknown as Parameters<typeof result.current.reconnectConnectorAccount>[1]);
+  });
+  expect(google.connect.mock.calls.map(([, how]) => [how.includeCalendarList, how.mailAccount?.mode])).toEqual([
+    [true, undefined], [true, "add"], [true, "reconnect"],
+  ]);
+});
+
+test("closing Google's window reports nothing", async () => {
+  google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+  const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
+  await act(async () => { await result.current.addConnectorAccount("gmail"); });
+  expect(google.connect).toHaveBeenCalledOnce();
+  expect(result.current.message).toBe("");
+  expect(result.current.retrySignIn).toBeNull();
+});
+
 test("a phone handoff is not a failure and offers no retry", async () => {
   google.connect.mockResolvedValueOnce({ ok: false, handoff: { url: "https://example.com", code: "x" } });
   const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
@@ -53,7 +92,7 @@ test("a phone handoff is not a failure and offers no retry", async () => {
 // UAT-12: in Mail, adding a second mailbox that Google refused, or that signed in
 // to a mailbox already connected, left only a toast with no control to tap.
 describe("Mail add account", () => {
-  const mailbox = (session = { choose: vi.fn(), refresh: vi.fn() }) => {
+  const mailbox = (session = { include: vi.fn(), refresh: vi.fn() }) => {
     let busy = false;
     const unlock = vi.fn();
     const hook = renderHook(() => usePrivateMailboxConnect({
@@ -73,21 +112,21 @@ describe("Mail add account", () => {
     await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
     expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ mailAccount: { mode: "add" } });
     await waitFor(() => expect(hook.result.current.refusal).toBeNull());
-    expect(session.choose).toHaveBeenCalledWith("b".repeat(32));
+    expect(session.include).toHaveBeenCalledWith("b".repeat(32));
   });
 
   test("signing in to a mailbox already connected shows it and is never reported as added", async () => {
     google.connect.mockResolvedValueOnce({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) });
     const { hook, session } = mailbox();
     await act(async () => { await hook.result.current.connect({ mode: "add" }); });
-    expect(session.choose).toHaveBeenCalledWith("a".repeat(32));
+    expect(session.include).toHaveBeenCalledWith("a".repeat(32));
     expect(session.refresh).not.toHaveBeenCalled();
     expect(hook.result.current.refusal).toBe("This Mail account is already connected. Choose another Google account.");
     expect(hook.result.current.retry).toBeTypeOf("function");
   });
 
   test("a locked vault asks to unlock instead of signing in", async () => {
-    const session = { choose: vi.fn(), refresh: vi.fn() };
+    const session = { include: vi.fn(), refresh: vi.fn() };
     const unlock = vi.fn();
     const hook = renderHook(() => usePrivateMailboxConnect({
       ownerId: "owner", vaultOwnerToken: null, busy: false, setBusy: vi.fn(),
@@ -107,10 +146,11 @@ describe("Mail add account", () => {
     expect(google.connect).toHaveBeenCalledTimes(1);
     expect(google.connect.mock.calls[0]?.[1]).toMatchObject({ upgradeCustody: true });
     expect(google.connect.mock.calls[0]?.[1]?.mailAccount).toBeUndefined();
-    expect(hook.result.current.refusal).toBe("Mail was not connected. You can try again any time.");
+    // Closing Google's window is not a failure, so nothing is said.
+    expect(hook.result.current.refusal).toBeNull();
     expect(session.refresh).not.toHaveBeenCalled();
 
-    await act(async () => { hook.result.current.retry?.(); });
+    await act(async () => { await hook.result.current.connect({ mode: "upgrade" }); });
     await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
     expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ upgradeCustody: true });
     expect(google.connect.mock.calls[1]?.[1]?.mailAccount).toBeUndefined();

@@ -406,11 +406,8 @@ class BookingLinks:
                 "schedule",
                 AvailabilitySchedule.booking_default(q.time_zone).model_dump(mode="json"),
             )
-        elif AvailabilitySchedule.is_first_provisioned(
-            saved[0]
-        ) or AvailabilitySchedule.is_legacy_booking_default(saved[0]):
-            # Owners who never chose hours were given weekday office hours, or the 08:00 to 22:00 daily
-            # default. Widen only those exact values to the whole day.
+        elif AvailabilitySchedule.never_chosen(saved[0]) and not await self.private_links_live(db):
+            # Owners who never chose hours were given wide every-day hours. Replace only those exact values.
             await db.put(
                 "schedule",
                 AvailabilitySchedule.booking_default(saved[0]["time_zone"]).model_dump(mode="json"),
@@ -448,7 +445,9 @@ class BookingLinks:
             }
             if q.schedule:
                 current = await db.list("schedule", q.schedule.id)
-                review.update(schedule=q.schedule.model_dump(mode="json"), previous=current)
+                review.update(
+                    schedule=q.schedule.as_chosen().model_dump(mode="json"), previous=current
+                )
             else:
                 draft = q.event or EventType()
                 if not old and "title" not in draft.model_fields_set:
@@ -989,6 +988,13 @@ class BookingLinks:
         if not results["slots"]:
             raise refusal()
         return results["slots"][0]
+
+    async def private_links_live(self, db):
+        """A private agent approved each of its links with exact hours; changing those would close the link."""
+        return any(
+            link.get("private_booking") and link["event"].get("is_active", True)
+            for link in await db.list("link")
+        )
 
     async def private_schedule_current(self, db, link):
         current = await db.get("schedule", link["event"]["schedule_id"] or "default")

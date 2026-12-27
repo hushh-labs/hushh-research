@@ -45,6 +45,22 @@ import { formatSosRecipientSummary } from "@/lib/one-location/sos-recipient-summ
 
 const AlertDialogContent = withLocationTypography(UnscopedAlertDialogContent);
 
+const PREVIEW_COPY = "Safe preview. No alert will be sent. Add emergency contacts to your SMS Circle to set up alerts.";
+
+export function EmergencyCallLink({ emergency }: { emergency?: EmergencyInfo | null }) {
+  const number = emergency?.number || "112";
+  return (
+    <div data-testid="sms-local-emergency-reference" className="flex flex-wrap items-center justify-center gap-2">
+      <a href={`tel:${number}`} className="ui-text-button-label press-scale inline-flex min-h-11 items-center rounded-full px-4 text-[color:var(--app-accent)] underline">
+        Dial {number}
+      </a>
+      <HelperText as="p">
+        {emergency?.countryName ? `Emergency services in ${emergency.countryName}` : "Check that 112 is your local emergency number."}
+      </HelperText>
+    </div>
+  );
+}
+
 const HOLD_DURATION_MS = 2_000;
 // Allow ordinary timer scheduling jitter, but never complete an old intent
 // when a suspended WebView resumes after its confirmation window.
@@ -148,6 +164,7 @@ export function SosPanel({
     },
     [controlledCustomMessage, onCustomMessageChange],
   );
+  const [awaitingTrigger, setAwaitingTrigger] = useState(false);
   const [sendingWithoutLocation, setSendingWithoutLocation] = useState(false);
   const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
   useBackLayer(ROUTES.ONE_LOCATION, native && (nativeMessageEditing || stopConfirmOpen) ? 4 : 0, () => {
@@ -188,16 +205,12 @@ export function SosPanel({
     .map((item) => recipientLabel(item).trim())
     .filter(Boolean);
   const formattedRecipientNames = formatSosRecipientSummary(recipientNames, recipientCount);
-  const confirmedNames = (
-    sentRecipientNames && sentRecipientNames.length > 0
-      ? sentRecipientNames
-      : recipientNames
-  )
+  const confirmedNames = (sentRecipientNames ?? recipientNames)
     .map((name) => name.trim())
     .filter(Boolean);
-  const formattedConfirmedNames = formatSosRecipientSummary(confirmedNames, sentRecipientNames?.length || recipientCount);
+  const formattedConfirmedNames = formatSosRecipientSummary(confirmedNames, sentRecipientNames?.length ?? recipientCount);
   const noContacts = recipientCount === 0;
-  const hardDisabled = busy || active || customMessageInvalid;
+  const hardDisabled = busy || awaitingTrigger || sendingWithoutLocation || active || customMessageInvalid;
   // A cached key projection is not send-time authority. The owning trigger
   // refreshes the exact Circle and reports actual delivery, even if this
   // screen first opened with pending or incomplete recipient metadata.
@@ -271,7 +284,11 @@ export function SosPanel({
     // Captured before the await so the record is of what was sent, not of
     // whatever the picker happens to hold when the request settles.
     setSentMessage(selectedMessage ?? "");
-    void Promise.resolve(onTrigger(selectedMessage)).finally(() => {
+    const request = onTrigger(selectedMessage);
+    // Preparation may stall before the owner ever reports busy.
+    if (request) setAwaitingTrigger(true);
+    void Promise.resolve(request).finally(() => {
+      if (request) setAwaitingTrigger(false);
       if (observedBusyRef.current) return;
       firedRef.current = false;
       setProgress(0);
@@ -418,7 +435,7 @@ export function SosPanel({
   ).toFixed(1);
   // The alert's own status line carries every state the ring can be in, so the
   // ring itself never has to grow a second label.
-  const statusLabel = busy
+  const statusLabel = busy || awaitingTrigger || sendingWithoutLocation
     ? "Sending..."
     : active
       ? "Alert active"
@@ -437,22 +454,33 @@ export function SosPanel({
         ? "Regular sharing is off, but an emergency alert overrides it and includes your live location."
         : "Your live location is included.";
 
+  const pending = busy || (!active && awaitingTrigger) || stopBusy || sendingWithoutLocation || dispatchStatus === "sending";
+  const closePanel = () => {
+    cancelHold();
+    setStopConfirmOpen(false);
+    onClose();
+  };
+  const emergencyNumber = emergency?.number;
+  const canCancel = pending || isHolding || dispatchStatus === "failed" || dispatchStatus === "unconfirmed";
   const nativeSections = active ? [
     { key: "active", rows: [{ key: "active", label: activeStatus, detail: alertedSummary }, ...(sentMessage !== null ? [{ key: "sent", label: "Message", detail: sentMessage || "No message" }] : []),
       { key: "stop", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => setStopConfirmOpen(true) }] },
-    { key: "close", rows: [{ key: "close", label: "Back", run: onClose }] },
+    { key: "close", rows: [{ key: "close", label: pending ? "Cancel" : "Back", run: closePanel }] },
   ] : [
-    { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? "Add emergency contacts before sending an alert." : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
-    ...(!nativeMessageEditing ? [{ key: "message", rows: [...QUICK_MESSAGES.map(message => ({ key: message, label: message, selected: customMessage === message, enabled: !hardDisabled, run: () => { cancelHold(); setNativeSafetyRevision(value => value + 1); setCustomMessage(message); } })),
+    { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? PREVIEW_COPY : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
+    ...(noContacts ? [{ key: "setup", rows: [
+      ...(emergencyNumber ? [{ key: "call", label: `Dial ${emergencyNumber}`, detail: emergency?.countryName, run: () => window.location.assign(`tel:${emergencyNumber}`) }] : []),
+      { key: "close", label: "Cancel", run: closePanel },
+    ] }] : !nativeMessageEditing ? [{ key: "message", rows: [...QUICK_MESSAGES.map(message => ({ key: message, label: message, selected: customMessage === message, enabled: !hardDisabled, run: () => { cancelHold(); setNativeSafetyRevision(value => value + 1); setCustomMessage(message); } })),
       { key: "edit-message", label: customMessage ? "Edit message" : "Add a message", detail: customMessage || "Optional", enabled: !busy, run: () => setNativeMessageEditing(true) },
     ] }, { key: "activation", rows: [{ key: `sos-trigger:${nativeSafetyRevision}`, label: "SMS", sosActivation: "hold" as const, enabled: !disabled, run: fireTrigger },
       ...(locationBlocked && onSendWithoutLocation ? [{ key: "send-without-location", label: "Send without location", enabled: !disabled && !sendingWithoutLocation, pending: sendingWithoutLocation, run: () => void handleSendWithoutLocation() }] : []),
       ...(customMessageInvalid ? [{ key: "message-error", label: "Message is too long", detail: `${customMessageLength} / ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}` }] : []),
-      { key: "close", label: "Cancel", enabled: !busy, run: onClose },
+      { key: "close", label: "Cancel", run: closePanel },
     ] }] : []),
   ];
   return (
-    <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop SMS alert?", description: stopConfirmDescription, confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: confirmStopSos }, cancelLabel: "Keep sharing", cancel: () => { if (!stopBusy) setStopConfirmOpen(false); } } : undefined}><section
+    <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active && !noContacts ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop SMS alert?", description: stopConfirmDescription, confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: confirmStopSos }, cancelLabel: stopBusy ? "Cancel waiting" : "Keep sharing", cancel: () => { if (stopBusy) closePanel(); else setStopConfirmOpen(false); } } : undefined}><section
       data-testid="sms-safety-screen"
       className="flex min-w-0 w-full flex-col pb-6 [overflow-wrap:anywhere]"
     >
@@ -466,7 +494,7 @@ export function SosPanel({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-0.5">
               <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
-                Your SMS circle will receive an alert
+                Send an alert to your SMS Circle
               </RowDescription>
               {!locationBlocked && (deviceLocationPaused || accountSharingOff) ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
@@ -499,7 +527,7 @@ export function SosPanel({
         <div className="mt-6 space-y-5" data-testid="sms-empty-setup-guide">
           <div className="rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
             <RowLabel as="p">
-              Add trusted contacts to your SMS Circle, then hold for 2 seconds to alert them with your live location.
+              {PREVIEW_COPY}
             </RowLabel>
           </div>
           <Button
@@ -508,24 +536,10 @@ export function SosPanel({
             onClick={onEditContacts}
             data-location-action-fit=""
             data-location-type-role="primary-action"
-            className="h-auto min-h-[52px] w-full px-5 py-3"
+            className="h-auto min-h-[52px] w-full px-5 py-3 whitespace-normal! [overflow-wrap:anywhere]"
           >
             Add emergency contacts
           </Button>
-          {emergency?.number ? (
-            <HelperText
-              as="p"
-              data-testid="sms-local-emergency-reference"
-              className="text-center text-[color:var(--sos-label)]"
-            >
-              Local emergency number
-              {emergency.countryName ? ` (${emergency.countryName})` : ""}:{" "}
-              <span className="font-semibold text-[color:var(--app-label)]">
-                {emergency.number}
-              </span>
-              . Dial emergency services directly in an immediate emergency.
-            </HelperText>
-          ) : null}
         </div>
       ) : active ? (
         <div className="mt-6 space-y-6">
@@ -738,6 +752,14 @@ export function SosPanel({
         </>
       )}
 
+      {(noContacts && emergencyNumber) || canCancel ? (
+        <div className="mt-4 space-y-2 text-center">
+          {emergencyNumber ? <EmergencyCallLink emergency={emergency} /> : null}
+          {pending ? <HelperText as="p">Closing only stops waiting. Check alert status in Location.</HelperText> : null}
+          {canCancel ? <Button type="button" variant="outline" onClick={closePanel}>Cancel</Button> : null}
+        </div>
+      ) : null}
+
       <AlertDialog
         open={stopConfirmOpen && !native}
         onOpenChange={(open) => {
@@ -752,13 +774,15 @@ export function SosPanel({
                 : "Stop SMS alert and live location sharing?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {stopConfirmDescription}
+              {stopBusy ? "Stopping the alert is still pending. Check its status in Location if you leave." : stopConfirmDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="standard" disabled={stopBusy}>
-              Keep active
-            </AlertDialogCancel>
+            {stopBusy ? (
+              <Button type="button" variant="outline" onClick={closePanel}>Cancel waiting</Button>
+            ) : (
+              <AlertDialogCancel size="standard">Keep active</AlertDialogCancel>
+            )}
             <AlertDialogAction
               size="standard"
               variant="destructive"

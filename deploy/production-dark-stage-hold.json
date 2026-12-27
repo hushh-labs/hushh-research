@@ -1,6 +1,6 @@
 {
   "active": true,
-  "train": "26.12.12",
+  "train": "26.12.13",
   "live_baseline_sha": "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
   "dark_stage_tag": "stage",
   "dark_stage_urls": [
@@ -8,5 +8,5 @@
     "https://stage.one.hussh.si",
     "https://stage.api.hussh.ai"
   ],
-  "guidance": "Keep public traffic on the live revision. For 26.12.12 use traffic_posture=stage_dark, standard phone phase and promote_dark_train=false. Verify the stage tag at 0% and keep Gmail request processing disabled. Prepare and approve 503 and 504 separately without strict 497. Retain expanded columns on rollback. Before a fresh live cutover to one.hussh.si, obtain explicit authorization from Kushal after dark verification, clear the hold separately, drain legacy writers and qualify strict 497."
+  "guidance": "Keep public traffic on the live revision. For 26.12.13 use traffic_posture=stage_dark, standard phone phase and promote_dark_train=false. Verify the stage tag at 0% and keep Gmail request processing disabled. Require independent mixed-writer erasure proof and approved preparation of 505 through 508. Preserve the 495 through 504 receipts and omit strict 497. Retain expanded columns and the 508 erasure hook on application rollback. Before a fresh live cutover to one.hussh.si, obtain explicit authorization from Kushal after dark verification, clear the hold separately, drain legacy writers and qualify strict 497."
 }

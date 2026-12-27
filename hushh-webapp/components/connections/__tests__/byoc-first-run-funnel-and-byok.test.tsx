@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   postUnlockRun: vi.fn(),
   financeFinalize: vi.fn(),
   acknowledgeExit: vi.fn(),
-  queueWelcome: vi.fn(),
   sendAiSelectionToAgent: vi.fn(),
   loadAgentAiState: vi.fn(),
   toastSuccess: vi.fn(),
@@ -112,12 +111,6 @@ vi.mock("@/lib/services/finance-setup-draft-service", () => ({
 vi.mock("@/lib/services/one-setup-exit-service", () => ({
   acknowledgeOneSetupExit: (...args: unknown[]) =>
     mocks.acknowledgeExit(...args),
-}));
-
-vi.mock("@/lib/agent/one-conversation-session", () => ({
-  useOneConversationSession: (
-    selector: (s: { queueEntryWelcome: typeof mocks.queueWelcome }) => unknown,
-  ) => selector({ queueEntryWelcome: mocks.queueWelcome }),
 }));
 
 vi.mock("@/components/connections/gemini-runtime-configuration-page", () => ({

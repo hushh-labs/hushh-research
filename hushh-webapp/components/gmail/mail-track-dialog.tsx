@@ -260,12 +260,16 @@ export function MailTrackDialog({
       desktopMaxWidthClassName="sm:!max-w-[560px]"
       surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.body}
-      footer={picked && (
+      footer={
         <div className={styles.actions}>
-          <button type="button" className={styles.secondary} disabled={busy && step === "review"} onClick={chooseAnother}>
-            Choose another
-          </button>
-          {promise || busy ? (
+          {picked && (
+            <button type="button" className={styles.secondary} disabled={busy && step === "review"} onClick={chooseAnother}>
+              Choose another
+            </button>
+          )}
+          {!picked ? (
+            <button type="button" className={styles.primary} disabled>Track</button>
+          ) : promise || busy ? (
             <button type="button" className={styles.primary} disabled={busy} onClick={() => promise && track(promise)}>
               {promise && busy ? "Saving…" : "Track"}
             </button>
@@ -275,7 +279,7 @@ export function MailTrackDialog({
             </button>
           )}
         </div>
-      )}
+      }
     >
       {step === "pick" ? (
         <>
@@ -310,7 +314,7 @@ export function MailTrackDialog({
               </p>
             ) : rows.length === 0 ? (
               <p className={styles.state} role="status">
-                {applied ? "No emails matched this search." : "No recent conversations in this mailbox."}
+                {applied ? "No emails matched this search." : "No recent emails from people. Search to find any email."}
               </p>
             ) : (
               <ul className={styles.rows}>

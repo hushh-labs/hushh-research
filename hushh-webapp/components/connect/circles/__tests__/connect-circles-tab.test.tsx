@@ -207,19 +207,19 @@ describe("circleRowDescription", () => {
     // never asked. These lines answer the question a Circle you did not create
     // actually raises.
     expect(circleRowDescription(circle("t", "Trusted", 8, "trusted"))).toBe(
-      "People you add yourself · 8 people",
+      "People you choose · 8 members including you. Joining doesn’t share live location.",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 4, "sms"))).toBe(
-      "Gets your SMS · 3 people",
+      "Emergency alerts · 4 members including you · 3 contacts. Joining doesn’t share live location.",
     );
   });
 
   it("reads honestly when a system Circle is still empty", () => {
     expect(circleRowDescription(circle("t", "Trusted", 1, "trusted"))).toBe(
-      "People you add yourself",
+      "People you choose · Only you. Joining doesn’t share live location.",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 1, "sms"))).toBe(
-      "Gets your SMS · no one yet",
+      "Emergency alerts · Only you · 0 contacts. Joining doesn’t share live location.",
     );
   });
 
@@ -228,7 +228,7 @@ describe("circleRowDescription", () => {
     // the ones you do not own -- "Alice's SMS Circle" -- because three
     // friends' rosters would otherwise be three identical rows.
     const theirs = circle("s", "Alice's SMS Circle", 4, "sms", "member");
-    expect(circleRowDescription(theirs)).toBe("You'll get their SMS");
+    expect(circleRowDescription(theirs)).toBe("Emergency contacts for the owner · 4 members including the owner. Joining doesn’t share live location.");
   });
 
   it("never tells a member it is their own SMS", () => {
@@ -242,7 +242,7 @@ describe("circleRowDescription", () => {
 
   it("still recognises an SMS Circle from a server that predates systemKind", () => {
     const legacy = { ...circle("s", "SMS Circle", 3, "sms"), systemKind: null };
-    expect(circleRowDescription(legacy)).toBe("Gets your SMS · 2 people");
+    expect(circleRowDescription(legacy)).toBe("Emergency alerts · 3 members including you · 2 contacts. Joining doesn’t share live location.");
   });
 });
 
@@ -590,6 +590,15 @@ describe("ConnectCirclesTab", () => {
     await act(async () => finishPoll([categorized]));
     expect(screen.queryByRole("region", { name: "Finance circles" })).toBeNull();
     expect(screen.getByText("Investments")).toBeInTheDocument();
+  });
+
+  it("the chevron opens once and never triggers the enclosing tap target", async () => {
+    mocks.listCircles.mockResolvedValue([circle("mine", "Roommates", 3)]);
+    const outer = vi.fn();
+    render(<div onClick={outer}><ConnectCirclesTab /></div>);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Roommates" }));
+    await waitFor(() => expect(mocks.routerPush).toHaveBeenCalledTimes(1));
+    expect(outer).not.toHaveBeenCalled();
   });
 
   it("opens a circle without leaving Connect", async () => {

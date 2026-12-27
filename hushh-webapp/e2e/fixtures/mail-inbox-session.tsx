@@ -48,7 +48,7 @@ export function usePrivateMailSession() {
   const lanes = accounts.map((mailbox) => ({ mailbox, brief: overview.brief, updating: false, error: false }));
   return {
     ...overview, private: true, resolving: false, revalidating: false, inventoryFailed: false, custodyUpgradeRequired: false, custodyUpgradeEmail: null,
-    accounts, expired: [], reconnectMailbox: null, selected: on[0]!, shown: on.map((row) => row.accountId),
+    accounts, expired: [], reconnectMailbox: null, unavailable: [], include: () => undefined, selected: on[0]!, shown: on.map((row) => row.accountId),
     viewAll, lanes: viewAll ? lanes.filter((lane) => on.includes(lane.mailbox)) : [], readableLanes: lanes, owner: "synthetic-owner", decisionsReady: true, decisionsFailed: false,
     attentionCounts: Object.fromEntries(accounts.map(({ accountId, credentialId }) =>
       [accountId, needsOwner(overview.brief?.attention ?? [], overview.mailItems, { account: accountId, connection: credentialId }, new Date())])), savedTasks: saved, allMailTasks: saved, choose, refresh: () => undefined,

@@ -9,6 +9,7 @@ import {
 import { mailReviewHash } from "@/lib/mail/mail-attachments";
 import { deliverableEmailHtml, emailHtmlToText } from "@/lib/mail/email-html";
 import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 
 /**
  * The server owns normalization, confirmation hashes, and the send action.
@@ -536,7 +537,10 @@ async function schedulePrepared(input: {
   if (!(due > Date.now() / 1000)) throw new EmailDeliveryError("Choose a time in the future.", 400, "SCHEDULE_TIME_REFUSED");
   if (!areScheduledTasksAvailable()) throw scheduleUnavailable();
   const client = privateScheduler();
-  const status = await client.status();
+  // Only a read so far. The scheduler names its reason by a code, which is never shown as it is.
+  const status = await client.status().catch((cause: unknown) => {
+    throw new EmailDeliveryError(sendFailure(cause), 409, cause instanceof Error ? cause.message : null);
+  });
   if (!status.available || !status.mail_send_later) throw scheduleUnavailable(scheduledRunBlockMessage(status.code));
   const prepared = await input.prepare();
   const terms = {

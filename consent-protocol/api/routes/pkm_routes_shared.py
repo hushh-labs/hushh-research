@@ -1238,6 +1238,11 @@ async def store_domain(
     _enforce_wallet_write_policy(request, canonical_domain)
     _enforce_secrets_write_policy(request, canonical_domain)
     _validate_location_finalize_request(request, canonical_domain)
+    if canonical_domain == "identity" and _effective_writer_id(request) == "one_agent_display_name":
+        from api.middlewares.one_preference_budget import require_one_write_budget
+
+        await require_one_write_budget(request.user_id)
+
     reserved_capabilities = await _guard_reserved_branch_write(request, canonical_domain)
 
     if request.upgrade_claim is None and request.mutation_plan is None:

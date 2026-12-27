@@ -115,7 +115,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "gmail_insights": (
-        "mailbox patterns and statistics, scan mail for receipts and invoices",
+        "exact unread count, mailbox statistics, scan mail for receipts and invoices",
         frozenset(
             {
                 "gmail_mailbox_insights",

@@ -582,6 +582,8 @@ async function resolveConnectionForVoice({
   return { matches: [], complete: false };
 }
 
+const CONTACT_SYNC_NOTICE = "Sync finds people you know. Only people you choose get an invitation.";
+
 export default function ConnectPageClient() {
   useInterfaceRevision();
   const { user, userId, phoneNumber, resolveVerifiedPhoneNumber } = useRequireAuth();
@@ -3703,7 +3705,11 @@ export default function ConnectPageClient() {
                   {/* All three views live in one unified 120fps GPU pager so
                       Connections, Find people, and Circles glide seamlessly. */}
                   <SwipeViews
-                    className={CONNECT_SWIPE_CLIP_GUARD_CLASSNAME}
+                    className={cn(
+                      CONNECT_SWIPE_CLIP_GUARD_CLASSNAME,
+                      // The shell owns bottom padding. Keep focused rows above its floating bar.
+                      "[&_button]:scroll-mb-[var(--app-scroll-bottom-pad,96px)]",
+                    )}
                     tabSetId={unifiedConnectTabSet.id}
                     activeValue={activeUnifiedConnectTab}
                     options={unifiedConnectTabOptions}
@@ -3886,7 +3892,7 @@ export default function ConnectPageClient() {
                             <div className="space-y-1">
                               <p className="text-[16px] font-semibold text-foreground">Build your connections</p>
                               <p className="text-[12px] text-muted-foreground">
-                                Add people you know.
+                                {contactSync.available ? CONTACT_SYNC_NOTICE : "Add people you know."}
                               </p>
                             </div>
                             <div className="flex flex-wrap gap-2.5">
@@ -4112,6 +4118,10 @@ export default function ConnectPageClient() {
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div>{exploreNetworkAction}<NearbyDirectories getIdToken={getIdToken} /></div> : (
+                            <>
+                            {!isAdvisorTab && contactSync.available ? (
+                              <p className="text-xs text-muted-foreground">{CONTACT_SYNC_NOTICE}</p>
+                            ) : null}
                             <SettingsGroup
                               testId="connect-directory-group"
                               headingClassName={cn(
@@ -4229,8 +4239,8 @@ export default function ConnectPageClient() {
                                         title={`No one matches "${trimmedQuery}"`}
                                         description={
                                           isAdvisorTab
-                                            ? "Try People, or their full name."
-                                            : "Try their full name."
+                                            ? "Try People or the first few letters of a name."
+                                            : "Check the spelling or try the first few letters of a name."
                                         }
                                         density="compact"
                                         disabled
@@ -4246,6 +4256,7 @@ export default function ConnectPageClient() {
                                           iconTone="capability"
                                           title="Invite them to One"
                                           description="Share an invite link with them."
+                                          chevron
                                           density="compact"
                                           onClick={() => {
                                             void handleInviteToOne();
@@ -4526,6 +4537,7 @@ export default function ConnectPageClient() {
                                   </div>
                                 )}
                             </SettingsGroup>
+                            </>
                           )}
                     </div>
                     <div
