@@ -6048,7 +6048,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "0859f1b7a3fcf263a0238de5fc80a4966e6de9ba2db1de227e46ef3730c0580c",
+      "system_instruction_sha256": "7a4509715f381ef94d7645e9ffa009279ac252ada8df31f98646f5259dd96be3",
       "telemetry_namespace": "agent.one",
       "tools": [
         {
