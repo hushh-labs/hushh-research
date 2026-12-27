@@ -388,6 +388,13 @@ MONTHS |= {
     "PayPal, not taken yet, and the shop's own email": ("14.00", 1, 0, [
         _paypal("Blue Fern Cof...", "14.00", verb="authorized", order="BF55120X"), RELOAD]),
     "PayPal and a shop with its own order number": ("3.49", 1, 0, [_paypal("App Shop LLC", "3.49"), PLAY]),
+    "PayPal and a shop's longer name, each with its own number": ("3.49", 1, 0, [_paypal("App", "3.49"), PLAY]),
+    "PayPal and a shop by another name in the same minute": ("3.49", 1, 1, [_paypal("Fernhill Interactive", "3.49"), PLAY]),
+    "PayPal and a shop by another name an hour later": ("6.98", 2, 0, [
+        _paypal("Fernhill Interactive", "3.49"), (PLAY[0], PLAY[1], PLAY[2].replace("$3.49/month", "$3.49 USD"), 3600)]),
+    "one refund, by PayPal and a shop by another name": ("-3.49", 1, 1, [
+        ("Your refund from App Shop", "App Shop", "We have refunded you to PayPal.\nOrder number: SOP.1000-2000\nRefund amount: $3.49", 0),
+        ("Refund from Fernhill Interactive", PAYPAL, "Fernhill Interactive has refunded you.\nOrder ID\n77120\nRefund amount: $3.49", 60)]),
     "PayPal and another order of that price": ("40.00", 2, 0, [
         _paypal("Oak Lane", "20.00"),
         ("Your receipt from Oak Lane", "Oak Lane", "Order #OL-22222\nTotal $20.00 USD\nVisa 1111", 60)]),

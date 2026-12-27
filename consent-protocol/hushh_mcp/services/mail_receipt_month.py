@@ -66,6 +66,7 @@ _READ_SECONDS = 15.0
 _BROKEN = "broken"
 _SAME_PURCHASE_SECONDS = 2 * 86400
 _SAME_MOMENT_SECONDS = 3600
+_SAME_MINUTES_SECONDS = 300
 _SAME_REFUND_SECONDS = 10 * 86400
 _HELD_SECONDS = 7 * 86400
 _CANCEL_SECONDS = 30 * 86400
@@ -520,7 +521,7 @@ def _tells_again(unclear: Reading, known: Reading) -> bool:
     if _same_sale(same, known) or (
         _from_service(known)
         and same.sender
-        and _near(same, known, _SAME_MOMENT_SECONDS / 12)
+        and _near(same, known, _SAME_MINUTES_SECONDS)
         and not _apart(same, known)
     ):
         return True
@@ -539,9 +540,10 @@ def _near(a: Reading, b: Reading, seconds: float = _SAME_PURCHASE_SECONDS) -> bo
 
 def _apart(a: Reading, b: Reading) -> bool:
     """Each names its own order, invoice, receipt or transaction, so they are two."""
-    # A shop and a payment service number the same sale differently.
+    # A shop and a payment service number the same sale differently. The service may also know the
+    # shop by another name, so the same sum within minutes is not two sales either.
     if (not a.sender and b.by_service) or (not b.sender and a.by_service):
-        if _same_name(a, b):
+        if _same_name(a, b) or _near(a, b, _SAME_MINUTES_SECONDS):
             return False
     theirs = dict(b.numbers)
     return any(theirs.get(kind, value) != value for kind, value in a.numbers)
