@@ -44,7 +44,13 @@ vi.mock("@/hooks/use-auth", () => {
   return { useAuth: () => ({ userId: "owner", user }) };
 });
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "key", vaultOwnerToken: "token" }) }));
-const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }));
+const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }));
+vi.mock("@/lib/mail/mail-saved-drafts", async (original) => ({
+  ...await original<object>(),
+  saveMailDraft: async () => "c".repeat(64),
+  findSavedDraft: async (_box: unknown, draft: { to: string; subject: string; body: string }) => ({ draft: sid("draft"), source: sid("saved"), to: draft.to, cc: "", bcc: "",
+    subject: draft.subject, body: draft.body, attachments: [], formatted: false, read_only: null, reply: true, answers: null }),
+}));
 vi.mock("@/lib/capacitor/native-feedback", async (original) => ({ ...await original<object>(), nativeFeedbackToast: said }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/one/gmail" }));
 
@@ -153,7 +159,7 @@ it("answers any email of an open conversation empty, over it, with no draft aske
   fireEvent.click(screen.getByRole("menuitem", { name: "View conversation" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reply to Morgan" }));
   expect(await screen.findByLabelText("Message")).toHaveValue("");
-  await waitFor(() => expect(screen.getByLabelText("To")).toHaveValue("morgan@example.test"));
+  await waitFor(() => expect(screen.getByLabelText("To")).toHaveTextContent("morgan@example.test"));
   expect(mail.blankReply).toHaveBeenCalledWith(box, finding.source, expect.anything());
   expect(mail.draft).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole("dialog", { name: "Reply" })).getByRole("button", { name: "Close detail panel" }));
@@ -269,8 +275,12 @@ describe("the board after the owner approved a send", () => {
     await waitFor(() => expect(column("In progress")).toHaveTextContent("Send did not go through"));
     fireEvent.click(screen.getByRole("button", { name: "Review draft" }));
     expect(await screen.findByText(/Check your Sent mail before sending again/)).toBeVisible();
+    // The wait before it goes out has its own tests.
+    const later = globalThis.setTimeout;
+    const wait = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => later(run, ms === 30_000 ? 0 : ms)) as typeof setTimeout);
     fireEvent.click(await screen.findByRole("button", { name: "Confirm and send" }));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    wait.mockRestore();
     // The earlier review is cancelled only after Gmail confirmed this send, and nothing is scheduled.
     await waitFor(() => expect(pod.control).toHaveBeenCalledWith(row, "cancel"));
     expect(pod.send).not.toHaveBeenCalled();

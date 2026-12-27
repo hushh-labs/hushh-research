@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import type { MailForward } from "@/lib/mail/mail-forward";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { reminderInstant } from "@/lib/mail/mail-reminder-model";
@@ -34,9 +35,11 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
 }) {
   const session = usePrivateMailSession();
   const [request, setRequest] = useState<MailComposerRequest | null>(null);
-  const reply = useCallback((item: InboxItem) => {
-    setRequest({ kind: "reply", box: item.box, source: item.source, subject: item.subject, to: item.sender_address ?? null });
+  const reply = useCallback((item: InboxItem, replyAll = false) => {
+    const asked = { kind: "reply" as const, box: item.box, source: item.source, subject: item.subject, to: item.sender_address ?? null, ...(replyAll && { replyAll }) };
+    setRequest(asked);
   }, []);
+  const forward = useCallback((item: InboxItem, prefill: MailForward) => setRequest({ kind: "new", box: item.box, prefill }), []);
   const draft = useCallback((item: InboxItem, remove: boolean, opener: () => HTMLElement | null) => {
     setRequest({ kind: "draft", box: item.box, source: item.source, subject: item.subject, remove, opener });
   }, []);
@@ -66,7 +69,7 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
   return (
     <>
       <MailInbox boxes={boxes} connected={session?.readableLanes.map((lane) => boxOf(lane.mailbox))} section={section} onSection={onSection} tasks={session?.mailItems}
-        onSnooze={snooze} answers={answers} receiptNotes={receiptNotes} onRemind={remind} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
+        onSnooze={snooze} answers={answers} receiptNotes={receiptNotes} onRemind={remind} onReply={reply} onForward={forward} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
       <MailComposer request={request} boxes={boxes} onClose={() => setRequest(null)} onDrafts={() => setDraftsChanged((count) => count + 1)} />
     </>
   );
