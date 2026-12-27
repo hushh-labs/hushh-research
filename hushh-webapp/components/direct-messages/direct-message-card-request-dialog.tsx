@@ -29,6 +29,7 @@ export function DirectMessageCardRequestDialog({ open, onOpenChange, peerPersonR
   const lifetime = useRef(0);
   const attempt = useRef(walletOperationId());
   const inFlight = useRef<symbol | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alreadyPending, setAlreadyPending] = useState(false);
@@ -102,6 +103,10 @@ export function DirectMessageCardRequestDialog({ open, onOpenChange, peerPersonR
     <IllustratedRequestContent intent="card" className={presentationStyles.walletDialog} title="Request a card"
       description={`Ask ${peerDisplayName} to choose a card to share with you.`}
       showCloseButton={!busy}
+      onOpenAutoFocus={event => {
+        event.preventDefault();
+        cancelButtonRef.current?.focus({ preventScroll: true });
+      }}
       onInteractOutside={event => { if (busy) event.preventDefault(); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}>
       <IllustratedRequestBody>
@@ -109,7 +114,7 @@ export function DirectMessageCardRequestDialog({ open, onOpenChange, peerPersonR
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </IllustratedRequestBody>
       <IllustratedRequestActions>
-        <FlowActionGroup secondary={<Button type="button" variant="none" effect="fade" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>}
+        <FlowActionGroup secondary={<Button ref={cancelButtonRef} type="button" variant="none" effect="fade" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>}
           primary={<Button type="button" variant="blue-gradient" effect="fill" disabled={!unlocked || busy || alreadyPending} onClick={() => void send()}>{busy ? "Sending…" : "Send request"}</Button>} />
       </IllustratedRequestActions>
     </IllustratedRequestContent>
