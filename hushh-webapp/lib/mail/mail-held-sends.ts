@@ -136,10 +136,10 @@ const waits = {
   },
 };
 /** Says that an email stays in Gmail Drafts, until the owner has read it. */
-export const stayedInDrafts = (message: string, id: string) => void toast.noticeText(message, {
+export const stayedInDrafts = (message: string, id: string) => afterUndo(() => toast.noticeText(message, {
   id, duration: Infinity,
   action: { token: "open-conversation", label: "Open Drafts", onClick: () => requestInternalAppNavigation({ href: buildGmailWorkspaceRoute("drafts"), source: "tap" }) },
-}, "error");
+}, "error"));
 /** Says once which emails were still waiting when the app was closed. Returns what stops looking. */
 export function tellUnsent(owner: string): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -153,6 +153,31 @@ export function tellUnsent(owner: string): () => void {
 }
 
 const held = new Map<string, HeldSend>();
+/** The emails that can still be taken back, first one first. */
+const waiting = new Map<string, { due: number; takeBack: () => void }>();
+const NOTICE = "mail-send-waiting";
+let showing: ReturnType<typeof setInterval> | undefined;
+let unsaid: (() => void)[] = [];
+/** Another notice that stays would cover the Undo of an email that still waits, so it is said after that. */
+const afterUndo = (say: () => void) => { if (waiting.size) unsaid.push(say); else say(); };
+/** One notice for every email that waits: only one is seen at a time, and none may go out with its Undo covered. */
+function showWaiting() {
+  clearInterval(showing);
+  const rows = [...waiting.values()];
+  if (!rows.length) {
+    toast.dismiss(NOTICE);
+    for (const say of unsaid.splice(0)) say();
+    return;
+  }
+  const seconds = Math.max(1, Math.round((rows[0]!.due - Date.now()) / 1000));
+  toast.noticeText(rows.length === 1 ? `Sending in ${seconds} seconds. Keep the app open.` : `Sending ${rows.length} emails. Keep the app open.`, {
+    id: NOTICE, duration: Infinity, dismissible: false, closeButton: false,
+    // The one Undo the native notice knows. It only names the kind of button. The email sent last opens first.
+    action: { token: "undo-feed-removal", label: rows.length === 1 ? "Undo" : "Undo all", onClick: () => { for (const row of [...rows].reverse()) row.takeBack(); } },
+  });
+  // Any other notice takes this one away. Undo comes back when that one ends.
+  showing = setInterval(() => { if (!toast.getToasts().length) showWaiting(); }, 1000);
+}
 let count = 0;
 let stillWaiting = 0;
 /** The browser asks before it closes a page with an email that still waits. */
@@ -174,28 +199,25 @@ export function holdSend(email: HeldSend): void {
   waits.note(mark, email.owner, due);
   stillWaiting += 1;
   window.addEventListener("beforeunload", leaving);
-  let waiting = true;
   const left = () => {
     stillWaiting -= 1;
     if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
   };
   /** Ends the wait. Only the first caller gets true, so an email is either sent or taken back. */
   const end = () => {
-    if (!waiting) return false;
-    waiting = false;
+    if (!waiting.delete(id)) return false;
     clearTimeout(timer);
-    clearInterval(showing);
     unwatch();
     waits.forget(mark);
-    toast.dismiss(id);
+    showWaiting();
     return true;
   };
-  const notSent = (now: HeldSend, message: string) => {
+  const notSent = (now: HeldSend, message: string) => afterUndo(() => {
     toast.noticeText(message, {
       id: `${id}-not-sent`, duration: Infinity,
       action: { token: "open-conversation", label: "Open", onClick: () => reopen({ ...now, error: message }, allowed) },
     }, "error");
-  };
+  });
   const unwatch = subscribeVaultSessionEpoch(() => {
     if (allowed() || !end()) return;
     left();
@@ -223,16 +245,8 @@ export function holdSend(email: HeldSend): void {
       email.onDrafts?.();
     }
   }, HOLD_MS);
-  const show = () => {
-    toast.noticeText(`Sending in ${Math.max(1, Math.round((due - Date.now()) / 1000))} seconds. Keep the app open.`, {
-      id, duration: Infinity, dismissible: false, closeButton: false,
-      // The one Undo the native notice knows. It only names the kind of button.
-      action: { token: "undo-feed-removal", label: "Undo", onClick: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } },
-    });
-  };
-  show();
-  // The iPhone shows one notice at a time, so a later one takes this one away. Undo comes back when that one ends.
-  const showing = setInterval(() => { if (!toast.getToasts().length) show(); }, 1000);
+  waiting.set(id, { due, takeBack: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } });
+  showWaiting();
 }
 
 /** Emails to open again, first one first, and the mail windows on screen that can show one. */
