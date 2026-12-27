@@ -10,7 +10,7 @@ import { senderOf } from "@/lib/mail/mail-inbox-copy";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { addressesOf, isFiltered, ME, type MailFilters } from "@/lib/mail/mail-filters";
-import { mailSearchQuery, searchLabel, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
+import { isPlainSearch, mailSearchQuery, matchesFirst, searchLabel, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { cn } from "@/lib/utils";
 import workspace from "./mail-workspace.module.css";
@@ -19,14 +19,14 @@ import styles from "./mail-search.module.css";
 const PAUSE_MS = 250;
 const SUGGESTED = 5;
 
-type Found = { asked: string; items: InboxItem[]; failed: boolean };
+type Found = { asked: string; items: InboxItem[]; failed: boolean; /** Mailboxes that could not be searched. */ missed: readonly string[] };
 /** One tap narrows what is suggested, and the results after it. */
 const QUICK: readonly { label: string; filter: MailFilters }[] = [
   { label: "Has attachment", filter: { attachment: true } }, { label: "Last 7 days", filter: { days: 7 } },
   { label: "From me", filter: { from: ME } }, { label: "Unread", filter: { unread: true } },
 ];
 
-/** Up to 5 conversations for what is typed, once typing pauses. An answer to earlier letters is dropped. */
+/** The newest conversations for what is typed, once typing pauses. An answer to earlier letters is dropped. */
 function useFound(boxes: readonly FollowupMailbox[], asked: string): Found | null {
   const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
@@ -36,12 +36,13 @@ function useFound(boxes: readonly FollowupMailbox[], asked: string): Found | nul
     const { signal } = controller;
     const timer = window.setTimeout(() => {
       void Promise.allSettled(boxes.map(async (box) =>
-        (await MailInboxService.page(box, { folder: "all", ...input }, signal)).items.slice(0, SUGGESTED).map((row) => ({ ...row, box })),
+        (await MailInboxService.page(box, { folder: "all", ...input }, signal)).items.map((row) => ({ ...row, box })),
       )).then((answers) => {
         if (signal.aborted) return;
         const items = answers.flatMap((answer) => (answer.status === "fulfilled" ? answer.value : []))
-          .sort((a, b) => (Date.parse(b.received_at ?? "") || 0) - (Date.parse(a.received_at ?? "") || 0)).slice(0, SUGGESTED);
-        setFound({ asked, items, failed: answers.every((answer) => answer.status === "rejected") });
+          .sort((a, b) => (Date.parse(b.received_at ?? "") || 0) - (Date.parse(a.received_at ?? "") || 0));
+        const missed = boxes.filter((_, index) => answers[index]!.status === "rejected").map((box) => box.address);
+        setFound({ asked, items, failed: missed.length === boxes.length, missed });
       });
     }, PAUSE_MS);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -98,14 +99,17 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
     next();
   };
   const all = () => { if (asking) finish(() => onSearch(typed)); };
+  const suggested = matchesFirst(found?.items ?? [], text).slice(0, SUGGESTED);
+  const nothing = Boolean(found && !found.items.length);
+  const near = nothing && !typed.person ? people.near(text) : [];
   const now = useMemo(() => (found ? new Date() : null), [found]);
   const options: Option[] = !opened || !asking ? [] : [
-    ...matched.map((person: MailPerson): Option => ({
+    ...[...matched, ...near].map((person: MailPerson): Option => ({
       id: person.address, group: "people", label: `${person.name}, ${addressesOf(person).join(", ")}`,
       run: () => finish(() => onSearch({ text: "", person, filters })),
       content: <><User aria-hidden="true" /><span className={styles.main}><b>{person.name}</b><small>{addressesOf(person).join(", ")}</small></span></>,
     })),
-    ...(found?.items ?? []).map((item): Option => {
+    ...suggested.map((item): Option => {
       const time = formatMailTime(item.received_at, now ?? undefined);
       return {
         id: item.source, group: "mail", run: () => finish(() => onOpenMail(item)),
@@ -161,7 +165,11 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
       </div>
     ) : null;
   };
-  const status = !asking ? "" : found?.failed ? "Couldn’t load suggestions." : !found ? "Searching…" : !found.items.length ? "No emails yet for these letters." : "";
+  const status = !asking ? "" : found?.failed ? "Couldn’t load suggestions." : !found ? "Searching…"
+    : [
+      found.missed.length ? `Couldn’t search ${found.missed.join(" or ")}.` : "",
+      nothing ? `No emails found.${isPlainSearch(typed) ? " Search looks for whole words." : ""}` : "",
+    ].filter(Boolean).join(" ");
   const box = (
     <div className={styles.field}>
       <Search aria-hidden="true" />
@@ -193,7 +201,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         })}
       </div>
       <div id={`${prefix}list`} role="listbox" aria-label="Suggestions">
-        {group("people", "People")}
+        {group("people", near.length ? "Did you mean" : "People")}
         {group("mail", "Emails")}
         {group("all", "All results")}
       </div>
