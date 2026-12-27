@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   readCalendarActivityCombined: vi.fn(),
 }));
 
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner", user: null }) }));
+
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   TODO_LIST_PKM_DOMAIN: "one_todos",
   TodoListPkmService: {
