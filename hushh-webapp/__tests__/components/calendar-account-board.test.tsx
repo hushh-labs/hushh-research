@@ -608,7 +608,7 @@ describe("three-account Calendar board", () => {
     expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
     // The hero banner names what is pending; the page's own sections follow it, each once.
     expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
-      expect.stringMatching(/tasks? for you$/), "Past meetings",
+      expect.stringMatching(/tasks? for you$/i), "Past meetings",
     ]);
     expect(within(insights).getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     for (const account of status.accounts) {
@@ -659,7 +659,7 @@ describe("three-account Calendar board", () => {
     // The hero banner holds Booking (once) beside the illustration and names what needs a reply; links open in a dialog from that control.
     const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
     expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
-    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/invitations?$/);
+    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/invitations?$/i);
     expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
     expect(screen.queryByText(/Time requests/)).toBeNull();

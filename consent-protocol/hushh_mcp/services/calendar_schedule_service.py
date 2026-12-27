@@ -152,6 +152,10 @@ def signed_message(body: str, signature: str) -> str:
     return f"{body.rstrip()}\n\nBest regards,\n{name}"
 
 
+def _instant(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def day_window(
     date: str, time_zone: str, start_time: str = "00:00", end_time: str = "24:00"
 ) -> tuple[datetime, datetime]:
@@ -1017,7 +1021,9 @@ class CalendarScheduleService:
     ):
         """One local day for proposing a new time: the owner's busy time and the other people's.
 
-        Read only; nothing is written. Free/busy only, never a title, body or place of anyone
+        Read only; nothing is written. Free/busy decides who is busy; ``events`` then names that
+        busy time where the owner's own accounts may see the meeting, as Google Calendar shows
+        them, and is left out where they may not. Never a body, place, guest or link of anyone
         else's calendar. The owner's side is every connected account (an account that could not be
         read is named, never taken as free). Each other person is ``known`` with their busy time,
         or ``unknown`` with a reason (not shared with this account, or unavailable): unknown is
@@ -1050,6 +1056,23 @@ class CalendarScheduleService:
             start_at=window["start_at"],
             end_at=window["end_at"],
         )
+        own_names, names = await CalendarAccountBoardService(owner).meeting_names(
+            user_id=user_id,
+            people={
+                person["email"]: person["busy"]
+                for person in seen["people"]
+                if person["status"] == "known"
+            },
+            own_busy=[
+                (_instant(item["start_at"]), _instant(item["end_at"])) for item in view["busy"]
+            ],
+            identities=seen["identities"],
+            invited_account_id=str(getattr(self.calendar.connections, "account_id", "default")),
+            invited_calendar=self.calendar,
+            invited_binding=binding,
+            start=_instant(window["start_at"]),
+            end=_instant(window["end_at"]),
+        )
         await self.calendar._check_read_binding(user_id, binding)
         columns = [
             {
@@ -1065,13 +1088,14 @@ class CalendarScheduleService:
                     }
                     for left, right in person["busy"]
                 ],
+                **({"events": names[person["email"]]} if names.get(person["email"]) else {}),
             }
             for index, person in enumerate(seen["people"])
         ]
         return {
             "date": date,
             "time_zone": time_zone,
-            "you": view,
+            "you": {**view, "events": own_names} if own_names else view,
             "people": columns,
             "workspace_domain": seen["workspace_domain"],
         }
@@ -1163,7 +1187,7 @@ class CalendarScheduleService:
                 # guest never prompts "sign in with another account".
                 if count * 2 > len(sealed):
                     domain_to_connect = domain
-        return {"people": seen, "workspace_domain": domain_to_connect}
+        return {"people": seen, "workspace_domain": domain_to_connect, "identities": identities}
 
     async def _people_busy(
         self, *, user_id, event, owner_email, binding, date, time_zone

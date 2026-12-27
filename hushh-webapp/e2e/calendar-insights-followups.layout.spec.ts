@@ -26,7 +26,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(button).toHaveCSS("border-radius", /^\d{3,}px$|^(?:\d+(?:\.\d+)?px)$/);
       }
       await expect(page.getByRole("button", { name: "My actions, 2 open" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "0 missed · 1 request resolved · 5 min saved" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^This week ?\d/ })).toBeVisible();
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
       await shot("page");
 
@@ -73,7 +73,7 @@ for (const scheme of ["light", "dark"] as const) {
       await notes.getByRole("button", { name: "Close", exact: true }).click();
 
       // This week counts the step closed this week.
-      await page.getByRole("button", { name: /min saved$/ }).click();
+      await page.getByRole("button", { name: /^This week ?\d/ }).click();
       const week = page.getByRole("dialog", { name: "This week" });
       await expect(week.getByText("Book the launch review room")).toBeVisible();
       await shot("week");

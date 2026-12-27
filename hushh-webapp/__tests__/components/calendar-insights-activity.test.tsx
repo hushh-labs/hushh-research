@@ -106,7 +106,7 @@ describe("Calendar Insights page", () => {
     expect(screen.getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^0 missed/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^This week ?\d+ meetings? · / })).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search meetings" })).toBeVisible();
     const fromOne = screen.getByRole("region", { name: "From One" });
     const brandMark = fromOne.querySelector("[data-hushh-mark] img");
@@ -272,16 +272,16 @@ describe("Calendar Insights page", () => {
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
-  it("opens This week with what Calendar can confirm and what was closed", async () => {
+  it("opens This week with the week's meetings by day and what was closed", async () => {
     workspace({ followups: [{ ...followup(true), item: { date: today, completedAt: "2026-10-14T07:00:00Z", meetingFollowup: { series: "s", occurrenceRef: "", date: "2026-10-13" } } } as unknown as FollowupTask] });
-    fireEvent.click(await screen.findByRole("button", { name: /^\d+ missed/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^This week ?\d/ }));
     const dialog = await screen.findByRole("dialog", { name: "This week" });
-    expect(within(dialog).getByText(/Recovery never removes a miss\./)).toBeVisible();
-    expect(within(dialog).getByRole("heading", { name: "Scheduling time" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Daily sync" }));
-    expect(within(dialog).getByRole("heading", { name: "Daily sync" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Attendance" }));
-    expect(within(dialog).getByRole("heading", { name: "Attendance" })).toBeVisible();
+    expect(within(dialog).getByText("In meetings")).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "By day" })).toBeVisible();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(8);
+    expect(within(dialog).getByRole("heading", { name: "Follow-ups done" })).toBeVisible();
+    // No guesses about attendance or time saved.
+    expect(within(dialog).queryByText(/missed|saved|unknown/i)).toBeNull();
   });
 
   it("counts recordings and notes only from accounts that already allowed them", async () => {
@@ -299,6 +299,14 @@ describe("Calendar Insights page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /^Weekly review/ }));
     expect(await screen.findByTestId("meeting-files-recording")).toBeVisible();
     expect(screen.queryByLabelText("Recording playback")).toBeNull();
+  });
+
+  it("names the page while its count is on the way, with no placeholder where the number will be", async () => {
+    mocks.mail.mockReturnValue(new Promise(() => undefined));
+    workspace({ followupsAvailable: true });
+    const heading = screen.getByRole("button", { name: "Tasks for you" });
+    expect(heading.closest("[data-calendar-summary]")).toHaveTextContent("Tasks for you" + "Checking…");
+    expect(heading.closest("[data-calendar-summary]")!.querySelector('[role="status"]')).toBeNull();
   });
 
   it("does not claim there is nothing to do while Mail is still catching up", async () => {

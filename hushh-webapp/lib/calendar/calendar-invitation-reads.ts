@@ -7,7 +7,7 @@ import { ApiService } from "@/lib/services/api-service";
 import { calendarError, scheduleRead } from "@/lib/services/google-calendar-transport";
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
 import type { InvitationAccountRead, InvitationCheck, InvitationClash, InvitationDayOpenings, InvitationHold } from "./calendar-invitation-model";
-import type { InvitationDayColumn, InvitationDayView } from "./calendar-invitation-day";
+import type { InvitationDayColumn, InvitationDayView, NamedMeeting } from "./calendar-invitation-day";
 import type { ScheduleInterval } from "./calendar-schedule-model";
 
 /**
@@ -103,9 +103,10 @@ type WireBusy = { start_at?: string; end_at?: string };
 type DayViewResponse = {
   date?: string;
   workspace_domain?: string | null;
-  you?: { complete?: boolean; accounts?: WireAccount[]; busy?: WireBusy[]; original?: WireBusy };
-  people?: { key?: string; label?: string; organizer?: boolean; status?: string; reason?: string | null; busy?: WireBusy[] }[];
+  you?: { complete?: boolean; accounts?: WireAccount[]; busy?: WireBusy[]; events?: WireMeeting[]; original?: WireBusy };
+  people?: { key?: string; label?: string; organizer?: boolean; status?: string; reason?: string | null; busy?: WireBusy[]; events?: WireMeeting[] }[];
 };
+type WireMeeting = WireBusy & { title?: string };
 
 function spans(items: WireBusy[] | undefined): ScheduleInterval[] | null {
   if (!Array.isArray(items)) return null;
@@ -118,9 +119,19 @@ function spans(items: WireBusy[] | undefined): ScheduleInterval[] | null {
   return read;
 }
 
+/** The names behind busy time. They only label it, so one that does not read well is dropped, never an error. */
+function namedMeetings(items: WireMeeting[] | undefined): NamedMeeting[] {
+  return (Array.isArray(items) ? items : []).flatMap(item => {
+    const [span] = spans([item]) ?? [];
+    const title = typeof item?.title === "string" ? item.title.trim().slice(0, 200) : "";
+    return span ? [{ ...span, title: title || "Busy" }] : [];
+  });
+}
+
 /**
  * One local day for proposing a new time: the owner's own busy time across every connected account
- * and the other people's, with free/busy only. It carries no title, place or address of anyone's
+ * and the other people's, with the names of those meetings where the owner's own accounts may see
+ * them. An older agent sends no names. It carries no place, guest or address of anyone's
  * calendar. A person who could not be read is `unknown` with a hint, never free; an owner's account
  * that could not be read is named. A malformed answer is an error, never an empty day.
  */
@@ -145,11 +156,12 @@ export async function readInvitationDayView(params: ReadAuth & InvitationWindow 
     people.push({
       key: person.key, label: person.label, organizer: person.organizer === true, state: person.status === "known" ? "known" : "unknown",
       reason: person.reason === "not_shared" || person.reason === "unavailable" ? person.reason : person.status === "known" ? null : "unavailable", busy,
+      ...(person.status === "known" ? { events: namedMeetings(person.events) } : {}),
     });
   }
   // Only a bare domain is ever shown; anything else is dropped rather than put in front of the owner.
   const domain = typeof result.workspace_domain === "string" && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(result.workspace_domain) ? result.workspace_domain.toLowerCase() : null;
-  return { date, you: { complete: result.you.complete, accounts: accountsRead(result.you.accounts), busy: you }, people, original, workspaceDomain: domain };
+  return { date, you: { complete: result.you.complete, accounts: accountsRead(result.you.accounts), busy: you, events: namedMeetings(result.you.events) }, people, original, workspaceDomain: domain };
 }
 
 /**

@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from hushh_mcp.services.calendar_directory_portraits import calendar_directory_portraits
+from hushh_mcp.services.calendar_invitation_review import display
 from hushh_mcp.services.calendar_invitations import (
     event_bounds,
     invitation_snapshot,
@@ -32,6 +33,11 @@ from hushh_mcp.services.google_connection_service import (
 )
 
 _MAX_RANGE_DAYS = 41
+
+# Meeting names only label busy time that is already known, so they never hold the day up for long.
+_NAMES_TIMEOUT_SECONDS = 3.0
+_NAMES_AT_ONCE = 4
+_UNNAMED_MEETING = "Busy"
 
 
 def account_schedule(
@@ -355,6 +361,36 @@ def workspace_domain(email: object) -> str | None:
     return domain
 
 
+def _named_meetings(
+    listing: dict[str, Any], start: datetime, end: datetime
+) -> list[tuple[datetime, datetime, str]]:
+    """The meetings of one calendar listing that take up time in a stretch, by name and time only.
+
+    A meeting Google hides from this account arrives without a name and stays "Busy".
+    """
+    named = []
+    for item in listing.get("events") or []:
+        if (
+            item.get("status") == "cancelled"
+            or item.get("transparency") == "transparent"
+            or item.get("self_response_status") == "declined"
+            or item.get("event_type") in ("workingLocation", "birthday")
+        ):
+            continue
+        try:
+            left, right = event_bounds(item, listing.get("time_zone") or "UTC")
+        except (KeyError, TypeError, ValueError):
+            continue
+        left, right = max(left, start), min(right, end)
+        if left >= right:
+            continue
+        title = display(item.get("title"))
+        named.append(
+            (left, right, title if title and title != "Untitled event" else _UNNAMED_MEETING)
+        )
+    return named
+
+
 class CalendarAccountBoardService:
     def __init__(self, connections: GoogleConnectionService | None = None) -> None:
         self.connections = connections or get_google_connection_service()
@@ -436,6 +472,96 @@ class CalendarAccountBoardService:
                     found[email] = answer
                     pending = [item for item in pending if item != email]
         return found
+
+    async def meeting_names(
+        self,
+        *,
+        user_id: str,
+        people: dict[str, list[tuple[datetime, datetime]]],
+        own_busy: list[tuple[datetime, datetime]],
+        identities: list[dict[str, Any]],
+        invited_account_id: str,
+        invited_calendar: Any,
+        invited_binding: Any,
+        start: datetime,
+        end: datetime,
+    ) -> tuple[list[dict[str, str]], dict[str, list[dict[str, str]]]]:
+        """What the busy time already shown is called, where the owner's own accounts may see it.
+
+        ``people`` is the busy time of each colleague who could be read, by address. Each is asked
+        about through the owner's connected account in their organisation, else the account that
+        was invited: exactly what Google Calendar shows that account, with the access it already
+        granted. Names never decide what is free. Only meetings inside the known busy time are
+        returned, one Google hides stays "Busy", and a calendar that cannot be listed (or not in
+        time) leaves its busy time unnamed. Returns the owner's own, then each colleague's.
+        """
+        connected = [item for item in identities if item.get("connected")]
+        gate = asyncio.Semaphore(_NAMES_AT_ONCE)
+
+        async def listed(account_id: str, calendar_id: str) -> list[tuple[datetime, datetime, str]]:
+            async with gate:
+                if account_id == invited_account_id:
+                    calendar, binding = invited_calendar, invited_binding
+                else:
+                    schedule = account_schedule(account_id, self.connections)
+                    calendar, binding = schedule.calendar, await schedule._read_binding(user_id)
+                listing = await calendar.list_events(
+                    user_id=user_id,
+                    start_at=_utc(start),
+                    end_at=_utc(end),
+                    max_results=100,
+                    calendar_id=calendar_id,
+                    expected_binding=binding,
+                )
+            return _named_meetings(listing, start, end)
+
+        def account_for(email: str) -> str:
+            domain = workspace_domain(email)
+            return next(
+                (
+                    str(item.get("account_id") or "")
+                    for item in connected
+                    if domain and workspace_domain(item.get("google_email")) == domain
+                ),
+                invited_account_id,
+            )
+
+        reads: dict[asyncio.Task[list[tuple[datetime, datetime, str]]], str | None] = {}
+        if own_busy:
+            for account_id in [str(item.get("account_id") or "") for item in connected] or [
+                invited_account_id
+            ]:
+                reads[asyncio.create_task(listed(account_id, "primary"))] = None
+        for email, busy in people.items():
+            if busy:
+                reads[asyncio.create_task(listed(account_for(email), email))] = email
+        if not reads:
+            return [], {}
+        try:
+            done, late = await asyncio.wait(reads, timeout=_NAMES_TIMEOUT_SECONDS)
+        except asyncio.CancelledError:
+            for task in reads:
+                task.cancel()
+            raise
+        for task in late:
+            task.cancel()
+        found: dict[str | None, set[tuple[datetime, datetime, str]]] = {}
+        for task in done:
+            # Only a label is lost when a calendar cannot be listed; its busy time still shows.
+            if task.cancelled() or task.exception() is not None:
+                continue
+            found.setdefault(reads[task], set()).update(task.result())
+
+        def within(email: str | None, busy: list[tuple[datetime, datetime]]):
+            return [
+                {"title": title, "start_at": _utc(left), "end_at": _utc(right)}
+                for left, right, title in sorted(found.get(email, ()))
+                if any(left < stop and right > begin for begin, stop in busy)
+            ]
+
+        return within(None, own_busy), {
+            email: within(email, busy) for email, busy in people.items()
+        }
 
     async def invitation_coverage(
         self,

@@ -256,7 +256,11 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(detail).getByRole("radio", { name: "Yes" })).toBeInTheDocument();
     expect(within(detail).getByRole("radio", { name: "No" })).toBeInTheDocument();
     expect(within(detail).getByRole("radio", { name: "Maybe" })).toBeInTheDocument();
-    expect(within(detail).getByText("1 guest")).toBeInTheDocument();
+    // Guests are folded until asked for.
+    const guests = within(detail).getByRole("button", { name: "1 guest" });
+    expect(guests).toHaveAttribute("aria-expanded", "false");
+    expect(within(detail).queryByText("Organizer")).not.toBeInTheDocument();
+    fireEvent.click(guests);
     expect(within(detail).getByText("Organizer")).toBeInTheDocument();
     expect(within(detail).queryByText(/agenda on the invite|Leave by/)).not.toBeInTheDocument();
     fireEvent.click(within(detail).getByRole("radio", { name: "No" }));
@@ -754,6 +758,18 @@ describe("Offer another time", () => {
     // No zone label anywhere: the day is in the owner's own zone.
     expect(dialog.textContent).not.toMatch(/UTC|IST|GMT/);
     expect(within(dialog).queryByText(/Dentist|Interview/)).toBeNull();
+  });
+
+  it("names each person's meetings on the day, and says Busy where the name is not shared", async () => {
+    const at15 = (date: string) => Date.parse(`${date}T15:00:00Z`);
+    mock.readInvitationDayView.mockImplementation(async ({ date }: { date: string }) => dayView(date, { people: [
+      { key: "p0", label: "Maya Desai", organizer: true, state: "known", reason: null, busy: [{ start: at15(date), end: at15(date) + 2 * 3_600_000 }], events: [{ title: "Investor call", start: at15(date), end: at15(date) + 3_600_000 }] },
+    ] }));
+    free14(); board();
+    const timeline = within(await openPropose()).getByTestId("proposal-timeline");
+    const maya = await within(timeline).findByRole("group", { name: /^Maya Desai: / });
+    expect(within(maya).getByText("Investor call")).toBeInTheDocument();
+    expect(within(maya).getByText("Busy")).toBeInTheDocument();
   });
 
   it("puts the suggested times right under the header and before the date and times, so one tap is the whole choice", async () => {

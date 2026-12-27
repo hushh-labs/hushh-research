@@ -15,7 +15,8 @@ overlap it. It carries guest display names and reply states, never guest address
 
 The day-view door reads one local day for proposing a new time: the owner's own busy time across every
 connected account, and the busy time of the other people on the invitation (chosen from the invitation
-itself, at most eight). It is free/busy only; a person who cannot be read is unknown, never free. The
+itself, at most eight). Free/busy decides who is busy, and a meeting is named only where the owner's
+own account may see it in Google Calendar; a person who cannot be read is unknown, never free. The
 offer and draft doors take any sensible length the owner types (5 minutes to 12 hours), not only the
 invitation's own.
 
@@ -52,7 +53,7 @@ from api.routes.one.pod_calendar_schedule import (
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
-from hushh_mcp.services.calendar_invitation_review import series_review
+from hushh_mcp.services.calendar_invitation_review import display, series_review
 from hushh_mcp.services.calendar_read_runtime import (
     lookup_event_digest,
     remember_event_digest,
@@ -526,6 +527,19 @@ def _times(items: Any) -> list[dict[str, str]]:
     ]
 
 
+def _named(items: Any) -> list[dict[str, str]]:
+    """A meeting's name and time only, with any address in the name removed."""
+    return [
+        {
+            "title": display(item.get("title")) or "Busy",
+            "start_at": str(item["start_at"]),
+            "end_at": str(item["end_at"]),
+        }
+        for item in (items if isinstance(items, list) else [])[:100]
+        if isinstance(item, dict) and item.get("start_at") and item.get("end_at")
+    ]
+
+
 _DOMAIN = re.compile(r"^(?=.{4,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
 
@@ -536,7 +550,11 @@ def _domain(value: Any) -> str | None:
 
 
 def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
-    """The allowlist of a day: busy times and names. Never a title, a body, a place or a provider id."""
+    """The allowlist of a day: busy times, people's names, and what a meeting is called.
+
+    A meeting's name is there only when the owner's own account may see it in Google Calendar.
+    Never a body, a place, a guest's address, a link or a provider id.
+    """
     raw_you, people = raw.get("you"), raw.get("people")
     you: dict[str, Any] = raw_you if isinstance(raw_you, dict) else {}
     raw_window, raw_original = you.get("window"), you.get("original")
@@ -549,6 +567,7 @@ def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
             "complete": you.get("complete") is True,
             "accounts": _coverage(you.get("accounts")),
             "busy": _times(you.get("busy")),
+            "events": _named(you.get("events")),
             "window": {"start_at": window.get("start_at"), "end_at": window.get("end_at")},
             "original": {"start_at": original.get("start_at"), "end_at": original.get("end_at")},
         },
@@ -564,6 +583,7 @@ def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
                 if person.get("reason") in {"not_shared", "unavailable"}
                 else None,
                 "busy": _times(person.get("busy")) if person.get("status") == "known" else [],
+                "events": _named(person.get("events")) if person.get("status") == "known" else [],
             }
             for person in (people if isinstance(people, list) else [])[:8]
             if isinstance(person, dict)
