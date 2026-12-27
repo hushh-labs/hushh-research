@@ -1256,7 +1256,7 @@ export function AgentHistorySidebar({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete chat?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the selected Agent conversation and its messages.
+              This permanently removes this chat and its exchanges from chat history and One&apos;s conversation context.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

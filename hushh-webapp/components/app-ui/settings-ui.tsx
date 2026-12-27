@@ -883,7 +883,7 @@ export function SettingsRow({
     "rounded-[inherit] focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70";
   const sharedClassName = cn(
     rowGridClassName,
-    "appearance-none overflow-hidden border-0 bg-transparent outline-hidden ring-0 [-webkit-tap-highlight-color:transparent]",
+    "touch-manipulation appearance-none overflow-hidden border-0 bg-transparent outline-hidden ring-0 [-webkit-tap-highlight-color:transparent]",
     isInteractive && cn("transition-[box-shadow]", rowFocusRingClassName),
   );
   const rowActionClassName = cn(
@@ -900,7 +900,7 @@ export function SettingsRow({
     // beneath a content layer that lets presses fall through to it. Nested
     // controls opt back into the pointer and sit above it, so they stay
     // independently operable without a surface of their own.
-    "absolute inset-0 z-[1] block appearance-none border-0 bg-transparent p-0 outline-hidden ring-0 [-webkit-tap-highlight-color:transparent] disabled:cursor-not-allowed",
+    "absolute inset-0 z-[1] block touch-manipulation appearance-none overflow-hidden border-0 bg-transparent p-0 outline-hidden ring-0 [-webkit-tap-highlight-color:transparent] disabled:cursor-not-allowed",
     "transition-[box-shadow]",
     rowFocusRingClassName,
   );
@@ -974,7 +974,7 @@ export function SettingsRow({
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute inset-0 z-0 rounded-[inherit] bg-transparent transition-[background-color] duration-100 ease-out motion-reduce:transition-none",
+              "pointer-events-none absolute inset-0 z-0 rounded-[inherit] bg-transparent transition-[background-color] duration-100 ease-out group-active/settings-row:duration-0 motion-reduce:transition-none",
               "[@media(hover:hover)]:group-hover/settings-row:bg-foreground/[0.04] group-active/settings-row:bg-foreground/[0.065]",
             )}
           />
@@ -1042,7 +1042,7 @@ export function SettingsRow({
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute inset-0 z-[1] rounded-[inherit] bg-transparent transition-[background-color] duration-100 ease-out motion-reduce:transition-none",
+            "pointer-events-none absolute inset-0 z-[1] rounded-[inherit] bg-transparent transition-[background-color] duration-100 ease-out group-active/settings-row:duration-0 motion-reduce:transition-none",
             "[@media(hover:hover)]:group-hover/settings-row:bg-foreground/[0.04] group-active/settings-row:bg-foreground/[0.065]",
           )}
         />
@@ -1176,9 +1176,9 @@ export function AdaptiveDetailSurface({
       aria-label="Close detail panel"
       onClick={() => onOpenChange(false)}
       className={cn(
-        "group absolute right-4 top-4 z-20 isolate inline-flex h-11 w-11 items-center justify-center overflow-hidden rounded-full",
+        "group absolute right-4 top-4 z-20 isolate inline-flex h-11 w-11 touch-manipulation items-center justify-center overflow-hidden rounded-full",
         "border border-transparent bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]",
-        "transition-[transform,color,background-color] duration-100 ease-out hover:bg-[color:var(--app-neutral-fill-strong)] hover:text-foreground",
+        "transition-[transform,color,background-color,opacity] duration-100 ease-out motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-[color:var(--app-neutral-fill-strong)] hover:text-foreground",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
       )}
     >
