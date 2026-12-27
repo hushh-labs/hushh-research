@@ -542,7 +542,7 @@ One may delegate; it does not widen authority.
 
 Repository engineering subagents (`.agents/subagents/*.md`) are read-only evidence lanes, not app runtime agents. They inspect code, docs, tests, and contracts; they do not become `agent_one`, Kai, Nav, KYC, or operons.
 
-Use the repo-scoped subagent budget from [Coding Agent MCP](../../operations/coding-agent-mcp.md): `max_threads = 6`, `max_depth = 6` under N-level monotonic `Carbon -> Neon -> Hydrogen` lattice decay, one reserved recovery slot, and two read-only evidence lanes as the CLI fallback when host capacity is unverified.
+Use the repo-scoped subagent budget from [Coding Agent MCP](../../operations/coding-agent-mcp.md): hardware-elastic concurrency scaling with verified host slots (using `max_threads = 6` and `max_warm_specialists = 2` only as constrained-host fallback defaults when host capacity is unverified), `max_depth = 6` under N-level monotonic `Carbon -> Neon -> Hydrogen` lattice decay, one reserved recovery slot, and two read-only evidence lanes as the CLI fallback when host capacity is unverified.
 
 Structural maintenance follows the generated
 [Runtime Topology Maintenance](../runtime-topology-maintenance.md)

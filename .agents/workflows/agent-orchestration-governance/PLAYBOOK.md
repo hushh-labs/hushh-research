@@ -14,9 +14,9 @@ Define or tighten repo-scoped engineering subagent definitions, bounded subagent
 4. Keep repo custom agents thin, narrow, read-first, and inheritance-first for model family.
 5. Keep repo custom agents inheritance-first: reference the Principal Craft Kernel and Bacterial Software Architecture Gate in `AGENTS.md`, then add only role-specific priorities.
 6. Keep `default_reasoning_effort` pins only for curated high-risk evidence lanes; broad parent-model overrides still need a documented reason.
-7. Keep global limits bounded under N-level lexicographic monotonic lattice decay (`Carbon: medium, high` -> `Neon: medium, high, xhigh` -> `Hydrogen: low, medium, high`):
-   - `max_threads = 6`
-   - `max_depth = 6` (`Model(child) <= Model(parent)` with per-model supported thinking windows, cross-tier step-down or strict same-tier thinking step-down for `depth >= 2`, warm prefix-cached domain specialists capped at `<= 2` vs sequential disposal of terminal leaves)
+7. Enforce hardware-elastic concurrency with N-level lexicographic monotonic lattice decay (`Carbon: medium, high` -> `Neon: medium, high, xhigh` -> `Hydrogen: low, medium, high`):
+   - `.agents/config.json` `max_threads = 6` and `max_warm_specialists = 2` are constrained-host fallback defaults only when live host capacity is unverified, never upper ceilings; capable hosts scale elastically to 10, 20, 50, or 100+ concurrent disjoint cloud-backed lanes bounded by verified CPU, RAM, disk, API, and compositor headroom while preserving hard hardware locks (single-browser, single-compile, capped heavy test runners)
+   - `max_depth = 6` depth ceiling (`Model(child) <= Model(parent)` with per-model supported thinking windows, cross-tier step-down or strict same-tier thinking step-down for `depth >= 2`, warm-specialist reuse first, and immediate sequential disposal of one-shot terminal leaves)
 8. Encode authority boundaries explicitly:
    - `governor` synthesizes and recommends final outcomes
    - child agents return evidence, not final authority

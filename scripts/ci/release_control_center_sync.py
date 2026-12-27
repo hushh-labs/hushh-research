@@ -105,6 +105,10 @@ DERIVED_STATUSES = frozenset(
         "DARK_STAGE_UNVERIFIED",
     }
 )
+# The configured tag selects a pool, not a verified gateway revision. The
+# public image ID is shortened and can also be a commit tag. Neither proves
+# these legacy snapshot fields, even if a previous sync advanced the API.
+UNVERIFIED_DARK_FIELDS = ("edge_revision", "edge_tag", "pod_digest")
 SYNCED_RING_FIELDS = (
     "web_revision",
     "backend_revision",
@@ -580,6 +584,7 @@ def merge_live_state(
         if slot == "stage":
             # Never reuse the previous train's settings or infer zero from absence.
             for field in (
+                *UNVERIFIED_DARK_FIELDS,
                 "warm_pods",
                 "pod_image",
                 "text_model",
@@ -665,6 +670,10 @@ def ring_changes(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
     old_rings = {str(r.get("environment")): r for r in old.get("rings") or []}
     for ring in new.get("rings") or []:
         prior = old_rings.get(str(ring.get("environment"))) or {}
+        if ring.get("environment") == "stage_dark":
+            for field in UNVERIFIED_DARK_FIELDS:
+                if field in prior and field not in ring:
+                    changes.append(f"{ring.get('name')}: cleared unverified {field}")
         for field in SYNCED_RING_FIELDS:
             if prior.get(field) != ring.get(field):
                 changes.append(

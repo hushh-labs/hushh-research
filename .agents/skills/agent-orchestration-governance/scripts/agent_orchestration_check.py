@@ -151,11 +151,15 @@ def validate_config(root: Path, errors: list[str]) -> None:
         errors.append(f"{config_path}: missing [agents] table")
         return
     if agents.get("max_threads") != 6:
-        errors.append(f"{config_path}: agents.max_threads must equal 6")
+        errors.append(
+            f"{config_path}: agents.max_threads constrained-host fallback default must equal 6"
+        )
     if agents.get("max_depth") != 6:
         errors.append(f"{config_path}: agents.max_depth must equal 6")
     if agents.get("max_warm_specialists") != 2:
-        errors.append(f"{config_path}: agents.max_warm_specialists must equal 2")
+        errors.append(
+            f"{config_path}: agents.max_warm_specialists constrained-host fallback default must equal 2"
+        )
     if agents.get("model_tier_order") != ["hydrogen", "neon", "carbon"]:
         errors.append(
             f"{config_path}: agents.model_tier_order must equal ['hydrogen', 'neon', 'carbon']"
@@ -595,6 +599,52 @@ def run_self_test() -> list[str]:
         failures.append("non-decaying equal coordinate at depth >= 2 must fail")
     if not check_lattice("neon", "medium", "hydrogen", "low", depth=2, child_can_delegate=True):
         failures.append("Hydrogen with subagent delegation enabled must fail terminal-leaf check")
+    compute_budget = budget_mod["compute_budget"]
+    elastic_24 = compute_budget(
+        DEFAULT_ROOT,
+        host_slots=24,
+        open_agents=2,
+        requested_lanes=20,
+        recovery_slot=1,
+    )
+    if (
+        not elastic_24.safe_to_spawn_requested_lanes
+        or elastic_24.effective_available_slots != 21
+        or elastic_24.recommended_new_lanes != 20
+    ):
+        failures.append(
+            "verified capable hosts (host_slots=24) must scale elastically above fallback max_threads=6"
+        )
+    elastic_100 = compute_budget(
+        DEFAULT_ROOT,
+        host_slots=100,
+        open_agents=0,
+        requested_lanes=64,
+        recovery_slot=1,
+    )
+    if (
+        not elastic_100.safe_to_spawn_requested_lanes
+        or elastic_100.effective_available_slots != 99
+        or elastic_100.recommended_new_lanes != 64
+    ):
+        failures.append(
+            "verified high-headroom hosts (host_slots=100) must allow 64+ disjoint lanes without static clamping"
+        )
+    unverified_fallback = compute_budget(
+        DEFAULT_ROOT,
+        host_slots=None,
+        open_agents=None,
+        requested_lanes=2,
+        recovery_slot=1,
+    )
+    if (
+        unverified_fallback.safe_to_spawn_requested_lanes
+        or unverified_fallback.effective_available_slots != 5
+        or unverified_fallback.recommended_new_lanes != 2
+    ):
+        failures.append(
+            "unverified hosts must still fall back conservatively to constrained-host defaults (max_threads=6, 2 lanes estimate)"
+        )
     return failures
 
 

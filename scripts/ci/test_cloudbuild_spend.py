@@ -162,8 +162,8 @@ class SpendTest(unittest.TestCase):
     def test_actual_cap_with_pool_evidence(self):
         api = Mock()
         api.pool_config.return_value = ("e2-standard-4", BUILD["startTime"])
-        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=750)
-        for count in (49, 50, 51):
+        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=200)
+        for count in (13, 14, 15):
             rows = [
                 dict(BUILD, id=str(i), tags=[], finishTime="2026-12-25T08:50:00Z")
                 for i in range(count)
@@ -171,7 +171,7 @@ class SpendTest(unittest.TestCase):
             api._build_page.return_value = {"builds": rows}
             report = spend.snapshot(api, policy, now=NOW)
             self.assertEqual(report["estimated_usd"], count * 15)
-            expected = "daily_spend_cap_exceeded" if count >= 50 else None
+            expected = "daily_spend_cap_exceeded" if count >= 14 else None
             self.assertEqual(spend_fallback(report, policy), expected)
 
     def test_exact_cap_across_attempts(self):
@@ -195,14 +195,69 @@ class SpendTest(unittest.TestCase):
         ]
         self.assertEqual(estimate({"builds": rows})["estimated_usd"], 0)
 
-    def test_unknown_timing_machine_or_pool_invalidates_sum(self):
+    def test_default_pool_and_outside_pool_builds_price_conservatively_without_blocking(self):
+        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=200)
+        # Reproduces the live default-pool cache-seeder build shape (options.pool={})
+        # alongside normal mirror-pool builds so admission stays open under cap.
+        default_pool_untyped = {
+            "id": "seed-default",
+            "status": "WORKING",
+            "startTime": "2026-12-25T11:59:00Z",
+            "options": {"pool": {}},
+        }
+        default_pool_e2_highcpu_8 = {
+            "id": "ops-e2-highcpu-8",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:58:00Z",
+            "finishTime": "2026-12-25T11:59:00Z",
+            "options": {"machineType": "E2_HIGHCPU_8"},
+        }
+        default_pool_e2_highcpu_32 = {
+            "id": "ops-e2-highcpu-32",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:57:00Z",
+            "finishTime": "2026-12-25T11:58:00Z",
+            "options": {"pool": {}, "machineType": "E2_HIGHCPU_32"},
+        }
+        foreign_pool = {
+            "id": "foreign-pool",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:56:00Z",
+            "finishTime": "2026-12-25T11:57:00Z",
+            "options": {"pool": {"name": "elsewhere"}},
+            "tags": ["machine-e2-standard-4"],
+        }
+        api = Mock()
+        api._build_page.return_value = {
+            "builds": [
+                BUILD,
+                default_pool_untyped,
+                default_pool_e2_highcpu_8,
+                default_pool_e2_highcpu_32,
+                foreign_pool,
+            ]
+        }
+        report = spend.snapshot(api, policy, now=NOW)
+        # 1m mirror e2-standard-4 (0.012) + 1m untyped default pool (0.030248)
+        # + 1m E2_HIGHCPU_8 (0.016) + 1m E2_HIGHCPU_32 (0.064) + 1m foreign pool (0.030248)
+        self.assertAlmostEqual(report["estimated_usd"], 0.152496, places=6)
+        self.assertEqual(report["builds_examined"], 5)
+        self.assertEqual(report["outside_pool_builds"], 4)
+        self.assertEqual(report["max_rate_builds"], 2)
+        self.assertEqual(report["uncertainty"], "legacy_max_rate")
+        self.assertIsNone(spend_fallback(report, policy))
+        api.pool_config.assert_not_called()
+
+    def test_unknown_timing_machine_or_corrupt_options_invalidates_sum(self):
         for changes in (
             {"startTime": None},
             {"finishTime": "2026-12-24T12:02:00"},
             {"status": "STATUS_UNKNOWN"},
             {"tags": ["machine-unknown"]},
             {"tags": ["machine-e2-standard-4", "machine-n2d-standard-8"]},
-            {"options": {"pool": {"name": "elsewhere"}}},
+            {"options": "corrupt"},
+            {"options": {"pool": "corrupt"}},
+            {"options": {"pool": {"name": 123}}},
             {"id": "first"},
         ):
             with self.subTest(changes=changes):

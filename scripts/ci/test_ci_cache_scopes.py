@@ -32,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = ".github/workflows/ci.yml"
 SMOKE = ".github/workflows/main-post-merge-smoke.yml"
 SPM_SAVER = ".github/workflows/ios-swift-package-cache.yml"
+TESTFLIGHT = ".github/workflows/ship-ios-testflight.yml"
+APPSTORE = ".github/workflows/release-ios-appstore.yml"
 
 # (cache path, the PR Validation job that restores it, the workflow that saves it)
 CACHES = (
@@ -83,11 +85,14 @@ def cache_scope_errors(read: Callable[[str], str] = _read) -> list[str]:
     errors: list[str] = []
     ci = read(CI)
     ci_cache_steps = [step for step in _steps(ci) if step.get("uses", "").startswith("actions/cache")]
-    # Restoring archives beside the obsolete multi-GiB clone cache defeats the fix.
-    for workflow_path in (CI, SPM_SAVER):
+    # Restoring or saving the multi-GiB full Swift clone cache (~4.8 GB) evicts
+    # npm, Next.js, uv, and Gradle caches across the repository's 10 GB budget.
+    for workflow_path in (CI, SPM_SAVER, TESTFLIGHT, APPSTORE):
         for step in _steps(read(workflow_path)):
-            if (step.get("uses", "").startswith("actions/cache")
-                    and step.get("path") == "${{ runner.temp }}/spm"):
+            if step.get("uses", "").startswith("actions/cache") and (
+                step.get("path") == "${{ runner.temp }}/spm"
+                or "${{ runner.temp }}/spm\n" in step.get("text", "")
+            ):
                 errors.append(f"{workflow_path}: full Swift clone cache must not be restored or saved")
     for cache_path, job, saver_path in CACHES:
         for step in ci_cache_steps:
@@ -158,7 +163,7 @@ def test_build_caches_are_saved_on_main_and_only_restored_by_prs() -> None:
 def test_guard_rejects_a_pr_save_and_a_drifted_key() -> None:
     """Negative control: each mutation is a regression the guard must catch."""
 
-    real = {path: _read(path) for path in (CI, SMOKE, SPM_SAVER)}
+    real = {path: _read(path) for path in (CI, SMOKE, SPM_SAVER, TESTFLIGHT, APPSTORE)}
 
     def errors_after(path: str, old: str, new: str) -> list[str]:
         assert real[path].count(old) == 1, f"mutation anchor is not unique in {path}: {old!r}"

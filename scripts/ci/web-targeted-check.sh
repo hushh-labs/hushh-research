@@ -34,6 +34,31 @@ case "$WEB_TARGETED_PART" in
 esac
 web_targeted_prepare
 
+# Bounded concurrency for independent Node Vitest packs on multi-core CI
+# runners. Browser, all-leg, plan-only, and default local runs remain serial.
+WEB_TARGETED_WORKERS="${WEB_TARGETED_WORKERS:-}"
+if [ -z "$WEB_TARGETED_WORKERS" ]; then
+  if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$WEB_TARGETED_PART" = "node" ] && [ "$WEB_TARGETED_PLAN_ONLY" = "0" ]; then
+    WEB_TARGETED_WORKERS=2
+  else
+    WEB_TARGETED_WORKERS=1
+  fi
+fi
+case "$WEB_TARGETED_WORKERS" in
+  ''|*[!0-9]*|0*)
+    echo "Invalid WEB_TARGETED_WORKERS '$WEB_TARGETED_WORKERS' (expected positive integer)." >&2
+    exit 2
+    ;;
+esac
+if [ "$WEB_TARGETED_PART" != "node" ] || [ "$WEB_TARGETED_PLAN_ONLY" = "1" ]; then
+  WEB_TARGETED_WORKERS=1
+fi
+TARGETED_QUEUE_FILE=""
+if [ "$WEB_TARGETED_WORKERS" -gt 1 ]; then
+  TARGETED_QUEUE_FILE="$(mktemp "${TMPDIR:-/tmp}/web-targeted-queue.XXXXXX")"
+  trap 'rm -f "$TARGETED_QUEUE_FILE"' EXIT
+fi
+
 # Prints "browser" when the command is `npm run <script>` and that script, or
 # any script it reaches through `npm run`, invokes playwright; "node" otherwise.
 check_part() {
@@ -100,6 +125,15 @@ run_check() {
       echo "-- Targeted web check: $name runs in the $part leg"
       return 0
     fi
+  fi
+  if [ "$WEB_TARGETED_WORKERS" -gt 1 ]; then
+    python3 - "$TARGETED_QUEUE_FILE" "$name" "$@" <<'PY'
+import json, sys
+queue_path, check_name, *argv = sys.argv[1:]
+with open(queue_path, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"name": check_name, "argv": argv}) + "\n")
+PY
+    return 0
   fi
   echo "== Targeted web check: $name =="
   local result=0
@@ -564,6 +598,155 @@ fi
 
 if [ "$WEB_TARGETED_PLAN_ONLY" = "1" ]; then
   web_targeted_plan_finish
+fi
+
+if [ "$WEB_TARGETED_WORKERS" -gt 1 ] && [ -s "$TARGETED_QUEUE_FILE" ]; then
+  parallel_status=0
+  python3 - "$TARGETED_QUEUE_FILE" "$WEB_DIR" "$WEB_TARGETED_WORKERS" <<'PY' || parallel_status=$?
+from concurrent.futures import ThreadPoolExecutor
+import json, os, signal, subprocess, sys, tempfile, threading
+
+queue_path, web_dir, raw_workers = sys.argv[1:4]
+max_workers = min(4, max(1, int(raw_workers)))
+with open(queue_path, encoding="utf-8") as handle:
+    items = [json.loads(line) for line in handle if line.strip()]
+
+# Dependent fixture generation + git diff checks stay ordered and serial.
+SERIAL_NAMES = {"Feed fixture generation", "Feed fixture parity"}
+HEAVY_PRIORITY = {
+    "One Location flows": 100,
+    "Calendar HUSSH person photos": 95,
+    "One Voice runtime evaluations": 90,
+    "consent + memory parity": 80,
+    "agent surface": 75,
+    "Feed notifications": 70,
+    "Connections web boundary": 65,
+    "account session recovery": 60,
+    "Connect people search": 55,
+    "Drive exact-file review boundary": 50,
+}
+
+indexed = list(enumerate(items))
+parallel_items = [(i, item) for i, item in indexed if item["name"] not in SERIAL_NAMES]
+serial_items = [(i, item) for i, item in indexed if item["name"] in SERIAL_NAMES]
+parallel_items.sort(key=lambda pair: (-HEAVY_PRIORITY.get(pair[1]["name"], 0), pair[0]))
+
+child_env = dict(os.environ)
+# Cap each concurrent Vitest pack to 2 workers so 2 packs use 4 vCPUs cleanly.
+child_env.setdefault("HUSHH_WEB_TEST_MAX_WORKERS", "2")
+
+state_lock = threading.Lock()
+print_lock = threading.Lock()
+abort_event = threading.Event()
+active_procs: set[subprocess.Popen[bytes]] = set()
+interrupted: list[tuple[str, int]] = []
+ordered_failures: list[tuple[int, str]] = []
+
+def terminate_group(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        pass
+
+def run_item(idx: int, item: dict) -> None:
+    if abort_event.is_set():
+        return
+    name = item["name"]
+    argv = item["argv"]
+    with tempfile.TemporaryFile() as capture:
+        proc: subprocess.Popen[bytes] | None = None
+        start_error: str | None = None
+        with state_lock:
+            if abort_event.is_set():
+                return
+            try:
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=web_dir,
+                    env=child_env,
+                    stdout=capture,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=(os.name == "posix"),
+                )
+                active_procs.add(proc)
+            except OSError as exc:
+                status = 127
+                start_error = f"Unable to start targeted check {name}: {exc}"
+        if proc is not None:
+            try:
+                status = proc.wait()
+            finally:
+                with state_lock:
+                    active_procs.discard(proc)
+        capture.seek(0)
+        output = capture.read().decode("utf-8", errors="replace")
+
+    with print_lock:
+        print(f"== Targeted web check: {name} ==", flush=True)
+        if output:
+            sys.stdout.write(output)
+            if not output.endswith("\n"):
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+        if start_error:
+            print(start_error, file=sys.stderr, flush=True)
+
+    if status < 0 or status >= 124:
+        with state_lock:
+            if not interrupted:
+                interrupted.append((name, status))
+            abort_event.set()
+            running = list(active_procs)
+        for proc_item in running:
+            terminate_group(proc_item)
+        return
+
+    if status != 0:
+        with print_lock:
+            print(f"!! Targeted web check failed: {name} (exit {status})", flush=True)
+        with state_lock:
+            ordered_failures.append((idx, name))
+
+if parallel_items:
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(parallel_items))) as pool:
+        futures = [pool.submit(run_item, idx, item) for idx, item in parallel_items]
+        for future in futures:
+            future.result()
+
+if interrupted:
+    name, status = interrupted[0]
+    exit_code = 128 - status if status < 0 else status
+    print(f"Targeted check interrupted: {name} (exit {exit_code})", file=sys.stderr)
+    raise SystemExit(exit_code)
+
+for idx, item in serial_items:
+    name = item["name"]
+    print(f"== Targeted web check: {name} ==", flush=True)
+    result = subprocess.run(item["argv"], cwd=web_dir, env=child_env, check=False)
+    status = result.returncode
+    if status < 0 or status >= 124:
+        exit_code = 128 - status if status < 0 else status
+        print(f"Targeted check interrupted: {name} (exit {exit_code})", file=sys.stderr)
+        raise SystemExit(exit_code)
+    if status != 0:
+        print(f"!! Targeted web check failed: {name} (exit {status})", flush=True)
+        ordered_failures.append((idx, name))
+
+if ordered_failures:
+    ordered_failures.sort(key=lambda pair: pair[0])
+    print(f"Failed targeted web checks ({len(ordered_failures)}):", flush=True)
+    for _, name in ordered_failures:
+        print(f"  - {name}", flush=True)
+    raise SystemExit(1)
+PY
+  if [ "$parallel_status" -ne 0 ]; then
+    exit "$parallel_status"
+  fi
 fi
 
 if [ "$ran" -eq 0 ]; then

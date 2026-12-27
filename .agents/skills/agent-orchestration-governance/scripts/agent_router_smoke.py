@@ -238,7 +238,11 @@ def _budget_checks(root: Path) -> list[str]:
         (empty + ["--close-hung"], 0, False),
         (empty + ["--write-path", "a", "--write-path", "./a"], 0, False),
         (empty + ["--write-path", "a", "--write-path", "b"], 2, True),
-        (["--open-agents", "0", "--host-slots", "9", "--requested-lanes", "8", "--max-new-lanes", "8"], 5, False),
+        (["--open-agents", "0", "--host-slots", "9", "--requested-lanes", "8", "--max-new-lanes", "8"], 8, True),
+        (["--open-agents", "2", "--host-slots", "9", "--requested-lanes", "8", "--max-new-lanes", "8"], 6, False),
+        (["--open-agents", "4", "--host-slots", "50", "--requested-lanes", "25"], 25, True),
+        (["--open-agents", "0", "--host-slots", "100", "--requested-lanes", "64", "--max-new-lanes", "64"], 64, True),
+        (["--open-agents", "0", "--host-slots", "50", "--requested-lanes", "20", "--max-new-lanes", "10"], 10, False),
     ]
     errors = []
     for args, expected, safe in cases:

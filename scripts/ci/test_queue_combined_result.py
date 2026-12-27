@@ -1739,3 +1739,69 @@ def test_source_identity_accepts_descriptive_run_name_and_binds_workflow_path_an
     with pytest.raises(team.Refused, match="Source workflow, repository, SHA or current attempt changed"):
         team.source_identity({f"repos/{REPO}/actions/runs/9002": mismatched}.__getitem__,
                              {"id": 9002, "run_attempt": 1, "head_sha": HEAD1})
+
+
+def _pr_validation_fixture():
+    member = {"number": 12111, "head": HEAD1}
+    state = {"repository": REPO, "branch": "dev", "members": [member]}
+    run = {
+        "id": 52084824098,
+        "path": ".github/workflows/ci.yml",
+        "name": "PR Validation",
+        "event": "pull_request",
+        "head_sha": HEAD1,
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-27T08:59:17Z",
+        "run_started_at": "2026-12-27T08:59:17Z",
+        "updated_at": "2026-12-27T09:37:42Z",
+        "run_attempt": 1,
+        "pull_requests": [{"number": 12111, "head": {"sha": HEAD1}}],
+    }
+    return state, run
+
+
+def test_current_validations_retries_transient_empty_head_sha_listing():
+    state, run = _pr_validation_fixture()
+    empty = {"total_count": 0, "workflow_runs": []}
+    present = {"total_count": 1, "workflow_runs": [run]}
+    replies = iter([empty, empty, present, empty, present])
+    sleeps = []
+
+    def read(path):
+        if "/runs?" in path:
+            return next(replies)
+        if "/jobs?" in path:
+            return {
+                "total_count": 1,
+                "jobs": [{"name": "CI Status Gate", "conclusion": "success"}],
+            }
+        return run
+
+    result = queue.current_validations(state, read=read, sleep=sleeps.append)
+    assert result == [{"number": 12111, "head": HEAD1, "run": 52084824098, "attempt": 1}]
+    assert sleeps == [1, 2, 1]
+
+
+def test_current_validations_fails_closed_after_persistent_empty_head_sha_listing():
+    state, _ = _pr_validation_fixture()
+    owner = queue._module("verify-queue-entry-reuses-pr-validation.py", "empty_retry_owner")
+    calls = 0
+    sleeps = []
+
+    def read(path):
+        nonlocal calls
+        assert "/runs?" in path
+        calls += 1
+        return {"total_count": 0, "workflow_runs": []}
+
+    with (
+        patch.object(queue, "_module", return_value=owner),
+        pytest.raises(
+            owner.QueueEntryRejected,
+            match=f"no PR Validation run exists for PR head {HEAD1}",
+        ),
+    ):
+        queue.current_validations(state, read=read, sleep=sleeps.append)
+    assert calls == 4
+    assert sleeps == [1, 2, 4]

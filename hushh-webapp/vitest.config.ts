@@ -2,9 +2,15 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "path";
+import { directIconImports } from "./scripts/testing/direct-icon-imports";
+
+const configuredMaxWorkers = Number.parseInt(
+  process.env.HUSHH_WEB_TEST_MAX_WORKERS ?? "",
+  10
+);
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [directIconImports(__dirname), react()],
   test: {
     environment: "jsdom",
     environmentOptions: {
@@ -13,8 +19,14 @@ export default defineConfig({
       },
     },
     globals: true,
-    // Local shells can set CI=true too. Reserve the runner default for Actions.
-    maxWorkers: process.env.GITHUB_ACTIONS === "true" ? undefined : 2,
+    // Local shells can set CI=true too. Reserve the runner default for Actions
+    // unless a caller explicitly caps worker concurrency (e.g. parallel CI packs).
+    maxWorkers:
+      Number.isInteger(configuredMaxWorkers) && configuredMaxWorkers > 0
+        ? configuredMaxWorkers
+        : process.env.GITHUB_ACTIONS === "true"
+          ? undefined
+          : 2,
     // The Cloud Build mirror runs the same tests two to five times slower than GitHub.
     testTimeout: process.env.HUSSH_CI_COMPUTE === "cloudbuild" ? 15_000 : 5_000,
     setupFiles: ["./__tests__/setup.ts"],

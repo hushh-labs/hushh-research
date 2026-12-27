@@ -77,5 +77,79 @@ if [[ -n "$PROJECT" ]]; then
   cmd+=("--project=$PROJECT")
 fi
 
+# Verify target revision is not a staged or dark-posture candidate before moving traffic.
+svc_inspect=(gcloud run services describe "$SERVICE" "--region=$REGION" --format=json)
+rev_inspect=(gcloud run revisions describe "$REVISION" "--region=$REGION" --format=json)
+if [[ -n "$PROJECT" ]]; then
+  svc_inspect+=("--project=$PROJECT")
+  rev_inspect+=("--project=$PROJECT")
+fi
+if ! ROLLBACK_SVC_JSON="$("${svc_inspect[@]}")"; then
+  echo "Refusing rollback of '${SERVICE}' to '${REVISION}': unable to inspect Cloud Run service traffic." >&2
+  exit 1
+fi
+if ! ROLLBACK_REV_JSON="$("${rev_inspect[@]}")"; then
+  echo "Refusing rollback of '${SERVICE}' to '${REVISION}': unable to inspect Cloud Run revision metadata." >&2
+  exit 1
+fi
+ROLLBACK_SVC_JSON="$ROLLBACK_SVC_JSON" ROLLBACK_REV_JSON="$ROLLBACK_REV_JSON" python3 - "$SERVICE" "$REVISION" <<'PY'
+import json
+import os
+import sys
+
+service, revision = sys.argv[1], sys.argv[2]
+try:
+    svc = json.loads(os.environ["ROLLBACK_SVC_JSON"])
+    rev = json.loads(os.environ["ROLLBACK_REV_JSON"])
+except (KeyError, json.JSONDecodeError) as exc:
+    raise SystemExit(
+        f"Refusing rollback of '{service}' to '{revision}': invalid Cloud Run metadata."
+    ) from exc
+
+if not isinstance(svc, dict) or not isinstance(rev, dict):
+    raise SystemExit(
+        f"Refusing rollback of '{service}' to '{revision}': invalid Cloud Run metadata."
+    )
+
+for section in ("status", "spec"):
+    traffic = (svc.get(section) or {}).get("traffic") or []
+    if not isinstance(traffic, list):
+        raise SystemExit(
+            f"Refusing rollback of '{service}' to '{revision}': unreadable service traffic."
+        )
+    for row in traffic:
+        if not isinstance(row, dict) or row.get("revisionName") != revision:
+            continue
+        tag = str(row.get("tag") or "").strip()
+        if tag == "stage" or tag.startswith("dark-"):
+            raise SystemExit(
+                f"Refusing rollback of '{service}' to '{revision}': revision carries staged tag '{tag}'."
+            )
+
+labels = ((rev.get("metadata") or {}).get("labels") or {})
+if isinstance(labels, dict) and str(labels.get("traffic-posture") or "").strip().lower() == "stage_dark":
+    raise SystemExit(
+        f"Refusing rollback of '{service}' to '{revision}': revision label indicates stage_dark posture."
+    )
+
+containers = ((rev.get("spec") or {}).get("containers") or [])
+if not isinstance(containers, list):
+    raise SystemExit(
+        f"Refusing rollback of '{service}' to '{revision}': unreadable revision containers."
+    )
+for container in containers:
+    if not isinstance(container, dict):
+        continue
+    for entry in container.get("env") or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("name") == "HUSHH_TRAFFIC_POSTURE":
+            posture = str(entry.get("value") or "").strip().lower()
+            if posture == "stage_dark":
+                raise SystemExit(
+                    f"Refusing rollback of '{service}' to '{revision}': revision was deployed with HUSHH_TRAFFIC_POSTURE=stage_dark."
+                )
+PY
+
 echo "Rolling back service '$SERVICE' in region '$REGION' to revision '$REVISION'"
 "${cmd[@]}"
