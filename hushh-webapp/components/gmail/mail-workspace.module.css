@@ -229,8 +229,6 @@
 
 
 @media (width < 768px) {
-  /* Compose floats over the end of a list, so there is room to scroll past it. */
-  .places { padding-bottom: 64px; }
   /* Keep what is in a place inset while letting the attention rail reach the screen edge. */
   .place {
     inline-size: calc(100% + var(--page-inline-gutter-standard));
@@ -251,6 +249,8 @@
   --type-agent-tab-label-size: 14px;
   --type-agent-tab-label-weight: 600;
   --one-type-heading-size: 14px;
+/* What the keyboard moves to stops above the bottom bars, not under them. */
+.places :is(a, button, input, textarea, [tabindex]) { scroll-margin-block-end: calc(var(--bottom-chrome-stack-height, var(--app-bottom-shell-height, 160px)) + 12px); }
 }
 .navigation [role="tab"] { min-height: 44px; }
 .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #205bb8; }
