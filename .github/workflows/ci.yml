@@ -85,10 +85,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout secret scan inputs
+        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitleaks.toml
+            /.github/workflows/ci.yml
+            /scripts/ci/
+            /consent-protocol/tests/test_secrets_area.py
+            /consent-protocol/hushh_mcp/one_voice/session.py
+          persist-credentials: true
+      - name: Checkout full source for isolated or recovery secret scan
+        if: inputs.uat_candidate_sha != '' || inputs.production_recovery_sha != ''
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - &prepare_isolated
         name: Prepare isolated UAT source
         if: inputs.uat_candidate_sha != ''
@@ -200,13 +216,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout DCO script and commit history
+        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           # Signoff checks require complete commit history, not historical
-          # file contents. Keep all commits without downloading every old blob.
+          # file contents or the full working tree.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/ci/
+          persist-credentials: true
+      - name: Checkout full source for isolated or recovery DCO check
+        if: inputs.uat_candidate_sha != '' || inputs.production_recovery_sha != ''
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
           filter: ${{ inputs.uat_candidate_sha == '' && 'blob:none' || '' }}
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+          persist-credentials: false
       - *prepare_isolated
       - *prepare_recovery
 
@@ -982,6 +1009,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          # UI contract checks diff against the checked-out merge base; skip
+          # downloading historical blobs from unrelated commits.
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
@@ -2302,6 +2332,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /config/ci-governance.json
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Summarize destination drift without rejecting branch age
         env:
@@ -2937,6 +2970,12 @@ jobs:
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /config/ci-governance.json
+          persist-credentials: false
       - name: Record tested merge inputs
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
