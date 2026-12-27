@@ -15,6 +15,8 @@ export type RecurringPayment = {
   shop: string;
   every: Cadence;
   last: Money;
+  /** What one usually costs, when the last paid for several at once. */
+  usual?: Money;
   /** How much more the newest one was than the one before it. Null when it did not go up. */
   up: Money | null;
   /** Set when it is also more than 20% above its usual amount. */
@@ -71,17 +73,59 @@ function rhythm(rows: readonly PaidReceipt[], strict: boolean): Cadence | null {
   return before.every((amount) => amount * 2 >= usual && amount <= usual * 2) ? every : null;
 }
 
+/** Payments a month apart from the first one's day on. Every 28 days drifts away from it, so that is not this. */
+function monthlyFrom(rows: readonly PaidReceipt[]): PaidReceipt[] {
+  const kept = rows.slice(0, 1);
+  if (!kept.length) return kept;
+  let due = day(kept[0]!);
+  const date = Number(due.slice(8));
+  for (;;) {
+    due = nextCycle(due, "monthly", date);
+    const on = new Date(`${due}T12:00:00`).getTime();
+    const next = rows.find((row) => !kept.includes(row) && Math.abs(new Date(`${day(row)}T12:00:00`).getTime() - on) <= 2.5 * DAY);
+    if (!next) return kept;
+    kept.push(next);
+  }
+}
+
+/** Two payments of one price that both come every month, such as two accounts at one service. Null for anything less regular. */
+function twoMonthly(rows: readonly PaidReceipt[]): [PaidReceipt[], PaidReceipt[]] | null {
+  const one = monthlyFrom(rows);
+  const rest = rows.filter((row) => !one.includes(row));
+  return one.length >= 3 && rest.length >= 3 && monthlyFrom(rest).length === rest.length ? [one, rest] : null;
+}
+
+/** The other payment of the same price beside this one, oldest first, when the owner pays for it twice a month. */
+export function beside(payment: RecurringPayment, rows: readonly MonthReceipt[]): readonly PaidReceipt[] | null {
+  const [newest] = payment.payments;
+  if (payment.every !== "monthly" || !newest) return null;
+  const name = shopName(newest.shop || newest.sender), told = new Set(payment.payments.map(({ source }) => source));
+  const rest = inOrder(rows.filter((row): row is PaidReceipt => Boolean(row.money) && !row.not_counted && !row.refund && !row.added && !told.has(row.source)
+    && row.money!.minor === payment.last.minor && row.money!.currency === payment.last.currency && shopName(row.shop || row.sender) === name));
+  if (rest.length < 3 || monthlyFrom(rest).length !== rest.length) return null;
+  // One that ended is no longer paid for twice.
+  return Math.abs(Date.parse(newest.received_at) - Date.parse(rest.at(-1)!.received_at)) <= 31 * DAY ? rest : null;
+}
+
+const CYCLE_DAYS: Record<Cadence, number> = { weekly: 7, monthly: 30.4, quarterly: 91.3, yearly: 365 };
+/** The newest came after missed ones and is exactly their price together: a payment caught up on, not a higher price. */
+function caughtUp(last: PaidReceipt, before: PaidReceipt, every: Cadence): boolean {
+  const cycles = Math.round((Date.parse(last.received_at) - Date.parse(before.received_at)) / DAY / CYCLE_DAYS[every]);
+  return cycles > 1 && last.money.minor === before.money.minor * cycles;
+}
+
 function describe(rows: readonly PaidReceipt[], every: Cadence, key: string, now: Date): RecurringPayment | null {
   const last = rows.at(-1)!, before = rows.at(-2)!;
   const on = day(last);
   const nextOn = nextCycle(on, every, Number(on.slice(8)));
   if (now.getTime() - new Date(`${nextOn}T00:00:00`).getTime() > LATE_DAYS[every] * DAY) return null;
-  const more = last.money.minor - before.money.minor;
+  const several = caughtUp(last, before, every);
+  const more = several ? 0 : last.money.minor - before.money.minor;
   const { currency } = last.money;
   return {
-    key, shop: last.shop || last.sender, every, last: last.money, nextOn,
+    key, shop: last.shop || last.sender, every, last: last.money, nextOn, ...(several && { usual: before.money }),
     up: more > 0 ? { currency, minor: more } : null,
-    rise: evaluatePriceRise(rows.map((row) => ({ at: new Date(row.received_at), minor: row.money.minor, receiptKey: row.thread_ref, label: row.shop })), currency, now),
+    rise: several ? null : evaluatePriceRise(rows.map((row) => ({ at: new Date(row.received_at), minor: row.money.minor, receiptKey: row.thread_ref, label: row.shop })), currency, now),
     payments: [...rows].reverse(),
   };
 }
@@ -98,20 +142,24 @@ function plansOf(shop: string, paid: readonly PaidReceipt[], now: Date): Recurri
   return [...new Set(all.map(({ money }) => money.minor))].flatMap((minor) => {
     const same = all.filter((row, index) => row.money.minor === minor && all.findIndex((other) => other.money.minor === minor && day(other) === day(row)) === index);
     const each = rhythm(same, true);
+    const two = each ? null : twoMonthly(same);
+    // Listed once, as the one paid last. What is due and what to check know of both.
+    if (two) return describe(two.sort((a, b) => Date.parse(b.at(-1)!.received_at) - Date.parse(a.at(-1)!.received_at))[0]!, "monthly", `pattern:${shop}|${minor}`, now) ?? [];
     return (each && describe(same, each, `pattern:${shop}|${minor}`, now)) || [];
   });
 }
 
+const daysApart = (a: PaidReceipt, b: PaidReceipt) => (Date.parse(b.received_at) - Date.parse(a.received_at)) / DAY;
 /** About a month apart: a payment made by hand each month moves by a few days. */
 const aboutAMonth = (a: PaidReceipt, b: PaidReceipt) => {
-  const days = (Date.parse(b.received_at) - Date.parse(a.received_at)) / DAY;
+  const days = daysApart(a, b);
   return days >= 24 && days <= 38;
 };
 
 /**
  * What may be a monthly payment, though there is too little to say so: every payment of about this amount at
- * the shop came a month after the last. A shop the owner mostly buys other things from is left out, and so is
- * one that gave money back.
+ * the shop came a month after the last. An app store mostly bills plans, so there one receipt may be missing.
+ * A shop the owner mostly buys other things from is left out, and so is one that gave money back.
  */
 function maybeMonthly(shop: string, free: readonly PaidReceipt[], refunds: readonly MonthReceipt[], now: Date): RecurringPayment[] {
   const all = inOrder(free);
@@ -119,7 +167,9 @@ function maybeMonthly(shop: string, free: readonly PaidReceipt[], refunds: reado
     const alike = all.filter(({ money }) => Math.abs(money.minor - minor) * 20 <= minor);
     const same = alike.every(({ money }) => money.minor === minor);
     if (alike.length < 2 || alike.at(-1)!.money.minor !== minor) return [];
-    if (!alike.every((row, index) => !index || aboutAMonth(alike[index - 1]!, row))) return [];
+    const odd = alike.filter((row, index) => index && !aboutAMonth(alike[index - 1]!, row));
+    const missed = odd.length === 1 && alike.length >= 3 && same && /^(?:apple|google|google play)\|/.test(shop) && [daysApart(alike[alike.indexOf(odd[0]!) - 1]!, odd[0]!)].every((days) => days >= 52 && days <= 70);
+    if (odd.length && !missed) return [];
     if (alike.length !== all.length && (!same || alike.length * 2 < all.length)) return [];
     if (refunds.some((row) => Date.parse(row.received_at) >= Date.parse(alike[0]!.received_at))) return [];
     const one = describe(alike, "monthly", `pattern:${shop}|${minor}`, now);
@@ -174,8 +224,10 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
       found.push(...together(left.flat()).filter(({ key }) => !found.some((plan) => plan.key === key)));
     }
   }
+  // The second of two payments a month is known already, so it is not asked about.
+  const known = new Set(found.flatMap((plan) => [...plan.payments, ...(beside(plan, rows) ?? [])]));
   for (const [shop, paid] of shops) {
-    const free = paid.filter((row) => !found.some(({ payments }) => payments.includes(row)));
+    const free = paid.filter((row) => !known.has(row));
     found.push(...maybeMonthly(shop, free, refunds.get(shop.split("|")[0]!) ?? [], now));
   }
   return found.sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
