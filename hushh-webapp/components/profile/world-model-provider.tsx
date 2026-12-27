@@ -29,6 +29,33 @@ import {
   type WorldModelResearchWriter,
 } from "@/lib/world-model/research-store";
 
+function nestedPlacementCode(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.code === "string" && record.code.trim()) return record.code.trim();
+  return nestedPlacementCode(record.detail) ?? nestedPlacementCode(record.error);
+}
+
+function isPrivateRuntimePlacementError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = typeof (error as { status?: unknown }).status === "number"
+    ? (error as { status: number }).status
+    : null;
+  if (status !== 409) return false;
+  const code = nestedPlacementCode((error as { payload?: unknown }).payload);
+  if (
+    code === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
+    code?.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
+  ) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message.trim() : "";
+  return (
+    message === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
+    message.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
+  );
+}
+
 /**
  * One app-level reader. The server enrolls the legacy Google research choice
  * on ensure; Azure/Bing in UAT requires a separate explicit owner opt-in.
@@ -226,6 +253,19 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
       );
     };
     const cleanup = () => { controller.abort(); clearRetry(); };
+    // Expected placement boundary (e.g. BYOC owner hitting hub-only PWM routes):
+    // settle cleanly as unavailable-by-placement without triggering failure state.
+    const settlePlacementUnavailable = () => {
+      clearRetry();
+      latest = { status: "disabled", pkm_written: false };
+      failed = false;
+      retrying = false;
+      live = false;
+      progress = null;
+      validatedFacts = [];
+      retryAt = null;
+      publish();
+    };
     // Read after ensure, so a first-time owner sees the enrolled row; a failed
     // run still reads them, so the off switch stays reachable.
     const readPreferences = () => {
@@ -280,6 +320,7 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
           live = false;
           publish();
         },
+        onPlacementUnavailable: settlePlacementUnavailable,
         onResult: (result) => {
           const wasRunning = latest?.status === "pending" || latest?.status === "paused";
           const receivedAt = Date.now();
@@ -331,8 +372,12 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
         failed = true;
       if (failed) retrying = false;
       publish();
-    })().catch(() => {
+    })().catch((error: unknown) => {
       if (controller.signal.aborted) return;
+      if (isPrivateRuntimePlacementError(error)) {
+        settlePlacementUnavailable();
+        return;
+      }
       latest = null;
       failed = true;
       retrying = false;

@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { validateAndSanitizeEvent } from "@/lib/observability/schema";
 import { emptyMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { memoryClaimId, reconcileMemoryV3 } from "@/lib/pkm/memory-v3";
 import { exchangeReviewedPodFacts, mergePodAdditions } from "@/lib/pkm/pod-reviewed-facts";
 
 const calls = vi.hoisted(() => ({
   write: vi.fn(), exchange: vi.fn(), policy: vi.fn(), read: vi.fn(), review: vi.fn(), toast: vi.fn(), clear: vi.fn(),
+  trackEvent: vi.fn(),
+}));
+vi.mock("@/lib/observability/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/observability/client")>()),
+  trackEvent: calls.trackEvent,
 }));
 vi.mock("@/lib/services/pod-memory-document-sync", () => ({ syncMemoryDocumentToPod: calls.exchange }));
 vi.mock("@/lib/agent/agent-pkm-auto-save-policy", () => ({
@@ -104,5 +110,43 @@ describe("background review to unlocked owner", () => {
     await calls.exchange.mock.calls[0]![0].exchange(["Likes tea"]);
     expect(calls.toast).not.toHaveBeenCalled();
     expect(calls.exchange).toHaveBeenCalledOnce();
+    const commit = calls.trackEvent.mock.calls.find(
+      ([name, payload]) => name === "one_memory_autowriter" && payload.operation === "commit",
+    );
+    expect(commit?.[1]).toMatchObject({ operation: "commit", source_kind: "import", outcome: "conflict", ops_bucket: "1" });
+  });
+
+  it("emits schema-valid, content-free autowriter telemetry across compile, check, and commit outcomes", async () => {
+    const secretFact = "Private cardiology clinic on Cedar Ave";
+    await exchangeReviewedPodFacts(() => session);
+    const { exchange } = calls.exchange.mock.calls[0]![0];
+    await exchange([secretFact]);
+
+    expect(calls.trackEvent.mock.calls.map(([name, payload]) => [name, payload.operation, payload.source_kind, payload.outcome, payload.ops_bucket])).toEqual([
+      ["one_memory_autowriter", "compile", "import", "prepared", "1"],
+      ["one_memory_autowriter", "commit", "import", "saved", "1"],
+    ]);
+
+    // Hold when Ask-before-saving turns on before write, and reject when session locks.
+    calls.trackEvent.mockClear();
+    calls.review.mockReturnValue(true);
+    await exchange([secretFact]);
+    expect(calls.trackEvent.mock.calls.map(([, payload]) => [payload.operation, payload.outcome])).toEqual([
+      ["compile", "prepared"],
+      ["check", "held"],
+    ]);
+
+    // Validate every emitted payload against the production observability schema and assert zero content/owner leakage.
+    for (const [name, payload] of calls.trackEvent.mock.calls) {
+      const checked = validateAndSanitizeEvent(name, {
+        env: "uat", platform: "web", event_category: "system", app_version: "1.0.0", ...payload,
+      });
+      expect(checked.fatal).toBe(false);
+      expect(checked.ok).toBe(true);
+    }
+    const serialized = JSON.stringify(calls.trackEvent.mock.calls);
+    expect(serialized).not.toContain(secretFact);
+    expect(serialized).not.toContain("cardiology");
+    expect(serialized).not.toContain(session.userId);
   });
 });
