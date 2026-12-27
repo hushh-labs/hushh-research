@@ -10,8 +10,8 @@ const shown = (date: Date) => formatMailTime(date.toISOString(), now, "en-US")?.
 describe("the time on a mail row", () => {
   it.each([
     ["this morning", at(2026, 11, 22, 7, 57), "7:57 AM"],
-    ["last night, under 24 hours ago", at(2026, 11, 21, 21, 5), "9:05 PM"],
-    ["exactly 24 hours ago", at(2026, 11, 21, 8, 0), "Dec 21"],
+    ["just after midnight", at(2026, 11, 22, 0, 5), "12:05 AM"],
+    ["last night", at(2026, 11, 21, 21, 5), "Dec 21"],
     ["earlier this year", at(2026, 11, 14, 9, 0), "Dec 14"],
     ["a different year", at(2025, 11, 14, 9, 0), "Dec 14, 2025"],
     ["a device clock a minute behind", at(2026, 11, 22, 8, 1), "8:01 AM"],
@@ -21,8 +21,8 @@ describe("the time on a mail row", () => {
     expect(shown(date)).toBe(expected);
   });
 
-  it("shows the time across a new year when it is under 24 hours old", () => {
-    expect(formatMailTime(at(2026, 11, 31, 23, 30).toISOString(), at(2027, 0, 1, 7, 0), "en-US")).toMatch(/^11:30\sPM$/);
+  it("shows the day and the year for an email from last night, once a new year has begun", () => {
+    expect(formatMailTime(at(2026, 11, 31, 23, 30).toISOString(), at(2027, 0, 1, 7, 0), "en-US")).toBe("Dec 31, 2026");
   });
 
   it("shows nothing for a missing or unreadable date", () => {

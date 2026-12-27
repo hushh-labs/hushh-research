@@ -1051,12 +1051,13 @@ describe("supported connector catalog", () => {
       sessionStorage.clear();
     });
 
-    it("keeps a server-declared unavailable card visible while the rollout flag is off", async () => {
+    it("keeps a server-declared unavailable card visible with a plain reason while the rollout flag is off", async () => {
       state.overview.mockResolvedValue(withFlag([{ ...hubspot, available: false, catalogState: "unavailable" }, catalogItem], false));
       render(panel());
       expect(await screen.findByText("Example Docs")).toBeInTheDocument();
       expect(screen.getByText("HubSpot")).toBeInTheDocument();
-      expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Not available right now. Check back later.").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Connect HubSpot" })).not.toBeInTheDocument();
       expect(state.startOAuthConnect).not.toHaveBeenCalled();
     });
@@ -1068,15 +1069,16 @@ describe("supported connector catalog", () => {
         { ...attio, available: false, catalogState: "unavailable" },
       ]));
       render(panel());
-      for (const [provider, state] of [
+      for (const [provider, stateLabel] of [
         ["HubSpot", "Setup pending"],
         ["Notion", "Discovery pending"],
-        ["Attio", "Unavailable"],
+        ["Attio", "Not available right now. Check back later."],
       ]) {
         expect(await screen.findByText(provider)).toBeInTheDocument();
-        expect(screen.getAllByText(state).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(stateLabel).length).toBeGreaterThan(0);
         expect(screen.queryByRole("button", { name: `Connect ${provider}` })).not.toBeInTheDocument();
       }
+      expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
       expect(state.startOAuthConnect).not.toHaveBeenCalled();
     });
 
@@ -1133,12 +1135,28 @@ describe("supported connector catalog", () => {
       expect(await screen.findByText(message)).toBeInTheDocument();
     });
 
+    it("uses Reconnect needed consistently for curated connectors that need reauth or verification", async () => {
+      state.overview.mockResolvedValue(withFlag([{ ...hubspot, status: "verifying" }]));
+      render(panel());
+      const hubspotRow = await screen.findByRole("button", { name: "HubSpot" });
+      expect(screen.getAllByText("Reconnect needed").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Sign-in needed")).not.toBeInTheDocument();
+      fireEvent.click(hubspotRow);
+      const details = screen.getByRole("region", { name: "HubSpot details" });
+      expect(within(details).getByText("Reconnect needed")).toBeInTheDocument();
+      expect(within(details).queryByText("Sign-in needed")).not.toBeInTheDocument();
+      expect(within(details).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
+    });
+
     it("does not offer a stale grant a reconnect path while rollout is off", async () => {
       state.overview.mockResolvedValue(withFlag([{ ...hubspot, status: "verifying" }], false));
       render(panel());
       fireEvent.click(await screen.findByRole("button", { name: "HubSpot" }));
       const details = screen.getByRole("region", { name: "HubSpot details" });
-      expect(within(details).getByText("Unavailable")).toBeInTheDocument();
+      expect(
+        within(details).getByText("Not available right now. You can disconnect it."),
+      ).toBeInTheDocument();
+      expect(within(details).queryByText("Unavailable")).not.toBeInTheDocument();
       expect(within(details).queryByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
       expect(within(details).getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
       expect(state.startOAuthConnect).not.toHaveBeenCalled();
@@ -1149,7 +1167,8 @@ describe("supported connector catalog", () => {
       render(panel());
       expect(await screen.findByText("Example Docs")).toBeInTheDocument();
       expect(screen.getByText("HubSpot")).toBeInTheDocument();
-      expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Not available right now. Check back later.").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Connect HubSpot" })).not.toBeInTheDocument();
       expect(state.startOAuthConnect).not.toHaveBeenCalled();
     });

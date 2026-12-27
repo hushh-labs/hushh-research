@@ -584,7 +584,8 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
     <section className={`${styles.section} ${styles.needs} ${styles.waits}`} aria-labelledby="brief-followups-title" data-testid="mail-followups">
       <div className={`${styles.head} ${board.board} ${board.head}`}>
         <h2 id="brief-followups-title" ref={heading} tabIndex={-1} className={`${styles.h2} ${styles.focusHeading}`}>
-          Follow-ups
+          {/* With nothing waiting, the line above already says "Your follow-ups". */}
+          <span className={rows.length ? undefined : "sr-only"}>Follow-ups</span>
         </h2>
         {followups?.track}
       </div>

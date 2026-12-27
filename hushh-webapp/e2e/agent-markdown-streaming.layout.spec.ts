@@ -183,17 +183,11 @@ for (const width of [390, 1280]) {
       const table = answer.locator("[data-agent-table-scroll]");
       const align = (cell: Element) => getComputedStyle(cell).textAlign;
       const cells = table.locator("tbody tr").first().locator("td");
-      expect(await cells.nth(1).evaluate(align)).toBe("right");
-      expect(await cells.nth(2).evaluate(align)).toBe("center");
-      if (width === 390) {
-        const overflow = await table.evaluate((box) =>
-          [box, ...box.querySelectorAll("*")].some((el) => {
-            const mode = getComputedStyle(el).overflowX;
-            return el.scrollWidth > el.clientWidth && (mode === "auto" || mode === "scroll");
-          }),
-        );
-        expect(overflow, "a wide table scrolls in its own box").toBe(true);
-      }
+      // On a phone the row is a list of named values, so every value starts at the same edge.
+      const stacked = width === 390;
+      expect(await cells.nth(1).evaluate(align)).toBe(stacked ? "start" : "right");
+      expect(await cells.nth(2).evaluate(align)).toBe(stacked ? "start" : "center");
+      expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth), "no table scrolls sideways").toBeLessThanOrEqual(0);
       await expect(answer.locator('[data-agent-callout="warning"]')).toBeVisible();
       const task = answer.locator("[data-agent-task-check]").nth(1).locator("..");
       const lines = await task.evaluate((item) => {

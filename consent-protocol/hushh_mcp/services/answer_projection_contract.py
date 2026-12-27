@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Any
 
 
-def scope_has_fact(scope: str, value: object) -> bool:
+def scope_has_fact(scope: str, value: object, *, exact: bool = True) -> bool:
     """Structural completeness only; this never invents or writes an answer."""
 
     def substantive(item: object) -> bool:
@@ -20,17 +20,25 @@ def scope_has_fact(scope: str, value: object) -> bool:
             return any(substantive(inner) for inner in item)
         return isinstance(item, (int, float, bool))
 
-    segments = scope.split(".")
-    if len(segments) < 3 or segments[0] != "attr":
+    if not isinstance(scope, str):
         return False
-    # Scalars/lists may already be a leaf projection. Objects must carry the
-    # approved attribute path; unrelated account context cannot fill a gap.
+    segments = scope.split(".")
+    if len(segments) < 3 or segments[0] != "attr" or not all(segments) or "*" in segments[:-1]:
+        return False
+    # The current client unwraps the domain. Legacy envelopes can retain it.
+    # Every ancestor is transport only. The selected subtree may hold many facts.
+    path = segments[2:]
+    if path[-1] == "*":
+        path.pop()
     if isinstance(value, dict):
-        value = value.get(segments[1], value)
-        for segment in segments[2:]:
-            if segment == "*":
-                break
-            if not isinstance(value, dict) or segment not in value:
+        domain = segments[1]
+        # A whole-domain approval covers every branch, even one named like the domain.
+        if path and domain in value and path[0] != domain:
+            if exact and len(value) != 1:
+                return False
+            value = value[domain]
+        for segment in path:
+            if not isinstance(value, dict) or segment not in value or (exact and len(value) != 1):
                 return False
             value = value[segment]
     return substantive(value)
@@ -73,7 +81,7 @@ def valid_source_freshness(
                 scope == "attr.professional.profile.*"
                 and derived is not None
                 and isinstance(approved_value, dict)
-                and scope_has_fact("attr.professional.profile.age", approved_value)
+                and scope_has_fact("attr.professional.profile.age", approved_value, exact=False)
             ):
                 # An approved legacy age selector derives from canonical DOB;
                 # only its source revisions travel, never the DOB value/path.
@@ -99,20 +107,33 @@ def valid_source_freshness(
         return False
 
 
-def valid_answer_projection(work: dict, projection: object) -> bool:
-    if not isinstance(projection, dict):
-        return False
+def model_projection(projection: object) -> dict[str, Any] | None:
+    """Keep only scoped facts and validated provenance. Markdown is a display copy."""
+    if not isinstance(projection, dict) or not set(projection) <= {
+        "memory",
+        "values",
+        "sourceFreshness",
+    }:
+        return None
     values = projection.get("values")
-    return bool(
-        {"memory", "values"} <= set(projection) <= {"memory", "values", "sourceFreshness"}
-        and isinstance(values, dict)
-        and values
-        and set(values) == set(work["approvedScopes"])
-        and all(scope_has_fact(scope, value) for scope, value in values.items())
-        and isinstance(projection.get("memory"), str)
-        and len(str(projection)) <= 200_000
-        and (
-            "sourceFreshness" not in projection
-            or valid_source_freshness(projection["sourceFreshness"], work["approvedScopes"], values)
-        )
-    )
+    if (
+        not isinstance(projection.get("memory"), str)
+        or not isinstance(values, dict)
+        or not values
+        or len(str(projection)) > 200_000
+        or not all(scope_has_fact(scope, value) for scope, value in values.items())
+    ):
+        return None
+    result = {"values": values}
+    if "sourceFreshness" in projection:
+        freshness = projection["sourceFreshness"]
+        if not valid_source_freshness(freshness, list(values), values):
+            return None
+        result["sourceFreshness"] = freshness
+    return result
+
+
+def valid_answer_projection(work: dict, projection: object) -> bool:
+    """Hub and Pod bind the exact keys to server-side approval before composition."""
+    scoped = model_projection(projection)
+    return scoped is not None and set(scoped["values"]) == set(work["approvedScopes"])

@@ -398,6 +398,8 @@ def _epoch_date_terms(query: str, zone: ZoneInfo) -> str:
 _BRACKETS = re.compile(r"[(){}]")
 _EXCLUDED_GROUP = re.compile(r"(?<!\S)-(?:[A-Za-z_]+:)?[({][^(){}]*[)}]")
 _QUERY_TERM = re.compile(r"(-?)(?:([A-Za-z_]+):)?(\"[^\"]*\"|\S+)")
+#: What a read left out. Code tells the owner, so the model that writes the answer never sees it.
+_READER_NOTES = frozenset({"coverage", "metadata_only", "one_page_only", "truncated"})
 #: Reads that look for mail the person described.
 _FINDS = frozenset({"search_inbox", "read_message", "read_thread"})
 _DATE_OPERATORS = frozenset({"after", "before", "newer", "older", "newer_than", "older_than"})
@@ -1507,7 +1509,7 @@ async def run_delegated_mail_read(
                 if broadened:
                     text += " I also tried a broader search."
                 if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
-                    text += " More mail may be outside this page."
+                    text += " There may be more."
                 text += _mailbox_note(coverage)
                 logger.info(
                     "one_voice.mail.latency stage=%s ms=%d status=%s", "interpret", 0, "skipped"
@@ -1539,9 +1541,9 @@ async def run_delegated_mail_read(
                     noun = "message" if count == 1 else "messages"
                     text = f"I found {count} recent {noun} to show you."
                     if coverage["matches_beyond_page"] or coverage["items_omitted"]:
-                        text += " More mail may be outside this page."
+                        text += " There may be more."
                     if coverage["content_shortened"]:
-                        text += " Some text was shortened to fit; open the email for the full text."
+                        text += " Some long emails are shown in part; open one to read it all."
                     logger.info(
                         "one_voice.mail.latency stage=%s ms=%d status=%s",
                         "interpret",
@@ -1567,7 +1569,7 @@ async def run_delegated_mail_read(
                             **owner_source,
                         },
                     )
-            evidence = {k: v for k, v in metadata.items() if k != "coverage"}
+            evidence = {k: v for k, v in metadata.items() if k not in _READER_NOTES}
             # Typed chat is the only surface that shows links, and code adds them below.
             links_added = receipt_reads and len(rows) <= MAX_LINKED
             if links_added:
@@ -1701,12 +1703,12 @@ async def run_delegated_mail_read(
                 text += (
                     "\n\nThe oldest messages in this conversation were left out."
                     if operation == "read_thread"
-                    else "\n\nMore mail may match; some was left out."
+                    else "\n\nThere may be more matching mail."
                 )
             if text_cut:
                 text += (
-                    "\n\nSome text was shortened to fit; open the email in Gmail for the "
-                    "full version."
+                    "\n\nSome long emails are shown in part; open the email in Gmail to "
+                    "read it all."
                 )
             text += _mailbox_note(coverage)
             # Opening one email keeps the list it came from, so the other numbers

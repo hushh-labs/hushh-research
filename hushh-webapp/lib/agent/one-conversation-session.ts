@@ -124,6 +124,7 @@ type OneConversationSessionState = {
     createdAtMs?: number;
   }) => AgentChatHandoff;
   consumeHandoff: (id: string) => void;
+  clearPrivatePayloads: () => void;
   clearSession: () => void;
 };
 
@@ -184,12 +185,13 @@ function selectComposer(state: OneConversationSessionState, ownerId: string, con
   return { composerDraft, parkedDrafts: retained };
 }
 
+function emptyPrivatePayloads() {
+  return { events: [], pendingHandoff: null, composerDraft: null, parkedDrafts: [] };
+}
+
 export const useOneConversationSession = create<OneConversationSessionState>((set, get) => ({
   sessionId: createSessionId(),
-  events: [],
-  pendingHandoff: null,
-  composerDraft: null,
-  parkedDrafts: [],
+  ...emptyPrivatePayloads(),
   ensureComposerDraft: (ownerId, conversationId = null) => {
     const state = get();
     if (!ownerId || (state.composerDraft?.ownerId === ownerId &&
@@ -261,18 +263,14 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
     if (get().pendingHandoff?.id !== id) return;
     set({ pendingHandoff: null });
   },
+  // A vault lock retires content without resetting the running view or its chat selection.
+  clearPrivatePayloads: () => set(emptyPrivatePayloads()),
   clearSession: () => {
     clearActiveAgentTurnSession(undefined, { reason: "conversation_session_cleared" });
     if (typeof inAppChatSelection.clearInAppChatSelection === "function") {
       inAppChatSelection.clearInAppChatSelection();
     }
-    set({
-      sessionId: createSessionId(),
-      events: [],
-      pendingHandoff: null,
-      composerDraft: null,
-      parkedDrafts: [],
-    });
+    set({ sessionId: createSessionId(), ...emptyPrivatePayloads() });
   },
 }));
 

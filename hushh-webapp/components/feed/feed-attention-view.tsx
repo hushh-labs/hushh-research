@@ -1,5 +1,6 @@
 "use client";
 
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SettingsDetailPanel, SettingsGroup } from "@/components/app-ui/settings-ui";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
@@ -427,7 +428,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
   const showFullCopy = expanded || inlineButtons.length > 0;
   return <div className={inCategory ? "py-2.5" : "px-3 py-2"} data-testid="feed-attention-row" data-expanded={expanded ? "true" : "false"}>
     <div className="flex items-center gap-1.5">
-      <button type="button" onClick={open} className="flex min-h-[56px] min-w-0 flex-1 items-start gap-2.5 rounded-xl py-1 text-left text-[color:var(--app-label)] active:opacity-75">
+      <button type="button" onClick={open} className="relative isolate touch-manipulation active:enabled:duration-0 flex min-h-[56px] min-w-0 flex-1 items-start gap-2.5 rounded-xl py-1 text-left text-[color:var(--app-label)] active:opacity-75">
         {!inCategory ? (
           <span className="mt-0.5 grid w-[30px] shrink-0 place-items-center">
             <OneRosterAgentIcon agentId={icon} className="size-[22px]" />
@@ -456,6 +457,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
           </RowDescription>
         </span>
         <FeedRowTimestamp timestamp={item.at} />
+        <MaterialRipple variant="none" effect="glass" disableHover />
       </button>
       <Button
         type="button"
@@ -893,15 +895,33 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   return <section className="space-y-3" aria-label="Feed attention">
     <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex min-h-11 flex-1 max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
-        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">For you</Button>
+        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Priority</Button>
         <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Following</Button>
         <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground sm:px-3">All activity</Button>
       </div>
       <Button variant="ghost" size="compact" onClick={() => void openPrefs()} aria-label="Feed preferences">Preferences</Button>
     </div>
     <div className="flex items-center justify-between px-1">
-      <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
-      {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
+      <button
+        type="button"
+        aria-pressed={view === "needs_you"}
+        onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")}
+        data-voice-control-id="feed.attention.needs_you"
+        className="relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] rounded-lg inline-flex min-h-11 h-auto items-center py-1 text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]"
+      >
+        Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}
+        <MaterialRipple variant="none" effect="glass" disableHover />
+      </button>
+      {view === "needs_you" ? (
+        <button
+          type="button"
+          onClick={() => setView("for_you")}
+          className="relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] rounded-lg inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]"
+        >
+          Back to Priority
+          <MaterialRipple variant="none" effect="glass" disableHover />
+        </button>
+      ) : null}
     </div>
     {page && !loading && (view === "for_you" || view === "needs_you") ? (
       <p className="px-1 text-sm text-[color:var(--app-secondary-label)]" data-testid="feed-attention-summary">
@@ -954,7 +974,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
                 type="button"
                 aria-expanded={isOpen}
                 onClick={() => setOpenCategories(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
-                className="grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2.5 bg-transparent px-3 py-2.5 text-left text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-accent-tint)] active:opacity-75"
+                className="relative isolate touch-manipulation active:enabled:duration-0 grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2.5 bg-transparent px-3 py-2.5 text-left text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-accent-tint)] active:opacity-75"
               >
                 <span className="grid w-[30px] place-items-center">
                   <OneRosterAgentIcon agentId={group.iconId} className="size-[22px]" />
@@ -975,6 +995,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
                   aria-hidden="true"
                   className={`size-[14px] text-[color:var(--app-tertiary-label)] transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`}
                 />
+                <MaterialRipple variant="none" effect="glass" disableHover />
               </button>
               {isOpen ? (
                 <div className="border-t border-[color:var(--app-separator)] px-3 pb-2 sm:pl-[46px]" data-testid={`feed-attention-category-body-${group.key}`}>
@@ -998,9 +1019,10 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
                       type="button"
                       data-testid={`feed-attention-category-show-more-${group.key}`}
                       onClick={() => setCategoryShowAll(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
-                      className="flex min-h-11 w-full items-center gap-1 border-t border-[color:var(--app-separator)] py-2.5 text-left text-one-caption font-medium text-[color:var(--app-accent)] hover:opacity-80"
+                      className="relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] flex min-h-11 w-full items-center gap-1 border-t border-[color:var(--app-separator)] py-2.5 text-left text-one-caption font-medium text-[color:var(--app-accent)] hover:opacity-80"
                     >
                       {showAll ? "Show less" : `Show more · ${hiddenCount} more`}
+                      <MaterialRipple variant="none" effect="glass" disableHover />
                     </button>
                   ) : null}
                 </div>
@@ -1019,7 +1041,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     </div> : null}
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
-    {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
+    {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to Priority</Button> : null}
     {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={() => void handleShowMore()}>Show more ({totalRemaining} remaining)</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
       <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">

@@ -487,10 +487,28 @@ class ScheduledTasks:
         await self.journal.check_horizon(row)
 
     async def list(self, *, goal_id: str | None = None) -> list[dict]:
-        return await self.journal.list(goal_id=goal_id)
+        return await self._name_models(await self.journal.list(goal_id=goal_id))
 
     async def get(self, schedule_id: str) -> dict:
-        return await self.journal.get(schedule_id)
+        [view] = await self._name_models([await self.journal.get(schedule_id)])
+        return view
+
+    async def _name_models(self, views: list[dict]) -> list[dict]:
+        """Name the model a held schedule would run on, so the owner sees it before approving."""
+        names: dict[str, str | None] = {}
+        for view in views:
+            if not view.get("approval_needed"):
+                continue
+            key = view["capability"]
+            if key not in names:
+                name = getattr(self.capabilities.get(key), "approval_model", None)
+                try:
+                    names[key] = await name() if name else None
+                except ScheduleRefused:
+                    names[key] = None  # Approving states the reason; the list must still load.
+            if names[key]:
+                view["approval_model"] = names[key]
+        return views
 
     async def occurrence_options(self, schedule_id: str) -> dict:
         rows, _ = await self.journal.snapshot()

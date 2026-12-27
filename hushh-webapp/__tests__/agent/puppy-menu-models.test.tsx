@@ -88,9 +88,40 @@ it("locks the list while an answer runs, reports a quiet computer and takes its 
 it("lets a new chat's list stand when the previous chat leaves after it", () => {
   const menu = createPuppyModelMenu();
   const [first, second] = [{}, {}];
-  const offer = { models: ["local/a"], selected: null, locked: false, loading: false, note: "", retry: null };
+  const offer = { deviceId: "mac-a", scope: "scope-a", models: ["local/a"], selected: null, locked: false, loading: false, note: "", retry: null };
   menu.offer(first, offer);
   menu.offer(second, { ...offer, models: ["local/b"] });
   menu.withdraw(first);
   expect(menu.get().offer?.models).toEqual(["local/b"]);
+});
+
+it("drops a pending pick when a different Mac offers an identically named model", async () => {
+  const { menu, onChatModel, view, node } = setup({ onScreen: false });
+  act(() => menu.setOpen(true));
+  await waitFor(() => expect(menu.get().offer?.models).toHaveLength(2));
+  act(() => { menu.pick("local/other"); menu.setOpen(false); });
+  view.rerender(node({ onScreen: true, deviceId: "device-2" }));
+  await waitFor(() => expect(menu.get().offer).toMatchObject({
+    deviceId: "device-2", models: ["local/default", "local/other"],
+  }));
+  expect(menu.get().picked).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onChatModel).not.toHaveBeenCalled();
+});
+
+it.each(["disconnect", "sign-in"] as const)("dismisses a pending confirmation after %s", async change => {
+  const { menu, onChatModel, view, node } = setup();
+  await waitFor(() => expect(menu.get().offer?.models).toHaveLength(2));
+  act(() => menu.pick("local/other"));
+  expect(await screen.findByRole("heading", { name: "Use local/other?" })).toBeVisible();
+  if (change === "disconnect") view.rerender(node({ machineState: "quiet" }));
+  else act(() => {
+    publishValidatedAuthSessionOwner(null);
+    publishValidatedAuthSessionOwner("owner-1");
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  view.rerender(node());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onChatModel).not.toHaveBeenCalled();
+  expect(api.setPuppyGlobalModel).not.toHaveBeenCalled();
 });
