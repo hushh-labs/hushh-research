@@ -20,7 +20,7 @@ const mail = vi.hoisted(() => ({
 const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), findSavedDraft: vi.fn() }));
 const inbox = vi.hoisted(() => ({ page: vi.fn(async (..._: unknown[]) => ({ items: [] as unknown[] })) }));
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn(), getToasts: vi.fn(() => [{}] as object[]) }));
 const pod = vi.hoisted(() => ({ later: false }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
@@ -254,7 +254,7 @@ describe("the 30 seconds before an email goes out", () => {
     fireEvent.keyDown(field("Add Bcc"), { key: "Enter" });
     type("Message", "Hi Ada,\n\nThe small hall.");
     fireEvent.click(button("Confirm and send"));
-    const waiting = await notice("Sending in 30 seconds.");
+    const waiting = await notice("Sending in 30 seconds. Keep the app open.");
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     return { view, undo: () => act(() => waiting.action.onClick()) };
   };
@@ -284,13 +284,59 @@ describe("the 30 seconds before an email goes out", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("asks before the page closes while an email waits, and not after", async () => {
+    const leave = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    await onItsWay();
+    expect(leave()).toBe(true);
+    await act(async () => hold.over!());
+    expect(leave()).toBe(false);
+  });
+
+  it("says that an email was not sent when the app was closed first, once and only to its owner", async () => {
+    localStorage.setItem("mail_waiting_send:old", JSON.stringify({ owner: "owner", due: Date.now() - 120_000 }));
+    localStorage.setItem("mail_waiting_send:other", JSON.stringify({ owner: "someone", due: Date.now() - 120_000 }));
+    localStorage.setItem("mail_waiting_send:live", JSON.stringify({ owner: "owner", due: Date.now() + 10_000 }));
+    const { unmount } = render(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    await notice("An email was not sent, because the app was closed first. It is in your Gmail Drafts.");
+    unmount();
+    expect(Object.keys(localStorage).filter((key) => key.startsWith("mail_waiting_send:")).sort()).toEqual(["mail_waiting_send:live", "mail_waiting_send:other"]);
+    localStorage.clear();
+  });
+
+  it("leaves no mark behind once an email is sent", async () => {
+    await onItsWay();
+    expect(Object.keys(localStorage).some((key) => key.startsWith("mail_waiting_send:"))).toBe(true);
+    await act(async () => hold.over!());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+    expect(Object.keys(localStorage).some((key) => key.startsWith("mail_waiting_send:"))).toBe(false);
+  });
+
+  it("shows Undo again when another notice took its place", async () => {
+    await onItsWay();
+    toast.noticeText.mockClear();
+    toast.getToasts.mockReturnValue([]);
+    await waitFor(() => expect(toast.noticeText).toHaveBeenCalledWith(expect.stringMatching(/^Sending in \d+ seconds/), expect.anything()), { timeout: 3000 });
+    toast.getToasts.mockReturnValue([{}]);
+    await act(async () => hold.over!());
+  });
+
+  it("says that Undo worked when another email is open", async () => {
+    const { view, undo } = await onItsWay();
+    view.rerender(<MailComposer request={{ ...reply }} boxes={[work]} onClose={onClose} />);
+    undo();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Not sent. That email opens when you close this one."));
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    await waitFor(() => expect(field("Message")).toHaveValue("Hi Ada,\n\nThe small hall."));
+    close();
+  });
+
   it("keeps the files of an email that is taken back", async () => {
     hold.waits = true;
     drafts.openSavedDraft.mockResolvedValue(kept);
     const view = show({ kind: "draft", box: work, source, subject: "Venue" });
     await screen.findByText("plan.pdf");
     fireEvent.click(button("Confirm and send"));
-    const waiting = await notice("Sending in 30 seconds.");
+    const waiting = await notice("Sending in 30 seconds. Keep the app open.");
     view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     act(() => waiting.action.onClick());

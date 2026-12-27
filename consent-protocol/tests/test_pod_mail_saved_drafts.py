@@ -337,6 +337,24 @@ def test_what_cannot_be_edited_safely_opens_read_only(gmail, drafts, client, raw
     assert list(drafts.held) == [draft_id]
 
 
+def test_a_draft_from_the_owners_default_address_stays_writable(gmail, drafts, client, monkeypatch):
+    others = drafts.answer
+    usual = {"sendAsEmail": "Desk@example.test", "isDefault": True}
+    monkeypatch.setattr(
+        gmail,
+        "_answer",
+        lambda request, path: (
+            ({"sendAs": [{"sendAsEmail": "b@example.test"}, usual]}, 200)
+            if path == "/settings/sendAs"
+            else others(request, path)
+        ),
+    )
+    drafts.put(_written(From="Desk <desk@example.test>"))
+    assert _opened(client, _source("dm1"))["read_only"] is None
+    drafts.put(_written(From="Other <other@example.test>"))
+    assert _opened(client, _source("dm2"))["read_only"] == "sender"
+
+
 def test_an_unfinished_reply_is_saved_in_its_thread_and_opens_again(gmail, drafts, client):
     gmail.add(
         "t", _message("Ada <ada@example.test>", "Which hall?", Message_ID="<one@example.test>")
