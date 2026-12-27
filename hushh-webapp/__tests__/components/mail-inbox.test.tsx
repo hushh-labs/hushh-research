@@ -592,6 +592,61 @@ describe("Places in Mail", () => {
     expect(asked().filter((list) => list === "all in:trash")).toHaveLength(2);
   });
 
+  describe("a star taken off in Starred", () => {
+    const openStarred = async () => {
+      mail.page.mockImplementation(async (_box, { query, cursor }) => {
+        const rows = rowsOf(query ? "kept" : "work", query ? 60 : 3).map((item) => ({ ...item, starred: Boolean(query) }));
+        const from = Number(cursor ?? 0);
+        return { items: rows.slice(from, from + 50), next_cursor: from + 50 < rows.length ? String(from + 50) : null, total: rows.length };
+      });
+      render(<Sections />);
+      await screen.findByText("work subject 1");
+      goToMail("Starred");
+      await screen.findByText("1 to 50 of 60");
+    };
+    const unstar = (subject: string) => fireEvent.click(row(new RegExp(`^Star ${subject}$`)));
+
+    it("takes the row out of the list, its pages and its count, and Undo puts it back", async () => {
+      await openStarred();
+      unstar("kept subject 2");
+      expect(subjects().slice(0, 2)).toEqual(["kept subject 1", "kept subject 3"]);
+      expect(screen.getByText("1 to 49 of 59")).toBeVisible();
+      expect(mail.toast).toHaveBeenLastCalledWith("Star removed", expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }));
+      fireEvent.click(screen.getByRole("button", { name: /next/i }));
+      expect(await screen.findByText("50 to 59 of 59")).toBeVisible();
+      act(undo);
+      expect(await screen.findByText("51 to 60 of 60")).toBeVisible();
+      await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["unstar", "star"]));
+    });
+
+    it("puts the row back when Gmail refuses", async () => {
+      mail.act.mockRejectedValueOnce(new Error("synthetic"));
+      await openStarred();
+      unstar("kept subject 2");
+      expect(screen.queryByText("kept subject 2")).toBeNull();
+      expect(await screen.findByText("kept subject 2")).toBeVisible();
+      expect(screen.getByText("1 to 50 of 60")).toBeVisible();
+      expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t remove the star. Try again.", expect.objectContaining({ action: undefined }));
+    });
+
+    it("keeps the open email open, and the row in every other list", async () => {
+      await openStarred();
+      fireEvent.click(row(/kept subject 2,/));
+      const star = () => within(screen.getByRole("group", { name: "Email actions" })).getByRole("button", { name: "Star" });
+      await screen.findByRole("group", { name: "Email actions" });
+      fireEvent.click(star());
+      expect(star()).toHaveAttribute("aria-pressed", "false");
+      act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+      expect(screen.queryByText("kept subject 2")).toBeNull();
+      goToMail("Inbox");
+      mail.toast.mockClear();
+      unstar("work subject 2");
+      unstar("work subject 2");
+      expect(await screen.findByText("work subject 2")).toBeVisible();
+      expect(mail.toast).not.toHaveBeenCalled();
+    });
+  });
+
   it("holds no list of an earlier visit once a folder was opened again", async () => {
     mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3 }));
     render(<Sections />);

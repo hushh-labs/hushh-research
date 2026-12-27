@@ -20,7 +20,7 @@ import { mailItemTaskId } from "@/lib/mail/mail-reminder-model";
 import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
+import { MAIL_PAGE_SIZE, undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import { MailPeople, mailSearchQuery, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -257,7 +257,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
     return Boolean(snooze && snooze.item.source === inboxSource(item) && snooze.until > now);
   };
-  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || (!search && section === "starred"), kind === "trash") ?? []));
+  const starred = !search && section === "starred";
+  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || starred, kind === "trash", starred) ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
   const rows = visible(pages[page]);
   const before = pages.slice(0, page).reduce((sum, earlier) => sum + visible(earlier).length, 0);
@@ -300,11 +301,12 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     };
     const run = changes.run(action, items);
     void run.then((outcome) => report(action, outcome));
-    const said = quiet ? null : changeCopy(action, items.length);
+    // In Starred the row leaves with its star. Everywhere else the star itself shows what changed.
+    const said = quiet ? null : action === "unstar" && starred ? "Star removed" : changeCopy(action, items.length);
     if (said) toast(said, { id, action: { label: "Undo", onClick: () => {
-      void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action === "untrash" ? "trash" : action, outcome));
+      void changes.undo(action, items, run).then((outcome) => report(undoOf[action], outcome));
     } } });
-  }, [changes, list]);
+  }, [changes, list, starred]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
     if (!onSnooze) return;
