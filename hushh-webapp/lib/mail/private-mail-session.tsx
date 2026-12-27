@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
@@ -310,7 +310,8 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const accounts = useMemo(() => current?.accounts ?? NO_ACCOUNTS, [current]);
   // When Connected accounts just read something else, this list is read again, so both say the same.
   const listed = current?.mode === "private" && !current.failed ? accounts : null;
-  useEffect(() => listed ? onOtherMailAccounts(listed, refresh) : undefined, [listed, refresh]);
+  // Before paint: what is announced between showing this list and listening would be lost.
+  useLayoutEffect(() => listed ? onOtherMailAccounts(listed, refresh) : undefined, [listed, refresh]);
   const stored = choice?.scope === scope ? choice.slot : owner ? lastSlot(owner) : null;
   const available = useMemo(() => accounts.filter(row => row.status === "connected" && row.capabilities.read), [accounts]);
   const expired = useMemo(() => accounts.filter(row => !row.capabilities.read), [accounts]);
