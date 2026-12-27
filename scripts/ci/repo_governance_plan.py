@@ -818,9 +818,23 @@ def _run_checks(
     child_env = dict(os.environ)
     child_env.pop("PRODUCTION_RECOVERY_SHA", None)
 
-    if max_workers <= 1 or len(checks) <= 1:
+    preflight_checked = (
+        child_env.get("CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT") == "1"
+        and child_env.get("GITHUB_EVENT_NAME") in {"pull_request", "pull_request_target"}
+    )
+    runnable: list[Check] = []
+    for check in checks:
+        if preflight_checked and check.check_id == "protected-pipeline-edits":
+            print(
+                "\n[governance:protected-pipeline-edits] verified in PR Base Policy preflight gate",
+                flush=True,
+            )
+            continue
+        runnable.append(check)
+
+    if max_workers <= 1 or len(runnable) <= 1:
         failures: list[tuple[str, str]] = []
-        for check in checks:
+        for check in runnable:
             print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
             try:
                 result = subprocess.run(check.argv, cwd=ROOT, env=child_env, check=False)
@@ -847,7 +861,7 @@ def _run_checks(
         print(f"\nGovernance checks passed: {len(checks)}", flush=True)
         return 0
 
-    indexed = list(enumerate(checks))
+    indexed = list(enumerate(runnable))
     parallel_items = [(idx, c) for idx, c in indexed if c.check_id not in SERIAL_CHECK_IDS]
     serial_items = [(idx, c) for idx, c in indexed if c.check_id in SERIAL_CHECK_IDS]
     parallel_items.sort(key=lambda item: (-HEAVY_CHECK_PRIORITY.get(item[1].check_id, 0), item[0]))

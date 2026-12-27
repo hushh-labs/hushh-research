@@ -33,20 +33,20 @@ def _assert_unit_job(workflow: str) -> None:
     unit = _job_block(workflow, "web-full-suite-check")
     _assert_job_name(unit, "Web Unit Contracts")
     assert "fail-fast: false" in unit and "max-parallel: 3" in unit
-    assert "needs: [preflight-gate, ui-contracts]" in unit
+    assert "needs: [preflight-gate]" in unit
     assert "needs['preflight-gate'].outputs.frontend == 'true'" in unit
-    assert "fromJSON(needs.ui-contracts.outputs.unit_matrix" in unit
+    assert "fromJSON(needs['preflight-gate'].outputs.unit_matrix" in unit
     assert "WEB_FULL_SUITE_SHARD: ${{ matrix.shard }}" in unit
     assert "run: bash scripts/ci/orchestrate.sh web-full-suite" in unit
     for shard in ("1/1", "1/3", "2/3", "3/3"):
         assert f"name: Verify unit shard ({shard})" in unit
         assert f"if: matrix.shard == '{shard}'" in unit
-    planner = _job_block(workflow, "ui-contracts")
+    planner = _job_block(workflow, "preflight-checks")
     assert "unit_matrix: ${{ steps.unit-plan.outputs.matrix }}" in planner
     assert "affected-tests.mjs unit-matrix" in planner
     assert 'CI_ACCOUNT_DELETION_CLIENT_OWNED: "1"' in planner
-    assert "- *ci_impact" in planner
-    assert "fetch-depth: 0" in planner
+    assert "- &ci_impact" in planner
+    assert "--unshallow" in planner
 
 
 def _assert_database_pair(workflow: str) -> None:

@@ -414,8 +414,9 @@ Its cost and speed have not been measured, and it cannot run most lanes yet.
 - In `cloudbuild` mode, `queue_combined_result.py` reuses a large
   (>= 3,000-file) pull request receipt only when every non-mirrored GitHub job
   and `Cloud Build Lanes` succeeded AND the attempt-bound
-  `cloudbuild-telemetry` artifact proves all 17 mirrored Linux lanes (including
-  all 8 database shards and unit shards) succeeded for the exact base and event;
+  `cloudbuild-telemetry` artifact proves all 18 mirrored Linux lanes (including
+  Governance, all 8 database shards, and unit shards, plus `auth_health: true`
+  when auth-health paths changed) succeeded for the exact base and event;
   missing, expired, shadow-mode, or incomplete verdicts fail closed and rerun
   combined checks.
 - GitHub Actions caches still miss on Cloud Build. `dependency_cache_bucket`

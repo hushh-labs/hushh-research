@@ -164,6 +164,7 @@ class TelemetryTest(unittest.TestCase):
             self.assertEqual(output["event"], "merge_group")
             self.assertEqual(output["sha"], "sha")
             self.assertEqual(output["base_sha"], "base")
+            self.assertIs(output["auth_health"], False)
             self.assertEqual(output["jobs"], {"job": "success"})
             self.assertEqual(output["lanes"], {"job@1/3": "success"})
             self.assertNotIn("excluded", artifact.read_text())

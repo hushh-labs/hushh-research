@@ -974,20 +974,20 @@ def test_queue_selection_capture_is_wired_without_reclassifying_lanes():
 
     root = Path(__file__).resolve().parents[2]
     jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
-    paths = jobs["paths"]
-    selector = next(step for step in paths["steps"] if step.get("id") == "filter")
+    preflight = jobs["preflight-checks"]
+    selector = next(step for step in preflight["steps"] if step.get("id") == "filter")
     assert selector["with"]["list-files"] == "${{ github.event_name == 'pull_request' && 'json' || 'none' }}"
     assert yaml.safe_load(selector["with"]["filters"])["queue_selection"] == ["**"]
-    assert paths["outputs"]["queue_selection_files"] == "${{ steps.filter.outputs.queue_selection_files }}"
+    assert preflight["outputs"]["queue_selection_files"] == "${{ steps.filter.outputs.queue_selection_files }}"
     record = next(step for step in jobs["ci-status"]["steps"]
                   if step.get("name") == "Record tested merge inputs")
     assert record["env"] == {
         "QUEUE_SELECTION_FILE": "${{ runner.temp }}/queue-selection.json",
-        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}",
+        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs['preflight-checks'].outputs.auth_health_only }}",
         # test_ci_status_gate_fails_closed.py evaluates this expression.
         "QUEUE_LANES_DEFERRED": record["env"]["QUEUE_LANES_DEFERRED"]}
     assert "!github.event.pull_request.draft" in record["if"]
-    assert "${{ toJSON(needs.paths.outputs.queue_selection_files) }}" in record["run"]
+    assert "${{ toJSON(needs['preflight-checks'].outputs.queue_selection_files) }}" in record["run"]
     assert "<<'HUSSH_QUEUE_SELECTION_JSON'" in record["run"]
 
 
@@ -1269,7 +1269,7 @@ def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails
                 read_artifact=fake_artifact(valid_payload),
             )
 
-    # Negative control 5: auth-health path impact still requires Governance auth-health step.
+    # Negative control 5: auth-health path impact fails closed without verified auth_health proof.
     with_auth_health = large_paths + ["deploy/observability/auth_health_job.py"]
     with patch.object(queue, "git", return_value="\0".join(with_auth_health)):
         assert not queue._api_truncated_full_matrix_reusable(
@@ -1279,19 +1279,62 @@ def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails
             read=fake_read(cb_jobs_inventory),
             read_artifact=fake_artifact(valid_payload),
         )
-        cb_with_auth_step = [
-            {**job, "steps": [{"name": "Run exact auth-health contracts", "conclusion": "success"}]}
-            if job["name"] == "Governance"
-            else job
-            for job in cb_jobs_inventory
-        ]
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact({**valid_payload, "auth_health": False}),
+        )
         assert queue._api_truncated_full_matrix_reusable(
             truncated,
             state,
             validation,
-            read=fake_read(cb_with_auth_step),
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact({**valid_payload, "auth_health": True}),
+        )
+
+    # Consolidated Preflight Checks requires both named verdict steps to succeed.
+    merged_jobs = [
+        job for job in cb_jobs_inventory if job["name"] not in queue.SPLIT_PREFLIGHT_JOBS
+    ] + [
+        {
+            "name": queue.PREFLIGHT_CHECKS_JOB,
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [
+                {"name": name, "conclusion": "success"}
+                for name in queue.PREFLIGHT_CHECKS_STEPS
+            ],
+        }
+    ]
+    with patch.object(queue, "git", return_value="\0".join(large_paths)):
+        assert queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(merged_jobs),
             read_artifact=fake_artifact(valid_payload),
         )
+        for bad_steps in (
+            [],
+            [{"name": queue.PREFLIGHT_CHECKS_STEPS[0], "conclusion": "success"}],
+            [
+                {"name": queue.PREFLIGHT_CHECKS_STEPS[0], "conclusion": "success"},
+                {"name": queue.PREFLIGHT_CHECKS_STEPS[1], "conclusion": "skipped"},
+            ],
+        ):
+            mutated_jobs = [
+                {**job, "steps": bad_steps} if job["name"] == queue.PREFLIGHT_CHECKS_JOB else job
+                for job in merged_jobs
+            ]
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(mutated_jobs),
+                read_artifact=fake_artifact(valid_payload),
+            )
 
     # Negative control 6: ordinary (<3,000-file) PRs never bypass exact selection even with Cloud Build.
     with patch.object(queue, "git", return_value="hushh-webapp/only-one.tsx\0"):

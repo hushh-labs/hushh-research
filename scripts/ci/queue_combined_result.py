@@ -684,6 +684,7 @@ FULL_PR_MATRIX_JOBS = frozenset({
 })
 CLOUDBUILD_COORDINATOR_JOB = "Cloud Build Lanes"
 CLOUDBUILD_MIRRORED_JOB_IDS = {
+    "Governance": "repo-governance",
     "Web Core (Next.js)": "web-core-check",
     "Web Targeted Contracts (node)": "web-targeted-check",
     "Android Native (Gradle)": "android-native-check",
@@ -708,6 +709,8 @@ CLOUDBUILD_FULL_MATRIX_JOB_IDS = frozenset(CLOUDBUILD_MIRRORED_JOB_IDS.values())
 SPLIT_PREFLIGHT_JOBS = frozenset({
     "Secret Scan", "DCO", "PR Base Policy", "Path filters", "UI Contracts",
 })
+PREFLIGHT_CHECKS_JOB = "Preflight Checks"
+PREFLIGHT_CHECKS_STEPS = ("Require every authority check", "Require every UI contract step")
 AUTH_HEALTH_PATHS = frozenset({
     "deploy/observability/auth_health_job.py",
     "deploy/observability/auth_health_inventory.py",
@@ -744,7 +747,16 @@ def receipt_matches(receipt, state, validation):
 
 
 def _cloudbuild_full_matrix_succeeded(
-    state, validation, jobs, succeeded, required, read, *, artifacts=None, read_artifact=None
+    state,
+    validation,
+    jobs,
+    succeeded,
+    required,
+    read,
+    *,
+    artifacts=None,
+    read_artifact=None,
+    require_auth_health=False,
 ):
     """Fail-closed check that Cloud Build Lanes proved every mirrored full-matrix lane."""
     if CLOUDBUILD_COORDINATOR_JOB not in succeeded:
@@ -820,7 +832,24 @@ def _cloudbuild_full_matrix_succeeded(
         for lane_id in cb_lanes
         if lane_id == "web-full-suite-check" or str(lane_id).startswith("web-full-suite-check@")
     ]
-    return bool(unit_lanes)
+    if not unit_lanes:
+        return False
+    if require_auth_health:
+        if "Governance" in succeeded:
+            governance_jobs = [job for job in jobs if job.get("name") == "Governance"]
+            if len(governance_jobs) != 1:
+                return False
+            steps = governance_jobs[0].get("steps")
+            if not isinstance(steps, list) or not any(
+                isinstance(step, dict)
+                and step.get("name") == "Run exact auth-health contracts"
+                and step.get("conclusion") == "success"
+                for step in steps
+            ):
+                return False
+        elif payload.get("auth_health") is not True or cb_jobs.get("repo-governance") != "success":
+            return False
+    return True
 
 
 def _api_truncated_full_matrix_reusable(
@@ -865,9 +894,23 @@ def _api_truncated_full_matrix_reusable(
     }
     required = FULL_PR_MATRIX_JOBS
     present = {str(job.get("name", "")) for job in jobs}
-    if "Preflight Checks" in present:
+    if PREFLIGHT_CHECKS_JOB in present:
+        preflight_jobs = [job for job in jobs if job.get("name") == PREFLIGHT_CHECKS_JOB]
+        if len(preflight_jobs) != 1:
+            return False
+        preflight_steps = preflight_jobs[0].get("steps")
+        if not isinstance(preflight_steps, list):
+            return False
+        for step_name in PREFLIGHT_CHECKS_STEPS:
+            matched = [
+                step
+                for step in preflight_steps
+                if isinstance(step, dict) and step.get("name") == step_name
+            ]
+            if len(matched) != 1 or matched[0].get("conclusion") != "success":
+                return False
         # Any split job that still ran must also have passed.
-        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
+        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {PREFLIGHT_CHECKS_JOB}
     database = [job["name"] for job in jobs if str(job.get("name", "")).startswith("Protocol Database (")]
     if sorted(database) != sorted(name for name in required if name.startswith("Protocol Database (")):
         return False
@@ -880,7 +923,22 @@ def _api_truncated_full_matrix_reusable(
             for job in unit_jobs
         )
     )
-    if not github_matrix_ok and not _cloudbuild_full_matrix_succeeded(
+    require_auth_health = bool(changed & AUTH_HEALTH_PATHS)
+    if github_matrix_ok:
+        if require_auth_health:
+            governance_jobs = [job for job in jobs if job.get("name") == "Governance"]
+            if len(governance_jobs) != 1:
+                return False
+            steps = governance_jobs[0].get("steps")
+            if not isinstance(steps, list) or not any(
+                isinstance(step, dict)
+                and step.get("name") == "Run exact auth-health contracts"
+                and step.get("conclusion") == "success"
+                for step in steps
+            ):
+                return False
+        return True
+    return _cloudbuild_full_matrix_succeeded(
         state,
         validation,
         jobs,
@@ -889,21 +947,8 @@ def _api_truncated_full_matrix_reusable(
         read,
         artifacts=artifacts,
         read_artifact=read_artifact,
-    ):
-        return False
-    if changed & AUTH_HEALTH_PATHS:
-        governance_jobs = [job for job in jobs if job.get("name") == "Governance"]
-        if len(governance_jobs) != 1:
-            return False
-        steps = governance_jobs[0].get("steps")
-        if not isinstance(steps, list) or not any(
-            isinstance(step, dict)
-            and step.get("name") == "Run exact auth-health contracts"
-            and step.get("conclusion") == "success"
-            for step in steps
-        ):
-            return False
-    return True
+        require_auth_health=require_auth_health,
+    )
 
 
 def reusable(state, validations, read=api, *, reasons=None):

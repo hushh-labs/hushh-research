@@ -131,14 +131,11 @@ LANES = {
 }
 # No path filter: these must succeed on every event.
 AUTHORITY = (
-    "ui-contracts",
-    "secret-scan",
+    "preflight-checks",
     "repo-governance",
-    "paths",
     "preflight-gate",
-    "dco-check",
 )
-PULL_REQUEST_ONLY = ("pr-base-policy",)
+PULL_REQUEST_ONLY: tuple[str, ...] = ()
 # Backup compute: skipped unless Preflight Gate chose Cloud Build or shadow.
 BACKUP_COMPUTE = ("cloudbuild-lanes",)
 ALL_JOBS = sorted(
@@ -152,7 +149,9 @@ ALL_JOBS = sorted(
 
 EXPRESSION_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 NEEDS_RESULT_RE = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.result")
-PATHS_OUTPUT_RE = re.compile(r"needs(?:\.paths|\['preflight-gate'\])\.outputs\.(\w+)")
+PATHS_OUTPUT_RE = re.compile(
+    r"needs(?:\.paths|\['preflight-checks'\]|\['preflight-gate'\])\.outputs\.(\w+)"
+)
 # A Linux lane's result: the Cloud Build verdict when it ran there, else the GitHub job.
 LANE_RESULT_RE = re.compile(
     r"needs\['cloudbuild-lanes'\]\.outputs\['([\w-]+)'\] \|\| needs\['([\w-]+)'\]\.result"
@@ -258,7 +257,6 @@ def _dispatch(run: Run) -> Run:
         event="workflow_dispatch",
         base_ref="",
         scope="auto",
-        results={**run.results, "pr-base-policy": "skipped", "main-freshness-gate": "skipped"},
     )
 
 
@@ -380,7 +378,6 @@ def _failing_runs() -> list[tuple[str, Run]]:
         runs.append((f"pull-request-{job}-skipped", EVERYTHING.with_result(job, "skipped")))
         runs.append((f"dispatch-{job}-skipped", DISPATCH.with_result(job, "skipped")))
     runs += [
-        ("pr-base-policy-skipped", EVERYTHING.with_result("pr-base-policy", "skipped")),
         (
             "editor-output-undecided",
             replace(EVERYTHING, outputs={**EVERYTHING.outputs, "editor": ""}),
@@ -448,19 +445,9 @@ def _passing_runs() -> list[tuple[str, Run]]:
     runs += [
         ("everything-selected", EVERYTHING),
         ("combined-merge-result", replace(DISPATCH, event="merge_group")),
-        (
-            "failed-drift-guidance-is-advisory",
-            EVERYTHING.with_result("main-freshness-gate", "failure"),
-        ),
         ("dev-freshness-passed", replace(EVERYTHING, base_ref="dev")),
         ("uat-freshness-passed", replace(EVERYTHING, base_ref="uat")),
         ("nothing-selected", _selected()),
-        (
-            "freshness-skip-is-legitimate-into-a-stacked-base",
-            replace(EVERYTHING, base_ref="feature/stack-base").with_result(
-                "main-freshness-gate", "skipped"
-            ),
-        ),
         ("dispatch-auto", DISPATCH),
         ("dispatch-all", replace(DISPATCH, scope="all")),
         (
@@ -483,9 +470,7 @@ def _passing_runs() -> list[tuple[str, Run]]:
     return runs
 
 
-@pytest.mark.parametrize(
-    "job", ["secret-scan", "dco-check", "paths", "pr-base-policy", "ui-contracts"]
-)
+@pytest.mark.parametrize("job", ["preflight-checks"])
 def test_abandoned_prerequisite_stops_expensive_work_and_reports_infrastructure(tmp_path, job):
     run = _selected(frontend=True).with_result(job, "abandoned")
     steps = yaml.safe_load(WORKFLOW_PATH.read_text())["jobs"]["preflight-gate"]["steps"]
@@ -503,7 +488,7 @@ def test_changed_dependency_review_compares_all_pages_without_blocking_existing_
     assert not step.get("continue-on-error")
     for event in ("pull_request", "merge_group"):
         assert f"github.event_name == '{event}'" in step["if"]
-    assert "needs.paths.outputs.dependencies != 'false' ||" in step["if"]
+    assert "needs['preflight-checks'].outputs.dependencies != 'false' ||" in step["if"]
     assert "github.event.pull_request.changed_files || 3000) >= 3000" in step["if"]
     assert step["env"]["DEPENDENCY_BASE"] == (
         "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}"
@@ -917,17 +902,22 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
         assert "outputs.backend_tests != 'affected'" in jobs[shard]["if"]
     for first in ("protocol-check", DATABASE_SHARDS[0]):
         assert "backend_tests" not in jobs[first]["if"]
-    selector = next(step for step in jobs["paths"]["steps"] if step.get("id") == "backend-tests")
+    selector = next(
+        step for step in jobs["preflight-checks"]["steps"] if step.get("id") == "backend-tests"
+    )
     assert "github.event_name == 'pull_request' && github.base_ref == 'dev'" in selector["if"]
     # A protected pull request takes the owner route and runs every backend test.
     assert "steps.owner-route.outputs.owner_route == 'false'" in selector["if"]
-    assert jobs["paths"]["outputs"]["backend_tests"] == (
+    assert jobs["preflight-checks"]["outputs"]["backend_tests"] == (
         "${{ steps.backend-tests.outputs.backend_tests || 'all' }}"
     )
-    assert jobs["preflight-gate"]["outputs"]["database"] == "${{ needs.paths.outputs.database }}"
+    assert (
+        jobs["preflight-gate"]["outputs"]["database"]
+        == "${{ needs['preflight-checks'].outputs.database }}"
+    )
     # Outside a pull request, on the owner route, or when the selector did not
     # answer, the lane runs.
-    assert jobs["paths"]["outputs"]["database"] == (
+    assert jobs["preflight-checks"]["outputs"]["database"] == (
         "${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && "
         "(steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}"
     )
@@ -977,7 +967,12 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
 # it consumes as an artifact are never Cloud Build lanes.
 GITHUB_ONLY_LANES = frozenset({"ios-native-check", "ios-web-export"})
 CLOUD_BUILD_LANES = tuple(
-    lane for lanes in LANES.values() for lane in lanes if lane not in GITHUB_ONLY_LANES
+    dict.fromkeys(
+        (
+            "repo-governance",
+            *(lane for lanes in LANES.values() for lane in lanes if lane not in GITHUB_ONLY_LANES),
+        )
+    )
 )
 
 
@@ -999,6 +994,7 @@ def _on_cloud_build(run: Run, verdict: str = "success", lanes_job: str = "succes
 def test_cloud_build_verdicts_stand_in_for_skipped_github_lanes(tmp_path):
     passed, output = _verdict(_on_cloud_build(EVERYTHING), tmp_path)
     assert passed, output
+    assert "repo-governance=success" in output
     assert "web-core-check=success" in output
 
 
@@ -1009,12 +1005,15 @@ def test_cloud_build_mode_fails_closed_when_cloud_build_lanes_did_not_succeed(tm
     assert f"Cloud Build Lanes reported {lanes_job}" in output
 
 
-def test_a_failed_cloud_build_lane_fails_the_gate_although_its_github_job_skipped(tmp_path):
+@pytest.mark.parametrize("failed_lane", ["repo-governance", "protocol-check"])
+def test_a_failed_cloud_build_lane_fails_the_gate_although_its_github_job_skipped(
+    tmp_path, failed_lane
+):
     run = _on_cloud_build(EVERYTHING)
-    run = replace(run, cloudbuild_outputs={**run.cloudbuild_outputs, "protocol-check": "failure"})
+    run = replace(run, cloudbuild_outputs={**run.cloudbuild_outputs, failed_lane: "failure"})
     passed, output = _verdict(run, tmp_path)
     assert not passed, output
-    assert "protocol-check=failure" in output
+    assert f"{failed_lane}=failure" in output
 
 
 def test_github_mode_ignores_cloud_build_outputs(tmp_path):

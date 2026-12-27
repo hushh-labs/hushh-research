@@ -959,6 +959,27 @@ jobs:
             echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
           fi
 
+      # Build-only work, like the backend image above. The exact join stays before
+      # the backend deploy, so no cluster or runtime change moves earlier.
+      - name: Start Confidential Sandbox pod image build in parallel
+        id: start-pod-image-build
+        if: steps.scope.outputs.deploy_backend == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pod_tag="uat-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          build_id="$(gcloud builds submit --async \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --config=deploy/pod-image.cloudbuild.yaml \
+            --format='value(id)' \
+            "--substitutions=_DEPLOY_ENV=uat,_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }},_IMAGE_TAG=${pod_tag},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}")"
+          if [[ ! "${build_id}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            echo "Pod image build did not return a Cloud Build id." >&2
+            exit 1
+          fi
+          echo "pod_tag=${pod_tag}" >> "$GITHUB_OUTPUT"
+          echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
+
       - name: Resolve retained protected document maintenance
         id: document-mode
         shell: bash
@@ -1715,6 +1736,17 @@ jobs:
             --project "${{ env.GCP_PROJECT_ID }}" \
             --build-id "${FRONTEND_IMAGE_BUILD_ID}" --status-only
 
+      - name: Refuse an already failed pod image before lifecycle migration
+        if: steps.start-pod-image-build.outputs.build_id != ''
+        shell: bash
+        env:
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+            --project "${{ env.GCP_PROJECT_ID }}" \
+            --build-id "${POD_IMAGE_BUILD_ID}" --status-only
+
       - name: Install Cloud SQL Auth Proxy
         if: steps.scope.outputs.deploy_backend == 'true' || steps.verification-plan.outputs.run_pkm_upgrade_gate == 'true' || steps.document-mode.outputs.configured == 'true'
         shell: bash
@@ -2107,14 +2139,15 @@ jobs:
         id: build-uat-pod-image
         if: steps.scope.outputs.deploy_backend == 'true'
         shell: bash
+        env:
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+          POD_IMAGE_TAG: ${{ steps.start-pod-image-build.outputs.pod_tag }}
         run: |
           set -euo pipefail
-          pod_tag="uat-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
-          gcloud builds submit \
-            --project="${{ env.GCP_PROJECT_ID }}" \
-            --config=deploy/pod-image.cloudbuild.yaml \
-            "--substitutions=_DEPLOY_ENV=uat,_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }},_IMAGE_TAG=${pod_tag},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
-          echo "pod_tag=${pod_tag}" >> "$GITHUB_OUTPUT"
+          # The build itself refuses an image without an immutable digest.
+          bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+            --project "${{ env.GCP_PROJECT_ID }}" --build-id "$POD_IMAGE_BUILD_ID" --wait-only
+          echo "pod_tag=${POD_IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Deploy backend using Cloud Build
         id: deploy-backend
@@ -4571,16 +4604,17 @@ jobs:
       - name: Cancel unused parallel image builds
         # Build-only preparation can fail before mutation. Never leave this
         # run's known in-flight image builds running after the release stops.
-        if: always() && ((steps.start-backend-image-build.outputs.build_id != '' && steps.build-backend-image.outcome != 'success') || (steps.start-frontend-image-build.outputs.build_id != '' && steps.build-frontend-image.outcome != 'success'))
+        if: always() && ((steps.start-backend-image-build.outputs.build_id != '' && steps.build-backend-image.outcome != 'success') || (steps.start-frontend-image-build.outputs.build_id != '' && steps.build-frontend-image.outcome != 'success') || (steps.start-pod-image-build.outputs.build_id != '' && steps.build-uat-pod-image.outcome != 'success'))
         continue-on-error: true
         shell: bash
         env:
           BACKEND_IMAGE_BUILD_ID: ${{ steps.start-backend-image-build.outputs.build_id }}
           FRONTEND_IMAGE_BUILD_ID: ${{ steps.start-frontend-image-build.outputs.build_id }}
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
         run: |
           set -euo pipefail
           cleanup_failed=0
-          for build_id in "$BACKEND_IMAGE_BUILD_ID" "$FRONTEND_IMAGE_BUILD_ID"; do
+          for build_id in "$BACKEND_IMAGE_BUILD_ID" "$FRONTEND_IMAGE_BUILD_ID" "$POD_IMAGE_BUILD_ID"; do
             [ -n "$build_id" ] || continue
             if [[ ! "$build_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
               echo "Image cleanup refused an invalid build identity." >&2

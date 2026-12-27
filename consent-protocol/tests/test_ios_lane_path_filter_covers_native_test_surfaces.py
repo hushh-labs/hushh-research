@@ -167,10 +167,10 @@ def _steps(workflow: dict, job: str) -> list[dict]:
 
 
 def _paths_filter_step() -> dict:
-    for step in _steps(_load_workflow(MONO_WORKFLOW_PATH), "paths"):
+    for step in _steps(_load_workflow(MONO_WORKFLOW_PATH), "preflight-checks"):
         if str(step.get("uses") or "").startswith("dorny/paths-filter"):
             return step
-    raise AssertionError("The paths job no longer uses dorny/paths-filter")
+    raise AssertionError("The preflight-checks job no longer uses dorny/paths-filter")
 
 
 def _filter_patterns(name: str) -> list[str]:
@@ -551,7 +551,7 @@ def test_editor_performance_stays_local_without_an_automatic_job() -> None:
     jobs = ci["jobs"]
     assert "web-editor-performance-check" not in jobs
     assert "document-webkit-check" not in jobs
-    assert "editor" in ci["jobs"]["paths"]["outputs"]
+    assert "editor" in ci["jobs"]["preflight-checks"]["outputs"]
     assert not any("outputs.editor" in str(job.get("if") or "") for job in jobs.values())
 
     package_scripts = json.loads((WEBAPP_DIR / "package.json").read_text(encoding="utf-8"))[

@@ -1051,6 +1051,14 @@ checks, although it depends on none of them. Now:
    deploy-only build). UAT and production then check the candidate revision runs
    exactly that digest.
 
+**Parallel pod image.** UAT and Production submit `deploy/pod-image.cloudbuild.yaml`
+the same way, beside the other image builds, instead of building it after the
+migrations. Production skips it on exactly the releases that never reconcile the
+sandbox cluster. A build that has already failed stops the release before the
+lifecycle migration. The exact build is joined before the backend deploy, and an
+unused one is cancelled. The cluster installs only the image tagged for that run:
+if that digest cannot be read, the release stops rather than using a newer image.
+
 Core candidate verification, promotion and rollback retain their ordering. Ordinary
 UAT analytics/browser rehearsal is an explicit secondary diagnostic; a skipped
 diagnostic is reported as not run, not success. Legacy isolated qualification

@@ -517,6 +517,47 @@ def test_runner_reports_every_failure_instead_of_stopping_early() -> None:
             assert run.call_count == 1
 
 
+def test_runner_skips_protected_pipeline_edits_only_when_preflight_verified_pr() -> None:
+    from unittest.mock import patch
+
+    checks = (
+        Check("protected-pipeline-edits", (sys.executable, "-c", "raise SystemExit(1)")),
+        Check("protected-pipeline-selftest", (sys.executable, "-c", "raise SystemExit(0)")),
+    )
+    # Without the preflight flag, protected-pipeline-edits still runs and fails closed.
+    with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=False):
+        os.environ.pop("CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT", None)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert _run_checks(checks, max_workers=1) == 1
+    # With the preflight flag on a non-PR event, it still executes normally (no silent skip).
+    with patch.dict(
+        os.environ,
+        {
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT": "1",
+        },
+        clear=False,
+    ):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert _run_checks(checks, max_workers=1) == 1
+    # With the preflight flag on a pull_request event, protected-pipeline-edits is skipped
+    # while protected-pipeline-selftest still runs (both serial and parallel modes).
+    with patch.dict(
+        os.environ,
+        {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT": "1",
+        },
+        clear=False,
+    ):
+        for workers in (1, 2):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                assert _run_checks(checks, max_workers=workers) == 0
+            assert "verified in PR Base Policy preflight gate" in stdout.getvalue()
+            assert "[governance:protected-pipeline-selftest]" in stdout.getvalue()
+
+
 def test_local_preflight_preserves_ci_ownership_and_hosted_browser_boundary() -> None:
     from unittest.mock import patch
     source = ROOT / ".agents/skills/repo-operations/scripts/pre_pr_readiness.py"

@@ -19,36 +19,40 @@ def job_block(workflow, name):
 
 
 def validate(workflow):
-    ui = job_block(workflow, "ui-contracts")
+    preflight = job_block(workflow, "preflight-checks")
     depth = "fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || github.event_name == 'merge_group' && '0' || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha != '' && '0' || '2' }}"
-    full_history = bool(re.search(r"^          fetch-depth: 0$", ui, re.M))
-    if ((depth not in ui and not full_history) or "base=\"$(python3 scripts/ci/resolve-ui-contract-base.py)\"" not in ui
-            or "UI_CONTRACT_BASE_SHA: ${{ steps.ui-base.outputs.sha }}" not in ui):
+    bounded_history = "--unshallow" in preflight and "--filter=blob:none" in preflight
+    full_history = bool(re.search(r"^          fetch-depth: 0$", preflight, re.M))
+    if ((depth not in preflight and not full_history and not bounded_history)
+            or "base=\"$(python3 scripts/ci/resolve-ui-contract-base.py)\"" not in preflight
+            or "UI_CONTRACT_BASE_SHA: ${{ steps.ui-base.outputs.sha }}" not in preflight):
         raise ValueError("UI review inheritance requires the verified tested merge base and its history")
     if depth not in job_block(workflow, "web-core-check"):
         raise ValueError("Web Core must retain the target base for the same UI check")
     if (
-        "- *prepare_recovery" not in ui
-        or 'if [ -n "$PRODUCTION_RECOVERY_SHA" ]; then\n            base="$UAT_CI_BASE"\n          else' not in ui
+        "- &prepare_recovery" not in preflight
+        or 'if [ -n "$PRODUCTION_RECOVERY_SHA" ]; then\n            base="$UAT_CI_BASE"\n          else' not in preflight
     ):
         raise ValueError("Recovery UI checks require the verified application and comparison base")
-    if re.search(r"^\s+(if|needs|continue-on-error):", ui, re.M):
+    if re.search(r"^    (if|needs|continue-on-error):", preflight, re.M):
         raise ValueError("UI contracts must run independently with failures enforced")
-    if not re.search(r"^\s+- run: npm run verify:ui-back-contracts\s*$", ui, re.M):
+    if not re.search(r"^\s+run: npm run verify:ui-back-contracts\s*$", preflight, re.M):
         raise ValueError("Back read-only verifier missing or failure suppressed")
-    if not re.search(r"^\s+- run: npm ci --ignore-scripts --no-audit --progress=false\s*\n\s+working-directory: hushh-webapp/scripts/architecture/ui-contract-tools\s*$", ui, re.M):
+    if not re.search(r"^\s+run: npm ci --ignore-scripts --no-audit --progress=false\s*\n\s+working-directory: hushh-webapp/scripts/architecture/ui-contract-tools\s*$", preflight, re.M):
         raise ValueError("Fast UI gate must use the isolated locked parser install")
+    if "name: Require every UI contract step" not in preflight:
+        raise ValueError("Consolidated preflight must explicitly verify every UI contract step")
     for name in ("preflight-gate", "ci-status"):
         gate = job_block(workflow, name)
         needs = re.search(r"^    needs:\n((?:      - [^\n]+\n)+)", gate, re.M)
-        if not needs or "      - ui-contracts\n" not in needs.group(1):
+        if not needs or "      - preflight-checks\n" not in needs.group(1):
             raise ValueError(f"UI not required by {name}")
-        if name == "ci-status":
-            bound_result = 'UI_CONTRACTS="${{ needs[\'ui-contracts\'].result }}"'
-            failed_closed = 'if [ "$UI_CONTRACTS" != "success" ]; then'
-            if bound_result not in gate or failed_closed not in gate:
-                raise ValueError(f"UI skips must fail {name}")
-        elif 'needs[\'ui-contracts\'].result }}" != "success"' not in gate:
+        bound_result = 'PREFLIGHT_CHECKS="${{ needs[\'preflight-checks\'].result }}"'
+        if bound_result not in gate:
+            raise ValueError(f"UI skips must fail {name}")
+        if name == "ci-status" and 'if [ "$PREFLIGHT_CHECKS" != "success" ]; then' not in gate:
+            raise ValueError(f"UI skips must fail {name}")
+        if name == "preflight-gate" and 'case "$PREFLIGHT_CHECKS" in' not in gate:
             raise ValueError(f"UI skips must fail {name}")
     status = job_block(workflow, "ci-status")
     for lane in ("WEB_CORE", "WEB_FULL_SUITE"):
@@ -93,29 +97,31 @@ class UiGateTests(unittest.TestCase):
             self.assertIn("Generated evidence/report artifacts must not be tracked", result.stdout + result.stderr)
 
     def test_skip_and_failure_suppression_are_rejected(self):
-        ui = job_block(self.workflow, "ui-contracts")
+        preflight = job_block(self.workflow, "preflight-checks")
         with self.assertRaises(ValueError):
-            validate(self.workflow.replace(ui, ui.replace("fetch-depth: 0", "fetch-depth: 1")))
+            validate(self.workflow.replace(preflight, preflight.replace("--unshallow", "--shallow")))
         for old, new in (("&& '0' || '2'", "&& '1' || '1'"), ("UI_CONTRACT_BASE_SHA:", "UNPINNED_BASE:")):
             with self.assertRaises(ValueError):
                 validate(self.workflow.replace(old, new))
         for rule in ("if: false", "needs: [paths]", "continue-on-error: true"):
             with self.assertRaises(ValueError):
-                validate(self.workflow.replace("  ui-contracts:\n", f"  ui-contracts:\n    {rule}\n"))
+                validate(self.workflow.replace("  preflight-checks:\n", f"  preflight-checks:\n    {rule}\n"))
         with self.assertRaises(ValueError):
             validate(self.workflow.replace("npm run verify:ui-back-contracts", "npm run verify:ui-back-contracts || true"))
+        with self.assertRaises(ValueError):
+            validate(self.workflow.replace("name: Require every UI contract step", "name: Skipped"))
 
     def test_each_aggregate_rejects_removed_dependency_and_skip_check(self):
         for name in ("preflight-gate", "ci-status"):
             gate = job_block(self.workflow, name)
             weakened_checks = (
-                gate.replace("      - ui-contracts\n", ""),
-                gate.replace("needs['ui-contracts'].result", "needs.other.result"),
+                gate.replace("      - preflight-checks\n", ""),
+                gate.replace("needs['preflight-checks'].result", "needs.other.result"),
             )
             if name == "ci-status":
-                guard = 'if [ "$UI_CONTRACTS" != "success" ]; then'
+                guard = 'if [ "$PREFLIGHT_CHECKS" != "success" ]; then'
                 weakened_checks += (
-                    gate.replace(guard, 'if [ "$UI_CONTRACTS" == "success" ]; then'),
+                    gate.replace(guard, 'if [ "$PREFLIGHT_CHECKS" == "success" ]; then'),
                     gate.replace(guard, ""),
                 )
             for weakened in weakened_checks:
