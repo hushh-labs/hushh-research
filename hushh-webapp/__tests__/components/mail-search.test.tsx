@@ -199,6 +199,23 @@ describe("Mail search", () => {
     expect(screen.getByRole("button", { name: "Did you mean Orbit?" })).toBeVisible();
   });
 
+  it("finds the word in mail that was never loaded, asking for its spelling once", async () => {
+    const has = (query = "", word: string) => query.toLowerCase().replace(/[{}]/g, "").split(" ").includes(word);
+    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => answer(has(query, "pinterest") ? [mailRow("found", { sender: "Pinterest" })] : []));
+    type("Pintrest");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(screen.getByText("Pinterest", { selector: "b" }).closest("[role=status]")).toHaveTextContent("Showing results for Pinterest");
+    expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
+    const asked = queries();
+    expect(asked.length).toBeLessThan(14);
+    expect(asked.every((query) => query.length <= 512)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Search only for “Pintrest”" }));
+    await act(async () => undefined);
+    expect(queries().slice(asked.length)).toEqual(["Pintrest"]);
+  });
+
   it("never corrects a search that found mail, even once every result was deleted here", async () => {
     mail.page.mockResolvedValue(answer([mailRow("found")]));
     type("orbti");

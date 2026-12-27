@@ -102,6 +102,13 @@ export class MailPeople {
     return changed ? { texts, clear } : { texts: [], clear: false };
   }
 
+  /** The first word typed that no loaded email has and that could be a slip. */
+  unknown(text: string): string | null {
+    const typed = text.trim().toLowerCase().split(/\s+/);
+    if (/\b(?:AND|AROUND|OR)\b/.test(text) || !typed.every((word) => PLAIN_WORD.test(word))) return null;
+    return typed.find((word) => /^[a-z]{4,11}$/.test(word) && !this.written.has(word)) ?? null;
+  }
+
   /** The words closest to this one, all as many slips away. None when the word itself is in the mail. */
   private nearest(typed: string): string[] {
     let best = allowed(typed);
@@ -129,6 +136,32 @@ export class MailPeople {
     });
     return together(close.sort((a, b) => a.off - b.off).map(({ person }) => person));
   }
+}
+
+/**
+ * Searches for every word one slip away from this one: a letter missing, doubled, swapped or wrong, never the
+ * first. Gmail finds whole words only and has no spelling help, so this is how it is asked which one is real.
+ */
+export function spellingQueries(word: string): string[] {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const near = new Set<string>();
+  for (let at = 1; at <= word.length; at += 1) {
+    const [start, rest] = [word.slice(0, at), word.slice(at)];
+    for (const letter of letters) {
+      near.add(start + letter + rest);
+      if (rest) near.add(start + letter + rest.slice(1));
+    }
+    if (rest) near.add(start + rest.slice(1));
+    if (rest.length > 1) near.add(start + rest[1] + rest[0] + rest.slice(2));
+  }
+  near.delete(word);
+  const queries: string[] = [];
+  let line = "";
+  for (const next of near) {
+    if (line && line.length + next.length + 3 > MAX_QUERY) { queries.push(`{${line}}`); line = ""; }
+    line = line ? `${line} ${next}` : next;
+  }
+  return line ? [...queries, `{${line}}`] : queries;
 }
 
 /** One row for each name, with every address that goes with it. */

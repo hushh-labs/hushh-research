@@ -49,6 +49,7 @@ import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-pla
 import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
 import { useHiddenPreviews, useMailListView } from "./mail-view-toggle";
+import { useSpellingHelp } from "./use-spelling-help";
 import styles from "./mail-inbox.module.css";
 
 /** How long a list may sit on screen before it is checked for newer mail. */
@@ -325,6 +326,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const nothing = Boolean(search && state.status === "ready" && !pages[0]?.length && !state.hasNext && !page && !state.unread.length);
   const spelled = search && nothing && isPlainSearch(search) ? people.spelled(search.text) : null;
   if (search && spelled?.clear && !search.typed && !search.exact && !isFiltered(search.filters)) setSearch({ ...search, text: spelled.texts[0]!, typed: search.text.trim() });
+  const spelling = useSpellingHelp(boxes, people, search && spelled && !spelled.texts.length && !search.typed && !search.exact && !people.near(search.text).length ? search : null);
   const near = search && !search.person && state.status === "ready" && !rows.length && !state.hasNext && !page ? people.near(search.typed ?? search.text) : [];
   const alike = spelled?.texts.filter((text) => !near.some(({ name }) => name.toLowerCase() === text.toLowerCase())) ?? [];
   const foundBy = useMemo(() => (search ? { words: searchWords(search), explain: !search.person } : undefined), [search]);
@@ -714,7 +716,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} on={on} />
           ) : (
             <div role="status" className={styles.empty}>
-              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling…" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
               {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
               {near.map((person) => (
                 <button key={person.address} type="button" className={styles.link} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MailPeople, mailSearchQuery } from "@/lib/mail/mail-search-model";
+import { MailPeople, mailSearchQuery, spellingQueries } from "@/lib/mail/mail-search-model";
 
 const long = (name: string) => `${name.repeat(12)}@a-rather-long-company-name.example`;
 
@@ -30,5 +30,18 @@ describe("a misspelled search", () => {
 
   it.each(["\"Pintrest\"", "from:pintrest", "-pintrest", "pintrest OR orbit", "pintrest@example.com", "pintrest 2026", "Pinterest", "pin", "zebra"])("leaves %s as it was written", (text) => {
     expect(people.spelled(text).texts).toEqual([]);
+  });
+
+  it("asks about each word one slip away, in queries the agent takes", () => {
+    const asked = spellingQueries("pintrest");
+    const near = asked.flatMap((query) => query.slice(1, -1).split(" "));
+    expect(near).toEqual(expect.arrayContaining(["pinterest", "pintret", "pitnrest", "pintrast", "pintrests"]));
+    expect(near).not.toContain("pintrest");
+    expect(new Set(near).size).toBe(near.length);
+    expect(asked.every((query) => query.length <= 512)).toBe(true);
+  });
+
+  it.each([["orbit snapcht", "snapcht"], ["cat", null], ["from:snapcht", null], ["snapcht 2026", null]])("%s has %s left to look up", (text, word) => {
+    expect(people.unknown(text)).toBe(word);
   });
 });
