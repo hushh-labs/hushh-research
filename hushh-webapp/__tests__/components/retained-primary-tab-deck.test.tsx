@@ -22,6 +22,7 @@ const mountCounts = vi.hoisted(() => ({
   feedMounts: 0,
   throwFeed: false,
   pendingConnect: null as Promise<void> | null,
+  protectedEntryReturnTos: [] as Array<string | null>,
 }));
 
 vi.mock("@/lib/referral/use-redeem-referral-attribution", () => ({
@@ -29,6 +30,18 @@ vi.mock("@/lib/referral/use-redeem-referral-attribution", () => ({
 }));
 vi.mock("@/components/onboarding/onboarding-journey-guard", () => ({
   OnboardingJourneyGuard: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/onboarding/protected-chat-entry", () => ({
+  ProtectedChatEntry: ({
+    children,
+    returnTo,
+  }: {
+    children: ReactNode;
+    returnTo: string | null;
+  }) => {
+    mountCounts.protectedEntryReturnTos.push(returnTo);
+    return <>{children}</>;
+  },
 }));
 vi.mock("@/components/vault/vault-lock-guard", () => ({
   VaultLockGuard: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -624,6 +637,36 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     expect(screen.queryByTestId("retained-one-surface")).toBeNull();
     expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
     expect(screen.queryByTestId("retained-feed-surface")).toBeNull();
+    view.unmount();
+  });
+
+  it("mounts ProtectedChatEntry inside the retained Chat slot with chatReturnTo only when Chat is active", async () => {
+    mountCounts.protectedEntryReturnTos = [];
+    const view = render(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        ownerId="owner-a"
+        chatReturnTo="/one"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    await screen.findByTestId("retained-chat-surface");
+    expect(mountCounts.protectedEntryReturnTos.at(-1)).toBe("/one");
+
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="dashboard"
+        ownerId="owner-a"
+        chatReturnTo="/one"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    await screen.findByTestId("retained-one-surface");
+    expect(mountCounts.protectedEntryReturnTos.at(-1)).toBeNull();
     view.unmount();
   });
 });

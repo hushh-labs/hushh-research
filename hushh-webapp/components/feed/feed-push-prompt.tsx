@@ -444,7 +444,8 @@ export function FeedPushPromptView({
       data-notification-prompt-variant={variant}
       data-notification-prompt-busy={isBusy ? "true" : undefined}
       className={cn(
-        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
+        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
+        variant === "banner" && "mx-auto max-w-xl",
         variant === "inline" && "mb-2.5",
         className,
       )}

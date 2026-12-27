@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult, SpecialistReadSource
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
+from hushh_mcp.one_adk.memory_telemetry import measure_grounding
 from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.runtime_settings import pod_mode
@@ -741,6 +742,7 @@ def _drive_listing_receipt(result: Any, tool_context: ToolContext) -> dict[str, 
     return receipt
 
 
+@measure_grounding("workspace_read")
 async def read_workspace_tool(
     provider: WorkspaceProvider,
     tool_name: str,
