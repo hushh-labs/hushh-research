@@ -101,4 +101,25 @@ describe("private Voice admission", () => {
       expect.objectContaining({ code, reason: label, resumable: false }),
     );
   });
+
+  it("aborts a hanging pod session mint on deadline and rejects with timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let observedSignal: AbortSignal | undefined;
+      vi.spyOn(ApiService, "ownerPodRequest").mockImplementationOnce(
+        async (_url, options) => {
+          observedSignal = options?.signal;
+          return new Promise<Response>(() => {});
+        },
+      );
+      const connecting = client().connect();
+      const settled = connecting.catch((error) => error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const err = await settled;
+      expect(err).toMatchObject({ reason: "timeout" });
+      expect(observedSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

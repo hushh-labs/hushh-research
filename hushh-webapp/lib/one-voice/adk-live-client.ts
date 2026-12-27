@@ -559,7 +559,38 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     const auth = this.options.auth();
     this.conversationId = auth?.conversationId || "pod-live";
 
-    const minted = this.takePreparedSession() ?? (await this.mintPodSession());
+    const timeoutMs =
+      this.options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    const prepared = this.takePreparedSession();
+    let minted: PodLiveSessionMintResponse;
+    if (prepared) {
+      minted = prepared;
+    } else {
+      const mintDeadlineMs = Math.max(4_000, Math.min(timeoutMs, 15_000));
+      let mintTimer: ReturnType<typeof setTimeout> | null = null;
+      const mintPromise = this.mintPodSession();
+      // Suppress unhandled late rejection if mint settles after timeout.
+      void mintPromise.catch(() => undefined);
+      minted = await Promise.race([
+        mintPromise,
+        new Promise<never>((_, reject) => {
+          mintTimer = setTimeout(() => {
+            this.mintAbort.abort();
+            reject(
+              new VoiceUnavailableError("timeout", {
+                message:
+                  "Voice assistant took too long to wake up. Please retry or switch to typing.",
+              }),
+            );
+          }, mintDeadlineMs);
+        }),
+      ]).finally(() => {
+        if (mintTimer !== null) {
+          clearTimeout(mintTimer);
+          mintTimer = null;
+        }
+      });
+    }
     if (this.closed) {
       throw new VoiceUnavailableError("unknown", {
         message: "Voice session cancelled.",
@@ -581,8 +612,6 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     return new Promise<void>((resolve, reject) => {
       this.resolveConnect = resolve;
       this.rejectConnect = reject;
-      const timeoutMs =
-        this.options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
       this.connectTimer = setTimeout(() => {
         this.failConnect(
           new VoiceUnavailableError("timeout", {

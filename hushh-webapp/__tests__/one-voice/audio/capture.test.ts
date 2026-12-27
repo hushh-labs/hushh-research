@@ -122,4 +122,38 @@ describe("LiveAudioCapture microphone ownership", () => {
     expect(source.disconnect).toHaveBeenCalledTimes(1);
     expect(node.disconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("stops every track if getUserMedia resolves after permission timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let grant!: (stream: MediaStream) => void;
+      const stop = vi.fn();
+      const lateStream = {
+        getAudioTracks: () => [],
+        getTracks: () => [{ stop }],
+      } as unknown as MediaStream;
+      const capture = new LiveAudioCapture({
+        getUserMedia: () =>
+          new Promise((resolve) => {
+            grant = resolve;
+          }),
+      });
+      const starting = capture.start({
+        audioContext: {} as AudioContext,
+        onFrame: vi.fn(),
+      });
+      const handled = starting.catch((error) => error);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      const err = await handled;
+      expect(err).toMatchObject({ code: "not_allowed" });
+
+      grant(lateStream);
+      await Promise.resolve();
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(capture.running).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

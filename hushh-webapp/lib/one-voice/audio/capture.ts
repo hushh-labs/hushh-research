@@ -236,7 +236,46 @@ export class LiveAudioCapture {
     };
     this.starting = true;
     try {
-      const stream = await this.getUserMedia(MIC_CONSTRAINTS);
+      const MIC_PERMISSION_TIMEOUT_MS = 10_000;
+      let micTimer: ReturnType<typeof setTimeout> | null = null;
+      let micTimedOut = false;
+      const mediaPromise = this.getUserMedia(MIC_CONSTRAINTS);
+      // If getUserMedia resolves after timeout or stop, immediately stop every
+      // track so the browser microphone never stays live without an owner.
+      mediaPromise.then(
+        (lateStream) => {
+          if (micTimedOut) {
+            try {
+              lateStream.getTracks().forEach((track) => track.stop());
+            } catch {
+              // Ignore errors while tearing down an already-stopped track.
+            }
+          }
+        },
+        () => {
+          // Suppress unhandled late rejection if getUserMedia rejects after timeout.
+        },
+      );
+      const stream = await Promise.race([
+        mediaPromise,
+        new Promise<MediaStream>((_, reject) => {
+          micTimer = setTimeout(() => {
+            micTimedOut = true;
+            reject(
+              new MicCaptureError({
+                code: "not_allowed",
+                message:
+                  "Microphone permission timed out. Check your browser microphone prompt or tap Type to One instead.",
+              }),
+            );
+          }, MIC_PERMISSION_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (micTimer !== null) {
+          clearTimeout(micTimer);
+          micTimer = null;
+        }
+      });
       this.stream = stream;
       // A permission prompt may settle after Stop or app background. Release
       // that late stream before creating an AudioContext or worklet.
