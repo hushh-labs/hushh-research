@@ -42,6 +42,10 @@ import {
   peekMarkdownMemory,
   subscribeMarkdownMemory,
 } from "@/lib/pkm/markdown-memory";
+import {
+  hasQueuedLocationStop,
+  subscribeLocationStopQueue,
+} from "@/lib/location/pending-stops";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
@@ -79,16 +83,56 @@ type AgentRosterView = "grid" | "list";
 type AgentMetricTone = "default" | "positive" | "accent" | "warning" | "muted";
 
 /**
+ * Counts distinct live outbound location recipients for this owner.
+ * Excludes self-shares, expired grants, received grants, and locally queued stops
+ * so the Dashboard Location tile never shows phantom or self shares.
+ */
+function countLiveOutboundLocationShares(
+  location: OneLocationState | null | undefined,
+  userId?: string | null,
+): number {
+  const grants = location?.ownerGrants ?? [];
+  if (!grants.length) return 0;
+  const nowMs = Date.now();
+  const activeKeys = new Set<string>();
+  grants.forEach((grant, index) => {
+    if (!/^(active|shared|granted)$/i.test(String(grant.status).trim())) return;
+    if (
+      grant.ownerUserId &&
+      grant.recipientUserId &&
+      grant.ownerUserId === grant.recipientUserId
+    ) {
+      return;
+    }
+    if (userId && grant.recipientUserId && grant.recipientUserId === userId) {
+      return;
+    }
+    if (grant.expiresAt) {
+      const expiresMs = Date.parse(grant.expiresAt);
+      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return;
+    }
+    if (userId && grant.id && hasQueuedLocationStop(userId, grant.id)) {
+      return;
+    }
+    const dedupeKey =
+      (grant.recipientUserId && grant.recipientUserId.trim()) ||
+      (grant.id && grant.id.trim()) ||
+      `grant-${index}`;
+    activeKeys.add(dedupeKey);
+  });
+  return activeKeys.size;
+}
+
+/**
  * Returns true only when this person is actively sharing their location.
  * Received grants describe someone else's share and must not light up the
  * owner's roster entry as if the owner had an active outbound share.
  */
 export function hasActiveLocationActivity(
   location: OneLocationState | null | undefined,
+  userId?: string | null,
 ): boolean {
-  return (location?.ownerGrants ?? []).some(
-    (grant) => /^(active|shared|granted)$/i.test(String(grant.status).trim()),
-  );
+  return countLiveOutboundLocationShares(location, userId) > 0;
 }
 
 const AGENT_ROSTER_VIEW_STORAGE_KEY = "hushh:one-agent-roster-view";
@@ -232,9 +276,7 @@ export function resolveCachedAgentMetrics(
     CACHE_KEYS.ONE_LOCATION_STATE(userId),
   )?.data;
   if (location) {
-    const liveShares = location.ownerGrants.filter((grant) =>
-      /^(active|shared|granted)$/i.test(String(grant.status).trim()),
-    ).length;
+    const liveShares = countLiveOutboundLocationShares(location, userId);
     metrics.location = {
       value: String(liveShares),
       label: liveShares === 1 ? "live" : "live",
@@ -303,9 +345,13 @@ function useCachedAgentMetrics(
         setRevision((current) => current + 1);
       }
     });
+    const unsubscribeStops = subscribeLocationStopQueue(() =>
+      setRevision((current) => current + 1),
+    );
     return () => {
       unsubscribeMemory();
       unsubscribeCache();
+      unsubscribeStops();
     };
   }, [userId]);
 

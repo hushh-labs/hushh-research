@@ -58,7 +58,8 @@ def test_location_follow_ups_never_show_stop_sharing_when_zero_active_shares() -
         answer_text="You are currently sharing your live location with Ankit for 30 minutes.",
         location_meta={"all_clear": False, "has_active_outgoing_shares": True},
     )
-    assert chips_active == ["Share my location", "Stop sharing my location"]
+    assert chips_active == ["Share my location", "Check my location circles"]
+    assert all("stop" not in c.lower() and "revoke" not in c.lower() for c in chips_active)
 
 
 def test_location_follow_ups_suppressed_on_holistic_multi_domain_turn() -> None:
