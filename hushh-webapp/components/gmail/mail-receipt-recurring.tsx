@@ -9,6 +9,7 @@ import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { MonthReceipt } from "@/lib/mail/mail-receipt-month";
 import { signedMoney } from "@/lib/mail/mail-receipt-month";
 import { formatMailTime } from "@/lib/mail/mail-overview-copy";
+import { DUE_DAYS, dueSoon, eachMonth, nextCost, recurringChecks, sumCopy, type RecurringCheck } from "@/lib/mail/mail-receipt-checks";
 import { everyLabel, shortDay, whenCopy, type RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
 import { isoDate } from "@/lib/mail/receipt-cadence";
 import { priceRiseSentence } from "@/lib/mail/receipt-price-rise";
@@ -17,6 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import search from "./mail-search.module.css";
 import workspace from "./mail-workspace.module.css";
 import styles from "./mail-inbox.module.css";
+import lines from "./mail-receipt-checks.module.css";
 import { MailCostForm } from "./mail-cost-form";
 import { MailReceiptActions } from "./mail-receipt-actions";
 import { MailThread } from "./mail-thread";
@@ -93,6 +95,16 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
     </div>
   ) : null;
   const lists = [["Recurring payments", ready?.found ?? []], ["Not recurring", ready?.removed ?? []]] as const;
+  const due = ready ? dueSoon(ready.found, ready.rows, now) : [];
+  const all = ready ? recurringChecks(ready.found, ready.rows, now) : [];
+  // Until the owner's choices are known, one they settled would be asked again.
+  const checks = notes.ready ? all.filter(({ id }) => !notes.hidden.includes(id)) : [];
+  const settled = notes.ready ? all.filter(({ id }) => notes.hidden.includes(id)) : [];
+  /** The row moves, so the next one gets the keyboard, or the list when there is none. */
+  function settle(check: RecurringCheck, fine: boolean) {
+    told(notes.settle(check.id, boxOf(check.payments[0]!), fine));
+    requestAnimationFrame(() => (list.current?.querySelector<HTMLElement>("[data-check]") ?? list.current?.querySelector<HTMLElement>("button"))?.focus());
+  }
   /** Only a list or an email needs the tall window. A form or a short message is as tall as it is. */
   const tall = !form && (state.status === "loading" || payments.length > 0);
   // A refund is never a repeating payment, so nothing is asked about it.
@@ -122,6 +134,42 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
             : ready!.found.length || maybe.length ? "From the past year of receipts, and what you add." : `No repeating payments found in the past year of receipts.${unclear ? ` ${unclear === 1 ? "1 receipt isn’t counted as paid, so it wasn’t" : `${unclear.toLocaleString()} receipts aren’t counted as paid, so they weren’t`} checked. Go back to a receipt’s month to say you paid it.` : ""}`}
         </p>
         {state.status === "failed" ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={onRetry}>Try again</button> : null}
+        {ready?.found.length ? (
+          <dl className={styles.math} aria-label="What it adds up to">
+            <div><dt>Each month, about</dt><dd>{sumCopy(eachMonth(ready.found, ready.rows))}</dd></div>
+            <div><dt>{due.length ? `${due.length} due in the next ${DUE_DAYS} days, about` : `Due in the next ${DUE_DAYS} days`}</dt><dd>{due.length ? sumCopy(due.map(({ payment }) => nextCost(payment))) : "Nothing expected"}</dd></div>
+          </dl>
+        ) : null}
+        {checks.length ? (
+          <section className={styles.mathList}>
+            <h3>Worth a look</h3>
+            <ul aria-label="Worth a look" className={styles.snoozed}>
+              {checks.map((check) => (
+                <li key={check.id} className={lines.check}>
+                  <b>{check.title}</b>
+                  <p>{check.reason}</p>
+                  <div className={styles.choice} role="group" aria-label={check.title}>
+                    {check.payments.map(({ key, shop }) => <button key={key} type="button" onClick={() => setChosen(key)}>{check.payments.length === 1 ? "See payments" : shop}</button>)}
+                    <button type="button" data-check="" data-choice="paid" onClick={() => settle(check, true)}><Check aria-hidden="true" />It’s fine</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {due.length ? (
+          <section className={styles.mathList}>
+            <h3>Due soon</h3>
+            <ul aria-label="Due soon" className={styles.snoozed}>
+              {due.map(({ payment, on }) => (
+                <li key={`${payment.key} ${on}`}>
+                  <button type="button" onClick={() => setChosen(payment.key)}><b>{payment.shop}</b><small>{payment.ownDate ? shortDay(on) : `Around ${shortDay(on)}`}</small></button>
+                  <span className={styles.recurringAmount}>{signedMoney(nextCost(payment))}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {maybe.length ? (
           <section className={styles.mathList}>
             <h3>May repeat</h3>
@@ -138,7 +186,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
         ) : null}
         {lists.map(([name, rows], removed) => rows.length ? (
           <section key={name} className={styles.mathList}>
-            {removed ? <h3>{name}</h3> : null}
+            {removed || due.length || checks.length || maybe.length ? <h3>{removed ? name : "All recurring payments"}</h3> : null}
             <ul aria-label={name} className={styles.snoozed}>
               {rows.map((payment) => (
                 <li key={payment.key}>
@@ -150,7 +198,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
                     <button type="button" className={styles.link} disabled={!notes.ready} aria-label={`Undo, ${payment.shop}`} onClick={() => mark(payment, true)}>Undo</button>
                   ) : (
                     <span className={styles.recurringAmount}>
-                      {signedMoney(payment.last)}
+                      {signedMoney(nextCost(payment))}
                       {payment.up ? <small data-big={payment.rise ? "" : undefined} title={upLabel(payment)!}><ArrowUp aria-hidden="true" /><span className="sr-only">Up </span>{signedMoney(payment.up)}</small> : null}
                     </span>
                   )}
@@ -159,6 +207,19 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
             </ul>
           </section>
         ) : null)}
+        {settled.length ? (
+          <section className={styles.mathList}>
+            <h3>You said it’s fine</h3>
+            <ul aria-label="You said it’s fine" className={styles.snoozed}>
+              {settled.map((check) => (
+                <li key={check.id}>
+                  <button type="button" onClick={() => setChosen(check.payments[0]!.key)}><b>{check.title}</b></button>
+                  <button type="button" className={styles.link} aria-label={`Undo, ${check.title}`} onClick={() => settle(check, false)}>Undo</button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </BriefDialog>
   );
@@ -179,7 +240,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
   /** Missing until the owner's choices are known, and for one already taken off. */
   onStop?: () => void;
 }) {
-  const { shop, every, last, nextOn, rise, up, payments, ownDate, maybe } = payment;
+  const { shop, every, last, usual, nextOn, rise, up, payments, ownDate, maybe } = payment;
   const [dating, setDating] = useState(false);
   function pick(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -190,7 +251,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
     <>
       <button type="button" autoFocus className={`${styles.link} ${styles.mathBack}`} onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />Back to recurring costs</button>
       <dl className={styles.math} aria-label="How it repeats">
-        <div><dt>{maybe ? "May repeat" : everyLabel[every]}</dt><dd>{signedMoney(last)}</dd></div>
+        <div><dt>{maybe ? "May repeat" : everyLabel[every]}</dt><dd>{signedMoney(nextCost(payment))}</dd></div>
         {maybe ? null : <div><dt>{ownDate ? "Next" : nextOn < isoDate(now) ? "Expected around" : "Next around"}</dt><dd>{shortDay(nextOn)}</dd></div>}
       </dl>
       {choice}
@@ -206,7 +267,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
           {onEdit && mine ? <button type="button" onClick={onEdit}><span>Edit</span></button> : null}
         </div>
       )}
-      {rise ? <p className={styles.recurringRise}>{priceRiseSentence(shop, rise)}</p> : up ? <p className={styles.recurringNote}>{upLabel(payment)}.</p> : null}
+      {rise ? <p className={styles.recurringRise}>{priceRiseSentence(shop, rise)}</p> : up ? <p className={styles.recurringNote}>{upLabel(payment)}.</p> : usual ? <p className={styles.recurringNote}>The last payment, {signedMoney(last)}, looks like it covered missed ones.</p> : null}
       {payments.length ? <section className={styles.mathList}>
         <h3>Past payments</h3>
         <ul aria-label="Past payments" className={styles.snoozed}>

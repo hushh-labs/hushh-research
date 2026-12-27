@@ -93,8 +93,9 @@ export function recurringReceiptResult(request: ReceiptAnalysisRequest, month: R
     .filter((payment) => !payment.maybe && (payment.key === payment.added?.bill.patternKey ? payment.added.bill.status === "tracking" : !savedNames(payment).some((name) => hidden.includes(name))));
   const limit = request.limit ?? 10;
   return { ...base("receipt_spending", request), status: "ok", group_by: "recurring", partial: month.partial, still_reading: Boolean(month.pending),
-    through: date.format(now), truncated: found.length > limit, results: found.slice(0, limit).map(({ shop, every, last, up, rise, nextOn, payments }) => ({
-      merchant: label(shop), every, currency: last.currency, amount: formatMinorBigInt(BigInt(last.minor), last.currency),
+    through: date.format(now), truncated: found.length > limit, results: found.slice(0, limit).map(({ shop, every, last, usual, up, rise, nextOn, payments }) => ({
+      // A payment that covered missed ones is not what it costs each time.
+      merchant: label(shop), every, currency: last.currency, amount: formatMinorBigInt(BigInt((usual ?? last).minor), last.currency),
       last_date: payments[0] ? date.format(new Date(payments[0].received_at)) : null, next_date: nextOn,
       previous_amount: payments[1] ? formatMinorBigInt(BigInt(payments[1].money.minor), payments[1].money.currency) : null, went_up: up !== null,
       percent_above_usual: rise ? rise.percent : null,

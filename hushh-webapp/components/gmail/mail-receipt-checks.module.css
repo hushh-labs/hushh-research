@@ -1,0 +1,4 @@
+/* Something to check among the payments that repeat. Its words wrap: unlike a row's, they are the point of it. */
+.check { display: grid; gap: 4px; padding-top: 12px; }
+.check.check b { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.check p { margin: 0 0 4px; color: var(--app-secondary-label); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
