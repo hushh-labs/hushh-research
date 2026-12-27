@@ -1499,6 +1499,7 @@ tests/services/test_mail_receipt_month.py
 tests/test_pod_mail_followups.py
 tests/test_private_mail_sync.py
 tests/test_pod_mail_accounts.py
+tests/test_pod_mail_places.py
 tests/test_pod_mail_account_doors.py
 tests/test_pod_gmail_push_config.py
 tests/test_pod_local_consent.py

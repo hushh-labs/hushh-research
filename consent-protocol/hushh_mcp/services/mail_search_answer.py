@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hushh_mcp.services.email_mail_brief import _display_name, _mail_text
 
-MAX_LINKED = 5
+# How many found emails an answer lists. The rest are counted, never dropped in silence.
+MAX_LINKED = 10
 _GMAIL = re.compile(
     r"https://mail\.google\.com/mail/(?:u/[\w%.+~-]+/|\?authuser=[\w%.+~-]+)#all/[\w-]+", re.ASCII
 )
@@ -76,12 +77,17 @@ def _day(row: dict[str, Any], zone: ZoneInfo) -> str:
     return f", {day.strftime('%b')} {day.day}, {day.year}, {clock}"
 
 
-def email_line(row: dict[str, Any], number: int, zone: ZoneInfo, *, read: bool = False) -> str:
-    """One email with its links. ``read`` when its text is already on screen."""
+def email_line(
+    row: dict[str, Any], number: int, zone: ZoneInfo, *, read: bool = False, here: bool = False
+) -> str:
+    """One email with its links. ``read`` when its text is already on screen, ``here`` when the
+    app opens the email itself, so nobody is sent to Gmail for it."""
     sender = _display_name(row.get("sender"))
     subject = _mail_text(row.get("subject"), 160) or "Open email"
     gmail = str(row.get("gmail_web_link") or "")
     outside = f"[Open in Gmail]({gmail})" if _GMAIL.fullmatch(gmail) else ""
+    if here:
+        read, outside = False, ""
     if read:
         return outside
     line = (f"**{sender}** · " if sender else "") + f"[{subject}](#one-mail-read-{number})"

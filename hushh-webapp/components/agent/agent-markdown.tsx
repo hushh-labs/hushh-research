@@ -7,6 +7,8 @@ import remarkGfm from "remark-gfm";
 import { AgentMath } from "@/components/agent/agent-math";
 import { AgentMermaidBlock } from "@/components/agent/agent-mermaid-block";
 import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
+import { MailRowActions } from "@/components/agent/mail-answer-rows";
+import { MailRowNumberContext, useMailRows } from "@/components/agent/mail-rows-context";
 import {
   Check,
   ChevronDown,
@@ -20,6 +22,7 @@ import {
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
 import { remarkChatTextSpacing } from "@/lib/agent/chat-text-spacing";
 import { tokenizeCode } from "@/lib/agent/code-highlight";
+import { mailRowNumber } from "@/lib/agent/mail-rows";
 import {
   remarkCalloutAdmonitions,
   remarkSafeMath,
@@ -324,9 +327,26 @@ function headingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   return Heading;
 }
 
-function Paragraph({ children }: { children?: ReactNode }) {
+/** A line that lists one email, in an answer that can open its emails. */
+function useMailRowNumber(node: HastElement | undefined): number | null {
+  const rows = useMailRows();
+  return useMemo(() => (rows ? mailRowNumber(node) : null), [rows, node]);
+}
+
+function Paragraph({ children, node }: { children?: ReactNode } & ExtraProps) {
   const sources = useContext(SourcesLabel);
+  const email = useMailRowNumber(node);
   if (sources) return <span className="min-w-0">{children}</span>;
+  if (email !== null) {
+    return (
+      <MailRowNumberContext.Provider value={email}>
+        <div className="my-3 first:mt-0 last:mb-0">
+          <p dir="auto" className="leading-6 tabular-nums">{children}</p>
+          <MailRowActions number={email} />
+        </div>
+      </MailRowNumberContext.Provider>
+    );
+  }
   return (
     <p dir="auto" className="my-3 leading-6 tabular-nums first:mt-0 last:mb-0">
       {children}
@@ -353,8 +373,9 @@ function OrderedList({ children, start }: { children?: ReactNode; start?: number
   );
 }
 
-function ListItem({ children, className, id }: { children?: ReactNode; className?: string; id?: string }) {
+function ListItem({ children, className, id, node }: { children?: ReactNode; className?: string; id?: string } & ExtraProps) {
   const sources = useContext(SourcesLabel);
+  const email = useMailRowNumber(node);
   if (sources) {
     return (
       <li id={id} className="agent-md-source flex min-w-0 items-start gap-2 text-[14px] leading-6">
@@ -369,7 +390,12 @@ function ListItem({ children, className, id }: { children?: ReactNode; className
       // The box hangs in the margin, so bold words, links and nested points flow normally.
       className={cn("leading-6", task ? "relative list-none ps-6" : "pl-1")}
     >
-      {children}
+      {email === null ? children : (
+        <MailRowNumberContext.Provider value={email}>
+          {children}
+          <MailRowActions number={email} />
+        </MailRowNumberContext.Provider>
+      )}
     </li>
   );
 }
@@ -455,8 +481,8 @@ const components: Components = {
     </ul>
   ),
   ol: ({ children, start }) => <OrderedList start={start}>{children}</OrderedList>,
-  li: ({ children, className: itemClass, id }) => (
-    <ListItem className={itemClass} id={id}>
+  li: ({ children, className: itemClass, id, node }) => (
+    <ListItem className={itemClass} id={id} node={node}>
       {children}
     </ListItem>
   ),

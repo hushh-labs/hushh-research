@@ -666,6 +666,8 @@ def _should_emit_matched_mail_card(tool_name: str, payload: dict[str, Any]) -> b
         return False
     if "totals_by_currency" in payload or "scan_coverage" in payload:
         return False
+    if payload.get("mail_rows"):
+        return False  # The answer lists these emails itself, each with its own actions.
     raw_coverage = payload.get("coverage")
     coverage: dict[str, Any] = raw_coverage if isinstance(raw_coverage, dict) else {}
     raw_intent = payload.get("presentation_intent") or coverage.get("presentation_intent")
