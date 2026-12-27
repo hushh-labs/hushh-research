@@ -729,6 +729,12 @@ xdist worker its own `OFFLINE_DB_PATH` file so workers never share SQLite rows;
 the Postgres-backed tests already create a uniquely named schema or database
 per test.
 
+**Three Python jobs (2026-12-27).** A full run splits the manifest over
+`Protocol (Python)` and its `(2/3)` and `(3/3)` jobs. The first also runs the
+contract checks, lint and types, the second the security scan, and the third the
+whole-tree import check. Each job starts its slowest files first. A run with one
+Python job (affected-only, Production recovery or local) runs every check there.
+
 Measured 2026-09-26 on a 16-core Mac shared with other agent sessions (so the
 spread is load, not the suite): the full manifest serially took 599 s (6,388
 passed, 203 skipped); three parallel runs each passed the same 6,388 with the
