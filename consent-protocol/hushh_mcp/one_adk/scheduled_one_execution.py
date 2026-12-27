@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -25,6 +24,7 @@ from hushh_mcp.one_adk.mcp_call_approval import (
 )
 from hushh_mcp.one_adk.mcp_pending_call import pending_resume_scope, private_pending_call_scope
 from hushh_mcp.one_adk.mcp_turn_scope import McpTurnResources, bind_mcp_turn
+from hushh_mcp.one_adk.memory_telemetry import record_schedule_event
 from hushh_mcp.one_adk.request_secrets import (
     consume_request_secret,
     resolve_request_secret,
@@ -54,9 +54,10 @@ _SCHEDULED_RUN_TIMEOUT_SECONDS = 240.0
 
 
 class _AccessPlugin(BasePlugin):
-    def __init__(self, check, *, gemini_model=None, allow_result_repair=False):
+    def __init__(self, check, *, gemini_model=None, allow_result_repair=False, goal_linked=False):
         super().__init__(name="scheduled_owner_access")
         self.check = check
+        self.goal_linked = goal_linked
         self.gemini_model = gemini_model
         self.recovered_forced_call = False
         self.allow_result_repair = allow_result_repair
@@ -106,10 +107,11 @@ class _AccessPlugin(BasePlugin):
         self.allow_result_repair = False
         await self.check()
 
-    async def _infer_once(self, context, request):
+    async def _infer_once(self, context, request, *, event: str):
         await self.check()
         context._invocation_context.increment_llm_call_count()
         self.llm_calls += 1
+        record_schedule_event(event, goal_linked=self.goal_linked)
         async with aclosing(
             self.gemini_model.generate_content_async(request, stream=False)
         ) as responses:
@@ -140,8 +142,7 @@ class _AccessPlugin(BasePlugin):
         if not self._allow_automatic_choice(retry):
             return None
         self.recovered_forced_call = True
-        logging.getLogger(__name__).info("scheduled_model.rejected_forced_call_retry")
-        response = await self._infer_once(callback_context, retry)
+        response = await self._infer_once(callback_context, retry, event="model_retry")
         if response is None or response.get_function_calls():
             return response
         # AUTO can stop with prose. Only a fresh task with no tool invocation
@@ -160,7 +161,6 @@ class _AccessPlugin(BasePlugin):
             or not scheduled_finish_tool(retry.tools_dict.get("finish_task"), callback_context)
         ):
             return None
-        logging.getLogger(__name__).info("scheduled_model.missing_terminal_correction")
         retry.append_instructions(
             [
                 "The previous response did not return a task result. Call finish_task once. "
@@ -169,7 +169,7 @@ class _AccessPlugin(BasePlugin):
                 "and explain the next step. Never report an unperformed action as completed."
             ]
         )
-        corrected = await self._infer_once(callback_context, retry)
+        corrected = await self._infer_once(callback_context, retry, event="terminal_correction")
         if (
             corrected
             and not corrected.error_code
@@ -265,6 +265,7 @@ class _Segment:
         self._access_plugin = _AccessPlugin(
             self.check,
             gemini_model=model if resolved.binding.provider == "gemini" else None,
+            goal_linked=bool(self.lease.claimed["terms"].get("goal_id")),
             allow_result_repair=(
                 self.owner.authority.environment == "dev"
                 # A reclaimed approval always carries its sealed checkpoint.

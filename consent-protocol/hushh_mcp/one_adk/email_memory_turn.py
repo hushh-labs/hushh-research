@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from hushh_mcp.one_adk.memory_telemetry import record_email_acknowledgment
 from hushh_mcp.one_adk.private_chat_state import PRIVATE_CONTAINER, with_private
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 from hushh_mcp.services.email_oss.memory import MAX_MEMORY_CHARS
@@ -67,42 +69,67 @@ async def email_memory_before_model(callback_context: Any, llm_request: Any) -> 
     """Browser success alone is insufficient; prove this pending owner commit."""
     state = callback_context.state
     raw = resolve_request_secret(state.get(STATE_EMAIL_MEMORY_COMMIT))
-    pending = state.get(STATE_EMAIL_MEMORY_PENDING)
-    if not raw or not isinstance(pending, dict):
+    if not raw:
         return
+    started = time.perf_counter()
+    outcome = "failed"
+    try:
+        outcome = await _verify_commit(state, raw, llm_request)
+    finally:
+        record_email_acknowledgment(
+            outcome=outcome,
+            elapsed_ms=round((time.perf_counter() - started) * 1000),
+        )
+
+
+async def _verify_commit(state: Any, raw: str, llm_request: Any) -> str:
     try:
         receipt = _Commit.model_validate_json(raw)
     except ValidationError:
-        return
-    if any(
-        getattr(receipt, name) != pending.get(name)
-        for name in ("request_id", "digest", "receipt_ref")
-    ):
-        return
+        return "refused"
+
+    def matches_pending() -> bool:
+        held = state.get(STATE_EMAIL_MEMORY_PENDING)
+        return isinstance(held, dict) and all(
+            getattr(receipt, name) == held.get(name)
+            for name in ("request_id", "digest", "receipt_ref")
+        )
+
+    if not matches_pending():
+        return "refused"
     from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
     from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
 
     owner = str(state.get("hussh:user_id") or "")
     token = resolve_request_secret(state.get("hussh:consent_token"))
-    if await validate_first_party_owner_token(owner, token) is None:
-        return
+    if not owner or await validate_first_party_owner_token(owner, token) is None:
+        return "unavailable"
     rows = await get_pkm_service().find_mutation_commits(
         user_id=owner, commits=[("one_memory", receipt.receipt_ref)]
     )
-    if await validate_first_party_owner_token(owner, token) is None:
-        return
+    if (
+        await validate_first_party_owner_token(owner, token) is None
+        or state.get("hussh:user_id") != owner
+        or not matches_pending()
+    ):
+        return "unavailable"
     if (
         not rows
         or rows[0].get("exists") is not True
+        or type(rows[0].get("data_version")) is not int
         or rows[0].get("data_version") != receipt.revision
     ):
-        return
+        return "pending"
     from hushh_mcp.one_adk.external_read_boundary import append_tail_user_note
 
     instruction = (
         "MEMORY COMMIT: The existing owner-scoped PKM ledger confirms the pending memory write "
         "committed. You may acknowledge it as saved."
+        if receipt.saved_count
+        else "MEMORY COMMIT: The review finished without saving any new details."
     )
     append_tail_user_note(llm_request, instruction)
+    # Clear only the verified handoff. Pending receipts can be checked again.
     state[STATE_EMAIL_MEMORY_PENDING] = with_private(state, None)
     state[STATE_EMAIL_MEMORY_COMMIT] = ""
+    return "verified" if receipt.saved_count else "unchanged"

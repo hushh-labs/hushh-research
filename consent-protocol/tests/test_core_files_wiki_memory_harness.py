@@ -9,12 +9,22 @@ memory.md with routine app-section open logs.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
+import logging
+import re
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from google.adk.tools import FunctionTool
 
 from hushh_mcp.one_adk import agent_tree
+from hushh_mcp.one_adk import core_files_tools as core
+from hushh_mcp.one_adk import files_tools as files
+from hushh_mcp.one_adk import memory_telemetry as events
+from hushh_mcp.one_adk import workspace_mcp_tools as workspace
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE, STATE_EXTERNAL_READ
 from hushh_mcp.one_adk.owner_style import (
     STATE_OWNER_STYLE,
@@ -32,6 +42,8 @@ from hushh_mcp.one_adk.wiki_recall_tools import (
     wiki_tool_declaration,
 )
 from hushh_mcp.services.pkm_agent_lab_service import PKMAgentLabService
+from hushh_mcp.services.pod_files.library import FilesLibrary
+from hushh_mcp.services.pod_files.storage import FilesLocalStore
 
 
 def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
@@ -431,3 +443,170 @@ def test_starter_core_files_use_the_same_words_in_the_app_and_the_agent():
         for line in _default_core_file_markdown(doc, style={}, timezone_name="UTC").splitlines():
             if line.strip() and not line.startswith(filled_in):
                 assert line.removeprefix("- Standing note: ") in source, (doc, line)
+
+
+_PRIVATE = "private-marker@example.invalid"
+
+
+@pytest.fixture
+def observed(caplog):
+    caplog.set_level(logging.INFO, logger=events.logger.name)
+    caplog.set_level(logging.INFO, logger=core.logger.name)
+    yield caplog
+    for record in caplog.records:
+        if record.name in {events.logger.name, core.logger.name}:
+            assert _PRIVATE not in record.getMessage()
+            assert _PRIVATE not in repr(record.args)
+            assert record.exc_info is None
+
+
+def test_wrapped_adk_contracts_are_identical():
+    for tool in (
+        files.read_file,
+        files.search_files,
+        core.read_core_file,
+        workspace.read_workspace_tool,
+    ):
+        declaration = FunctionTool(func=tool)._get_declaration()
+        assert (
+            declaration
+            and declaration == FunctionTool(func=inspect.unwrap(tool))._get_declaration()
+        )
+
+
+@pytest.mark.asyncio
+async def test_search_and_read_private_library_without_exporting_names_or_text(
+    observed, tmp_path, monkeypatch
+):
+    async def allow(*args, **kwargs):
+        pass
+
+    library = FilesLibrary(
+        owner="fixture-owner",
+        key=b"K" * 32,
+        store=FilesLocalStore(str(tmp_path / "library")),
+        check=allow,
+    )
+
+    @asynccontextmanager
+    async def open_library(*, mutation=False):
+        yield library
+
+    monkeypatch.setattr(files, "operation", open_library)
+    monkeypatch.setattr(files, "require_files_access", allow)
+    created = await files.write_file("meeting.md", _PRIVATE, request_id="telemetry-test-01")
+    assert created["status"] == "ok"
+    assert (await files.search_files(_PRIVATE, include_drive=False))["matches"]
+    assert not (await files.search_files("absent", include_drive=False))["matches"]
+    result = await files.read_file(created["file"]["id"])
+    assert _PRIVATE in result["untrusted_content"]
+    assert (await files.read_file(""))["status"] == "not_found"
+    assert [
+        msg.split(" elapsed_ms=")[0] for msg in observed.messages if msg.startswith("one.grounding")
+    ] == [
+        "one.grounding operation=file_search source=one_files outcome=hit",
+        "one.grounding operation=file_search source=one_files outcome=miss",
+        "one.grounding operation=file_read source=one_files outcome=hit",
+        "one.grounding operation=file_read source=one_files outcome=miss",
+    ]
+    assert created["file"]["id"] not in observed.text and "meeting.md" not in observed.text
+
+
+@pytest.mark.asyncio
+async def test_unavailable_metadata_cancelled_and_throwing_logger_preserve_results(
+    observed, monkeypatch
+):
+    metadata = {"status": "ok", "extracted": False, "file": {"name": _PRIVATE}}
+    port = SimpleNamespace(
+        read_file=AsyncMock(
+            side_effect=[metadata, RuntimeError(_PRIVATE), asyncio.CancelledError(), metadata]
+        )
+    )
+    with files.foreground_tools(port):
+        assert await files.read_file(_PRIVATE) is metadata
+        assert (await files.search_files(_PRIVATE))["status"] == "blocked"
+        with pytest.raises(RuntimeError, match=_PRIVATE):
+            await files.read_file(_PRIVATE)
+        with pytest.raises(asyncio.CancelledError):
+            await files.read_file(_PRIVATE)
+        monkeypatch.setattr(events.logger, "info", Mock(side_effect=RuntimeError(_PRIVATE)))
+        assert await files.read_file(_PRIVATE) is metadata
+    for outcome in ("metadata_only", "blocked", "failed", "cancelled"):
+        assert f"outcome={outcome} " in observed.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "operation", "key"),
+    [
+        ("gmail", "search_threads", "threads"),
+        ("calendar", "list_events", "items"),
+        ("drive", "search_files", "files"),
+    ],
+)
+async def test_workspace_observes_returned_page_after_authority_recheck(
+    observed, monkeypatch, provider, operation, key
+):
+    read = AsyncMock()
+    monkeypatch.setattr(workspace, "_owner", AsyncMock(return_value=_PRIVATE))
+    monkeypatch.setattr(workspace, "_grant_binding", AsyncMock(return_value=("grant",)))
+    monkeypatch.setattr(workspace, "_hosted_enrolled", lambda: True)
+    monkeypatch.setattr(workspace, "connector_feature_enabled", lambda *args: True)
+    monkeypatch.setattr(workspace, "_service", lambda *_: SimpleNamespace(read_tool=read))
+    ctx = SimpleNamespace(state={})
+    for page, truncated, outcome in [
+        ([{"id": "file1", "name": _PRIVATE}], False, "hit"),
+        ([], False, "miss"),
+        ([], True, "partial"),
+    ]:
+        read.return_value = SimpleNamespace(
+            payload={key: page}, is_error=False, truncated=truncated
+        )
+        result = await workspace.read_workspace_tool(provider, operation, {"query": _PRIVATE}, ctx)
+        assert result["status"] == "ok"
+        assert f"source={provider} outcome={outcome} " in observed.messages[-1]
+    monkeypatch.setattr(workspace, "_owner", AsyncMock(side_effect=[_PRIVATE, None]))
+    assert (await workspace.read_workspace_tool(provider, operation, {}, ctx))[
+        "status"
+    ] == "blocked"
+    assert "outcome=blocked " in observed.messages[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["identity.md", "memory.md", "soul.md", "style.md"])
+async def test_core_read_and_invalidation_are_timed_without_owner_text(name, observed, monkeypatch):
+    ctx = SimpleNamespace(
+        state={
+            core.STATE_USER_ID: _PRIVATE,
+            core.STATE_EXECUTION_SURFACE: "typed_chat",
+            core.STATE_SINGLE_MEMORY: True,
+            "hussh:pkm_context": "<!-- PAGE: memory -->\n- " + _PRIVATE,
+        }
+    )
+    assert (await core.read_core_file(name, ctx))["status"] == "ok"
+    assert re.fullmatch(
+        rf"one.grounding operation=core_files_refresh source={re.escape(name)} outcome=(ok|template) elapsed_ms=\d+",
+        observed.messages[-1],
+    )
+    monkeypatch.setattr(
+        agent_tree,
+        "_INVOCATION_INSTRUCTION_CACHE",
+        Mock(clear=Mock(side_effect=RuntimeError(_PRIVATE))),
+    )
+    try:
+        assert core.invalidate_core_files_cache(_PRIVATE, name, trigger=_PRIVATE) == 1
+        assert (
+            "trigger=invalidate cache_version=1 outcome=clear_failed elapsed_ms="
+            in observed.messages[-1]
+        )
+    finally:
+        core.clear_owner_core_files_state(_PRIVATE)
+
+
+def test_label_injection_cannot_escape_bounded_schema(observed):
+    events.record_schedule_event(_PRIVATE, goal_linked=_PRIVATE)
+    events.record_email_acknowledgment(_PRIVATE, -1)
+    assert observed.messages == [
+        "one.schedule_lifecycle event=unknown goal_linked=false",
+        "one.email_memory_ack outcome=unknown elapsed_ms=0",
+    ]
