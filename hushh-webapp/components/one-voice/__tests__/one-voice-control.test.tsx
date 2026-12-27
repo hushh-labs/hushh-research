@@ -604,4 +604,55 @@ describe("OneVoiceControl", () => {
       "true",
     );
   });
+
+  it("shows passive microphone guidance when permission is prompt, dismisses on Escape, and starts synchronously on Allow & talk", async () => {
+    const originalPermissions = navigator.permissions;
+    window.localStorage.removeItem("one_voice_mic_notice_ack");
+    Object.defineProperty(navigator, "permissions", {
+      configurable: true,
+      value: {
+        query: vi.fn(async () => ({
+          state: "prompt",
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        })),
+      },
+    });
+    try {
+      render(<OneVoiceControl layout="slot" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Talk to One" }), {
+        button: 0,
+        isPrimary: true,
+      });
+      expect(screen.getByTestId("one-voice-mic-consent")).toBeInTheDocument();
+      expect(harness.session!.start).not.toHaveBeenCalled();
+      const allowButton = screen.getByRole("button", { name: "Allow & talk" });
+      expect(allowButton).toHaveFocus();
+
+      // Escape dismisses cleanly without starting voice.
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByTestId("one-voice-mic-consent")).toBeNull();
+      expect(harness.session!.start).not.toHaveBeenCalled();
+
+      // Re-open and confirm Allow & talk starts synchronously inside the click handler.
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Talk to One" }), {
+        button: 0,
+        isPrimary: true,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Allow & talk" }));
+      expect(harness.session!.start).toHaveBeenCalledTimes(1);
+      expect(window.localStorage.getItem("one_voice_mic_notice_ack")).toBe("1");
+      expect(screen.queryByTestId("one-voice-mic-consent")).toBeNull();
+    } finally {
+      window.localStorage.removeItem("one_voice_mic_notice_ack");
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true,
+        value: originalPermissions,
+      });
+    }
+  });
 });

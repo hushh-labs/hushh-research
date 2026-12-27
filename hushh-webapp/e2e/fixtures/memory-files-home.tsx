@@ -9,10 +9,10 @@ import { askToSaveMemory, showMemorySaved } from "../../lib/agent/memory-save-re
 import { emptyMemoryV2 } from "../../lib/pkm/memory-v2";
 import { PkmDomainResourceService } from "../../lib/pkm/pkm-domain-resource";
 import { FilesService } from "../../lib/files/service";
-import { storedDomain } from "./memory-files-home-ports";
+import { memorySession, storedDomain } from "./memory-files-home-ports";
 import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
 
-publishValidatedAuthSessionPrincipal({ firebaseUid: "synthetic-owner", ownerId: "synthetic-owner", accountGeneration: 0 });
+publishValidatedAuthSessionPrincipal({ firebaseUid: memorySession.userId, ownerId: memorySession.userId, accountGeneration: 0 });
 
 // Synthetic Sharing content: the real panel is the existing Memory panel, covered
 // by its own suites. This keeps the same grouped-row grammar.
@@ -36,7 +36,7 @@ function SyntheticSharing() {
 const before = emptyMemoryV2();
 const after = before.replace("## Facts", "## Facts\n\n- Likes masala chai with no sugar\n- Prefers aisle seats on long flights\n- Works best in the morning and keeps Friday afternoons free for reading");
 Object.assign(window, {
-  showSavedNote: () => showMemorySaved({ getSession: () => null, previousMarkdown: before, markdown: after }),
+  showSavedNote: () => showMemorySaved({ getSession: () => memorySession, previousMarkdown: before, markdown: after }),
   showSaveQuestion: () => askToSaveMemory({ previousMarkdown: before, markdown: after,
     answer: (save) => { document.body.dataset.lastAnswer = String(save); } }),
 });

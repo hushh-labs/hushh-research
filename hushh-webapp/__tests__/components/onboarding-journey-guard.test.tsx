@@ -850,4 +850,29 @@ describe("OnboardingJourneyGuard", () => {
     expect(source).toContain("router.replace(redirectTarget)");
     expect(source).not.toContain("window.location.assign(redirectTarget)");
   });
+
+  it("keeps /one?profile_pane=1 exempt so sign-out stays reachable when setup fails, then re-enforces /one after pane close", async () => {
+    pathnameValue = "/one";
+    window.history.replaceState(null, "", "/one?profile_pane=1");
+    getCachedBootstrapStateMock.mockReturnValue(incompleteSetupState());
+    bootstrapStateMock.mockRejectedValue(new Error("bootstrap unavailable"));
+
+    render(
+      <OnboardingJourneyGuard>
+        <div>one shell under profile pane</div>
+      </OnboardingJourneyGuard>,
+    );
+
+    await screen.findByText("one shell under profile pane");
+    expect(replace).not.toHaveBeenCalled();
+
+    act(() => {
+      window.history.replaceState(null, "", "/one");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    await waitFor(() => {
+      expect(replace).toHaveBeenCalledWith("/?return_to=%2Fone");
+    });
+  });
 });

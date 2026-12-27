@@ -8,31 +8,38 @@ import { ROUTES } from "@/lib/navigation/routes";
 import type { BlogPost } from "@/lib/research/blog";
 import { formatBlogDate } from "@/lib/research/format-blog-date";
 
-/** Client boundary for the shared interactive list row and its local icon. */
-export function BlogPostList({ posts }: { posts: readonly BlogPost[] }) {
+type PostSummary = Pick<BlogPost, "slug" | "title" | "excerpt" | "date" | "readingMinutes">;
+
+export function BlogPostRow({ post, testId }: { post: PostSummary; testId: string }) {
+  return (
+    <SettingsRow
+      asChild
+      icon={CalendarDays}
+      iconTone="blue"
+      title={post.title}
+      description={post.excerpt}
+      stackTrailingOnMobile
+      trailing={
+        <span className="flex min-w-0 flex-wrap gap-x-1.5 text-one-caption text-muted-foreground sm:flex-col sm:text-right">
+          <time dateTime={post.date}>{formatBlogDate(post.date)}</time>
+          <span aria-hidden="true" className="sm:hidden">·</span>
+          <span>{post.readingMinutes} min read</span>
+        </span>
+      }
+      chevron
+      className="[--settings-row-stack-gap:0px] [--settings-row-stack-indent:calc(34px+var(--settings-row-gap))]"
+      testId={testId}
+    >
+      <Link href={`${ROUTES.BLOG}/${post.slug}`} />
+    </SettingsRow>
+  );
+}
+
+export function BlogPostList({ posts }: { posts: readonly PostSummary[] }) {
   return (
     <SettingsGroup separatorInset testId="blog-post-list">
       {posts.map((post) => (
-        <SettingsRow
-          key={post.slug}
-          asChild
-          icon={CalendarDays}
-          iconTone="blue"
-          title={post.title}
-          description={post.excerpt}
-          trailing={
-            <span className="hidden whitespace-nowrap text-right text-one-caption text-muted-foreground sm:block">
-              {formatBlogDate(post.date)}
-              <br />
-              {post.readingMinutes} min read
-            </span>
-          }
-          chevron
-          className="min-h-20"
-          testId={`blog-post-${post.slug}`}
-        >
-          <Link href={`${ROUTES.BLOG}/${post.slug}`} />
-        </SettingsRow>
+        <BlogPostRow key={post.slug} post={post} testId={`blog-post-${post.slug}`} />
       ))}
     </SettingsGroup>
   );

@@ -33,13 +33,19 @@ function CuratedActions({ connector, canStartCurated, loading, busy, message,
   </>;
 }
 
+export const CATALOG_UNAVAILABLE_DETAIL =
+  "Not available right now. Check back later.";
+export const CURATED_UNAVAILABLE_STATUS =
+  "Not available right now. You can disconnect it.";
+export const CURATED_RECONNECT_STATUS = "Reconnect needed";
+
 /** Presentation of the current catalog receipt; all actions remain parent-bound. */
 export function CatalogConnectorDetails(props: Props) {
   const { connector } = props;
   const status = connector.curatedOAuth === true && !props.canStartCurated &&
     !["not_connected", "revoked"].includes(connector.status)
-    ? "Unavailable" : connector.curatedOAuth === true && connector.status === "verifying"
-      ? "Sign-in needed" : props.statusLabel;
+    ? CURATED_UNAVAILABLE_STATUS : connector.curatedOAuth === true && connector.status === "verifying"
+      ? CURATED_RECONNECT_STATUS : props.statusLabel;
   return <section className="space-y-3 rounded-2xl border border-border bg-card/40 p-4" aria-label={`${connector.displayName} details`}>
     <div className="flex items-center gap-2.5">
       <ConnectorVectorGlyph id={connector.connectorId} variant="profile" />

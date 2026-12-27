@@ -895,7 +895,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   return <section className="space-y-3" aria-label="Feed attention">
     <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex min-h-11 flex-1 max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
-        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">For you</Button>
+        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Priority</Button>
         <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Following</Button>
         <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground sm:px-3">All activity</Button>
       </div>
@@ -918,7 +918,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
           onClick={() => setView("for_you")}
           className="relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] rounded-lg inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]"
         >
-          Back to For you
+          Back to Priority
           <MaterialRipple variant="none" effect="glass" disableHover />
         </button>
       ) : null}
@@ -1041,7 +1041,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     </div> : null}
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
-    {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
+    {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to Priority</Button> : null}
     {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={() => void handleShowMore()}>Show more ({totalRemaining} remaining)</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
       <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
