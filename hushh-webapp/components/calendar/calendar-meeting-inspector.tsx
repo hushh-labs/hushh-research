@@ -475,7 +475,11 @@ export function CalendarMeetingInspector({
 
   return (
     <div className={styles.dialogRoot} data-calendar-inspector data-calendar-meeting-dialog data-mode={mode}>
-      {/* Compact title-first header */}
+      {mode === "view" ? (
+        <div className={styles.headerBanner}>
+          <MeetingHeaderIllustration />
+        </div>
+      ) : null}
       <div className={styles.compactHeader}>
         <div className={styles.compactHeaderMain}>
           <span className={`${styles.rowIcon} ${styles.titleIcon}`} aria-hidden="true">
